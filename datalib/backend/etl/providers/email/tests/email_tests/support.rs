@@ -21,7 +21,7 @@ use datalib_etl_email::ingest::{db_path_for, RawDb};
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::{json_response, write_fixture};
-use datalib_obs::diagnostics::Diagnostics;
+use datalib_sql::test_sql;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -58,6 +58,11 @@ impl Mirror {
     pub async fn sync(&self, params: Value) -> anyhow::Result<Value> {
         run_ingest_step(&self.data_root, GROUP, &params, Some(&self.playback))?;
         Ok(last_run(&self.root).await)
+    }
+
+    /// The blob store beside the mirror's raw store.
+    pub fn cas_path(&self) -> PathBuf {
+        datalib_etl::blob_cas::cas_path_for(&db_path_for(&self.root))
     }
 
     /// Runs one download against the fixtures: the store is opened here,
@@ -106,7 +111,6 @@ impl Mirror {
             &progress,
             &control,
             DownloadMetrics::new(),
-            Diagnostics::new(),
         );
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         let run = ctx.run_store(pool, Some(cas_pool), |sealer| async move {
@@ -134,12 +138,11 @@ impl Mirror {
     /// The Gmail ids held: every listed message with a held version.
     pub async fn gmail_ids(&self) -> BTreeSet<String> {
         self.read(|db| async move {
-            sqlx::query_scalar::<_, String>(
-                "SELECT id FROM listed_messages_bookkeeping WHERE held_version IS NOT NULL",
-            )
-            .fetch_all(db.pool())
-            .await
-            .expect("read what is held")
+            test_sql!("SELECT id FROM listed_messages_bookkeeping WHERE held_version IS NOT NULL")
+                .query_scalar::<String>()
+                .fetch_all(db.pool())
+                .await
+                .expect("read what is held")
         })
         .await
         .into_iter()
@@ -158,16 +161,11 @@ pub fn run_ingest_step(
     params: &Value,
     playback: Option<&Path>,
 ) -> anyhow::Result<()> {
-    let params_file = data_root.with_extension("params.json");
-    std::fs::write(&params_file, params.to_string()).context("write the step's params")?;
     let bin = std::env::var_os("DATALIB_STEP_BIN").context("DATALIB_STEP_BIN is not set")?;
     let mut step = Command::new(bin);
-    step.arg("--params-file")
-        .arg(&params_file)
+    step.args(["run", "ingest", "email"])
+        .env("DATALIB_DAG_PARAMS", params.to_string())
         .env("DATALIB_DAG_STEP", format!("{group}/ingest"))
-        .env("DATALIB_DAG_GROUP", group)
-        .env("DATALIB_DAG_GROUP_TYPE", "email")
-        .env("DATALIB_DAG_FUNCTION", "ingest")
         .env("DATALIB_DAG_DATA_ROOT", data_root)
         .stdin(Stdio::null());
     if let Some(playback) = playback {
@@ -188,11 +186,11 @@ pub async fn last_run(raw_dir: &Path) -> Value {
     let db = RawDb::open(&db_path_for(raw_dir))
         .await
         .expect("open raw db");
-    let summary: String =
-        sqlx::query_scalar("SELECT summary FROM sync_runs ORDER BY run_id DESC LIMIT 1")
-            .fetch_one(db.pool())
-            .await
-            .expect("read the last run");
+    let summary: String = test_sql!("SELECT summary FROM sync_runs ORDER BY run_id DESC LIMIT 1")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .expect("read the last run");
     db.close().await;
     serde_json::from_str(&summary).expect("a run's summary is JSON")
 }
@@ -238,6 +236,21 @@ pub fn put_gmail_account(playback: &Path, history_id: &str, labels: Value) {
         &format!("{GMAIL}/labels"),
         &json!({ "labels": labels }),
     );
+    put_gmail_muted(playback, &[]);
+}
+
+/// The ids Gmail's `is:muted` search names, asked once a run.
+pub fn put_gmail_muted(playback: &Path, ids: &[&str]) {
+    let messages: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+    put_gmail(
+        playback,
+        &gmail_muted_url(),
+        &json!({ "messages": messages }),
+    );
+}
+
+pub fn gmail_muted_url() -> String {
+    format!("{GMAIL}/messages?maxResults=500&includeSpamTrash=true&q=is%3Amuted")
 }
 
 pub fn inbox_label() -> Value {
@@ -293,6 +306,7 @@ pub fn gmail_message(id: &str, label_ids: &[&str], subject: &str) -> Value {
         "threadId": id,
         "labelIds": label_ids,
         "internalDate": "1788000000000",
+        "snippet": format!("snippet of {subject}"),
         "raw": base64url(eml.as_bytes()),
     })
 }
@@ -317,7 +331,7 @@ fn base64url(bytes: &[u8]) -> String {
 
 // ── progress ────────────────────────────────────────────────────────
 
-/// Records what a download announced and what it counted, the way the
+/// Records the totals a download reported and what it counted, the way the
 /// runner's `RunStoreSink` does. Children share one recorder because the
 /// runner relabels every child event back to the step that emitted it.
 #[derive(Default, Clone)]
@@ -336,10 +350,10 @@ impl ProgressSink for Recorder {
 }
 
 impl Recorder {
-    /// Every total the run announced, in order. A `set_length(None)` is
+    /// Every total the run reported, in order. A `set_length(None)` is
     /// left out: the runner treats it as "no total" and so publishes no
     /// `queued` for it.
-    pub fn announcements(&self) -> Vec<u64> {
+    pub fn totals(&self) -> Vec<u64> {
         self.lengths
             .lock()
             .unwrap()

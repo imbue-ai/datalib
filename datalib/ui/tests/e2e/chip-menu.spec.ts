@@ -7,14 +7,14 @@ import { EVERY_ROW, openRowByUuid, inDocFrame, stubClipboard } from "./grid-help
 // name or the identifier and open a search for everything with that
 // person; a double-click opens the person's card, led by this
 // document's source. The fixture has no contacts app, so
-// the chips are unresolved and the menu has no link entry — the copies,
+// the chips are unresolved and the menu offers to add nobody — the copies,
 // the search and the card are what every root has.
 
 type Row = { uuid: string; kind: string; message_index: number | null; author: string };
 
 // The search box of the Search card an "everything with" opens (its source
 // names a query), not that of the search the page opened on.
-const SEARCH_INPUT = '.ct-card[data-card-source*="searchView({"] [data-testid="search-input"]';
+const SEARCH_INPUT = '[data-testid="search-input"]';
 
 async function openADocumentWithAChip(
   page: import("@playwright/test").Page,
@@ -24,7 +24,7 @@ async function openADocumentWithAChip(
   source = "slack",
 ) {
   const resp = await request.get(
-    `/applet/unified_document_index/search?q=source_id%3A${source}&limit=200`,
+    `/applet/unified_grid_and_search_index/search?q=source%3A${source}&limit=200`,
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
@@ -60,7 +60,7 @@ test("right-click on a chip opens its menu, and the copies carry name and identi
   const drawn = (await menu.boundingBox())!;
   expect(Math.abs(drawn.y - (at.y + at.height / 2)), "menu top vs the click").toBeLessThan(40);
   await expect(menu.locator(".chip-menu-item")).toContainText([
-    /^Open contact$/,
+    /^Open$/,
     /^Copy /,
     /^Everything with /,
   ]);
@@ -85,6 +85,8 @@ test("a chip's mark or photo stays the size of a letter, hovered or not", async 
   request,
 }) => {
   const chip = await openADocumentWithAChip(page, request);
+  // The mark is drawn when the chip's look-up answers, after the chip itself.
+  await expect(chip.locator("img")).toBeVisible();
   const leadSize = () =>
     chip.evaluate((a) => {
       const lead = a.querySelector("img")!.getBoundingClientRect();
@@ -104,7 +106,7 @@ test("the menu's first entry opens the person's card", async ({ page, request })
   const chip = await openADocumentWithAChip(page, request);
   await chip.click({ button: "right" });
   const first = page.locator(".chip-menu .chip-menu-item").first();
-  await expect(first).toHaveText("Open contact");
+  await expect(first).toHaveText("Open");
   await first.click();
   const card = page.locator(".person");
   await expect(card.locator(".person-name")).not.toHaveText("", { timeout: 10_000 });
@@ -141,7 +143,7 @@ test("compose hands an email address to the mail app", async ({ page, request })
 
 test("the menu's search opens everything with the person", async ({ page, request }) => {
   const chip = await openADocumentWithAChip(page, request);
-  await expect(page.locator(SEARCH_INPUT)).toHaveCount(0);
+  await expect(page.locator('.shadow-card-host[data-card-source*="searchView({"]')).toHaveCount(0);
 
   await chip.click({ button: "right" });
   await page.locator(".chip-menu .chip-menu-item", { hasText: /^Everything with / }).click();
@@ -161,9 +163,10 @@ test("a double-click opens the person's card, led by the document's source", asy
 
   const card = page.locator(".person");
   await expect(card.locator(".person-name")).not.toHaveText("", { timeout: 10_000 });
-  await expect(card.locator(".person-about")).toContainText(/not linked to a contact/i);
-  // The heading is the person's chip, grey: no contacts app, so not linked.
+  // The heading is the person's chip, grey: no contacts app to be in, and
+  // none to be added to.
   await expect(card.locator(".person-name a.chip")).toHaveClass(/handle-unresolved/);
+  await expect(card.getByRole("button", { name: "Add to contacts" })).toHaveCount(0);
   // Slack's record of its own author, from the document's source.
   const first = card.locator(".person-section").first();
   await expect(first).toHaveClass(/person-seen-here/);

@@ -13,6 +13,8 @@ pub const KIND_BOOK: &str = "book";
 pub const KIND_CHAPTER: &str = "chapter";
 pub const KIND_SECTION: &str = "section";
 pub const KIND_SENTENCE: &str = "sentence";
+pub const KIND_WORK: &str = "work";
+pub const KIND_EDITION: &str = "edition";
 
 const IDS: Minter = Minter::unstamped(ID_NAMESPACE);
 
@@ -23,14 +25,27 @@ pub fn passage_urn(edition: Option<&str>, locator: &str) -> String {
     }
 }
 
+/// The work, by its CTS URN.
+pub fn work(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_WORK, WORK_URN.to_string(), None)
+}
+
+/// One edition of the work, by its CTS URN (`…tlg001.perseus-grc2`).
+pub fn edition(source_id: &str, version: &str) -> Identity {
+    IDS.mint(
+        source_id,
+        KIND_EDITION,
+        format!("{WORK_URN}.{version}"),
+        None,
+    )
+}
+
 pub fn book(source_id: &str, book_n: &str) -> Identity {
     IDS.mint(source_id, KIND_BOOK, passage_urn(None, book_n), None)
 }
 
-/// One (book, chapter, edition) — each edition variant gets its own
-/// row so the UI can resolve `/api/chat/{uuid}` to a specific
-/// edition's markdown. `version` is the edition id (`perseus-grc2`,
-/// `1st1K-eng1`, …).
+/// One (book, chapter, edition): each edition is a document of its own.
+/// `version` is the edition id (`perseus-grc2`, `1st1K-eng1`, …).
 pub fn chapter(source_id: &str, book_n: &str, ch_n: &str, version: &str) -> Identity {
     IDS.mint(
         source_id,
@@ -40,7 +55,7 @@ pub fn chapter(source_id: &str, book_n: &str, ch_n: &str, version: &str) -> Iden
     )
 }
 
-/// One (book, chapter, section, edition) — the per-paragraph grid rows
+/// One (book, chapter, section, edition) — the per-paragraph nodes
 /// that deep-link into the chapter doc. The same uuid lands on the
 /// `<div data-section-uuid="…">` wrapped around the section in the
 /// chapter md, so the UI's lookup matches byte-for-byte and the
@@ -86,6 +101,8 @@ mod tests {
     fn natural_key_regenerates_the_uuid() {
         for got in [
             book("perseus", "1"),
+            work("perseus"),
+            edition("perseus", "perseus-grc2"),
             chapter("perseus", "1", "1", "perseus-grc2"),
             section("perseus", "1", "1", "1", "perseus-grc2"),
             sentence("perseus", "1", "1", "1", "perseus-grc2", 3),

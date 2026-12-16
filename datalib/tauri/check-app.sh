@@ -3,15 +3,15 @@
 # Prove a built Datalib.app can run the tools it bundles: spawn the
 # bundled `datalib-step pull-runtime`, which resolves the runtime the
 # way the shipped binaries do (the `runtime/` beside `binaries/`) and
-# runs `qmd --version` and `latchkey --version` through it; then run
+# runs `node --version` through it and reads the latchkey it holds; then run
 # the bundled `latchkey ensure-browser` the way the wizard's "Latchkey
 # auth" button does, which is what loads playwright. Run after
 # `tauri build`, on the .app it produced, because the bundler's copy of
 # the staged tree is what stage_runtime.sh's own smoke test cannot
-# see: it drops every symlink, and before the tree was staged
-# `--no-symlinks` the only symptom was "Test connection" failing in
-# the app. A tree with playwright pruned ran `--version` fine and
-# failed every browser login.
+# see: it drops every symlink, and a tree staged without
+# `--no-symlinks` shows only as "Test connection" failing in the app.
+# A tree with playwright pruned runs `--version` fine and fails every
+# browser login.
 #
 # The login check needs a Chrome on the machine (GitHub's macOS runners
 # have one); a mac without it cannot do a browser login either.
@@ -26,7 +26,7 @@ step="$resources/binaries/datalib-step"
 [[ -x "$step" ]] || { echo "check-app: no datalib-step at $step" >&2; exit 1; }
 
 # The env that would let the resolver find a runtime anywhere else.
-unset DATALIB_RUNTIME_DIR DATALIB_ALLOW_NPX
+unset DATALIB_RUNTIME_DIR
 report="$(cd / && "$step" pull-runtime 2>&1)" || {
     printf '%s\n' "$report" >&2
     echo "check-app: the bundled runtime does not run" >&2
@@ -39,7 +39,7 @@ case "$report" in
         echo "check-app: the tools ran, but not from the .app's own runtime ($resources/runtime)" >&2
         exit 1 ;;
 esac
-echo ">>> check-app: $app runs its bundled qmd and latchkey" >&2
+echo ">>> check-app: $app runs its bundled node and latchkey" >&2
 
 # The sources are `ensure_browser_args()` in datalib/backend/http/src/connect.rs.
 # A scratch latchkey directory, so the person's own browser config is

@@ -10,7 +10,7 @@ DDL, the column metadata and the write plumbing, so a provider's
 | `WirePayloadRow` | a wire-payload entity table (id + payload + promoted columns) |
 | `RawTable` | the general form: payload-shaped *and* payload-less raw tables |
 | `CasEdgeRow` | a per-provider attachment / blob-link edge table |
-| `PortableTable` | the consumer side — flat typed tables in portable SQL |
+| `PortableTable` | a flat typed table of our own, in portable SQL |
 
 ## Type mapping (`WirePayloadRow`, `RawTable`, `CasEdgeRow`)
 
@@ -52,6 +52,13 @@ pub struct ChatItemRow {
 `ChatItemRow::ddl()` then returns the same SQL a hand-written
 `wire_payload_table_ddl("chat_items", &[…])` call would have produced.
 
+`cluster_by = "chat_id"` beside `table` keys the table
+`(chat_id, id)` instead of `id`, so one chat's rows sit together in the
+file, and `index_ddls()` then returns a unique index on `id`, which the
+upsert's `ON CONFLICT(id)` relies on. The column must be a promoted
+`String` field (`TEXT NOT NULL`); anything else is a compile error.
+Without `cluster_by`, `index_ddls()` is empty.
+
 ## `RawTable`
 
 The general form of `WirePayloadRow`: it also covers payload-less tables
@@ -91,46 +98,52 @@ pub struct EmailMailboxRow {
 ## `CasEdgeRow`
 
 `#[cas_edge_row(table = "name")]` is required. The struct must have
-**exactly four named fields, in this order**:
+**exactly these four fields, in this order**, the same in every edge
+table:
 
-1. `id: String` — synthesized PK, `"{owning_id}#{ref_id}"`
-2. `<owning>: String` — owning-entity FK; the column name is read from this
-   field's identifier
-3. `<ref>: String` — upstream ref id; likewise
+1. `id: String` — synthesized PK, `"{owner_id}#{name}"`
+2. `owner_id: String` — the row or folder that owns the file
+3. `name: String` — the owner's name for the file, which is its key in
+   the blob store's `refs`
 4. `blake3: Option<String>` — the CAS hash, NULL until the bytes are stored
-
-The fixed shape is the universal pattern of every per-provider
-attachment-edge table. Validation enforces that `id` is first and `blake3`
-is last; the two middle identifiers become the emitted column names.
 
 ```rust,ignore
 #[derive(CasEdgeRow)]
 #[cas_edge_row(table = "slack_attachments")]
 pub struct SlackAttachmentRow {
     pub id: String,
-    pub message_uuid: String,
-    pub file_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 ```
 
 emits the `BulkUpsertable` impl and the `blob_cas::CasEdgeRow` impl with
-`OWNING_COLUMN = "message_uuid"` and `REF_COLUMN = "file_id"`. The trait
-supplies the rest from those two names: the table DDL, an index on each of
-the owning and ref columns, and the synth-PK recipe.
+the names of the two indexes, `slack_attachments_by_owner_id` and
+`slack_attachments_by_name`, and `BLOB_PROJECTION`, the columns
+`BlobBundle::load_many` reads. The trait supplies the rest from those:
+the table DDL, the indexes and the synth-PK recipe. A table nothing looks
+up by owner leaves the owner's index out with
+`#[cas_edge_row(table = "…", owner_index = false)]`; naming its
+`OWNED_BY` then fails to build.
 
 ## `PortableTable`
 
-The consumer-side sibling. Where the three above derive the raw-store wire
-shape, this covers flat typed tables whose columns use portable
-MySQL/Dolt/SQLite types (`VARCHAR(n)`, `LONGTEXT`, `INT`), with the struct
+For tables that are not a service's records. Where the three above derive the raw-store wire
+shape, this covers flat typed tables whose columns use portable SQL
+types (`VARCHAR(n)`, `TEXT`, `INT`, `BIGINT`), with the struct
 as the single source of truth the same way `schema_raw.rs` is.
 
-- `#[portable_table(table = "grid_rows", primary_key = "uuid")]` — both keys
+- `#[portable_table(table = "datalib_nodes", primary_key = "uuid")]` — both keys
   required; `primary_key` accepts a comma-separated list for composite keys.
 - `index = "name:col1,col2"` inside it — repeatable; emitted as `INDEXES`,
   separate from `DDL`, so each store decides whether to create them. A
   column the table does not have is a compile error.
+- `filled_index = "name:col1,col2"` — the same, covering only the rows
+  whose first column is not NULL (`WHERE col1 IS NOT NULL`). For a column
+  most rows leave empty: the index then costs nothing for those rows, and
+  the planner still reads it for a statement that compares the column
+  with `=`, `IN` or a range.
 - `#[col(sql = "VARCHAR(96)")]` — required on every field. Nullability is
   inferred from the Rust type: `Option<T>` is nullable, anything else gets
   `NOT NULL`.
@@ -146,8 +159,8 @@ as the single source of truth the same way `schema_raw.rs` is.
   computed at load time and so is absent from the struct.
 
 Emits module-level `TABLES`, `DDL`, `COLUMNS` and `INDEXES`, and an enum
-naming every column, the derived ones included: `GridRow` gets
-`GridRowColumn`, with `as_str`, `parse` and `ALL`. Code that picks a
+naming every column, the derived ones included: `DatalibNode` gets
+`DatalibNodeColumn`, with `as_str`, `parse` and `ALL`. Code that picks a
 column names it by that enum rather than by a string.
 
 ### Searched tables
@@ -162,12 +175,12 @@ compile error.
   rows' order when nobody asks for one. Its first column is also a
   group's newest row.
 - `range = "created_at_utc"` — the stamp `before:` and `after:` compare.
-- `qmd` — free text goes to the table's qmd index. Without it, at least
-  one column must say `like`.
+- `ranked` — free text goes to the search index, which ranks the rows.
+  Without it, at least one column must say `like`.
 
 On a `#[col(...)]` or a `#[derived(...)]`:
 
-- `search` (the key is the column's name) or `search = "convo"`; with
+- `search` (the key is the column's name) or `search = "source"`; with
   `alias = "old_name"` (repeatable) for a spelling people already type,
   and `uuid` when a value may come as `slug-uuid`.
   On an `enum` column the key takes only the enum's words
@@ -182,8 +195,8 @@ for an integer one**: `BulkUpsertable` keys on one column by contract
 (`ID_COLUMN` is the `ON CONFLICT` target and `id()` returns one `&str`).
 `disk_usage` is legitimately keyed on `(path, measured_at_utc)`, and the run
 store's `log` on `seq`, an `INTEGER` the store assigns as the rowid.
-Such a table still gets its DDL and column metadata; it just keeps
-writing itself.
+Such a table still gets its DDL and column metadata; its owner writes
+its rows with statements of its own.
 
 ## `RawStoreHandle`
 
@@ -191,6 +204,5 @@ Not a table derive. On a struct that holds a store's handles it
 implements `datalib_etl::store_handle::RawStoreHandle` by listing every
 `SqlitePool` and `BlobCas` field (an `Option` of either included, and a
 nested `EntityStore` / `CasEntityStore` contributing its own), in
-declaration order, so `close_all` closes every one of them. The point is
-that nothing hand-kept can forget a store: a handle that grows a second
+declaration order, so `close_all` closes every one of them. So a handle that grows a second
 pool closes it without anyone editing a list.

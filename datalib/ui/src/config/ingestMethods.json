@@ -17,6 +17,12 @@
       "reach": "local"
     }
   ],
+  "baby_connect": [
+    {
+      "path": "api",
+      "reach": "origin"
+    }
+  ],
   "beeper": [
     {
       "path": "texts",
@@ -79,6 +85,10 @@
   ],
   "contacts": [
     {
+      "path": "google",
+      "reach": "origin"
+    },
+    {
       "path": "fastmail",
       "reach": "origin"
     },
@@ -89,6 +99,12 @@
     {
       "path": "vcf",
       "reach": "local"
+    }
+  ],
+  "discord": [
+    {
+      "path": "api",
+      "reach": "origin"
     }
   ],
   "email": [
@@ -103,6 +119,10 @@
     {
       "path": "mbox",
       "reach": "local"
+    },
+    {
+      "path": "apple_mail",
+      "reach": "local"
     }
   ],
   "facebook": [
@@ -111,7 +131,7 @@
       "reach": "local"
     }
   ],
-  "fsindex": [
+  "file_inventory": [
     {
       "path": "fswalk",
       "reach": "local"
@@ -135,6 +155,12 @@
       "reach": "origin"
     }
   ],
+  "google_chat": [
+    {
+      "path": "api",
+      "reach": "origin"
+    }
+  ],
   "google_drive": [
     {
       "path": "api",
@@ -145,6 +171,12 @@
     {
       "path": "export",
       "reach": "local"
+    }
+  ],
+  "granola": [
+    {
+      "path": "mcp",
+      "reach": "origin"
     }
   ],
   "lightroom": [
@@ -166,6 +198,12 @@
   "linkedin": [
     {
       "path": "export",
+      "reach": "local"
+    }
+  ],
+  "markdown": [
+    {
+      "path": "fswalk",
       "reach": "local"
     }
   ],

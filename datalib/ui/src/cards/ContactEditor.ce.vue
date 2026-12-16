@@ -1,12 +1,14 @@
 <script setup lang="ts">
-// Your contact's own part of the person card: its fields and note, read
-// as published, and the editor that changes them, the name with them.
-// An edit goes to the contact's draft as you type, which nobody else
-// sees, until Save publishes it or Discard drops it. A save that would
-// overwrite a change made elsewhere is refused and the card marks what
-// moved (`contactEdit.ts`). The photo changes at once, not through the
-// draft. Each address or number field says whether it is linked, and a
-// copied field whether its source still says it (`contactFields.ts`);
+// Your contact's own part of the person card: its fields and note, and
+// the editor that changes them, its handles and name with them. In the
+// editor each handle is a line whose label and removal take effect at
+// once, as a link always has; every other line goes to the contact's
+// draft as you type, which nobody else sees, until Save publishes it or
+// Discard drops it. Save makes each address or number typed in a handle
+// of the contact, asking first about one another contact has. A save
+// that would overwrite a change made elsewhere is refused and the card
+// marks what moved (`contactEdit.ts`). The photo changes at once. A
+// copied line says whether its source still says it (`contactFields.ts`);
 // the card's source sections copy into the draft through `copy`.
 // docs/dev/contacts.md § "Fields, and editing a contact through a draft".
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
@@ -28,23 +30,15 @@ import {
   type Field,
   type FieldKind,
 } from "./contactEdit";
-import {
-  copyAll,
-  copyInto,
-  drift,
-  linkedNotFields,
-  standing,
-  type CopiedFrom,
-  type SourceValue,
-} from "./contactFields";
+import { copyInto, drift, standing, type CopiedFrom, type SourceValue } from "./contactFields";
 import {
   autosaveDraft,
-  canLinkHandles,
   chipCell,
   discardDraft,
   draftOf,
   dropContactPhoto,
-  linkHandle,
+  handleKind,
+  handleValue,
   movesPeople,
   NOBODY,
   openDraft,
@@ -53,14 +47,17 @@ import {
   publishedEdit,
   saveDraft,
   setContactPhoto,
+  setHandleLabel,
+  unlinkHandle,
   type NormalizedContact,
+  type WhenHeld,
 } from "./contacts";
 import { subscribeLive } from "@/live";
 
 const props = defineProps<{
   contactId: string;
   photoUrl: string | null;
-  /** The contact's linked handles, which a field may or may not name. */
+  /** The contact's handles: each is a line of the form. */
   linked: NormalizedContact["handles"];
   /** Each source's record on the card, which a copied field may be from. */
   sources: NormalizedContact[];
@@ -68,6 +65,15 @@ const props = defineProps<{
 }>();
 
 const AUTOSAVE_PAUSE_MS = 700;
+
+/// The photo would not load (the server answers 404 for bytes it does not
+/// hold): the drop zone shows its placeholder rather than a broken image,
+/// until the card names another photo.
+const thumbFailed = ref(false);
+watch(
+  () => props.photoUrl,
+  () => (thumbFailed.value = false),
+);
 
 const published = ref<ContactEdit | null>(null);
 const editing = ref(false);
@@ -111,26 +117,37 @@ function show(view: DraftView, mine: ContactEdit | null) {
   editing.value = true;
 }
 
-async function load() {
-  error.value = null;
-  try {
-    await loadPublished();
-    const view = await draftOf(props.contactId);
-    if (view) show(view, null);
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
+// The answers that replace the form, one at a time. A click that changes
+// the form waits for them, or the next answer would throw its change away.
+let opening: Promise<void> = Promise.resolve();
+
+function load(): Promise<void> {
+  opening = opening.then(async () => {
+    error.value = null;
+    try {
+      await loadPublished();
+      const view = await draftOf(props.contactId);
+      if (view) show(view, null);
+    } catch (e) {
+      error.value = (e as Error).message;
+    }
+  });
+  return opening;
 }
 
-async function startEditing() {
-  error.value = null;
-  stale.value = false;
-  try {
-    status.value = "";
-    show(await openDraft(props.contactId), null);
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
+function startEditing(): Promise<void> {
+  opening = opening.then(async () => {
+    if (editing.value) return;
+    error.value = null;
+    stale.value = false;
+    try {
+      status.value = "";
+      show(await openDraft(props.contactId), null);
+    } catch (e) {
+      error.value = (e as Error).message;
+    }
+  });
+  return opening;
 }
 
 // ── Autosave ──────────────────────────────────────────────────────────
@@ -202,14 +219,22 @@ async function save() {
   try {
     await flush();
     if (!editing.value) return;
-    const saved = await saveDraft(props.contactId, seen.value);
+    const saved = await saveDraft(props.contactId, seen.value, heldAs.value);
     if (saved.outcome === "saved") {
       editing.value = false;
       stale.value = false;
       conflicts.value = [];
       kept.clear();
+      heldAs.value = {};
       status.value = "Saved";
       await loadPublished();
+    } else if (saved.outcome === "held") {
+      for (const h of saved.held) await people.ask([h.handle]);
+      whoVersion.value++;
+      error.value = saved.held
+        .map((h) => `${handleValue(h.handle)} is on ${h.by.join(" and ")}`)
+        .join("; ")
+        .concat(": say whether both have it or it moves here, then Save.");
     } else {
       stale.value = true;
       show(saved.view, form.value);
@@ -288,6 +313,59 @@ function removeField(id: string) {
 }
 
 const lines = computed(() => (published.value ? editLines(published.value) : []));
+
+// ── The handles, each a line that changes at once ─────────────────────
+
+const HANDLE_KIND_LABELS: Record<string, string> = {
+  email: "Email",
+  tel: "Phone",
+  github: "GitHub",
+  gitlab: "GitLab",
+  linkedin: "LinkedIn",
+};
+function handleKindLabel(handle: string | null): string {
+  const kind = handle ? handleKind(handle) : null;
+  if (!kind) return "Other";
+  return HANDLE_KIND_LABELS[kind] ?? kind[0]!.toUpperCase() + kind.slice(1);
+}
+
+/// What was typed into each handle's label, by handle, until the handle
+/// comes back saying it. The input shows this rather than the handle's
+/// label: Vue writes an input's bound value back on every render, so a
+/// render before the blur would put the old label over the typing.
+const typedLabels = ref<Record<string, string>>({});
+watch(
+  () => props.linked,
+  (linked) => {
+    for (const h of linked) {
+      const typed = h.handle ? typedLabels.value[h.handle] : undefined;
+      if (typed !== undefined && (typed.trim() || null) === h.label) {
+        delete typedLabels.value[h.handle!];
+      }
+    }
+  },
+  { deep: true },
+);
+
+async function labelHandle(handle: string) {
+  const label = typedLabels.value[handle];
+  if (label === undefined) return;
+  error.value = null;
+  try {
+    await setHandleLabel(handle, props.contactId, label);
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
+
+async function removeHandle(handle: string) {
+  error.value = null;
+  try {
+    await unlinkHandle(handle, props.contactId);
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
 const viewFields = computed(() => published.value?.fields ?? []);
 
 // ── Fields against the links and the sources ─────────────────────────
@@ -323,8 +401,8 @@ watch(
   { immediate: true },
 );
 
-/** What to say beside a field: a handle nobody holds, to link; one
- *  someone else holds; what its source says now. */
+/** What to say beside a line: who else has the address or number typed
+ *  into it, which Save asks about; what its source says now. */
 function marksOf(f: Field) {
   const s = standing(handleOf(f), props.contactId, whoOf);
   const from = f.copied_from;
@@ -332,47 +410,28 @@ function marksOf(f: Field) {
     ? props.sources.find((c) => c.source_id === from.source_id && c.key === from.key)
     : undefined;
   return {
-    unlinked: s?.state === "none" ? s.handle : null,
-    owner: s?.state === "other" ? s.handle : null,
+    owner: s?.state === "other" ? s : null,
     drift: record ? drift(f, record) : null,
     source: from ? props.sourceName(from.source_id) : "",
   };
 }
 
-async function linkIt(handle: string) {
-  error.value = null;
-  try {
-    await linkHandle(handle, props.contactId);
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
+/// For a typed address or number another contact has, what the person
+/// said: both have it, or it moves here. Save asks until they say.
+const heldAs = ref<Record<string, WhenHeld>>({});
+function holdAs(handle: string, held: WhenHeld) {
+  heldAs.value = { ...heldAs.value, [handle]: held };
 }
 
-/// The chip of whoever holds a field's handle, drawn from `people` on
-/// every render.
-function drawOwner(el: unknown, handle: string, shown: string, _version: number) {
+/// A handle as a chip, drawn from `people` on every render.
+function drawChip(el: unknown, handle: string, shown: string, _version: number) {
   if (!(el instanceof HTMLElement)) return;
-  el.replaceChildren(chipCell(handle, shown, people.get(handle) ?? NOBODY, canLinkHandles()));
+  el.replaceChildren(chipCell(handle, shown, people.get(handle) ?? NOBODY));
 }
-
-const missingFields = computed(() =>
-  linkedNotFields(props.linked, shownFields.value.map(handleOf)),
-);
 
 async function ensureEditing(): Promise<boolean> {
   if (!editing.value) await startEditing();
   return editing.value;
-}
-
-async function addLinked(m: { kind: FieldKind; value: string; label: string | null }) {
-  if (!(await ensureEditing())) return;
-  form.value.fields.push({
-    field_id: crypto.randomUUID(),
-    kind: m.kind,
-    label: m.label,
-    value: m.value,
-    copied_from: null,
-  });
 }
 
 async function takeNow(fieldId: string, now: string) {
@@ -382,17 +441,14 @@ async function takeNow(fieldId: string, now: string) {
 }
 
 /** Copy what a source says into the draft, opening it if need be. */
-async function copy(values: SourceValue[], from: CopiedFrom, all = false) {
+async function copy(v: SourceValue, from: CopiedFrom) {
   if (!(await ensureEditing())) return;
-  const id = () => crypto.randomUUID();
-  form.value = all
-    ? copyAll(form.value, values, from, id)
-    : values.reduce((e, v) => copyInto(e, v, from, id), form.value);
+  form.value = copyInto(form.value, v, from, () => crypto.randomUUID());
 }
 
 /** What the contact says as the card shows it: the form while editing. */
 const current = computed(() => (editing.value ? form.value : published.value));
-defineExpose({ copy, current });
+defineExpose({ copy, current, editing });
 
 // ── Photo ─────────────────────────────────────────────────────────────
 
@@ -513,7 +569,13 @@ onUnmounted(() => {
         @dragleave="dropping = false"
         @drop.prevent.stop="onPhotoDrop"
       >
-        <img v-if="props.photoUrl" class="contact-edit-thumb" :src="props.photoUrl" alt="" />
+        <img
+          v-if="props.photoUrl && !thumbFailed"
+          class="contact-edit-thumb"
+          :src="props.photoUrl"
+          alt=""
+          @error="thumbFailed = true"
+        />
         <span v-else>Drop a photo</span>
       </div>
       <input
@@ -551,16 +613,6 @@ onUnmounted(() => {
             {{ line.value }}
             <template v-if="viewFields[i]">
               <template v-for="m in [marksOf(viewFields[i]!)]" :key="0">
-                <span v-if="m.unlinked" class="contact-edit-mark">
-                  not linked
-                  <button type="button" class="person-button" @click.stop="linkIt(m.unlinked)">
-                    Link it
-                  </button>
-                </span>
-                <span v-else-if="m.owner" class="contact-edit-mark">
-                  linked to
-                  <span :ref="(el) => drawOwner(el, m.owner!, line.value, whoVersion)"></span>
-                </span>
                 <span v-if="m.drift" class="contact-edit-mark contact-edit-drift">
                   <template v-if="m.drift.now">
                     {{ m.source }} now says “{{ m.drift.now }}”
@@ -607,6 +659,35 @@ onUnmounted(() => {
       </p>
 
       <div ref="fieldsBox" class="contact-edit-fields">
+        <div
+          v-for="h in props.linked"
+          :key="h.handle ?? h.value"
+          class="contact-edit-field contact-edit-handle"
+        >
+          <div class="contact-edit-row">
+            <span class="contact-edit-kind">{{ handleKindLabel(h.handle) }}</span>
+            <span class="contact-edit-value contact-edit-shown">{{ h.value }}</span>
+            <input
+              v-if="h.handle"
+              :value="typedLabels[h.handle!] ?? h.label ?? ''"
+              class="person-input contact-edit-tag"
+              :aria-label="`Label for ${h.value}`"
+              placeholder="label"
+              @input="typedLabels[h.handle!] = ($event.target as HTMLInputElement).value"
+              @change="labelHandle(h.handle!)"
+            />
+            <button
+              v-if="h.handle"
+              type="button"
+              class="person-button contact-edit-remove"
+              :aria-label="`Remove ${h.value}`"
+              title="Not theirs: remove it now"
+              @click.stop="removeHandle(h.handle!)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
         <div v-for="f in form.fields" :key="f.field_id" class="contact-edit-field">
           <div class="contact-edit-row">
             <select
@@ -641,16 +722,28 @@ onUnmounted(() => {
             </button>
           </div>
           <template v-for="m in [marksOf(f)]" :key="0">
-            <p v-if="m.unlinked || m.owner || m.drift" class="contact-edit-marks">
-              <span v-if="m.unlinked" class="contact-edit-mark">
-                not linked
-                <button type="button" class="person-button" @click.stop="linkIt(m.unlinked)">
-                  Link it
-                </button>
-              </span>
-              <span v-else-if="m.owner" class="contact-edit-mark">
-                linked to
-                <span :ref="(el) => drawOwner(el, m.owner!, f.value, whoVersion)"></span>
+            <p v-if="m.owner || m.drift" class="contact-edit-marks">
+              <span v-if="m.owner" class="contact-edit-mark contact-edit-held">
+                on
+                <span :ref="(el) => drawChip(el, m.owner!.handle, f.value, whoVersion)"></span>
+                <label>
+                  <input
+                    type="radio"
+                    :name="`held-${f.field_id}`"
+                    :checked="heldAs[m.owner.handle] === 'share'"
+                    @change="holdAs(m.owner.handle, 'share')"
+                  />
+                  Both
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    :name="`held-${f.field_id}`"
+                    :checked="heldAs[m.owner.handle] === 'move'"
+                    @change="holdAs(m.owner.handle, 'move')"
+                  />
+                  Move it here
+                </label>
               </span>
               <span v-if="m.drift" class="contact-edit-mark contact-edit-drift">
                 <template v-if="m.drift.now">
@@ -690,8 +783,8 @@ onUnmounted(() => {
           <button type="button" class="person-button" @click.stop="useTheirs(c)">Use theirs</button>
           <button type="button" class="person-button" @click.stop="keepMine(c)">Keep mine</button>
         </p>
-        <select v-model="adding" class="person-input" aria-label="Add a field" @change="addField">
-          <option value="" disabled>Add a field…</option>
+        <select v-model="adding" class="person-input" aria-label="Add a detail" @change="addField">
+          <option value="" disabled>Add a detail…</option>
           <option v-for="k in FIELD_KINDS" :key="k.kind" :value="k.kind">{{ k.label }}</option>
         </select>
       </div>
@@ -726,10 +819,6 @@ onUnmounted(() => {
         </span>
       </div>
     </form>
-    <p v-for="m in missingFields" :key="m.handle" class="contact-edit-marks">
-      <span class="contact-edit-mark">Linked, not a field: {{ m.value }}</span>
-      <button type="button" class="person-button" @click.stop="addLinked(m)">Add as a field</button>
-    </p>
     <p v-if="error" class="person-error">{{ error }}</p>
   </div>
 </template>
@@ -805,6 +894,15 @@ onUnmounted(() => {
 }
 .contact-edit-remove {
   padding: 0.1rem 0.45rem;
+}
+.contact-edit-kind {
+  width: 4.5rem;
+  color: var(--datalib-muted);
+}
+.contact-edit-held label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
 }
 .contact-edit-note-row {
   align-items: flex-start;

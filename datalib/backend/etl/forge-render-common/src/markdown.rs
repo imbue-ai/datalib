@@ -1,211 +1,265 @@
-//! A change request's one document: front matter, title, description,
+//! A change request's one document: its title, description,
 //! then its reviews, its general conversation and its inline threads.
-//! The description and the comments are markdown their authors wrote and
-//! go in as written; everything else here is plain text and is escaped.
+//! The description and each comment are markdown their authors wrote and
+//! go in as written, HTML included, each in a message wrapper and a
+//! section of its own, so the page renders each alone: a tag one leaves
+//! open cannot reach the next. Everything else here is plain text.
 
-use std::fs;
-use std::path::Path;
-
-use anyhow::{Context, Result};
-use datalib_etl_render::front_matter::yaml_scalar;
-use datalib_etl_render::html::{escape_md_inline, md_code_span};
-use datalib_etl_render::message::{chip_link, source_link, stamp_text_html};
+use datalib_blob_store::ref_address;
+use datalib_etl::remote_media::{self, Text};
+use datalib_etl_render::blocks::{self, chip, markdown, name, text, Block, Inline};
+use datalib_etl_render::front_matter::Front;
+use datalib_etl_render::message::MessageHeader;
+use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 
 use crate::{ordered, ChangeRequest, Comment, ForgeProfile};
 
-pub(crate) fn write(
+/// The document's front matter.
+pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
+    Front::new()
+        .plain("provider", profile.tag)
+        .text(profile.container_key, &cr.container)
+        .plain(profile.number_key, cr.number)
+        .name("name", &cr.title)
+        .text_or_null("state", cr.state.as_deref())
+        .text_or_null("author", cr.author.as_deref())
+        .text_or_null("created_at", cr.created_at.as_deref())
+        .text_or_null("modified_at", cr.updated_at.as_deref())
+        .text_or_null("merged_at", cr.merged_at.as_deref())
+        .text_or_null("head_sha", cr.head_sha.as_deref())
+        .text_or_null("base_sha", cr.base_sha.as_deref())
+        .text_or_null(profile.from_ref_key, cr.from_ref.as_deref())
+        .text_or_null(profile.to_ref_key, cr.to_ref.as_deref())
+}
+
+/// The document as sections: the frame (title, the part
+/// headings) unkeyed, and each message keyed by its uuid. Every image a
+/// body loads is named by its key in `blob_step`'s blob store, as the
+/// download listed it.
+pub(crate) fn render(
     profile: &ForgeProfile,
     cr: &ChangeRequest,
     comments: &[&Comment],
-    md_path: &Path,
-) -> Result<()> {
-    if let Some(dir) = md_path.parent() {
-        fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    }
-    let out = render(profile, cr, comments);
-    fs::write(md_path, &out).with_context(|| format!("write {}", md_path.display()))
-}
-
-fn render(profile: &ForgeProfile, cr: &ChangeRequest, comments: &[&Comment]) -> String {
-    let mut out = String::new();
-    out.push_str("---\n");
-    out.push_str(&format!("provider: {}\n", profile.tag));
-    let front: [(&str, String); 12] = [
-        (profile.container_key, yaml_scalar(&cr.container)),
-        (profile.number_key, cr.number.to_string()),
-        ("title", yaml_scalar(&cr.title)),
-        ("state", yaml_opt(cr.state.as_deref())),
-        ("author", yaml_opt(cr.author.as_deref())),
-        ("created_at", yaml_opt(cr.created_at.as_deref())),
-        ("updated_at", yaml_opt(cr.updated_at.as_deref())),
-        ("merged_at", yaml_opt(cr.merged_at.as_deref())),
-        ("head_sha", yaml_opt(cr.head_sha.as_deref())),
-        ("base_sha", yaml_opt(cr.base_sha.as_deref())),
-        (profile.from_ref_key, yaml_opt(cr.from_ref.as_deref())),
-        (profile.to_ref_key, yaml_opt(cr.to_ref.as_deref())),
-    ];
-    for (key, value) in front {
-        out.push_str(&format!("{key}: {value}\n"));
-    }
-    out.push_str("---\n\n");
-
+    blob_step: &str,
+) -> Vec<Section> {
+    let base = (profile.hosts.base)(&cr.row_id);
+    let kind = base.as_deref().map_or(Text::Markdown, Text::MarkdownUnder);
+    let keyed = |body: &str| {
+        remote_media::rewrite(kind, body, |url| {
+            let edge = profile
+                .hosts
+                .edge(url, profile.attachments, profile.remote_media);
+            Some(ref_address(blob_step, edge, url))
+        })
+    };
     let title_text = format!("{} ({}{})", cr.title, profile.number_sigil, cr.number);
-    out.push_str(
-        &Title {
-            suffix: None,
-            text: &title_text,
-            markdown_uuid: Some(&cr.uuid),
-            source_url: cr.url.as_deref(),
+    let title = Title {
+        suffix: None,
+        text: &title_text,
+        document_uuid: Some(&cr.uuid),
+        source_url: cr.url.as_deref(),
+    };
+    let code = |s: Option<&str>| Inline::Code(s.unwrap_or("?").to_string());
+    let part = |name: &str| Block::Heading(2, vec![text(name)]);
+    let none = |of: &str| Block::Para(vec![blocks::em(format!("(no {of})"))]);
+    let mut page = Page {
+        profile,
+        sections: Vec::new(),
+        frame: vec![
+            title.block(),
+            Block::Para(vec![
+                blocks::em(cr.state.as_deref().unwrap_or("unknown")),
+                text(" — "),
+                person(cr.author.as_deref(), cr.author_handle.as_ref()),
+                text(" — "),
+                code(cr.from_ref.as_deref()),
+                text(" → "),
+                code(cr.to_ref.as_deref()),
+            ]),
+            part("Description"),
+        ],
+    };
+    match markdown(&keyed(&cr.body)) {
+        body if body.is_empty() => page.frame.push(none("description")),
+        body => {
+            let header = header_of(
+                cr.author.as_deref(),
+                cr.author_handle.as_ref(),
+                cr.created_at.as_deref(),
+                cr.url.as_deref(),
+                &[],
+            );
+            page.message(&cr.uuid, header, body);
         }
-        .render(),
-    );
-    let state = escape_md_inline(cr.state.as_deref().unwrap_or("unknown"));
-    let author = person(cr.author.as_deref(), cr.author_handle.as_ref());
-    let from = md_code_span(cr.from_ref.as_deref().unwrap_or("?"));
-    let to = md_code_span(cr.to_ref.as_deref().unwrap_or("?"));
-    out.push_str(&format!("*{state}* — {author} — {from} → {to}\n\n"));
-
-    out.push_str("## Description\n\n");
-    if cr.body.trim().is_empty() {
-        out.push_str("*(no description)*\n\n");
-    } else {
-        out.push_str(&cr.body);
-        if !cr.body.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push('\n');
     }
 
     let ordered = ordered(comments);
-    if profile.reviews {
-        out.push_str("## Reviews\n\n");
-        if ordered.reviews.is_empty() {
-            out.push_str("*(no reviews)*\n\n");
-        }
-        for r in &ordered.reviews {
-            out.push_str(&header(r));
-            out.push_str("\n\n");
-            // A review with no body is a bare approval: its header says
-            // everything.
-            if !r.body.trim().is_empty() {
-                out.push_str(&quote_body(&r.body));
-                out.push_str("\n\n");
-            }
+    let reviews = profile.reviews.then_some(&ordered.reviews);
+    let lists = [
+        ("Reviews", "reviews", reviews),
+        (
+            "General discussion",
+            "general comments",
+            Some(&ordered.general),
+        ),
+    ];
+    for (heading, of, comments) in lists {
+        let Some(comments) = comments else { continue };
+        page.frame.push(part(heading));
+        page.frame.extend(comments.is_empty().then(|| none(of)));
+        for c in comments {
+            page.message(&c.uuid, header(c), markdown(&keyed(&c.body)));
         }
     }
 
-    out.push_str("## General discussion\n\n");
-    if ordered.general.is_empty() {
-        out.push_str("*(no general comments)*\n\n");
-    }
-    for c in &ordered.general {
-        push_comment(&mut out, c);
-    }
-
-    out.push_str("## Inline comments\n\n");
+    page.frame.push(part("Inline comments"));
     if ordered.inline.is_empty() {
-        out.push_str("*(no inline comments)*\n\n");
+        page.frame.push(none("inline comments"));
     }
     for ((path, line), thread) in &ordered.inline {
-        out.push_str(&format!(
-            "### {}\n\n",
-            md_code_span(&format!("{path}:{line}"))
-        ));
+        let at = Inline::Code(format!("{path}:{line}"));
+        page.frame.push(Block::Heading(3, vec![at]));
         for c in thread {
-            push_comment(&mut out, c);
+            page.message(&c.uuid, header(c), markdown(&keyed(&c.body)));
+        }
+    }
+    page.end_frame();
+    page.sections
+}
+
+struct Page<'a> {
+    profile: &'a ForgeProfile,
+    sections: Vec<Section>,
+    /// What stands between the messages: the next section, until one
+    /// follows it.
+    frame: Vec<Block>,
+}
+
+impl Page<'_> {
+    fn end_frame(&mut self) {
+        if !self.frame.is_empty() {
+            let frame = std::mem::take(&mut self.frame);
+            self.sections.push(Section::says(None, frame));
         }
     }
 
-    while out.ends_with("\n\n") {
-        out.pop();
+    /// One message in its wrapper: the header line, then the body as its
+    /// author wrote it. A review with no body is a bare approval, so its
+    /// header says everything.
+    fn message(&mut self, uuid: &str, header: Block, body: Vec<Block>) {
+        self.end_frame();
+        let mut says = vec![header];
+        says.extend(body);
+        let class = msg_class(self.profile.provider, &[]);
+        self.sections.push(Section::in_box(uuid, class, says));
     }
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
-}
-
-fn push_comment(out: &mut String, c: &Comment) {
-    out.push_str(&header(c));
-    out.push_str("\n\n");
-    out.push_str(&quote_body(&c.body));
-    out.push_str("\n\n");
 }
 
 /// Who wrote something: a chip where the forge gave an account, else
 /// `@login` as text.
-fn person(author: Option<&str>, handle: Option<&Handle>) -> String {
+fn person(author: Option<&str>, handle: Option<&Handle>) -> Inline {
     let shown = author.unwrap_or("unknown");
     match handle {
-        Some(h) => chip_link(shown, h),
-        None => format!("@{}", escape_md_inline(shown)),
+        Some(h) => chip(shown, h),
+        None => name(format!("@{shown}")),
     }
 }
 
-fn header(c: &Comment) -> String {
-    // A chip stands out on its own; a login as text is bolded instead.
-    let who = match &c.author_handle {
-        Some(_) => person(c.author.as_deref(), c.author_handle.as_ref()),
-        None => format!("**{}**", person(c.author.as_deref(), None)),
-    };
-    let when = stamp_text_html(&c.created_at);
-    let link = c
-        .url
-        .as_deref()
-        .map(|u| format!(" {}", source_link(u)))
-        .unwrap_or_default();
-    let state = c
-        .state
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .map(|s| format!(" *({})*", escape_md_inline(s)))
-        .unwrap_or_default();
-    let reply = if c.in_reply_to_id.is_some() {
-        " *(reply)*"
-    } else {
-        ""
-    };
-    format!("{who}{state}{reply} · {when}{link}")
+fn header(c: &Comment) -> Block {
+    let state = c.state.as_deref().filter(|s| !s.is_empty());
+    let reply = c.in_reply_to_id.is_some().then_some("reply");
+    let tags: Vec<&str> = state.into_iter().chain(reply).collect();
+    header_of(
+        c.author.as_deref(),
+        c.author_handle.as_ref(),
+        c.created_at.as_deref(),
+        c.url.as_deref(),
+        &tags,
+    )
 }
 
-/// Each line prefixed `> `, so the comment renders as a blockquote.
-fn quote_body(body: &str) -> String {
-    if body.is_empty() {
-        return "> *(empty)*".into();
+/// The one message header, naming who wrote it as a chip where the forge
+/// gave an account, else as `@login`.
+fn header_of(
+    author: Option<&str>,
+    handle: Option<&Handle>,
+    stamp: Option<&str>,
+    source_url: Option<&str>,
+    tags: &[&str],
+) -> Block {
+    let login = format!("@{}", author.unwrap_or("unknown"));
+    MessageHeader {
+        author: match handle {
+            Some(_) => author.unwrap_or("unknown"),
+            None => &login,
+        },
+        handle,
+        stamp,
+        source_url,
+        tags,
+        ..Default::default()
     }
-    body.lines()
-        .map(|l| {
-            if l.is_empty() {
-                ">".to_string()
-            } else {
-                format!("> {l}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn yaml_opt(s: Option<&str>) -> String {
-    s.map(yaml_scalar).unwrap_or_else(|| "null".into())
+    .block()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Section;
+    use datalib_etl_forge_ingest_common::media::Hosts;
+    use datalib_etl_render::section::join;
     use datalib_schema::providers::Provider;
 
     const MARKUP: &str = "<script>x</script> & co";
+
+    /// A forge whose uploads are on `forge.example`, where a path from the
+    /// root is under the change request's own address.
+    pub(crate) const HOSTS: Hosts = Hosts {
+        own: |url| url.starts_with("https://forge.example/"),
+        base: |owner| Some(format!("https://forge.example/{owner}")),
+    };
+
+    /// A body's image is named by its key: an upload on the uploads edge,
+    /// a path from the root under the change request, one on another host
+    /// on remote media; a link and code are left as written.
+    #[test]
+    fn a_body_names_each_image_by_its_key() {
+        let (mut cr, mut comment) = sample();
+        cr.body = "![a](/uploads/1/a.png) [l](https://cdn.example/l.png) \
+                   `![c](https://cdn.example/c.png)`"
+            .into();
+        comment.body = r#"<img src="https://cdn.example/b.png">"#.into();
+        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
+        let upload = ref_address(
+            "gh/ingest",
+            "test_attachments",
+            "https://forge.example/r/uploads/1/a.png",
+        );
+        let remote = ref_address(
+            "gh/ingest",
+            "test_remote_media",
+            "https://cdn.example/b.png",
+        );
+        for written in [
+            format!("![a]({upload})"),
+            format!(r#"<img src="{remote}">"#),
+            "[l](https://cdn.example/l.png)".to_string(),
+            "`![c](https://cdn.example/c.png)`".to_string(),
+        ] {
+            assert!(md.contains(&written), "{written} in {md}");
+        }
+    }
 
     fn profile() -> ForgeProfile {
         ForgeProfile {
             provider: Provider::Github,
             tag: "github",
             source_label: "GitHub",
-            doc_kind: "GitHub PR",
+            doc_kind: datalib_schema::kinds::Kind::new("GitHub PR"),
             doc_entity_kind: "pull_request",
+            user_entity_kind: "user",
             table: "pull_requests",
             container_key: "repo",
             number_key: "pr_number",
@@ -213,6 +267,9 @@ mod tests {
             to_ref_key: "base_ref",
             number_sigil: '#',
             reviews: true,
+            hosts: &HOSTS,
+            attachments: "test_attachments",
+            remote_media: "test_remote_media",
             render_version: 1,
         }
     }
@@ -224,8 +281,10 @@ mod tests {
     fn sample() -> (ChangeRequest, Comment) {
         let cr = ChangeRequest {
             uuid: "u".into(),
+            id: 1,
             row_id: "r".into(),
             container: "o/repo".into(),
+            container_node: None,
             number: 7,
             title: MARKUP.into(),
             body: "**Engage**".into(),
@@ -246,7 +305,7 @@ mod tests {
             table: "t",
             row_id: "c1".into(),
             parent_row_id: "r".into(),
-            kind: "k",
+            kind: datalib_schema::kinds::Kind::new("k"),
             entity_kind: "e",
             section: Section::Inline,
             external_id: 1,
@@ -257,8 +316,7 @@ mod tests {
             url: Some("https://e.invalid/c (1)".into()),
             path: Some("src/`a`.rs".into()),
             line: Some(3),
-            commit_sha: None,
-            created_at: "2364-04-11".into(),
+            created_at: Some("2364-04-11".into()),
             updated_at: None,
             state: Some(MARKUP.into()),
         };
@@ -274,22 +332,20 @@ mod tests {
         cr.author_handle = Handle::github("data-soong");
         comment.author = Some("Data".into());
         comment.author_handle = Handle::github("data-soong");
-        let md = render(&profile(), &cr, &[&comment]);
+        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
         let chip = "[Data](datalib:handle/github/data-soong \"Data (github:data-soong)\")";
         assert!(md.contains(&format!(" — {chip} — ")), "{md}");
         assert!(
-            md.contains(&format!("\n{chip} *(")),
-            "a header, not bold: {md}"
+            md.contains(&format!("\n## {chip} <span class=\"msg-tag\">")),
+            "the one message header: {md}"
         );
     }
 
     #[test]
     fn a_change_request_in_markup_renders_escaped() {
         let (cr, comment) = sample();
-        let md = render(&profile(), &cr, &[&comment]);
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
+        let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
+        let body = md.as_str();
         let escaped = "&lt;script&gt;x&lt;/script&gt; &amp; co";
         assert!(!body.contains("<script>"), "{body}");
         assert!(
@@ -302,12 +358,47 @@ mod tests {
         assert!(body.contains("### `` src/`a`.rs:3 ``"), "{body}");
         assert!(
             body.contains(&format!(
-                "**@{escaped}** *({escaped})* · <time datetime=\"2364-04-11\">Sat Apr 11th, 2364</time> \
+                "## <span class=\"msg-author\">@{escaped}</span> \
+                 <span class=\"msg-tag\">{escaped}</span> \
+                 <time class=\"msg-ts\" datetime=\"2364-04-11\">Sat Apr 11th, 2364</time> \
                  <a class=\"source-link\" href=\"https://e.invalid/c (1)\" target=\"_blank\" \
                  rel=\"noopener noreferrer\">↗</a>"
             )),
             "{body}"
         );
-        assert!(body.contains("> *looks good*"), "a comment: {body}");
+        assert!(body.contains("\n*looks good*\n"), "a comment: {body}");
+    }
+
+    /// The description and each comment are a section of their own, in
+    /// a wrapper keyed by their uuid, holding what their author wrote,
+    /// HTML included: the page renders each alone, so a tag one leaves
+    /// open cannot reach the next. Joined, the sections are the file.
+    #[test]
+    fn each_message_is_a_section_of_its_own_as_written() {
+        let (mut cr, mut comment) = sample();
+        cr.body = "**Engage** <div style=\"display:none\">".into();
+        comment.body = "<details><summary>Logs</summary>\n\nwarp 9\n\n</details>".into();
+        let sections = render(&profile(), &cr, &[&comment], "gh/ingest");
+        let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
+        assert_eq!(keys, [None, Some("u"), None, Some("c")], "{sections:#?}");
+        let description = &join(&sections[1..2]);
+        assert!(
+            description.starts_with(
+                "<div id=\"m-u\" data-section-uuid=\"u\" class=\"msg msg--github\">\n"
+            ),
+            "{description}"
+        );
+        assert!(description.ends_with("\n</div>\n\n"), "{description}");
+        assert!(
+            description.contains("\n**Engage** <div style=\"display:none\">\n"),
+            "{description}"
+        );
+        assert!(
+            sections[3]
+                .md()
+                .contains("<details><summary>Logs</summary>"),
+            "{}",
+            sections[3].md()
+        );
     }
 }

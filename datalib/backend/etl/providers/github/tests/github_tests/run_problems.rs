@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use datalib_etl::progress::{Progress, ProgressSink};
-use datalib_etl::run_problems::noting_give_up;
+use datalib_etl::run_problems::{noting_run_end, RunEnd};
 use datalib_etl::stop::StopFlag;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_forge_ingest_common::Bounds;
@@ -23,6 +23,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use crate::support::*;
+use datalib_sql::test_sql;
 
 /// A PR whose own record will not fetch is an error row on it, and the
 /// other PR is mirrored all the same. The next run asks for it again
@@ -97,8 +98,8 @@ async fn a_search_that_fails_is_a_problem_until_it_lists() {
     assert_eq!(problems(&out).await, [], "the scope listed this time");
 }
 
-/// Raises the stop flag when the run announces how many PRs it will
-/// fetch: after discovery, before the first fetch.
+/// Raises the stop flag when the run reports how many PRs it will
+/// fetch (`set_length`): after discovery, before the first fetch.
 struct StopBeforeFetching(StopFlag);
 
 impl ProgressSink for StopBeforeFetching {
@@ -217,7 +218,9 @@ async fn a_pr_that_is_gone_stops_being_retried() {
     assert_eq!(
         query(
             &out,
-            "SELECT id, last_error FROM pull_requests_bookkeeping WHERE last_error IS NOT NULL"
+            test_sql!(
+                "SELECT id, last_error FROM pull_requests_bookkeeping WHERE last_error IS NOT NULL"
+            )
         )
         .await,
         [],
@@ -260,10 +263,15 @@ async fn a_give_up_keeps_what_it_fetched() {
     let d = tempdir().unwrap();
     let out = d.path().join("out");
     let db = RawDb::open(&db_path_for(&out)).await.unwrap();
-    datalib_etl::run_problems::collecting(db.pool(), &StopFlag::new(), |found| async move {
-        found.listing("search starfleet/defiant", "HTTP 502");
-        Ok(())
-    })
+    datalib_etl::run_problems::collecting(
+        db.pool(),
+        &StopFlag::new(),
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| async move {
+            found.listing("search starfleet/defiant", "HTTP 502");
+            Ok(())
+        },
+    )
     .await
     .unwrap();
     db.commit_all("an earlier run").await.unwrap();
@@ -304,7 +312,7 @@ async fn a_search_that_gives_up_ends_the_step_incomplete() {
     let pb = tape(&d.path().join("one"), &[1]);
     unavailable(&pb, &search_url(DEFAULT_SCOPES[0], &Bounds::default()));
 
-    let (ran, gave_up) = noting_give_up(datalib_etl_web::retry::scope(
+    let (ran, RunEnd { gave_up, .. }) = noting_run_end(datalib_etl_web::retry::scope(
         give_up_at_once(),
         run(&out, &pb, |o| o),
     ))
@@ -312,6 +320,34 @@ async fn a_search_that_gives_up_ends_the_step_incomplete() {
     ran.expect("a give-up keeps what the run got");
     let gave_up = gave_up.expect("a search give-up is said to the step");
     assert!(gave_up.starts_with("search: "), "{gave_up}");
+    assert_eq!(problems(&out).await, [row("phase:search", "error")]);
+}
+
+/// GitHub's secondary rate limit can be a plain 403. It is a wait, like
+/// any other limit, and not the credential being refused: read as a
+/// refusal it was a warning that says to ask for access, the scope's
+/// stretch stayed unlisted, and the searches after it carried on into the
+/// same limit. Waited out past the budget, it ends the searches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_search_over_githubs_secondary_limit_is_a_wait_not_a_refusal() {
+    let d = tempdir().unwrap();
+    let out = d.path().join("out");
+    let pb = tape(&d.path().join("one"), &[1]);
+    let url = search_url(DEFAULT_SCOPES[0], &Bounds::default());
+    tape_of(&pb, &url);
+    let mut limited = json_response(&json!({
+        "message": "You have exceeded a secondary rate limit. Please wait a few minutes."
+    }));
+    limited.status = 403;
+    write_fixture(&pb, &HttpRequest::get(HttpService::Github, &url), &limited).unwrap();
+
+    let (ran, RunEnd { gave_up, .. }) = noting_run_end(datalib_etl_web::retry::scope(
+        give_up_at_once(),
+        run(&out, &pb, |o| o),
+    ))
+    .await;
+    ran.expect("a give-up keeps what the run got");
+    assert!(gave_up.is_some(), "a limit spends the retry budget");
     assert_eq!(problems(&out).await, [row("phase:search", "error")]);
 }
 

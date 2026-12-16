@@ -4,8 +4,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # it and what shape it is in. A leaf crate so that every store owner can
 # write it — the ingest framework for raw, blob and render stores, the
 # app server for its three, the run store for itself — and any reader
-# can read it without linking an owner. See src/lib.rs and
-# docs/dev/plans/schema_migrations.md §3.1.
+# can read it without linking an owner. See src/lib.rs and README.md.
 rust_library(
     name = "datalib_store_meta",
     srcs = glob(["src/**/*.rs"]),
@@ -15,6 +14,7 @@ rust_library(
     deps = [
         "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",

@@ -1,8 +1,8 @@
 //! Pure functions over what Google answered: putting the listing's
-//! unordered arrays in an order, taking the image links out of a native
-//! file, and packing the native JSON for the CAS.
+//! unordered arrays in an order, taking out of a native file what
+//! moves with nothing edited, and packing the rest for the CAS.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
 use serde_json::Value;
@@ -32,6 +32,46 @@ pub fn order_file_entry(entry: &Value) -> Value {
     out
 }
 
+/// What a listing entry says of where the file is: its `id`, its
+/// `parents`, sorted, left out for a file in no folder, and the shortcuts
+/// that point at it from `shortcuts` (by [`shortcuts_by_target`]), left
+/// out for none.
+pub fn file_parents(entry: &Value, shortcuts: &BTreeMap<String, Vec<Value>>) -> Option<Value> {
+    let id = entry.get("id")?.clone();
+    let mut out = serde_json::json!({ "id": id });
+    if let Some(parents) = order_file_entry(entry).get("parents") {
+        out["parents"] = parents.clone();
+    }
+    if let Some(found) = id.as_str().and_then(|id| shortcuts.get(id)) {
+        out["shortcuts"] = Value::Array(found.clone());
+    }
+    Some(out)
+}
+
+/// Each shortcut listing entry as `{id, parents}`, `parents` sorted, by
+/// the id of the file it points at, each file's sorted by shortcut id.
+/// An entry that names no target is left out.
+pub fn shortcuts_by_target(listed: &[Value]) -> BTreeMap<String, Vec<Value>> {
+    let mut out: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for entry in listed {
+        let target = entry
+            .pointer("/shortcutDetails/targetId")
+            .and_then(Value::as_str);
+        let (Some(target), Some(id)) = (target, entry.get("id")) else {
+            continue;
+        };
+        let mut shortcut = serde_json::json!({ "id": id });
+        if let Some(parents) = order_file_entry(entry).get("parents") {
+            shortcut["parents"] = parents.clone();
+        }
+        out.entry(target.to_string()).or_default().push(shortcut);
+    }
+    for found in out.values_mut() {
+        found.sort_by_key(|s| s["id"].to_string());
+    }
+    out
+}
+
 /// Take every image link out of a native file, as `(JSON pointer, URL)`
 /// in the order they appear: a Doc's `contentUri`s, a deck's
 /// `contentUrl`s. Google signs each afresh on every read and it expires
@@ -44,17 +84,22 @@ pub fn take_image_links(native: &mut Value) -> Vec<(String, String)> {
     out
 }
 
-/// The links [`take_image_links`] took, as the capture's volatile half:
-/// `{"image_links": {"<pointer>": "<url>"}}`, or `None` for none.
-pub fn image_links_volatile(links: &[(String, String)]) -> Option<Value> {
-    if links.is_empty() {
-        return None;
+/// What [`strip_native`] took out, as the capture's volatile half:
+/// `{"image_links": {"<pointer>": "<url>"}, "revision_id": "<token>"}`,
+/// each key left out when there is none, or `None` for neither.
+pub fn capture_volatile(links: &[(String, String)], revision_id: Option<&str>) -> Option<Value> {
+    let mut out = serde_json::Map::new();
+    if !links.is_empty() {
+        let by_pointer: serde_json::Map<String, Value> = links
+            .iter()
+            .map(|(pointer, url)| (pointer.clone(), Value::String(url.clone())))
+            .collect();
+        out.insert("image_links".into(), by_pointer.into());
     }
-    let by_pointer: serde_json::Map<String, Value> = links
-        .iter()
-        .map(|(pointer, url)| (pointer.clone(), Value::String(url.clone())))
-        .collect();
-    Some(serde_json::json!({ "image_links": by_pointer }))
+    if let Some(id) = revision_id {
+        out.insert("revision_id".into(), id.into());
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
 }
 
 fn is_image_link(key: &str, v: &Value) -> bool {
@@ -125,16 +170,18 @@ pub fn union_of_listings(a: &[Value], b: &[Value]) -> (Vec<Value>, Vec<String>) 
     (out, disagreed)
 }
 
-/// The native file's own revision token (Docs and Slides).
-pub fn native_revision_id(native: &Value) -> Option<String> {
-    native
-        .get("revisionId")
-        .and_then(Value::as_str)
-        .map(str::to_string)
+/// Take the native file's own revision token out of it (Docs and Slides).
+/// Google can answer two reads of an unedited Doc with two tokens, so
+/// left in, it would make the Doc's JSON differ.
+fn take_revision_id(native: &mut Value) -> Option<String> {
+    match native.as_object_mut()?.remove("revisionId")? {
+        Value::String(id) => Some(id),
+        _ => None,
+    }
 }
 
-/// A native file as the capture keeps it: its image links taken out, its
-/// revision token, and the rest gzipped.
+/// A native file as the capture keeps it: its image links and its
+/// revision token taken out, and the rest gzipped.
 pub struct StrippedNative {
     pub links: Vec<(String, String)>,
     pub revision_id: Option<String>,
@@ -144,7 +191,7 @@ pub struct StrippedNative {
 pub fn strip_native(bytes: &[u8]) -> anyhow::Result<StrippedNative> {
     let mut native: Value = serde_json::from_slice(bytes)?;
     let links = take_image_links(&mut native);
-    let revision_id = native_revision_id(&native);
+    let revision_id = take_revision_id(&mut native);
     let gzipped = gzip(&serde_json::to_vec(&native)?)?;
     Ok(StrippedNative {
         links,
@@ -168,6 +215,57 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Read as _;
+
+    /// Google gave one unedited Doc two `revisionId`s in turn, minutes
+    /// apart, so a re-download stored it as changed. Two reads that differ
+    /// in nothing else pack to the same blob, and the id is still read.
+    #[test]
+    fn a_new_revision_id_alone_does_not_move_the_stored_native_json() {
+        let read = |revision: &str| {
+            let native = json!({
+                "documentId": "1Picard",
+                "revisionId": revision,
+                "title": "Captain's log",
+                "body": {"content": [{"textRun": {"content": "Make it so."}}]},
+            });
+            strip_native(&serde_json::to_vec(&native).unwrap()).unwrap()
+        };
+        let (first, second) = (read("ALm37-a"), read("ALm37-b"));
+        assert_eq!(first.revision_id.as_deref(), Some("ALm37-a"));
+        assert_eq!(second.revision_id.as_deref(), Some("ALm37-b"));
+        assert_eq!(first.gzipped, second.gzipped);
+    }
+
+    /// A shortcut files the Doc it points at under the shortcut's own
+    /// folder. Two shortcuts listed in either order, and a shortcut's
+    /// `parents` in either order, store the same bytes.
+    #[test]
+    fn a_files_shortcuts_are_kept_with_its_parents_in_a_fixed_order() {
+        let listed = [
+            json!({"id": "s2", "parents": ["ready", "bridge"],
+                   "shortcutDetails": {"targetId": "doc"}}),
+            json!({"id": "s1", "parents": ["logs"],
+                   "shortcutDetails": {"targetId": "doc"}}),
+            json!({"id": "s3", "parents": ["logs"],
+                   "shortcutDetails": {"targetId": "folder"}}),
+            json!({"id": "s4", "parents": ["logs"]}),
+        ];
+        let by_target = shortcuts_by_target(&listed);
+        let mut reversed = listed.to_vec();
+        reversed.reverse();
+        assert_eq!(shortcuts_by_target(&reversed), by_target);
+        assert_eq!(
+            file_parents(&json!({"id": "doc", "parents": ["41000"]}), &by_target),
+            Some(json!({"id": "doc", "parents": ["41000"], "shortcuts": [
+                {"id": "s1", "parents": ["logs"]},
+                {"id": "s2", "parents": ["bridge", "ready"]},
+            ]}))
+        );
+        assert_eq!(
+            file_parents(&json!({"id": "other"}), &by_target),
+            Some(json!({"id": "other"}))
+        );
+    }
 
     #[test]
     fn sets_are_ordered_whatever_order_they_came_in() {

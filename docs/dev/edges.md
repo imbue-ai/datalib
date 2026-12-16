@@ -1,80 +1,74 @@
 # `edges` — directed links between source and destination anchors
 
 `edges` stores directed links between documents, or between spans
-inside documents. The schema is the `EdgeRow` struct in
-`datalib/backend/schema/src/edges.rs` (DDL via
-`#[derive(PortableTable)]`). A renderer returns a document's outgoing
-edges on `RenderedMarkdown::edges`; they are stored in the source's
-render store beside its rows, and the `grid_index` step copies them into
-`<root>/unified_document_index/grid_index/db.doltlite_db` beside `grid_rows` and
-`markdowns` (`init_schema` in
-`datalib/backend/etl/render/src/grid_index.rs` creates the table).
+inside documents. A renderer returns a document's outgoing edges on
+`RenderedDocument::edges`, and they are kept beside its nodes, in the
+source's render store and in the grid index
+([`datalib_nodes.md`](datalib_nodes.md)). The row is the `EdgeRow` struct
+in `datalib/backend/schema/src/edges.rs`.
 
 ## Data model
 
 One row =
-`(src_markdown_uuid, src_anchor_uuid?, dst_markdown_uuid, dst_anchor_uuid?, label?)`.
+`(src_document_uuid, src_anchor_uuid?, dst_document_uuid, dst_anchor_uuid?, label?, kind)`.
 The src and dst sides are symmetric: each can be a whole document
 (anchor is NULL) or a span inside one (anchor is the value the renderer
-baked into the body as `data-section-uuid`). The primary key
-(`edge_uuid`) is `datalib_id::edge_id` over that tuple, so re-rendering
-is idempotent. A document owns the edges whose `src_markdown_uuid` is
-its own: the `grid_index` step deletes them and inserts the new set
-each time it loads that document. The id carries the stamp of its
-source end; see [`entity_ids.md` § "The layout"](entity_ids.md#the-layout-the-stamp-first-then-the-hash).
+baked into the body as `data-section-uuid`). The primary key,
+`edge_uuid`, is `datalib_id::edge_id` over that tuple less `kind`, so
+re-rendering is idempotent. Its leading bits are its source end's
+stamp (the anchor's, else the document's), so an edge is stored beside
+the row it leaves from. A document owns the edges whose
+`src_document_uuid` is its own: each time the document is stored, its
+old set is replaced.
+
+`kind` says what the edge means, an `EdgeKind` stored as its number:
+`Link` (0), a link the page draws, or `ReplyTo` (1), an
+item that answers another. A number is never reused. The grid index
+also holds `edge_kinds` (`kind`, `name`), the word for each number,
+written from the enum every time the index opens.
 
 ## Producers
 
-Only **Perseus** (`datalib/backend/etl/providers/perseus_render/`,
-`chapter_edges`) writes edges, and only for an edition named in an
+**chat-common** writes a `ReplyTo` edge from each message that answers
+another in the same document (`NormalizedChatItem::reply_to`): a
+quote-reply, an email's `In-Reply-To`. Both anchors are messages.
+
+**forge-render-common** (GitHub, GitLab) writes a `ReplyTo` edge from
+each comment that answers another on the same pull request or merge
+request (`tree::reply_edges`). Both anchors are comments.
+
+**calendar-common** links a recurring series to each changed
+occurrence, and the occurrence back to its series (`Link`, labelled
+with the occurrence's or series' title).
+
+**Perseus** (`datalib/backend/etl/providers/perseus_render/`,
+`chapter_edges`) writes `Link` edges for an edition named in an
 `alignment_pairs` entry. Per chapter document it emits:
 
 - one doc-level edge to the same chapter in each counterpart edition.
-  Its `label` is the counterpart edition's short id, which the UI shows
-  as the link text (see "Label conventions").
+  Its `label` is the counterpart edition's short id.
 - one `bilingual-alignment` edge per aligned sentence pair, from the
   sentence span on this side to the sentence span on the other.
 
-Every other provider leaves the table empty.
-
 ### Label conventions
 
-The destinations list at the top of a document uses `label` as the link
-text when present, then the destination's title, then its bare uuid.
-When both label and title are set and differ, the title follows in
-parentheses; the title is also the link's hover tooltip. So set `label`
-to what a person should read in that list — a short handle, not a
-taxonomy tag.
-
-Span-source edges (`src_anchor_uuid` set) are not listed; they show as
-clickable spans in the body, so their `label` can be metadata
+A document's whole-document links are listed by their `label`, else the
+destination's title. So set `label` to what a person should read there: a
+short handle, not a taxonomy tag. An edge with a `src_anchor_uuid` is a
+clickable span in the body instead, so its `label` can be metadata
 (`bilingual-alignment`).
 
-## Consumers
-
-- `GET /applet/unified_document_index/chat/{markdown_uuid}` returns
-  `outgoing_edges`, each joined with the destination's title
-  (`dst_title`).
-- `DocCard.ce.vue` lists the whole-doc outgoing edges at the top of the
-  preview.
-- `ChatBody.ce.vue` marks every `[data-section-uuid]` that matches an
-  edge's `src_anchor_uuid` with `.edge-source`. A click opens the
-  destination card with `dst_anchor_uuid` as the scroll-and-highlight
-  target; hovering lights the destination span in any open card that
-  shows it.
+`ReplyTo` edges are not drawn. They are the one place the index records
+which message answers which, for a query a person or an agent writes:
+`SELECT … FROM edges WHERE kind = 1` over the grid index
+([applets](../user/applets.md) has the route).
 
 ## Limitations
 
-1. **Overlapping span sources are not handled.** Two decorated spans
-   whose text overlaps are each decorated on their own, and the nested
-   styling may look odd. Producers should avoid overlap.
-2. **One edge per source span.** `ChatBody` keeps the first edge per
-   `src_anchor_uuid` in `outgoing_edges` order, and the query has no
-   `ORDER BY`, so which one wins is unspecified. A span with several
-   outgoing edges links to one of them.
-3. **`label` drives nothing but the link text.** No filtering, grouping
-   or icon is keyed off it.
-4. **No incoming-edges view.** The data is there
-   (`WHERE dst_markdown_uuid = ?`), but no endpoint or card reads it.
-
-Update this list when you lift one of these.
+1. **Overlapping source spans are not handled.** Each is decorated on its
+   own, and the nested styling may look odd, so a producer should avoid
+   them.
+2. **One edge per source span is followed.** When a span has several, which
+   one wins is unspecified.
+3. **Nothing lists a document's incoming edges.** The data is there
+   (`WHERE dst_document_uuid = ?`).

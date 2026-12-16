@@ -1,8 +1,10 @@
-load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
+load("@bazel_lib//lib:copy_file.bzl", "copy_file")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 
 exports_files([
+    "build-signed-app.sh",  # read by //tools:build_signed_app_test
     "deny.toml",  # read by //tools:license_lists_test
+    "pnpm-lock.yaml",  # read by //:fetch_tauri_cli_test
     "rust-toolchain.toml",  # read by //tools:version_pins_test
 ])
 
@@ -13,7 +15,7 @@ exports_files([
 #
 # That leaves its logic outside `bazelisk test //...`, which AGENTS.md
 # calls the source of truth. `src/launcher.rs` is the part where that
-# matters — which data roots the welcome screen offers, and where a new
+# matters — which data roots the libraries screen offers, and where a new
 # one goes — so it is written free of `tauri` and compiled a second
 # time here, as its own crate, purely to run the tests inside it. The
 # shipping build still compiles it as a module of the shell; this
@@ -31,6 +33,18 @@ rust_test(
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
     ],
+)
+
+# Same arrangement for `src/deep_link.rs`: what a `datalib:` link another
+# app opened asks for, which library it is in, and the address it opens.
+# Nothing in it may reference `tauri`.
+rust_test(
+    name = "deep_link_test",
+    size = "small",
+    srcs = ["src/deep_link.rs"],
+    crate_root = "src/deep_link.rs",
+    edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
 )
 
 # Same arrangement for `src/zoom.rs`: the View menu's zoom levels and
@@ -56,11 +70,93 @@ rust_test(
     deps = ["@datalib_crates//:tempfile"],
 )
 
+# Same arrangement for `src/backend_output.rs`: how the URL and the output
+# of the shell's backend reach it, and what is left of neither on disk.
+# Nothing in it may reference `tauri`.
+rust_test(
+    name = "backend_output_test",
+    size = "small",
+    srcs = ["src/backend_output.rs"],
+    crate_root = "src/backend_output.rs",
+    edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
+)
+
+# Same arrangement for `src/protected.rs`: where the protected folder
+# is, which libraries are in it, and the latchkey store made for them.
+# Nothing in it may reference `tauri`.
+rust_test(
+    name = "protected_test",
+    size = "small",
+    srcs = ["src/protected.rs"],
+    compile_data = ["tauri.conf.json"],
+    crate_root = "src/protected.rs",
+    edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
+)
+
+# Same arrangement for `src/encrypted.rs`: what `hdiutil` is run with for
+# an encrypted library, what its answers mean, the recovery key and the
+# unlock file. Nothing in it may reference `tauri`.
+rust_test(
+    name = "encrypted_test",
+    size = "small",
+    srcs = ["src/encrypted.rs"],
+    crate_root = "src/encrypted.rs",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+    ],
+)
+
+# Same arrangement for `src/navigation.rs`: which pages a window of the
+# app may show, and which links go to the OS. Nothing in it may
+# reference `tauri`.
+rust_test(
+    name = "navigation_test",
+    size = "small",
+    srcs = ["src/navigation.rs"],
+    crate_root = "src/navigation.rs",
+    edition = "2021",
+    deps = ["@datalib_crates//:url"],
+)
+
+# What `tauri.conf.json` lets a page of the app do. The shell is not
+# built by Bazel, so this is the only check on its webview settings.
+rust_test(
+    name = "webview_policy_test",
+    size = "small",
+    srcs = ["tests/webview_policy.rs"],
+    compile_data = [
+        "launcher-dist/index.html",
+        "tauri.conf.json",
+    ],
+    crate_root = "tests/webview_policy.rs",
+    edition = "2021",
+)
+
+# That every command `src/main.rs` registers is declared in `build.rs`
+# and granted by a capability. Tauri refuses any other with "not allowed
+# by ACL", and logs nothing.
+rust_test(
+    name = "app_commands_test",
+    size = "small",
+    srcs = ["tests/app_commands.rs"],
+    compile_data = glob(["capabilities/*.json"]) + [
+        "build.rs",
+        "launcher-dist/index.html",
+        "src/main.rs",
+    ],
+    crate_root = "tests/app_commands.rs",
+    edition = "2021",
+)
+
 # The Node runtime that ships inside the .app, copied out of the
 # rules_nodejs toolchain repo so it lands at a predictable
 # `bazel-bin/datalib/tauri/` path — the same convention
-# `tauri.conf.json`'s beforeBuildCommand already uses for the seven
-# backend binaries it stages.
+# `tauri.conf.json`'s beforeBuildCommand already uses for the backend
+# binaries it stages.
 #
 # The copy is what buys the predictable path: `@nodejs_host//:node_bin`
 # lives in an external repo whose bzlmod-mangled name has no stable

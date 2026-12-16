@@ -28,7 +28,7 @@ async fn fetch_framed_by(
     let db_path = tempfile::TempDir::with_prefix("datalib-http-csp-itest-")
         .expect("create tempdir")
         .keep()
-        .join("backend_index.doltlite_db");
+        .join("backend_index.sqlite");
     let root: Arc<PathBuf> = Arc::new(db_path.parent().unwrap().to_path_buf());
     let app = AppStore::open(root.as_path())
         .await
@@ -38,6 +38,7 @@ async fn fetch_framed_by(
         sync: datalib_http::supervisor::SyncControl::new(root.clone()),
         app: Arc::new(app),
         root_tx: tokio::sync::broadcast::channel(16).0,
+        echoes: Default::default(),
         // No sampler running here, so the monitor is empty and every
         // tree reports as absent — the state a root nobody has walked
         // is in.
@@ -51,6 +52,7 @@ async fn fetch_framed_by(
         )),
         api_token: ApiToken::from_value(TOKEN, root.as_path()),
         frame_ancestors,
+        allowed_hosts: Default::default(),
     };
     let req = Request::get(path)
         .header("x-datalib-token", TOKEN)
@@ -153,7 +155,7 @@ async fn the_app_page_carries_its_csp() {
 async fn named_frame_ancestors_replace_none_and_nothing_else() {
     let (status, alone, _) = fetch_with_headers("/").await;
     assert_eq!(status, StatusCode::OK);
-    let studio = "http://localhost:* https://*.localhost:* https://studio.imbue.com";
+    let studio = "http://localhost:* https://*.localhost:* https://chrome.example";
     let (status, framed, html) = fetch_framed_by("/", FrameAncestors::parse(studio).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<div id=\"app\">"), "not the app shell");
@@ -199,12 +201,12 @@ async fn the_dactal_page_still_carries_its_csp() {
     // <script src="https://dactal.org/…"> injections in
     // dactal_utils.js:325 and :381; `connect-src 'none'` kills the
     // fetch() in :393 that feeds `new Function` — and every other
-    // request, since the page's rows arrive by message from the host.
+    // request, since the page's rows arrive by message from the host. No
+    // 'unsafe-eval': a query can come from a link, and must not run as code.
     assert_eq!(
         directive(&html, "script-src"),
-        "script-src 'self' 'unsafe-eval'",
-        "script-src must stay 'self' — plus 'unsafe-eval', which the \
-         query language genuinely needs. Full policy:\n{}",
+        "script-src 'self'",
+        "script-src must stay 'self', with no 'unsafe-eval'. Full policy:\n{}",
         csp_of(&html)
     );
     assert_eq!(

@@ -1,23 +1,26 @@
-//! The server's side of the supervisor loop (`docs/dev/plans/supervisor.md`
-//! §2.8): it holds `runner-lock` for as long as it is up, runs the loop
-//! whenever a request or a reset or purge is open, and between busy
-//! periods settles a step turned off or on into the record. The first time
-//! a build runs on the root it asks every step to migrate before the first
-//! request (`docs/dev/plans/upgrade_on_launch.md`).
+//! The server's side of the supervisor loop (`dag/README.md`
+//! §"Two locks, two files"): it keeps `datalib-pipeline serve` running as
+//! a child for as long as it is up, keeps what the child says on its
+//! stderr that no store holds — the prepare pass, whether a sync is
+//! running — and is how the handlers write the rows anyone may write
+//! in `system/supervisor.sqlite` (`requests`, `turned_off`, `jobs`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use datalib_dag::config::{ConfigCheck, DagConfig};
-use datalib_dag::supervisor::announce::Listener;
-use datalib_dag::supervisor::host;
-use datalib_dag::supervisor::reload::ConfigFile;
-use datalib_dag::supervisor::store::{RequestOutcome, Store, WipeKind};
-use datalib_dag::supervisor::wipe::tree_group;
-use datalib_dag::{EventSink, Runner};
+use datalib_config::tree_group;
+use datalib_config::DagConfig;
+use datalib_step_graph::config_check::load_config;
+use datalib_supervisor_store::announce::Listener;
+use datalib_supervisor_store::pass::PassRow;
+use datalib_supervisor_store::serve_event::ServeEvent;
+use datalib_supervisor_store::store::{JobKind, Store};
+use rustix::process::{Pid, Signal};
+use tokio::io::AsyncBufReadExt;
 use tokio::sync::{watch, OnceCell};
 
 /// Whether a reset or purge is done, or still waits for its steps to stop.
@@ -31,34 +34,45 @@ pub enum WipeAnswer {
 /// "queued": long enough for its steps to stop and the loop to do it.
 const WIPE_WAIT: Duration = Duration::from_secs(10);
 
-/// The launch's migrate pass, as `/api/config` reports it.
+/// The upgrade at this server's start, as `/api/config` reports it: the
+/// prepare pass's job, open until the pass is over and every step it
+/// marked `needs_rerun` has run again or been turned off.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Upgrade {
-    /// The pass is running: nothing syncs until it is done.
+    /// The upgrade is not over; what the app shows may be incomplete.
+    pub upgrading: bool,
+    /// The pass is running: a step it has not reached, and what reads
+    /// one, waits for it.
     pub migrating: bool,
-    /// This server has run its pass, or found it had none to run. False
-    /// until it holds the runner lock, which another process may hold.
+    /// This server's runner has run its pass, or found it had none to
+    /// run. False until the runner holds the runner lock, which another
+    /// process may hold.
     pub settled: bool,
-    /// Every step the pass asks, in the order it asks them.
-    pub steps: Vec<MigrateRow>,
+    /// The request the loop opened to re-run what the pass marked, while
+    /// it is open: every step it reaches, the index below them included,
+    /// runs before the upgrade is over, and every other request waits
+    /// for it.
+    pub request: Option<String>,
+    /// Every step the pass runs `--prepare` for, in the order it runs
+    /// them.
+    pub steps: Vec<PassRow>,
 }
 
+/// The newest "Compact the library" this server has seen asked for, as
+/// `/api/config` reports it: the same rows as the prepare pass, each with
+/// what its store gave back.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct MigrateRow {
-    pub step: String,
-    pub state: MigrateState,
+pub struct Compaction {
+    pub id: String,
+    /// `collect`, or `compact` when old versions of derived data go.
+    pub kind: JobKind,
+    /// The loop is still on it.
+    pub running: bool,
+    /// Why it was not done, once it is over.
     pub error: Option<String>,
-}
-
-/// How the migrate pass stands with one step. Mirrored by hand in
-/// `datalib/ui/src/api.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MigrateState {
-    Waiting,
-    Running,
-    Done,
-    Failed,
+    /// Every step it runs with `--compact` or `--collect`, in order;
+    /// empty until the loop starts on it.
+    pub steps: Vec<PassRow>,
 }
 
 /// How the rest of the server reaches the loop: whether a sync is
@@ -66,11 +80,18 @@ pub enum MigrateState {
 #[derive(Clone)]
 pub struct SyncControl {
     root: Arc<PathBuf>,
+    /// This server's runner holds `runner-lock`.
     runs_the_loop: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
-    upgrade: Arc<Mutex<Upgrade>>,
+    /// Why nothing can sync from this server: no runner found, or one
+    /// that keeps stopping. Every Sync button says it.
+    trouble: Arc<Mutex<Option<String>>>,
+    /// When this server started, stamped as the loop's store stamps a
+    /// row: a prepare pass, compaction or collection opened before it is
+    /// not this server's to report.
+    started_at_utc: Arc<String>,
     /// The handlers' own connection, beside the loop's.
-    mailbox: Arc<OnceCell<Store>>,
+    supervisor_store: Arc<OnceCell<Store>>,
     stop: Arc<watch::Sender<bool>>,
     exited: Arc<watch::Sender<bool>>,
 }
@@ -82,33 +103,84 @@ impl SyncControl {
             root,
             runs_the_loop: Arc::new(AtomicBool::new(false)),
             busy: Arc::new(AtomicBool::new(false)),
-            upgrade: Arc::new(Mutex::new(Upgrade::default())),
-            mailbox: Arc::new(OnceCell::new()),
+            trouble: Arc::new(Mutex::new(None)),
+            started_at_utc: Arc::new(datalib_supervisor_store::store::now_utc()),
+            supervisor_store: Arc::new(OnceCell::new()),
             stop: Arc::new(watch::channel(false).0),
             exited: Arc::new(watch::channel(false).0),
         }
     }
 
-    /// Is a sync running on this root? This server's answer while it runs
-    /// the loop; before it has the lock, whether anyone holds it — a
-    /// `datalib-dag` that was running when the server started.
+    /// Is a sync running on this root? While this server's runner holds
+    /// the lock, whether that runner last reported a run under way;
+    /// before that, whether anyone holds it — a `datalib-pipeline` that
+    /// was running when the server started.
     pub fn running(&self) -> bool {
         if self.runs_the_loop.load(Ordering::SeqCst) {
             self.busy.load(Ordering::SeqCst)
         } else {
-            datalib_dag::lock::runner_is_held(&self.root)
+            datalib_supervisor_store::lock::runner_is_held(&self.root)
         }
     }
 
-    pub fn upgrade(&self) -> Upgrade {
-        self.upgrade
+    /// The prepare pass of the loop running since this server started,
+    /// as the store holds it: its row in `jobs`, open while it runs, with
+    /// a row in `job_steps` per step it runs `--prepare` for.
+    pub async fn upgrade(&self) -> anyhow::Result<Upgrade> {
+        let store = self.supervisor_store().await?;
+        let Some(job) = store.latest_prepare_since(&self.started_at_utc).await? else {
+            return Ok(Upgrade::default());
+        };
+        let open = job.closed.is_none();
+        let request = match job.request.as_deref().filter(|_| open) {
+            Some(id) => store.request(id).await?.filter(|r| r.closed.is_none()),
+            None => None,
+        };
+        Ok(Upgrade {
+            upgrading: open,
+            migrating: open && job.request.is_none(),
+            settled: !open || job.request.is_some(),
+            request: request.map(|r| r.id),
+            steps: store.job_steps(&job.id).await?,
+        })
+    }
+
+    /// Why nothing can sync from this server, when nothing can.
+    pub fn trouble(&self) -> Option<String> {
+        self.trouble
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
 
-    pub async fn mailbox(&self) -> anyhow::Result<&Store> {
-        self.mailbox
+    fn set_trouble(&self, why: Option<String>) -> bool {
+        let mut trouble = self.trouble.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = *trouble != why;
+        *trouble = why;
+        changed
+    }
+
+    /// The newest compaction or collection opened since this server
+    /// started, with how each of its steps stands.
+    pub async fn compaction(&self) -> anyhow::Result<Option<Compaction>> {
+        let store = self.supervisor_store().await?;
+        let Some(wipe) = store.latest_shrink_since(&self.started_at_utc).await? else {
+            return Ok(None);
+        };
+        let Some(kind) = wipe.kind else {
+            return Ok(None);
+        };
+        Ok(Some(Compaction {
+            steps: store.job_steps(&wipe.id).await?,
+            id: wipe.id,
+            kind,
+            running: wipe.closed.is_none(),
+            error: wipe.closed.flatten(),
+        }))
+    }
+
+    pub async fn supervisor_store(&self) -> anyhow::Result<&Store> {
+        self.supervisor_store
             .get_or_try_init(|| Store::open(&self.root))
             .await
     }
@@ -117,11 +189,12 @@ impl SyncControl {
     /// emptiness reaches the grid. The loop does it as soon as the targets
     /// have stopped, whatever else is syncing.
     pub async fn reset(&self, targets: &[String], by: &str) -> Result<WipeAnswer, String> {
-        self.wipe(WipeKind::Reset, targets, by).await
+        self.wipe(JobKind::Reset, targets, by).await
     }
 
     /// Delete the trees of `groups`, which the config no longer names, and
-    /// forget their steps ever ran, so a group re-added under the same id
+    /// their steps' rows in the loop's `steps` table, so a group re-added
+    /// under the same id
     /// starts from nothing. Checked against the config at once; done by the
     /// loop as soon as the groups' steps have stopped.
     pub async fn purge(&self, groups: &[String], by: &str) -> Result<WipeAnswer, String> {
@@ -129,59 +202,78 @@ impl SyncControl {
         if let Some(why) = purge_refusal(&checked.cfg, groups) {
             return Err(why);
         }
-        self.wipe(WipeKind::Purge, groups, by).await
+        self.wipe(JobKind::Purge, groups, by).await
     }
 
-    /// Fold away the history of `targets`, or of every step that takes the
-    /// verb when it names none, holding them and what reads them meanwhile.
-    pub async fn compact(&self, targets: &[String], by: &str) -> Result<WipeAnswer, String> {
-        self.wipe(WipeKind::Compact, targets, by).await
+    /// Give back the disk no commit reaches in the stores of `targets`, or
+    /// of every step that takes the verb when it names none, writing each
+    /// back in order; with `drop_old_versions_on_derived_data`, fold each
+    /// render store's history first. The loop starts none of them, nor what reads them,
+    /// meanwhile.
+    pub async fn compact(
+        &self,
+        targets: &[String],
+        drop_old_versions_on_derived_data: bool,
+        by: &str,
+    ) -> Result<WipeAnswer, String> {
+        let kind = if drop_old_versions_on_derived_data {
+            JobKind::Compact
+        } else {
+            JobKind::Collect
+        };
+        self.wipe(kind, targets, by).await
     }
 
-    /// Ask the loop for a wipe and wait, up to [`WIPE_WAIT`], for it to
-    /// say how it went.
+    /// Write a row to the `jobs` table and wait, up to [`WIPE_WAIT`], for
+    /// the loop to close it. Whichever process runs the loop carries it
+    /// out.
     async fn wipe(
         &self,
-        kind: WipeKind,
+        kind: JobKind,
         targets: &[String],
         by: &str,
     ) -> Result<WipeAnswer, String> {
-        if !self.runs_the_loop.load(Ordering::SeqCst) {
-            return Err(format!(
-                "another process is running syncs on this root; {} once it is done",
-                match kind {
-                    WipeKind::Reset => "reset",
-                    WipeKind::Purge => "delete",
-                    WipeKind::Compact => "compact",
-                }
-            ));
-        }
-        let store = self.mailbox().await.map_err(|e| format!("{e:#}"))?;
+        self.wipe_waiting(kind, targets, by, WIPE_WAIT).await
+    }
+
+    async fn wipe_waiting(
+        &self,
+        kind: JobKind,
+        targets: &[String],
+        by: &str,
+        wait: Duration,
+    ) -> Result<WipeAnswer, String> {
+        let store = self
+            .supervisor_store()
+            .await
+            .map_err(|e| format!("{e:#}"))?;
         // Made before the row, so the loop's close is not missed.
         let mut listener = Listener::new(store, "a wipe's answer");
         let id = store
-            .open_wipe(kind, targets, by)
+            .open_job(kind, targets, by)
             .await
             .map_err(|e| format!("{e:#}"))?;
         let answer = async {
             loop {
-                let row = store.wipe(&id).await.map_err(|e| format!("{e:#}"))?;
+                let row = store.job(&id).await.map_err(|e| format!("{e:#}"))?;
                 if let Some(closed) = row.and_then(|r| r.closed) {
                     return closed.map_or(Ok(()), Err);
                 }
                 listener.next().await;
             }
         };
-        match tokio::time::timeout(WIPE_WAIT, answer).await {
+        match tokio::time::timeout(wait, answer).await {
             Ok(Ok(())) => Ok(WipeAnswer::Done),
             Ok(Err(why)) => Err(why),
             Err(_) => Ok(WipeAnswer::Queued),
         }
     }
 
-    /// Stop the loop's steps (SIGINT each, and their requests stay open
-    /// for the next boot) and wait, up to `within`, for it to let go.
-    /// Whether it did.
+    /// Stop the runner (SIGTERM: it interrupts its steps, and their
+    /// requests stay open for the next boot) and wait, up to `within`,
+    /// for it to exit. Whether it did. One that has not is left to see
+    /// this server go: its parent pipe closes, and it stops its steps and
+    /// kills what is left after their grace.
     pub async fn shutdown(&self, within: Duration) -> bool {
         let _ = self.stop.send(true);
         let mut exited = self.exited.subscribe();
@@ -194,134 +286,169 @@ impl SyncControl {
 /// What the host runs the loop with.
 pub struct HostConfig {
     pub control: SyncControl,
+    /// The `datalib-pipeline` binary ([`crate::binaries::resolve_pipeline_bin`]);
+    /// with none, nothing syncs and every Sync button says why.
+    pub pipeline: Option<PathBuf>,
     /// The step binaries' directory, ahead of the config's `binary_dir`.
     pub binary_dir: Option<PathBuf>,
-    /// Every busy period's "now", in place of the clock: what
-    /// `datalib-dag --now` is to one run. For fixtures, whose output must
+    /// Every run's "now", in place of the clock: what
+    /// `datalib-pipeline --now` is to one run. For fixtures, whose output must
     /// not depend on the day they were built.
     pub now: Option<String>,
-    /// Where the migrate pass says it moved, so the page asks again.
-    pub announce: Option<crate::watch::RootTx>,
+    /// The channel to `/api/sync/stream`, where a change to the Manage
+    /// rows is sent, so the page fetches them again.
+    pub stream: Option<crate::watch::RootTx>,
+    /// Told each time the runner writes to the run store.
+    pub nudge: Option<crate::watch::Nudge>,
 }
 
+/// What the Sync buttons say when no runner was found.
+const NO_PIPELINE: &str = "Syncing is unavailable: no datalib-pipeline was found next to \
+     datalib-http (or at $DATALIB_PIPELINE_BIN, in $DATALIB_BINARY_DIR or on PATH).";
+
+/// A runner that lived this long was working, and its next death starts
+/// the count of deaths in a row again.
+const HEALTHY_FOR: Duration = Duration::from_secs(60);
+
+/// After this many deaths in a row, every Sync button says the runner
+/// keeps stopping.
+const TROUBLE_AFTER: u32 = 3;
+
+/// The wait before restarting a runner after its `n`th death in a row:
+/// one second, doubling, at most a minute.
+fn backoff(deaths: u32) -> Duration {
+    Duration::from_secs(1u64 << deaths.saturating_sub(1).min(6)).min(Duration::from_secs(60))
+}
+
+/// Keep `datalib-pipeline serve` running on this root until
+/// [`SyncControl::shutdown`], restarting it when it dies, and keep what
+/// it says for the handlers.
 pub async fn run(cfg: HostConfig) {
     let control = cfg.control.clone();
-    host(&cfg).await;
+    let mut stop = control.stop.subscribe();
+    let Some(bin) = cfg.pipeline.clone() else {
+        tracing::error!("{NO_PIPELINE}");
+        control.set_trouble(Some(NO_PIPELINE.to_string()));
+        let _ = stop.wait_for(|stopped| *stopped).await;
+        let _ = control.exited.send(true);
+        return;
+    };
+    let mut deaths = 0u32;
+    while !*stop.borrow() {
+        let started = Instant::now();
+        let ended = run_child(&bin, &cfg, &mut stop).await;
+        control.runs_the_loop.store(false, Ordering::SeqCst);
+        control.busy.store(false, Ordering::SeqCst);
+        let why = match ended {
+            Ok(()) => break,
+            Err(why) => why,
+        };
+        if started.elapsed() >= HEALTHY_FOR {
+            deaths = 0;
+        }
+        deaths += 1;
+        let wait = backoff(deaths);
+        tracing::error!(
+            deaths,
+            "supervisor: datalib-pipeline serve stopped ({why}); starting it again in {wait:?}"
+        );
+        if deaths >= TROUBLE_AFTER
+            && control.set_trouble(Some(format!(
+                "Syncing is unavailable: the runner keeps stopping ({why}). \
+                 The log has each time it stopped."
+            )))
+        {
+            control.rows_changed(cfg.stream.as_ref());
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = stop.wait_for(|stopped| *stopped) => break,
+        }
+    }
     let _ = control.exited.send(true);
 }
 
-async fn host(cfg: &HostConfig) {
-    let root = cfg.control.root.clone();
-    let mut stop = cfg.control.stop.subscribe();
-    let store = match Store::open(&root).await {
-        Ok(store) => store,
-        Err(e) => {
-            tracing::error!(
-                "supervisor: cannot open the request store, so nothing will sync: {e:#}"
-            );
-            return;
-        }
+/// Run one `datalib-pipeline serve` until it exits. `Ok` when it exited
+/// because this server asked it to stop; otherwise why it died.
+async fn run_child(
+    bin: &Path,
+    cfg: &HostConfig,
+    stop: &mut watch::Receiver<bool>,
+) -> Result<(), String> {
+    let control = &cfg.control;
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.arg("serve").arg(control.root.as_path());
+    if let Some(dir) = &cfg.binary_dir {
+        cmd.arg("--binary-dir").arg(dir);
+    }
+    if let Some(now) = &cfg.now {
+        cmd.arg("--now").arg(now);
+    }
+    datalib_env::inherit_for_runner(cmd.as_std_mut());
+    // A group of its own, so a terminal's Ctrl-C reaches only this
+    // server, which stops the runner itself rather than see it die.
+    std::os::unix::process::CommandExt::process_group(cmd.as_std_mut(), 0);
+    // stdin is a liveness pipe, never written: however this server ends,
+    // the kernel closes it, and the runner stops its steps and exits
+    // (`datalib_parent_watch`).
+    cmd.env(datalib_parent_watch::ENV_VAR, "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
+    let Some(stderr) = child.stderr.take() else {
+        return Err("its stderr was not captured".into());
     };
-    let mut listener = Listener::new(&store, "the server's loop");
-    let Some(_lock) = take_the_lock(cfg, &mut listener, &mut stop).await else {
-        store.close().await;
-        return;
-    };
-    cfg.control.runs_the_loop.store(true, Ordering::SeqCst);
-    match host::take_over(&store, &root).await {
-        Ok(taken) => {
-            if let Some(run) = &taken.closed_run {
-                tracing::warn!(
-                    run,
-                    invocations = taken.closed_invocations,
-                    "supervisor: closed a run a dead loop left open"
-                );
+    let mut lines = tokio::io::BufReader::new(stderr).lines();
+    // What it printed that was not an event: a panic, or why it would not
+    // start. The last few say why it died.
+    let mut said: VecDeque<String> = VecDeque::new();
+    let mut stopping = false;
+    loop {
+        tokio::select! {
+            line = lines.next_line() => match line {
+                Ok(Some(line)) => match serde_json::from_str::<ServeEvent>(&line) {
+                    Ok(event) => control.hear(event, cfg.stream.as_ref(), cfg.nudge.as_ref()),
+                    Err(_) => {
+                        tracing::warn!("datalib-pipeline serve: {line}");
+                        said.push_back(line);
+                        if said.len() > 5 {
+                            said.pop_front();
+                        }
+                    }
+                },
+                Ok(None) | Err(_) => break,
+            },
+            _ = stop.wait_for(|stopped| *stopped), if !stopping => {
+                stopping = true;
+                // The child this function started and has not yet reaped,
+                // so the pid is still its.
+                if let Some(pid) = child
+                    .id()
+                    .and_then(|p| i32::try_from(p).ok())
+                    .and_then(Pid::from_raw)
+                {
+                    let _ = rustix::process::kill_process(pid, Signal::TERM);
+                }
             }
         }
-        Err(e) => tracing::error!("supervisor: could not take over from the last loop: {e:#}"),
     }
-    migrate_on_launch(cfg, &store).await;
-    cfg.control
-        .upgrade
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .settled = true;
-    if let Some(tx) = &cfg.announce {
-        let _ = tx.send(crate::watch::RootEvent::UpgradeChanged.into());
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("could not wait for it: {e}"))?;
+    if stopping {
+        return Ok(());
     }
-    tracing::info!("supervisor: running the loop on {}", root.display());
-    host::run_idle(&store, &mut listener, &mut ServerPeriods { cfg }, &mut stop).await;
-    store.close().await;
+    let last = said.back().map(|l| format!(": {l}")).unwrap_or_default();
+    Err(format!("{status}{last}"))
 }
 
-struct ServerPeriods<'a> {
-    cfg: &'a HostConfig,
-}
-
-impl host::Periods for ServerPeriods<'_> {
-    async fn busy_period(&mut self, store: &Store) {
-        serve_period(self.cfg, store).await;
-    }
-
-    async fn settle(&mut self, store: &Store) -> Option<BTreeMap<String, String>> {
-        settle(&self.cfg.control.root, store).await
-    }
-}
-
-/// The first time this build runs on the root, ask every step that takes
-/// the verb to migrate, one at a time, before the loop takes any request:
-/// no render then reads a raw store in an old shape. What a step cannot
-/// migrate in place it answers `needs_rerun`, which the page offers to run.
-/// A request opened meanwhile waits for the loop. A step that fails is
-/// reported and the rest go on.
-async fn migrate_on_launch(cfg: &HostConfig, store: &Store) {
-    let root = cfg.control.root.clone();
-    let Ok(checked) = load_config(&root) else {
-        return;
-    };
-    let build = datalib_dag::supervisor::upgrade::this_build();
-    match store.launch_pass_done(&build).await {
-        Ok(false) => {}
-        Ok(true) => return,
-        Err(e) => {
-            tracing::error!("supervisor: could not read the launch passes, so none runs: {e:#}");
-            return;
-        }
-    }
-    let asked = datalib_dag::supervisor::upgrade::steps_to_ask(&checked.graph);
-    tracing::info!(
-        build,
-        steps = asked.len(),
-        "supervisor: asking each step to migrate for this build"
-    );
-    let set = |f: &dyn Fn(&mut Upgrade)| {
-        f(&mut cfg
-            .control
-            .upgrade
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()));
-        if let Some(tx) = &cfg.announce {
-            let _ = tx.send(crate::watch::RootEvent::UpgradeChanged.into());
-        }
-    };
-    set(&|u| {
-        *u = Upgrade {
-            migrating: true,
-            settled: false,
-            steps: asked
-                .iter()
-                .map(|step| MigrateRow {
-                    step: step.clone(),
-                    state: MigrateState::Waiting,
-                    error: None,
-                })
-                .collect(),
-        }
-    });
-    // Every row's Sync is disabled while the pass runs and enabled after:
-    // a change to the rows as much as to `upgrade`.
-    let rows_changed = || {
-        if let Some(tx) = &cfg.announce {
+impl SyncControl {
+    fn rows_changed(&self, stream: Option<&crate::watch::RootTx>) {
+        if let Some(tx) = stream {
             let _ = tx.send(
                 crate::watch::RootEvent::TableChanged {
                     table: crate::watch::Table::ManageRows,
@@ -329,216 +456,31 @@ async fn migrate_on_launch(cfg: &HostConfig, store: &Store) {
                 .into(),
             );
         }
-    };
-    rows_changed();
-    cfg.control.busy.store(true, Ordering::SeqCst);
-    let run_id = datalib_dag::scheduler::new_run_id();
-    let now = now(cfg);
-    let runner = host::step_env(
-        &checked.cfg,
-        cfg.binary_dir.as_deref(),
-        &extra_path(&root),
-        &now,
-        &run_id,
-    )
-    .map(|env| {
-        let sink: Arc<dyn EventSink> = match host::start_record(&root, &checked.cfg, &run_id, &now)
-        {
-            Some(record) => Arc::new(record),
-            None => Arc::new(datalib_dag::events::NoopSink),
-        };
-        Runner::new(root.as_path()).sink(sink).child_env(env.vars)
-    });
-    for (i, step) in asked.iter().enumerate() {
-        set(&|u| u.steps[i].state = MigrateState::Running);
-        let answer = match &runner {
-            Ok(runner) => match runner
-                .migrate(&checked.graph, std::slice::from_ref(step))
-                .await
-            {
-                Ok(done) => done
-                    .into_iter()
-                    .next()
-                    .map(|m| m.answer)
-                    .unwrap_or(Ok(false)),
-                Err(e) => Err(format!("{e:#}")),
-            },
-            Err(e) => Err(format!("{e:#}")),
-        };
-        match &answer {
-            Ok(false) => {}
-            Ok(true) => tracing::info!(step, "supervisor: needs to run again for this build"),
-            Err(why) => tracing::error!(step, "supervisor: could not migrate: {why}"),
-        }
-        set(&|u| {
-            (u.steps[i].state, u.steps[i].error) = match &answer {
-                Ok(_) => (MigrateState::Done, None),
-                Err(why) => (MigrateState::Failed, Some(why.clone())),
-            };
-        });
     }
-    if let Err(e) = store.record_launch_pass(&build).await {
-        tracing::error!(
-            "supervisor: could not record the launch pass, so the next launch asks again: {e:#}"
-        );
-    }
-    cfg.control.busy.store(false, Ordering::SeqCst);
-    set(&|u| u.migrating = false);
-    rows_changed();
-}
 
-/// The lock, once whoever holds it lets go. Until then a `datalib-dag`
-/// runs the loop, and serves the UI's requests too.
-async fn take_the_lock(
-    cfg: &HostConfig,
-    listener: &mut Listener,
-    stop: &mut watch::Receiver<bool>,
-) -> Option<datalib_dag::lock::RunnerLock> {
-    let mut announced = false;
-    loop {
-        match datalib_dag::lock::try_acquire_runner(&cfg.control.root) {
-            Ok(lock) => return Some(lock),
-            Err(e) if e.is_held() => {
-                if !announced {
-                    announced = true;
-                    tracing::warn!(
-                        "supervisor: another process runs the loop on this root{}; \
-                         taking over when it is done",
-                        e.holder().map(|h| format!(" ({h})")).unwrap_or_default()
-                    );
+    /// Keep what the runner said, and tell the page what it changed.
+    fn hear(
+        &self,
+        event: ServeEvent,
+        stream: Option<&crate::watch::RootTx>,
+        nudge: Option<&crate::watch::Nudge>,
+    ) {
+        let rows_changed = || self.rows_changed(stream);
+        match event {
+            ServeEvent::Holding => {
+                self.runs_the_loop.store(true, Ordering::SeqCst);
+                if self.set_trouble(None) {
+                    rows_changed();
                 }
             }
-            Err(e) => {
-                tracing::error!(
-                    "supervisor: cannot take the runner lock, so nothing will sync: {e}"
-                );
-                return None;
+            ServeEvent::Busy => self.busy.store(true, Ordering::SeqCst),
+            ServeEvent::Idle => self.busy.store(false, Ordering::SeqCst),
+            ServeEvent::RunStoreWritten => {
+                if let Some(nudge) = nudge {
+                    nudge.the_run_store_moved();
+                }
             }
         }
-        tokio::select! {
-            _ = listener.next() => {}
-            _ = stop.changed() => return None,
-        }
-    }
-}
-
-/// The config as the loop would run it, or why it cannot.
-pub fn load_config(root: &Path) -> Result<ConfigCheck, String> {
-    let path = datalib_dag::config::root_config_path(root);
-    if !path.is_file() {
-        return Err(format!(
-            "no config at {} — create one from the Setup tab before syncing",
-            path.display()
-        ));
-    }
-    let (checked, _) = datalib_dag::config::load_graded(&path).map_err(|e| format!("{e:#}"))?;
-    if checked.is_fatal() {
-        return Err(format!(
-            "{} is not a config: nothing in it could be read\n{}",
-            path.display(),
-            checked.render(&path)
-        ));
-    }
-    Ok(checked)
-}
-
-/// Where the loop's steps find the library's own programs, whether or not
-/// the directory exists yet: an agent may make it between runs, and a
-/// missing entry costs nothing.
-fn extra_path(root: &Path) -> Vec<PathBuf> {
-    vec![root.join(datalib_runtime::layout::BIN_DIR_REL)]
-}
-
-/// One tick with nothing open, so a step turned off or on while the loop
-/// is idle reaches the record, and so do the steps a dead loop left
-/// running.
-async fn settle(root: &Path, store: &Store) -> Option<BTreeMap<String, String>> {
-    let checked = match load_config(root) {
-        Ok(checked) => checked,
-        Err(why) => {
-            tracing::warn!("supervisor: cannot settle the record: {why}");
-            return None;
-        }
-    };
-    match Runner::new(root).settle(&checked.graph, store).await {
-        Ok(turned_off) => Some(turned_off),
-        Err(e) => {
-            tracing::error!("supervisor: could not settle the record: {e:#}");
-            None
-        }
-    }
-}
-
-fn now(cfg: &HostConfig) -> String {
-    cfg.now
-        .clone()
-        .unwrap_or_else(|| datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs())
-}
-
-/// One busy period: a run opened, and the loop served until no request
-/// it can place is open. The loop re-reads the config as it goes; the
-/// step environment is the one built here.
-async fn serve_period(cfg: &HostConfig, store: &Store) {
-    let root = cfg.control.root.clone();
-    let checked = match load_config(&root) {
-        Ok(checked) => checked,
-        Err(why) => return fail_open_requests(store, &why).await,
-    };
-    let run_id = datalib_dag::scheduler::new_run_id();
-    let now = now(cfg);
-    let env = match host::step_env(
-        &checked.cfg,
-        cfg.binary_dir.as_deref(),
-        &extra_path(&root),
-        &now,
-        &run_id,
-    ) {
-        Ok(env) => env,
-        Err(e) => return fail_open_requests(store, &format!("{e:#}")).await,
-    };
-    let sink: Arc<dyn EventSink> = match host::start_record(&root, &checked.cfg, &run_id, &now) {
-        Some(record) => Arc::new(record),
-        None => {
-            tracing::warn!(run = %run_id, "supervisor: run store unavailable; nothing recorded this run");
-            Arc::new(datalib_dag::events::NoopSink)
-        }
-    };
-    let runner = Runner::new(root.as_path())
-        .sink(sink)
-        .child_env(env.vars)
-        .stop_on(cfg.control.stop.subscribe())
-        .reload_from(Arc::new(ConfigFile::new(
-            datalib_dag::config::root_config_path(&root),
-        )));
-
-    cfg.control.busy.store(true, Ordering::SeqCst);
-    tracing::info!(run = %run_id, "supervisor: a sync started");
-    let served = runner.serve(&checked.graph, store).await;
-    // The run store's record closes when its sink goes, which is the
-    // runner's; before the flag drops, so no one reads "over" before it is.
-    drop(runner);
-    if let Err(e) = served {
-        tracing::error!(run = %run_id, "supervisor: the loop failed: {e:#}");
-        // Its requests would otherwise start the next busy period at once,
-        // and fail the same way.
-        fail_open_requests(store, &format!("the sync failed: {e:#}")).await;
-        if let Err(e) = host::take_over(store, &root).await {
-            tracing::error!("supervisor: could not close the failed run: {e:#}");
-        }
-    }
-    cfg.control.busy.store(false, Ordering::SeqCst);
-    tracing::info!(run = %run_id, "supervisor: the sync is over");
-}
-
-/// Close every open request: the loop cannot run them, for `why`.
-async fn fail_open_requests(store: &Store, why: &str) {
-    tracing::warn!("supervisor: cannot sync: {why}");
-    for request in store.open_requests().await.unwrap_or_default() {
-        let outcome = match request.stop_requested_by {
-            Some(_) => RequestOutcome::Stopped,
-            None => RequestOutcome::Failed,
-        };
-        let _ = store.close_request(&request.id, outcome, None).await;
     }
 }
 
@@ -549,10 +491,7 @@ fn purge_refusal(cfg: &DagConfig, groups: &[String]) -> Option<String> {
     if groups.is_empty() {
         return Some("no groups to delete".into());
     }
-    if let Some(bad) = groups
-        .iter()
-        .find(|g| !datalib_dag::config::usable_group_id(g))
-    {
+    if let Some(bad) = groups.iter().find(|g| !datalib_config::usable_group_id(g)) {
         return Some(format!("{bad:?} is not a group id"));
     }
     let named: BTreeSet<&str> = cfg
@@ -572,15 +511,16 @@ mod tests {
     use super::*;
 
     /// With the server holding `runner-lock` for its life, "the lock is
-    /// held" would say a sync is running for ever. Running the loop, the
-    /// answer is the host's own; before that, the lock's.
+    /// held" would say a sync is running for ever. Once this server's
+    /// runner holds the lock, `running` is what that runner reports;
+    /// before that, whether the lock is held.
     #[test]
     fn a_sync_is_running_while_the_loop_is_busy_not_while_the_lock_is_held() {
         let td = tempfile::tempdir().unwrap();
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
         assert!(!control.running(), "idle root");
-        let held = datalib_dag::lock::acquire_runner(td.path()).expect("claim");
-        assert!(control.running(), "a datalib-dag holds it");
+        let held = datalib_supervisor_store::lock::acquire_runner(td.path()).expect("claim");
+        assert!(control.running(), "a datalib-pipeline holds it");
 
         control.runs_the_loop.store(true, Ordering::SeqCst);
         assert!(!control.running(), "the server holds it, idle");
@@ -596,29 +536,114 @@ mod tests {
     #[test]
     fn asking_whether_a_sync_is_running_leaves_no_trace() {
         let td = tempfile::tempdir().unwrap();
-        let lock = td.path().join(datalib_dag::lock::RUNNER_LOCK_REL_PATH);
+        let lock = td
+            .path()
+            .join(datalib_supervisor_store::lock::RUNNER_LOCK_REL_PATH);
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
         assert!(!control.running());
         assert!(!lock.exists(), "the probe created {}", lock.display());
     }
 
-    /// A reset is not refused while a sync runs: the loop does it as soon
-    /// as its step has stopped. Only another process's loop refuses it.
+    /// A reset is not refused while another process runs the loop:
+    /// whichever process holds the lock carries out the wipe row. With no
+    /// loop to close the row, it is queued.
     #[tokio::test]
-    async fn a_reset_is_refused_only_when_another_process_runs_the_loop() {
+    async fn a_reset_is_queued_for_whichever_process_runs_the_loop() {
         let td = tempfile::tempdir().unwrap();
         let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
-        control.busy.store(true, Ordering::SeqCst);
-        let err = control.reset(&["a/ingest".into()], "ui").await.unwrap_err();
-        assert!(err.contains("another process"), "{err}");
+        let held = datalib_supervisor_store::lock::acquire_runner(td.path()).expect("claim");
+        let answer = control
+            .wipe_waiting(
+                JobKind::Reset,
+                &["a/ingest".into()],
+                "ui",
+                Duration::from_millis(200),
+            )
+            .await;
+        assert_eq!(answer, Ok(WipeAnswer::Queued));
+        let store = control.supervisor_store().await.unwrap();
+        let open = store.open_jobs().await.unwrap();
+        assert_eq!(open.len(), 1, "{open:?}");
+        drop(held);
+    }
+
+    /// One second, doubling, never more than a minute.
+    #[test]
+    fn a_dead_runner_is_restarted_after_a_growing_wait() {
+        let waits: Vec<u64> = (1..=9).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+    }
+
+    /// The runner's being back clears what its deaths made every Sync
+    /// button say.
+    #[test]
+    fn holding_the_lock_clears_the_trouble() {
+        let td = tempfile::tempdir().unwrap();
+        let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
+        control.set_trouble(Some("keeps stopping".into()));
+        control.hear(ServeEvent::Holding, None, None);
+        assert_eq!(control.trouble(), None);
+    }
+
+    /// The prepare pass reaches `/api/config` from the store: its row in
+    /// `jobs` and a row per step in `job_steps`, as the loop writes them.
+    /// Before, the server kept it in memory from the loop's stderr, where
+    /// no other client could read it.
+    #[tokio::test]
+    async fn the_prepare_pass_is_read_from_the_store() {
+        use datalib_supervisor_store::pass::PassState;
+        use datalib_supervisor_store::store::{JobKind, RequestOutcome};
+        let td = tempfile::tempdir().unwrap();
+        let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
+        assert_eq!(control.upgrade().await.unwrap(), Upgrade::default());
+
+        let store = Store::open(td.path()).await.unwrap();
+        let job = store
+            .open_job(JobKind::Prepare, &[], "the loop")
+            .await
+            .unwrap();
+        store
+            .begin_job_steps(&job, &["a/ingest", "a/render"])
+            .await
+            .unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(u.upgrading && u.migrating && !u.settled);
+        assert!(u.steps.iter().all(|r| r.state == PassState::Waiting));
+        store
+            .set_job_step(&job, 1, PassState::Failed, Some("why"), None)
+            .await
+            .unwrap();
+        let rerun = store
+            .open_reruns(&job, &["a/render".into()], "upgrade")
+            .await
+            .unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(
+            u.upgrading && !u.migrating && u.settled,
+            "re-running: {u:?}"
+        );
+        assert_eq!(u.request, rerun);
+        store
+            .close_request(rerun.as_deref().unwrap(), RequestOutcome::Failed, None)
+            .await
+            .unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(u.upgrading && u.request.is_none(), "still owed: {u:?}");
+        store.close_job(&job, None).await.unwrap();
+        let u = control.upgrade().await.unwrap();
+        assert!(!u.upgrading && !u.migrating && u.settled);
+        assert_eq!(u.steps[0].state, PassState::Waiting);
+        assert_eq!(u.steps[1].state, PassState::Failed, "kept for the pill");
+        assert_eq!(u.steps[1].error.as_deref(), Some("why"));
+        store.close().await;
     }
 
     /// A root whose config has one group, `keep`, with one step.
     fn root_keeping_one_group() -> tempfile::TempDir {
         let td = tempfile::tempdir().unwrap();
         std::fs::write(
-            datalib_dag::config::root_config_path(td.path()),
-            "[[groups]]\nid = \"keep\"\n[[steps]]\ngroup = \"keep\"\nfunction = \"raw\"\ncommand = \"x\"\n",
+            datalib_config::root_config_path(td.path()),
+            "[[groups]]\nid = \"keep\"\n[[steps]]\nid = \"keep/raw\"\ncommand = \"x\"\n",
         )
         .unwrap();
         td
@@ -640,19 +665,11 @@ mod tests {
         assert!(refusal(&["gone", "keep"])
             .unwrap()
             .contains("still has \"keep\""));
-        for bad in ["", "..", "system", "a/b", "../elsewhere"] {
+        for bad in ["", "..", "system", "SYSTEM", "Keep", "a/b", "../elsewhere"] {
             assert!(
                 refusal(&[bad]).unwrap().contains("not a group id"),
                 "{bad:?}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn a_purge_is_refused_when_another_process_runs_the_loop() {
-        let td = root_keeping_one_group();
-        let control = SyncControl::new(Arc::new(td.path().to_path_buf()));
-        let err = control.purge(&["gone".into()], "ui").await.unwrap_err();
-        assert!(err.contains("another process"), "{err}");
     }
 }

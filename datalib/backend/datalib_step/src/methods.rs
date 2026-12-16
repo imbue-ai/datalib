@@ -1,15 +1,18 @@
 //! Which ingest method a step's params hold, and what it reaches.
 //!
 //! The declarations are the provider config crates' (`IngestMethods` in
-//! `datalib_source_common`); this module maps a source type to its list
-//! and applies the one rule the UI applies too
-//! (`datalib/ui/src/config/ingestMethods.ts`): a method is held when its
-//! path is written and its value is neither `null` nor `false`. It also
+//! `datalib_source_common`); this module maps a source type to its list.
+//! The rule for which of them a step's params hold is
+//! `datalib_source_common::held`, which the server's Sources rows apply
+//! too and the wizard mirrors (`datalib/ui/src/config/ingestMethods.ts`):
+//! a method is held when its path is written and its value is neither
+//! `null` nor `false`. This module also
 //! refuses the keys an earlier config shape wrote, naming the tool that
 //! rewrites them, and drops the ones that are only inert.
 
 use anyhow::Result;
-use datalib_source_common::{IngestMethod, IngestMethods, Reach};
+pub use datalib_source_common::{held, reach_of};
+use datalib_source_common::{json_pointer, IngestMethod, IngestMethods, Reach};
 
 use crate::source_type::SourceType;
 
@@ -23,15 +26,21 @@ pub fn ingest_methods(source_type: SourceType) -> &'static [IngestMethod] {
         SourceType::ClaudeCode => datalib_etl_claude_code_config::ClaudeCodeConfig::METHODS,
         SourceType::Codex => datalib_etl_codex_config::CodexConfig::METHODS,
         SourceType::Email => datalib_etl_email_config::EmailConfig::METHODS,
-        SourceType::Fsindex => datalib_etl_fsindex_config::FsindexConfig::METHODS,
+        SourceType::FileInventory => {
+            datalib_etl_file_inventory_config::FileInventoryConfig::METHODS
+        }
         SourceType::Garmin => datalib_etl_garmin_config::GarminConfig::METHODS,
+        SourceType::Discord => datalib_etl_discord_config::DiscordConfig::METHODS,
+        SourceType::GoogleChat => datalib_etl_google_chat_config::GoogleChatConfig::METHODS,
         SourceType::Github => datalib_etl_github_config::GithubConfig::METHODS,
         SourceType::Gitlab => datalib_etl_gitlab_config::GitlabConfig::METHODS,
         SourceType::GoogleTakeout => {
             datalib_etl_google_takeout_config::GoogleTakeoutConfig::METHODS
         }
+        SourceType::Granola => datalib_etl_granola_config::GranolaConfig::METHODS,
         SourceType::Lightroom => datalib_etl_lightroom_config::LightroomConfig::METHODS,
         SourceType::Airvisual => datalib_etl_airvisual_config::AirvisualConfig::METHODS,
+        SourceType::BabyConnect => datalib_etl_baby_connect_config::BabyConnectConfig::METHODS,
         SourceType::AppleMessages => {
             datalib_etl_apple_messages_config::AppleMessagesConfig::METHODS
         }
@@ -42,6 +51,7 @@ pub fn ingest_methods(source_type: SourceType) -> &'static [IngestMethod] {
         SourceType::Facebook => datalib_etl_facebook_config::FacebookConfig::METHODS,
         SourceType::Media => datalib_etl_media_config::MediaConfig::METHODS,
         SourceType::Notion => datalib_etl_notion_config::NotionConfig::METHODS,
+        SourceType::Markdown => datalib_etl_markdown_config::MarkdownConfig::METHODS,
         SourceType::Pdf => datalib_etl_pdf_config::PdfConfig::METHODS,
         SourceType::Perseus => datalib_etl_perseus_config::PerseusConfig::METHODS,
         SourceType::Signal => datalib_etl_signal_config::SignalConfig::METHODS,
@@ -97,11 +107,13 @@ pub fn refuse_retired_params(source_type: SourceType, params: &serde_json::Value
 
 /// Params paths that no longer do anything. Unlike the retired ones they
 /// are dropped rather than refused: the config still loads without them,
-/// and `datalib-dag --check` warns at the line, saying why.
+/// and `datalib-pipeline check` warns at the line, saying why.
 const INERT_PARAM_PATHS: &[&str] = &[
+    "backup.period",
     "common.always_clear_before_ingest",
     "export.fetch_photos",
     "gmail.request_concurrency",
+    "period",
 ];
 
 /// Removes the [`INERT_PARAM_PATHS`] these params write, returning the
@@ -122,35 +134,6 @@ pub fn drop_inert_params(params: &mut serde_json::Value) -> Vec<&'static str> {
         .collect()
 }
 
-pub fn held<'a>(params: &serde_json::Value, methods: &'a [IngestMethod]) -> Vec<&'a IngestMethod> {
-    methods
-        .iter()
-        .filter(|m| is_held(params.pointer(&json_pointer(m.path))))
-        .collect()
-}
-
-fn is_held(value: Option<&serde_json::Value>) -> bool {
-    !matches!(
-        value,
-        None | Some(serde_json::Value::Null) | Some(serde_json::Value::Bool(false))
-    )
-}
-
-fn json_pointer(dotted: &str) -> String {
-    format!("/{}", dotted.replace('.', "/"))
-}
-
-/// Origin if anything held reaches one, else Local, else None.
-pub fn reach_of(held: &[&IngestMethod]) -> Option<Reach> {
-    if held.iter().any(|m| m.reach == Reach::Origin) {
-        Some(Reach::Origin)
-    } else if held.is_empty() {
-        None
-    } else {
-        Some(Reach::Local)
-    }
-}
-
 pub fn reach_or_refuse(source_type: SourceType, held: &[&IngestMethod]) -> Result<Reach> {
     reach_of(held).ok_or_else(|| {
         let known = ingest_methods(source_type)
@@ -166,9 +149,9 @@ pub fn reach_or_refuse(source_type: SourceType, held: &[&IngestMethod]) -> Resul
             .join(", ");
         anyhow::anyhow!(
             "this `ingest` step's params do not say where the {source_type} data comes from: \
-             none of {known} is set. An ingest step needs one of them; a store that is \
-             already filled and should not be ingested into again keeps only its render \
-             step, which reads the tree as it is."
+             none of {known} is set. An ingest step needs one of them; to keep a filled \
+             store without downloading again, keep its method and set \
+             `common.download = false`."
         )
     })
 }
@@ -280,7 +263,8 @@ mod tests {
     /// (`export.path`) is fine, it proves the table is real.
     #[test]
     fn every_declared_method_names_a_field_the_config_has() {
-        use crate::dispatch::{plan, Phase};
+        use crate::dispatch::plan;
+        use crate::planned_source::Phase;
         let td = tempfile::tempdir().unwrap();
         for &t in SourceType::VARIANTS {
             for m in ingest_methods(t) {

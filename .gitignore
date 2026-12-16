@@ -21,9 +21,11 @@ dolt_repo/
 playwright-report/
 test-results/
 # Per-user Claude Code state stays ignored, but project skills under
-# .claude/skills/ are shared and committed.
+# .claude/skills/ and the shared settings (the cloud SessionStart hook)
+# are committed. Personal settings go in .claude/settings.local.json.
 .claude/*
 !.claude/skills/
+!.claude/settings.json
 *.snap.new
 
 # Per-user bazel overrides — currently the BuildBuddy API key.
@@ -39,3 +41,15 @@ test-results/
 # Tauri-build regenerated capability schemas (datalib/tauri/gen/schemas).
 datalib/tauri/gen/
 .DS_Store
+
+# The lock file doltlite leaves beside a store it opened.
+.*.doltlite_db-lock
+
+# A crate a step takes from git (lint_repo check 28) is a library: cargo
+# writes a lockfile beside it, which nothing keeps.
+/datalib/backend/step_protocol/Cargo.lock
+/datalib/backend/parent_watch/Cargo.lock
+
+# What `bazelisk run @rules_rust//tools/rust_analyzer:gen_rust_project` writes.
+/rust-project.json
+/.rules_rust_analyzer/

@@ -1,25 +1,38 @@
 //! Raw-store schema for the CardDAV (contacts) provider.
 
+use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl_macros::{RawTable, WirePayloadRow};
+use datalib_etl_macros::{CasEdgeRow, RawTable, WirePayloadRow};
 use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
 use uuid::Uuid;
 
-use super::api::{split_vcards, vcard_categories, vcard_is_group, vcard_members};
+use super::api::{cards_of, vcard_categories, vcard_is_group, vcard_members};
+use super::photo::inline_photos;
+use datalib_sql::{sql, sql_id, Sql};
 
-pub const DATA_TABLES: &[&str] = &["accounts", "addressbooks", "contacts"];
+pub const DATA_TABLES: &[&str] = &[
+    "accounts",
+    "addressbooks",
+    "contacts",
+    "google_people",
+    "google_contact_groups",
+    "google_photos",
+];
 
 // accounts
 
-/// `accounts` — one row per configured CardDAV server.
+/// `accounts` — one row per configured CardDAV server; `google` for a
+/// Google account, whose `principal_href` is its own resource name
+/// (`people/<account id>`) and `login` its address.
 pub const ACCOUNTS_DDL: &str = "CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     server_url TEXT NULL,
     principal_href TEXT NULL,
-    addressbook_home_set TEXT NULL
+    addressbook_home_set TEXT NULL,
+    login TEXT NULL
 )";
 
 #[derive(Debug, Clone, Default)]
@@ -28,12 +41,17 @@ pub struct AccountRow {
     pub server_url: Option<String>,
     pub principal_href: Option<String>,
     pub addressbook_home_set: Option<String>,
+    pub login: Option<String>,
 }
 
 impl BulkUpsertable for AccountRow {
     const TABLE: &'static str = "accounts";
-    const TYPED_COLUMNS: &'static [&'static str] =
-        &["server_url", "principal_href", "addressbook_home_set"];
+    const TYPED_COLUMNS: &'static [&'static str] = &[
+        "server_url",
+        "principal_href",
+        "addressbook_home_set",
+        "login",
+    ];
     const PAYLOAD_COLUMN: Option<&'static str> = None;
     fn id(&self) -> &str {
         &self.id
@@ -46,13 +64,15 @@ impl BulkUpsertable for AccountRow {
             .bind(self.server_url.as_deref())
             .bind(self.principal_href.as_deref())
             .bind(self.addressbook_home_set.as_deref())
+            .bind(self.login.as_deref())
     }
 }
 
 // addressbooks
 
 /// `addressbooks` — one row per CardDAV addressbook collection
-/// discovered under an account's home-set.
+/// discovered under an account's home-set. A Google account has one, its
+/// contacts, at `people/<account id>/connections`.
 ///
 /// PK choice: `"<account_id>!<href>"`. The CardDAV href (e.g.
 /// `/dav/addressbooks/user/default/`) is stable per server and known
@@ -112,7 +132,7 @@ pub fn addressbook_pk(account_id: &str, href: &str) -> String {
 
 /// `contacts` — one row per vCard, keyed `"<addressbook_id>#<UID>"`
 /// (RFC 6350 mandates a non-empty `UID:`). A card from a server that
-/// has none is held in `dav_resources` with a warning and no row here;
+/// has none is held in `listed_dav_resources` with a warning and no row here;
 /// a `.vcf` file's card gets a synthesized one.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "contacts")]
@@ -158,8 +178,9 @@ pub fn contact_pk(addressbook_id: &str, uid: &str) -> String {
 }
 
 impl ContactRow {
-    /// The vCard text the row holds: one card, or for a row a `.vcf`
-    /// file made, possibly several.
+    /// The vCard text the row holds. A `.vcf` file is stored one card per
+    /// row; a server's object is stored as served, which could hold
+    /// several.
     pub fn vcard(&self) -> String {
         serde_json::from_str::<serde_json::Value>(&self.id_and_payload.payload)
             .ok()
@@ -179,8 +200,7 @@ impl ContactRow {
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
 #[raw_table(
     table = "contact_group_members",
-    index = "contact_group_members_by_group:group_id",
-    index = "contact_group_members_by_member:member_id"
+    index = "contact_group_members_by_group:group_id"
 )]
 pub struct GroupMemberRow {
     pub id: String,
@@ -202,11 +222,7 @@ impl GroupMemberRow {
     }
 
     pub fn from_vcard(group_id: &str, addressbook_id: &str, vcard: &str) -> Vec<Self> {
-        let mut blocks = split_vcards(vcard);
-        if blocks.is_empty() {
-            blocks.push(vcard.to_string());
-        }
-        let mut out: Vec<Self> = blocks
+        let mut out: Vec<Self> = cards_of(vcard)
             .iter()
             .filter(|b| vcard_is_group(b))
             .flat_map(|b| vcard_members(b))
@@ -233,8 +249,7 @@ impl GroupMemberRow {
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
 #[raw_table(
     table = "contact_categories",
-    index = "contact_categories_by_contact:contact_id",
-    index = "contact_categories_by_category:category"
+    index = "contact_categories_by_contact:contact_id"
 )]
 pub struct ContactCategoryRow {
     pub id: String,
@@ -264,6 +279,96 @@ impl ContactCategoryRow {
     }
 }
 
+// contact_photos
+
+/// `contact_photos` — the blob-store hash of each card's inline `PHOTO`,
+/// which the download put in the source's blob store before the card.
+/// `owner_id` is the card's row and `name` the card's place in its text
+/// ([`cards_of`]), since a server's object may hold several. Derived from the card on every write
+/// of it, like [`GroupMemberRow`]; the card keeps its photo as the server
+/// sent it.
+#[derive(Debug, Clone, PartialEq, Eq, RawTable)]
+#[raw_table(
+    table = "contact_photos",
+    index = "contact_photos_by_owner_id:owner_id"
+)]
+pub struct ContactPhotoRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: i64,
+    pub blake3: String,
+}
+
+impl ContactPhotoRow {
+    pub fn for_contact(row: &ContactRow) -> Vec<Self> {
+        Self::from_vcard(&row.id_and_payload.id, &row.vcard())
+    }
+
+    pub fn from_vcard(contact_id: &str, vcard: &str) -> Vec<Self> {
+        inline_photos(vcard)
+            .into_iter()
+            .map(|(card, photo)| Self {
+                id: format!("{contact_id}#{card}"),
+                owner_id: contact_id.to_string(),
+                name: card as i64,
+                blake3: datalib_etl::blob_cas::blake3_hex(&photo.bytes),
+            })
+            .collect()
+    }
+}
+
+// google_people, google_contact_groups, google_photos
+
+/// `google_people` — one contact as Google's People API sends it, keyed
+/// `"<addressbook_id>#people/<id>"`. Its `memberships` are a set Google
+/// sends as a list, so they are stored sorted.
+#[derive(Debug, Clone, WirePayloadRow)]
+#[wire_payload_row(table = "google_people")]
+pub struct GooglePersonRow {
+    pub id_and_payload: WirePayload,
+    pub addressbook_id: String,
+    pub resource_name: String,
+    pub display_name: Option<String>,
+}
+
+/// Google re-stamps these without the contact changing (some photos'
+/// links are signed afresh for every listing), so they live in the
+/// sidecar where the diff does not see them. Render reads `updateTime` as
+/// the contact's `modified_at`.
+pub const GOOGLE_PERSON_VOLATILE_PATHS: &[dr::VolatilePath] = &[
+    &["etag"],
+    &["metadata", "sources", dr::EVERY_ELEMENT, "etag"],
+    &["metadata", "sources", dr::EVERY_ELEMENT, "updateTime"],
+    &["photos", dr::EVERY_ELEMENT, "url"],
+];
+
+/// `google_contact_groups` — one label (or one of Google's own groups,
+/// such as `myContacts` and `starred`), keyed
+/// `"<addressbook_id>#contactGroups/<id>"`. Who is in it is each person's
+/// `memberships`.
+#[derive(Debug, Clone, WirePayloadRow)]
+#[wire_payload_row(table = "google_contact_groups")]
+pub struct GoogleContactGroupRow {
+    pub id_and_payload: WirePayload,
+    pub addressbook_id: String,
+    pub resource_name: String,
+    pub name: Option<String>,
+}
+
+pub const GOOGLE_GROUP_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["etag"]];
+
+/// `google_photos` — the photo Google lists for a contact, by where Google
+/// has it from (`PROFILE/<id>`); the bytes are in the blob store once
+/// fetched. The link they were fetched at is the sidecar's `held_version`.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "google_photos")]
+pub struct GooglePhotoRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
 /// The UID a group member names: `urn:uuid:<UID>`, or a bare UID. `None`
 /// for any other URI (`mailto:`), which names no card.
 pub fn member_uid(member: &str) -> Option<&str> {
@@ -287,11 +392,13 @@ pub const LADDER: &[Migration] = &[
                 create(conn, GroupMemberRow::all_ddl()).await?;
                 for (id, book, vcard) in stored_cards(conn).await? {
                     for m in GroupMemberRow::from_vcard(&id, &book, &vcard) {
-                        sqlx::query(
+                        sql!(
+                            "contacts.migrate.insert_group_members_from_cards",
                             "INSERT INTO contact_group_members \
                              (id, group_id, addressbook_id, member, member_id) \
-                             VALUES (?, ?, ?, ?, ?)",
+                             VALUES (?, ?, ?, ?, ?)"
                         )
+                        .query()
                         .bind(&m.id)
                         .bind(&m.group_id)
                         .bind(&m.addressbook_id)
@@ -313,10 +420,12 @@ pub const LADDER: &[Migration] = &[
                 create(conn, ContactCategoryRow::all_ddl()).await?;
                 for (id, book, vcard) in stored_cards(conn).await? {
                     for c in ContactCategoryRow::from_vcard(&id, &book, &vcard) {
-                        sqlx::query(
+                        sql!(
+                            "contacts.migrate.insert_categories_from_cards",
                             "INSERT INTO contact_categories \
-                             (id, contact_id, addressbook_id, category) VALUES (?, ?, ?, ?)",
+                             (id, contact_id, addressbook_id, category) VALUES (?, ?, ?, ?)"
                         )
+                        .query()
                         .bind(&c.id)
                         .bind(&c.contact_id)
                         .bind(&c.addressbook_id)
@@ -334,9 +443,13 @@ pub const LADDER: &[Migration] = &[
         name: "drop contact_photos; a photo stays in its vCard",
         apply: |conn| {
             Box::pin(async move {
-                sqlx::query("DROP TABLE IF EXISTS contact_photos")
-                    .execute(&mut *conn)
-                    .await?;
+                sql!(
+                    "contacts.migrate.drop_contact_photos",
+                    "DROP TABLE IF EXISTS contact_photos"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
                 Ok(())
             })
         },
@@ -352,7 +465,112 @@ pub const LADDER: &[Migration] = &[
             ))
         },
     },
+    Migration {
+        version: 5,
+        name: "the Google tables, empty",
+        apply: |conn| {
+            Box::pin(async move {
+                let sidecars = ["google_people", "google_contact_groups", "google_photos"]
+                    .map(dr::bookkeeping_ddl_for);
+                create(conn, google_ddl().into_iter().chain(sidecars).collect()).await
+            })
+        },
+    },
+    Migration {
+        version: 6,
+        name: "contact_photos from the cards",
+        apply: |conn| {
+            Box::pin(async move {
+                create(conn, ContactPhotoRow::all_ddl()).await?;
+                for (id, _book, vcard) in stored_cards(conn).await? {
+                    for p in ContactPhotoRow::from_vcard(&id, &vcard) {
+                        sql!(
+                            "contacts.migrate.insert_photos_from_cards",
+                            "INSERT INTO contact_photos (id, owner_id, name, blake3) \
+                             VALUES (?, ?, ?, ?)"
+                        )
+                        .query()
+                        .bind(&p.id)
+                        .bind(&p.owner_id)
+                        .bind(p.name)
+                        .bind(&p.blake3)
+                        .execute(&mut *conn)
+                        .await?;
+                    }
+                }
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 7,
+        name: "contacts lose their address book index; contacts_by_href starts with it",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "contacts.migrate.drop_contacts_by_addressbook",
+                    "DROP INDEX IF EXISTS contacts_by_addressbook"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 8,
+        name: "contact_photos names a card's row owner_id and its place name",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "contact_photos",
+                &[("contact_id", "owner_id"), ("card", "name")],
+            ))
+        },
+    },
+    Migration {
+        version: 9,
+        name: "no index on a category or a group's member, which nothing reads by",
+        apply: |conn| {
+            Box::pin(async move {
+                for sql in [
+                    sql!(
+                        "contacts.migrate.drop_contact_categories_by_category",
+                        "DROP INDEX IF EXISTS contact_categories_by_category"
+                    ),
+                    sql!(
+                        "contacts.migrate.drop_contact_group_members_by_member",
+                        "DROP INDEX IF EXISTS contact_group_members_by_member"
+                    ),
+                ] {
+                    sql.query().execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 10,
+        name: "dav_resources is listed_dav_resources, its etag the version",
+        apply: |conn| Box::pin(datalib_etl_web::dav::state::rung_rename_listing(conn)),
+    },
 ];
+
+fn google_ddl() -> Vec<String> {
+    let mut out = vec![
+        GooglePersonRow::ddl(),
+        "CREATE INDEX IF NOT EXISTS google_people_by_addressbook \
+         ON google_people(addressbook_id)"
+            .to_string(),
+        GoogleContactGroupRow::ddl(),
+        "CREATE INDEX IF NOT EXISTS google_contact_groups_by_addressbook \
+         ON google_contact_groups(addressbook_id)"
+            .to_string(),
+    ];
+    out.extend(<GooglePhotoRow as CasEdgeRow>::all_ddl());
+    out
+}
 
 /// A rung creates its table rather than leaving it to the DDL, so the
 /// open does not see a new table and clear the cursors: an address book's
@@ -360,7 +578,8 @@ pub const LADDER: &[Migration] = &[
 async fn create(conn: &mut sqlx::SqliteConnection, ddl: Vec<String>) -> anyhow::Result<()> {
     for stmt in ddl {
         // Audited: the derive's own DDL; nothing from upstream.
-        sqlx::query(sqlx::AssertSqlSafe(stmt))
+        Sql::dynamic(sql_id!("contacts.migrate.create_table_from_ddl"), stmt)
+            .query()
             .execute(&mut *conn)
             .await?;
     }
@@ -371,11 +590,13 @@ async fn create(conn: &mut sqlx::SqliteConnection, ddl: Vec<String>) -> anyhow::
 async fn stored_cards(
     conn: &mut sqlx::SqliteConnection,
 ) -> anyhow::Result<Vec<(String, String, String)>> {
-    Ok(
-        sqlx::query_as("SELECT id, addressbook_id, json_extract(payload, '$.vcard') FROM contacts")
-            .fetch_all(&mut *conn)
-            .await?,
+    Ok(sql!(
+        "contacts.migrate.list_stored_vcards",
+        "SELECT id, addressbook_id, json_extract(payload, '$.vcard') FROM contacts"
     )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await?)
 }
 
 /// Frozen UUIDv5 namespace for synthesized contacts identity. Changing
@@ -388,8 +609,8 @@ const CONTACTS_UUID_NS: Uuid = Uuid::from_bytes([
 /// Surrogate `uid` for a vCard that carries no RFC 6350 `UID:` — most
 /// notably Google's vCard export, which omits it entirely. Derived from
 /// the contact's first + last name so the *same person* collapses onto
-/// one PK across re-exports; it's the closest thing to object permanence
-/// the data allows when there's no stable server id.
+/// one PK across re-exports; it's the closest to a stable id the data
+/// allows when there's no stable server id.
 pub fn synthesized_name_uid(given: &str, family: &str) -> String {
     synthesized_name_uid_nth(given, family, 1)
 }
@@ -411,9 +632,6 @@ pub fn synthesized_name_uid_nth(given: &str, family: &str, nth: usize) -> String
         .to_string()
 }
 
-pub const CONTACTS_BY_ADDRESSBOOK_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS contacts_by_addressbook ON contacts(addressbook_id)";
-
 pub const CONTACTS_BY_HREF_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS contacts_by_href ON contacts(addressbook_id, href)";
 
@@ -425,7 +643,6 @@ pub fn full_ddl() -> Vec<String> {
         ADDRESSBOOKS_DDL.to_string(),
         ADDRESSBOOKS_BY_ACCOUNT_INDEX_DDL.to_string(),
         ContactRow::ddl(),
-        CONTACTS_BY_ADDRESSBOOK_INDEX_DDL.to_string(),
         CONTACTS_BY_HREF_INDEX_DDL.to_string(),
         // Resume cursor for the local-`.vcf` path: skip re-ingesting a
         // file whose `(size, mtime)` hasn't moved since last run. The
@@ -435,7 +652,9 @@ pub fn full_ddl() -> Vec<String> {
     ];
     out.extend(GroupMemberRow::all_ddl());
     out.extend(ContactCategoryRow::all_ddl());
+    out.extend(ContactPhotoRow::all_ddl());
     out.extend(datalib_etl_web::dav::state::ddl());
+    out.extend(google_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

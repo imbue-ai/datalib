@@ -8,9 +8,9 @@ name = "Signal"
 type = "signal"
 
 [[steps]]
-group = "signal"
-function = "ingest"
-command = "datalib-step"
+id = "signal/ingest"
+command = "datalib-step run ingest signal"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -23,24 +23,18 @@ aep_env_var = "SIGNAL_BACKUP_PASSPHRASE_PICARD"  # env var holding the passphras
                                                  # default SIGNAL_BACKUP_PASSPHRASE
 
 [[steps]]
-group = "signal"
-function = "render_markdown"
-command = "datalib-step"
+id = "signal/render_markdown"
+command = "datalib-step run render_markdown signal"
+network = "any"
 inputs = ["signal/ingest"]
+reads = "pinned"
 
-[steps.params]
-period = "month"  # span of each rendered doc: month (default), day, year or all
-
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "signal"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["signal/render_markdown"]
-
-[[steps]]
-group = "signal"
-function = "embed"
-command = "datalib-step"
-inputs = ["signal/keyword_index"]
+id = "signal/embed"
+command = "datalib-step run embed signal"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

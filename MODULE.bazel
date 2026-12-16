@@ -4,8 +4,8 @@ Version policy: 7-day burn-in. We avoid versions released in the last 7
 days because hot releases are where regressions hide. When bumping a
 bazel_dep or a toolchain, check the upstream release date and prefer
 the newest version that is at least 7 days old. Today's working
-reference (2026-09-25): rules_python 2.3.2, rules_rust 0.74.0,
-Rust 1.98.0, Bazel 9.2.0. Keep rules_rust new enough to list RUST_VERSION
+reference (2026-12-15): rules_python 2.5.2, rules_rust 0.75.0,
+Rust 1.99.1, Bazel 9.3.3. Keep rules_rust new enough to list RUST_VERSION
 in its known_shas.bzl: without a checksum the toolchain download skips
 Bazel's repository cache, so every new worktree fetches it again.
 
@@ -27,18 +27,24 @@ module(
 )
 
 # Apple's C/C++ toolchain, so a mac builds the doltlite amalgamation with
-# the Xcode clang it has rather than Bazel's autodetected one. Already in
-# the graph at this version through rules_cc; declared first so its
-# toolchains are registered ahead of that autodetected one.
-bazel_dep(name = "apple_support", version = "2.3.0")
+# the Xcode clang it has rather than Bazel's autodetected one. rules_cc
+# and rules_rust pull it in too; declared first so its toolchains are
+# registered ahead of that autodetected one.
+#
+# Not 2.10.x: its archiver wrapper overwrites an archive that cc-rs
+# appends to in batches, so ring's C objects vanish and the link fails
+# (bazelbuild/rules_rust#4336; fixed in 2.11.0 by apple_support#670).
+# Not below 2.13.0 while rules_cc is 0.2.29 or later: 2.13.0 carries
+# "Fix rules_cc 0.2.29 compat" (apple_support#698).
+bazel_dep(name = "apple_support", version = "2.13.0")
 
 # Rules Shell — provides sh_binary etc. (split out of bazel core in Bazel 8/9).
-bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
 
 # Rules CC — needed for the cc_library that compiles doltlite's
 # amalgamation. Pulled in transitively by rules_rust today but worth
 # declaring explicitly since our own BUILD files use it directly.
-bazel_dep(name = "rules_cc", version = "0.2.22")
+bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "platforms", version = "1.1.0")
 
 # Bazel Skylib — for `build_test`, which compiles a target without
@@ -51,25 +57,101 @@ bazel_dep(name = "platforms", version = "1.1.0")
 # Exempt from the 7-day burn-in above: 1.9.0 is what the resolved
 # dependency graph already carried transitively, so declaring it changes
 # what the root module can *see*, not what the build uses.
-bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
 
-# doltlite v0.50.16: the amalgamation, a single-file `doltlite.c` with the
+# doltlite v0.51.16: the amalgamation, a single-file `doltlite.c` with the
 # SQLite core, the prolly-tree engine and the `dolt_*` SQL surface, built
 # by `//third-party/doltlite:sqlite3` into every binary.
-#
-# Not 0.50.17: there an open of `<store>@<commit>` takes a read lock that
-# gives up after about 100 ms of retries, before any busy timeout can
-# apply, and `doltlite_two_process_test` fails on Linux on it.
 #
 # What each earlier pin was taken for: docs/dev/doltlite.md § Versions.
 # How to bump: third-party/doltlite/README.md § Upgrading doltlite.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 http_archive(
     name = "doltlite_amalgamation",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.50.16/doltlite-amalgamation-0.50.16.zip"],
-    sha256 = "bf8887cdfbce09a4f6d42b362ad1848d6fa4b9cb49437afbbd73d9ff2883f729",
-    strip_prefix = "doltlite-amalgamation-0.50.16",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.16/doltlite-amalgamation-0.51.16.zip"],
+    sha256 = "974c2ce2924b7d99031f380cc2554130c284f6cd6407bb3a5926d1da122ccb36",
+    strip_prefix = "doltlite-amalgamation-0.51.16",
     build_file = "//third-party/doltlite:amalgamation.BUILD",
+)
+
+# The fake Slack, Linear and Google the downloader tests run against, at one
+# commit of github.com/imbue-ai/fake-services; its npm packages are
+# //third-party/fake-services/runtime. Bump both together
+# (third-party/fake-services/README.md).
+http_archive(
+    name = "fake_services",
+    urls = ["https://github.com/imbue-ai/fake-services/archive/def6de99076944566aacf9239bded09576f6e317.tar.gz"],
+    sha256 = "b7f6161a0a6e4c6127aa8a21a88a318f5a5f1587fcc3ff7a60e640036650ede6",
+    strip_prefix = "fake-services-def6de99076944566aacf9239bded09576f6e317",
+    build_file = "//third-party/fake-services:fake_services.BUILD.bazel",
+)
+
+# BLAKE3's source, at the version the amalgamation embeds, for its header
+# and test vectors alone: `//third-party/doltlite:blake3_kernels_test`
+# checks doltlite's hashing against them, and fails if this and the
+# embedded copy part ways.
+http_archive(
+    name = "blake3_c",
+    urls = ["https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.8.5.tar.gz"],
+    sha256 = "220bd81286e2a0585beac66d41ac3f4c2c33ae8a4e339fc88cf22d5e00514fe9",
+    strip_prefix = "BLAKE3-1.8.5",
+    build_file = "//third-party/doltlite:blake3.BUILD",
+)
+
+# llama.cpp at a release that runs EmbeddingGemma 2, text and images:
+# third-party/llama_cpp/README.md.
+http_archive(
+    name = "llama_cpp",
+    urls = ["https://github.com/ggml-org/llama.cpp/archive/refs/tags/b12418.tar.gz"],
+    sha256 = "84d6e541da49589d99086e8e590844de3e37b99369cbc9250948dfedd00b2cff",
+    strip_prefix = "llama.cpp-b12418",
+    build_file = "//third-party/llama_cpp:llama_cpp.BUILD",
+    patch_args = ["-p1"],
+    patches = [
+        "//third-party/llama_cpp:ggml_barrier_sleeps.patch",
+        "//third-party/llama_cpp:mtmd_gemma_image_size.patch",
+    ],
+)
+
+# NVIDIA's CUDA toolkit for llama.cpp's CUDA backend on Linux x86_64
+# (docs/dev/embed_on_modal.md). NVIDIA's redistributable manifest,
+# pinned by its sha256, names every component's archive and hash; only
+# the four ggml-cuda needs are fetched, and only when a CUDA target builds.
+bazel_dep(name = "rules_cuda", version = "0.4.0")
+
+cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain")
+cuda.redist_json(
+    name = "cuda_redist",
+    components = [
+        "cccl",
+        "cublas",
+        "cudart",
+        "nvcc",
+    ],
+    platforms = ["linux-x86_64"],
+    sha256 = "8335301010b0023ee1ff61eb11e2600ca62002d76780de4089011ad77e0c7630",
+    version = "12.9.1",
+)
+cuda.toolkit(name = "cuda")
+
+# The two components a release redistributes, by the names rules_cuda
+# gives them (which carry the version), for the LICENSE in each archive:
+# `@llama_cpp//:nvidia_licenses`.
+use_repo(
+    cuda,
+    "cuda",
+    "cuda_cublas_linux_x86_64_12_9_1",
+    "cuda_cudart_linux_x86_64_12_9_1",
+)
+
+# cuobjdump, from the same manifest but unknown to rules_cuda, reports
+# what GPU code the module holds (.github/workflows/cuda.yml).
+http_archive(
+    name = "cuda_cuobjdump",
+    build_file_content = 'exports_files(["bin/cuobjdump"])',
+    sha256 = "ee0de40e8c18068bfcc53e73510e7e7a1a80555205347940df67fa525d24452f",
+    strip_prefix = "cuda_cuobjdump-linux-x86_64-12.9.82-archive",
+    urls = ["https://developer.download.nvidia.com/compute/cuda/redist/cuda_cuobjdump/linux-x86_64/cuda_cuobjdump-linux-x86_64-12.9.82-archive.tar.xz"],
 )
 
 # The autoconf source tarball, for its pre-generated `shell.c` — the
@@ -87,9 +169,9 @@ http_archive(
 # `//tools:version_pins_test` fails if the two pins drift.
 http_archive(
     name = "doltlite_autoconf",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.50.16/doltlite-autoconf-0.50.16.tar.gz"],
-    sha256 = "07085cac8cd484d84759db5f8acbf14b0cd392fc9444b30ea4ad5c94aa46ec1e",
-    strip_prefix = "doltlite-autoconf-0.50.16",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.16/doltlite-autoconf-0.51.16.tar.gz"],
+    sha256 = "3b2bfdb51df7c4bf519f8361c674d7f70290997102104b262ee0394aa30e0559",
+    strip_prefix = "doltlite-autoconf-0.51.16",
     build_file = "//third-party/doltlite:autoconf.BUILD",
 )
 
@@ -104,7 +186,9 @@ http_archive(
 # The sha256s come from the SHA256SUMS published with the release, and
 # each tarball's build provenance attestation was verified with
 # `gh attestation verify` before its sum was written here.
-LATCHKEY_CURL_SHIMS_RELEASE = "v0.2.1"
+# .github/workflows/curl-shims.yml checks the pinned release daily for
+# known vulnerabilities in what it bundles.
+LATCHKEY_CURL_SHIMS_RELEASE = "v0.8.1"
 
 [
     http_archive(
@@ -117,8 +201,8 @@ LATCHKEY_CURL_SHIMS_RELEASE = "v0.2.1"
         strip_prefix = "latchkey-curl-shims-%s" % triple,
         # The two binaries, and the notices the shims' release packs beside
         # the impersonator (curl, BoringSSL, nghttp2/3, ngtcp2, brotli, zstd,
-        # zlib): the release tarball and the .app carry them under licenses/
-        # (see //third-party:bundled_licenses).
+        # zlib, c-ares): the release tarball and the .app carry them under
+        # licenses/ (see //third-party:bundled_licenses).
         build_file_content = """
 exports_files(["latchkey-curl-router", "curl-impersonate"])
 filegroup(
@@ -129,12 +213,12 @@ filegroup(
 """,
     )
     for triple, sha in [
-        ("aarch64-apple-darwin", "d309479b0d96ebe192fbc9ed5cb685923462af6eb939c0f1aa0358b6a0e39db1"),
-        ("x86_64-apple-darwin", "9bd9eb94e9588ce4d093e3472e711c68f02af601d8875f85127d9301a9c82d2f"),
-        ("x86_64-unknown-linux-gnu", "0f50df271b06bab4dd6c7c2cfbd1259cc527150d5b0beebb3e0e9dec0d6a41dd"),
-        ("aarch64-unknown-linux-gnu", "54025b77c407a821f870eaad6f76ad4578e174a936ed6758b92148d9d38a315d"),
-        ("x86_64-unknown-linux-musl", "c7cd5e7710d3f1e79f4b7116175afead3eb61cf1c674605f64e9fe910701c0e4"),
-        ("aarch64-unknown-linux-musl", "260093c5b7df73a89690101c822924fb8337234f629277e241bcfb8f24d198e3"),
+        ("aarch64-apple-darwin", "bb7b3b916e7d194c9f9e5f7cdbb6d9e0dff05c6eab445234e596b315fff462ab"),
+        ("x86_64-apple-darwin", "6e86bcc34451be2e1c34dc90fffa31fe915f831a43c70f6b269a28c73afea9d6"),
+        ("x86_64-unknown-linux-gnu", "f1371f6aae2dc167feb0ced43720e36b387549a71e44607bb4e986dbbffa0ef7"),
+        ("aarch64-unknown-linux-gnu", "01731d8b76e7a7b72bca804fe0b0ab2dd5373d8af1926374dfe9dd945aa579aa"),
+        ("x86_64-unknown-linux-musl", "c487d1b4ad278b4f1487e28ea29d1f9a5624b70910d23f64511ec74ae137fa49"),
+        ("aarch64-unknown-linux-musl", "fc8a6aead35e6f2d2fa65493adc4593ddd49848b885693ee6ffb45303f3b5cdd"),
     ]
 ]
 
@@ -142,7 +226,7 @@ filegroup(
 # (scripts/third_party_notices.sh). A prebuilt release binary, pinned by
 # version and sha256; //third-party/cargo-about picks the one for the
 # host. The Linux builds are static musl, so they run on any libc.
-CARGO_ABOUT_VERSION = "0.9.2"
+CARGO_ABOUT_VERSION = "0.9.3"
 
 [
     http_archive(
@@ -156,9 +240,9 @@ CARGO_ABOUT_VERSION = "0.9.2"
         build_file_content = 'exports_files(["cargo-about"])',
     )
     for triple, sha in [
-        ("aarch64-apple-darwin", "ae72f0df0c399a1e96336f696fa55b1b28679fd725632eba8cf8e4568467cc3e"),
-        ("x86_64-unknown-linux-musl", "9099a59e820c38a68b9d65f300662a567d56562f9a10f6aa4c7e86c17c2566af"),
-        ("aarch64-unknown-linux-musl", "af5169282fb6f84e13471493f405437e43ac517744c9ae12fbe2cdf0a6f0e5a8"),
+        ("aarch64-apple-darwin", "45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349"),
+        ("x86_64-unknown-linux-musl", "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4"),
+        ("aarch64-unknown-linux-musl", "eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e"),
     ]
 ]
 
@@ -217,12 +301,64 @@ LIGHTROOM_DB_DIFF_COMMIT = "733187a5216ccf631a92969a8fc147a4885353df"
     ]
 ]
 
-# qmd's GGUF models are fetched by a build action, not a repository
-# rule: see //third-party/qmd_models. As `http_file` repositories they were
-# downloaded whenever `//...` was analysed, needed or not.
+# The sample library each release published (docs/user/sample_library.md),
+# as `(version, sha256)`, the sha256 the release's `.sha256` sidecar holds
+# once its attestation is checked (.claude/skills/release/SKILL.md step
+# 12). //datalib/backend/dag:sample_upgrade_test upgrades each, and its
+# `SAMPLES` names each `@sample_library_<X_Y_Z>//file`. Releases before
+# the first to publish one have none.
+SAMPLE_LIBRARIES = [
+    ("0.59.0", "ba864c2c83a54491ab855939f5878bbff1811e87b5f62887c4a788b5e2c2be84"),
+    ("0.60.0", "9464ce305eef91fdcbd609ffa7f18e58bc94eff8921df40e2cb129f8b6bfe7af"),
+    ("0.61.0", "385e5dde72d772e200a6aead3db44f38a33ab6200f2bee78fb8db3f15b628f0e"),
+    ("0.62.0", "6b7a96934183947ac1f90c62ed0c644ce8afb65cc9284bf0d6acf03f643e6323"),
+]
+
+[
+    http_file(
+        name = "sample_library_%s" % version.replace(".", "_"),
+        urls = ["https://github.com/imbue-ai/datalib/releases/download/v%s/star_trek_tng_demo_library.zip" % version],
+        sha256 = sha,
+        downloaded_file_path = "star_trek_tng_demo_library.zip",
+    )
+    for version, sha in SAMPLE_LIBRARIES
+]
+
+# Catalog 03 again, from the later commit that added its previews and
+# `previews.db`, with the original photos it points at: what the
+# lightroom render and the photos applet are tested against. A second pin,
+# so the four above (and the mirror test's counts) do not move. Laid out
+# as the repo has it, so the catalog's relative path to its originals
+# (`../../test_photos/`) resolves in runfiles too.
+http_archive(
+    name = "lightroom_catalog_03_previews",
+    build_file_content = """
+filegroup(
+    name = "catalog_03",
+    srcs = glob([
+        "testdata/test_catalogs/test_catalog_03/*.lrcat",
+        "testdata/test_catalogs/test_catalog_03/* Previews.lrdata/**",
+        "testdata/test_photos/*",
+    ]),
+    visibility = ["//visibility:public"],
+)
+filegroup(
+    name = "lrcat",
+    srcs = glob(["testdata/test_catalogs/test_catalog_03/*.lrcat"]),
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "e6082edbcb3ac0c721a3934b62905603f0c54b3d9660d365c9d7de81832bfb1e",
+    strip_prefix = "lightroom_db_diff-d8d1364926a3e0acb08af57951df94b0f8ef361d",
+    urls = ["https://github.com/thadd3us/lightroom_db_diff/archive/d8d1364926a3e0acb08af57951df94b0f8ef361d.tar.gz"],
+)
+
+# The embedding model is fetched by a build action, not a repository
+# rule (//third-party/embedding_models): a repository is downloaded
+# whenever `//...` is analysed, needed or not.
 
 # Rules Python — pinned to a recent stable. uv.lock ingestion via pip.parse.
-bazel_dep(name = "rules_python", version = "2.3.2")
+bazel_dep(name = "rules_python", version = "2.5.2")
 
 PYTHON_VERSION = "3.13"
 
@@ -254,7 +390,7 @@ use_repo(pip, "py_pip")
 
 # Rust — rules_rust, with crate_universe resolving the third-party crates
 # that datalib/backend/Cargo.toml lists.
-bazel_dep(name = "rules_rust", version = "0.74.0")
+bazel_dep(name = "rules_rust", version = "0.75.0")
 
 # Proto / prost — first introduced for `datalib-signal-backup`, which
 # parses Signal-Android's backup format. We use the Bazel-native prost
@@ -263,36 +399,14 @@ bazel_dep(name = "rules_rust", version = "0.74.0")
 # crate stays build.rs-free and the generated code is reproducible /
 # cacheable across builds.
 #
-# Pieces:
-#
-#   * `rules_proto` — provides the standard `proto_library` rule that
-#     `rust_prost_library` consumes.
-#   * `protobuf` — stub for the `@com_google_protobuf` repo name
-#     (`rust_prost_library` and `proto_library` reference it). We do NOT
-#     compile protoc from source; toolchains_protoc replaces its
-#     `:protoc` target below.
-#   * `toolchains_protoc` — fetches a prebuilt `protoc` binary and
-#     registers a `proto_toolchain`. Saves the ~30s protobuf C++ build
-#     and (more importantly) the bindgen/cmake host-tool chain.
-#     Upstream is archived (per BCR note) but the prebuilt-protoc story
-#     it implements is unchanged; if we ever need to migrate we'll
-#     switch to whatever Bazel's blessed prebuilt path is at the time.
-#   * `rules_rust_prost` — provides `rust_prost_library` + the
-#     toolchain type. The actual toolchain wiring (which prost / tonic
-#     crate targets to use) lives at `//tools/prost_toolchain` so it
-#     can reach `@datalib_crates//:prost` etc.
-bazel_dep(name = "rules_proto", version = "7.1.0")
-bazel_dep(name = "protobuf", version = "36.0.bcr.1", repo_name = "com_google_protobuf")
-bazel_dep(name = "toolchains_protoc", version = "0.6.1")
-bazel_dep(name = "rules_rust_prost", version = "0.74.0")
-
-protoc = use_extension("@toolchains_protoc//protoc:extensions.bzl", "protoc")
-protoc.toolchain(
-    # Pin a specific prebuilt-protoc release. Bumped on the same 7-day
-    # burn-in cadence as everything else in this file.
-    google_protobuf = "com_google_protobuf",
-    version = "v36.0",
-)
+#   * `protobuf` — `proto_library`, and prebuilt `protoc` toolchains
+#     (`prebuilt_protoc.<os_arch>`), so protoc is downloaded for the
+#     host, never compiled, and its version is this module's.
+#   * `rules_rust_prost` — `rust_prost_library` and its toolchain type.
+#     Which prost crates the toolchain uses is `//tools/prost_toolchain`,
+#     where `@datalib_crates` is in reach.
+bazel_dep(name = "protobuf", version = "36.2")
+bazel_dep(name = "rules_rust_prost", version = "0.75.0")
 
 register_toolchains(
     "//tools/prost_toolchain",
@@ -300,7 +414,7 @@ register_toolchains(
 
 RUST_EDITION = "2021"
 
-RUST_VERSION = "1.98.0"
+RUST_VERSION = "1.99.1"
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
@@ -416,13 +530,14 @@ register_toolchains("@rust_toolchains//:all")
 # resolved cc toolchain. The toolchain enables
 # `fully_static_link`, which is what makes the shipped binaries run on
 # any Linux, glibc or musl, with no runtime deps. Exec platforms
-# covered upstream: linux + macOS, x86_64 + arm64.
+# covered upstream: Linux on x86_64 and arm64, and Apple Silicon macs;
+# Intel macs have none since 0.2.0.
 #
 # `extra_target_compatible_with` stamps the same `//platforms:musl`
 # constraint the rust musl toolchains use onto the cc toolchains, so
-# only an explicit `--config=musl-*` build resolves them; host builds
-# keep the autodetected host cc toolchain.
-bazel_dep(name = "toolchains_musl", version = "0.1.27.bcr.1")
+# only an explicit `--config=musl-*` build resolves them; every other
+# Linux build gets the LLVM toolchain registered below.
+bazel_dep(name = "toolchains_musl", version = "0.2.0")
 
 toolchains_musl = use_extension("@toolchains_musl//:toolchains_musl.bzl", "toolchains_musl")
 toolchains_musl.config(
@@ -430,20 +545,39 @@ toolchains_musl.config(
 )
 use_repo(toolchains_musl, "musl_toolchains_hub")
 
-# Register the musl cc toolchains from the ROOT module, not just via
-# toolchains_musl's own MODULE.bazel. Root-module registrations take
-# precedence in toolchain resolution; relying on the dependency
-# module's registration let Bazel's auto-configured host cc toolchain
-# (registered by an earlier module in the graph, and constraint-wise a
-# match for any `linux + <cpu>` platform — it carries no linker
-# constraint) win the musl platforms on Linux hosts. Symptom: the
-# release leg linked the (since-removed) wreq-based impersonating curl
-# with `/usr/bin/gcc` against glibc-compiled BoringSSL objects and
-# died on `__memcpy_chk` / `fopen64`. Harmless for every other build: these toolchains require
-# `//platforms:musl`, which only the musl platforms carry. (macOS
-# hosts never hit the ambiguity — a darwin host cc toolchain can't
-# target linux at all.)
+# Register the musl cc toolchains from the ROOT module, and ahead of the
+# LLVM one below. toolchains_musl registers none itself since 0.2.0, so
+# without this line nothing would. Resolution takes the first registered toolchain that
+# matches, and a toolchain that only asks for `linux + <cpu>` matches
+# the musl platforms too: a glibc toolchain winning them links musl
+# objects against glibc and dies on `__memcpy_chk` / `fopen64`.
+# Harmless for every other build: these toolchains require
+# `//platforms:musl`, which only the musl platforms carry.
 register_toolchains("@musl_toolchains_hub//:all")
+
+# The C/C++ toolchain every Linux build uses, gnu legs and build tools
+# alike: a prebuilt clang with its own glibc headers and stubs, libc++
+# and compiler-rt, all fetched by hash (hermeticbuild/hermetic-llvm).
+# Bazel's autodetected toolchain linked with whatever gcc the machine
+# had, so a proc-macro or build script built on a CI runner and one
+# built in a cloud VM differed, and so did the cache key of everything
+# built on them. Registered after the musl toolchains: these match any
+# Linux platform of their CPU, the musl ones included.
+bazel_dep(name = "llvm", version = "0.8.27")
+
+llvm_toolchain = use_extension("@llvm//extensions:toolchain.bzl", "toolchain")
+llvm_toolchain.exec(arch = "x86_64", os = "linux")
+llvm_toolchain.exec(arch = "aarch64", os = "linux")
+llvm_toolchain.target(arch = "x86_64", os = "linux")
+llvm_toolchain.target(arch = "aarch64", os = "linux")
+use_repo(llvm_toolchain, "llvm_toolchains")
+
+register_toolchains("@llvm_toolchains//:all")
+
+# The machine's own gcc, for `--config=cuda` alone: CUDA 12.9's nvcc
+# refuses a host clang from 20 on, and the LLVM toolchain's is newer.
+cc_configure = use_extension("@rules_cc//cc:extensions.bzl", "cc_configure_extension")
+use_repo(cc_configure, "local_config_cc_toolchains")
 
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 
@@ -541,18 +675,18 @@ crate.annotation(
 # bundle (consumed by datalib_http via rust-embed) is produced by
 # Bazel without any host pnpm/Node. Mirrors the install snippet
 # published with aspect_rules_js v3.1.2 (released 2026-05-13).
-bazel_dep(name = "aspect_rules_js", version = "3.4.1")
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
 # Pulled in transitively by aspect_rules_js, but we use it directly
-# via `copy_to_bin` to stage Vite inputs into bazel-out.
-bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
+# (`copy_to_bin`, `copy_file`, `copy_to_directory`, platform
+# transitions). This is the module 2.x called `aspect_bazel_lib`; don't
+# bring that name back, it carries a second set of the same toolchains.
+bazel_dep(name = "bazel_lib", version = "3.9.0")
 
 # rules_nodejs is already in the graph transitively (via aspect_rules_js);
 # declared explicitly so we can `use_repo` the host Node toolchain repo.
-# `//tests/fixtures:ingested_tng_qmd` needs the node BINARY as a label —
-# it stages a `DATALIB_RUNTIME_DIR` tree (`node/bin/node` + the qmd
-# package tree) so `datalib_core::node_runtime::bundled_command` resolves,
-# which is what takes `npx` out of the build.
-bazel_dep(name = "rules_nodejs", version = "6.7.5")
+# The runtime staging, the render preview and the runtime's own tests need
+# the node BINARY as a label.
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
 
 # NODE_VERSION is the one Node pin in the repo, and it is read by
 # //tools:version_pins_test. It used to be two: this toolchain's
@@ -569,8 +703,8 @@ bazel_dep(name = "rules_nodejs", version = "6.7.5")
 # runs, fetched once by Bazel against rules_nodejs's own integrity
 # hashes. Bumping it is this one line.
 #
-# Must stay >= 22: qmd requires it (latchkey needs only >= 20).
-NODE_VERSION = "22.23.1"
+# Must stay >= 20: latchkey requires it.
+NODE_VERSION = "22.23.4"
 
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version = NODE_VERSION)
@@ -603,22 +737,11 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm_lint")
 
-# The qmd CLI and its 277-package transitive tree, replacing the
-# `npx -y @tobilu/qmd@<v>` fetch that `//tests/fixtures:ingested_tng_qmd`
-# used to perform on every cache miss. `npx -y` resolves that tree from
-# the live registry with no lockfile and no integrity checking, and runs
-# every package's install scripts while doing it; this gets the identical
-# tree from a checked-in lockfile where every tarball carries a sha512,
-# with lifecycle hooks disabled outright.
-npm.npm_translate_lock(
-    name = "npm_qmd",
-    pnpm_lock = "//third-party/qmd/runtime:pnpm-lock.yaml",
-    verify_node_modules_ignored = "//:.bazelignore",
-)
-use_repo(npm, "npm_qmd")
-
-# The latchkey CLI's 7-package tree, and the sibling of `npm_qmd` above.
-# Same reason, different consumer: this one replaces the `npm install
+# The latchkey CLI's tree (latchkey and nine packages under it, plus
+# `@napi-rs/keyring`'s prebuilt binary for each platform), from a
+# checked-in lockfile where every tarball carries a sha512, with
+# lifecycle hooks disabled. It
+# replaces the `npm install
 # latchkey@<v>` that `datalib/tauri/stage-runtime.sh` ran against the
 # live registry — with no lockfile, no integrity checking, and
 # `--ignore-scripts` as the only thing standing between us and
@@ -632,26 +755,48 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm_latchkey")
 
-# better-sqlite3 needs no special handling here, and that is new as of
-# qmd 2.8.3. Until then it was the ONE package in the qmd tree the
-# lockfile could not deliver: 12.x published a tarball with `src/` +
-# `binding.gyp` and no `.node`, and got its binary from a
-# `prebuild-install` postinstall that downloaded a GitHub release asset
-# appearing in no lockfile and carrying no integrity hash. Closing that
-# hole cost an `npm_replace_package`, a re-packaged `better_sqlite3_src`,
-# four sha256-pinned `better_sqlite3_prebuilt_*` archives, and a
-# `node_abi_test` to catch the day a rules_nodejs bump silently
-# invalidated the `node-v<abi>` in their URLs.
-#
-# better-sqlite3 13 ships `prebuilds/<os>-<arch>.node` inside the npm
-# tarball for all eight platforms (including linuxmusl) and declares no
-# install script at all, so the lockfile's sha512 now covers the native
-# binary like everything else. All of the above is deleted, and the Node
-# ABI stops being a pin we have to track: prebuildify-style bindings are
-# selected by platform at require-time, not by NODE_MODULE_VERSION.
-#
-# `onlyBuiltDependencies: []` in third-party/qmd/runtime/package.json is
-# unchanged and still means what it said.
+# Modal's JavaScript SDK, which `datalib-step embed` runs on the bundled
+# Node (third-party/modal/README.md): the same lockfile discipline as
+# latchkey's, and no native addon.
+npm.npm_translate_lock(
+    name = "npm_modal",
+    pnpm_lock = "//third-party/modal/runtime:pnpm-lock.yaml",
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+use_repo(npm, "npm_modal")
+
+# The packages the fake-services launcher imports, which the downloader
+# tests run against (third-party/fake-services/README.md): the same
+# lockfile discipline as latchkey's.
+npm.npm_translate_lock(
+    name = "npm_fake_services",
+    pnpm_lock = "//third-party/fake-services/runtime:pnpm-lock.yaml",
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+use_repo(npm, "npm_fake_services")
+
+# The build tools for VS Code's tree widget (third-party/vscode-tree/
+# README.md): esbuild, and the Playwright its facts test drives.
+npm.npm_translate_lock(
+    name = "npm_vscode_tree",
+    pnpm_lock = "//third-party/vscode-tree:pnpm-lock.yaml",
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+use_repo(npm, "npm_vscode_tree")
+
+# VS Code's own source, which third-party/vscode-tree bundles its tree from;
+# none of it is checked in. Fetched with git rather than as GitHub's
+# tarball: a cloud session's proxy serves git reads of a public repository
+# but not its archive downloads. The commit is the 1.145.0 release tag.
+new_git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "new_git_repository")
+
+new_git_repository(
+    name = "vscode_source",
+    build_file = "//third-party/vscode-tree:vscode_source.BUILD.bazel",
+    commit = "a717861c07586a53d83b80d742cd3f59b20a6273",
+    remote = "https://github.com/microsoft/vscode.git",
+)
+
 # Exposes the lockfile's pinned pnpm so `bazel run -- @pnpm --dir
 # datalib/ui install` works without a host install — useful for
 # refreshing the lockfile after editing datalib/ui/package.json.
@@ -682,4 +827,12 @@ crate.from_cargo(
         "x86_64-unknown-nixos-gnu",
     ],
 )
-use_repo(crate, "datalib_crates")
+use_repo(
+    crate,
+    "datalib_crates",
+    # The libsqlite3-sys build script's output directory holds the
+    # bindings the crate compiles, which
+    # //datalib/backend/header_check:sqlite compiles against doltlite's
+    # `sqlite3.h`. The version is libsqlite3-sys's, moved with it.
+    "datalib_crates__libsqlite3-sys-0.40.0",
+)

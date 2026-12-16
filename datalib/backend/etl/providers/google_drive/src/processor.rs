@@ -1,4 +1,4 @@
-//! The ingest wave for the `google_drive` source.
+//! The ingest step for the `google_drive` source.
 
 use std::path::PathBuf;
 
@@ -65,6 +65,7 @@ impl DataProcessor for GoogleDriveIngest {
                 api: self.api.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
                 sealer: Some(sealer),
             })
             .await?;

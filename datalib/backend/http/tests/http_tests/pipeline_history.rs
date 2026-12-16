@@ -9,6 +9,7 @@ use std::str::FromStr;
 use tower::ServiceExt;
 
 use crate::support::{state, TEST_TOKEN};
+use datalib_sql::test_sql;
 
 const CONFIG: &str = r#"
 [[groups]]
@@ -16,12 +17,13 @@ id = "pdfs"
 type = "pdf"
 
 [[steps]]
-group = "pdfs"
-function = "ingest"
+id = "pdfs/ingest"
+command = "datalib-step run ingest pdf"
 
 [[steps]]
-group = "pdfs"
-function = "render_markdown"
+id = "pdfs/render_markdown"
+command = "datalib-step run render_markdown pdf"
+reads = "pinned"
 inputs = ["pdfs/ingest"]
 "#;
 
@@ -61,7 +63,8 @@ async fn write_store(path: &Path) -> bool {
         .await
         .unwrap();
     let dolt: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM pragma_function_list WHERE name = 'dolt_commit'")
+        test_sql!("SELECT count(*) FROM pragma_function_list WHERE name = 'dolt_commit'")
+            .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -69,22 +72,26 @@ async fn write_store(path: &Path) -> bool {
         pool.close().await;
         return false;
     }
-    sqlx::query("CREATE TABLE pdf_files (id INTEGER PRIMARY KEY, name TEXT)")
+    test_sql!("CREATE TABLE pdf_files (id INTEGER PRIMARY KEY, name TEXT)")
+        .query()
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("SELECT dolt_commit('-Am', 'schema: apply DDL')")
+    test_sql!("SELECT dolt_commit('-Am', 'schema: apply DDL')")
+        .query()
         .execute(&pool)
         .await
         .unwrap();
     for i in 0..3 {
-        sqlx::query("INSERT INTO pdf_files (id, name) VALUES (?, 'x')")
+        test_sql!("INSERT INTO pdf_files (id, name) VALUES (?, 'x')")
+            .query()
             .bind(i)
             .execute(&pool)
             .await
             .unwrap();
     }
-    sqlx::query("SELECT dolt_commit('-Am', 'download pdfs: files=3')")
+    test_sql!("SELECT dolt_commit('-Am', 'download pdfs: files=3')")
+        .query()
         .execute(&pool)
         .await
         .unwrap();
@@ -114,12 +121,13 @@ async fn a_steps_store_comes_back_newest_first_with_row_counts() {
         .map(|c| c["message"].as_str().unwrap())
         .collect();
     assert_eq!(
-        messages,
-        [
-            "download pdfs: files=3",
-            "schema: apply DDL",
-            "Initialize data repository"
-        ]
+        messages[..2],
+        ["download pdfs: files=3", "schema: apply DDL"]
+    );
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(
+        messages[2].starts_with("Initialize data repository"),
+        "{messages:?}"
     );
     let newest = &commits[0];
     assert!(

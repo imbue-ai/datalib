@@ -1,30 +1,54 @@
-//! Datalib **render schema** crate — the "universal schema" for the
-//! denormalized tables that back the grid / UI.
+//! The tables every source's data is projected into, whatever the source:
+//! the nodes, their edges and search terms, and what a document says.
 
 pub mod providers {
     include!("providers.rs");
 }
 
-pub mod grid_rows {
-    include!("grid_rows.rs");
-    // Hand-written validating builder for the `GridRow` struct above.
-    include!("grid_rows_builder.rs");
+pub mod kinds {
+    include!("kinds.rs");
 }
 
-pub mod plain_text {
-    include!("plain_text.rs");
+pub mod datalib_nodes {
+    include!("datalib_nodes.rs");
+    // Hand-written validating builder for the `DatalibNode` struct above.
+    include!("datalib_nodes_builder.rs");
 }
 
 pub mod edges {
     include!("edges.rs");
 }
 
+pub mod data_nodes {
+    include!("data_nodes.rs");
+}
+
+pub mod node_filings {
+    include!("node_filings.rs");
+}
+
+pub mod node_renders {
+    include!("node_renders.rs");
+}
+
+pub mod sections {
+    include!("sections.rs");
+}
+
+pub mod folds {
+    include!("folds.rs");
+}
+
+pub mod document_sizes {
+    include!("document_sizes.rs");
+}
+
 pub mod search_terms {
     include!("search_terms.rs");
 }
 
-pub mod markdowns {
-    include!("markdowns.rs");
+pub mod row_people {
+    include!("row_people.rs");
 }
 
 /// The `problems` table is a leaf crate of its own so the ingest side
@@ -45,37 +69,45 @@ pub mod render_inputs {
     include!("render_inputs.rs");
 }
 
-pub mod measurements {
-    include!("measurements.rs");
-}
-
 pub mod diff_status {
     include!("diff_status.rs");
 }
 
-pub mod source_contacts {
-    include!("source_contacts.rs");
+pub mod contact_records {
+    include!("contact_records.rs");
 }
 
-pub mod source_contact_handles {
-    include!("source_contact_handles.rs");
+pub mod source_photos {
+    include!("source_photos.rs");
+}
+
+pub mod problem_nodes {
+    include!("problem_nodes.rs");
+}
+
+pub mod kept_documents {
+    include!("kept_documents.rs");
+}
+
+pub mod row_images {
+    include!("row_images.rs");
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn grid_rows_table_present() {
-        assert_eq!(super::grid_rows::TABLES.len(), 1);
-        assert_eq!(super::grid_rows::DDL.len(), 1);
-        let (_, cols) = super::grid_rows::COLUMNS[0];
+    fn datalib_nodes_table_present() {
+        assert_eq!(super::datalib_nodes::TABLES.len(), 1);
+        assert_eq!(super::datalib_nodes::DDL.len(), 1);
+        let (_, cols) = super::datalib_nodes::COLUMNS[0];
         assert!(cols.contains(&"uuid"));
-        assert!(cols.contains(&"channel"));
+        assert!(cols.contains(&"document_uuid"));
+        assert!(!cols.contains(&"channel"));
         // The load-time-derived columns are present in the DDL /
         // COLUMNS metadata even though they are absent from the struct.
         assert!(cols.contains(&"created_at_utc"));
-        assert!(cols.contains(&"created_offset"));
         assert!(cols.contains(&"modified_at_utc"));
-        assert!(cols.contains(&"modified_offset"));
+        assert!(!cols.contains(&"created_offset"));
         assert!(cols.contains(&"is_document"));
     }
 
@@ -85,8 +117,8 @@ mod tests {
         assert_eq!(super::edges::DDL.len(), 1);
         let (_, cols) = super::edges::COLUMNS[0];
         assert!(cols.contains(&"edge_uuid"));
-        assert!(cols.contains(&"src_markdown_uuid"));
-        assert!(cols.contains(&"dst_markdown_uuid"));
+        assert!(cols.contains(&"src_document_uuid"));
+        assert!(cols.contains(&"dst_document_uuid"));
     }
 
     #[test]
@@ -105,34 +137,22 @@ mod tests {
         }
     }
 
-    /// The `markdowns` DDL this struct derives is the one `grid_index`
-    /// creates, so this spells it out in full: a change to the struct
-    /// that nobody meant to make to the table shows up here. Three
-    /// drifts had already opened up while nothing read the struct — it
-    /// was missing `upstream_cursor`, it
-    /// declared `title` as `VARCHAR(512)` where the table had `TEXT`,
-    /// and it made `renderer_version` NOT NULL where
-    /// the table allows NULL, the last of which fails a write rather
-    /// than merely reading wrong. Update the expectation when the
-    /// change is deliberate; a re-index is the cost.
+    /// The `node_renders` DDL this struct derives, spelled out in full: a
+    /// change to the struct that nobody meant to make to the table shows
+    /// up here. Update the expectation when the change is deliberate; a
+    /// re-render and a re-index are the cost.
     #[test]
-    fn markdowns_ddl_is_exactly_this() {
-        const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS markdowns (
-    markdown_uuid VARCHAR(96) NOT NULL,
-    source_id VARCHAR(64) NOT NULL,
-    provider VARCHAR(32) NOT NULL,
-    kind VARCHAR(32) NOT NULL,
-    title TEXT,
-    created_at VARCHAR(40),
-    modified_at VARCHAR(40),
-    item_count BIGINT,
-    md_path VARCHAR(1024),
-    upstream_cursor VARCHAR(64),
-    renderer_version VARCHAR(32),
-    bucket_key VARCHAR(256),
-    PRIMARY KEY (markdown_uuid)
+    fn node_renders_ddl_is_exactly_this() {
+        const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS node_renders (
+    uuid TEXT NOT NULL,
+    renderer_version TEXT,
+    render_unit_key TEXT,
+    text_hash_blake3 TEXT,
+    front TEXT,
+    heading TEXT,
+    PRIMARY KEY (uuid)
 )"#;
-        let derived = super::markdowns::DDL[0].1;
+        let derived = super::node_renders::DDL[0].1;
         let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!(
             norm(derived),
@@ -141,29 +161,33 @@ mod tests {
         );
     }
 
-    /// Nothing on `markdowns` may be a per-run stamp: a re-render of an
-    /// unchanged document must write an identical row, or doltlite sees
-    /// a change and every consumer re-reads it. `rendered_at_utc` was
-    /// exactly that, and `source_fingerprint` a second answer to a
-    /// question doltlite already answers.
+    /// Nothing on `node_renders` may be a per-run stamp: a re-render of an
+    /// unchanged node must write an identical row, or doltlite sees a
+    /// change and every consumer re-reads it. Nor may it copy what the
+    /// node's own `datalib_nodes` row says, which it did until the
+    /// columns below went.
     #[test]
-    fn markdowns_carries_no_per_run_stamp() {
-        let (_, cols) = super::markdowns::COLUMNS[0];
-        for gone in ["rendered_at_utc", "tz_offset", "source_fingerprint"] {
+    fn node_renders_carries_no_stamp_and_no_copy_of_its_row() {
+        let (_, cols) = super::node_renders::COLUMNS[0];
+        for gone in [
+            "rendered_at_utc",
+            "tz_offset",
+            "source_fingerprint",
+            "source_id",
+            "provider",
+            "source_label",
+            "diff_status",
+            "kind",
+            "title",
+            "created_at",
+            "modified_at",
+            "item_count",
+            "upstream_cursor",
+        ] {
             assert!(
                 !cols.contains(&gone),
-                "{gone} is back on markdowns: {cols:?}"
+                "{gone} is back on node_renders: {cols:?}"
             );
         }
-        assert!(cols.contains(&"upstream_cursor"), "{cols:?}");
-        assert!(cols.contains(&"bucket_key"), "{cols:?}");
-    }
-
-    #[test]
-    fn markdowns_table_present() {
-        assert_eq!(super::markdowns::TABLES.len(), 1);
-        assert_eq!(super::markdowns::DDL.len(), 1);
-        let (_, cols) = super::markdowns::COLUMNS[0];
-        assert!(cols.contains(&"markdown_uuid"));
     }
 }

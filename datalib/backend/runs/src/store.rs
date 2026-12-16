@@ -1,6 +1,7 @@
 //! Writing the store, and reading it.
 
-use std::collections::{BTreeMap, HashMap};
+use datalib_time::RunClock;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -10,10 +11,14 @@ use datalib_flock::FileLock;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
+use crate::redact::Redactor;
 use crate::{is_terminal, runs_path, LiveState, Retention, INDEXES, SCHEMA_VERSION};
+use anyhow::Context as _;
 use app_schema::runs::{
-    LogRow, MetricRow, MetricSampleRow, Process, ProcessRow, RunRow, StepRunRow, StorePart,
+    InvocationMetricRow, InvocationRequestRow, InvocationRow, LogRow, Process, ProcessRow, RunRow,
+    StorePart,
 };
+use datalib_sql::{sql, sql_id, Sql};
 
 /// How often the writer thread flushes. 200ms is under the threshold
 /// where a progress display reads as laggy, and far above the cost of
@@ -31,20 +36,10 @@ pub const QUEUE_WINDOW: Duration = Duration::from_secs(2 * 60);
 /// same rate.
 const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 
-/// How often a process-scoped writer re-applies retention to the lines
-/// outside any run. A run prunes them when it starts; a server that
-/// runs for weeks between syncs has to do it for itself.
+/// How often a writer re-applies retention. Every writer prunes as it
+/// starts; the loop and the server each run for weeks, and have to do it
+/// again as they go.
 const PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
-
-/// How often a writer copies the WAL back into the file. Doltlite's
-/// engine never runs SQLite's automatic checkpoint on a plain file, so
-/// without this the `-wal` grows by every line ever written and every
-/// read pays for it (docs/dev/doltlite.md § Plain SQLite files).
-const CHECKPOINT_EVERY: Duration = Duration::from_secs(30);
-
-/// What a restarted WAL is cut back to, so a WAL that grew while a
-/// checkpoint was held off gives the disk back.
-const WAL_SIZE_LIMIT_BYTES: &str = "67108864";
 
 /// How long a writer waits for the other process's write lock before
 /// SQLite hands it `SQLITE_BUSY` and its batch is lost. Set here rather
@@ -77,7 +72,10 @@ fn options(path: &Path, create: bool) -> SqliteConnectOptions {
         // file torn by a power cut is emptied and remade on the next
         // open (see `open_or_recreate`).
         .synchronous(sqlx::sqlite::SqliteSynchronous::Off)
-        .pragma("journal_size_limit", WAL_SIZE_LIMIT_BYTES)
+        .pragma(
+            "journal_size_limit",
+            datalib_runtime::plain_sqlite::WAL_SIZE_LIMIT_BYTES,
+        )
         .busy_timeout(BUSY_TIMEOUT)
 }
 
@@ -102,6 +100,26 @@ pub(crate) async fn open_existing(path: &Path) -> Result<SqlitePool, sqlx::Error
         .max_lifetime(None)
         .connect_with(options(path, false))
         .await
+}
+
+/// The store, open for reading in this build's shape; `None` before any
+/// process has made it. A store in another shape is refused: the next
+/// writer's open brings it to this one ([`open_or_recreate`]).
+pub(crate) async fn open_reader(data_root: &Path) -> anyhow::Result<Option<SqlitePool>> {
+    let path = runs_path(data_root);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let pool = open_existing(&path).await?;
+    let checked = match datalib_store_meta::read(&pool).await {
+        Ok(meta) => datalib_store_meta::require(&path, None, meta.as_ref(), &shape()),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = checked {
+        pool.close().await;
+        return Err(e);
+    }
+    Ok(Some(pool))
 }
 
 /// Where the claim on *deciding about* the store lives. Not one of the
@@ -138,11 +156,22 @@ async fn hold_open_lock(path: &Path) -> Option<FileLock> {
     }
 }
 
+/// Make the store under `data_root` in this build's shape, and close it:
+/// for a process that will read it while another writes, so neither
+/// meets a file half made.
+pub async fn prepare_store(data_root: &Path) -> Result<(), sqlx::Error> {
+    open_or_recreate(&runs_path(data_root)).await?.close().await;
+    Ok(())
+}
+
 /// Open the store and make sure its schema is there, emptying a file
-/// that will not read or was written by another schema version, after
-/// keeping a copy of it. `synchronous=Off` means an OS crash can leave
-/// an unreadable file behind, and losing old logs is a better outcome
-/// than a run that refuses to start.
+/// that will not read or was written by another schema version. The
+/// store holds logs and metrics for debugging, so a new shape starts
+/// over rather than carrying them forward: copying a gigabyte of old
+/// lines, or keeping a copy of them, took over a minute and held up
+/// every process that opens the store. `synchronous=Off` means an OS
+/// crash can leave an unreadable file behind, which is emptied the
+/// same way.
 async fn open_or_recreate(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     let _deciding = hold_open_lock(path).await;
     let why = match open_or_create(path).await {
@@ -164,7 +193,6 @@ async fn open_or_recreate(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     };
     tracing::warn!(path = %path.display(), why, "run store: emptying the file");
     let emptying = emptying_of(path)?;
-    keep_a_copy(path, &emptying).await;
     empty_in_place(path, &emptying).await?;
     let pool = open_or_create(path).await?;
     install_schema(&pool).await?;
@@ -199,6 +227,12 @@ fn emptying_for(head: &[u8]) -> Emptying {
     }
 }
 
+/// Opens a second descriptor of the file and closes it, which drops every
+/// POSIX lock this process holds on the file, SQLite's included
+/// (fcntl(2); `datalib_supervisor_store::announce` was bitten by it). Safe
+/// only because [`open_or_recreate`] calls it with no connection to the
+/// file open in this process: its own pools are closed, every reader
+/// opens and closes its own, and each process's one writer is the caller.
 fn emptying_of(path: &Path) -> Result<Emptying, sqlx::Error> {
     use std::io::Read;
     let mut head = Vec::with_capacity(16);
@@ -206,57 +240,6 @@ fn emptying_of(path: &Path) -> Result<Emptying, sqlx::Error> {
         .and_then(|f| f.take(16).read_to_end(&mut head))
         .map_err(sqlx::Error::Io)?;
     Ok(emptying_for(&head))
-}
-
-/// Where a file about to be emptied is kept: beside it, named for the
-/// moment it was set aside, in UTC. Not `runs.sqlite…`, which the app's
-/// file watcher reads as a write to the store.
-fn backup_path(path: &Path, now: &datalib_time::IsoOffsetTimestamp) -> PathBuf {
-    path.with_file_name(format!(
-        "runs.bak_{}.sqlite",
-        now.inner().naive_utc().format("%Y%m%dT%H%M%SZ")
-    ))
-}
-
-/// Copied, never renamed: a reader that opened the file keeps it under
-/// its new name but looks for its journal by the old one, which is the
-/// trap [`Emptying`] describes. A copy that fails costs the old lines
-/// and nothing else.
-async fn keep_a_copy(path: &Path, emptying: &Emptying) {
-    let to = backup_path(path, &datalib_time::IsoOffsetTimestamp::now_local());
-    let kept = match emptying {
-        Emptying::Reset => vacuum_into(path, &to).await.map_err(|e| e.to_string()),
-        Emptying::Truncate => std::fs::copy(path, &to)
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-    };
-    match kept {
-        Ok(()) => tracing::warn!(copy = %to.display(), "run store: kept a copy of the old file"),
-        Err(why) => tracing::error!(
-            copy = %to.display(),
-            why,
-            "run store: could not keep a copy of the old file; its lines are gone"
-        ),
-    }
-}
-
-/// `VACUUM INTO` reads under the file's lock, so a writer of the old
-/// build still attached cannot tear the copy. The target names the
-/// plain-SQLite engine the way every open of this store does, so the
-/// copy is one a stock `sqlite3` reads.
-async fn vacuum_into(from: &Path, to: &Path) -> Result<(), sqlx::Error> {
-    use sqlx::Connection;
-
-    let bare = SqliteConnectOptions::new()
-        .filename(datalib_runtime::plain_sqlite::uri(from))
-        .busy_timeout(BUSY_TIMEOUT);
-    let mut conn = sqlx::sqlite::SqliteConnection::connect_with(&bare).await?;
-    let copied = sqlx::query("VACUUM INTO ?")
-        .bind(datalib_runtime::plain_sqlite::uri(to))
-        .execute(&mut conn)
-        .await;
-    conn.close().await?;
-    copied.map(|_| ())
 }
 
 async fn empty_in_place(path: &Path, emptying: &Emptying) -> Result<(), sqlx::Error> {
@@ -293,27 +276,23 @@ async fn reset(path: &Path) -> Result<(), sqlx::Error> {
         .busy_timeout(BUSY_TIMEOUT);
     let mut conn = sqlx::sqlite::SqliteConnection::connect_with(&bare).await?;
     set_reset_database(&mut conn, true).await?;
-    let vacuumed = sqlx::raw_sql("VACUUM").execute(&mut conn).await;
+    let vacuumed = sql!("runs.vacuum_reset", "VACUUM")
+        .raw()
+        .execute(&mut conn)
+        .await;
     conn.close().await?;
     vacuumed.map(|_| ())
 }
 
-/// Doltlite is the SQLite API; the entry point is declared here, as
-/// `etl/src/doltlite_raw.rs` does, because `libsqlite3-sys` is not a
-/// direct dependency.
 async fn set_reset_database(
     conn: &mut sqlx::sqlite::SqliteConnection,
     on: bool,
 ) -> Result<(), sqlx::Error> {
-    use std::ffi::{c_int, c_void};
-
-    extern "C" {
-        fn sqlite3_db_config(db: *mut c_void, op: c_int, ...) -> c_int;
-    }
-    const SQLITE_DBCONFIG_RESET_DATABASE: c_int = 1009;
+    use libsqlite3_sys::{sqlite3_db_config, SQLITE_DBCONFIG_RESET_DATABASE};
+    use std::ffi::c_int;
 
     let mut handle = conn.lock_handle().await?;
-    let db = handle.as_raw_handle().as_ptr() as *mut c_void;
+    let db = handle.as_raw_handle().as_ptr();
     // Safety: `db` is the live connection sqlx just handed us, and this
     // op takes an int and an `int*` (which may be null).
     let rc = unsafe {
@@ -332,58 +311,50 @@ async fn set_reset_database(
     Ok(())
 }
 
+/// The shape this build writes the store in.
+fn shape() -> datalib_store_meta::Shape {
+    datalib_store_meta::Shape {
+        tables: datalib_store_meta::schema_hash(
+            app_schema::runs::ddl()
+                .into_iter()
+                .chain(INDEXES.iter().copied()),
+        ),
+        indexes: None,
+        versions: datalib_store_meta::Versions {
+            schema: SCHEMA_VERSION as u32,
+            shared: 0,
+        },
+    }
+}
+
 /// Which build wrote this file, beside its tables. The ladder position
 /// is `SCHEMA_VERSION` itself: this store already has one, and
 /// `PRAGMA user_version` stays what `schema_matches` reads.
 async fn write_meta(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-    let hash = datalib_store_meta::schema_hash(
-        app_schema::runs::ddl()
-            .into_iter()
-            .chain(INDEXES.iter().copied()),
-    );
-    datalib_store_meta::write(
-        pool,
-        datalib_store_meta::StoreKind::Runs,
-        &hash,
-        datalib_store_meta::Versions {
-            schema: SCHEMA_VERSION as u32,
-            shared: 0,
-        },
-    )
-    .await
-    .map_err(|e| sqlx::Error::Protocol(format!("_datalib_meta: {e:#}")))?;
+    datalib_store_meta::write(pool, datalib_store_meta::StoreKind::Runs, &shape())
+        .await
+        .map_err(|e| sqlx::Error::Protocol(format!("_datalib_meta: {e:#}")))?;
     Ok(())
 }
 
-/// The rungs from an older version: the statements that bring a store at
-/// the version named to the next one, in place. Every rung is one
-/// transaction, under the open lock [`open_or_recreate`] holds.
-const UPGRADES: &[(i32, &[&str])] = &[(
-    10,
-    &[
-        "ALTER TABLE processes ADD COLUMN applet VARCHAR(255)",
-        "ALTER TABLE processes ADD COLUMN peak_rss_bytes BIGINT",
-    ],
-)];
-
-/// `true` when the file carries this build's schema, climbing the
-/// [`UPGRADES`] to it first where there are rungs; `false` for a version
-/// with none. A brand-new file (version 0, no tables) gets the schema
+/// `true` when the file carries this build's schema; `false` for any
+/// other version. A brand-new file (version 0, no tables) gets the schema
 /// installed and reads as a match.
 async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
-    let mut version: i32 = sqlx::query_scalar("PRAGMA user_version")
+    let version: i32 = sql!("runs.read_user_version", "PRAGMA user_version")
+        .query_scalar()
         .fetch_one(pool)
         .await?;
-    while let Some((_, statements)) = UPGRADES.iter().find(|(from, _)| *from == version) {
-        climb(pool, statements, version + 1).await?;
-        version += 1;
-    }
     if version == SCHEMA_VERSION {
         return Ok(true);
     }
-    let tables: i32 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'")
-        .fetch_one(pool)
-        .await?;
+    let tables: i32 = sql!(
+        "runs.count_tables",
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'"
+    )
+    .query_scalar()
+    .fetch_one(pool)
+    .await?;
     if version == 0 && tables == 0 {
         install_schema(pool).await?;
         return Ok(true);
@@ -391,25 +362,10 @@ async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
     Ok(false)
 }
 
-async fn climb(pool: &SqlitePool, statements: &[&str], to: i32) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    for statement in statements {
-        // Safe: every statement is a compile-time literal in `UPGRADES`.
-        sqlx::query(sqlx::AssertSqlSafe(*statement))
-            .execute(&mut *tx)
-            .await?;
-    }
-    // Safe: a compile-time integer, not input.
-    sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA user_version = {to}")))
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await
-}
-
 /// One transaction, because another process deciding what to do with
 /// this file decides by what it can see: tables without the version
 /// stamp read as a store from some other build, and
-/// [`open_or_recreate`] answers one of those by deleting it. The DDL is
+/// [`open_or_recreate`] empties one of those, keeping a copy. The DDL is
 /// all `IF NOT EXISTS`, so two processes installing at once is the
 /// second one finding it already done.
 async fn install_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -418,12 +374,17 @@ async fn install_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .into_iter()
         .chain(INDEXES.iter().copied())
     {
-        sqlx::query(ddl).execute(&mut *tx).await?;
+        Sql::dynamic(sql_id!("runs.create_schema"), ddl)
+            .query()
+            .execute(&mut *tx)
+            .await?;
     }
     // Safe: a compile-time integer, not input.
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "PRAGMA user_version = {SCHEMA_VERSION}"
-    )))
+    Sql::dynamic(
+        sql_id!("runs.install_set_user_version"),
+        format!("PRAGMA user_version = {SCHEMA_VERSION}"),
+    )
+    .query()
     .execute(&mut *tx)
     .await?;
     tx.commit().await
@@ -439,269 +400,743 @@ pub fn canonical_labels(labels: &BTreeMap<String, String>) -> String {
         .join(",")
 }
 
-/// One run in the store, as a reader sees it.
+/// Where a metric's value or sample was reported: an invocation, or a run
+/// an older build recorded. Readers of every invocation and every old run
+/// get both kinds, and say which each value came from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum ReportedIn {
+    Invocation(String),
+    Run(String),
+}
+
+impl Default for ReportedIn {
+    fn default() -> Self {
+        ReportedIn::Invocation(String::new())
+    }
+}
+
+impl ReportedIn {
+    /// From a row with an `invocation_id` and a `run_id` column, one of
+    /// them set. An empty invocation id is a value the runner keeps for a
+    /// step it is not running.
+    fn of(r: &sqlx::sqlite::SqliteRow) -> ReportedIn {
+        match r.get::<Option<String>, _>("run_id") {
+            Some(run) => ReportedIn::Run(run),
+            None => ReportedIn::Invocation(
+                r.get::<Option<String>, _>("invocation_id")
+                    .unwrap_or_default(),
+            ),
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            ReportedIn::Invocation(id) | ReportedIn::Run(id) => id,
+        }
+    }
+}
+
+impl std::fmt::Display for ReportedIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReportedIn::Invocation(id) if id.is_empty() => f.write_str("the runner's own count"),
+            ReportedIn::Invocation(id) => write!(f, "invocation {id}"),
+            ReportedIn::Run(id) => write!(f, "run {id}"),
+        }
+    }
+}
+
+/// One series' value, as a reader of both kinds of history gets it.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+pub struct MetricValue {
+    pub reported_in: ReportedIn,
+    pub step: String,
+    pub name: String,
+    pub labels: String,
+    pub value: i64,
+    pub updated_at_utc: String,
+    pub tz_offset: Option<String>,
+}
+
+fn metric_value_from(r: &sqlx::sqlite::SqliteRow) -> MetricValue {
+    MetricValue {
+        reported_in: ReportedIn::of(r),
+        step: r.get("step"),
+        name: r.get("name"),
+        labels: r.get("labels"),
+        value: r.get("value"),
+        updated_at_utc: r.get("updated_at_utc"),
+        tz_offset: r.get("tz_offset"),
+    }
+}
+
+/// One sample of one series, as a reader of both kinds of history gets it.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+pub struct MetricSample {
+    pub reported_in: ReportedIn,
+    pub step: String,
+    pub name: String,
+    pub labels: String,
+    pub ts_utc: String,
+    pub tz_offset: Option<String>,
+    pub value: i64,
+}
+
+fn metric_sample_from(r: &sqlx::sqlite::SqliteRow) -> MetricSample {
+    MetricSample {
+        reported_in: ReportedIn::of(r),
+        step: r.get("step"),
+        name: r.get("name"),
+        labels: r.get("labels"),
+        ts_utc: r.get("ts_utc"),
+        tz_offset: r.get("tz_offset"),
+        value: r.get("value"),
+    }
+}
+
+/// One step as a snapshot shows it: its newest invocation among those the
+/// snapshot covers, or its row in an older build's run.
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+pub struct SnapshotStep {
+    pub step: String,
+    /// `None` for a step of an older build's run.
+    pub invocation_id: Option<String>,
+    /// `pending` or `running` while live, else how it ended
+    /// ([`crate::LiveState`]).
+    pub state: String,
+    pub attempt: i64,
+    pub started_at_utc: Option<String>,
+    pub finished_at_utc: Option<String>,
+    pub error: Option<String>,
+    pub msg: Option<String>,
+    pub updated_at_utc: String,
+    pub tz_offset: Option<String>,
+}
+
+/// What a reader draws from the store: each step's newest invocation now
+/// ([`snapshot`]), or the invocations of one request or job, or one run of
+/// an older build ([`snapshot_of`]).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Snapshot {
-    /// Which run these rows describe. `None` for an empty or absent
-    /// store. A reader comparing this against the run it is displaying is
-    /// how it avoids painting one run's numbers onto another.
+    /// The request, job or old run these rows describe; `None` for the
+    /// newest invocations, and for an id the store has nothing of.
     pub run_id: Option<String>,
+    /// Whether `run_id` names a run an older build recorded.
+    pub old_run: bool,
+    /// The earliest start among the rows, and the latest end once none
+    /// is running; an old run's own.
     pub started_at_utc: Option<String>,
     pub finished_at_utc: Option<String>,
     pub tz_offset: Option<String>,
-    pub steps: Vec<StepRunRow>,
-    pub metrics: Vec<MetricRow>,
+    /// An old run's kind and reason; a request's are in
+    /// `system/supervisor.sqlite`.
+    pub kind: Option<String>,
+    pub reason: Option<String>,
+    pub steps: Vec<SnapshotStep>,
+    pub metrics: Vec<MetricValue>,
     /// `warn` and `error` log rows per step — the E of USE.
     pub errors: BTreeMap<String, i64>,
     /// When each step last logged anything (UTC), for telling a step
     /// that is busy but not advancing from one that has gone silent.
     pub last_log_at: BTreeMap<String, String>,
-    /// Every sample of a queue's series — `datalib_metrics::QUEUED`, and
-    /// the running totals of what came off it, `DONE` and `DEQUEUED` — from the last
-    /// [`QUEUE_WINDOW`], plus the newest one before it, per series: where
-    /// each stood when the window opened and how it moved since. Oldest
-    /// first within a series.
-    pub queue_history: Vec<MetricSampleRow>,
+    /// Every sample of a queue's series — `datalib_metrics::QUEUED` and
+    /// `QUEUED_BYTES`, and the running totals of what came off them,
+    /// `DONE`, `DEQUEUED` and `DONE_BYTES` — from
+    /// the last [`QUEUE_WINDOW`], plus the newest one before it, per
+    /// series, for the snapshot's steps: where each stood when the window
+    /// opened and how it moved since. Oldest first within a series.
+    pub queue_history: Vec<MetricSample>,
 }
 
-pub async fn snapshot(data_root: &Path) -> Snapshot {
+/// Each step's newest invocation, with its numbers: what the Manage screen
+/// draws while it runs and after.
+pub async fn snapshot(data_root: &Path) -> anyhow::Result<Snapshot> {
     snapshot_of(data_root, None).await
 }
 
-/// One run by id, or the newest when `run_id` is `None`.
-pub async fn snapshot_of(data_root: &Path, run_id: Option<&str>) -> Snapshot {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Snapshot::default();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Snapshot::default();
+/// The invocations of one request or job by its id, or one run an older
+/// build recorded; each step's newest invocation when `id` is `None`.
+pub async fn snapshot_of(data_root: &Path, id: Option<&str>) -> anyhow::Result<Snapshot> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Snapshot::default());
     };
-    let out = read_snapshot(&pool, run_id).await.unwrap_or_default();
+    let out = read_snapshot(&pool, id).await;
     pool.close().await;
-    out
+    Ok(out?)
 }
 
 /// How many times each part of the store has been written, for a
 /// watcher that saw the file move and wants to know which readers to
 /// wake. Empty for a missing store; a part never written is absent.
-pub async fn versions(data_root: &Path) -> BTreeMap<StorePart, i64> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return BTreeMap::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return BTreeMap::new();
+pub async fn versions(data_root: &Path) -> anyhow::Result<BTreeMap<StorePart, i64>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(BTreeMap::new());
     };
-    let rows = sqlx::query("SELECT what, version FROM store_changes")
-        .fetch_all(&pool)
-        .await
-        .unwrap_or_default();
+    let rows = sql!(
+        "runs.list_store_versions",
+        "SELECT what, version FROM store_changes"
+    )
+    .query()
+    .fetch_all(&pool)
+    .await;
     pool.close().await;
-    rows.iter()
+    Ok(rows?
+        .iter()
         .filter_map(|r| {
             let what: String = r.get("what");
             Some((StorePart::parse(&what)?, r.get::<i64, _>("version")))
         })
-        .collect()
+        .collect())
 }
 
 /// The processes the store holds, newest first: the server's launches,
-/// the runners and their steps' attempts — how a reader introspects
-/// the server's own log the way it does a run's. `run` narrows to one
-/// run's; `kind` to one [`Process`] word.
+/// the runners, and each attempt of each invocation — how a reader
+/// introspects the server's own log the way it does a step's. `run`
+/// narrows to the attempts of one request's or job's invocations, or to
+/// an older build's run; `kind` to one [`Process`] word.
 pub async fn processes(
     data_root: &Path,
     run: Option<&str>,
     kind: Option<&str>,
     limit: i64,
-) -> Vec<ProcessRow> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
+) -> anyhow::Result<Vec<ProcessRow>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
     };
-    let rows = sqlx::query(
-        "SELECT process_id, process, run_id, step, attempt, started_at_utc, finished_at_utc, \
-           exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes \
-         FROM processes WHERE (? IS NULL OR run_id = ?) AND (? IS NULL OR process = ?) \
-         ORDER BY started_at_utc DESC LIMIT ?",
+    let rows = sql!(
+        "runs.list_processes",
+        "SELECT process_id, process, run_id, invocation_id, step, attempt, started_at_utc, \
+           finished_at_utc, exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes \
+         FROM processes WHERE (?1 IS NULL OR run_id = ?1 OR invocation_id IN \
+           (SELECT invocation_id FROM invocation_requests INDEXED BY invocation_requests_by_request \
+            WHERE request_id = ?1)) \
+         AND (?2 IS NULL OR process = ?2) \
+         ORDER BY started_at_utc DESC LIMIT ?3"
     )
+    .query()
     .bind(run)
-    .bind(run)
-    .bind(kind)
     .bind(kind)
     .bind(limit)
     .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    .await;
     pool.close().await;
-    rows.iter().map(process_row_from).collect()
+    let rows = rows?;
+    Ok(rows.iter().map(process_row_from).collect())
 }
 
-/// Recent runs, newest first. With `step`, only the runs that step took
-/// part in — how a reader finds the run a step's log is in.
-pub async fn runs(data_root: &Path, step: Option<&str>, limit: i64) -> Vec<RunRow> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
+/// The runs an older build recorded, newest first. With `step`, only the
+/// runs that step took part in.
+pub async fn runs(data_root: &Path, step: Option<&str>, limit: i64) -> anyhow::Result<Vec<RunRow>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
     };
-    let rows = sqlx::query(
-        "SELECT r.run_id, r.started_at_utc, r.finished_at_utc, r.tz_offset FROM runs r \
+    let rows = sql!(
+        "runs.list_runs",
+        "SELECT r.run_id, r.started_at_utc, r.finished_at_utc, r.tz_offset, r.kind, r.reason \
+         FROM runs r \
          WHERE ? IS NULL OR EXISTS \
            (SELECT 1 FROM step_runs s WHERE s.run_id = r.run_id AND s.step = ?) \
-         ORDER BY r.started_at_utc DESC LIMIT ?",
+         ORDER BY r.started_at_utc DESC LIMIT ?"
     )
+    .query()
     .bind(step)
     .bind(step)
     .bind(limit)
     .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    .await;
     pool.close().await;
-    rows.iter()
+    let rows = rows?;
+    Ok(rows
+        .iter()
         .map(|r| RunRow {
             run_id: r.get("run_id"),
             started_at_utc: r.get("started_at_utc"),
             finished_at_utc: r.get("finished_at_utc"),
             tz_offset: r.get("tz_offset"),
+            kind: r.get("kind"),
+            reason: r.get("reason"),
         })
-        .collect()
+        .collect())
 }
 
-/// The newest sample of one metric series per step, across every run
-/// the store keeps: what a step last counted, and in which run. A
-/// step that has never reported the series is absent — the reader
-/// draws "not counted", never a false zero.
-pub async fn latest_metric(data_root: &Path, name: &str) -> Vec<MetricRow> {
+/// The runs of an older build any of `steps` took part in, newest first.
+pub async fn runs_of_steps(
+    data_root: &Path,
+    steps: &[String],
+    limit: i64,
+) -> anyhow::Result<Vec<RunRow>> {
+    let mut out: Vec<RunRow> = Vec::new();
+    for step in steps {
+        for r in runs(data_root, Some(step), limit).await? {
+            if !out.iter().any(|x| x.run_id == r.run_id) {
+                out.push(r);
+            }
+        }
+    }
+    out.sort_by(|a, b| b.started_at_utc.cmp(&a.started_at_utc));
+    out.truncate(limit.max(0) as usize);
+    Ok(out)
+}
+
+/// The requests and jobs an invocation of any of `steps` served (every
+/// one when `steps` is `None`), newest first by their newest invocation's
+/// start: the ids a reader looks up in `system/supervisor.sqlite`. Each
+/// with that start, UTC.
+pub async fn requests_of_steps(
+    data_root: &Path,
+    steps: Option<&[String]>,
+    limit: i64,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
+    };
+    let steps = steps
+        .map(serde_json::to_string)
+        .transpose()
+        .context("the steps, as JSON")?;
+    let rows = sql!(
+        "runs.list_requests_of_steps",
+        "SELECT q.request_id, MAX(i.started_at_utc) AS newest \
+         FROM invocation_requests q JOIN invocations i USING (invocation_id) \
+         WHERE ?1 IS NULL OR i.step IN (SELECT value FROM json_each(?1)) \
+         GROUP BY q.request_id ORDER BY newest DESC, q.request_id DESC LIMIT ?2"
+    )
+    .query()
+    .bind(steps)
+    .bind(limit)
+    .fetch_all(&pool)
+    .await;
+    pool.close().await;
+    Ok(rows?
+        .iter()
+        .map(|r| (r.get("request_id"), r.get("newest")))
+        .collect())
+}
+
+/// The invocations started for one request or job, oldest first.
+pub async fn invocations_of(data_root: &Path, request: &str) -> anyhow::Result<Vec<InvocationRow>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
+    };
+    // Audited: the column list is this module's own constant.
+    let rows = Sql::dynamic(
+        sql_id!("runs.list_invocations_of_request"),
+        format!(
+            "SELECT {INVOCATION_COLUMNS} FROM invocations i \
+             WHERE i.invocation_id IN (SELECT invocation_id FROM invocation_requests \
+               INDEXED BY invocation_requests_by_request WHERE request_id = ?) \
+             ORDER BY i.started_at_utc, i.invocation_id"
+        ),
+    )
+    .query()
+    .bind(request)
+    .fetch_all(&pool)
+    .await;
+    pool.close().await;
+    Ok(rows?.iter().map(invocation_row_from).collect())
+}
+
+const INVOCATION_COLUMNS: &str = "i.invocation_id, i.step, i.group_id, i.verb, i.state, \
+     i.attempt, i.started_at_utc, i.finished_at_utc, i.now, i.fingerprint, i.reads, i.error, \
+     i.msg, i.exit_code, i.signal, i.updated_at_utc, i.tz_offset";
+
+fn invocation_row_from(r: &sqlx::sqlite::SqliteRow) -> InvocationRow {
+    InvocationRow {
+        invocation_id: r.get("invocation_id"),
+        step: r.get("step"),
+        group_id: r.get("group_id"),
+        verb: r.get("verb"),
+        state: r.get("state"),
+        attempt: r.get("attempt"),
+        started_at_utc: r.get("started_at_utc"),
+        finished_at_utc: r.get("finished_at_utc"),
+        now: r.get("now"),
+        fingerprint: r.get("fingerprint"),
+        reads: r.get("reads"),
+        error: r.get("error"),
+        msg: r.get("msg"),
+        exit_code: r.get("exit_code"),
+        signal: r.get("signal"),
+        updated_at_utc: r.get("updated_at_utc"),
+        tz_offset: r.get("tz_offset"),
+    }
+}
+
+/// The newest value of one metric series per step, across every
+/// invocation and every older build's run the store keeps: what a step
+/// last counted, and where. An invocation's value is newer than any old
+/// run's. A step that has never reported the series is absent — the
+/// reader draws "not counted", never a false zero.
+pub async fn latest_metric(data_root: &Path, name: &str) -> anyhow::Result<Vec<MetricValue>> {
     newest_per_series(data_root, Some(name)).await
 }
 
-/// The newest sample of every series every step has reported, across
-/// every run the store keeps: what `GET /metrics` serves.
-pub async fn latest_metrics(data_root: &Path) -> Vec<MetricRow> {
+/// One metric's value in each invocation and each older build's run the
+/// store keeps, per (step, labels): for a running total, what each came
+/// to. Oldest first within a series.
+pub async fn metric_by_invocation(
+    data_root: &Path,
+    name: &str,
+) -> anyhow::Result<Vec<MetricValue>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
+    };
+    let rows = sql!(
+        "runs.list_metric_by_invocation",
+        "SELECT m.invocation_id, NULL AS run_id, m.step, m.name, m.labels, m.value, \
+           m.updated_at_utc, m.tz_offset, 1 AS newer, i.started_at_utc AS began, \
+           m.invocation_id AS tiebreak \
+         FROM invocation_metrics m INDEXED BY invocation_metrics_by_name \
+           JOIN invocations i USING (invocation_id) WHERE m.name = ?1 \
+         UNION ALL \
+         SELECT NULL, m.run_id, m.step, m.name, m.labels, m.value, m.updated_at_utc, \
+           m.tz_offset, 0, r.started_at_utc, r.rowid \
+         FROM metrics m INDEXED BY metrics_by_name JOIN runs r ON r.run_id = m.run_id \
+         WHERE m.name = ?1 \
+         ORDER BY step, labels, newer, began, tiebreak"
+    )
+    .query()
+    .bind(name)
+    .fetch_all(&pool)
+    .await;
+    pool.close().await;
+    Ok(rows?.iter().map(metric_value_from).collect())
+}
+
+/// The newest value of every series every step has reported, across the
+/// whole store: what `GET /metrics` serves.
+pub async fn latest_metrics(data_root: &Path) -> anyhow::Result<Vec<MetricValue>> {
     newest_per_series(data_root, None).await
 }
 
-async fn newest_per_series(data_root: &Path, name: Option<&str>) -> Vec<MetricRow> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
+async fn newest_per_series(
+    data_root: &Path,
+    name: Option<&str>,
+) -> anyhow::Result<Vec<MetricValue>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
     };
-    // Every sample, newest run first within a (step, name, labels)
-    // series; the first of each is the answer. Two runs
-    // started in the same instant — a test, or two ticks of a wall
-    // clock at second resolution — fall back to the order the store
-    // recorded them in.
-    let rows = sqlx::query(
-        "SELECT m.run_id, m.step, m.name, m.labels, m.value, m.updated_at_utc, m.tz_offset \
-         FROM metrics m JOIN runs r ON r.run_id = m.run_id \
-         WHERE ?1 IS NULL OR m.name = ?1 \
-         ORDER BY m.step, m.name, m.labels, r.started_at_utc DESC, r.rowid DESC",
-    )
-    .bind(name)
+    // Every value, newest first within a (step, name, labels) series; the
+    // first of each is the answer. Invocations before old runs, then by
+    // start; two started in the same instant fall back to the invocation's
+    // id (a UUID v7, minted in start order) or the order the old store
+    // recorded its runs in. A value the runner keeps for a step between
+    // invocations has no invocation row, and is dated by its own stamp.
+    let rows = match name {
+        Some(name) => sql!(
+            "runs.newest_metric_per_series_by_name",
+            "SELECT m.invocation_id, NULL AS run_id, m.step, m.name, m.labels, m.value, \
+               m.updated_at_utc, m.tz_offset, 1 AS newer, \
+               COALESCE(i.started_at_utc, m.updated_at_utc) AS began, m.invocation_id AS tiebreak \
+             FROM invocation_metrics m INDEXED BY invocation_metrics_by_name \
+               LEFT JOIN invocations i USING (invocation_id) WHERE m.name = ?1 \
+             UNION ALL \
+             SELECT NULL, m.run_id, m.step, m.name, m.labels, m.value, m.updated_at_utc, \
+               m.tz_offset, 0, r.started_at_utc, r.rowid \
+             FROM metrics m INDEXED BY metrics_by_name JOIN runs r ON r.run_id = m.run_id \
+             WHERE m.name = ?1 \
+             ORDER BY step, name, labels, newer DESC, began DESC, tiebreak DESC"
+        )
+        .query()
+        .bind(name),
+        None => sql!(
+            "runs.newest_metric_per_series",
+            "SELECT m.invocation_id, NULL AS run_id, m.step, m.name, m.labels, m.value, \
+               m.updated_at_utc, m.tz_offset, 1 AS newer, \
+               COALESCE(i.started_at_utc, m.updated_at_utc) AS began, m.invocation_id AS tiebreak \
+             FROM invocation_metrics m LEFT JOIN invocations i USING (invocation_id) \
+             UNION ALL \
+             SELECT NULL, m.run_id, m.step, m.name, m.labels, m.value, m.updated_at_utc, \
+               m.tz_offset, 0, r.started_at_utc, r.rowid \
+             FROM metrics m JOIN runs r ON r.run_id = m.run_id \
+             ORDER BY step, name, labels, newer DESC, began DESC, tiebreak DESC"
+        )
+        .query(),
+    }
     .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    .await;
     pool.close().await;
-    let mut out: Vec<MetricRow> = Vec::new();
+    let rows = rows?;
+    let mut out: Vec<MetricValue> = Vec::new();
     for r in &rows {
-        let step: String = r.get("step");
-        let name: String = r.get("name");
-        let labels: String = r.get("labels");
+        let m = metric_value_from(r);
         if out
             .last()
-            .is_some_and(|m| m.step == step && m.name == name && m.labels == labels)
+            .is_some_and(|l| l.step == m.step && l.name == m.name && l.labels == m.labels)
         {
             continue;
         }
-        out.push(MetricRow {
-            run_id: r.get("run_id"),
-            step,
-            name,
-            labels,
-            value: r.get("value"),
-            updated_at_utc: r.get("updated_at_utc"),
-            tz_offset: r.get("tz_offset"),
-        });
+        out.push(m);
     }
-    out
+    Ok(out)
 }
 
-/// One metric series per (step, labels), across every run the store
-/// keeps, from `since_utc` on — plus the newest sample before it, so a
-/// series that has not moved inside the window still has the value it
-/// held there. Oldest first within a series; compacted, so a reader
-/// carries each value forward rather than assuming an interval.
-pub async fn metric_history(data_root: &Path, name: &str, since_utc: &str) -> Vec<MetricSampleRow> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
+/// One metric series per (step, labels), across every invocation and old
+/// run the store keeps, from `since_utc` on — plus the newest sample
+/// before it, so a series that has not moved inside the window still has
+/// the value it held there. Oldest first within a series; compacted, so a
+/// reader carries each value forward rather than assuming an interval.
+pub async fn metric_history(
+    data_root: &Path,
+    name: &str,
+    since_utc: &str,
+) -> anyhow::Result<Vec<MetricSample>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
     };
-    let rows = sqlx::query(
-        "SELECT run_id, step, labels, ts_utc, tz_offset, value FROM ( \
+    let rows = sql!(
+        "runs.metric_history_since",
+        "WITH s AS ( \
+           SELECT invocation_id, NULL AS run_id, step, name, labels, ts_utc, tz_offset, value \
+             FROM invocation_metric_samples INDEXED BY invocation_samples_by_name WHERE name = ?1 \
+           UNION ALL \
+           SELECT NULL, run_id, step, name, labels, ts_utc, tz_offset, value \
+             FROM metric_samples INDEXED BY metric_samples_by_name WHERE name = ?1) \
+         SELECT invocation_id, run_id, step, name, labels, ts_utc, tz_offset, value FROM ( \
            SELECT *, ROW_NUMBER() OVER (PARTITION BY step, labels ORDER BY ts_utc DESC) AS rn \
-           FROM metric_samples WHERE name = ?1 AND ts_utc <= ?2) \
+           FROM s WHERE ts_utc <= ?2) \
          WHERE rn = 1 \
          UNION ALL \
-         SELECT run_id, step, labels, ts_utc, tz_offset, value \
-           FROM metric_samples WHERE name = ?1 AND ts_utc > ?2 \
-         ORDER BY step, labels, ts_utc",
+         SELECT invocation_id, run_id, step, name, labels, ts_utc, tz_offset, value \
+           FROM s WHERE ts_utc > ?2 \
+         ORDER BY step, labels, ts_utc"
     )
+    .query()
     .bind(name)
     .bind(since_utc)
     .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    .await;
     pool.close().await;
-    rows.iter()
-        .map(|r| MetricSampleRow {
-            run_id: r.get("run_id"),
-            step: r.get("step"),
-            name: name.to_string(),
-            labels: r.get("labels"),
-            ts_utc: r.get("ts_utc"),
-            tz_offset: r.get("tz_offset"),
-            value: r.get("value"),
-        })
-        .collect()
+    Ok(rows?.iter().map(metric_sample_from).collect())
 }
 
-async fn read_snapshot(pool: &SqlitePool, run_id: Option<&str>) -> Result<Snapshot, sqlx::Error> {
-    let Some(run) = sqlx::query(
-        "SELECT run_id, started_at_utc, finished_at_utc, tz_offset FROM runs \
-         WHERE ? IS NULL OR run_id = ? ORDER BY started_at_utc DESC LIMIT 1",
+/// The invocations a snapshot covers: each step's newest among all of
+/// them, or among one request's or job's.
+async fn newest_per_step(
+    pool: &SqlitePool,
+    request: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    match request {
+        None => {
+            sql!(
+                "runs.list_newest_invocation_per_step",
+                "SELECT invocation_id FROM ( \
+               SELECT invocation_id, ROW_NUMBER() OVER \
+                 (PARTITION BY step ORDER BY started_at_utc DESC, invocation_id DESC) AS rn \
+               FROM invocations INDEXED BY invocations_by_step) \
+             WHERE rn = 1"
+            )
+            .query_scalar()
+            .fetch_all(pool)
+            .await
+        }
+        Some(request) => {
+            sql!(
+                "runs.list_newest_invocation_per_step_of_request",
+                "SELECT invocation_id FROM ( \
+               SELECT i.invocation_id, ROW_NUMBER() OVER \
+                 (PARTITION BY i.step ORDER BY i.started_at_utc DESC, i.invocation_id DESC) AS rn \
+               FROM invocation_requests q INDEXED BY invocation_requests_by_request \
+                 JOIN invocations i USING (invocation_id) \
+               WHERE q.request_id = ?) \
+             WHERE rn = 1"
+            )
+            .query_scalar()
+            .bind(request)
+            .fetch_all(pool)
+            .await
+        }
+    }
+}
+
+async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, sqlx::Error> {
+    if let Some(id) = id {
+        if let Some(old) = read_old_run(pool, id).await? {
+            return Ok(old);
+        }
+    }
+    let ids = newest_per_step(pool, id).await?;
+    if id.is_some() && ids.is_empty() {
+        return Ok(Snapshot::default());
+    }
+    let ids_json = serde_json::to_string(&ids).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    // Audited: the column list is this module's own constant.
+    let rows: Vec<InvocationRow> = Sql::dynamic(
+        sql_id!("runs.list_snapshot_invocations"),
+        format!(
+            "SELECT {INVOCATION_COLUMNS} FROM invocations i \
+             WHERE i.invocation_id IN (SELECT value FROM json_each(?)) ORDER BY i.step"
+        ),
     )
-    .bind(run_id)
+    .query()
+    .bind(&ids_json)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(invocation_row_from)
+    .collect();
+    let steps: Vec<SnapshotStep> = rows
+        .iter()
+        .map(|i| SnapshotStep {
+            step: i.step.clone(),
+            invocation_id: Some(i.invocation_id.clone()),
+            state: i.state.clone(),
+            attempt: i.attempt,
+            started_at_utc: Some(i.started_at_utc.clone()),
+            finished_at_utc: i.finished_at_utc.clone(),
+            error: i.error.clone(),
+            msg: i.msg.clone(),
+            updated_at_utc: i.updated_at_utc.clone(),
+            tz_offset: i.tz_offset.clone(),
+        })
+        .collect();
+    // A value the runner keeps for a step it is not running is the live
+    // one only when nothing newer stands for it.
+    let metrics = sql!(
+        "runs.list_metrics_of_invocations",
+        "SELECT invocation_id, NULL AS run_id, step, name, labels, value, updated_at_utc, \
+           tz_offset FROM invocation_metrics \
+         WHERE invocation_id IN (SELECT value FROM json_each(?1)) \
+            OR (?2 AND invocation_id = '') \
+         ORDER BY step, name, labels, updated_at_utc"
+    )
+    .query()
+    .bind(&ids_json)
+    .bind(id.is_none())
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(metric_value_from)
+    .collect();
+    let errors = sql!(
+        "runs.count_problem_lines_per_invocation",
+        "SELECT step, COUNT(*) AS n FROM log INDEXED BY log_by_invocation \
+         WHERE invocation_id IN (SELECT value FROM json_each(?)) \
+           AND step IS NOT NULL AND level IN ('warn', 'error') GROUP BY step"
+    )
+    .query()
+    .bind(&ids_json)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| (r.get::<String, _>("step"), r.get::<i64, _>("n")))
+    .collect();
+    let last_log_at = sql!(
+        "runs.latest_log_per_invocation",
+        "SELECT step, MAX(ts_utc) AS ts_utc FROM log INDEXED BY log_by_invocation \
+         WHERE invocation_id IN (SELECT value FROM json_each(?)) AND step IS NOT NULL \
+         GROUP BY step"
+    )
+    .query()
+    .bind(&ids_json)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(|r| (r.get::<String, _>("step"), r.get::<String, _>("ts_utc")))
+    .collect();
+    let steps_json = serde_json::to_string(&steps.iter().map(|s| &s.step).collect::<Vec<_>>())
+        .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    let (queue_cutoff, _) = datalib_time::IsoOffsetTimestamp::now_local()
+        .bump_micros(-(QUEUE_WINDOW.as_micros() as i64))
+        .to_utc_and_offset();
+    // The names are bound from `datalib_metrics`, the one spelling the
+    // runner writes and the ETA reads: a series this query missed would
+    // not fail, it would make the estimate count a whole run as taken
+    // off inside the window. By step, whichever invocation took them: a
+    // consumer's queue moves between its invocations too. Each series'
+    // labels are found one seek at a time (`MIN(labels) … labels > ?`), and
+    // its value at the window's start by one more, so the read costs the
+    // same however many samples older invocations left.
+    let queue_history = sql!(
+        "runs.latest_progress_samples",
+        "WITH RECURSIVE wanted(name, step) AS ( \
+           SELECT n.column1, s.value FROM (VALUES (?3), (?4), (?5), (?6), (?7)) n, json_each(?1) s), \
+         series(name, step, labels) AS ( \
+           SELECT name, step, (SELECT MIN(labels) FROM invocation_metric_samples \
+               INDEXED BY invocation_samples_by_name WHERE name = w.name AND step = w.step) \
+             FROM wanted w \
+           UNION ALL \
+           SELECT name, step, (SELECT MIN(labels) FROM invocation_metric_samples \
+               INDEXED BY invocation_samples_by_name \
+               WHERE name = series.name AND step = series.step AND labels > series.labels) \
+             FROM series WHERE labels IS NOT NULL) \
+         SELECT s.invocation_id, NULL AS run_id, s.step, s.name, s.labels, s.ts_utc, s.tz_offset, \
+           s.value \
+         FROM series n JOIN invocation_metric_samples s ON s.rowid = ( \
+           SELECT rowid FROM invocation_metric_samples INDEXED BY invocation_samples_by_name \
+           WHERE name = n.name AND step = n.step AND labels = n.labels AND ts_utc <= ?2 \
+           ORDER BY ts_utc DESC LIMIT 1) \
+         UNION ALL \
+         SELECT invocation_id, NULL, step, name, labels, ts_utc, tz_offset, value \
+           FROM invocation_metric_samples INDEXED BY invocation_samples_by_time \
+           WHERE name IN (?3, ?4, ?5, ?6, ?7) AND ts_utc > ?2 \
+             AND step IN (SELECT value FROM json_each(?1)) \
+         ORDER BY step, name, labels, ts_utc"
+    )
+    .query()
+    .bind(&steps_json)
+    .bind(&queue_cutoff)
+    .bind(datalib_metrics::QUEUED)
+    .bind(datalib_metrics::DONE)
+    .bind(datalib_metrics::DEQUEUED)
+    .bind(datalib_metrics::QUEUED_BYTES)
+    .bind(datalib_metrics::DONE_BYTES)
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(metric_sample_from)
+    .collect();
+    let started_at_utc = rows.iter().map(|i| i.started_at_utc.clone()).min();
+    let finished_at_utc = if rows.iter().all(|i| i.finished_at_utc.is_some()) {
+        rows.iter().filter_map(|i| i.finished_at_utc.clone()).max()
+    } else {
+        None
+    };
+    Ok(Snapshot {
+        run_id: id.map(str::to_string),
+        old_run: false,
+        started_at_utc,
+        finished_at_utc,
+        tz_offset: rows.first().and_then(|i| i.tz_offset.clone()),
+        kind: None,
+        reason: None,
+        steps,
+        metrics,
+        errors,
+        last_log_at,
+        queue_history,
+    })
+}
+
+/// One run an older build recorded, as it recorded it; `None` when `id`
+/// names none.
+async fn read_old_run(pool: &SqlitePool, run_id: &str) -> Result<Option<Snapshot>, sqlx::Error> {
+    let Some(run) = sql!(
+        "runs.read_run",
+        "SELECT run_id, started_at_utc, finished_at_utc, tz_offset, kind, reason \
+         FROM runs WHERE run_id = ?"
+    )
+    .query()
     .bind(run_id)
     .fetch_optional(pool)
     .await?
     else {
-        return Ok(Snapshot::default());
+        return Ok(None);
     };
-    let run_id: String = run.get("run_id");
-    let steps = sqlx::query(
-        "SELECT step, state, attempt, started_at_utc, finished_at_utc, error, msg, updated_at_utc, tz_offset \
-         FROM step_runs WHERE run_id = ? ORDER BY step",
+    let steps = sql!(
+        "runs.list_step_runs_of_run",
+        "SELECT step, state, attempt, started_at_utc, finished_at_utc, error, msg, \
+           updated_at_utc, tz_offset FROM step_runs WHERE run_id = ? ORDER BY step"
     )
-    .bind(&run_id)
+    .query()
+    .bind(run_id)
     .fetch_all(pool)
     .await?
     .iter()
-    .map(|r| StepRunRow {
-        run_id: run_id.clone(),
+    .map(|r| SnapshotStep {
         step: r.get("step"),
+        invocation_id: None,
         state: r.get("state"),
         attempt: r.get("attempt"),
         started_at_utc: r.get("started_at_utc"),
@@ -712,209 +1147,165 @@ async fn read_snapshot(pool: &SqlitePool, run_id: Option<&str>) -> Result<Snapsh
         tz_offset: r.get("tz_offset"),
     })
     .collect();
-    let metrics = sqlx::query(
-        "SELECT step, name, labels, value, updated_at_utc, tz_offset FROM metrics \
-         WHERE run_id = ? ORDER BY step, name, labels",
+    let metrics = sql!(
+        "runs.list_metrics_of_run",
+        "SELECT NULL AS invocation_id, run_id, step, name, labels, value, updated_at_utc, \
+           tz_offset FROM metrics WHERE run_id = ? ORDER BY step, name, labels"
     )
-    .bind(&run_id)
+    .query()
+    .bind(run_id)
     .fetch_all(pool)
     .await?
     .iter()
-    .map(|r| MetricRow {
-        run_id: run_id.clone(),
-        step: r.get("step"),
-        name: r.get("name"),
-        labels: r.get("labels"),
-        value: r.get("value"),
-        updated_at_utc: r.get("updated_at_utc"),
-        tz_offset: r.get("tz_offset"),
-    })
+    .map(metric_value_from)
     .collect();
-    let errors = sqlx::query(
+    let errors = sql!(
+        "runs.count_problem_lines_per_step",
         "SELECT step, COUNT(*) AS n FROM log \
-         WHERE run_id = ? AND step IS NOT NULL AND level IN ('warn', 'error') GROUP BY step",
+         WHERE run_id = ? AND step IS NOT NULL AND level IN ('warn', 'error') GROUP BY step"
     )
-    .bind(&run_id)
+    .query()
+    .bind(run_id)
     .fetch_all(pool)
     .await?
     .iter()
     .map(|r| (r.get::<String, _>("step"), r.get::<i64, _>("n")))
     .collect();
-    let last_log_at = sqlx::query(
-        "SELECT step, MAX(ts_utc) AS ts_utc FROM log WHERE run_id = ? AND step IS NOT NULL GROUP BY step",
+    let last_log_at = sql!(
+        "runs.latest_log_per_step",
+        "SELECT step, MAX(ts_utc) AS ts_utc FROM log WHERE run_id = ? AND step IS NOT NULL \
+         GROUP BY step"
     )
-    .bind(&run_id)
+    .query()
+    .bind(run_id)
     .fetch_all(pool)
     .await?
     .iter()
     .map(|r| (r.get::<String, _>("step"), r.get::<String, _>("ts_utc")))
     .collect();
-    let (queue_cutoff, _) = datalib_time::IsoOffsetTimestamp::now_local()
-        .bump_micros(-(QUEUE_WINDOW.as_micros() as i64))
-        .to_utc_and_offset();
-    // The names are bound from `datalib_metrics`, the one spelling the
-    // runner writes and the ETA reads: a series this query missed would
-    // not fail, it would make the estimate count a whole run as taken
-    // off inside the window.
-    let queue_history = sqlx::query(
-        "SELECT step, name, labels, ts_utc, tz_offset, value FROM ( \
-           SELECT *, ROW_NUMBER() OVER (PARTITION BY step, name, labels ORDER BY ts_utc DESC) AS rn \
-           FROM metric_samples WHERE run_id = ?1 AND name IN (?3, ?4, ?5) AND ts_utc <= ?2) \
-         WHERE rn = 1 \
-         UNION ALL \
-         SELECT step, name, labels, ts_utc, tz_offset, value FROM metric_samples \
-           WHERE run_id = ?1 AND name IN (?3, ?4, ?5) AND ts_utc > ?2 \
-         ORDER BY step, name, labels, ts_utc",
-    )
-    .bind(&run_id)
-    .bind(&queue_cutoff)
-    .bind(datalib_metrics::QUEUED)
-    .bind(datalib_metrics::DONE)
-    .bind(datalib_metrics::DEQUEUED)
-    .fetch_all(pool)
-    .await?
-    .iter()
-    .map(|r| MetricSampleRow {
-        run_id: run_id.clone(),
-        step: r.get("step"),
-        name: r.get("name"),
-        labels: r.get("labels"),
-        ts_utc: r.get("ts_utc"),
-        tz_offset: r.get("tz_offset"),
-        value: r.get("value"),
-    })
-    .collect();
-    Ok(Snapshot {
-        run_id: Some(run_id),
+    Ok(Some(Snapshot {
+        run_id: Some(run_id.to_string()),
+        old_run: true,
         started_at_utc: run.get("started_at_utc"),
         finished_at_utc: run.get("finished_at_utc"),
         tz_offset: run.get("tz_offset"),
+        kind: run.get("kind"),
+        reason: run.get("reason"),
         steps,
         metrics,
         errors,
         last_log_at,
-        queue_history,
-    })
+        // An old run's queue is over: nothing to estimate from it.
+        queue_history: Vec::new(),
+    }))
 }
 
-/// Recent runs that any of `steps` took part in, newest first: the runs
-/// a group's dashboard can show.
-pub async fn runs_of_steps(data_root: &Path, steps: &[String], limit: i64) -> Vec<RunRow> {
-    let mut out: Vec<RunRow> = Vec::new();
-    for step in steps {
-        for r in runs(data_root, Some(step), limit).await {
-            if !out.iter().any(|x| x.run_id == r.run_id) {
-                out.push(r);
-            }
-        }
-    }
-    out.sort_by(|a, b| b.started_at_utc.cmp(&a.started_at_utc));
-    out.truncate(limit.max(0) as usize);
-    out
-}
-
-/// Every sample of every series one step reported in one run, oldest
+/// Every sample of every series one step reported for one request or job
+/// (all its invocations of the step), or in one older build's run; oldest
 /// first within a series.
-pub async fn step_samples(data_root: &Path, run_id: &str, step: &str) -> Vec<MetricSampleRow> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
+pub async fn step_samples(
+    data_root: &Path,
+    run: &str,
+    step: &str,
+) -> anyhow::Result<Vec<MetricSample>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
     };
-    let rows = sqlx::query(
-        "SELECT name, labels, ts_utc, tz_offset, value FROM metric_samples \
-         WHERE run_id = ? AND step = ? ORDER BY name, labels, ts_utc",
+    let rows = sql!(
+        "runs.list_step_samples",
+        "SELECT invocation_id, NULL AS run_id, step, name, labels, ts_utc, tz_offset, value \
+           FROM invocation_metric_samples \
+           WHERE step = ?2 AND invocation_id IN (SELECT invocation_id FROM invocation_requests \
+             INDEXED BY invocation_requests_by_request WHERE request_id = ?1) \
+         UNION ALL \
+         SELECT NULL, run_id, step, name, labels, ts_utc, tz_offset, value FROM metric_samples \
+           WHERE run_id = ?1 AND step = ?2 \
+         ORDER BY name, labels, ts_utc"
     )
-    .bind(run_id)
+    .query()
+    .bind(run)
     .bind(step)
     .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    .await;
     pool.close().await;
-    rows.iter()
-        .map(|r| MetricSampleRow {
-            run_id: run_id.to_string(),
-            step: step.to_string(),
-            name: r.get("name"),
-            labels: r.get("labels"),
-            ts_utc: r.get("ts_utc"),
-            tz_offset: r.get("tz_offset"),
-            value: r.get("value"),
-        })
-        .collect()
+    Ok(rows?.iter().map(metric_sample_from).collect())
 }
 
-/// When each `warn` and `error` line one step wrote in one run was
-/// written, oldest first, as `(level, ts_utc)`.
+/// When each `warn` and `error` line one step wrote for one request or
+/// job, or in one older build's run, was written, oldest first, as
+/// `(level, ts_utc)`.
 pub async fn step_problem_lines(
     data_root: &Path,
-    run_id: &str,
+    run: &str,
     step: &str,
-) -> Vec<(String, String)> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
+) -> anyhow::Result<Vec<(String, String)>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
     };
-    let rows = sqlx::query(
-        "SELECT level, ts_utc FROM log \
-         WHERE run_id = ? AND step = ? AND level IN ('warn', 'error') ORDER BY ts_utc",
+    let rows = sql!(
+        "runs.list_step_problem_lines",
+        "SELECT level, ts_utc FROM log INDEXED BY log_by_invocation \
+           WHERE step = ?2 AND level IN ('warn', 'error') AND invocation_id IN \
+             (SELECT invocation_id FROM invocation_requests \
+              INDEXED BY invocation_requests_by_request WHERE request_id = ?1) \
+         UNION ALL \
+         SELECT level, ts_utc FROM log INDEXED BY log_by_run_step \
+           WHERE run_id = ?1 AND step = ?2 AND level IN ('warn', 'error') \
+         ORDER BY ts_utc"
     )
-    .bind(run_id)
+    .query()
+    .bind(run)
     .bind(step)
     .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    .await;
     pool.close().await;
-    rows.iter()
+    let rows = rows?;
+    Ok(rows
+        .iter()
         .map(|r| (r.get::<String, _>("level"), r.get::<String, _>("ts_utc")))
-        .collect()
+        .collect())
 }
 
 /// One line by its `seq`, with what its process says about it.
-pub async fn log_line(data_root: &Path, seq: i64) -> Option<LogLine> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return None;
-    }
-    let pool = open_existing(&path).await.ok()?;
+pub async fn log_line(data_root: &Path, seq: i64) -> anyhow::Result<Option<LogLine>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(None);
+    };
     // Audited: the column list is this module's own constant.
-    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {LOG_LINE_COLUMNS} FROM log l LEFT JOIN processes p USING (process_id) \
+    let row = Sql::dynamic(
+        sql_id!("runs.read_log_line"),
+        format!(
+            "SELECT {LOG_LINE_COLUMNS} FROM log l LEFT JOIN processes p USING (process_id) \
          WHERE l.seq = ?"
-    )))
+        ),
+    )
+    .query()
     .bind(seq)
     .fetch_optional(&pool)
-    .await
-    .ok()
-    .flatten();
+    .await;
     pool.close().await;
-    row.as_ref().map(log_line_from)
+    let row = row?;
+    Ok(row.as_ref().map(log_line_from))
 }
 
 /// One process by id.
-pub async fn process(data_root: &Path, process_id: &str) -> Option<ProcessRow> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return None;
-    }
-    let pool = open_existing(&path).await.ok()?;
-    let row = sqlx::query(
-        "SELECT process_id, process, run_id, step, attempt, started_at_utc, finished_at_utc, \
-           exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes \
-         FROM processes WHERE process_id = ?",
+pub async fn process(data_root: &Path, process_id: &str) -> anyhow::Result<Option<ProcessRow>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(None);
+    };
+    let row = sql!(
+        "runs.read_process",
+        "SELECT process_id, process, run_id, invocation_id, step, attempt, started_at_utc, \
+           finished_at_utc, exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes \
+         FROM processes WHERE process_id = ?"
     )
+    .query()
     .bind(process_id)
     .fetch_optional(&pool)
-    .await
-    .ok()
-    .flatten();
+    .await;
     pool.close().await;
-    row.as_ref().map(process_row_from)
+    let row = row?;
+    Ok(row.as_ref().map(process_row_from))
 }
 
 fn process_row_from(r: &sqlx::sqlite::SqliteRow) -> ProcessRow {
@@ -922,6 +1313,7 @@ fn process_row_from(r: &sqlx::sqlite::SqliteRow) -> ProcessRow {
         process_id: r.get("process_id"),
         process: r.get("process"),
         run_id: r.get("run_id"),
+        invocation_id: r.get("invocation_id"),
         step: r.get("step"),
         attempt: r.get("attempt"),
         started_at_utc: r.get("started_at_utc"),
@@ -935,93 +1327,42 @@ fn process_row_from(r: &sqlx::sqlite::SqliteRow) -> ProcessRow {
     }
 }
 
-/// Log lines of one run after `after_seq`, oldest first, at most `limit`.
-/// `step` narrows to one step; `None` is the whole run. This is the
-/// tail: a client keeps the last `seq` it saw and asks again.
+/// The log lines of one request's or job's invocations, or of one older
+/// build's run, after `after_seq`, oldest first, at most `limit`. `step`
+/// narrows to one step. This is the tail: a client keeps the last `seq`
+/// it saw and asks again.
 pub async fn log_after(
     data_root: &Path,
-    run_id: &str,
+    run: &str,
     step: Option<&str>,
     after_seq: i64,
     limit: i64,
-) -> Vec<LogLine> {
-    log_where(data_root, Some(run_id), step, after_seq, limit).await
-}
-
-async fn log_where(
-    data_root: &Path,
-    run_id: Option<&str>,
-    step: Option<&str>,
-    after_seq: i64,
-    limit: i64,
-) -> Vec<LogLine> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
+) -> anyhow::Result<Vec<LogLine>> {
+    let Some(pool) = open_reader(data_root).await? else {
+        return Ok(Vec::new());
     };
     // Audited: the column list is this module's own constant.
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {LOG_LINE_COLUMNS} FROM log l LEFT JOIN processes p USING (process_id) \
-         WHERE (? IS NULL OR l.run_id = ?) AND l.seq > ? AND (? IS NULL OR l.step = ?) \
-         ORDER BY l.seq LIMIT ?"
-    )))
-    .bind(run_id)
-    .bind(run_id)
+    let rows = Sql::dynamic(
+        sql_id!("runs.tail_log_lines"),
+        format!(
+            "SELECT {LOG_LINE_COLUMNS} FROM log l LEFT JOIN processes p USING (process_id) \
+             WHERE (l.run_id = ?1 OR l.invocation_id IN (SELECT invocation_id \
+               FROM invocation_requests INDEXED BY invocation_requests_by_request \
+               WHERE request_id = ?1)) \
+             AND l.seq > ?2 AND (?3 IS NULL OR l.step = ?3) \
+             ORDER BY l.seq LIMIT ?4"
+        ),
+    )
+    .query()
+    .bind(run)
     .bind(after_seq)
-    .bind(step)
     .bind(step)
     .bind(limit)
     .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
+    .await;
     pool.close().await;
-    rows.iter().map(log_line_from).collect()
-}
-
-/// Lines written outside any run after `after_seq`, oldest first, at
-/// most `limit`: what the server's watcher reads to learn which of its
-/// own requests moved the log.
-pub async fn process_log_after(data_root: &Path, after_seq: i64, limit: i64) -> Vec<LogRow> {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return Vec::new();
-    };
-    // Audited: the column list is this module's own constant.
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {LOG_LINE_COLUMNS} FROM log l LEFT JOIN processes p USING (process_id) \
-         WHERE l.run_id IS NULL AND l.seq > ? ORDER BY l.seq LIMIT ?"
-    )))
-    .bind(after_seq)
-    .bind(limit)
-    .fetch_all(&pool)
-    .await
-    .unwrap_or_default();
-    pool.close().await;
-    rows.iter().map(|r| log_line_from(r).row).collect()
-}
-
-/// The newest line's `seq`, or 0 for an empty or absent store.
-pub async fn last_log_seq(data_root: &Path) -> i64 {
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return 0;
-    }
-    let Ok(pool) = open_existing(&path).await else {
-        return 0;
-    };
-    let seq: Option<i64> = sqlx::query_scalar("SELECT MAX(seq) FROM log")
-        .fetch_one(&pool)
-        .await
-        .ok()
-        .flatten();
-    pool.close().await;
-    seq.unwrap_or(0)
+    let rows = rows?;
+    Ok(rows.iter().map(log_line_from).collect())
 }
 
 /// A log line as a reader sees it: the row, with what its process says
@@ -1034,6 +1375,11 @@ pub struct LogLine {
     /// A [`Process`] word.
     pub process: Option<String>,
     pub git_hash: Option<String>,
+    /// The node of the line's step, as a chip names it
+    /// (`datalib_uri::library::step_name`).
+    pub step_node: Option<String>,
+    /// The node of the line's group.
+    pub group_node: Option<String>,
 }
 
 impl std::ops::Deref for LogLine {
@@ -1045,18 +1391,23 @@ impl std::ops::Deref for LogLine {
 
 /// The columns [`log_line_from`] reads, for a query that selects them
 /// itself: `log` as `l`, joined to `processes` as `p`.
-pub(crate) const LOG_LINE_COLUMNS: &str = "l.seq, l.run_id, l.process_id, l.step, l.group_id, \
-     l.attempt, l.ts_utc, l.tz_offset, l.stream, l.level, l.target, l.thread, l.msg, l.fields, \
-     p.process, p.git_hash";
+pub(crate) const LOG_LINE_COLUMNS: &str = "l.seq, l.run_id, l.invocation_id, l.process_id, \
+     l.step, l.group_id, l.attempt, l.ts_utc, l.tz_offset, l.stream, l.level, l.target, \
+     l.thread, l.msg, l.fields, p.process, p.git_hash";
 
 pub(crate) fn log_line_from(r: &sqlx::sqlite::SqliteRow) -> LogLine {
+    let step: Option<String> = r.get("step");
+    let group_id: Option<String> = r.get("group_id");
     LogLine {
+        step_node: step.as_deref().map(datalib_uri::library::step_name),
+        group_node: group_id.as_deref().map(datalib_uri::library::group_name),
         row: LogRow {
             seq: r.get("seq"),
             run_id: r.get("run_id"),
+            invocation_id: r.get("invocation_id"),
             process_id: r.get("process_id"),
-            step: r.get("step"),
-            group_id: r.get("group_id"),
+            step,
+            group_id,
             attempt: r.get("attempt"),
             ts_utc: r.get("ts_utc"),
             tz_offset: r.get("tz_offset"),
@@ -1072,24 +1423,36 @@ pub(crate) fn log_line_from(r: &sqlx::sqlite::SqliteRow) -> LogLine {
     }
 }
 
-/// What names one metric series: its step, its name and its labels.
-type SeriesKey = (String, String, String);
+/// What names one metric series: its invocation, its step, its name and
+/// its labels.
+type SeriesKey = (String, String, String, String);
 
-/// What has been published and not yet written. Step and metric updates
-/// coalesce to the newest; log lines never do.
+fn series_key(m: &InvocationMetricRow) -> SeriesKey {
+    (
+        m.invocation_id.clone(),
+        m.step.clone(),
+        m.name.clone(),
+        m.labels.clone(),
+    )
+}
+
+/// What has been published and not yet written. Invocation and metric
+/// updates coalesce to the newest; log lines never do.
 #[derive(Default)]
 struct Pending {
-    steps: BTreeMap<String, StepRunRow>,
-    /// The runner's steps, each attempt its own process: started, then
+    invocations: BTreeMap<String, InvocationRow>,
+    served: Vec<InvocationRequestRow>,
+    /// Each attempt of each invocation is its own process: started, then
     /// the same row again with its end. Newest wins.
     processes: BTreeMap<String, ProcessRow>,
     logs: Vec<LogRow>,
-    metrics: BTreeMap<SeriesKey, MetricRow>,
+    metrics: BTreeMap<SeriesKey, InvocationMetricRow>,
 }
 
 impl Pending {
     fn is_empty(&self) -> bool {
-        self.steps.is_empty()
+        self.invocations.is_empty()
+            && self.served.is_empty()
             && self.processes.is_empty()
             && self.logs.is_empty()
             && self.metrics.is_empty()
@@ -1127,9 +1490,9 @@ pub trait LogSink: Send + Sync {
     fn log(&self, row: LogRow);
 }
 
-/// Sent to the writer thread to have it flush now, and answered once
-/// that flush is over.
-type FlushAck = tokio::sync::oneshot::Sender<()>;
+/// Sent to the writer thread to have it flush now, and called once that
+/// flush is over.
+type FlushAck = Box<dyn FnOnce() + Send>;
 
 /// The thread behind a writer, and the handles that stop it. Dropping
 /// the sender tells the thread to flush once more and exit, which is
@@ -1139,6 +1502,7 @@ type FlushAck = tokio::sync::oneshot::Sender<()>;
 struct Writer {
     process_id: String,
     pending: Shared,
+    redact: Redactor,
     flushes: Mutex<Option<mpsc::Sender<FlushAck>>>,
     handle: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -1179,28 +1543,53 @@ impl Writer {
         Some(Self {
             process_id,
             pending,
+            redact: Redactor::from_env(),
             flushes: Mutex::new(Some(tx)),
             handle: Mutex::new(Some(handle)),
         })
     }
 
     fn log(&self, row: LogRow) {
+        let row = self.redact.log(row);
         self.pending.lock().expect("run store mutex").logs.push(row);
+    }
+
+    fn process(&self, row: ProcessRow) {
+        self.pending
+            .lock()
+            .expect("run store mutex")
+            .processes
+            .insert(row.process_id.clone(), row);
     }
 
     async fn flush(&self) {
         let (ack, flushed) = tokio::sync::oneshot::channel();
-        let sent = self
-            .flushes
+        // A thread that has gone drops the ack, which ends the wait as
+        // surely as an answer.
+        if self.ask_to_flush(Box::new(move || {
+            let _ = ack.send(());
+        })) {
+            let _ = flushed.await;
+        }
+    }
+
+    /// [`Writer::flush`], for a caller that cannot await: it blocks the
+    /// thread for one flush, a few milliseconds.
+    fn flush_blocking(&self) {
+        let (ack, flushed) = mpsc::sync_channel(1);
+        if self.ask_to_flush(Box::new(move || {
+            let _ = ack.send(());
+        })) {
+            let _ = flushed.recv();
+        }
+    }
+
+    fn ask_to_flush(&self, ack: FlushAck) -> bool {
+        self.flushes
             .lock()
             .expect("run store flush mutex")
             .as_ref()
-            .is_some_and(|tx| tx.send(ack).is_ok());
-        // A thread that has gone drops the ack, which ends the wait as
-        // surely as an answer.
-        if sent {
-            let _ = flushed.await;
-        }
+            .is_some_and(|tx| tx.send(ack).is_ok())
     }
 }
 
@@ -1215,94 +1604,92 @@ impl Drop for Writer {
     }
 }
 
-/// Publishes one run to the store. Cheap to call; the work happens on
-/// its own thread. Every row it takes belongs to the run it was started
-/// for and was written by the runner, so a row's own `run_id` and
-/// `process_id` are ignored and those are bound instead.
-pub struct RunWriter(Writer);
+/// Publishes what the loop's invocations do to the store, for as long as
+/// the loop runs. Cheap to call; the work happens on its own thread. The
+/// runner's own process is one row, and a line handed over with no
+/// `process_id` is filed under it.
+pub struct LoopWriter(Writer);
 
-impl RunWriter {
+impl LoopWriter {
     /// `git_hash` is the commit the runner came from ([`crate::git_hash`]),
     /// or `None` when a dev build cannot say.
-    pub fn start(
-        data_root: &Path,
-        run_id: &str,
-        started_at_utc: &str,
-        git_hash: Option<String>,
-        retention: Retention,
-    ) -> Option<Self> {
-        // The start stamp arrives as the runner wrote it, offset and
-        // all; the store keeps UTC and the offset apart. The runner's
-        // process starts when its run does.
-        let (started_at_utc, tz_offset) = split_stamp(started_at_utc);
+    pub fn start(data_root: &Path, git_hash: Option<String>, retention: Retention) -> Option<Self> {
+        let clock = RunClock::starting_at(datalib_time::IsoOffsetTimestamp::now_local());
+        let (started_at_utc, tz_offset) = clock.now().to_utc_and_offset();
         let process = ProcessRow {
             process_id: mint_process_id(),
             process: Process::Dag.as_str().into(),
-            run_id: Some(run_id.to_string()),
-            started_at_utc: started_at_utc.clone(),
-            tz_offset: tz_offset.clone(),
+            started_at_utc,
+            tz_offset: Some(tz_offset),
             git_hash,
             ..Default::default()
-        };
-        let run = RunInfo {
-            run_id: run_id.to_string(),
-            started_at_utc,
-            tz_offset,
         };
         Writer::start(
             data_root,
             Scope {
                 process,
-                run: Some(run),
                 retention,
+                clock,
             },
         )
         .map(Self)
     }
 
-    pub fn step(&self, next: StepRunRow) {
+    /// An invocation's whole row, as it starts and each time it moves. A
+    /// finished row latches: a progress update already in flight when the
+    /// invocation ended must not bring it back as running.
+    pub fn invocation(&self, next: InvocationRow) {
+        let next = self.0.redact.invocation(next);
         let mut p = self.0.pending.lock().expect("run store mutex");
-        // A terminal state latches: a tick that was already in flight
-        // when the step finished must not resurrect it as running.
-        if let Some(prev) = p.steps.get(&next.step) {
+        if let Some(prev) = p.invocations.get(&next.invocation_id) {
             if is_terminal(&prev.state) && !is_terminal(&next.state) {
                 return;
             }
         }
-        p.steps.insert(next.step.clone(), next);
+        p.invocations.insert(next.invocation_id.clone(), next);
+    }
+
+    /// The requests or the job an invocation was started for.
+    pub fn served(&self, invocation_id: &str, requests: &[String]) {
+        let mut p = self.0.pending.lock().expect("run store mutex");
+        for request in requests {
+            p.served.push(InvocationRequestRow {
+                invocation_id: invocation_id.to_string(),
+                request_id: request.clone(),
+            });
+        }
     }
 
     pub fn log(&self, row: LogRow) {
         self.0.log(row);
     }
 
-    pub fn metric(&self, row: MetricRow) {
-        let key = (row.step.clone(), row.name.clone(), row.labels.clone());
+    pub fn metric(&self, row: InvocationMetricRow) {
         self.0
             .pending
             .lock()
             .expect("run store mutex")
             .metrics
-            .insert(key, row);
+            .insert(series_key(&row), row);
     }
 
-    /// A process of this run other than the runner — a step attempt —
-    /// as it starts, and again as it ends with `finished_at_utc` and
-    /// the exit filled in. `run_id` is bound to this run whatever the
-    /// row says.
+    /// An attempt of an invocation, as it starts, and again as it ends
+    /// with `finished_at_utc` and the exit filled in.
     pub fn process(&self, row: ProcessRow) {
-        self.0
-            .pending
-            .lock()
-            .expect("run store mutex")
-            .processes
-            .insert(row.process_id.clone(), row);
+        self.0.process(row);
     }
 
     /// Returns once everything published before the call is committed,
     /// or lost with a warning.
     pub async fn flush(&self) {
         self.0.flush().await;
+    }
+
+    /// [`LoopWriter::flush`], blocking the thread rather than awaiting:
+    /// for the loop saying it is idle, which a reader of the store takes
+    /// as "what ran is written".
+    pub fn flush_blocking(&self) {
+        self.0.flush_blocking();
     }
 
     /// The runner's own process id, for a line it writes about itself.
@@ -1316,16 +1703,16 @@ pub fn new_process_id() -> String {
     mint_process_id()
 }
 
-impl LogSink for RunWriter {
+impl LogSink for LoopWriter {
     fn log(&self, row: LogRow) {
         self.0.log(row);
     }
 }
 
-/// Publishes the log of a process that is not a run — the app's
-/// server — to the same table, with no `run_id`. The rows it takes are
-/// bound to the process the way a [`RunWriter`]'s are to its run;
-/// `git_hash` is the commit the process came from ([`crate::git_hash`]).
+/// Publishes the log of a process that runs no invocation — the app's
+/// server, or a `datalib-pipeline` verb's own tracing — to the same
+/// table, about no invocation. `git_hash` is the commit the process came
+/// from ([`crate::git_hash`]).
 pub struct ProcessLogWriter(Writer);
 
 impl ProcessLogWriter {
@@ -1335,7 +1722,9 @@ impl ProcessLogWriter {
         git_hash: Option<String>,
         retention: Retention,
     ) -> Option<Self> {
-        let (started_at_utc, tz_offset) = now_split();
+        let clock = RunClock::starting_at(datalib_time::IsoOffsetTimestamp::now_local());
+        let (started_at_utc, tz_offset) = clock.now().to_utc_and_offset();
+        let tz_offset = Some(tz_offset);
         let process = ProcessRow {
             process_id: mint_process_id(),
             process: process.as_str().into(),
@@ -1348,8 +1737,8 @@ impl ProcessLogWriter {
             data_root,
             Scope {
                 process,
-                run: None,
                 retention,
+                clock,
             },
         )
         .map(Self)
@@ -1369,12 +1758,7 @@ impl ProcessLogWriter {
     /// which cannot reach the store itself — as it starts, and again
     /// with `finished_at_utc` set when it says it is going.
     pub fn process(&self, row: ProcessRow) {
-        self.0
-            .pending
-            .lock()
-            .expect("run store mutex")
-            .processes
-            .insert(row.process_id.clone(), row);
+        self.0.process(row);
     }
 
     /// The row this launch writes under, for the server to say which
@@ -1390,24 +1774,12 @@ impl LogSink for ProcessLogWriter {
     }
 }
 
-struct RunInfo {
-    run_id: String,
-    started_at_utc: String,
-    tz_offset: Option<String>,
-}
-
-/// What a writer thread is writing on behalf of: always a process, and
-/// a run of it when the process is the runner.
+/// What a writer thread is writing on behalf of: the process it is.
 struct Scope {
     process: ProcessRow,
-    run: Option<RunInfo>,
     retention: Retention,
-}
-
-impl Scope {
-    fn run_id(&self) -> Option<&str> {
-        self.run.as_ref().map(|r| r.run_id.as_str())
-    }
+    /// What the process's end is stamped from.
+    clock: RunClock,
 }
 
 fn mint_process_id() -> String {
@@ -1419,7 +1791,7 @@ fn mint_process_id() -> String {
 struct SeriesState {
     last_sample_at: Instant,
     last_sample_value: i64,
-    current: MetricRow,
+    current: InvocationMetricRow,
 }
 
 fn writer_loop(
@@ -1454,7 +1826,6 @@ fn writer_loop(
 
     let mut series: HashMap<SeriesKey, SeriesState> = HashMap::new();
     let mut last_prune = Instant::now();
-    let mut last_checkpoint = Instant::now();
     loop {
         // Wake on the interval, on a flush asked for, or when the writer
         // is dropped — whose disconnect is the signal to flush and go.
@@ -1471,8 +1842,8 @@ fn writer_loop(
         match rt.block_on(flush_or_retry(&pool, &scope, &batch, &mut series, done)) {
             Ok(()) if !batch.is_empty() => wrote(&path),
             Ok(()) => {}
-            // One bad flush must not stop the record for every other
-            // step, and must never take the run down. Say how many
+            // One bad flush must not stop the recording for every other
+            // step, and must never take the loop down. Say how many
             // lines went with it: the count is the only trace left of
             // them, and a silent loss here is what makes anyone
             // distrust the store.
@@ -1481,40 +1852,22 @@ fn writer_loop(
             }
         }
         if let Some(ack) = ack {
-            let _ = ack.send(());
+            ack();
         }
         if done {
             break;
         }
-        if scope.run.is_none() && last_prune.elapsed() >= PRUNE_EVERY {
-            if let Err(e) = rt.block_on(prune_unowned(&pool, scope.retention)) {
-                tracing::warn!(error = %e, "run store: could not prune old lines");
+        if last_prune.elapsed() >= PRUNE_EVERY {
+            if let Err(e) = rt.block_on(prune(&pool, scope.retention)) {
+                tracing::warn!(error = %e, "run store: could not prune old history");
             }
             last_prune = Instant::now();
-        }
-        if last_checkpoint.elapsed() >= CHECKPOINT_EVERY {
-            rt.block_on(checkpoint(&pool));
-            last_checkpoint = Instant::now();
         }
     }
     if let Err(e) = rt.block_on(end(&pool, &scope)) {
         tracing::warn!(error = %e, "run store: could not close the record");
     }
     rt.block_on(pool.close());
-}
-
-/// `PASSIVE` never waits on a reader: it copies what no reader still
-/// needs, and the next write restarts the WAL once all of it is copied.
-async fn checkpoint(pool: &SqlitePool) {
-    match sqlx::query_as::<_, (i64, i64, i64)>("PRAGMA wal_checkpoint(PASSIVE)")
-        .fetch_one(pool)
-        .await
-    {
-        Ok((busy, frames, copied)) => {
-            tracing::debug!(busy, frames, copied, "run store: checkpointed the WAL")
-        }
-        Err(e) => tracing::warn!(error = %e, "run store: could not checkpoint the WAL"),
-    }
 }
 
 /// An ISO stamp with an offset, as UTC plus that offset. A stamp that
@@ -1535,19 +1888,14 @@ pub fn now_split() -> (String, Option<String>) {
     (utc, Some(offset))
 }
 
-/// Record the process, and its run when it has one, and apply
-/// retention. Their own rows go in first so the count limit includes
-/// them.
+/// Record the process and apply retention.
 async fn begin(pool: &SqlitePool, scope: &Scope) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     if insert_process(&mut tx, &scope.process).await? {
         bump(&mut tx, StorePart::Processes).await?;
     }
-    if let Some(run) = &scope.run {
-        begin_run(&mut tx, run, scope.retention).await?;
-    }
     tx.commit().await?;
-    prune_unowned(pool, scope.retention).await
+    prune(pool, scope.retention).await
 }
 
 /// Idempotent, and called again with every batch of lines: a process
@@ -1558,15 +1906,17 @@ async fn insert_process(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     p: &ProcessRow,
 ) -> Result<bool, sqlx::Error> {
-    let inserted = sqlx::query(
+    let inserted = sql!(
+        "runs.insert_process",
         "INSERT OR IGNORE INTO processes \
-           (process_id, process, run_id, step, attempt, started_at_utc, finished_at_utc, \
-            exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes) \
-         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)",
+           (process_id, process, run_id, invocation_id, step, attempt, started_at_utc, \
+            finished_at_utc, exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes) \
+         VALUES (?, ?, NULL, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?)"
     )
+    .query()
     .bind(&p.process_id)
     .bind(&p.process)
-    .bind(&p.run_id)
+    .bind(&p.invocation_id)
     .bind(&p.step)
     .bind(p.attempt)
     .bind(&p.started_at_utc)
@@ -1589,18 +1939,21 @@ async fn upsert_process(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     p: &ProcessRow,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sql!(
+        "runs.upsert_process",
         "INSERT INTO processes \
-           (process_id, process, run_id, step, attempt, started_at_utc, finished_at_utc, \
-            exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+           (process_id, process, run_id, invocation_id, step, attempt, started_at_utc, \
+            finished_at_utc, exit_code, signal, tz_offset, git_hash, applet, peak_rss_bytes) \
+         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(process_id) DO UPDATE SET finished_at_utc = excluded.finished_at_utc, \
            exit_code = excluded.exit_code, signal = excluded.signal, \
-           peak_rss_bytes = COALESCE(excluded.peak_rss_bytes, processes.peak_rss_bytes)",
+           git_hash = COALESCE(excluded.git_hash, processes.git_hash), \
+           peak_rss_bytes = COALESCE(excluded.peak_rss_bytes, processes.peak_rss_bytes)"
     )
+    .query()
     .bind(&p.process_id)
     .bind(&p.process)
-    .bind(&p.run_id)
+    .bind(&p.invocation_id)
     .bind(&p.step)
     .bind(p.attempt)
     .bind(&p.started_at_utc)
@@ -1616,152 +1969,60 @@ async fn upsert_process(
     Ok(())
 }
 
-async fn begin_run(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    run: &RunInfo,
-    retention: Retention,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO runs (run_id, started_at_utc, tz_offset) VALUES (?, ?, ?) \
-         ON CONFLICT(run_id) DO UPDATE SET started_at_utc = excluded.started_at_utc, \
-           tz_offset = excluded.tz_offset, finished_at_utc = NULL",
-    )
-    .bind(&run.run_id)
-    .bind(&run.started_at_utc)
-    .bind(&run.tz_offset)
-    .execute(&mut **tx)
-    .await?;
-    let cutoff = age_cutoff(retention, &run.started_at_utc);
-    sqlx::query("DELETE FROM runs WHERE started_at_utc < ? AND run_id != ?")
-        .bind(&cutoff)
-        .bind(&run.run_id)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(
-        "DELETE FROM runs WHERE run_id NOT IN \
-         (SELECT run_id FROM runs ORDER BY started_at_utc DESC LIMIT ?)",
-    )
-    .bind(retention.max_runs.max(1) as i64)
-    .execute(&mut **tx)
-    .await?;
-    for table in ["processes", "step_runs", "log", "metrics", "metric_samples"] {
-        // Safe: the five names are the literals above, never input.
-        // `NOT IN` is false for a NULL `run_id`, so the server's
-        // processes and lines are kept here and aged out by
-        // `prune_unowned`.
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DELETE FROM {table} WHERE run_id NOT IN (SELECT run_id FROM runs)"
-        )))
-        .execute(&mut **tx)
-        .await?;
-    }
-    bump(tx, StorePart::Runs).await
-}
-
-/// What [`close_abandoned_run`] found to close.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ClosedRun {
-    /// Whether the run itself was still open. False when the runner
-    /// closed its own books, which is the ordinary case.
-    pub run_was_open: bool,
-    /// Steps that were still `pending` or `running`.
-    pub steps_closed: u64,
-}
-
-impl ClosedRun {
-    pub fn changed_anything(self) -> bool {
-        self.run_was_open || self.steps_closed > 0
-    }
-}
-
-/// Close a run whose runner is gone, so nothing reads `running` for ever.
+/// Close every invocation the store still reads as live, for the process
+/// that has just taken `runner-lock`: holding it, no invocation is live,
+/// so any that reads so was left by a loop that died. Its state becomes
+/// `state`, the caller's word (this crate does not name the runner's), and
+/// `why` goes on its error. How many it closed.
 ///
-/// A runner normally closes its own books. One that was SIGKILLed ran no
-/// code to do it with, and the row it leaves behind is what the Manage
-/// screen joins against — so whoever outlives the runner has to finish
-/// the sentence. Idempotent: a run already closed is left alone and
-/// reported as such.
-///
-/// `step_state` is the caller's word for what a step that never reported
-/// became, because the scheduler's vocabulary is not this crate's
-/// business (see [`crate::LiveState`]). `why` goes on each step's
-/// `error`, so a person can tell a step that stopped itself from one the
-/// server gave up on. A step still `pending` takes it too, where [`end`]
-/// deletes one: a runner that died never settled the steps it was asked
-/// for, so a pending row here may be one it was about to run.
-///
-/// Processes are deliberately untouched. This crate would have to invent
-/// an exit code or a signal for them, and it does not know one: the
-/// runner records how a step ended when it gets to wait for it, and when
-/// it does not, "we never found out" is the honest answer.
-pub async fn close_abandoned_run(
+/// Processes are left as they are: this crate would have to invent an
+/// exit for them, and "we never found out" is the honest answer.
+pub async fn close_abandoned_invocations(
     data_root: &Path,
-    run_id: &str,
-    step_state: &str,
+    state: &str,
     why: &str,
-) -> Result<ClosedRun, sqlx::Error> {
+) -> Result<u64, sqlx::Error> {
     let path = runs_path(data_root);
     if !path.exists() {
-        return Ok(ClosedRun::default());
+        return Ok(0);
     }
     let pool = open_existing(&path).await?;
-    let out = close_abandoned_run_in(&pool, run_id, step_state, why).await;
+    let out = close_abandoned_in(&pool, state, why).await;
     pool.close().await;
     out
 }
 
-async fn close_abandoned_run_in(
-    pool: &SqlitePool,
-    run_id: &str,
-    step_state: &str,
-    why: &str,
-) -> Result<ClosedRun, sqlx::Error> {
+async fn close_abandoned_in(pool: &SqlitePool, state: &str, why: &str) -> Result<u64, sqlx::Error> {
     let (at, tz_offset) = now_split();
-    let mut tx = pool.begin().await?;
-
-    let run_was_open = sqlx::query(
-        "UPDATE runs SET finished_at_utc = ?, tz_offset = coalesce(tz_offset, ?) \
-         WHERE run_id = ? AND finished_at_utc IS NULL",
-    )
-    .bind(&at)
-    .bind(&tz_offset)
-    .bind(run_id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        > 0;
-
-    // The non-terminal states, from the one place that names them, so a
-    // new `LiveState` variant is covered without editing this.
+    // The live states, from the one place that names them.
     let live: Vec<&'static str> = <LiveState as strum::VariantArray>::VARIANTS
         .iter()
         .map(|s| s.as_str())
         .collect();
-    let q = sqlx::query(
-        "UPDATE step_runs SET state = ?, finished_at_utc = coalesce(finished_at_utc, ?), \
-           error = coalesce(error, ?), updated_at_utc = ?, tz_offset = coalesce(tz_offset, ?) \
-         WHERE run_id = ? AND state IN (SELECT value FROM json_each(?))",
+    let mut tx = pool.begin().await?;
+    let closed = sql!(
+        "runs.close_abandoned_invocations",
+        // `max`: an invocation cannot end before it began, whatever the
+        // two clocks say.
+        "UPDATE invocations SET state = ?1, \
+           finished_at_utc = coalesce(finished_at_utc, max(?2, started_at_utc)), \
+           error = coalesce(error, ?3), updated_at_utc = ?2, tz_offset = coalesce(tz_offset, ?4) \
+         WHERE state IN (SELECT value FROM json_each(?5))"
     )
-    .bind(step_state)
+    .query()
+    .bind(state)
     .bind(&at)
     .bind(why)
-    .bind(&at)
     .bind(&tz_offset)
-    .bind(run_id)
-    .bind(serde_json::Value::from(live).to_string());
-    let steps_closed = q.execute(&mut *tx).await?.rows_affected();
-
-    if run_was_open {
-        bump(&mut tx, StorePart::Runs).await?;
-    }
-    if steps_closed > 0 {
-        bump(&mut tx, StorePart::StepRuns).await?;
+    .bind(serde_json::Value::from(live).to_string())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if closed > 0 {
+        bump(&mut tx, StorePart::Invocations).await?;
     }
     tx.commit().await?;
-    Ok(ClosedRun {
-        run_was_open,
-        steps_closed,
-    })
+    Ok(closed)
 }
 
 /// Count one write to `what`, inside the transaction that made it.
@@ -1773,11 +2034,13 @@ async fn bump(
     what: StorePart,
 ) -> Result<(), sqlx::Error> {
     let (changed_at_utc, tz_offset) = now_split();
-    sqlx::query(
+    sql!(
+        "runs.bump_store_change",
         "INSERT INTO store_changes (what, version, changed_at_utc, tz_offset) VALUES (?, 1, ?, ?) \
          ON CONFLICT(what) DO UPDATE SET version = store_changes.version + 1, \
-           changed_at_utc = excluded.changed_at_utc, tz_offset = excluded.tz_offset",
+           changed_at_utc = excluded.changed_at_utc, tz_offset = excluded.tz_offset"
     )
+    .query()
     .bind(what.as_str())
     .bind(changed_at_utc)
     .bind(tz_offset)
@@ -1786,90 +2049,206 @@ async fn bump(
     Ok(())
 }
 
-/// Retention for what belongs to no run: the lines have their own,
-/// shorter age and a row cap — a server at `debug` between syncs must
-/// not grow the file for a month — and a process goes once it is past
-/// that age with no run and no line left to name it.
+/// Retention, at every writer's start and every [`PRUNE_EVERY`] after:
+/// the invocations, an older build's runs, and what belongs to neither.
+async fn prune(pool: &SqlitePool, retention: Retention) -> Result<(), sqlx::Error> {
+    prune_invocations(pool, retention).await?;
+    prune_old_runs(pool, retention).await?;
+    prune_unowned(pool, retention).await
+}
+
+/// An invocation goes once it is older than `max_age_days`, or once none
+/// of the newest `max_runs` requests and jobs it served is kept; one still
+/// running stays. Its links, metrics, samples, processes and lines go with
+/// it, and so do the samples the runner kept for steps between
+/// invocations once they are as old.
+async fn prune_invocations(pool: &SqlitePool, retention: Retention) -> Result<(), sqlx::Error> {
+    let cutoff = cutoff_days_ago(retention.max_age_days);
+    let mut tx = pool.begin().await?;
+    let mut gone: Vec<String> = sql!(
+        "runs.delete_invocations_past_age",
+        "DELETE FROM invocations INDEXED BY invocations_by_start \
+         WHERE started_at_utc < ? AND finished_at_utc IS NOT NULL RETURNING invocation_id"
+    )
+    .query_scalar()
+    .bind(&cutoff)
+    .fetch_all(&mut *tx)
+    .await?;
+    let past_count: Vec<String> = sql!(
+        "runs.delete_invocations_past_max",
+        // Marked: it reads every link to rank the requests, once an hour
+        // (`datalib_sql_work::judge::BY_DESIGN`).
+        "DELETE FROM invocations /* walks by design */ \
+         WHERE finished_at_utc IS NOT NULL AND invocation_id NOT IN ( \
+           SELECT q.invocation_id FROM invocation_requests q \
+             INDEXED BY invocation_requests_by_request WHERE q.request_id IN ( \
+             SELECT k.request_id FROM invocation_requests k \
+               JOIN invocations i ON i.invocation_id = k.invocation_id \
+             GROUP BY k.request_id ORDER BY MAX(i.started_at_utc) DESC LIMIT ?)) \
+         RETURNING invocation_id"
+    )
+    .query_scalar()
+    .bind(i64::from(retention.max_runs.max(1)))
+    .fetch_all(&mut *tx)
+    .await?;
+    gone.extend(past_count);
+    if !gone.is_empty() {
+        let gone = serde_json::to_string(&gone).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+        const BY_INVOCATION: &[&str] = &[
+            // These four are keyed by `(invocation_id, …)`: their key is
+            // the index.
+            "DELETE FROM invocation_requests WHERE invocation_id IN (SELECT value FROM json_each(?))",
+            "DELETE FROM invocation_metrics WHERE invocation_id IN (SELECT value FROM json_each(?))",
+            "DELETE FROM invocation_metric_samples \
+             WHERE invocation_id IN (SELECT value FROM json_each(?))",
+            "DELETE FROM log INDEXED BY log_by_invocation \
+             WHERE invocation_id IN (SELECT value FROM json_each(?))",
+            "DELETE FROM processes INDEXED BY processes_by_invocation \
+             WHERE invocation_id IN (SELECT value FROM json_each(?))",
+        ];
+        for statement in BY_INVOCATION {
+            Sql::dynamic(sql_id!("runs.delete_rows_of_invocations"), *statement)
+                .query()
+                .bind(&gone)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    sql!(
+        "runs.delete_old_kept_samples",
+        "DELETE FROM invocation_metric_samples WHERE invocation_id = '' AND ts_utc < ?"
+    )
+    .query()
+    .bind(&cutoff)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// An older build's runs, by the same two limits as invocations.
+async fn prune_old_runs(pool: &SqlitePool, retention: Retention) -> Result<(), sqlx::Error> {
+    let cutoff = cutoff_days_ago(retention.max_age_days);
+    let mut tx = pool.begin().await?;
+    let mut gone: Vec<String> = sql!(
+        "runs.delete_runs_past_retention",
+        "DELETE FROM runs INDEXED BY runs_by_start WHERE started_at_utc < ? RETURNING run_id"
+    )
+    .query_scalar()
+    .bind(&cutoff)
+    .fetch_all(&mut *tx)
+    .await?;
+    let past_count: Vec<String> = sql!(
+        "runs.delete_runs_past_max",
+        "DELETE FROM runs INDEXED BY runs_by_start \
+         WHERE (started_at_utc, run_id) < \
+           (SELECT started_at_utc, run_id FROM runs INDEXED BY runs_by_start \
+            ORDER BY started_at_utc DESC, run_id DESC LIMIT 1 OFFSET ?) \
+         RETURNING run_id"
+    )
+    .query_scalar()
+    .bind(i64::from(retention.max_runs.max(1)) - 1)
+    .fetch_all(&mut *tx)
+    .await?;
+    gone.extend(past_count);
+    if !gone.is_empty() {
+        delete_rows_of_runs(&mut tx, &gone).await?;
+    }
+    tx.commit().await
+}
+
+/// What every table filed under a run holds of `runs`, each read through
+/// the index or key its `run_id` leads, so retention costs the rows it
+/// removes rather than every line the store holds.
+async fn delete_rows_of_runs(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    runs: &[String],
+) -> Result<(), sqlx::Error> {
+    const BY_RUN: &[&str] = &[
+        "DELETE FROM log INDEXED BY log_by_run_step \
+         WHERE run_id IN (SELECT value FROM json_each(?))",
+        "DELETE FROM processes INDEXED BY processes_by_run \
+         WHERE run_id IN (SELECT value FROM json_each(?))",
+        // These three are keyed by `(run_id, …)`: their key is the index.
+        "DELETE FROM step_runs WHERE run_id IN (SELECT value FROM json_each(?))",
+        "DELETE FROM metrics WHERE run_id IN (SELECT value FROM json_each(?))",
+        "DELETE FROM metric_samples WHERE run_id IN (SELECT value FROM json_each(?))",
+    ];
+    let runs = serde_json::to_string(runs).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    for sql in BY_RUN {
+        Sql::dynamic(sql_id!("runs.delete_rows_of_runs"), *sql)
+            .query()
+            .bind(&runs)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Retention for what belongs to no invocation and no old run: the
+/// runner's and the server's own lines have their own, shorter age and a
+/// row cap — a server at `debug` between syncs must not grow the file for
+/// a month — and a process goes once it is past that age with nothing
+/// left to name it.
 async fn prune_unowned(pool: &SqlitePool, retention: Retention) -> Result<(), sqlx::Error> {
     let cutoff = cutoff_days_ago(retention.process_log_days);
-    sqlx::query("DELETE FROM log WHERE run_id IS NULL AND ts_utc < ?")
-        .bind(&cutoff)
-        .execute(pool)
-        .await?;
-    sqlx::query(
-        "DELETE FROM log WHERE run_id IS NULL AND seq < \
-         (SELECT seq FROM log WHERE run_id IS NULL ORDER BY seq DESC LIMIT 1 OFFSET ?)",
+    // Marked: each counts every line it keeps, once per open
+    // (`datalib_sql_work::judge::BY_DESIGN`).
+    sql!(
+        "runs.delete_old_unowned_log",
+        "DELETE FROM log INDEXED BY log_by_invocation /* walks by design */ \
+         WHERE run_id IS NULL AND invocation_id IS NULL AND ts_utc < ?"
     )
+    .query()
+    .bind(&cutoff)
+    .execute(pool)
+    .await?;
+    sql!(
+        "runs.delete_excess_unowned_log",
+        "DELETE FROM log INDEXED BY log_by_invocation /* walks by design */ \
+         WHERE run_id IS NULL AND invocation_id IS NULL AND seq < \
+         (SELECT seq FROM log INDEXED BY log_by_invocation \
+          WHERE run_id IS NULL AND invocation_id IS NULL \
+          ORDER BY seq DESC LIMIT 1 OFFSET ?)"
+    )
+    .query()
     .bind(retention.process_log_lines.max(1) as i64 - 1)
     .execute(pool)
     .await?;
-    sqlx::query(
-        "DELETE FROM processes WHERE run_id IS NULL AND started_at_utc < ? \
-         AND process_id NOT IN (SELECT process_id FROM log)",
+    sql!(
+        "runs.delete_old_unowned_processes",
+        "DELETE FROM processes INDEXED BY processes_by_invocation \
+         WHERE run_id IS NULL AND invocation_id IS NULL \
+         AND started_at_utc < ? AND process_id NOT IN (SELECT process_id FROM log)"
     )
+    .query()
     .bind(&cutoff)
     .execute(pool)
     .await?;
     Ok(())
 }
 
-/// The UTC stamp before which a run is older than retention keeps.
-/// Text order is instant order, so this is one comparison.
-///
-/// Measured from the run being begun, not from the wall clock: a run
-/// is stamped with the runner's now, which `--now` can pin, and a root
-/// run under a pinned clock would otherwise sweep its whole history on
-/// the next run. When the runner is not pinned the two clocks agree.
-/// The wall clock remains only for a start stamp that is not one.
-fn age_cutoff(retention: Retention, newest_started_at_utc: &str) -> String {
-    let newest = datalib_time::parse_strict(newest_started_at_utc)
-        .unwrap_or_else(|_| datalib_time::IsoOffsetTimestamp::now_local());
-    days_before(newest, retention.max_age_days)
-}
-
 fn cutoff_days_ago(days: u32) -> String {
-    days_before(datalib_time::IsoOffsetTimestamp::now_local(), days)
-}
-
-fn days_before(at: datalib_time::IsoOffsetTimestamp, days: u32) -> String {
-    at.bump_micros(-(days as i64) * 86_400 * 1_000_000)
+    datalib_time::IsoOffsetTimestamp::now_local()
+        .bump_micros(-(days as i64) * 86_400 * 1_000_000)
         .to_utc_and_offset()
         .0
 }
 
-/// The process is over, and its run with it. Counted as a change to
-/// the runs and the processes so a watcher redraws a run that just
-/// finished, and its runner in the log's picker; a launch ending is
-/// nobody's live question. By now the runner has settled every step a
-/// request reached, so a step still `pending` is one no request asked
-/// for: it was not part of this run, and its row goes rather than
-/// reading as waiting forever.
+/// The process is over. Counted as a change to the processes, so a
+/// watcher redraws its row in the log's picker.
 async fn end(pool: &SqlitePool, scope: &Scope) -> Result<(), sqlx::Error> {
-    let (finished_at_utc, _) = now_split();
+    let (finished_at_utc, _) = scope.clock.now().to_utc_and_offset();
     let mut tx = pool.begin().await?;
-    sqlx::query("UPDATE processes SET finished_at_utc = ? WHERE process_id = ?")
-        .bind(&finished_at_utc)
-        .bind(&scope.process.process_id)
-        .execute(&mut *tx)
-        .await?;
-    if let Some(run) = &scope.run {
-        bump(&mut tx, StorePart::Processes).await?;
-        sqlx::query("UPDATE runs SET finished_at_utc = ? WHERE run_id = ?")
-            .bind(&finished_at_utc)
-            .bind(&run.run_id)
-            .execute(&mut *tx)
-            .await?;
-        bump(&mut tx, StorePart::Runs).await?;
-        let never_started = sqlx::query("DELETE FROM step_runs WHERE run_id = ? AND state = ?")
-            .bind(&run.run_id)
-            .bind(LiveState::Pending.as_str())
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        if never_started > 0 {
-            bump(&mut tx, StorePart::StepRuns).await?;
-        }
-    }
+    sql!(
+        "runs.mark_process_finished",
+        "UPDATE processes SET finished_at_utc = ? WHERE process_id = ?"
+    )
+    .query()
+    .bind(&finished_at_utc)
+    .bind(&scope.process.process_id)
+    .execute(&mut *tx)
+    .await?;
+    bump(&mut tx, StorePart::Processes).await?;
     tx.commit().await
 }
 
@@ -1903,39 +2282,36 @@ async fn flush(
     series: &mut HashMap<SeriesKey, SeriesState>,
     last: bool,
 ) -> Result<(), sqlx::Error> {
-    let empty = batch.steps.is_empty()
-        && batch.processes.is_empty()
-        && batch.logs.is_empty()
-        && batch.metrics.is_empty();
     let now = Instant::now();
-    let plan = plan_series(series, &batch.metrics, now, last);
-    if empty && !last && plan.samples.is_empty() {
+    // An invocation that ended in this batch has its series' last values
+    // sampled, as the writer's last flush samples every series.
+    let ended: BTreeSet<&str> = batch
+        .invocations
+        .values()
+        .filter(|i| is_terminal(&i.state))
+        .map(|i| i.invocation_id.as_str())
+        .collect();
+    let plan = plan_series(series, &batch.metrics, now, last, &ended);
+    if batch.is_empty() && !last && plan.samples.is_empty() {
         return Ok(());
     }
-    let run_id = scope.run_id();
     let own_process_id = scope.process.process_id.as_str();
     let mut tx = pool.begin().await?;
     for p in batch.processes.values() {
-        upsert_process(
-            &mut tx,
-            &ProcessRow {
-                run_id: run_id.map(str::to_string),
-                ..p.clone()
-            },
-        )
-        .await?;
+        upsert_process(&mut tx, p).await?;
     }
     let mut processes_moved = !batch.processes.is_empty();
-    if !batch.steps.is_empty() {
-        bump(&mut tx, StorePart::StepRuns).await?;
+    if !batch.invocations.is_empty() || !batch.served.is_empty() {
+        bump(&mut tx, StorePart::Invocations).await?;
     }
     if !batch.logs.is_empty() {
         processes_moved |= insert_process(&mut tx, &scope.process).await?;
-        let part = match scope.run {
-            Some(_) => StorePart::RunLog,
-            None => StorePart::ProcessLog,
-        };
-        bump(&mut tx, part).await?;
+        if batch.logs.iter().any(|l| l.invocation_id.is_some()) {
+            bump(&mut tx, StorePart::InvocationLog).await?;
+        }
+        if batch.logs.iter().any(|l| l.invocation_id.is_none()) {
+            bump(&mut tx, StorePart::ProcessLog).await?;
+        }
     }
     if !batch.metrics.is_empty() {
         bump(&mut tx, StorePart::Metrics).await?;
@@ -1943,28 +2319,48 @@ async fn flush(
     if processes_moved {
         bump(&mut tx, StorePart::Processes).await?;
     }
-    for s in batch.steps.values() {
-        sqlx::query(
-            "INSERT INTO step_runs \
-               (run_id, step, state, attempt, started_at_utc, finished_at_utc, error, msg, updated_at_utc, \
-                tz_offset) \
-             VALUES (?,?,?,?,?,?,?,?,?,?) \
-             ON CONFLICT(run_id, step) DO UPDATE SET \
-               state=excluded.state, attempt=excluded.attempt, \
-               started_at_utc=COALESCE(excluded.started_at_utc, step_runs.started_at_utc), \
-               finished_at_utc=excluded.finished_at_utc, error=excluded.error, \
-               msg=excluded.msg, updated_at_utc=excluded.updated_at_utc, tz_offset=excluded.tz_offset",
+    for i in batch.invocations.values() {
+        sql!(
+            "runs.upsert_invocation",
+            "INSERT INTO invocations (invocation_id, step, group_id, verb, state, attempt, \
+               started_at_utc, finished_at_utc, now, fingerprint, reads, error, msg, exit_code, \
+               signal, updated_at_utc, tz_offset) \
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) \
+             ON CONFLICT(invocation_id) DO UPDATE SET \
+               state = excluded.state, attempt = excluded.attempt, \
+               finished_at_utc = excluded.finished_at_utc, error = excluded.error, \
+               msg = excluded.msg, exit_code = excluded.exit_code, signal = excluded.signal, \
+               updated_at_utc = excluded.updated_at_utc, tz_offset = excluded.tz_offset"
         )
-        .bind(run_id)
-        .bind(&s.step)
-        .bind(&s.state)
-        .bind(s.attempt)
-        .bind(&s.started_at_utc)
-        .bind(&s.finished_at_utc)
-        .bind(&s.error)
-        .bind(&s.msg)
-        .bind(&s.updated_at_utc)
-        .bind(&s.tz_offset)
+        .query()
+        .bind(&i.invocation_id)
+        .bind(&i.step)
+        .bind(&i.group_id)
+        .bind(&i.verb)
+        .bind(&i.state)
+        .bind(i.attempt)
+        .bind(&i.started_at_utc)
+        .bind(&i.finished_at_utc)
+        .bind(&i.now)
+        .bind(&i.fingerprint)
+        .bind(&i.reads)
+        .bind(&i.error)
+        .bind(&i.msg)
+        .bind(i.exit_code)
+        .bind(i.signal)
+        .bind(&i.updated_at_utc)
+        .bind(&i.tz_offset)
+        .execute(&mut *tx)
+        .await?;
+    }
+    for s in &batch.served {
+        sql!(
+            "runs.insert_invocation_request",
+            "INSERT OR IGNORE INTO invocation_requests (invocation_id, request_id) VALUES (?, ?)"
+        )
+        .query()
+        .bind(&s.invocation_id)
+        .bind(&s.request_id)
         .execute(&mut *tx)
         .await?;
     }
@@ -1974,12 +2370,14 @@ async fn flush(
         } else {
             l.process_id.as_str()
         };
-        sqlx::query(
-            "INSERT INTO log (run_id, process_id, step, group_id, attempt, ts_utc, tz_offset, \
-                              stream, level, target, thread, msg, fields) \
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        sql!(
+            "runs.insert_log_line",
+            "INSERT INTO log (run_id, invocation_id, process_id, step, group_id, attempt, ts_utc, \
+                              tz_offset, stream, level, target, thread, msg, fields) \
+             VALUES (NULL,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         )
-        .bind(run_id)
+        .query()
+        .bind(&l.invocation_id)
         .bind(process_id)
         .bind(&l.step)
         .bind(&l.group_id)
@@ -1996,13 +2394,17 @@ async fn flush(
         .await?;
     }
     for m in batch.metrics.values() {
-        sqlx::query(
-            "INSERT INTO metrics (run_id, step, name, labels, value, updated_at_utc, tz_offset) \
+        sql!(
+            "runs.upsert_invocation_metric",
+            "INSERT INTO invocation_metrics \
+               (invocation_id, step, name, labels, value, updated_at_utc, tz_offset) \
              VALUES (?,?,?,?,?,?,?) \
-             ON CONFLICT(run_id, step, name, labels) DO UPDATE SET \
-               value=excluded.value, updated_at_utc=excluded.updated_at_utc, tz_offset=excluded.tz_offset",
+             ON CONFLICT(invocation_id, step, name, labels) DO UPDATE SET \
+               value = excluded.value, updated_at_utc = excluded.updated_at_utc, \
+               tz_offset = excluded.tz_offset"
         )
-        .bind(run_id)
+        .query()
+        .bind(&m.invocation_id)
         .bind(&m.step)
         .bind(&m.name)
         .bind(&m.labels)
@@ -2013,41 +2415,50 @@ async fn flush(
         .await?;
     }
     for m in &plan.samples {
-        insert_sample(&mut tx, run_id, m).await?;
+        insert_sample(&mut tx, m).await?;
     }
     tx.commit().await?;
     for (key, state) in plan.next {
         series.insert(key, state);
     }
+    // An ended invocation's series write nothing more.
+    series.retain(|(invocation, ..), _| !ended.contains(invocation.as_str()));
     Ok(())
 }
 
 /// What a flush is about to do to the sample series: the rows to write,
 /// and the state to install once its transaction commits.
 struct SeriesPlan {
-    samples: Vec<MetricRow>,
+    samples: Vec<InvocationMetricRow>,
     next: Vec<(SeriesKey, SeriesState)>,
 }
 
 /// A sample is due when a series has moved and the floor between
-/// samples has passed. A move the floor held back is written once the
-/// floor has passed, even if the series has not moved again — at the
-/// stamp it moved at: a queue that fills and then empties in one pass
-/// would otherwise keep its peak in the history until its next move. On
-/// the last flush of a run, whatever each series ended at is written
-/// however recent its previous sample: a rate drawn to the end of the
-/// run needs that point.
+/// samples has passed. A move that came too soon after the last sample
+/// is written once the floor has passed, even if the series has not
+/// moved again — at the stamp it moved at: a queue that fills and then
+/// empties within one floor would otherwise keep its peak in the history
+/// until its next move. When an invocation in `ended` has just finished,
+/// and on the writer's last flush, whatever each series of it ended at is
+/// written however recent its previous sample: a rate drawn to the end
+/// needs that point. A series reported only as its step ends
+/// (`datalib_metrics::REPORTED_AT_END`) is never sampled.
 fn plan_series(
     series: &HashMap<SeriesKey, SeriesState>,
-    batch: &BTreeMap<SeriesKey, MetricRow>,
+    batch: &BTreeMap<SeriesKey, InvocationMetricRow>,
     now: Instant,
     last: bool,
+    ended: &BTreeSet<&str>,
 ) -> SeriesPlan {
+    let closing_now = |key: &SeriesKey| last || ended.contains(key.0.as_str());
     let mut plan = SeriesPlan {
         samples: Vec::new(),
         next: Vec::new(),
     };
-    for (key, m) in batch {
+    for (key, m) in batch
+        .iter()
+        .filter(|(key, _)| datalib_metrics::is_sampled(&key.2))
+    {
         let previous = series.get(key);
         let due = match previous {
             None => true,
@@ -2055,7 +2466,8 @@ fn plan_series(
         };
         // `previous` is Some wherever this is reached: a series with no
         // state behind it is always due.
-        let closing = last && !due && previous.is_some_and(|s| s.last_sample_value != m.value);
+        let closing =
+            closing_now(key) && !due && previous.is_some_and(|s| s.last_sample_value != m.value);
         if due || closing {
             plan.samples.push(m.clone());
         }
@@ -2076,7 +2488,7 @@ fn plan_series(
     }
     for (key, s) in series {
         let held_back = !batch.contains_key(key) && s.current.value != s.last_sample_value;
-        if !held_back || !(last || now - s.last_sample_at >= SAMPLE_EVERY) {
+        if !held_back || !(closing_now(key) || now - s.last_sample_at >= SAMPLE_EVERY) {
             continue;
         }
         plan.samples.push(s.current.clone());
@@ -2092,20 +2504,17 @@ fn plan_series(
     plan
 }
 
-/// Steps and metrics belong to a run, so `run_id` is bound as given:
-/// a process-scoped writer never queues either, and if one ever did the
-/// table's NOT NULL would refuse the row rather than file it under a
-/// run that does not exist.
 async fn insert_sample(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    run_id: Option<&str>,
-    m: &MetricRow,
+    m: &InvocationMetricRow,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT OR REPLACE INTO metric_samples (run_id, step, name, labels, ts_utc, tz_offset, value) \
-         VALUES (?,?,?,?,?,?,?)",
+    sql!(
+        "runs.upsert_invocation_metric_sample",
+        "INSERT OR REPLACE INTO invocation_metric_samples \
+           (invocation_id, step, name, labels, ts_utc, tz_offset, value) VALUES (?,?,?,?,?,?,?)"
     )
-    .bind(run_id)
+    .query()
+    .bind(&m.invocation_id)
     .bind(&m.step)
     .bind(&m.name)
     .bind(&m.labels)
@@ -2121,49 +2530,51 @@ async fn insert_sample(
 mod tests {
     use super::*;
 
-    /// Doltlite never checkpoints a plain file by itself, and a live
-    /// root's `-wal` reached 4 GB over eight days, behind which every
-    /// read of the log took seconds. The writer's own checkpoint, and
-    /// the size limit its connection sets, give the WAL back.
+    use datalib_sql::test_sql;
+    /// The run store's `-wal` stays within its size limit with no
+    /// checkpoint of ours: the engine checkpoints as it goes. Under
+    /// doltlite 0.51.3, which never did, a live root's `-wal` reached 4 GB
+    /// over eight days, behind which every read of the log took seconds.
     #[tokio::test]
-    async fn the_writers_checkpoint_cuts_the_wal_back() {
+    async fn the_wal_stays_within_its_limit_by_itself() {
         let td = tempfile::tempdir().unwrap();
         let path = td.path().join("runs.sqlite");
         let pool = open_or_create(&path).await.unwrap();
-        sqlx::query("CREATE TABLE filler (b BLOB)")
+        test_sql!("CREATE TABLE filler (b BLOB)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
+        // About 80 MB in 20 commits, past the 64 MB limit.
         for _ in 0..20 {
-            sqlx::query(
+            test_sql!(
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) \
-                 INSERT INTO filler SELECT randomblob(4000) FROM n",
+                 INSERT INTO filler SELECT randomblob(4000) FROM n"
             )
+            .query()
             .execute(&pool)
             .await
             .unwrap();
         }
-        let wal = path.with_file_name("runs.sqlite-wal");
-        let limit: u64 = WAL_SIZE_LIMIT_BYTES.parse().unwrap();
-        assert!(std::fs::metadata(&wal).unwrap().len() > limit);
-
-        checkpoint(&pool).await;
-        sqlx::query("INSERT INTO filler VALUES (1)")
-            .execute(&pool)
-            .await
+        let wal = std::fs::metadata(path.with_file_name("runs.sqlite-wal"))
+            .unwrap()
+            .len();
+        let limit: u64 = datalib_runtime::plain_sqlite::WAL_SIZE_LIMIT_BYTES
+            .parse()
             .unwrap();
-        assert!(std::fs::metadata(&wal).unwrap().len() <= limit);
+        assert!(wal <= limit, "the -wal grew to {wal} bytes");
         pool.close().await;
     }
 
     /// A queue that fills and then empties within the sample floor: the
-    /// drop is held back, then written once the floor has passed — with
-    /// nothing new in the batch, and at the stamp it happened — rather
+    /// drop is not written at first, then written once the floor has
+    /// passed — with nothing new in the batch, and at the stamp it happened — rather
     /// than leaving the peak in the history until the queue next moves.
     #[test]
-    fn a_move_the_floor_held_back_is_written_once_it_passes() {
-        let key: SeriesKey = ("s".into(), "queued".into(), String::new());
-        let row = |value: i64, at: &str| MetricRow {
+    fn a_move_too_soon_after_the_last_sample_is_written_once_the_floor_passes() {
+        let key: SeriesKey = ("i".into(), "s".into(), "queued".into(), String::new());
+        let row = |value: i64, at: &str| InvocationMetricRow {
+            invocation_id: "i".into(),
             step: "s".into(),
             name: "queued".into(),
             value,
@@ -2181,15 +2592,17 @@ mod tests {
                 .map(|m| (m.value, m.updated_at_utc.clone()))
                 .collect::<Vec<_>>()
         };
-        let batch = |m: MetricRow| BTreeMap::from([(key.clone(), m)]);
+        let batch = |m: InvocationMetricRow| BTreeMap::from([(key.clone(), m)]);
+        let none = BTreeSet::new();
 
-        let first = plan_series(&series, &batch(row(50, "t1")), t0, false);
+        let first = plan_series(&series, &batch(row(50, "t1")), t0, false, &none);
         assert_eq!(apply(&mut series, first), [(50, "t1".to_string())]);
         let inside = plan_series(
             &series,
             &batch(row(0, "t2")),
             t0 + Duration::from_secs(1),
             false,
+            &none,
         );
         assert_eq!(apply(&mut series, inside), [], "inside the floor");
         let quiet = plan_series(
@@ -2197,12 +2610,49 @@ mod tests {
             &BTreeMap::new(),
             t0 + Duration::from_secs(3),
             false,
+            &none,
         );
         assert_eq!(apply(&mut series, quiet), [], "still inside the floor");
-        let after = plan_series(&series, &BTreeMap::new(), t0 + SAMPLE_EVERY, false);
+        let after = plan_series(&series, &BTreeMap::new(), t0 + SAMPLE_EVERY, false, &none);
         assert_eq!(apply(&mut series, after), [(0, "t2".to_string())]);
-        let again = plan_series(&series, &BTreeMap::new(), t0 + SAMPLE_EVERY * 3, false);
+        let again = plan_series(
+            &series,
+            &BTreeMap::new(),
+            t0 + SAMPLE_EVERY * 3,
+            false,
+            &none,
+        );
         assert_eq!(apply(&mut series, again), [], "written once");
+    }
+
+    /// A step reports each statement's work once, as it ends. Every such
+    /// series was sampled too, the sample repeating the metric row: about
+    /// half of a bake's 185 MB run store, and five one-point charts on
+    /// every step's dashboard panel.
+    #[test]
+    fn a_series_reported_at_the_end_is_not_sampled() {
+        let row = |name: &str| InvocationMetricRow {
+            invocation_id: "i".into(),
+            step: "s".into(),
+            name: name.into(),
+            labels: "sql=runs.example".into(),
+            value: 7,
+            updated_at_utc: "t1".into(),
+            ..Default::default()
+        };
+        let batch: BTreeMap<SeriesKey, InvocationMetricRow> =
+            [datalib_metrics::SQL_MICROSECONDS, "done_total"]
+                .into_iter()
+                .map(|name| (series_key(&row(name)), row(name)))
+                .collect();
+        let ended = BTreeSet::from(["i"]);
+        let plan = plan_series(&HashMap::new(), &batch, Instant::now(), true, &ended);
+        let sampled: Vec<&str> = plan.samples.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(sampled, ["done_total"]);
+        assert!(plan
+            .next
+            .iter()
+            .all(|(key, _)| key.2 != datalib_metrics::SQL_MICROSECONDS));
     }
 
     /// A store from another schema version, with a reader that opened
@@ -2220,15 +2670,17 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let path = td.path().join("runs.sqlite");
         let planted = open_or_create(&path).await.unwrap();
-        sqlx::raw_sql("CREATE TABLE ancient (x TEXT); PRAGMA user_version = 1")
+        test_sql!("CREATE TABLE ancient (x TEXT); PRAGMA user_version = 1")
+            .raw()
             .execute(&planted)
             .await
             .unwrap();
         planted.close().await;
 
         let reader = open_existing(&path).await.unwrap();
-        let tables = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'";
-        sqlx::query_scalar::<_, i64>(tables)
+        let tables = test_sql!("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'");
+        tables
+            .query_scalar::<i64>()
             .fetch_one(&reader)
             .await
             .unwrap();
@@ -2237,16 +2689,14 @@ mod tests {
             let path = path.clone();
             async move { open_or_recreate(&path).await }
         });
-        // The copy is the step before the reset, so the remake is at
-        // the reset when the reader goes.
+        // The remake holds the open lock from its start to its end, so
+        // the reader goes while the remake is under way.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !std::fs::read_dir(td.path()).unwrap().any(|e| {
-            e.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("runs.bak_")
-        }) {
-            assert!(Instant::now() < deadline, "the remake never kept a copy");
+        while !FileLock::acquire(&open_lock_path(&path)).is_err_and(|e| e.is_held()) {
+            assert!(
+                Instant::now() < deadline,
+                "the remake never took the open lock"
+            );
             tokio::task::yield_now().await;
         }
         reader.close().await;
@@ -2257,14 +2707,16 @@ mod tests {
 
         let reader = open_existing(&path).await.unwrap();
         let mut tx = writer.begin().await.unwrap();
-        sqlx::query(
+        test_sql!(
             "INSERT INTO log (process_id, attempt, ts_utc, level, msg) \
-             VALUES ('p', 0, 't', 'info', 'kept')",
+             VALUES ('p', 0, 't', 'info', 'kept')"
         )
+        .query()
         .execute(&mut *tx)
         .await
         .unwrap();
-        sqlx::query_scalar::<_, i64>(tables)
+        tables
+            .query_scalar::<i64>()
             .fetch_one(&reader)
             .await
             .unwrap();
@@ -2272,7 +2724,8 @@ mod tests {
             .await
             .expect("the writer's commit, after a reader read mid-transaction");
 
-        let kept: Vec<String> = sqlx::query_scalar("SELECT msg FROM log")
+        let kept: Vec<String> = test_sql!("SELECT msg FROM log")
+            .query_scalar()
             .fetch_all(&reader)
             .await
             .unwrap();
@@ -2281,32 +2734,15 @@ mod tests {
         writer.close().await;
     }
 
-    /// The bytes of a file that is not a database are kept as they
-    /// were, beside the file emptied for the new store.
+    /// A file that is not a database is emptied, and the store opens in
+    /// its place.
     #[tokio::test]
     async fn a_file_that_is_not_a_database_is_emptied_and_opens() {
         let td = tempfile::tempdir().unwrap();
         let path = td.path().join("runs.sqlite");
-        let junk = b"this is not a database, sqlite or otherwise";
-        std::fs::write(&path, junk).unwrap();
+        std::fs::write(&path, b"this is not a database, sqlite or otherwise").unwrap();
         let pool = open_or_recreate(&path).await.expect("open the store");
         assert!(schema_matches(&pool).await.unwrap());
         pool.close().await;
-        let kept: Vec<_> = std::fs::read_dir(td.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.starts_with("runs.bak_"))
-            .collect();
-        assert_eq!(kept.len(), 1, "{kept:?}");
-        assert_eq!(std::fs::read(td.path().join(&kept[0])).unwrap(), junk);
-    }
-
-    #[test]
-    fn the_copy_is_named_for_the_moment_in_utc() {
-        let at = datalib_time::parse_strict("2026-09-30T10:15:02-04:00").unwrap();
-        assert_eq!(
-            backup_path(Path::new("/r/system/runs/runs.sqlite"), &at),
-            Path::new("/r/system/runs/runs.bak_20260930T141502Z.sqlite")
-        );
     }
 }

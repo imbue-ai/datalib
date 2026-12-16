@@ -1,0 +1,24 @@
+{
+  "id": "not_1701briefing01",
+  "title": "Senior staff: the Dyson sphere",
+  "created_at": "2369-04-12T08:58:12.000+00:00",
+  "meeting_at": "2369-04-12T09:00:00+00:00",
+  "recording_context": {
+    "description": "Granola recorded the microphone and the computer's audio.",
+    "audio_sources": {
+      "Microphone": "the recorder's microphone",
+      "System audio": "everyone else on the call"
+    },
+    "recorder": {
+      "name": "Jean-Luc Picard"
+    },
+    "microphone_sharing": "unknown"
+  },
+  "include_timestamps": true,
+  "offset": 408,
+  "total_chars": 589,
+  "transcript": "a diagnostic cycle. Someone may still be inside it.\n\n[09:01:40] Microphone: Then we will find out who. Mister La Forge, take an away team.\n\n[09:02:15] System audio (spk2): Aye, sir.",
+  "truncated": false,
+  "content_advisory": "Transcripts are raw speech.",
+  "starts_mid_utterance": true
+}

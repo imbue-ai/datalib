@@ -16,12 +16,14 @@ use anyhow::Result;
 /// The commit a store is read at. The type lives in `datalib_pin`, with
 /// its reasons, so the search applet and the app server pin the same way
 /// without linking this crate.
-pub use datalib_pin::{is_missing_table, missing_schema, Missing, Pin};
+pub use datalib_pin::{
+    generation, is_missing_table, missing_schema, open_reader, Missing, Pin, GENERATION_DDL,
+};
 
 /// The commit this store is at now, or `None` when there is nothing
 /// readable to pin: no commit, or none that holds a table.
 ///
-/// For a consumer driven by [`crate::doltlite_raw::scan_buckets`], prefer the
+/// For a consumer driven by [`crate::doltlite_raw::scan_render_units`], prefer the
 /// `new_head` that scan already returned: the diff and the reads that follow
 /// it must name one commit, and sampling HEAD a second time can pick up a
 /// commit the diff did not see. This is for the consumers that do no diff at
@@ -49,8 +51,8 @@ pub async fn head(pool: &sqlx::SqlitePool) -> Result<Option<Pin>> {
 
 /// Whether the store's HEAD holds any of its tables.
 ///
-/// A doltlite file is born with an "Initialize data repository" commit that
-/// holds nothing, so HEAD answers for a store whose tables have never been
+/// A doltlite file is created with an "Initialize data repository" commit
+/// that holds nothing, so HEAD answers for a store whose tables have never been
 /// committed — a writer that died between its `CREATE TABLE` and its first
 /// commit, or one a reader opened in the moment between. Read as a store,
 /// that commit is a source with no rows, and a consumer that took it so
@@ -82,8 +84,9 @@ mod reader_tests {
     use super::*;
     use crate::doltlite_raw;
 
-    async fn count(pool: &sqlx::SqlitePool, sql: &'static str) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar::<_, i64>(sql).fetch_one(pool).await
+    use datalib_sql::{test_sql, Sql};
+    async fn count(pool: &sqlx::SqlitePool, sql: Sql) -> Result<i64, sqlx::Error> {
+        sql.query_scalar::<i64>().fetch_one(pool).await
     }
 
     // A doltlite file with nothing written into it yet, which
@@ -118,14 +121,17 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
-        sqlx::query("INSERT INTO users VALUES ('u1', 'ann')")
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
+        test_sql!("INSERT INTO users VALUES ('u1', 'ann')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO msgs VALUES ('m1', 'u1')")
+        test_sql!("INSERT INTO msgs VALUES ('m1', 'u1')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -136,11 +142,13 @@ mod reader_tests {
 
         // Dirty the store the way a producer mid-run would, including a table
         // that did not exist at the commit at all.
-        sqlx::query("INSERT INTO users VALUES ('u2', 'bob')")
+        test_sql!("INSERT INTO users VALUES ('u2', 'bob')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("CREATE TABLE later (id TEXT PRIMARY KEY)")
+        test_sql!("CREATE TABLE later (id TEXT PRIMARY KEY)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -150,26 +158,30 @@ mod reader_tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            count(&pool, "SELECT COUNT(*) FROM users").await.unwrap(),
+            count(&pool, test_sql!("SELECT COUNT(*) FROM users"))
+                .await
+                .unwrap(),
             2,
             "working set"
         );
         assert_eq!(
-            count(&reader, "SELECT COUNT(*) FROM users").await.unwrap(),
+            count(&reader, test_sql!("SELECT COUNT(*) FROM users"))
+                .await
+                .unwrap(),
             1,
             "the commit"
         );
         assert_eq!(
             count(
                 &reader,
-                "SELECT COUNT(*) FROM users u JOIN msgs m ON m.who = u.id"
+                test_sql!("SELECT COUNT(*) FROM users u JOIN msgs m ON m.who = u.id")
             )
             .await
             .unwrap(),
             1,
             "a join reads one commit on both sides"
         );
-        let e = count(&reader, "SELECT COUNT(*) FROM later")
+        let e = count(&reader, test_sql!("SELECT COUNT(*) FROM later"))
             .await
             .unwrap_err();
         assert!(
@@ -195,22 +207,24 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
-        let dirty = "SELECT count(*) FROM dolt_status";
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
+        let dirty = test_sql!("SELECT count(*) FROM dolt_status");
         assert_eq!(
-            count(&pool, dirty).await.unwrap(),
+            count(&pool, dirty.clone()).await.unwrap(),
             0,
             "the open seals itself"
         );
 
-        sqlx::query("INSERT INTO entities VALUES ('never-sealed')")
+        test_sql!("INSERT INTO entities VALUES ('never-sealed')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
         assert_eq!(
-            count(&pool, dirty).await.unwrap(),
+            count(&pool, dirty.clone()).await.unwrap(),
             1,
             "a row nobody committed has to be visible as dirtiness, or the \
              reader has nothing at all to warn about"
@@ -221,7 +235,7 @@ mod reader_tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            count(&reader, "SELECT COUNT(*) FROM entities")
+            count(&reader, test_sql!("SELECT COUNT(*) FROM entities"))
                 .await
                 .unwrap(),
             0,
@@ -229,7 +243,11 @@ mod reader_tests {
         );
         reader.close().await;
         doltlite_raw::commit_run(&pool, "seal").await.unwrap();
-        assert_eq!(count(&pool, dirty).await.unwrap(), 0, "sealing cleans it");
+        assert_eq!(
+            count(&pool, dirty.clone()).await.unwrap(),
+            0,
+            "sealing cleans it"
+        );
         pool.close().await;
     }
 
@@ -247,12 +265,14 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
 
         for i in 0..8 {
-            sqlx::query("INSERT INTO entities VALUES (?, 'x')")
+            test_sql!("INSERT INTO entities VALUES (?, 'x')")
+                .query()
                 .bind(format!("e{i}"))
                 .execute(&pool)
                 .await
@@ -272,7 +292,7 @@ mod reader_tests {
                 "head must name the commit just sealed, not a same-second sibling"
             );
             assert_eq!(
-                count(&reader, "SELECT count(*) FROM entities")
+                count(&reader, test_sql!("SELECT count(*) FROM entities"))
                     .await
                     .unwrap(),
                 i64::from(i) + 1,
@@ -287,15 +307,16 @@ mod reader_tests {
     /// table at all. Under streaming a producer that has just created its
     /// store is an ordinary state, so the answer must be `None` — "I cannot
     /// read this yet" — which every consumer handles by skipping the source
-    /// this pass.
+    /// in this run.
     #[tokio::test]
     async fn a_store_with_no_tables_at_all_is_not_readable() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("newborn.doltlite_db");
         let pool = bare_store(&path).await;
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         assert!(
             datalib_pin::head(&pool).await.unwrap().is_some(),
             "precondition: the birth commit answers, which is why a hash \
@@ -310,21 +331,25 @@ mod reader_tests {
     }
 
     /// The shape that deletes a source: tables written, nothing committed.
-    /// HEAD is the birth commit, which holds no table, so a reader there
-    /// would read zero rows and call it a completed walk.
+    /// HEAD is the commit the file was created with, which holds no
+    /// table, so a reader there would read zero rows and call it a
+    /// completed walk.
     #[tokio::test]
     async fn a_store_whose_tables_were_never_committed_is_not_readable() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("half.doltlite_db");
         let pool = bare_store(&path).await;
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
-        sqlx::query("CREATE TABLE entities (id TEXT PRIMARY KEY, body TEXT)")
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
+        test_sql!("CREATE TABLE entities (id TEXT PRIMARY KEY, body TEXT)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO entities VALUES ('a', 'x')")
+        test_sql!("INSERT INTO entities VALUES ('a', 'x')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -350,16 +375,17 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
         assert!(carries_committed_schema(&pool).await);
         let reader = doltlite_raw::open_reader(&path, None)
             .await
             .unwrap()
             .expect("open commits the schema, so the store is readable");
         assert_eq!(
-            count(&reader, "SELECT count(*) FROM entities")
+            count(&reader, test_sql!("SELECT count(*) FROM entities"))
                 .await
                 .unwrap(),
             0,
@@ -381,10 +407,12 @@ mod reader_tests {
         )
         .await
         .unwrap();
-        if !doltlite_raw::has_dolt_extensions(&pool).await {
-            return;
-        }
-        sqlx::query("INSERT INTO entities VALUES ('a')")
+        assert!(
+            doltlite_raw::has_dolt_extensions(&pool).await,
+            "this build links doltlite"
+        );
+        test_sql!("INSERT INTO entities VALUES ('a')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -393,18 +421,20 @@ mod reader_tests {
             .await
             .unwrap()
             .unwrap();
-        sqlx::query("INSERT INTO entities VALUES ('b')")
+        test_sql!("INSERT INTO entities VALUES ('b')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
         doltlite_raw::commit_run(&pool, "two").await.unwrap();
         assert_eq!(
-            count(&reader, "SELECT count(*) FROM entities")
+            count(&reader, test_sql!("SELECT count(*) FROM entities"))
                 .await
                 .unwrap(),
             1
         );
-        let e = sqlx::query("INSERT INTO entities VALUES ('c')")
+        let e = test_sql!("INSERT INTO entities VALUES ('c')")
+            .query()
             .execute(&*reader)
             .await
             .unwrap_err();

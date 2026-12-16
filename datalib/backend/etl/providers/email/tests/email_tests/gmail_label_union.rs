@@ -33,7 +33,10 @@ async fn mirrors_the_union_of_the_configured_labels() {
     let summary = m
         .run(|db| {
             let mut opts = FetchOptions::new(db);
-            opts.only_labels = vec!["datalib".to_string(), "travel".to_string()];
+            opts.sections = vec![gmail_api::Section::labels(vec![
+                "datalib".to_string(),
+                "travel".to_string(),
+            ])];
             gmail_api::fetch(opts)
         })
         .await;
@@ -79,7 +82,7 @@ fn write_fixtures(playback: &Path) {
         ]),
     );
 
-    // What Gmail answers when both labels ride on one request: the
+    // What Gmail answers when both labels are in one request: the
     // intersection, not the union. Present so that code combining them
     // fails this test on the row count rather than on a missing fixture.
     put_gmail(

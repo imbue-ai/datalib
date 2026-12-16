@@ -6,11 +6,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use datalib_etl::events;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpMethod,
-    HttpRequest, HttpResponse, HttpService, LatchkeySettings, Retryability,
+    json_api_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpMethod,
+    HttpRequest, HttpResponse, HttpService, LatchkeySettings, Retryability, WhatFailed,
 };
 
 use super::schema_raw::SYNCED;
@@ -30,6 +29,10 @@ pub enum TodoistError {
     /// else this run asks will work.
     #[error("{0}")]
     Unauthorized(String),
+    /// latchkey sends nothing, for a reason signing in does not mend:
+    /// nothing else this run asks will work either.
+    #[error(transparent)]
+    Latchkey(HttpError),
     /// The shared retry guard gave up on the service.
     #[error("{0}")]
     GaveUp(String, Option<Upstream>),
@@ -44,14 +47,17 @@ pub enum TodoistError {
 impl TodoistError {
     /// Going on would only fail every request left.
     pub fn ends_the_run(&self) -> bool {
-        matches!(self, Self::Unauthorized(_) | Self::GaveUp(..))
+        matches!(
+            self,
+            Self::Unauthorized(_) | Self::Latchkey(_) | Self::GaveUp(..)
+        )
     }
 
     pub fn upstream(&self) -> Option<Upstream> {
         match self {
             Self::Unauthorized(_) => Some(Upstream::CredentialRefused),
             Self::GaveUp(_, why) => *why,
-            Self::Transport(e) => e.upstream(),
+            Self::Latchkey(e) | Self::Transport(e) => e.upstream(),
             Self::Permanent(_) => None,
         }
     }
@@ -116,7 +122,6 @@ pub async fn send(req: HttpRequest, latchkey: &LatchkeySettings) -> Result<Value
     if !(200..300).contains(&resp.status) {
         return Err(status_error(&req.url, &resp));
     }
-    events::item_fetched(&req.url, resp.body.len() as u64, resp.duration_ms);
     serde_json::from_slice(&resp.body)
         .map_err(|e| TodoistError::Permanent(format!("{}: the answer is not JSON: {e}", req.url)))
 }
@@ -124,7 +129,7 @@ pub async fn send(req: HttpRequest, latchkey: &LatchkeySettings) -> Result<Value
 /// Todoist may name the wait in its error body (`error_extra.retry_after`,
 /// in seconds) rather than in a `Retry-After` header.
 fn retryability(resp: &HttpResponse) -> Retryability {
-    match default_retryability(resp) {
+    match json_api_retryability(resp) {
         Retryability::Retry { retry_after: None } => Retryability::Retry {
             retry_after: body_retry_after(resp),
         },
@@ -138,22 +143,22 @@ fn body_retry_after(resp: &HttpResponse) -> Option<Duration> {
     Some(Duration::from_secs(secs.min(600)))
 }
 
-/// latchkey exits 1 when it will not send the request at all: no
-/// credential stored for `todoist`. curl's own failures have codes of
-/// their own.
 fn transport_error(e: HttpError, url: &str) -> TodoistError {
-    match e {
-        HttpError::Curl { exit: 1, .. } | HttpError::Spawn { .. } => {
-            TodoistError::Unauthorized(format!("{url}: {e}{SIGN_IN}"))
-        }
-        HttpError::GaveUp { .. } => TodoistError::GaveUp(e.to_string(), e.upstream()),
-        other => TodoistError::Transport(other),
+    match e.what_failed() {
+        WhatFailed::Credential => TodoistError::Unauthorized(format!("{url}: {e}. {}", sign_in())),
+        WhatFailed::Latchkey => TodoistError::Latchkey(e),
+        WhatFailed::Service => TodoistError::GaveUp(e.to_string(), e.upstream()),
+        WhatFailed::Request => TodoistError::Transport(e),
     }
 }
 
-const SIGN_IN: &str = ". Sign in with `latchkey auth browser todoist`, or paste the API \
-    token from Todoist's Settings → Integrations → Developer with `latchkey auth set todoist \
-    -H \"Authorization: Bearer <token>\"`";
+fn sign_in() -> String {
+    datalib_etl_web::latchkey::sign_in_advice(
+        "Sign in with `latchkey auth browser todoist`, or paste the API token from Todoist's \
+         Settings → Integrations → Developer with `latchkey auth set todoist \
+         -H \"Authorization: Bearer <token>\"`",
+    )
+}
 
 /// What a non-2xx answer means. Todoist's errors are JSON with an
 /// `error` and an `error_tag`.
@@ -170,7 +175,7 @@ pub fn status_error(url: &str, resp: &HttpResponse) -> TodoistError {
         .unwrap_or_else(|| body.chars().take(300).collect());
     let said = format!("{url}: HTTP {}: {said}", resp.status);
     match resp.status {
-        401 | 403 => TodoistError::Unauthorized(format!("{said}{SIGN_IN}")),
+        401 | 403 => TodoistError::Unauthorized(format!("{said}. {}", sign_in())),
         _ => TodoistError::Permanent(said),
     }
 }
@@ -233,12 +238,13 @@ mod tests {
             "{e}"
         );
         let missing = transport_error(
-            HttpError::Curl {
-                service: HTTP_SERVICE,
-                url: "u".into(),
-                exit: 1,
-                stderr: "No credentials found for todoist".into(),
-            },
+            HttpError::curl_exit(
+                HTTP_SERVICE,
+                "u",
+                1,
+                "Error: No credentials found for todoist.\nRun 'latchkey auth browser todoist' or \
+                 'latchkey auth set todoist' first.",
+            ),
             "u",
         );
         assert!(missing.ends_the_run());

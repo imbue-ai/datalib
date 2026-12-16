@@ -7,14 +7,15 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
 use datalib_etl::upstream::Upstream;
 use datalib_etl_google_drive_config::{ExportFormat, FileKind};
+use datalib_etl_web::google::{is_google_image_link, is_googleusercontent, retryability};
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpRequest,
-    HttpResponse, HttpService, LatchkeySettings, Retryability,
+    latchkey_curl_classified, percent_encode, HttpError, HttpRequest, HttpResponse, HttpService,
+    LatchkeySettings, ShownUrl, WhatFailed,
 };
 
 pub const HTTP_SERVICE: HttpService = HttpService::GoogleDrive;
@@ -26,8 +27,20 @@ pub const SLIDES: &str = "https://slides.googleapis.com/v1";
 /// A native Sheet runs to several MB, and an export can be 10.
 pub const TIMEOUT: Duration = Duration::from_secs(300);
 
+pub const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
+pub const SHORTCUT_MIME: &str = "application/vnd.google-apps.shortcut";
+
+/// What a folder's listing entry keeps: enough to name it and say what
+/// it is in.
+const FOLDER_FIELDS: &str = "id,name,parents,driveId";
+
+/// What a shortcut's listing entry keeps: the folders it is in and the
+/// file it stands for.
+const SHORTCUT_FIELDS: &str = "id,parents,shortcutDetails(targetId)";
+
 /// Drive's page sizes are capped per endpoint.
 const LIST_PAGE: u32 = 1000;
+const DRIVES_PAGE: u32 = 100;
 const REVISIONS_PAGE: u32 = 1000;
 const COMMENTS_PAGE: u32 = 100;
 
@@ -119,6 +132,59 @@ pub fn list_url(kinds: &[FileKind], owned_only: bool, page_token: Option<&str>) 
     url
 }
 
+/// One page of every folder not in the trash, shared drives included,
+/// whoever owns it: a file the account owns can sit in a folder it does
+/// not.
+pub fn folders_url(page_token: Option<&str>) -> String {
+    let q = format!("mimeType='{FOLDER_MIME}' and trashed=false");
+    let mut url = format!(
+        "{DRIVE}/files?q={}&pageSize={LIST_PAGE}&fields={}\
+         &includeItemsFromAllDrives=true&supportsAllDrives=true",
+        percent_encode(&q),
+        percent_encode(&format!(
+            "nextPageToken,incompleteSearch,files({FOLDER_FIELDS})"
+        )),
+    );
+    push_page_token(&mut url, page_token);
+    url
+}
+
+/// One page of every shortcut not in the trash, shared drives included,
+/// whoever owns it. Drive's query cannot ask by what a shortcut points
+/// at, so shortcuts to folders and to files this source does not mirror
+/// come too.
+pub fn shortcuts_url(page_token: Option<&str>) -> String {
+    let q = format!("mimeType='{SHORTCUT_MIME}' and trashed=false");
+    let mut url = format!(
+        "{DRIVE}/files?q={}&pageSize={LIST_PAGE}&fields={}\
+         &includeItemsFromAllDrives=true&supportsAllDrives=true",
+        percent_encode(&q),
+        percent_encode(&format!(
+            "nextPageToken,incompleteSearch,files({SHORTCUT_FIELDS})"
+        )),
+    );
+    push_page_token(&mut url, page_token);
+    url
+}
+
+/// My Drive's root folder, which no listing names.
+pub fn root_url() -> String {
+    format!(
+        "{DRIVE}/files/root?fields={}",
+        percent_encode(FOLDER_FIELDS)
+    )
+}
+
+/// One page of the shared drives the account belongs to.
+pub fn drives_url(page_token: Option<&str>) -> String {
+    let mut url = format!(
+        "{DRIVE}/drives?pageSize={DRIVES_PAGE}&fields={}",
+        percent_encode("nextPageToken,drives(id,name)"),
+    );
+    push_page_token(&mut url, page_token);
+    url
+}
+
 /// One named file's listing entry, for a config that names files.
 pub fn file_url(file_id: &str) -> String {
     format!("{DRIVE}/files/{file_id}?fields=*&supportsAllDrives=true")
@@ -196,11 +262,12 @@ pub fn req_signed(url: &str) -> HttpRequest {
 /// Why a request came to nothing.
 #[derive(thiserror::Error, Debug)]
 pub enum ApiError {
-    /// Nothing else on this service will fare better: latchkey would not
-    /// send it (no sign-in), the credential was refused, a scope was not
-    /// granted, or the API is off for the OAuth project.
+    /// Nothing else on this service will fare better: latchkey holds no
+    /// sign-in it will send, the credential was refused, a scope was not
+    /// granted, or the API is off for the OAuth project; or latchkey sends
+    /// nothing at all, for a reason signing in does not mend.
     #[error("{0}")]
-    Service(String, #[source] Upstream),
+    Service(String, #[source] Option<Upstream>),
     /// Google declined to export a file this large (10 MB).
     #[error("{0}")]
     ExportTooLarge(String),
@@ -211,6 +278,9 @@ pub enum ApiError {
     /// 404: no such file, or not one this account can see.
     #[error("{0}")]
     NotFound(String),
+    /// A plain download larger than one request takes.
+    #[error("{0}")]
+    TooLarge(String),
     /// About this one request: a file this account cannot read, a 5xx
     /// past its retries, a network failure.
     #[error("{0}")]
@@ -219,6 +289,10 @@ pub enum ApiError {
 
 pub fn is_service(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<ApiError>(), Some(ApiError::Service(..)))
+}
+
+pub fn is_too_large(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<ApiError>(), Some(ApiError::TooLarge(_)))
 }
 
 pub fn is_not_found(e: &anyhow::Error) -> bool {
@@ -241,7 +315,8 @@ pub fn is_export_not_allowed(e: &anyhow::Error) -> bool {
 
 pub async fn get_json(url: &str, lk: &LatchkeySettings) -> Result<Value> {
     let body = get(req_json(url).latchkey(lk.clone())).await?;
-    serde_json::from_slice(&body).with_context(|| format!("parse JSON from {url}"))
+    serde_json::from_slice(&body)
+        .with_context(|| format!("parse JSON from {}", ShownUrl::new(HTTP_SERVICE, url)))
 }
 
 /// The body as received, for bytes we keep verbatim.
@@ -249,9 +324,16 @@ pub async fn get_bytes(url: &str, lk: &LatchkeySettings) -> Result<Vec<u8>> {
     get(req_bytes(url).latchkey(lk.clone())).await
 }
 
+/// An image link from the native JSON, as the request that fetches it:
+/// `None` for a link on any host but Google's content hosts, which is
+/// never asked.
+pub fn image_request(url: &str) -> Option<HttpRequest> {
+    is_google_image_link(url).then(|| req_signed(url))
+}
+
 /// An image's bytes and the type its response names.
-pub async fn get_image(url: &str) -> Result<(Vec<u8>, Option<String>)> {
-    let resp = get_ok(req_signed(url)).await?;
+pub async fn get_image(req: HttpRequest) -> Result<(Vec<u8>, Option<String>)> {
+    let resp = get_ok(req).await?;
     let content_type = resp.header("content-type").map(str::to_string);
     Ok((resp.body, content_type))
 }
@@ -267,9 +349,16 @@ pub async fn get_revision_export(url: &str, lk: &LatchkeySettings) -> Result<Vec
     match resp.status {
         200 => Ok(resp.body),
         301 | 302 | 303 | 307 | 308 => {
+            let shown = ShownUrl::new(HTTP_SERVICE, url);
             let to = resp
                 .header("location")
-                .ok_or_else(|| anyhow!("GET {url}: {} with no Location", resp.status))?;
+                .ok_or_else(|| anyhow!("GET {shown}: {} with no Location", resp.status))?;
+            if !is_googleusercontent(to) {
+                bail!(
+                    "GET {shown}: redirected to {}, not an https googleusercontent.com link",
+                    ShownUrl::new(HTTP_SERVICE, to)
+                );
+            }
             get(req_signed(to)).await
         }
         _ => Err(status_error(url, &resp).into()),
@@ -303,28 +392,18 @@ async fn get_ok(req: HttpRequest) -> Result<HttpResponse> {
     Err(status_error(&req.url, &resp).into())
 }
 
-/// Google answers a per-user rate limit with a 403 whose body says so;
-/// that one is worth waiting out. Every other 403 is about access.
-fn retryability(resp: &HttpResponse) -> Retryability {
-    let body = resp.body_str();
-    if resp.status == 403
-        && (body.contains("rateLimitExceeded") || body.contains("userRateLimitExceeded"))
-    {
-        return Retryability::Retry { retry_after: None };
-    }
-    default_retryability(resp)
-}
-
-/// latchkey exits 1 when it will not send the request at all: no
-/// credential for the service that signs this host. curl's own failures
-/// (DNS, a refused connection, a timeout) have codes of their own.
 fn transport_error(e: HttpError, url: &str) -> ApiError {
-    match e {
-        HttpError::Curl { exit: 1, .. } | HttpError::Spawn { .. } => ApiError::Service(
-            format!("GET {url}: {e}{}", sign_in_hint(url)),
-            Upstream::CredentialRefused,
+    let shown = ShownUrl::new(HTTP_SERVICE, url);
+    match e.what_failed() {
+        WhatFailed::Credential => ApiError::Service(
+            format!("GET {shown}: {e}{}", sign_in_hint(url)),
+            Some(Upstream::CredentialRefused),
         ),
-        other => ApiError::Request(other.to_string()),
+        WhatFailed::Latchkey => ApiError::Service(format!("GET {shown}: {e}"), e.upstream()),
+        WhatFailed::Service | WhatFailed::Request => match e {
+            HttpError::TooLarge { .. } => ApiError::TooLarge(e.to_string()),
+            other => ApiError::Request(other.to_string()),
+        },
     }
 }
 
@@ -338,7 +417,11 @@ pub fn status_error(url: &str, resp: &HttpResponse) -> ApiError {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| body.chars().take(300).collect());
-    let said = format!("GET {url}: {}: {message}", resp.status);
+    let said = format!(
+        "GET {}: {}: {message}",
+        ShownUrl::new(HTTP_SERVICE, url),
+        resp.status
+    );
     let service_wide = resp.status == 401
         || (resp.status == 403
             && [
@@ -351,7 +434,7 @@ pub fn status_error(url: &str, resp: &HttpResponse) -> ApiError {
     if service_wide {
         ApiError::Service(
             format!("{said}{}", sign_in_hint(url)),
-            Upstream::CredentialRefused,
+            Some(Upstream::CredentialRefused),
         )
     } else if resp.status == 403 && body.contains("exportSizeLimitExceeded") {
         ApiError::ExportTooLarge(said)
@@ -370,12 +453,13 @@ fn sign_in_hint(url: &str) -> String {
         .iter()
         .find(|k| url.starts_with(native_base(k.kind)))
         .map_or("google-drive", |k| k.latchkey_service);
-    format!(
-        ". Sign in with `latchkey auth browser {service}` and approve every scope it \
+    let local = format!(
+        "Sign in with `latchkey auth browser {service}` and approve every scope it \
          asks for; if latchkey says it requires preparation, give it an OAuth client \
          first (`latchkey auth browser-prepare {service}`), and if Google says the API \
          is not enabled, turn it on in that client's Cloud project"
-    )
+    );
+    format!(". {}", datalib_etl_web::latchkey::sign_in_advice(&local))
 }
 
 fn native_base(kind: FileKind) -> &'static str {
@@ -420,29 +504,35 @@ mod tests {
     #[test]
     fn a_request_latchkey_will_not_send_is_service_wide() {
         let e = transport_error(
-            HttpError::Curl {
-                service: HTTP_SERVICE,
-                url: native_url(FileKind::Spreadsheet, "x", true),
-                exit: 1,
-                stderr: "Error: No credentials found for google-sheets.".into(),
-            },
+            HttpError::curl_exit(
+                HTTP_SERVICE,
+                &native_url(FileKind::Spreadsheet, "x", true),
+                1,
+                "Error: No credentials found for google-sheets.",
+            ),
             &native_url(FileKind::Spreadsheet, "x", true),
         );
         assert!(matches!(e, ApiError::Service(..)), "{e}");
         assert!(e.to_string().contains("google-sheets"), "{e}");
+
+        let url = native_url(FileKind::Document, "x", true);
+        let keychain = transport_error(
+            HttpError::curl_exit(
+                HTTP_SERVICE,
+                &url,
+                1,
+                "Error: Could not access the system keyring within 30 seconds \u{2014} it may be \
+                 locked or unavailable.",
+            ),
+            &url,
+        );
+        assert!(matches!(keychain, ApiError::Service(_, None)), "{keychain}");
+        assert!(!keychain.to_string().contains("Sign in"), "{keychain}");
     }
 
     #[test]
     fn a_network_failure_is_one_request() {
-        let e = transport_error(
-            HttpError::Curl {
-                service: HTTP_SERVICE,
-                url: "u".into(),
-                exit: 7,
-                stderr: String::new(),
-            },
-            "u",
-        );
+        let e = transport_error(HttpError::curl_exit(HTTP_SERVICE, "u", 7, ""), "u");
         assert!(matches!(e, ApiError::Request(_)), "{e}");
     }
 

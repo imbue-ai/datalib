@@ -1,5 +1,6 @@
-//! Slack render stage: raw → typed buckets ready for render.
+//! Slack render stage: raw → typed render units ready for render.
 
+mod cards;
 pub mod emoji;
 pub mod ids;
 pub mod mrkdwn;
@@ -8,8 +9,8 @@ pub mod parse;
 // an accident: the directory is the pipeline STAGE (mirroring
 // `download/`), and the file is the rendering step within it, beside
 // `parse.rs`. Renaming it would break the symmetry in all twelve
-// providers. Allowed here rather than repo-wide so an unintentional
-// inception elsewhere still fails the build.
+// providers. Allowed here rather than repo-wide so a module named like
+// its parent anywhere else still fails the build.
 #[allow(clippy::module_inception)]
 pub mod render;
 
@@ -17,9 +18,7 @@ use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact, Phot
 use datalib_handle::Handle;
 use serde_json::Value;
 
-pub use parse::{
-    open, parse_raw_json_dir, ParsedSlack, ScanResult, Shared, SlackStore, SlackThreadBucket,
-};
+pub use parse::{open, ScanResult, Shared, SlackStore, SlackThreadRenderUnit};
 
 pub use datalib_etl_slack::ingest::schema_raw::{slack_message_key, slack_thread_key};
 pub use ids::{parse_slack_ts, ts_to_iso, ts_to_ms};
@@ -38,6 +37,10 @@ pub struct User {
     pub title: Option<String>,
     /// `profile.image_192`: their avatar, where Slack serves it.
     pub avatar_url: Option<String>,
+    /// `tz`: the IANA zone their profile is set to (`Europe/Paris`), as
+    /// of the last time Slack listed them. A message records no clock of
+    /// its own, so this is the clock its time is shown on.
+    pub tz: Option<String>,
 }
 
 impl User {
@@ -119,10 +122,7 @@ impl Channel {
         self_user_id: Option<&str>,
     ) -> String {
         if !self.is_dm {
-            return format!(
-                "#{}",
-                self.name.clone().unwrap_or_else(|| self.channel_id.clone())
-            );
+            return self.name.clone().unwrap_or_else(|| self.channel_id.clone());
         }
         let counterparts =
             datalib_etl_slack::ingest::schema_raw::dm_counterparts(&self.dm_user_ids, self_user_id);
@@ -130,12 +130,8 @@ impl Channel {
             .iter()
             .filter_map(|u| Some((u.clone(), users.get(u)?.clone())))
             .collect();
-        datalib_etl_slack::ingest::schema_raw::dm_display_name(
-            &counterparts,
-            self.name.as_deref(),
-            &self.channel_id,
-            &labels,
-        )
+        datalib_etl_slack::ingest::schema_raw::dm_name(&counterparts, self.name.as_deref(), &labels)
+            .unwrap_or_else(|| self.channel_id.clone())
     }
 }
 
@@ -157,13 +153,11 @@ pub struct Message {
     pub ts: String,
     pub thread_ts: Option<String>,
     pub effective_thread_ts: String,
-    pub is_thread_root: bool,
+    pub is_top_level: bool,
     pub user_id: Option<String>,
     pub text: String,
     /// The parsed `ts` as ISO-8601, or `None` when `ts` isn't a shape
-    /// we can read. Used as the primary sort key; `None` sorts first,
-    /// which is where an unreadable `ts` used to land anyway when it
-    /// was silently read as the epoch.
+    /// we can read. Used as the primary sort key; `None` sorts first.
     pub ts_iso: Option<String>,
     /// Original Slack message JSON, preserved verbatim. The renderer
     /// reaches into this for `files`, `reactions`, and any future
@@ -176,13 +170,13 @@ impl Message {
     pub fn key(&self) -> String {
         slack_message_key(&self.team_id, &self.channel_id, &self.ts)
     }
-    /// The raw store's key for this message's thread: the bucket key.
+    /// The raw store's key for this message's thread: the render unit key.
     pub fn thread_key(&self) -> String {
         slack_thread_key(&self.team_id, &self.channel_id, &self.effective_thread_ts)
     }
 }
 
-pub use mrkdwn::{resolve_mentions, Labels};
+pub use mrkdwn::Labels;
 
 /// A Slack message permalink, in the shape `chat.getPermalink` returns:
 /// `<team_url>/archives/<channel>/p<ts without its dot>`, with
@@ -300,9 +294,9 @@ mod channel_display_tests {
         }
     }
 
-    /// Channels render exactly as they always have — including the
-    /// id fallback. This is what keeps the render goldens byte-stable
-    /// across the DM change.
+    /// A channel renders as `#name`, or `#` and its id when it has no
+    /// name: the DM path must leave channels alone, which keeps the
+    /// render goldens byte-stable.
     #[test]
     fn a_channel_is_hash_name() {
         let inputs = Inputs::default();
@@ -312,13 +306,13 @@ mod channel_display_tests {
             name: Some("general".into()),
             ..Default::default()
         };
-        assert_eq!(c.display(inputs.lookup("users", &users), SELF), "#general");
+        assert_eq!(c.display(inputs.lookup("users", &users), SELF), "general");
 
         let unnamed = Channel {
             channel_id: "C2".into(),
             ..Default::default()
         };
-        assert_eq!(unnamed.display(inputs.lookup("users", &users), SELF), "#C2");
+        assert_eq!(unnamed.display(inputs.lookup("users", &users), SELF), "C2");
     }
 
     /// The reason DMs need their own branch: a 1:1 DM has no name, so
@@ -329,7 +323,7 @@ mod channel_display_tests {
         let users = users();
         assert_eq!(
             dm("D1", None, &["U2"]).display(inputs.lookup("users", &users), SELF),
-            "@William Riker"
+            "William Riker"
         );
     }
 
@@ -347,7 +341,7 @@ mod channel_display_tests {
                 &["U1", "U2", "U3"]
             )
             .display(inputs.lookup("users", &users), SELF),
-            "@William Riker, Data"
+            "William Riker, Data"
         );
     }
 
@@ -357,7 +351,7 @@ mod channel_display_tests {
         let users = users();
         assert_eq!(
             dm("D9", None, &["U404"]).display(inputs.lookup("users", &users), SELF),
-            "@U404"
+            "U404"
         );
     }
 
@@ -370,7 +364,7 @@ mod channel_display_tests {
         assert_eq!(
             dm("G1", Some("mpdm-picard--riker--data-1"), &[])
                 .display(inputs.lookup("users", &users), SELF),
-            "@mpdm-picard--riker--data-1"
+            "mpdm-picard--riker--data-1"
         );
         assert_eq!(
             dm("D9", None, &[]).display(inputs.lookup("users", &users), SELF),
@@ -385,7 +379,7 @@ mod channel_display_tests {
         let users = users();
         assert_eq!(
             dm("D0", None, &["U1"]).display(inputs.lookup("users", &users), SELF),
-            "@Jean-Luc Picard"
+            "Jean-Luc Picard"
         );
     }
 }

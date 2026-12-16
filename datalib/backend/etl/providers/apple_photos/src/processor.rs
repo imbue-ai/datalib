@@ -1,4 +1,4 @@
-//! Program-A `DataProcessor` for the `apple_photos` source.
+//! The `DataProcessor` for the `apple_photos` source's ingest step.
 
 use std::path::PathBuf;
 
@@ -28,12 +28,13 @@ pub fn mirror_options(config: &ApplePhotosConfig) -> Result<MirrorOptions> {
         stable_key_columns: config.stable_key_columns.clone(),
         primary_keys: config.primary_keys.clone(),
         gc: config.gc,
+        indexes: crate::schema_raw::PHOTOS_INDEXES,
         ..MirrorOptions::new(photos_sqlite_path(&library))
     })
 }
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
-    let pool = ingest::mirror::open_mirror(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
+    let pool = crate::schema_raw::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
     pool.close().await;
     Ok(())
 }
@@ -51,8 +52,7 @@ pub fn plan_ingest(
 }
 
 /// The mirror processor. Owns its doltlite store end to end (open,
-/// register the interrupt hook, mirror, commit + close via
-/// `run_store`).
+/// mirror, commit + close via `run_store`).
 struct ApplePhotosIngest {
     id: String,
     raw_path: PathBuf,
@@ -67,15 +67,20 @@ impl DataProcessor for ApplePhotosIngest {
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let entity_db = raw_layout::entities_db(&self.raw_path);
-        let pool = ingest::mirror::open_mirror(&entity_db).await?;
+        let pool = crate::schema_raw::open(&entity_db).await?;
         let pool = &pool;
         ctx.run_store(pool.clone(), None, |_| async move {
-            run_problems::collecting(pool, &ctx.control.stop, |found| async move {
-                let stats =
-                    ingest::mirror::run_or_report(pool, &self.options, ctx.progress, &found)
-                        .await?;
-                Ok(stats.map_or_else(|| "nothing mirrored".to_string(), |s| s.summary()))
-            })
+            run_problems::collecting(
+                pool,
+                &ctx.control.stop,
+                &ctx.run_now()?,
+                |found| async move {
+                    let stats =
+                        ingest::mirror::run_or_report(pool, &self.options, ctx.progress, &found)
+                            .await?;
+                    Ok(stats.map_or_else(|| "nothing mirrored".to_string(), |s| s.summary()))
+                },
+            )
             .await
         })
         .await

@@ -26,13 +26,13 @@ function isRemoteHost(url: string): boolean {
 }
 
 async function openMarketingEmail(page: Page) {
-  const resp = await page.request.get("/applet/unified_document_index/search?q=&limit=1000");
+  const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { uuid: string; kind: string; conversation_name: string }[];
+    rows: { uuid: string; kind: string; name: string | null; above: { name: string | null }[] }[];
   };
   const email = rows.find(
-    (r) => r.kind === "Email" && r.conversation_name === "Your shore leave awaits!",
+    (r) => r.kind === "Email" && (r.name ?? r.above.at(-1)?.name) === "Your shore leave awaits!",
   );
   expect(email, "the fixture's Risa marketing email").toBeDefined();
   await page.goto(EVERY_ROW);
@@ -60,7 +60,7 @@ test("opening an email with remote images reaches no remote host", async ({ page
   await expect(chips.nth(0).locator(".remote-media-alt")).toHaveText("Temtibi Lagoon at sunset");
   await expect(chips.nth(0)).toHaveAttribute(
     "title",
-    new RegExp(`^${HERO.replace(/[.?]/g, "\\$&")}`),
+    new RegExp(`^${HERO.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
   );
   await expect(chips.nth(1).locator(".remote-media-host")).toHaveText(
     "pixel.ferengi-marketing.example",

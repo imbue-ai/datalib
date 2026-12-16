@@ -17,33 +17,29 @@ fn applet_command() -> String {
 }
 
 fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str)]) {
-    use datalib_etl_render::grid_index::RenderedMarkdown;
+    use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
-    use datalib_schema::grid_rows::{doc_file_rel, GridRow};
-
-    let file = doc_file_rel(md);
+    use datalib_schema::data_nodes::DataNodeRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
+    use datalib_schema::kinds::{Kind, NodeKey};
 
     let mk = |uuid: String, index: Option<i64>, author: Option<&str>, text: &str, when: &str| {
-        GridRow::builder()
+        DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Slack)
             .kind(if index.is_some() {
-                "Slack Message"
+                datalib_schema::kinds::Kind::new("Slack Message")
             } else {
-                "Slack Thread"
+                datalib_schema::kinds::Kind::new("Slack Thread")
             })
             .source_label("Slack")
             .is_document(index.is_none())
             .item_count(Some(1))
-            .channel(Some(channel.to_string()))
             .created_at(Some(when.to_string()))
             .author(author.map(str::to_string))
             .message_index(index)
-            .conversation_uuid(md)
-            .entire_chat(format!("/chat/{md}"))
-            .body(text)
-            .markdown_uuid(Some(md.to_string()))
-            .qmd_path(file.clone())
+            .words(text)
+            .document_uuid(Some(md.to_string()))
             .build()
             .unwrap()
     };
@@ -60,24 +56,43 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
         ));
     }
 
-    let store = IndexedMarkdownStore::open(tree).unwrap();
+    // The thread sits under its channel, which is where the applet reads
+    // the channel's name.
+    let channel_uuid = format!("channel-{channel}");
+    let channel_node = DataNodeRow::new(
+        channel_uuid.as_str(),
+        "slack",
+        Kind::new("Slack Channel").found_by(NodeKey::Channel),
+    )
+    .named(Some(channel.to_string()));
+    let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
+    thread.parent_uuid = Some(channel_uuid);
+    rows[0].set_node(&thread);
+    let store =
+        IndexedMarkdownStore::open(tree, datalib_schema::providers::Provider::Test).unwrap();
     store
-        .put_document(
-            tree,
-            &RenderedMarkdown {
-                markdown_uuid: md.to_string(),
-                source_id: "slack".into(),
-                upstream_cursor: None,
-                bucket_key: None,
-                md_path: tree.join(&file),
-                render_version: 1,
-                rows,
-                sections: Vec::new(),
-                edges: Vec::new(),
-                contacts: Vec::new(),
-                problems: Vec::new(),
-            },
-        )
+        .put_nodes(&[
+            RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
+        ])
+        .unwrap();
+    store
+        .put_document(&RenderedDocument {
+            heading: None,
+            text_hash_blake3: None,
+            document_uuid: md.to_string(),
+            source_id: "slack".into(),
+            render_unit_key: None,
+            render_version: 1,
+            rows,
+            sections: Vec::new(),
+            front: Default::default(),
+            edges: Vec::new(),
+            contact: None,
+            filings: Vec::new(),
+            photos: Vec::new(),
+            images: Vec::new(),
+            problems: Vec::new(),
+        })
         .unwrap();
     // The applet reads at HEAD, as the render step leaves it.
     store.commit("test").unwrap();

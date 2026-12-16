@@ -1,127 +1,79 @@
-//! A config's built-in steps' params, held to what a sync would accept
-//! before `PUT /api/config` writes it. This server links no provider, so
-//! it asks `datalib-step check-params`, the way `datalib-dag --check`
-//! does; `datalib_dag::config::params_diagnostics` reads the answer.
+//! What each step whose program takes `--check` says of a config's params
+//! before the app saves the config. The server runs `datalib-pipeline
+//! check <root> --stdin --json` on the text, as the loop would run each
+//! step's `--check`, and reads the `params` list it prints.
 
 use std::path::Path;
+use std::process::Stdio;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use datalib_dag::Diagnostic;
+use anyhow::{bail, Context, Result};
+use datalib_config::{Diagnostic, Severity};
+use serde::Deserialize;
+use tokio::io::AsyncWriteExt;
 
-/// `check-params` plans and runs nothing; one that has not answered by
-/// now is stuck, and the save goes on without it.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// Longer than the runner gives one step's `--check` (30 s), since it
+/// runs several at once and takes its own time to start.
+const LIMIT: Duration = Duration::from_secs(90);
 
-/// The diagnostics for every built-in step whose params a sync would
-/// refuse. None when the config has no built-in ingest or render step,
-/// or when no `datalib-step` can be found or run, which is logged: the
-/// save still goes through, and the step fails when it runs.
-pub async fn refused(text: &str) -> Vec<Diagnostic> {
-    if !has_builtin_params(text) {
-        return Vec::new();
-    }
-    let Some(step_bin) = crate::binaries::resolve_step_bin() else {
-        tracing::warn!("no datalib-step found; the config's step params were not checked");
-        return Vec::new();
-    };
-    match refused_by(&step_bin, text).await {
+/// What `check --json` prints; its `config` list is what
+/// `datalib_step_graph::config_check::check_text` says here too.
+#[derive(Deserialize)]
+struct Printed {
+    params: Vec<Diagnostic>,
+}
+
+/// What the steps of `text`, the config of the library at `root`, say of
+/// their params: a refusal drops its step, a warning does not. When the
+/// check itself could not run, one warning that says so.
+pub async fn params_check(root: &Path, text: &str) -> Vec<Diagnostic> {
+    match run(root, text).await {
         Ok(found) => found,
-        Err(e) => {
-            tracing::warn!("the config's step params were not checked: {e:#}");
-            Vec::new()
-        }
+        Err(e) => vec![Diagnostic::new(
+            Severity::Warning,
+            format!("no step's params were checked: {e:#}"),
+        )],
     }
 }
 
-fn has_builtin_params(text: &str) -> bool {
-    datalib_dag::config::check_text(text)
-        .cfg
-        .steps
-        .iter()
-        .any(|s| {
-            s.runs_datalib_step()
-                && matches!(s.function.as_deref(), Some("ingest" | "render_markdown"))
-        })
-}
-
-pub async fn refused_by(step_bin: &Path, text: &str) -> Result<Vec<Diagnostic>> {
-    let dir = tempfile::tempdir().context("a directory for the config being checked")?;
-    let path = dir.path().join("config.toml");
-    tokio::fs::write(&path, text)
-        .await
-        .with_context(|| format!("write {}", path.display()))?;
-    let run = tokio::process::Command::new(step_bin)
-        .arg("check-params")
-        .arg(&path)
-        .kill_on_drop(true)
-        .output();
-    let out = tokio::time::timeout(TIMEOUT, run)
-        .await
-        .with_context(|| {
-            format!(
-                "`{} check-params` took over {TIMEOUT:?}",
-                step_bin.display()
-            )
-        })?
-        .with_context(|| format!("run {}", step_bin.display()))?;
-    anyhow::ensure!(
-        out.status.success(),
-        "`{} check-params` failed: {}",
-        step_bin.display(),
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    Ok(datalib_dag::config::params_diagnostics(
-        text,
-        &String::from_utf8_lossy(&out.stdout),
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const TEXT: &str = "[[groups]]\nid = \"slack\"\ntype = \"slack\"\n\n[[steps]]\n\
-                        group = \"slack\"\nfunction = \"ingest\"\n\n[steps.params.api]\n\
-                        chanels = [\"bridge\"]\n";
-
-    // A stand-in for `datalib-step`: answers `check-params` with what the
-    // real one prints for TEXT, so this tests the asking and the reading,
-    // and `step_tests::check_params` the real answer.
-    fn fake_step(dir: &Path, script: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let path = dir.join("datalib-step");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+async fn run(root: &Path, text: &str) -> Result<Vec<Diagnostic>> {
+    let bin = crate::binaries::resolve_pipeline_bin().context(
+        "no datalib-pipeline was found next to datalib-http (or at $DATALIB_PIPELINE_BIN, \
+         in $DATALIB_BINARY_DIR or on PATH)",
+    )?;
+    let mut cmd = tokio::process::Command::new(&bin);
+    cmd.arg("check").arg(root).arg("--stdin").arg("--json");
+    if let Some(dir) = crate::binaries::resolve_binary_dir() {
+        cmd.arg("--binary-dir").arg(dir);
     }
-
-    #[tokio::test]
-    async fn a_refused_param_comes_back_at_its_line() {
-        let dir = tempfile::tempdir().unwrap();
-        let step = fake_step(
-            dir.path(),
-            r#"[ "$1" = check-params ] && [ -f "$2" ] || exit 9
-echo '{"step":"slack/ingest","message":"unknown field `chanels`"}'"#,
+    datalib_env::inherit_for_runner(cmd.as_std_mut());
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("start {}", bin.display()))?;
+    let mut stdin = child.stdin.take().context("the check's stdin")?;
+    stdin
+        .write_all(text.as_bytes())
+        .await
+        .context("hand the config to the check")?;
+    drop(stdin);
+    let out = tokio::time::timeout(LIMIT, child.wait_with_output())
+        .await
+        .with_context(|| format!("the check did not finish within {LIMIT:?}"))??;
+    // 0: nothing dropped; 2: something was, which `params` and the
+    // server's own check of the text say. Anything else is the check
+    // failing, not an answer.
+    if !matches!(out.status.code(), Some(0 | 2)) {
+        bail!(
+            "datalib-pipeline check exited with {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
         );
-        let found = refused_by(&step, TEXT).await.unwrap();
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].line, Some(10), "{found:?}");
     }
-
-    #[tokio::test]
-    async fn a_step_program_that_fails_is_an_error_not_a_pass() {
-        let dir = tempfile::tempdir().unwrap();
-        let step = fake_step(dir.path(), "echo 'not a config' >&2; exit 1");
-        let err = refused_by(&step, TEXT).await.unwrap_err();
-        assert!(format!("{err:#}").contains("not a config"), "{err:#}");
-    }
-
-    #[test]
-    fn a_config_with_only_custom_commands_is_not_asked_about() {
-        assert!(!has_builtin_params(
-            "[[steps]]\nid = \"mine/thing\"\ncommand = \"true\"\n"
-        ));
-        assert!(has_builtin_params(TEXT));
-    }
+    let printed: Printed =
+        serde_json::from_slice(&out.stdout).context("read what datalib-pipeline check printed")?;
+    Ok(printed.params)
 }

@@ -1,6 +1,6 @@
 //! Claude render: convert parsed conversations into the
 //! shared `chat-common` normalized model and delegate markdown /
-//! grid-row plumbing to
+//! node plumbing to
 //! [`datalib_etl_chat_common::render::render_all`].
 
 use std::collections::HashMap;
@@ -8,80 +8,62 @@ use std::collections::HashMap;
 use anyhow::{Context as _, Result};
 use serde_json::Value;
 
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow as _};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::branches::{reading_order, TreeNode};
 use datalib_etl_chat_common::normalize::{capitalize, iso_to_ms, json_pretty_sorted};
 use datalib_etl_chat_common::people::stand_in_account;
 use datalib_etl_chat_common::render::{
-    render_all as cc_render_all, Buckets, ChatRenderer, RenderProfile, ENTITY_KIND_CONVERSATION,
+    render_all as cc_render_all, ChatRenderer, RenderProfile, RenderUnits, ENTITY_KIND_CONVERSATION,
 };
+use datalib_etl_chat_common::render_batched_at;
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_batched_at, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
-use datalib_etl_render::html::{
-    escape_md_block, escape_md_inline, escape_text, md_code_block, md_code_span, md_link_dest,
-};
+use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
+use datalib_etl_render::blocks::{self, bullets, name, para, strong, text, Block, Inline};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::sources::Source;
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, AttachmentRow, ContentBlockRow, MessageRow, ParsedExport, ProjectRow,
-    ShreddedConversation, ATTACHMENTS_PROJECTION_SQL,
+    ShreddedConversation,
 };
+use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_claude::ids;
 use datalib_id::Identity;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::kinds::Kind;
 use datalib_schema::providers::Provider;
 
-/// Bump when the item-shape / column mapping changes meaningfully.
-/// v3: render via chat-common (block-explosion).
-/// v4: projects render as their own pages, and a conversation's
-///     `project` grid column carries the project name, not its UUID.
-/// v5: ids are minted through `datalib_id` instead of passing
-///     Anthropic's through (#216). Every uuid this renderer emits
-///     changed, `chat_uuid` among them — and `chat_uuid` names the
-///     output directory, so a tree written by v4 cannot be updated in
-///     place. The render step discards it wholesale; see
-///     `DataProcessor::render_version`.
-/// v6: an item with no timestamp — and no parent stamp to inherit from
-///     — gets a null `created_at` instead of a real-looking
-///     `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v7: `account` is the account's email rather than Anthropic's user
-///     UUID, and a project page carries the account that downloaded it
-///     rather than its creator — who moves to `author`.
-/// v8: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout), so a sync's rows land in adjacent
-///     leaves of the render store and the index.
-/// v10: the branch the user last saw rather than every edit; cited
-///     sources listed; pasted text named; `artifacts`, `create_file`,
-///     `bash_tool` and search results readable rather than JSON.
-/// v11: an answer's author is its model's chip (`ai_model:` handle).
-/// v12: the account's address is tied to "Me", so search reads it as `me`.
-pub const RENDER_VERSION: u32 = 12;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 21;
+
+pub const SOURCE_LABEL: &str = "Claude";
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
-        source_label: "Claude".to_string(),
-        chat_kind: "Chat".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
         // Per-item kind is always set via `kind_label`; nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "Claude Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CLAUDE_REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_claude::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 
 /// Projects are not chats, but they are *page-shaped* in exactly the
 /// way chat-common already handles: a titled page whose body is a list
-/// of anchored sections, each with its own grid row. Reusing the same
+/// of anchored sections, each with its own node. Reusing the same
 /// renderer gets the `id="m-{uuid}"` / `data-section-uuid` anchors and
 /// the rows for free — see docs/dev/cards.md
 /// for why those anchors are load-bearing.
@@ -89,18 +71,19 @@ fn project_profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Claude,
-        source_label: "Claude".to_string(),
-        chat_kind: "Project".to_string(),
-        message_kind: "Project Knowledge".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: crate::kinds::PROJECT,
+        message_kind: crate::kinds::PROJECT_KNOWLEDGE,
         // Projects have no reactions; chat-common needs the field set.
-        reaction_kind: "Claude Reaction".to_string(),
+        reaction_kind: crate::kinds::CLAUDE_REACTION,
         // A project page is not a conversation, and its id was minted
         // as `KIND_PROJECT`. Leaving the chat-common default here
         // stamped a `"conversation"` backpointer that regenerated a
         // different uuid.
         chat_entity_kind: ids::KIND_PROJECT,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: None,
     }
 }
 
@@ -122,18 +105,18 @@ impl Default for RenderOptions {
 
 pub fn render_all(
     parsed: &ParsedExport,
-    root: &std::path::Path,
     source_id: &str,
+    blob_step: &str,
     options: RenderOptions,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
-) -> Result<Buckets> {
+) -> Result<RenderUnits> {
     let elapsed_ms = parsed.scan.scan_elapsed.map(|d| d.as_millis() as u64);
     tracing::info!(
         source = source_id,
         scan_elapsed_ms = elapsed_ms,
-        buckets_to_render = parsed
+        render_units_to_render = parsed
             .scan
             .render
             .as_ref()
@@ -161,16 +144,16 @@ pub fn render_all(
     let profile = profile();
     let mut renderer = ChatRenderer::new(
         &profile,
-        root,
         source_id,
-        chats.iter().map(|c| c.buckets.len()).sum(),
+        blob_step,
+        chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         &mut *on_doc_complete,
     );
     match &parsed.blobs_at {
         Some(at) => render_batched_at(
             at,
-            &|_: &NormalizedChat| ATTACHMENTS_PROJECTION_SQL,
+            &|_: &NormalizedChat| ConversationAttachmentRow::BLOB_PROJECTION,
             &mut renderer,
             &chats,
             blob_bytes,
@@ -180,7 +163,7 @@ pub fn render_all(
             .try_for_each(|chat| renderer.render_chat(chat, &BlobBundle::default())),
     }
     .context("claude chat-common render")?;
-    let mut buckets = renderer.finish().buckets;
+    let mut render_units = renderer.finish().render_units;
 
     // Projects are a second pass with their own profile. Each document is
     // filed by its id, and a project's id is never a conversation's. No
@@ -195,17 +178,17 @@ pub fn render_all(
         let projects = cc_render_all(
             &project_profile(),
             &project_chats,
-            root,
             source_id,
+            blob_step,
             &no_blobs,
             progress,
             on_doc_complete,
         )
         .context("claude project render")?;
-        buckets.extend(projects.buckets);
+        render_units.extend(projects.render_units);
     }
 
-    Ok(buckets)
+    Ok(render_units)
 }
 
 fn build_chat(
@@ -259,16 +242,20 @@ fn build_chat(
         let sender = m.sender.as_deref().unwrap_or("unknown");
         let kind_label = kind_for_sender(sender);
         let author_display = match kind_label {
-            "LLM Response" => filter_nonempty(model.clone()).unwrap_or_else(|| "Assistant".into()),
+            chat_kinds::LLM_RESPONSE => {
+                filter_nonempty(model.clone()).unwrap_or_else(|| "Assistant".into())
+            }
             _ => capitalize(sender),
         };
         let author_kind = match (kind_label, &m.sender) {
-            ("User Input", _) => AuthorKind::Account,
+            (chat_kinds::USER_INPUT, _) => AuthorKind::Account,
             (_, None) => AuthorKind::Unknown,
             _ => AuthorKind::Named,
         };
         let author_handle = match kind_label {
-            "LLM Response" => filter_nonempty(model.clone()).and_then(|m| Handle::ai_model(&m)),
+            chat_kinds::LLM_RESPONSE => {
+                filter_nonempty(model.clone()).and_then(|m| Handle::ai_model(&m))
+            }
             _ => None,
         };
 
@@ -278,21 +265,35 @@ fn build_chat(
             .unwrap_or_default();
         blocks.sort_by_key(|b| b.block_index);
 
-        // The message item: its `text` blocks, plus any extracted-text
-        // attachments folded inline and downloadable files as
-        // attachments. Always emitted so the per-message grid row stays.
+        // Text before the message's last tool call or thought was said
+        // before it ("I'll read the file first."), so it is an item of its
+        // own in its place; the text after is the answer.
+        let structural = |b: &ContentBlockRow| {
+            matches!(
+                b.r#type.as_deref(),
+                Some("tool_use" | "tool_result" | "thinking")
+            )
+        };
+        let answer_from = blocks
+            .iter()
+            .rposition(|b| structural(b))
+            .map_or(0, |i| i + 1);
+
+        // The message item: its answer's `text` blocks, plus any
+        // extracted-text attachments folded inline and downloadable files
+        // as attachments. Always emitted so the per-message node stays.
         let text_blocks: Vec<&ContentBlockRow> = blocks
             .iter()
             .copied()
             .filter(|b| b.r#type.as_deref() == Some("text"))
             .collect();
-        let mut body_parts: Vec<String> = text_blocks
+        let mut said: Vec<Block> = blocks[answer_from..]
             .iter()
+            .filter(|b| b.r#type.as_deref() == Some("text"))
             .filter_map(|b| b.text.as_deref())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.trim_end().to_string())
+            .flat_map(blocks::markdown)
             .collect();
-        body_parts.extend(sources_list(&text_blocks));
+        said.extend(sources_list(&text_blocks));
 
         let mut atts = atts_by_msg
             .get(m.message_uuid.as_str())
@@ -309,9 +310,8 @@ fn build_chat(
                     .as_object()
                     .and_then(|o| o.get("extracted_content"))
                     .and_then(Value::as_str);
-                body_parts.push(render_extracted_attachment(name.unwrap_or(""), extracted));
+                said.extend(render_extracted_attachment(name.unwrap_or(""), extracted));
             } else if let Some(id) = id {
-                // Downloadable file → chat-common materializes via ref_id.
                 norm_atts.push(NormalizedAttachment {
                     href: None,
                     file_name: name.map(str::to_string),
@@ -319,18 +319,22 @@ fn build_chat(
                     byte_len: None,
                     source_url: None,
                     ref_id: Some(id.to_string()),
+                    key: Some(datalib_etl_chat_common::FileKey::of::<
+                        datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow,
+                    >(id)),
                 });
             }
         }
 
         // One item per structural block (thinking / tool_use /
-        // tool_result), keeping its stable section id + block kind.
-        // Emitted before the message's own text item so that on a
-        // timestamp tie the blocks (which precede the final answer) sort
-        // first under the stable sort below.
-        for b in &blocks {
+        // tool_result), keeping its stable section id + block kind, and
+        // one per text block said before the last of them. Emitted in
+        // block order, before the message's own text item, so that on a
+        // timestamp tie they keep that order under the stable sort below.
+        for (at, b) in blocks.iter().enumerate() {
             let btype = b.r#type.as_deref().unwrap_or("");
-            if !matches!(btype, "tool_use" | "tool_result" | "thinking") {
+            let said_before = btype == "text" && at < answer_from;
+            if !structural(b) && !said_before {
                 continue;
             }
             let raw_obj = b.raw_json.as_object().cloned().unwrap_or_default();
@@ -353,31 +357,52 @@ fn build_chat(
                 &raw_obj,
                 block_ms,
             );
-            let block_model = filter_nonempty(model.clone());
-            let block_handle = block_model.as_deref().and_then(Handle::ai_model);
-            let block_author = block_model.unwrap_or_else(|| btype.to_string());
-            let body = block_body_md(btype, b.text.as_deref(), &raw_obj);
+            let (block_author, block_handle, block_kind, body) = if said_before {
+                (
+                    author_display.clone(),
+                    author_handle.clone(),
+                    kind_label,
+                    blocks::markdown(b.text.as_deref().unwrap_or("")),
+                )
+            } else {
+                let block_model = filter_nonempty(model.clone());
+                (
+                    block_model.clone().unwrap_or_else(|| btype.to_string()),
+                    block_model.as_deref().and_then(Handle::ai_model),
+                    kind_for_block(btype),
+                    block_body(btype, b.text.as_deref(), &raw_obj),
+                )
+            };
             items.push(NormalizedChatItem {
+                place: None,
+                reply_to: None,
                 message_uuid: block_id.uuid.clone(),
                 author_handle: block_handle,
-                author_kind: AuthorKind::Named,
+                author_kind: if said_before {
+                    author_kind
+                } else {
+                    AuthorKind::Named
+                },
                 author_display: block_author,
                 date_ms: block_ms,
-                text: filter_nonempty(body),
+                date_offset_secs: None,
+                text: body,
                 kind: ItemKind::Text,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 labels: Vec::new(),
                 system_note: None,
                 source_url: None,
-                kind_label: Some(kind_for_block(btype).to_string()),
+                kind_label: Some(block_kind),
                 source_ref: Some(UpstreamRef::new(
                     block_id.entity_kind,
                     block_id.natural_key.clone(),
                 )),
                 is_aside: matches!(btype, "tool_use" | "tool_result"),
+                message_id_header: None,
                 branch: branch.clone(),
                 unread: false,
+                replies: None,
                 recipients: Vec::new(),
                 mentions: Vec::new(),
                 problems: block_problems,
@@ -386,35 +411,39 @@ fn build_chat(
 
         // The message's own item: its text blocks + extracted-text
         // attachments + downloadable files. Always emitted (even empty)
-        // so the per-message grid row survives.
+        // so the per-message node survives.
         let msg_id = ids::message(source_id, &m.message_uuid, msg_ms);
-        let body = body_parts.join("\n\n");
         let kind = if norm_atts.is_empty() {
             ItemKind::Text
         } else {
             ItemKind::Attachment
         };
         items.push(NormalizedChatItem {
+            place: None,
+            reply_to: None,
             message_uuid: msg_id.uuid.clone(),
             author_handle: author_handle.clone(),
             author_kind,
             author_display: author_display.clone(),
             date_ms: msg_ms,
-            text: filter_nonempty(body),
+            date_offset_secs: None,
+            text: said,
             kind,
             attachments: norm_atts,
             reactions: Vec::new(),
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some(kind_label.to_string()),
+            kind_label: Some(kind_label),
             source_ref: Some(UpstreamRef::new(
                 msg_id.entity_kind,
                 msg_id.natural_key.clone(),
             )),
             is_aside: false,
+            message_id_header: None,
             branch: branch.clone(),
             unread: false,
+            replies: None,
             recipients: Vec::new(),
             mentions: Vec::new(),
             problems: msg_problems,
@@ -436,43 +465,106 @@ fn build_chat(
     // declared as they are.
     inputs.read("users", &conv.account_uuid);
     let project_names = inputs.lookup("projects", project_names);
+    let org = conv
+        .org_uuid
+        .as_deref()
+        .map(|org| org_node(source_id, org, conv.org_name.clone()));
+    let project = conv
+        .project_uuid
+        .as_deref()
+        .map(|uuid| project_node(source_id, uuid, project_names.get(uuid).cloned()));
+    let containers = org.into_iter().chain(project).collect();
     NormalizedChat {
         named_after: Vec::new(),
-        id: chat_uuid.clone(),
+        id: conv_uuid.clone(),
+        containers,
+        filed_under: Vec::new(),
+        kind: None,
         chat_uuid: chat_uuid.clone(),
         display: title.clone(),
         title: Some(title),
         author: None,
-        account: parsed.account_label(&conv.account_uuid),
-        project: conv.project_uuid.as_ref().map(|uuid| {
-            project_names
-                .get(uuid)
-                .cloned()
-                .unwrap_or_else(|| uuid.clone())
-        }),
-        // Anthropic's own conversation UUID — the only remaining route
-        // back to claude.ai now that `uuid` is a minted v5, and what
+        // Anthropic's own conversation UUID — the only way back to
+        // claude.ai, since `uuid` is minted here, and what
         // the grid's "Copy source ID(s)" action reads.
         external_id: Some(conv_uuid.clone()),
-        source_url: Some(format!("https://claude.ai/chat/{conv_uuid}")),
+        source_url: Some(source_url(&conv.raw_json, &conv_uuid)),
         upstream_account: None,
-        org_uuid: conv.org_uuid.clone(),
-        org_name: conv.org_name.clone(),
-        buckets: vec![NormalizedDoc {
+        render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            period_key: "all".to_string(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
-        contacts: stand_in_account(
-            source_id,
-            parsed.account_label(&conv.account_uuid).as_deref(),
-        )
-        .into_iter()
-        .collect(),
+        account_handles: stand_in_account(parsed.account_label(&conv.account_uuid).as_deref()),
         inputs: inputs.declared(),
     }
+}
+
+/// Where claude.ai shows the conversation: a Cowork task at its own
+/// address, a chat at its.
+fn source_url(raw: &Value, id: &str) -> String {
+    let via = raw.pointer("/_source/via").and_then(Value::as_str);
+    if via == Some(datalib_etl_claude::ingest::cowork::VIA) {
+        datalib_etl_claude::ingest::cowork::url_of(id)
+    } else {
+        format!("https://claude.ai/chat/{id}")
+    }
+}
+
+/// The project a conversation is in: the same node as the project's own
+/// page, which chat-common makes read together and a place. It owns
+/// itself: a stored project is its page's, and one the store holds no row
+/// of is emitted once ([`containers`]).
+fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> DataNodeRow {
+    let id = ids::project(source_id, project_uuid);
+    DataNodeRow::new(id.uuid, source_id, project_profile().chat_kind)
+        .named(name)
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+}
+
+/// The organization a conversation or a project is in: a place a person
+/// switches to on claude.ai, emitted once ([`containers`]). An organization no row names is called by its uuid.
+fn org_node(source_id: &str, org_uuid: &str, name: Option<String>) -> DataNodeRow {
+    let id = ids::organization(source_id, org_uuid);
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::ORGANIZATION)
+        .named(Some(name.unwrap_or_else(|| org_uuid.to_string())))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+}
+
+/// The render unit the organizations and the projects with no page are
+/// emitted under: which organizations and projects conversations are in,
+/// less the projects the store holds.
+pub const CONTAINERS_RENDER_UNIT: &str = "organizations and projects with no page";
+pub const CONTAINERS_READ: &[&str] = &["conversations", "projects"];
+
+/// Each organization, then each project a stored conversation is in that
+/// the store holds no row of, so no page, once, in the organization one
+/// of its conversations is in. Such a project's name is on the project's
+/// row, so it has none.
+pub fn containers(parsed: &ParsedExport, source_id: &str) -> Vec<DataNodeRow> {
+    let orgs: HashMap<&str, DataNodeRow> = parsed
+        .orgs
+        .iter()
+        .map(|(org, name)| (org.as_str(), org_node(source_id, org, name.clone())))
+        .collect();
+    let projects = parsed
+        .conversation_projects
+        .iter()
+        .filter(|(p, _)| !parsed.stored_projects.contains(p))
+        .map(|(p, org)| {
+            let at = org
+                .as_deref()
+                .and_then(|org| orgs.get(org))
+                .map_or_else(Lineage::top, |org| Lineage::top().below(org));
+            project_node(source_id, p, None).under(&at)
+        })
+        .collect::<Vec<_>>();
+    let mut orgs: Vec<DataNodeRow> = orgs.into_values().collect();
+    orgs.sort_by(|a, b| a.uuid.cmp(&b.uuid));
+    orgs.into_iter().chain(projects).collect()
 }
 
 fn build_project_page(
@@ -510,7 +602,7 @@ fn build_project_page(
         items.push(project_item(
             ids::project_description(source_id, &project_uuid, base_ms.map(|b| b + 1)),
             "Description",
-            "Project Description",
+            crate::kinds::PROJECT_DESCRIPTION,
             text,
         ));
     }
@@ -518,7 +610,7 @@ fn build_project_page(
         items.push(project_item(
             ids::project_instructions(source_id, &project_uuid, base_ms.map(|b| b + 2)),
             "Custom instructions",
-            "Project Instructions",
+            crate::kinds::PROJECT_INSTRUCTIONS,
             text,
         ));
     }
@@ -540,15 +632,18 @@ fn build_project_page(
         let body = doc
             .content
             .as_deref()
-            .map(|c| clamp_doc_text(c, options.max_project_doc_bytes))
-            .and_then(filter_nonempty);
+            .map(|c| clamped_doc(c, options.max_project_doc_bytes))
+            .unwrap_or_default();
         let doc_id = ids::project_document(source_id, &doc.doc_uuid, ms);
         items.push(NormalizedChatItem {
+            place: None,
+            reply_to: None,
             message_uuid: doc_id.uuid.clone(),
             author_handle: None,
-            author_kind: AuthorKind::Unknown,
+            author_kind: AuthorKind::NoAuthor,
             author_display: label,
             date_ms: ms,
+            date_offset_secs: None,
             text: body,
             kind: ItemKind::Text,
             attachments: Vec::new(),
@@ -556,14 +651,16 @@ fn build_project_page(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some("Project Knowledge".to_string()),
+            kind_label: Some(crate::kinds::PROJECT_KNOWLEDGE),
             source_ref: Some(UpstreamRef::new(
                 doc_id.entity_kind,
                 doc_id.natural_key.clone(),
             )),
             is_aside: false,
+            message_id_header: None,
             branch: Vec::new(),
             unread: false,
+            replies: None,
             recipients: Vec::new(),
             mentions: Vec::new(),
             problems: Vec::new(),
@@ -576,7 +673,15 @@ fn build_project_page(
     }
     NormalizedChat {
         named_after: Vec::new(),
-        id: page_uuid.clone(),
+        id: project_uuid.clone(),
+        containers: project
+            .org_uuid
+            .as_deref()
+            .map(|org| org_node(source_id, org, project.org_name.clone()))
+            .into_iter()
+            .collect(),
+        filed_under: Vec::new(),
+        kind: None,
         chat_uuid: page_uuid.clone(),
         display: name.clone(),
         // Distinguishes a project page from a chat page at a glance;
@@ -587,25 +692,18 @@ fn build_project_page(
         // The account that downloaded the project, not the colleague who
         // created it: a shared Team project is here because of the same
         // login every conversation is.
-        account: parsed.viewer_account_label(),
-        // A project's own `project` column is itself, so the grid groups
-        // the project page together with its conversations.
-        project: Some(name),
         // The project's own UUID — same round-trip role as a
         // conversation's, see `build_chat`.
         external_id: Some(project_uuid.clone()),
         source_url: Some(format!("https://claude.ai/project/{project_uuid}")),
         upstream_account: None,
-        org_uuid: project.org_uuid.clone(),
-        org_name: project.org_name.clone(),
-        buckets: vec![NormalizedDoc {
+        render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            period_key: "all".to_string(),
-            markdown_uuid: page_uuid,
+            document_uuid: page_uuid,
             source_ref: None,
             items,
         }],
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: project.inputs.declared(),
     }
 }
@@ -615,64 +713,67 @@ fn build_project_page(
 /// still valid UTF-8, and says how much was dropped so a reader knows
 /// to raise the ceiling (or open the source) rather than assuming the
 /// document ends there.
-fn clamp_doc_text(content: &str, max_bytes: Option<usize>) -> String {
-    let Some(max) = max_bytes else {
-        return content.to_string();
+fn clamped_doc(content: &str, max_bytes: Option<usize>) -> Vec<Block> {
+    let Some(max) = max_bytes.filter(|max| content.len() > *max) else {
+        return blocks::markdown(content);
     };
-    if content.len() <= max {
-        return content.to_string();
-    }
     let mut cut = max;
     while cut > 0 && !content.is_char_boundary(cut) {
         cut -= 1;
     }
-    format!(
-        "{}\n\n*[truncated: showing {} of {} bytes — raise \
-         `max_project_doc_bytes` to see more; the raw store has all of it]*",
-        &content[..cut],
-        cut,
+    let note = format!(
+        "[truncated: showing {cut} of {} bytes — raise max_project_doc_bytes to see more; \
+         the raw store has all of it]",
         content.len()
-    )
+    );
+    let mut said = blocks::markdown(&content[..cut]);
+    said.push(Block::Para(vec![blocks::em(note)]));
+    said
 }
 
-fn project_item(id: Identity, heading: &str, kind_label: &str, text: String) -> NormalizedChatItem {
+fn project_item(id: Identity, heading: &str, kind_label: Kind, text: String) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
+        reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,
-        author_kind: AuthorKind::Unknown,
+        author_kind: AuthorKind::NoAuthor,
         author_display: heading.to_string(),
         date_ms: id.at,
-        text: Some(text),
+        date_offset_secs: None,
+        text: blocks::markdown(&text),
         kind: ItemKind::Text,
         attachments: Vec::new(),
         reactions: Vec::new(),
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_label.to_string()),
+        kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
         problems: Vec::new(),
     }
 }
 
-fn kind_for_sender(sender: &str) -> &'static str {
+fn kind_for_sender(sender: &str) -> Kind {
     match sender.to_ascii_lowercase().as_str() {
-        "human" | "user" => "User Input",
-        "assistant" => "LLM Response",
-        _ => "Tool Call",
+        "human" | "user" => chat_kinds::USER_INPUT,
+        "assistant" => chat_kinds::LLM_RESPONSE,
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 
-fn kind_for_block(block_type: &str) -> &'static str {
-    if block_type == "thinking" {
-        "LLM Thinking"
-    } else {
-        "Tool Call"
+fn kind_for_block(block_type: &str) -> Kind {
+    match block_type {
+        "thinking" => chat_kinds::LLM_THINKING,
+        "tool_result" => chat_kinds::TOOL_RESULT,
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 
@@ -699,14 +800,14 @@ fn in_reading_order<'a>(
                 b.message_uuid.as_str(),
             ))
     });
-    let nodes: Vec<TreeNode<'_>> = by_time
+    let data_nodes: Vec<TreeNode<'_>> = by_time
         .iter()
         .map(|m| TreeNode {
             id: &m.message_uuid,
             parent: m.parent_message_uuid.as_deref(),
         })
         .collect();
-    let Some(order) = leaf.and_then(|leaf| reading_order(&nodes, leaf)) else {
+    let Some(order) = leaf.and_then(|leaf| reading_order(&data_nodes, leaf)) else {
         return by_time.into_iter().map(|m| (m, Vec::new())).collect();
     };
     let by_uuid: HashMap<&str, &MessageRow> = by_time
@@ -728,7 +829,7 @@ fn in_reading_order<'a>(
 /// citation, as a numbered list after the text. A citation names its
 /// spans by character offset; splicing markers into the text there is
 /// not attempted.
-fn sources_list(text_blocks: &[&ContentBlockRow]) -> Option<String> {
+fn sources_list(text_blocks: &[&ContentBlockRow]) -> Vec<Block> {
     let citations = text_blocks
         .iter()
         .filter_map(|b| b.raw_json.get("citations").and_then(Value::as_array))
@@ -777,7 +878,7 @@ fn str_of<'a>(o: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a st
     o.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-// Block / attachment rendering (the markdown that becomes item.text).
+// Block / attachment rendering (the blocks that become item.text).
 
 pub(crate) fn block_identity(
     source_id: &str,
@@ -805,185 +906,123 @@ pub(crate) fn block_identity(
     }
 }
 
-fn block_body_md(
+fn block_body(
     btype: &str,
     btext: Option<&str>,
     raw_obj: &serde_json::Map<String, Value>,
-) -> String {
-    let lines: Vec<String> = match btype {
-        "thinking" => {
-            let thought = raw_obj
-                .get("thinking")
-                .and_then(Value::as_str)
-                .or(btext)
-                .unwrap_or("");
-            if thought.is_empty() {
-                vec![]
-            } else {
-                let quoted = format!("> {}", thought.trim_end().replace('\n', "\n> "));
-                vec![
-                    "<details><summary>Thinking</summary>".into(),
-                    String::new(),
-                    quoted,
-                    String::new(),
-                    "</details>".into(),
-                ]
-            }
-        }
+) -> Vec<Block> {
+    let field = |key: &str| raw_obj.get(key).and_then(Value::as_str);
+    let name = field("name").unwrap_or("tool");
+    let fold = |summary: String, body| vec![blocks::fold(vec![text(summary)], body)];
+    match btype {
+        "thinking" => match blocks::markdown(field("thinking").or(btext).unwrap_or("")) {
+            thought if thought.is_empty() => thought,
+            thought => fold("Thinking".to_string(), vec![Block::Quote(thought)]),
+        },
         "tool_use" => {
-            let name = raw_obj
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("tool");
-            let msg = raw_obj.get("message").and_then(Value::as_str);
-            let summary = match msg {
-                Some(m) => format!("Tool use: {} — {}", escape_text(name), escape_text(m)),
-                None => format!("Tool use: {}", escape_text(name)),
+            let summary = match field("message") {
+                Some(m) => format!("Tool use: {name} — {m}"),
+                None => format!("Tool use: {name}"),
             };
-            let mut out = vec![
-                format!("<details><summary>{summary}</summary>"),
-                String::new(),
-            ];
-            if let Some(tool_input) = raw_obj.get("input") {
-                out.extend(tool_input_md(name, tool_input));
-            }
-            out.push("</details>".into());
-            out
+            let input = raw_obj.get("input").map(|i| tool_input(name, i));
+            fold(summary, input.unwrap_or_default())
         }
         "tool_result" => {
-            let name = raw_obj
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("tool");
-            let is_err = raw_obj
-                .get("is_error")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let name = escape_text(name);
-            let summary = if is_err {
-                format!("Tool result: {name} (error)")
-            } else {
-                format!("Tool result: {name}")
-            };
-            let mut out = vec![
-                format!("<details><summary>{summary}</summary>"),
-                String::new(),
-            ];
-            render_tool_result_content(raw_obj.get("content"), &mut out);
-            out.push("</details>".into());
-            out
+            let failed = raw_obj.get("is_error").and_then(Value::as_bool);
+            let error = if failed == Some(true) { " (error)" } else { "" };
+            fold(
+                format!("Tool result: {name}{error}"),
+                tool_result(raw_obj.get("content")),
+            )
         }
-        _ => btext
-            .filter(|t| !t.is_empty())
-            .map(|t| vec![t.trim_end().to_string()])
-            .unwrap_or_default(),
-    };
-    lines.join("\n")
+        _ => blocks::markdown(btext.unwrap_or("")),
+    }
 }
 
 /// A tool's output is shown as it came back, in a code block, whether it
 /// is one string or a list of text parts: it is the tool's, and nothing
 /// in it is markup for this page.
-fn render_tool_result_content(content: Option<&Value>, out: &mut Vec<String>) {
-    match content {
-        Some(Value::String(s)) => {
-            out.push(md_code_block("", s.trim_end()));
-        }
-        Some(Value::Array(items)) => {
-            let mut in_list = false;
-            for item in items {
-                if let Some(link) = item.as_object().and_then(knowledge_link) {
-                    out.push(link);
-                    in_list = true;
-                    continue;
-                }
-                if std::mem::take(&mut in_list) {
-                    out.push(String::new());
-                }
-                match item {
-                    Value::Object(m)
-                        if m.get("type").and_then(Value::as_str) == Some("text")
-                            && m.get("text")
-                                .and_then(Value::as_str)
-                                .is_some_and(|t| !t.is_empty()) =>
-                    {
-                        let text = m.get("text").and_then(Value::as_str).unwrap();
-                        out.push(md_code_block("", text.trim_end()));
-                        out.push(String::new());
-                    }
-                    Value::Object(_) => {
-                        out.push("```json".into());
-                        out.push(json_pretty_sorted(item));
-                        out.push("```".into());
-                        out.push(String::new());
-                    }
-                    other => {
-                        let text = match other {
-                            Value::String(s) => s.clone(),
-                            v => v.to_string(),
-                        };
-                        out.push(md_code_block("", text.trim_end()));
-                        out.push(String::new());
-                    }
-                }
+fn tool_result(content: Option<&Value>) -> Vec<Block> {
+    let items = match content {
+        Some(Value::Array(items)) => items,
+        Some(one) => return tool_output(one),
+        None => return Vec::new(),
+    };
+    items
+        .chunk_by(|a, b| knowledge_link(a).is_some() == knowledge_link(b).is_some())
+        .flat_map(|run| {
+            let links: Vec<Vec<Inline>> = run.iter().filter_map(knowledge_link).collect();
+            match links.is_empty() {
+                true => run.iter().flat_map(tool_output).collect(),
+                false => vec![bullets(links)],
             }
-            if in_list {
-                out.push(String::new());
-            }
-        }
-        Some(v) if !v.is_null() => {
-            out.push("```json".into());
-            out.push(json_pretty_sorted(v));
-            out.push("```".into());
-        }
-        _ => {}
+        })
+        .collect()
+}
+
+fn tool_output(v: &Value) -> Vec<Block> {
+    let text_part = |m| (str_of(m, "type") == Some("text")).then(|| str_of(m, "text"));
+    match v {
+        Value::Null => Vec::new(),
+        Value::String(s) => blocks::code("", s),
+        v => match v.as_object().and_then(text_part).flatten() {
+            Some(text) => blocks::code("", text),
+            None => blocks::code("json", &json_pretty_sorted(v)),
+        },
     }
 }
 
-/// A page a search or fetch tool came back with, as a link bullet. Only
-/// a `knowledge` item with a url and no `text` is one; one that carries
+/// A page a search or fetch tool came back with, as a link. Only a
+/// `knowledge` item with a url and no `text` is one; one that carries
 /// text keeps the JSON fallback, which shows it.
-fn knowledge_link(item: &serde_json::Map<String, Value>) -> Option<String> {
-    if item.get("type").and_then(Value::as_str) != Some("knowledge")
-        || str_of(item, "text").is_some()
-    {
+fn knowledge_link(item: &Value) -> Option<Vec<Inline>> {
+    let item = item.as_object()?;
+    if str_of(item, "type") != Some("knowledge") || str_of(item, "text").is_some() {
         return None;
     }
-    let url = str_of(item, "url")?;
-    let mut line = format!(
-        "- [{}]({})",
-        escape_md_inline(str_of(item, "title").unwrap_or(url)),
-        md_link_dest(url)
-    );
-    let site = item
-        .get("metadata")
-        .and_then(Value::as_object)
-        .and_then(|m| str_of(m, "site_name").or_else(|| str_of(m, "site_domain")));
-    if let Some(site) = site {
-        line.push_str(&format!(" — {}", escape_md_inline(site)));
-    }
-    Some(line)
+    let metadata = item.get("metadata").and_then(Value::as_object);
+    let page = Source {
+        url: str_of(item, "url")?,
+        title: str_of(item, "title"),
+        site: metadata.and_then(|m| str_of(m, "site_name").or_else(|| str_of(m, "site_domain"))),
+    };
+    Some(page.cited())
 }
 
 /// A well-known tool's input, readable; any other as JSON.
-fn tool_input_md(name: &str, input: &Value) -> Vec<String> {
+fn tool_input(name: &str, input: &Value) -> Vec<Block> {
     let readable = input.as_object().and_then(|i| match name {
-        "artifacts" => artifact_md(i),
-        "create_file" => file_md(i, "path", "file_text"),
-        "Write" => file_md(i, "file_path", "content"),
-        "Edit" => edit_md(i),
-        "Read" => str_of(i, "file_path").map(|p| format!("Read {}", md_code_span(p))),
-        "bash_tool" | "Bash" => bash_md(i),
+        "artifacts" => artifact(i),
+        "create_file" => file(i, "path", "file_text"),
+        "Write" => file(i, "file_path", "content"),
+        "Edit" => edit(i),
+        "Read" => str_of(i, "file_path").map(|p| vec![about_file("Read", p)]),
+        "bash_tool" | "Bash" => bash(i),
         _ => None,
     });
     match readable {
-        Some(md) => vec![md],
+        Some(shown) => shown,
         None if json_is_empty(input) => Vec::new(),
-        None => vec!["```json".into(), json_pretty_sorted(input), "```".into()],
+        None => blocks::code("json", &json_pretty_sorted(input)),
     }
 }
 
-fn artifact_md(i: &serde_json::Map<String, Value>) -> Option<String> {
+fn about_file(did: &str, path: &str) -> Block {
+    Block::Para(vec![
+        text(format!("{did} ")),
+        Inline::Code(path.to_string()),
+    ])
+}
+
+fn replaced(lang: &str, old: &str, new: &str) -> Vec<Block> {
+    let mut out = vec![para("Replace:")];
+    out.extend(blocks::code(lang, old));
+    out.push(para("with:"));
+    out.extend(blocks::code(lang, new));
+    out
+}
+
+fn artifact(i: &serde_json::Map<String, Value>) -> Option<Vec<Block>> {
     let kind = str_of(i, "type");
     let lang = str_of(i, "language")
         .or_else(|| kind.and_then(artifact_language))
@@ -993,25 +1032,19 @@ fn artifact_md(i: &serde_json::Map<String, Value>) -> Option<String> {
         i.get("old_str").and_then(Value::as_str),
         i.get("new_str").and_then(Value::as_str),
     ) {
-        (Some(content), _, _) => md_code_block(lang, content.trim_end_matches('\n')),
-        (None, Some(old), Some(new)) => format!(
-            "Replace:\n\n{}\n\nwith:\n\n{}",
-            md_code_block(lang, old),
-            md_code_block(lang, new)
-        ),
+        (Some(content), _, _) => blocks::code(lang, content),
+        (None, Some(old), Some(new)) => replaced(lang, old, new),
         _ => return None,
     };
-    let mut head = format!(
-        "{} artifact",
-        capitalize(str_of(i, "command").unwrap_or("create"))
-    );
+    let command = capitalize(str_of(i, "command").unwrap_or("create"));
+    let mut head = vec![text(format!("{command} artifact"))];
     if let Some(title) = str_of(i, "title").or_else(|| str_of(i, "id")) {
-        head.push_str(&format!(": **{}**", escape_md_inline(title)));
+        head.extend([text(": "), strong(title)]);
     }
     if let Some(kind) = kind {
-        head.push_str(&format!(" ({})", md_code_span(kind)));
+        head.extend([text(" ("), Inline::Code(kind.to_string()), text(")")]);
     }
-    Some(format!("{head}\n\n{body}"))
+    Some([vec![Block::Para(head)], body].concat())
 }
 
 /// The fence language for an artifact type that names no `language`.
@@ -1028,31 +1061,22 @@ fn artifact_language(kind: &str) -> Option<&'static str> {
 
 /// A file written whole: `create_file` names its fields `path` and
 /// `file_text`, the sandbox's `Write` `file_path` and `content`.
-fn file_md(i: &serde_json::Map<String, Value>, path_key: &str, text_key: &str) -> Option<String> {
+fn file(i: &serde_json::Map<String, Value>, path_key: &str, text_key: &str) -> Option<Vec<Block>> {
     let path = str_of(i, path_key)?;
-    let text = i.get(text_key).and_then(Value::as_str)?;
-    let lang = language_of(path);
-    let mut head = format!("Create {}", md_code_span(path));
-    if let Some(d) = str_of(i, "description") {
-        head.push_str(&format!(" — {}", escape_md_inline(d)));
-    }
-    Some(format!(
-        "{head}\n\n{}",
-        md_code_block(lang, text.trim_end_matches('\n'))
-    ))
+    let content = i.get(text_key).and_then(Value::as_str)?;
+    let mut out = vec![about_file("Create", path)];
+    out.extend(str_of(i, "description").map(para));
+    out.extend(blocks::code(language_of(path), content));
+    Some(out)
 }
 
-fn edit_md(i: &serde_json::Map<String, Value>) -> Option<String> {
+fn edit(i: &serde_json::Map<String, Value>) -> Option<Vec<Block>> {
     let path = str_of(i, "file_path")?;
     let old = i.get("old_string").and_then(Value::as_str)?;
     let new = i.get("new_string").and_then(Value::as_str)?;
-    let lang = language_of(path);
-    Some(format!(
-        "Edit {}\n\nReplace:\n\n{}\n\nwith:\n\n{}",
-        md_code_span(path),
-        md_code_block(lang, old),
-        md_code_block(lang, new)
-    ))
+    let mut out = vec![about_file("Edit", path)];
+    out.extend(replaced(language_of(path), old, new));
+    Some(out)
 }
 
 /// A fence language from a path's extension, the extension itself when
@@ -1073,12 +1097,11 @@ fn language_of(path: &str) -> &str {
     }
 }
 
-fn bash_md(i: &serde_json::Map<String, Value>) -> Option<String> {
-    let block = md_code_block("bash", str_of(i, "command")?);
-    Some(match str_of(i, "description") {
-        Some(d) => format!("{}\n\n{block}", escape_md_inline(d)),
-        None => block,
-    })
+fn bash(i: &serde_json::Map<String, Value>) -> Option<Vec<Block>> {
+    let command = blocks::code("bash", str_of(i, "command")?);
+    let mut out: Vec<Block> = str_of(i, "description").map(para).into_iter().collect();
+    out.extend(command);
+    Some(out)
 }
 
 fn json_is_empty(v: &Value) -> bool {
@@ -1114,22 +1137,24 @@ fn attachment_meta(at: &AttachmentRow) -> (Option<&str>, Option<&str>, bool) {
 
 /// Render a Claude `attachments[]` text item inline (extracted upload
 /// text; the binary is not retained).
-fn render_extracted_attachment(label: &str, extracted: Option<&str>) -> String {
+fn render_extracted_attachment(label: &str, extracted: Option<&str>) -> Vec<Block> {
     // Pasted text arrives as an attachment with an empty `file_name`.
-    let header_label = if label.is_empty() {
-        "Pasted text".to_string()
+    let label = if label.is_empty() {
+        "Pasted text"
     } else {
-        escape_md_inline(label)
+        label
     };
-    let body = extracted.unwrap_or("").trim();
+    let mut head = vec![Inline::Strong(vec![
+        text("[attachment: "),
+        name(label),
+        text("]"),
+    ])];
+    let body = blocks::typed(extracted.unwrap_or("").trim());
     if body.is_empty() {
-        return format!("**[attachment: {header_label}]** *(no extracted content)*");
+        head.extend([text(" "), blocks::em("(no extracted content)")]);
+        return vec![Block::Para(head)];
     }
-    let quoted: String = escape_md_block(body)
-        .lines()
-        .map(|l| format!("> {l}\n"))
-        .collect();
-    format!("**[attachment: {header_label}]**\n{quoted}")
+    vec![Block::Para(head), Block::Quote(body)]
 }
 
 #[cfg(test)]
@@ -1138,16 +1163,16 @@ mod project_doc_tests {
 
     #[test]
     fn short_docs_are_untouched() {
-        assert_eq!(clamp_doc_text("hello", Some(128)), "hello");
-        assert_eq!(clamp_doc_text("hello", None), "hello");
+        assert_eq!(clamped_doc("hello", Some(128)), blocks::markdown("hello"));
+        assert_eq!(clamped_doc("hello", None), blocks::markdown("hello"));
     }
 
     /// The whole point of the ceiling: a book-sized knowledge doc must
-    /// not reach the page (or the grid row) at full length.
+    /// not reach the page (or the node) at full length.
     #[test]
     fn long_docs_are_cut_and_say_so() {
         let big = "x".repeat(10_000);
-        let out = clamp_doc_text(&big, Some(100));
+        let out = blocks::draw(&clamped_doc(&big, Some(100)));
         assert!(
             out.len() < 400,
             "expected a bounded result, got {}",
@@ -1167,7 +1192,7 @@ mod project_doc_tests {
     fn cuts_on_a_char_boundary() {
         let s = "ééé";
         assert_eq!(s.len(), 6);
-        let out = clamp_doc_text(s, Some(5));
+        let out = blocks::draw(&clamped_doc(s, Some(5)));
         assert!(out.starts_with("éé"), "got {out:?}");
         assert!(out.contains("showing 4 of 6 bytes"), "got {out:?}");
     }
@@ -1176,7 +1201,7 @@ mod project_doc_tests {
     /// section, so the doc still shows up as existing.
     #[test]
     fn zero_ceiling_still_names_the_document() {
-        let out = clamp_doc_text("anything", Some(0));
+        let out = blocks::draw(&clamped_doc("anything", Some(0)));
         assert!(out.contains("showing 0 of 8 bytes"), "got {out:?}");
     }
 }
@@ -1193,10 +1218,10 @@ mod escaping_tests {
     #[test]
     fn tool_traffic_in_markup_renders_escaped() {
         let used = json!({"name": MARKUP, "message": MARKUP, "input": {}});
-        let md = block_body_md("tool_use", None, used.as_object().unwrap());
+        let md = blocks::draw(&block_body("tool_use", None, used.as_object().unwrap()));
         assert!(
             md.starts_with(
-                "<details><summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co — \
+                "<details>\n\n<summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co — \
                  &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
             ),
             "{md}"
@@ -1206,18 +1231,22 @@ mod escaping_tests {
             "name": MARKUP,
             "content": [{"type": "text", "text": "```\n</details>\n```"}],
         });
-        let md = block_body_md("tool_result", None, result.as_object().unwrap());
+        let md = blocks::draw(&block_body(
+            "tool_result",
+            None,
+            result.as_object().unwrap(),
+        ));
         assert!(md.contains("Tool result: &lt;script&gt;"), "{md}");
         assert!(
             md.contains("````\n```\n</details>\n```\n````"),
             "the output stays inside its own fence: {md}"
         );
 
-        let md = render_extracted_attachment(MARKUP, Some(MARKUP));
+        let md = blocks::draw(&render_extracted_attachment(MARKUP, Some(MARKUP)));
         assert_eq!(
             md,
-            "**[attachment: &lt;script&gt;x&lt;/script&gt; &amp; co]**\n\
-             > &lt;script&gt;x&lt;/script&gt; &amp; co\n"
+            "**\\[attachment: &lt;script&gt;x&lt;/script&gt; &amp; co\\]**\n\n\
+             > &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
     }
 }
@@ -1294,6 +1323,10 @@ mod readable_tool_tests {
     use super::*;
     use serde_json::json;
 
+    fn drawn(said: Vec<Block>) -> String {
+        blocks::draw(&said).trim_end().to_string()
+    }
+
     fn text_block(citations: Value) -> ContentBlockRow {
         ContentBlockRow {
             message_uuid: "m".into(),
@@ -1320,7 +1353,7 @@ mod readable_tool_tests {
             {"url": "https://ma.test/c (x)", "title": "C"},
             null,
         ]));
-        let md = sources_list(&[&one]).unwrap();
+        let md = drawn(sources_list(&[&one]));
         assert_eq!(
             md,
             "**Sources**\n\n\
@@ -1328,7 +1361,7 @@ mod readable_tool_tests {
              2. [B page](https://ma.test/b) — MB\n\
              3. [C](<https://ma.test/c (x)>)"
         );
-        assert!(sources_list(&[&text_block(json!([]))]).is_none());
+        assert!(sources_list(&[&text_block(json!([]))]).is_empty());
     }
 
     /// A file the tool wrote may hold backticks of its own; the fence has
@@ -1339,7 +1372,7 @@ mod readable_tool_tests {
             "command": "create", "title": "Warp <calc>", "type": "application/vnd.ant.code",
             "language": "python", "content": "doc = '''\n```\n'''",
         });
-        let md = tool_input_md("artifacts", &input).join("\n");
+        let md = drawn(tool_input("artifacts", &input));
         assert_eq!(
             md,
             "Create artifact: **Warp &lt;calc&gt;** (`application/vnd.ant.code`)\n\n\
@@ -1348,7 +1381,7 @@ mod readable_tool_tests {
         let update = json!({"command": "update", "id": "warp", "old_str": "9.2", "new_str": "9.6",
                             "type": "text/markdown"});
         assert_eq!(
-            tool_input_md("artifacts", &update).join("\n"),
+            drawn(tool_input("artifacts", &update)),
             "Update artifact: **warp** (`text/markdown`)\n\n\
              Replace:\n\n```markdown\n9.2\n```\n\nwith:\n\n```markdown\n9.6\n```"
         );
@@ -1360,21 +1393,24 @@ mod readable_tool_tests {
     fn the_sandbox_file_tools_read_as_code() {
         let write = json!({"file_path": "warp.py", "content": "print(9.6)\n"});
         assert_eq!(
-            tool_input_md("Write", &write).join("\n"),
+            drawn(tool_input("Write", &write)),
             "Create `warp.py`\n\n```python\nprint(9.6)\n```"
         );
         let edit = json!({"file_path": "/home/claude/coil.svg", "old_string": "red",
                           "new_string": "blue", "replace_all": false});
         assert_eq!(
-            tool_input_md("Edit", &edit).join("\n"),
+            drawn(tool_input("Edit", &edit)),
             "Edit `/home/claude/coil.svg`\n\nReplace:\n\n```svg\nred\n```\n\nwith:\n\n```svg\nblue\n```"
         );
         assert_eq!(
-            tool_input_md("Read", &json!({"file_path": "/home/claude/log.txt"})).join("\n"),
+            drawn(tool_input(
+                "Read",
+                &json!({"file_path": "/home/claude/log.txt"})
+            )),
             "Read `/home/claude/log.txt`"
         );
         assert_eq!(
-            tool_input_md("Bash", &json!({"command": "ls"})).join("\n"),
+            drawn(tool_input("Bash", &json!({"command": "ls"}))),
             "```bash\nls\n```"
         );
     }
@@ -1383,29 +1419,142 @@ mod readable_tool_tests {
     /// needs, keeps its JSON.
     #[test]
     fn anything_else_keeps_its_json() {
-        let md = tool_input_md("bash_tool", &json!({"description": "no command"})).join("\n");
+        let md = drawn(tool_input(
+            "bash_tool",
+            &json!({"description": "no command"}),
+        ));
         assert!(md.starts_with("```json\n"), "{md}");
-        let md = tool_input_md("replicator", &json!({"order": "tea"})).join("\n");
+        let md = drawn(tool_input("replicator", &json!({"order": "tea"})));
         assert!(md.starts_with("```json\n"), "{md}");
-        assert!(tool_input_md("replicator", &json!({})).is_empty());
+        assert!(tool_input("replicator", &json!({})).is_empty());
     }
 
     #[test]
     fn search_results_render_as_links() {
-        let mut out = Vec::new();
-        render_tool_result_content(
-            Some(&json!([
-                {"type": "knowledge", "title": "Warp <core>", "url": "https://ma.test/warp",
-                 "metadata": {"site_name": "Memory Alpha"}},
-                {"type": "knowledge", "title": "Dilithium", "url": "https://ma.test/d"},
-                {"type": "text", "text": "done"},
-            ])),
-            &mut out,
+        let out = drawn(tool_result(Some(&json!([
+            {"type": "knowledge", "title": "Warp <core>", "url": "https://ma.test/warp",
+             "metadata": {"site_name": "Memory Alpha"}},
+            {"type": "knowledge", "title": "Dilithium", "url": "https://ma.test/d"},
+            {"type": "text", "text": "done"},
+        ]))));
+        assert_eq!(
+            out,
+            "- [Warp &lt;core&gt;](https://ma.test/warp) — Memory Alpha\n\
+             - [Dilithium](https://ma.test/d)\n\n```\ndone\n```"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+    use crate::render::parse::{ClaudeConversation, ConversationRow, ProjectRow};
+    use serde_json::json;
+
+    fn conversation(uuid: &str, project: Option<&str>) -> ClaudeConversation {
+        ClaudeConversation {
+            conv: ConversationRow {
+                account_uuid: "acct".into(),
+                conversation_uuid: uuid.into(),
+                project_uuid: project.map(str::to_string),
+                org_uuid: None,
+                org_name: None,
+                name: Some("Warp field theory".into()),
+                summary: None,
+                created_at: None,
+                updated_at: None,
+                raw_json: json!({}),
+            },
+            upstream_payload: json!({"uuid": uuid, "chat_messages": []}),
+            inputs: Inputs::default(),
+        }
+    }
+
+    /// A conversation in a project sits in the project, which is the same
+    /// node as the project's own page: a place, read together. A
+    /// conversation in no project has nothing above it and is its own
+    /// place.
+    #[test]
+    fn a_conversation_in_a_project_sits_in_it() {
+        let parsed = ParsedExport {
+            projects: vec![ProjectRow {
+                creator_uuid: "acct".into(),
+                creator_name: None,
+                project_uuid: "p1".into(),
+                org_uuid: None,
+                org_name: None,
+                name: Some("Holodeck".into()),
+                description: Some("Programs.".into()),
+                prompt_template: None,
+                is_starter: None,
+                created_at: None,
+                updated_at: None,
+                raw_json: json!({}),
+                docs: Vec::new(),
+                inputs: Inputs::default(),
+            }],
+            project_name_by_uuid: [("p1".to_string(), "Holodeck".to_string())].into(),
+            stored_projects: ["p1".to_string()].into(),
+            conversations: vec![
+                conversation("c1", Some("p1")),
+                conversation("c2", None),
+                conversation("c3", Some("p2")),
+            ],
+            ..Default::default()
+        };
+        let mut docs = Vec::new();
+        render_all(
+            &parsed,
+            "cl",
+            "cl/ingest",
+            RenderOptions::default(),
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+            u64::MAX,
+        )
+        .unwrap();
+        let project = ids::project("cl", "p1").uuid;
+        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
+        let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.is_place);
+
+        let page_node = &doc(&project).own_node().unwrap();
+        assert_eq!(roles(page_node), (None, true));
+
+        // The page's row is the project's node; a conversation in it only
+        // points there.
+        let chat = doc(&ids::conversation("cl", "c1").uuid).own_node().unwrap();
+        assert_eq!(roles(&chat), (Some(project.clone()), false));
+
+        // A project the store holds no row of has no page: the conversation
+        // only points at it, and it is emitted once, with no name.
+        let unstored = ids::project("cl", "p2").uuid;
+        let chat = doc(&ids::conversation("cl", "c3").uuid).own_node().unwrap();
+        assert_eq!(roles(&chat), (Some(unstored.clone()), false));
+        let parsed = ParsedExport {
+            conversation_projects: vec![("p1".into(), None), ("p2".into(), None)],
+            ..parsed
+        };
+        let [above] = containers(&parsed, "cl")
+            .try_into()
+            .unwrap_or_else(|n| panic!("{n:?}"));
+        assert_eq!(above.uuid, unstored);
+        assert_eq!(roles(&above), roles(page_node));
+        assert_eq!(
+            (above.kind.as_str(), above.name.as_deref()),
+            (page_node.kind.as_str(), None)
         );
         assert_eq!(
-            out.join("\n"),
-            "- [Warp &lt;core&gt;](https://ma.test/warp) — Memory Alpha\n\
-             - [Dilithium](https://ma.test/d)\n\n```\ndone\n```\n"
+            (
+                above.upstream_entity_kind.as_deref(),
+                above.upstream_id.as_deref()
+            ),
+            (page_node.upstream_entity_kind.as_deref(), Some("p2"))
         );
+
+        let chat = doc(&ids::conversation("cl", "c2").uuid).own_node().unwrap();
+        assert_eq!(roles(&chat), (None, true));
     }
 }

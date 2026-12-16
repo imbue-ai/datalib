@@ -1,46 +1,54 @@
 //! Raw-store schema for the GitHub provider.
 
+use datalib_etl::account::{self, AccountRow};
+use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl_forge_ingest_common::{numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL};
-use datalib_etl_macros::WirePayloadRow;
+use datalib_etl_forge_ingest_common::{
+    media, numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL,
+};
+use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
+use datalib_sql::sql;
 use serde_json::Value;
 
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
 pub const DATA_TABLES: &[&str] = &[
-    "self_identity",
+    account::TABLE,
     "pull_requests",
     "issue_comments",
     "pr_reviews",
     "pr_review_comments",
+    ATTACHMENTS,
+    REMOTE_MEDIA,
 ];
 
-/// `self_identity` — exactly one row holding the authenticated user's
-/// `GET /user` response.
-///
-/// PK choice: upstream GitHub user id (numeric, stringified). One row
-/// per authenticated account.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "self_identity")]
-pub struct SelfIdentityRow {
-    pub id_and_payload: WirePayload,
-    pub login: Option<String>,
-    pub html_url: Option<String>,
+pub const ATTACHMENTS: &str = "github_attachments";
+pub const REMOTE_MEDIA: &str = "github_remote_media";
+
+/// `github_attachments` — an edge from a pull request to an image
+/// uploaded to its description, a comment or a review
+/// (`super::uploads`), keyed by the URL the body names it by. The
+/// download fetches each as the source's own account.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "github_attachments")]
+pub struct GithubAttachmentRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
 }
 
-impl SelfIdentityRow {
-    pub fn from_payload(payload: &Value) -> anyhow::Result<Self> {
-        let id = numeric_id(payload, "/user response")?;
-        Ok(Self {
-            id_and_payload: WirePayload {
-                id,
-                payload: serde_json::to_string(payload)?,
-            },
-            login: opt_str(payload, "login"),
-            html_url: opt_str(payload, "html_url"),
-        })
-    }
+/// `github_remote_media` — an edge from a pull request to an image its
+/// bodies load from a host other than GitHub's own
+/// (`datalib_etl::remote_media`), fetched once a person lets it load.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "github_remote_media")]
+pub struct GithubRemoteMediaRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
 }
 
 /// `pull_requests` — one row per PR we have ever fetched.
@@ -89,12 +97,6 @@ impl PullRequestRow {
     }
 }
 
-/// Index on `pull_requests(repo_full_name, pr_number)` — supports the
-/// "all PRs for this repo" filter that render / synthesize use, and
-/// the per-PR child joins.
-pub const PULL_REQUESTS_BY_REPO_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS pull_requests_by_repo ON pull_requests(repo_full_name, pr_number)";
-
 /// `issue_comments` — one row per "conversation" comment on a PR's
 /// underlying issue.
 ///
@@ -130,9 +132,7 @@ impl IssueCommentRow {
     }
 }
 
-/// Index on `issue_comments(repo_full_name, pr_number)` — supports the
-/// per-PR child join that render uses to assemble one document per
-/// PR.
+/// One PR's issue comments, which a complete listing of them prunes.
 pub const ISSUE_COMMENTS_BY_PR_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS issue_comments_by_pr ON issue_comments(repo_full_name, pr_number)";
 
@@ -174,8 +174,7 @@ impl PrReviewRow {
     }
 }
 
-/// Index on `pr_reviews(repo_full_name, pr_number)` — supports the
-/// per-PR child join.
+/// One PR's reviews, which a complete listing of them prunes.
 pub const PR_REVIEWS_BY_PR_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS pr_reviews_by_pr ON pr_reviews(repo_full_name, pr_number)";
 
@@ -190,8 +189,9 @@ pub struct PrReviewCommentRow {
     pub id_and_payload: WirePayload,
     pub repo_full_name: String,
     pub pr_number: i64,
-    pub in_reply_to_id: Option<i64>,
-    pub pull_request_review_id: Option<i64>,
+    /// Text, as every table's `id` is, so the two compare as they are.
+    pub in_reply_to_id: Option<String>,
+    pub pull_request_review_id: Option<String>,
     pub html_url: Option<String>,
     pub user_login: Option<String>,
     pub path: Option<String>,
@@ -213,10 +213,14 @@ impl PrReviewCommentRow {
             },
             repo_full_name: repo.to_string(),
             pr_number: num as i64,
-            in_reply_to_id: payload.get("in_reply_to_id").and_then(|v| v.as_i64()),
+            in_reply_to_id: payload
+                .get("in_reply_to_id")
+                .and_then(|v| v.as_i64())
+                .map(|n| n.to_string()),
             pull_request_review_id: payload
                 .get("pull_request_review_id")
-                .and_then(|v| v.as_i64()),
+                .and_then(|v| v.as_i64())
+                .map(|n| n.to_string()),
             html_url: opt_str(payload, "html_url"),
             user_login: payload.get("user").and_then(|u| opt_str(u, "login")),
             path: opt_str(payload, "path"),
@@ -230,8 +234,7 @@ impl PrReviewCommentRow {
     }
 }
 
-/// Index on `pr_review_comments(repo_full_name, pr_number)` — supports
-/// the per-PR child join.
+/// One PR's review comments, which a complete listing of them prunes.
 pub const PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS \
      pr_review_comments_by_pr ON pr_review_comments(repo_full_name, pr_number)";
 
@@ -242,16 +245,71 @@ pub fn pr_pk(repo: &str, num: u32) -> String {
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what is held is the sidecar's held_version; the search cursors are coverage",
-    apply: |conn| {
-        Box::pin(rung_listed_minus_held(
-            conn,
-            PullRequestRow::TABLE,
-            super::stamp,
-        ))
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what is held is the sidecar's held_version; the search cursors are coverage",
+        apply: |conn| {
+            Box::pin(rung_listed_minus_held(
+                conn,
+                PullRequestRow::TABLE,
+                super::stamp,
+            ))
+        },
     },
+    Migration {
+        version: 2,
+        name: "the images each stored pull request's bodies load",
+        apply: |conn| {
+            Box::pin(media::add_and_list::<
+                GithubAttachmentRow,
+                GithubRemoteMediaRow,
+            >(
+                conn,
+                &super::uploads::HOSTS,
+                sql!(
+                    "github.migrate.list_records_of_pull_requests",
+                    "SELECT id, json(payload) FROM pull_requests \
+                     UNION ALL SELECT repo_full_name || '#' || pr_number, json(payload) \
+                       FROM issue_comments \
+                     UNION ALL SELECT repo_full_name || '#' || pr_number, json(payload) \
+                       FROM pr_reviews \
+                     UNION ALL SELECT repo_full_name || '#' || pr_number, json(payload) \
+                       FROM pr_review_comments"
+                ),
+            ))
+        },
+    },
+    Migration {
+        version: 3,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 4,
+        name: "self_identity becomes account",
+        apply: |conn| Box::pin(account::carry_into_account(conn, "self_identity")),
+    },
+    Migration {
+        version: 5,
+        name: "a review comment's in_reply_to_id and pull_request_review_id are text",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::copy_into_declared(conn, &PrReviewCommentRow::ddl(), "pr_review_comments").await
+            })
+        },
+    },
+    Migration {
+        version: 6,
+        name: "the listing's updated_at is its version",
+        apply: |conn| Box::pin(datalib_etl_forge_ingest_common::rung_listing_version(conn)),
+    },
+];
+
+/// Rung 3.
+const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping pull_requests_by_repo",
+    sql: "DROP INDEX IF EXISTS pull_requests_by_repo",
 }];
 
 /// Compose the full DDL list passed to
@@ -261,9 +319,8 @@ pub const LADDER: &[Migration] = &[Migration {
 /// produced by the shared layer.
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
-        SelfIdentityRow::ddl(),
+        AccountRow::ddl(),
         PullRequestRow::ddl(),
-        PULL_REQUESTS_BY_REPO_INDEX_DDL.to_string(),
         IssueCommentRow::ddl(),
         ISSUE_COMMENTS_BY_PR_INDEX_DDL.to_string(),
         PrReviewRow::ddl(),
@@ -273,6 +330,8 @@ pub fn full_ddl() -> Vec<String> {
         LISTED_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),
     ];
+    out.extend(GithubAttachmentRow::all_ddl());
+    out.extend(GithubRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

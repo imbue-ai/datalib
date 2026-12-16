@@ -11,8 +11,9 @@ use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
     full_ddl, MediaAudioRow, MediaFileRow, MediaItemRow, MediaPlaylistEntryRow, MediaPlaylistRow,
-    MediaScanMetaRow, MediaVisualRow,
+    MediaScanMetaRow, MediaVisualRow, LADDER,
 };
+use datalib_sql::{sql, sql_id, Sql};
 
 pub fn db_path_for(raw_dir: &Path) -> PathBuf {
     datalib_etl::raw_layout::entities_db(raw_dir)
@@ -35,7 +36,7 @@ pub struct PrevCache {
     pub playlists: HashSet<String>,
 }
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
 /// One scan's worth of rows, accumulated and written together so that
 /// an item and the path pointing at it land in the same transaction.
@@ -74,21 +75,26 @@ impl RawDb {
     /// Only the caller's half: which path held which content. The stat
     /// cursor is host state and lives in the shared
     /// [`datalib_etl_files::fingerprint_cache`], which
-    /// [`datalib_etl_files::fsscan`] consults on our behalf.
+    /// [`datalib_etl_files::file_changes_scan`] consults on our behalf.
     pub async fn load_prev(&self) -> Result<PrevCache> {
         let mut cache = PrevCache::default();
 
-        let rows = sqlx::query("SELECT id, blake3 FROM media_files")
-            .fetch_all(self.pool())
-            .await
-            .context("load media_files")?;
+        let rows = sql!(
+            "media.list_file_hashes",
+            "SELECT id, blake3 FROM media_files"
+        )
+        .query()
+        .fetch_all(self.pool())
+        .await
+        .context("load media_files")?;
         for r in rows {
             cache
                 .paths
                 .insert(r.get("id"), r.get::<String, _>("blake3"));
         }
 
-        let items = sqlx::query("SELECT blake3 FROM media_items")
+        let items = sql!("media.list_item_hashes", "SELECT blake3 FROM media_items")
+            .query()
             .fetch_all(self.pool())
             .await
             .context("load media_items ids")?;
@@ -96,7 +102,8 @@ impl RawDb {
             cache.known_items.insert(r.get::<String, _>("blake3"));
         }
 
-        let playlists = sqlx::query("SELECT id FROM media_playlists")
+        let playlists = sql!("media.list_playlist_ids", "SELECT id FROM media_playlists")
+            .query()
             .fetch_all(self.pool())
             .await
             .context("load media_playlists ids")?;
@@ -127,12 +134,13 @@ impl RawDb {
         let mut tx = self.pool().begin().await.context("begin item prune tx")?;
         let mut removed = 0;
         for sql in [
-            "DELETE FROM media_audio WHERE blake3 NOT IN (SELECT blake3 FROM media_files)",
-            "DELETE FROM media_visual WHERE blake3 NOT IN (SELECT blake3 FROM media_files)",
-            "DELETE FROM media_items_bookkeeping WHERE id NOT IN (SELECT blake3 FROM media_files)",
-            "DELETE FROM media_items WHERE blake3 NOT IN (SELECT blake3 FROM media_files)",
+            sql!("media.delete_unnamed_items.delete_media_audio", "DELETE FROM media_audio WHERE blake3 NOT IN (SELECT blake3 FROM media_files)"),
+            sql!("media.delete_unnamed_items.delete_media_visual", "DELETE FROM media_visual WHERE blake3 NOT IN (SELECT blake3 FROM media_files)"),
+            sql!("media.delete_unnamed_items.delete_media_items_bookkeeping", "DELETE FROM media_items_bookkeeping WHERE id NOT IN (SELECT blake3 FROM media_files)"),
+            sql!("media.delete_unnamed_items.delete_media_items", "DELETE FROM media_items WHERE blake3 NOT IN (SELECT blake3 FROM media_files)"),
         ] {
-            removed = sqlx::query(sql)
+            removed = sql
+                .query()
                 .execute(&mut *tx)
                 .await
                 .context("prune unnamed items")?
@@ -143,11 +151,15 @@ impl RawDb {
     }
 
     pub async fn clear_playlist_entries(&self, playlist_id: &str) -> Result<()> {
-        sqlx::query("DELETE FROM media_playlist_entries WHERE playlist_id = ?")
-            .bind(playlist_id)
-            .execute(self.pool())
-            .await
-            .context("clear playlist entries")?;
+        sql!(
+            "media.delete_playlist_entries",
+            "DELETE FROM media_playlist_entries WHERE playlist_id = ?"
+        )
+        .query()
+        .bind(playlist_id)
+        .execute(self.pool())
+        .await
+        .context("clear playlist entries")?;
         Ok(())
     }
 
@@ -159,28 +171,18 @@ impl RawDb {
         if ids.is_empty() {
             return Ok(0);
         }
-        let mut removed = 0u64;
-        let mut tx = self.pool().begin().await.context("begin delete tx")?;
-        // Chunked so a library that lost a hundred thousand files does
-        // not build one statement with a hundred thousand placeholders.
-        for chunk in ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            let mut sql = format!("DELETE FROM {table} WHERE {column} IN (");
-            datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
-            sql.push(')');
-            // Audited: `table` and `column` are literals at every callsite; the IN-list
-            // is a placeholder run and every id is bound.
-            let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
-            for id in chunk {
-                q = q.bind(id);
-            }
-            let r = q
-                .execute(&mut *tx)
-                .await
-                .with_context(|| format!("delete from {table}"))?;
-            removed += r.rows_affected();
-        }
-        tx.commit().await.context("commit delete tx")?;
-        Ok(removed)
+        // Audited: `table` and `column` are literals at every callsite; the
+        // ids are bound.
+        let r = Sql::dynamic(
+            sql_id!("media.delete_rows_by_column"),
+            format!("DELETE FROM {table} WHERE {column} IN (SELECT value FROM json_each(?))"),
+        )
+        .query()
+        .bind(serde_json::to_string(ids)?)
+        .execute(self.pool())
+        .await
+        .with_context(|| format!("delete from {table}"))?;
+        Ok(r.rows_affected())
     }
 
     pub async fn write_scan_meta(
@@ -194,14 +196,6 @@ impl RawDb {
             .context("upsert media_scan_meta")?;
         tx.commit().await.context("commit scan_meta tx")?;
         Ok(())
-    }
-
-    pub async fn scan_root(&self) -> Result<Option<PathBuf>> {
-        let row = sqlx::query("SELECT abs_root FROM media_scan_meta ORDER BY id LIMIT 1")
-            .fetch_optional(self.pool())
-            .await
-            .context("read media_scan_meta")?;
-        Ok(row.map(|r| PathBuf::from(r.get::<String, _>("abs_root"))))
     }
 
     /// One transaction per batch, items before files: the FK direction

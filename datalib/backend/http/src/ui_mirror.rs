@@ -27,9 +27,13 @@ mod tests {
              // word means is on the Rust variant.\n\n",
         );
         for block in [
-            union::<datalib_dag::RunState>(
+            union::<datalib_supervisor_store::run_state::RunState>(
                 "DagRunState",
-                "RunState in datalib/backend/dag/src/run_state.rs",
+                "RunState in datalib/backend/supervisor_store/src/run_state.rs",
+            ),
+            union::<datalib_runs::RunKind>(
+                "RunKind",
+                "RunKind in datalib/backend/app_schema/src/runs/run.rs",
             ),
             union::<datalib_columns::ColumnType>(
                 "ColumnType",
@@ -48,6 +52,18 @@ mod tests {
                 "ConnectPhase in datalib/backend/http/src/connect.rs",
             ),
             union::<crate::watch::Table>("LiveTable", "Table in datalib/backend/http/src/watch.rs"),
+            union::<datalib_supervisor_store::pass::PassState>(
+                "PassState",
+                "PassState in datalib/backend/supervisor_store/src/pass.rs",
+            ),
+            union::<datalib_supervisor_store::store::JobKind>(
+                "JobKind",
+                "JobKind in datalib/backend/supervisor_store/src/store.rs",
+            ),
+            union::<datalib_config::Network>(
+                "Network",
+                "Network in datalib/backend/config/src/lib.rs",
+            ),
         ] {
             out.push_str(&block);
             out.push('\n');

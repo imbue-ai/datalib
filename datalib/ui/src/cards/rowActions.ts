@@ -2,8 +2,9 @@
 // the Sources table, and the sync dashboard that lays one group's rows
 // out vertically. The row says which actions it offers and why one is
 // off (`GET /api/manage/rows`, `config/rowMenu.ts`); this is the code
-// behind each id. What needs the config's text — edit, rename, remove,
-// compare — stays with the Sources card, which holds that text.
+// behind each id. What needs the config's text and the Sources card's own
+// editors — edit, rename, remove — is handed to that card
+// (`sourcesAsk.ts`), which does it there.
 import type { Ref } from "vue";
 import type { Action, DagRun, ManageRow } from "@/api";
 import { browseColumns, browseName, browseQuery } from "@/config/browsePresets";
@@ -23,7 +24,14 @@ import {
 import { confirmAction, openRawStore, pickPath, revealInFileManager } from "@/desktop";
 import { pushToast } from "@/toasts";
 import type { Api } from "./cardApi";
-import { appletBrowseSource, historySource, logSource, syncDashboardSource } from "./cardSources";
+import {
+  appletBrowseSource,
+  historySource,
+  logSource,
+  problemsSource,
+  sourceSource,
+} from "./cardSources";
+import { SOURCES_CARD, askSources } from "./sourcesAsk";
 import type { HostCommands } from "./types";
 import type { SearchOpts } from "./libs/gridView";
 
@@ -65,8 +73,10 @@ export function groupBrowseOpts(g: ManageRow): SearchOpts | null {
   const columns = browseColumns(type);
   return {
     q: browseQuery(g.id, type),
-    // A set of columns is something only the table shows.
-    ...(columns ? { columns, view: "table" as const } : {}),
+    // A click in the list shows the document beside it; the columns are
+    // what the Table tab shows.
+    view: "list" as const,
+    ...(columns ? { columns } : {}),
     name: browseName(g.name.label, type),
   };
 }
@@ -88,6 +98,7 @@ export function withBrowse<R extends ManageRow>(
   if (r.kind === "system") {
     return { ...r, browseSource: browseAction(r)?.enabled ? "logView()" : null, rawStore: null };
   }
+  if (r.kind === "section") return { ...r, browseSource: null, rawStore: null };
   if (r.kind === "group") {
     // Which step's path the group's button re-picks is settled on click.
     const actions = canReveal ? r.actions : r.actions.filter((a) => a.id !== CHOOSE_AGAIN);
@@ -136,7 +147,7 @@ export function menuTarget(row: ActionRow, editBlocked: string | null): MenuTarg
 
 export type RowActionHost<R extends ActionRow> = {
   api: Api;
-  host: Pick<HostCommands, "openCards">;
+  host: Pick<HostCommands, "open">;
   /// Every row the card holds, for a group's steps and its status child.
   rows: () => R[];
   /// The run in flight, or the one that finished last.
@@ -181,8 +192,8 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
   // question is always what it was doing.
 
   /// The run whose log answers "what was this step doing": the one in
-  /// flight if the step is in it, else the one its record names, else —
-  /// for a record from before runs had ids — the newest run the store
+  /// flight if the step is in it, else its row's `last_run_id`, else —
+  /// for a row written before runs had ids — the newest run the store
   /// says it took part in.
   async function runFor(row: R): Promise<{ runId: string; live: boolean } | null> {
     if (row.live_run_id) return { runId: row.live_run_id, live: true };
@@ -210,45 +221,24 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       // status is the outcome of a run — the hover on Failed or Stopped
       // promises exactly that.
       const jumpToEnd = !run.live && !runId && ["failed", "stopped"].includes(row.status.key);
-      h.host.openCards(logSource({ run: run.runId, step: row.id, jumpToEnd }));
+      h.host.open(logSource({ run: run.runId, step: row.id, jumpToEnd }));
     } catch (e) {
       pushToast((e as Error).message);
     }
   }
 
-  /// The problems behind a row's count, as a grid over the index's
-  /// `problems` table, its search bar holding what the row counts. The
-  /// index holds every step's, so a step row narrows to the stage it
-  /// counts: the download's are fetch-stage, render's the rest. The
-  /// index counts only the render stores it could not read
-  /// (`grid_index::UNREADABLE_STORE_KEY`).
+  /// The problems behind a row's count: exactly the rows it counted.
+  /// A row whose number counts none has nothing to open.
   function openProblems(row: R, problemsUrl: string) {
+    if (!row.problems_query) return;
     const sourceId = row.kind === "group" ? row.id : (row.group ?? row.id);
-    const stage =
-      row.kind !== "step"
-        ? ""
-        : row.phase === "ingest"
-          ? " stage:fetch"
-          : row.phase === "render"
-            ? " -stage:fetch"
-            : "";
-    const q =
-      sourceId === "unified_document_index"
-        ? "scope_key:render_store"
-        : `source:${sourceId}${stage}`;
     const source =
       row.kind === "group" ? row : h.rows().find((r) => r.kind === "group" && r.id === sourceId);
     const name =
-      sourceId === "unified_document_index"
+      sourceId === "unified_grid_and_search_index"
         ? "Problems: the index"
         : `Problems: ${source?.name.label ?? sourceId}`;
-    const opts = {
-      url: problemsUrl,
-      q,
-      name,
-      placeholder: "search problems…  (try: severity:error, -stage:fetch, after:2026-01-01)",
-    };
-    h.host.openCards(`gridView(${JSON.stringify(opts)})`);
+    h.host.open(problemsSource(problemsUrl, row.problems_query, name));
   }
 
   /// Rows' commit history, as a card beside this one. On one source it is
@@ -260,7 +250,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       targets.length === 1 && notComparableReason(menuTarget(first, null)) === null
         ? first.id
         : null;
-    h.host.openCards(
+    h.host.open(
       historySource({
         trees: targets.map((r) => r.id),
         title: targets.map((r) => r.name.label).join(", "),
@@ -275,9 +265,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
   function openDashboard(row: R) {
     const group = row.kind === "group" ? row.id : row.group;
     if (!group) return;
-    h.host.openCards(
-      syncDashboardSource({ group, step: row.kind === "step" ? row.id : undefined }),
-    );
+    h.host.open(sourceSource({ group, step: row.kind === "step" ? row.id : undefined }));
   }
 
   /// Leave for this row's data: one card, the grid, already filtered to
@@ -293,7 +281,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       );
       return;
     }
-    if (row.browseSource) h.host.openCards(row.browseSource);
+    if (row.browseSource) h.host.open(row.browseSource);
   }
 
   /// Show a path where it lives, and say so when that fails rather than
@@ -317,8 +305,8 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
         `Queued a sync for ${names}.`,
         requests.map((r) => r.id),
       );
-      // The loop's record moving refetches too; this is for a page whose
-      // stream is down.
+      // A change to the loop's store refetches too; this is for a page
+      // whose stream is down.
       await h.reload();
     });
   }
@@ -466,8 +454,9 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
     });
   }
 
-  /// A menu entry this module can carry out; false for one that needs
-  /// the config (edit, rename, remove, compare), which the caller does.
+  /// Carry out a menu entry. Edit, rename and remove open the Sources
+  /// card on the first target and do it there; the Sources card itself
+  /// does them before it calls this.
   async function runMenuAction(action: MenuAction, targets: R[]): Promise<boolean> {
     const [first] = targets;
     switch (action) {
@@ -511,11 +500,15 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       case "reset":
         await resetRows(targets);
         return true;
-      case "edit":
       case "compare":
+        openHistory([first], true);
+        return true;
+      case "edit":
       case "rename":
       case "remove":
-        return false;
+        askSources({ action, kind: first.kind, id: first.id });
+        h.host.open(SOURCES_CARD);
+        return true;
     }
   }
 

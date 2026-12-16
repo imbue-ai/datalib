@@ -6,18 +6,18 @@ name = "Media"
 type = "media"
 
 [[steps]]
-group = "media"
-function = "ingest"
-command = "datalib-step"
+id = "media/ingest"
+command = "datalib-step run ingest media"
+network = "any"
 
 [steps.params.fswalk]
 path = "~/Music"
 
 # Media renders no documents: query the raw store with `datalib-doltlite`.
-# This step writes the storage report every source gets, which is what
-# puts Media in the grid.
+# This step counts its files for the Manage screen.
 [[steps]]
-group = "media"
-function = "render_markdown"
-command = "datalib-step"
+id = "media/render_markdown"
+command = "datalib-step run render_markdown media"
+network = "any"
 inputs = ["media/ingest"]
+reads = "pinned"

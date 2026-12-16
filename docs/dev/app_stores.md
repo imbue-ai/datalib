@@ -3,7 +3,10 @@
 ```
 <data_root>/<group>/ingest/entities.doltlite_db   per-source entities + sync bookkeeping
 <data_root>/<group>/ingest/blobs.sqlite           content-addressed blobs (plain SQLite)
-<data_root>/<group>/render_markdown/…             the rendered tree + its render store
+<data_root>/<group>/render_markdown/…             its render store: every document and its nodes
+<data_root>/<group>/<function>/problems.sqlite    the problems of a step with no store of
+                                                  its own (plain SQLite; `etl/README.md`
+                                                  § "Problems stay in the step that found them")
 <data_root>/<group>/render_time_series/time_series.doltlite_db
                                                   a source's time series and their points,
                                                   as encoded chunks (`docs/dev/time_series.md`)
@@ -11,15 +14,22 @@
                                                   a calendar's occurrences in a window of
                                                   days, one row each, replaced whole by each
                                                   run (`calendar_render/src/occurrences/`)
-<data_root>/unified_document_index/grid_index/db.doltlite_db   grid_rows / markdowns / edges / problems /
-                                                  source_contacts (who each handle is, per source)
-<data_root>/unified_document_index/grid_index/search_terms.sqlite every id, handle, title, label and name each
-                                                  grid row answers to, full-text indexed, and the
-                                                  names each handle went by (plain SQLite;
-                                                  `grid_index` rewrites it after each pass,
-                                                  `etl/render/src/search_terms.rs`)
-<data_root>/unified_document_index/qmd_aggregator/           the qmd index (plain SQLite inside)
-<data_root>/unified_document_index/embedding_map/embedding_map.json
+<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   every source's nodes (`datalib_nodes.md`), edges,
+                                                  contact records and search terms
+                                                  (`search.md`), and a copy of every step's
+                                                  problems; plain SQLite in WAL mode, its
+                                                  version the `store_generation` row. Beside
+                                                  them the search index's `search_*` tables:
+                                                  keyword postings, no text
+                                                  (`datalib/backend/search_index`)
+<data_root>/unified_grid_and_search_index/search_index/inference_cache.sqlite
+                                                  the chunks and pictures that were embedded, and
+                                                  where each one's vector is (plain SQLite; §
+                                                  "Meaning" of `search_index/README.md`); a file
+                                                  of its own so a reset of the grid index keeps it
+<data_root>/unified_grid_and_search_index/search_index/vectors.<model>.<n>.f16
+                                                  one model's vectors, in generation `<n>`
+<data_root>/unified_grid_and_search_index/embedding_map/embedding_map.json
                                                   every embedded document's place on
                                                   the map card; replaced whole by
                                                   each run, deleted by a reset
@@ -32,43 +42,73 @@
                                                   linked to them and the photo they put
                                                   on one; written only by the
                                                   `datalib_contacts` applet
-<data_root>/system/feedback.doltlite_db           filed feedback
+<data_root>/datalib_curated/datalib_annotations/annotations.doltlite_db
+                                                  the labels a person made and what a
+                                                  person or an agent said about things:
+                                                  filings, stars, picks, comments; written
+                                                  only by the `datalib_annotations`
+                                                  applet, read by the contacts applet
+                                                  and the grid applet
+<data_root>/datalib_curated/datalib_problem_mutes/mutes.doltlite_db
+                                                  the problem rows a person muted; written
+                                                  only by the `unified_grid_and_search_index`
+                                                  applet, read by `datalib-http`, which
+                                                  leaves them out of the Manage counts
+<data_root>/datalib_curated/datalib_home/home.doltlite_db
+                                                  the folders a person made under Home in
+                                                  the Library tree and the links in them;
+                                                  written and read only by the
+                                                  `unified_grid_and_search_index` applet
 <data_root>/system/disk_stats.sqlite              bytes on disk, and free space on
                                                   the disk, over time (plain SQLite;
                                                   any sqlite3 opens it)
 <data_root>/system/remote_media.doltlite_db       what remote media a person let a document
-                                                  load, and the URLs fetched for it
-<data_root>/system/remote_media/<sha256>          the download CAS those URLs' bytes land in
-<data_root>/system/runs/runs.sqlite               every run's step states, log lines and
-                                                  metrics, plus the app server's own log;
-                                                  every process — runner, step attempt,
-                                                  server launch, page of the app — a
-                                                  row in `processes`
-                                                  (plain SQLite; any sqlite3 opens it).
-                                                  Its own directory, so the journal beside
-                                                  it counts with it on the Manage screen,
-                                                  as does each `runs.bak_<stamp>.sqlite`: the
-                                                  old file, copied aside when a new build
-                                                  or a torn file made it start over
+                                                  load, and the URLs the server's retired
+                                                  proxy fetched
+<data_root>/system/remote_media/<sha256>          the bytes that proxy kept, read by a
+                                                  source's download; on most roots absent
+<data_root>/system/map_tiles.json                 whether the places map may fetch
+                                                  OpenStreetMap's tiles: `{"on": bool}`,
+                                                  on when absent
+<data_root>/system/map_tiles/<z>/<x>/<y>.png      the OpenStreetMap tiles the places map
+                                                  drew, fetched by `datalib-http` and
+                                                  fetched again once a week old; not a
+                                                  store, and safe to delete
+<data_root>/system/runs/runs.sqlite               every invocation, log line and metric, and
+                                                  every process that wrote one (`logging.md`);
+                                                  plain SQLite. Its own directory, so the
+                                                  journal beside it counts with it on the
+                                                  Manage screen. A shape it cannot be brought
+                                                  from makes it start over, keeping nothing; a
+                                                  `runs.bak_<stamp>.sqlite` there is an
+                                                  older build's copy, safe to delete
 <data_root>/system/supervisor.sqlite              requests (every sync anyone asked for,
-                                                  and how it ended) and steps turned off: the
-                                                  mailbox the loop reads; and the loop's
-                                                  record — each step's state now, its
-                                                  last run and last success, each
-                                                  sink's version,
-                                                  the run in flight, every process it
-                                                  started (plain SQLite; anyone writes
-                                                  intent, only the loop's holder writes
-                                                  the record; every commit is announced)
+                                                  and how it ended), steps turned off and
+                                                  jobs (a reset, a purge, a compaction;
+                                                  the loop's own prepare pass is
+                                                  one too): the tables anyone may write and
+                                                  the loop reads; and the loop's own
+                                                  tables — each step's state now, its
+                                                  last invocation and last success, each
+                                                  sink's version, every process it
+                                                  started (plain SQLite; only the process
+                                                  holding `runner-lock` writes the loop's
+                                                  own tables; every commit is announced)
 <data_root>/system/supervisor-listeners/          a FIFO per process waiting on the loop's
                                                   store: how it hears a commit
                                                   (`dag/README.md` § What wakes the loop)
 <data_root>/system/api-token, lock, runner-lock   the server's token and the two flocks
                                                   (the server holds both while it is up)
+<data_root>/system/applet-secret                  what the server's applets require of a
+                                                  request (`applets.md`)
+<data_root>/system/tmp/                           a protected library's temp files; the
+                                                  server empties it at start
+<data_root>/system/server-output.log               what the desktop app's server wrote to stdout
+                                                  and stderr; .previous.log is the run before.
+                                                  Only the desktop shell writes these
 <data_root>/system/ui-state/<name>.json            JSON the UI keeps in the library: the
-                                                  containers layout's open tree
-                                                  (`layout`) and saved composites
-                                                  (`composites`); opaque to the server
+                                                  browser's tabs and widths
+                                                  (`browser`); opaque to the server
                                                   (`http/src/ui_state.rs`)
 <data_root>/system/bin/                           the library's own programs: a step's or
                                                   applet's bare `command` is looked up here
@@ -77,6 +117,12 @@
                                                   unpacked build each, by the first 16
                                                   hex digits of the manifest's sha256
                                                   (`packages.md`)
+<data_root>/system/latchkey/                      a protected library's sign-ins, latchkey's
+                                                  own files (`datalib/tauri/README.md`)
+<data_root>/system/library-id                     the library's uuid, minted by the first
+                                                  server to open it and never changed; a
+                                                  copied `datalib:` link carries it
+                                                  (`datalib/backend/uri/README.md`)
 <data_root>/system/library-summary.json           source count, bytes on disk and the last
                                                   sync's end, for the desktop app's list of
                                                   libraries; datalib-http rewrites it when
@@ -84,71 +130,75 @@
                                                   moved (`http/src/manage/summary.rs`)
 ```
 
-Every store above but qmd's index and the JSON files carries a
-`_datalib_meta` table — which datalib and
+Every store above but the JSON files carries a `_datalib_meta` table — which Datalib and
 git commit wrote it, the doltlite it was written with, a hash of the
 DDL it was opened with, and its kind — written by the owner on open
 and committed with the schema (`datalib_store_meta`;
-[`plans/completed/schema_migrations.md`](plans/completed/schema_migrations.md) §3.1). A reader that wants to
+[`etl/README.md`](../../datalib/backend/etl/README.md) § "`_datalib_meta`:
+which build wrote this store"). A reader that wants to
 know what it is looking at reads that before its first query — and
-every owner does, refusing a store a newer `major.minor` of datalib
+every owner does, refusing a store a newer `major.minor` of Datalib
 wrote (`datalib_store_meta::guard`; the app server then boots only to
-show the screen that says so, and `datalib-dag` refuses the root).
+show the screen that says so, and `datalib-pipeline` refuses the root).
 
 `datalib_curated/` holds what a person curates by hand, one directory
 per app, so each can be managed or deleted on its own. Nothing can
 rebuild it: no reset or source deletion touches it, and its store
 refuses a schema it cannot reach rather than rebuilding
 (`doltlite_raw::open_curated`). No group or step may claim the name
-(`datalib_dag::config::CURATED_DIR`).
+(`datalib_config::CURATED_DIR`). An app built outside Datalib may
+keep a directory of its own here too, so a store found here need not be
+ours.
 
 One writer per file ([`etl/README.md`](../../datalib/backend/etl/README.md)
-§ "Connection pools" has the rule and why). The `ingest` step owns its group's
-two stores; `render_markdown` owns its render store; `grid_index` owns
-the index; `datalib-http` owns feedback, usage and remote media;
-the applet only reads, each request inside one read transaction on a
-read-only connection, which holds one commit (`DoltRepo::pinned` in
-`unified_document_index/src/dolt_repo.rs`;
-[`doltlite.md`](doltlite.md#three-ways-to-read-one-commit)) — so a
-`grid_index` pass in flight is never served. `runs.sqlite` is the exception because it is not doltlite: plain
-SQLite in WAL mode, written by whoever runs the loop (its
-runs) and the server (its own log) — one process while the server is
-up, two while a `datalib-dag` runs the loop — which SQLite's own locking
-makes ordinary; `runs_two_process_test` is the measurement.
+§ "Connection pools" has the rule and why):
+
+- the `ingest` step owns its group's two stores;
+- `render_markdown` owns its render store;
+- `unified_grid_and_search_index` owns the grid index's tables and the
+  search index's `search_*` tables in the same file;
+- `datalib-http` owns disk stats and remote media.
+
+The grid index is plain SQLite in WAL mode, not doltlite. A reader takes
+one read transaction on a read-only connection
+(`DoltRepo::pinned` in `unified_grid_and_search_index/src/dolt_repo.rs`),
+and the step writes one source per transaction, so a source still being
+written is never served. The `-wal` can keep the size a large transaction
+gave it ([`doltlite.md`](doltlite.md) § "Plain SQLite files and SQLite
+compatibility"), so the step truncates it at the end of every run
+(`grid_index::close_index`). The grid's load and the search index's
+writes are two parts of the one step, each with its own connection; each
+write transaction starts with `BEGIN IMMEDIATE`, and the search index
+writes in batches of a few hundred documents, so a reader never waits
+long. Deleting the file by hand deletes the search index's rows with it;
+the step puts them back on its next run.
+
+`runs.sqlite` is the other exception to doltlite: plain
+SQLite in WAL mode, written by whoever runs the loop and by the server,
+which SQLite's own locking makes ordinary; `runs_two_process_test` is
+the measurement.
 
 Who writes which line of it, how to add one, and how to read it is
 [`logging.md`](logging.md).
 
-## The three stores `datalib-http` owns
+## The two stores `datalib-http` owns
 
-Feedback and remote media are doltlite; disk stats is plain SQLite.
-`datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
+Remote media (`system/remote_media.doltlite_db`) is doltlite; disk
+stats (`system/disk_stats.sqlite`) is plain SQLite. The files under
+`system/remote_media/`, named by their sha256, are what the server's
+retired proxy fetched, and are not a store. `datalib-http` opens each through `sqlx::sqlite::SqlitePool` and wraps
 them in `AppStore` (`datalib/backend/core/src/app_store.rs`), the
 implementation of the `AppRepo` trait in `repo.rs`. The same pool serves
 reads and writes.
 
-**Feedback.** Every UUID-bearing UI surface has a "Feedback…" path; the
-producer-side types and DOM breadcrumb walker are in
-`datalib/ui/src/feedback/context.ts`, the row + discriminated payload is
-`FeedbackRow` in `datalib/backend/app_schema/src/feedback.rs`. Each
-`POST /api/feedback` inserts a row **and** runs
-`SELECT dolt_commit('-Am', 'feedback: <uuid>')` on the same pooled
-connection, so the commit covers exactly the row just written. What
-makes that true is the **file**, not the connection: `-Am` commits
-whatever else is dirty on the branch in that file, from any process
-([`doltlite.md`](doltlite.md#branches-head-and-the-working-set)), which
-is why feedback has a file of its own with one writer. The row's `git_hash` is the build's
-commit as `datalib_runtime::build_id::git_hash` finds it at run time
-([`logging.md`](logging.md) § "Every line has an author").
-
 **Disk stats** is plain SQLite, because nothing ever committed it: it
 is a timeseries — `datalib-http` walks the root every five seconds
-*while a run holds it*, or once when asked (`POST
+*while a run is open*, or once when asked (`POST
 /api/pipeline/storage/refresh` or `/api/manage/rows/refresh`; a GET
 never walks), and appends a row per tree whose size moved, one
 transaction per walk — so the rows *are* the history. Between runs nothing writes the root, so the series
 deliberately has no samples there, and a change made from outside
-datalib carries the instant it was next *measured*. Reading it is
+Datalib carries the instant it was next *measured*. Reading it is
 `SELECT path, measured_at_utc, bytes FROM disk_usage`; it is compacted
 (no repeated value, nothing closer than five seconds), so carry the last
 value forward rather than assuming a fixed interval. Beside it,
@@ -166,33 +216,34 @@ unmoved tree still weighs, and a later range opens with it. Plain
 SQLite reuses the freed pages, so the file stops growing once the
 window is full.
 
-A root from before this store kept both tables in the
-doltlite `system/usage.doltlite_db`; the first open by a newer build
-copies its rows across and removes it, or, if it cannot read it, logs
-that at ERROR and tries again next time
-(`core/src/app_store_migrate.rs`).
-
 **Remote media.** A rendered document's images on remote
-hosts are held back by the UI until a person lets them load, because
+hosts are not loaded by the UI until a person lets them load, because
 loading one tells its host who opened the document and when. A
 decision is a row in `remote_media_allow` — its `scope` is `url`,
-`document`, `host` or `source` and its `key` the thing named. The
-server is the one judge of what a row covers
-(`http/src/remote_media.rs`): the document view asks it which of a
-document's references may load (`POST /api/remote_media/check`, with
-the document's `markdown_uuid` and source id, since a `document` or
-`source` row covers only what is loaded for it) and renders under the
-answer; and `GET /api/remote_media?url=…&document=…&source=…` refuses
-a URL no row covers before it fetches or serves anything. A covered
-URL is fetched once (no cookie or referrer, media types only, a size
-cap, redirects re-judged per hop, private and loopback targets
-refused), its bytes kept at `system/remote_media/<sha256>` and a
-`remote_media` row saying so; every later request is answered from
-there, so the host hears of it once. Both tables are committed per
-write like feedback, are served as typed tables at
-`/api/remote_media/allow` and `/api/remote_media/fetched`, and an allow
-row is deleted through `DELETE /api/remote_media/allow/{uuid}` — the
-document banner offers that for the rows in effect.
+`document`, `host` or `source` and its `key` the thing named, or
+`record` and `<source id>/<file id>` for one file a source skipped for
+its size. One function judges what a row covers,
+`app_schema::remote_media::covering`, and two readers ask it. Every
+ingest run reads the rows read-only (`datalib_core::asked_for`): a
+source fetches a `record` file despite its limit, and email fetches the
+remote images its rows cover into its own blob store
+(`etl/providers/email/INGEST.md`), as other sources do theirs
+(`datalib/backend/etl/README.md` §"A document's remote media"). `POST
+/api/remote_media/check` says which of a document's keyed references the
+rows let load. The server fetches nothing: a remote image a document
+names only by its URL is one no source keeps, and the page never loads
+it.
+
+The `remote_media` table and the files beside it are what the server's
+proxy fetched before a source's download did. Nothing writes them now.
+A download reads them read-only (`datalib_core::asked_for::kept`) and
+takes a URL it owes from there before asking its host, so what the
+proxy kept survives its host deleting it. A later release deletes the
+table and the folder.
+
+The allow rows are committed per write, are served as a typed table at
+`/api/remote_media/allow`, and a row is deleted through `DELETE
+/api/remote_media/allow/{uuid}`.
 
 ## Inspecting a store
 

@@ -1,6 +1,7 @@
 // The card sources other cards open, as strings, with nothing else
 // attached: a chip or a menu that only needs `logView(…)` to hand to
-// `openCards` should not pull the card's components in with it.
+// `open` should not pull the card's components in with it.
+import { annotationsSource } from "./annotations";
 import { parseCardSource } from "./cardCall";
 
 export type LogViewOpts = {
@@ -16,15 +17,11 @@ export function logSource(opts: LogViewOpts): string {
   return `logView(${JSON.stringify(opts)})`;
 }
 
-/// Which half of a source's card shows: its documents, or its sync.
-export type SourceTab = "documents" | "sync";
-
-/// A source's card: `step` opens its Sync tab at that step's section;
-/// without `tab` it opens on its documents, where it has any.
+/// A source's card: how it syncs, `step` scrolled to that step's section.
+/// What it holds is its data's place under Data, a `nodeView` with `source`.
 export type SourceViewOpts = {
   group: string;
   step?: string;
-  tab?: SourceTab;
 };
 
 /// The source of a source's card, for whoever opens one.
@@ -32,30 +29,14 @@ export function sourceSource(opts: SourceViewOpts): string {
   return `sourceView(${JSON.stringify(opts)})`;
 }
 
-export type SyncDashboardOpts = {
-  group: string;
-  step?: string;
-};
-
-/// A source's card on its Sync tab: what "Show sync dashboard" opens.
-/// `syncDashboardView(…)`, the card's older name, still opens it there,
-/// so a saved layout or a link written before keeps working.
-export function syncDashboardSource(opts: SyncDashboardOpts): string {
-  return sourceSource({ ...opts, tab: "sync" });
-}
-
-/// What a source's card source asks for, under either name; null for
-/// any other card.
+/// What a source's card source asks for; null for any other card.
 export function sourceCardOpts(source: string): SourceViewOpts | null {
   try {
     const call = parseCardSource(source);
     const opts = call.args[0] as Partial<SourceViewOpts> | undefined;
     if (typeof opts?.group !== "string") return null;
     const step = typeof opts.step === "string" ? opts.step : undefined;
-    if (call.name === "syncDashboardView") return { group: opts.group, step, tab: "sync" };
-    if (call.name !== "sourceView") return null;
-    const tab = opts.tab === "documents" || opts.tab === "sync" ? opts.tab : undefined;
-    return { group: opts.group, step, tab };
+    return call.name === "sourceView" ? { group: opts.group, step } : null;
   } catch {
     // A source that does not parse is no source's card.
     return null;
@@ -79,25 +60,25 @@ export function historySource(opts: HistoryViewOpts): string {
   return `historyView(${JSON.stringify(opts)})`;
 }
 
-/// What makes two card sources the same card, for an open that would add
-/// a tab (`containerTree.ts::tabShowing`). A source's card is one per
-/// window, wherever it was opened and under either name; its `step` and
-/// `tab` only say where to look. Every other card is the same card only by the same source, and
-/// only in a tab near its opener (docs/dev/cards.md § "An open that shows
-/// a tab already there").
-export function sameCard(source: string): { key: string; anywhere: boolean } {
-  const card = sourceCardOpts(source);
-  return card ? { key: `source:${card.group}`, anywhere: true } : { key: source, anywhere: false };
-}
-
 export type PersonViewOpts = {
   /** The source the chip was seen in: its record of the person leads. */
   seenIn?: string | null;
 };
 
-/// The source of a person card, for a chip that opens one.
-export function personSource(handle: string, opts: PersonViewOpts = {}): string {
-  return `personView(${JSON.stringify(handle)}, ${JSON.stringify(opts)})`;
+/// The source of a person's page, for a chip that opens one. `subject` is a
+/// handle, or one of the two below.
+export function personSource(subject: string, opts: PersonViewOpts = {}): string {
+  return `personView(${JSON.stringify(subject)}, ${JSON.stringify(opts)})`;
+}
+
+/// One of your contacts, as `personSource`'s subject.
+export function contactSubject(contactId: string): string {
+  return `contact:${contactId}`;
+}
+
+/// Whoever a contact's page is about, for a card with no handle.
+export function pageSubject(page: string): string {
+  return `page:${page}`;
 }
 
 /// The source of the contacts app's table.
@@ -115,6 +96,7 @@ export function timeSeriesSource(): string {
 /// nothing.
 export function appletBrowseSource(appletId: string): string | null {
   if (appletId === "datalib_contacts") return contactsSource();
+  if (appletId === "datalib_annotations") return annotationsSource();
   if (appletId === "unified_time_series_index") return timeSeriesSource();
   return null;
 }
@@ -122,4 +104,58 @@ export function appletBrowseSource(appletId: string): string | null {
 /// The source of a search card on `q`.
 export function searchSource(q: string): string {
   return `searchView(${JSON.stringify({ q })})`;
+}
+
+/// What a node card shows, by its `datalib:` name (`datalib:node/<uuid>`):
+/// a place, a source's data among them. `name` titles it, and `doc` is the
+/// document the place is, when it is one.
+export type NodeViewOpts = {
+  node: string;
+  name?: string | null;
+  doc?: string | null;
+  /// The search it opens on; its place's documents when none is given.
+  q?: string | null;
+};
+
+/// The source of a node card.
+export function nodeSource(opts: NodeViewOpts): string {
+  return `nodeView(${JSON.stringify(opts)})`;
+}
+
+/// What the places map shows: the located rows of `q`, and for a place a
+/// chip names, the map centred `at` it with a pin, titled by its `name`.
+export type PlacesViewOpts = {
+  q?: string;
+  at?: { lat: number; lng: number };
+  name?: string;
+};
+
+/// The source of a places map.
+export function placesSource(opts: PlacesViewOpts): string {
+  return `placesView(${JSON.stringify(opts)})`;
+}
+
+/// The source of the Library tree, down the sidebar.
+export function librarySource(): string {
+  return "libraryTreeView()";
+}
+
+/// The source of a document's card, at `section` when it is one of its
+/// messages.
+export function documentSource(page: string, section: string | null = null): string {
+  const args = section === null ? [page] : [page, section];
+  return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
+}
+
+/// The problems grid listing exactly the rows a Manage row's red and
+/// yellow numbers count: `query` is the one the server sent with the row
+/// (`problems_query`, `http/src/manage/problems.rs`), so the list is the
+/// number. `problemsUrl` is the applet's `/problems`.
+export function problemsSource(problemsUrl: string, query: string, name: string): string {
+  return `gridView(${JSON.stringify({
+    url: problemsUrl,
+    q: query,
+    name,
+    placeholder: "search problems…  (try: severity:error, -stage:fetch, muted:yes)",
+  })})`;
 }

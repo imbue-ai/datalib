@@ -1,77 +1,60 @@
 //! ChatGPT render: convert parsed conversations into the shared
-//! `chat-common` normalized model and delegate markdown / grid-row /
-//! grid-row plumbing to [`datalib_etl_chat_common::render::render_all`].
+//! `chat-common` normalized model and delegate markdown / node /
+//! node plumbing to [`datalib_etl_chat_common::render::render_all`].
 
 use std::collections::HashMap;
 
 use anyhow::{Context as _, Result};
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow as _};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::branches::{reading_order, TreeNode};
 use datalib_etl_chat_common::normalize::{capitalize, iso_to_ms};
 use datalib_etl_chat_common::people::stand_in_account;
 use datalib_etl_chat_common::render::{
-    Buckets, ChatRenderer, RenderProfile, ENTITY_KIND_CONVERSATION,
+    ChatRenderer, RenderProfile, RenderUnits, ENTITY_KIND_CONVERSATION,
 };
+use datalib_etl_chat_common::render_batched_at;
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_batched_at, TextFormat};
-use datalib_etl_render::grid_index::RenderedMarkdown;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_code_block};
+use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
+use datalib_etl_render::blocks::{self, strong, Block};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::sources::{sources_list, Source};
 use datalib_handle::Handle;
 
-use super::ids;
 use super::parse::{
     shred, OAAttachmentRef, OAContentPartRow, OAMessageRow, ParsedChatGPTApi, ShreddedConversation,
-    ATTACHMENTS_PROJECTION_SQL,
 };
+use datalib_etl_chat_common::kinds as chat_kinds;
+use datalib_etl_chatgpt::ids;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-/// Bump when the item-shape / column mapping changes meaningfully.
-/// v4: render via chat-common.
-/// v5: ids are minted through `datalib_id` instead of passing OpenAI's
-///     through (#216). Every uuid this renderer emits changed,
-///     `chat_uuid` among them — and `chat_uuid` names the output
-///     directory, so a tree written by v4 cannot be updated in place.
-///     The render step discards it wholesale; see
-///     `DataProcessor::render_version`.
-/// v6: a message with no `create_time` — and no previous item's stamp to
-///     inherit from — gets a null `created_at` instead of a real-looking
-///     `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v8: `account` is the login's email rather than OpenAI's opaque
-///     `user-…` id.
-/// v9: every id carries its row's `created_at` in its leading bits
-///     (`datalib_id`'s v8 layout).
-/// v11: the private-use characters around a cited span are dropped
-///     instead of showing as boxes.
-/// v12: the words beside an image, quotes of uploaded files and named
-///     entities are kept; empty steps are left out; cited pages are
-///     listed after the text.
-/// v13: a message is keyed within its conversation, since a branched
-///     conversation repeats the original's message ids.
-/// v14: an answer's author is its model's chip (`ai_model:` handle).
-/// v15: the account's address is tied to "Me", so search reads it as `me`.
-pub const RENDER_VERSION: u32 = 15;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 21;
+
+pub const SOURCE_LABEL: &str = "ChatGPT";
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Chatgpt,
-        source_label: "ChatGPT".to_string(),
-        chat_kind: "Chat".to_string(),
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
         // Per-message kind is always set via `kind_label`; this is only a
         // nominal fallback.
-        message_kind: "LLM Response".to_string(),
-        reaction_kind: "ChatGPT Reaction".to_string(),
+        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        reaction_kind: crate::kinds::CHATGPT_REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Transcript,
+        remote_media: Some(datalib_etl_chatgpt::ingest::schema_raw::REMOTE_MEDIA),
     }
 }
 
@@ -79,12 +62,12 @@ fn profile() -> RenderProfile {
 /// at most `blob_bytes` at a time.
 pub fn render_all(
     parsed: &ParsedChatGPTApi,
-    root: &std::path::Path,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     blob_bytes: u64,
-) -> Result<Buckets> {
+) -> Result<RenderUnits> {
     let elapsed_ms = parsed.scan.scan_elapsed.map(|d| d.as_millis() as u64);
     tracing::info!(
         source = source_id,
@@ -111,16 +94,16 @@ pub fn render_all(
     let profile = profile();
     let mut renderer = ChatRenderer::new(
         &profile,
-        root,
         source_id,
-        chats.iter().map(|c| c.buckets.len()).sum(),
+        blob_step,
+        chats.iter().map(|c| c.render_units.len()).sum(),
         progress,
         on_doc_complete,
     );
     match &parsed.blobs_at {
         Some(at) => render_batched_at(
             at,
-            &|_: &NormalizedChat| ATTACHMENTS_PROJECTION_SQL,
+            &|_: &NormalizedChat| ConversationAttachmentRow::BLOB_PROJECTION,
             &mut renderer,
             &chats,
             blob_bytes,
@@ -130,7 +113,7 @@ pub fn render_all(
             .try_for_each(|chat| renderer.render_chat(chat, &BlobBundle::default())),
     }
     .context("chatgpt chat-common render")?;
-    Ok(renderer.finish().buckets)
+    Ok(renderer.finish().render_units)
 }
 
 /// One [`NormalizedChat`] per conversation. Messages are ordered by the
@@ -158,11 +141,12 @@ fn build_chat(
     // inherits the previous item's time + 1ms so ordering stays stable.
     let mut last_ms = conv.create_time.as_deref().and_then(iso_to_ms);
     for (m, branch) in &path {
-        // Own stamp, else the previous item's + 1ms (§6's sanctioned
-        // inheritance), else nothing: a conversation with no
-        // `create_time` of its own whose messages carry none either
-        // genuinely has no time to report, and `None` says so rather
-        // than filing the whole thread under 1970.
+        // Own stamp, else the previous item's + 1ms (which
+        // `data_architecture_parse_and_render.md` §6 allows), else
+        // nothing: a conversation with no `create_time` of its own whose
+        // messages carry none either genuinely has no time to report,
+        // and `None` says so rather than filing the whole thread under
+        // 1970.
         let mut problems = Vec::new();
         let ms = own_stamp_ms(
             m.create_time.as_deref(),
@@ -175,8 +159,8 @@ fn build_chat(
 
         let kind_label = kind_for_role_and_type(m.role.as_deref(), m.content_type.as_deref());
         let author_display = match kind_label {
-            "User Input" => "User".to_string(),
-            "LLM Response" | "LLM Thinking" => m
+            chat_kinds::USER_INPUT => "User".to_string(),
+            chat_kinds::LLM_RESPONSE | chat_kinds::LLM_THINKING => m
                 .model_slug
                 .clone()
                 .filter(|s| !s.is_empty())
@@ -184,12 +168,14 @@ fn build_chat(
             _ => capitalize(m.role.as_deref().unwrap_or("unknown")),
         };
         let author_kind = match (kind_label, &m.role) {
-            ("User Input", _) => AuthorKind::Account,
+            (chat_kinds::USER_INPUT, _) => AuthorKind::Account,
             (_, None) => AuthorKind::Unknown,
             _ => AuthorKind::Named,
         };
         let author_handle = match kind_label {
-            "LLM Response" | "LLM Thinking" => m.model_slug.as_deref().and_then(Handle::ai_model),
+            chat_kinds::LLM_RESPONSE | chat_kinds::LLM_THINKING => {
+                m.model_slug.as_deref().and_then(Handle::ai_model)
+            }
             _ => None,
         };
 
@@ -198,13 +184,14 @@ fn build_chat(
             .cloned()
             .unwrap_or_default();
         parts.sort_by_key(|p| p.part_index);
-        let body = with_sources(render_message_body(&parts), &m.raw_json);
+        let mut body = message_body(&parts);
+        body.extend(cited(&m.raw_json));
         problems.extend(uncovered_parts(&parts));
 
         let attachments: Vec<NormalizedAttachment> =
             m.attachments.iter().map(att_to_norm).collect();
         // An empty thought or a browsing step that showed nothing.
-        if body.is_none() && attachments.is_empty() && problems.is_empty() {
+        if body.is_empty() && attachments.is_empty() && problems.is_empty() {
             continue;
         }
         let is_aside = is_aside(m.role.as_deref(), !attachments.is_empty());
@@ -216,11 +203,14 @@ fn build_chat(
 
         let msg_id = ids::message(source_id, &conv_id, &m.message_id, ms);
         items.push(NormalizedChatItem {
+            place: None,
+            reply_to: None,
             message_uuid: msg_id.uuid.clone(),
             author_handle,
             author_kind,
             author_display,
             date_ms: ms,
+            date_offset_secs: None,
             text: body,
             kind,
             attachments,
@@ -228,14 +218,16 @@ fn build_chat(
             labels: Vec::new(),
             system_note: None,
             source_url: None,
-            kind_label: Some(kind_label.to_string()),
+            kind_label: Some(kind_label),
             source_ref: Some(UpstreamRef::new(
                 msg_id.entity_kind,
                 msg_id.natural_key.clone(),
             )),
             is_aside,
+            message_id_header: None,
             branch: branch.clone(),
             unread: false,
+            replies: None,
             recipients: Vec::new(),
             mentions: Vec::new(),
             problems,
@@ -254,32 +246,63 @@ fn build_chat(
         .and_then(|id| parsed.account_label(id));
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: stand_in_account(source_id, account.as_deref())
-            .into_iter()
-            .collect(),
+        account_handles: stand_in_account(account.as_deref()),
         inputs: Vec::new(),
-        id: chat_uuid.clone(),
+        id: conv_id.clone(),
+        containers: conv
+            .gizmo_id
+            .iter()
+            .map(|g| gizmo_node(source_id, g))
+            .collect(),
+        filed_under: Vec::new(),
+        kind: None,
         chat_uuid: chat_uuid.clone(),
         display: title.clone(),
         title: Some(title),
         author: None,
-        account,
-        project: None,
-        // ChatGPT's own conversation id — the round-trip route back
-        // to chatgpt.com now that `uuid` is a minted v5.
+        // ChatGPT's own conversation id, the way back to chatgpt.com:
+        // `uuid` is minted here and is not ChatGPT's.
         external_id: Some(conv_id.clone()),
         source_url: Some(format!("https://chatgpt.com/c/{conv_id}")),
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
-        buckets: vec![NormalizedDoc {
+        render_units: vec![NormalizedDoc {
             orphan_reactions: Vec::new(),
-            period_key: "all".to_string(),
-            markdown_uuid: chat_uuid,
+            document_uuid: chat_uuid,
             source_ref: None,
             items,
         }],
     }
+}
+
+/// The project or custom GPT a conversation was held in, a place. The
+/// store keeps only its id, so it has no name. A project's id starts
+/// `g-p-`, as its chatgpt.com address shows (`/g/g-p-…/project`). It owns
+/// itself: each is emitted once ([`containers`]), and a conversation only
+/// says it sits there.
+fn gizmo_node(source_id: &str, gizmo_id: &str) -> DataNodeRow {
+    let id = ids::gizmo(source_id, gizmo_id);
+    let kind = if gizmo_id.starts_with("g-p-") {
+        crate::kinds::CHATGPT_PROJECT
+    } else {
+        crate::kinds::CUSTOM_GPT
+    };
+    DataNodeRow::new(id.uuid, source_id, kind)
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+}
+
+/// The render unit every project and custom GPT is emitted under. Which
+/// there are is read off the conversations' payloads.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects and custom GPTs";
+pub const CONTAINERS_READ: &[&str] = &["conversations"];
+
+/// Each project or custom GPT a stored conversation was held in, once.
+pub fn containers(parsed: &ParsedChatGPTApi, source_id: &str) -> Vec<DataNodeRow> {
+    parsed
+        .gizmos
+        .iter()
+        .map(|g| gizmo_node(source_id, g))
+        .collect()
 }
 
 /// Every message in reading order with the branches it sits in: the
@@ -294,7 +317,7 @@ fn ordered_messages(shredded: &ShreddedConversation) -> Vec<(&OAMessageRow, Vec<
             .unwrap_or("")
             .cmp(b.create_time.as_deref().unwrap_or(""))
     });
-    let nodes: Vec<TreeNode<'_>> = by_time
+    let data_nodes: Vec<TreeNode<'_>> = by_time
         .iter()
         .map(|m| TreeNode {
             id: &m.message_id,
@@ -305,7 +328,7 @@ fn ordered_messages(shredded: &ShreddedConversation) -> Vec<(&OAMessageRow, Vec<
         .conv
         .current_node
         .as_deref()
-        .and_then(|leaf| reading_order(&nodes, leaf));
+        .and_then(|leaf| reading_order(&data_nodes, leaf));
     let Some(order) = order else {
         return by_time.into_iter().map(|m| (m, Vec::new())).collect();
     };
@@ -322,61 +345,45 @@ fn ordered_messages(shredded: &ShreddedConversation) -> Vec<(&OAMessageRow, Vec<
         .collect()
 }
 
-fn render_message_body(parts: &[&OAContentPartRow]) -> Option<String> {
-    let mut blocks: Vec<String> = Vec::new();
+fn message_body(parts: &[&OAContentPartRow]) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
     for p in parts {
-        let has_text = p.text.as_deref().is_some_and(|s| !s.is_empty());
-        if !has_text && p.kind != "execution_output" && p.kind != "code" {
-            continue;
-        }
-        let t = p.text.as_deref().unwrap_or("").trim_end();
+        let t = p.text.as_deref().unwrap_or("");
         match p.kind.as_str() {
-            "text" => blocks.push(t.to_string()),
             // Code the interpreter ran comes labelled `unknown`.
-            "code" => blocks.push(md_code_block(
-                p.language
-                    .as_deref()
-                    .filter(|l| *l != "unknown")
-                    .unwrap_or(""),
-                t,
-            )),
-            "execution_output" => blocks.push(md_code_block("", t)),
-            "thoughts" | "reasoning_recap" => blocks.push(format!("> {}", t.replace('\n', "\n> "))),
-            "tether_quote" => {
-                let title = p
-                    .raw_json
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                // A file's own words, not the model's markdown.
-                let quote = format!("> {}", escape_md_block(t).replace('\n', "\n> "));
-                blocks.push(if title.is_empty() {
-                    quote
-                } else {
-                    format!("**{}**\n\n{quote}", escape_md_inline(title))
-                });
+            "code" => {
+                let lang = p.language.as_deref().filter(|l| *l != "unknown");
+                out.extend(blocks::code(lang.unwrap_or(""), t));
             }
-            _ => blocks.push(t.to_string()),
+            "execution_output" => out.extend(blocks::code("", t)),
+            "thoughts" | "reasoning_recap" => {
+                let thought = blocks::markdown(t);
+                out.extend((!thought.is_empty()).then_some(Block::Quote(thought)));
+            }
+            // A file's own words, not the model's markdown.
+            "tether_quote" if !t.trim().is_empty() => {
+                let title = p.raw_json.get("title").and_then(Value::as_str);
+                let title = title.filter(|t| !t.is_empty());
+                out.extend(title.map(|t| Block::Para(vec![strong(t)])));
+                out.push(Block::Quote(blocks::typed(t)));
+            }
+            "tether_quote" => {}
+            _ => out.extend(blocks::markdown(t)),
         }
     }
-    let body = blocks.join("\n\n");
-    (!body.trim().is_empty()).then_some(body)
+    out
 }
 
 /// The pages a message's citations point at, listed after its text:
 /// the `cite` markers in the text are dropped, and these are where
 /// their urls live.
-fn with_sources(body: Option<String>, message: &Value) -> Option<String> {
+fn cited(message: &Value) -> Vec<Block> {
     let refs = message
         .pointer("/metadata/content_references")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let list = sources_list(refs.iter().flat_map(cited_pages));
-    match (body, list) {
-        (Some(body), Some(list)) => Some(format!("{body}\n\n{list}")),
-        (body, list) => body.or(list),
-    }
+    sources_list(refs.iter().flat_map(cited_pages))
 }
 
 /// A reference's pages: its own url, a `grouped_webpages` group's items
@@ -431,6 +438,9 @@ fn att_to_norm(a: &OAAttachmentRef) -> NormalizedAttachment {
         byte_len: None,
         source_url: None,
         ref_id: Some(a.file_id.clone()),
+        key: Some(datalib_etl_chat_common::FileKey::of::<
+            datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow,
+        >(&a.file_id)),
     }
 }
 
@@ -441,11 +451,8 @@ fn is_aside(role: Option<&str>, carries_a_file: bool) -> bool {
 }
 
 /// Whether a message is tool traffic, and so belongs in a collapsed
-/// aside rather than in the reading flow.
-///
-/// Read off the role, *not* off `kind_for_role_and_type` below: that
-/// function lumps `system` in with the tool roles under one "Tool Call"
-/// label, and a system prompt is content someone may well want to read.
+/// aside rather than in the reading flow: a system prompt is content
+/// someone may well want to read.
 fn is_tool_role(role: Option<&str>) -> bool {
     matches!(
         role.unwrap_or("").to_ascii_lowercase().as_str(),
@@ -453,14 +460,16 @@ fn is_tool_role(role: Option<&str>) -> bool {
     )
 }
 
-fn kind_for_role_and_type(role: Option<&str>, content_type: Option<&str>) -> &'static str {
+fn kind_for_role_and_type(role: Option<&str>, content_type: Option<&str>) -> Kind {
     match role.unwrap_or("").to_ascii_lowercase().as_str() {
-        "user" => "User Input",
+        "user" => chat_kinds::USER_INPUT,
         "assistant" => match content_type {
-            Some("thoughts") | Some("reasoning_recap") => "LLM Thinking",
-            _ => "LLM Response",
+            Some("thoughts") | Some("reasoning_recap") => chat_kinds::LLM_THINKING,
+            _ => chat_kinds::LLM_RESPONSE,
         },
-        _ => "Tool Call",
+        "system" => chat_kinds::SYSTEM,
+        "tool" | "function" => chat_kinds::TOOL_RESULT,
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 
@@ -479,6 +488,10 @@ mod tests {
         }
     }
 
+    fn md(said: Vec<Block>) -> String {
+        blocks::draw(&said).trim_end().to_string()
+    }
+
     /// Code and its output are shown as they are, whatever they contain:
     /// a fence inside cannot close ours and let the rest out as markup.
     #[test]
@@ -489,7 +502,7 @@ mod tests {
             "print('```')\n<script>x</script>",
         );
         let output = part("execution_output", None, "```\n<script>x</script> & co");
-        let body = render_message_body(&[&code, &output]).unwrap();
+        let body = md(message_body(&[&code, &output]));
         assert_eq!(
             body,
             "````python\nprint('```')\n<script>x</script>\n````\n\n\
@@ -500,7 +513,7 @@ mod tests {
     #[test]
     fn code_labelled_unknown_gets_a_bare_fence() {
         let code = part("code", Some("unknown"), "print(1)");
-        assert_eq!(render_message_body(&[&code]).unwrap(), "```\nprint(1)\n```");
+        assert_eq!(md(message_body(&[&code])), "```\nprint(1)\n```");
     }
 
     #[test]
@@ -508,7 +521,7 @@ mod tests {
         let mut quote = part("tether_quote", None, "Stardate 41153.7\nAll is well.");
         quote.raw_json = serde_json::json!({"title": "Captains *Log*.pdf"});
         assert_eq!(
-            render_message_body(&[&quote]).unwrap(),
+            md(message_body(&[&quote])),
             "**Captains \\*Log\\*.pdf**\n\n> Stardate 41153.7\n> All is well."
         );
     }
@@ -538,15 +551,12 @@ mod tests {
             {"type": "entity", "name": "Risa"}
         ]}});
         assert_eq!(
-            with_sources(Some("Risa is warm.".into()), &message).unwrap(),
-            "Risa is warm.\n\n**Sources**\n\n\
+            md(cited(&message)),
+            "**Sources**\n\n\
              1. [Risa](https://memory-alpha.example/Risa) — Memory Alpha\n\
              2. [Visit Risa](https://example.com/risa)"
         );
-        assert_eq!(
-            with_sources(Some("x".into()), &serde_json::json!({})).unwrap(),
-            "x"
-        );
+        assert_eq!(cited(&serde_json::json!({})), Vec::new());
     }
 
     /// A content type parse cannot read is a problem on its message, not
@@ -560,5 +570,107 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].reason, Reason::UncoveredType);
         assert_eq!(problems[0].sample, "holo_program");
+    }
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+    use crate::render::parse::{ChatGPTConversation, OAConversationRow};
+    use datalib_etl_render::inputs::Inputs;
+
+    fn conversation(id: &str, gizmo: Option<&str>) -> ChatGPTConversation {
+        ChatGPTConversation {
+            conv: OAConversationRow {
+                account_id: Some("user-1".into()),
+                conversation_id: id.into(),
+                title: Some("Dilithium".into()),
+                create_time: None,
+                update_time: None,
+                current_node: None,
+                default_model_slug: None,
+                gizmo_id: gizmo.map(str::to_string),
+                gizmo_type: None,
+                is_archived: None,
+                is_starred: None,
+                raw_json: serde_json::json!({}),
+            },
+            upstream_payload: serde_json::json!({"mapping": {}}),
+            inputs: Inputs::default(),
+        }
+    }
+
+    /// A conversation held in a project or a custom GPT sits in it, a
+    /// place keyed on its gizmo id, emitted once; one held in neither is
+    /// its own place.
+    #[test]
+    fn a_conversation_sits_in_its_project_or_gpt() {
+        let parsed = ParsedChatGPTApi {
+            conversations: vec![
+                conversation("c1", Some("g-p-0001")),
+                conversation("c2", Some("g-0002")),
+                conversation("c3", None),
+            ],
+            ..Default::default()
+        };
+        let mut docs = Vec::new();
+        render_all(
+            &parsed,
+            "gpt",
+            "gpt/ingest",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+            u64::MAX,
+        )
+        .unwrap();
+        let tree = |c: &str| {
+            let doc = docs
+                .iter()
+                .find(|d| d.document_uuid == ids::conversation("gpt", c).uuid)
+                .unwrap();
+            doc.own_node()
+                .into_iter()
+                .map(|n| {
+                    (
+                        n.kind.clone(),
+                        n.parent_uuid.clone(),
+                        n.is_place,
+                        n.upstream_id.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let chat = |parent: Option<String>, c: &str| {
+            (
+                "Chat".to_string(),
+                parent.clone(),
+                parent.is_none(),
+                Some(c.to_string()),
+            )
+        };
+        let project = ids::gizmo("gpt", "g-p-0001").uuid;
+        let gpt = ids::gizmo("gpt", "g-0002").uuid;
+        assert_eq!(tree("c1"), [chat(Some(project.clone()), "c1")]);
+        assert_eq!(tree("c2"), [chat(Some(gpt.clone()), "c2")]);
+        // Each is emitted once instead, as the store lists them.
+        let parsed = ParsedChatGPTApi {
+            gizmos: vec!["g-0002".into(), "g-p-0001".into()],
+            ..parsed
+        };
+        let emitted: Vec<_> = containers(&parsed, "gpt")
+            .into_iter()
+            .map(|n| (n.uuid.clone(), n.kind.clone(), n.is_place))
+            .collect();
+        assert_eq!(
+            emitted,
+            [
+                (gpt, "Custom GPT".to_string(), true),
+                (project, "ChatGPT Project".to_string(), true),
+            ]
+        );
+        assert_eq!(tree("c3"), [chat(None, "c3")]);
     }
 }

@@ -1,4 +1,5 @@
-//! The render wave for the `garmin` source.
+//! What the `garmin` source's render step runs: `plan_render` and the
+//! `SourceRender` it plans.
 
 use std::path::Path;
 
@@ -6,7 +7,9 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_garmin_config::GarminRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+};
 use datalib_etl_timeseries_render::page::skip_if_current;
 
 /// Always planned: the driver's reverse lookup says whether the page's
@@ -33,7 +36,7 @@ impl SourceRender for GarminRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::parse::{inputs, parse};
+        use crate::render::parse::{inputs, parse, TABLES};
         use crate::render::render::{document_uuid, render_all};
 
         let page = document_uuid(ctx.name);
@@ -42,9 +45,14 @@ impl SourceRender for GarminRender {
         }
         let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("garmin parse {}", raw_path.display()))?;
-        ctx.declare_bucket(&page, &inputs())?;
+        ctx.report_unparsed(
+            &ReadScope::Whole(TABLES.to_vec()),
+            &parsed.unparsed,
+            Some(self.render_version()),
+        )?;
+        ctx.declare_render_unit(&page, &inputs())?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let s = render_all(&parsed, ctx.root, ctx.name, ctx.progress, &mut on_doc)
+        let s = render_all(&parsed, ctx.name, ctx.progress, &mut on_doc)
             .context("garmin render_all")?;
         if let Some(head) = parsed.head.as_deref() {
             ctx.consumed(head);

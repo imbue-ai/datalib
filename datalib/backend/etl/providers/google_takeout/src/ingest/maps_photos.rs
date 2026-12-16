@@ -4,21 +4,22 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::CasInsert;
+use datalib_etl::blob_cas::{CasEdgeRow as _, CasInsert};
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
 use datalib_etl::doltlite_raw::{record_object_error, record_object_skipped};
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::prune;
 use datalib_etl::run_problems::RunProblems;
+use datalib_etl_files::export_files::is_regular_file;
+use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
-use datalib_etl_files::fsscan;
 use datalib_problems::{Problem, Reason};
-use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 
 use super::db::RawDb;
-use super::schema_raw::MapsPhotoRow;
+use super::schema_raw::{MapsPhotoFileRow, MapsPhotoRow};
+use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl::doltlite_raw::WirePayload;
 
 pub(crate) const DIR_REL: &str = "Maps/Photos and videos";
@@ -56,24 +57,30 @@ struct Photo {
 
 pub async fn ingest(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Listing,
     progress: &Progress,
     found: &RunProblems,
 ) -> Result<MapsPhotosSummary> {
     let prev = file_checkpoint::load_cursor(db.pool(), SCOPE).await?;
-    let changes = scan.changes_since(&prev);
+    let changes = scan.changes_since(&prev, is_sidecar);
 
     let mut complete: Vec<MapsPhotoRow> = Vec::new();
     let mut without_media: Vec<(MapsPhotoRow, MediaProblem)> = Vec::new();
     let mut cas_inserts_owned: Vec<PendingCas> = Vec::new();
-    let mut done: Vec<&fsscan::ScannedFile> = Vec::new();
+    let mut done: Vec<file_changes_scan::ScannedFile> = Vec::new();
     let mut skipped: Vec<SkippedRecord> = Vec::new();
-    for f in changes
-        .needs_reading_under(DIR_REL)
-        .filter(|f| f.path.extension().and_then(|s| s.to_str()) == Some("json"))
-    {
-        match ingest_one(&f.path) {
-            Ok(Some(photo)) => {
+    for &f in changes.to_read() {
+        let file = match changes.read_if_changed(f).await {
+            Ok(Some(file)) => Ok(file),
+            Ok(None) => continue,
+            Err(e) => Err(e),
+        };
+        let photo = file.and_then(|file| {
+            let photo = ingest_one(&f.path, &file.bytes)?;
+            Ok((file.file, photo))
+        });
+        match photo {
+            Ok((file, Some(photo))) => {
                 if let Some(c) = photo.cas {
                     cas_inserts_owned.push(c);
                 }
@@ -82,12 +89,12 @@ pub async fn ingest(
                 match photo.media_problem {
                     None => {
                         complete.push(photo.row);
-                        done.push(f);
+                        done.push(file);
                     }
                     Some(problem) => without_media.push((photo.row, problem)),
                 }
             }
-            Ok(None) => done.push(f),
+            Ok((file, None)) => done.push(file),
             // Not stamped, so it is read again next run, and its row is
             // re-reported until it reads.
             Err(e) => skipped.push(SkippedRecord {
@@ -115,12 +122,18 @@ pub async fn ingest(
         })
         .collect();
     let stored = db.cas().put_many(cas).await?;
-    for row in &mut complete {
-        row.blake3 = stored.get(row.id_and_payload.id.as_str()).cloned();
-    }
-    let now = IsoOffsetTimestamp::now_local();
+    // Each complete photo's media, under the key the CAS gave its bytes.
+    let files: Vec<MapsPhotoFileRow> = complete
+        .iter()
+        .map(|row| {
+            let id = row.id_and_payload.id.as_str();
+            MapsPhotoFileRow::new(id, stored.get(id).map(String::as_str))
+        })
+        .collect();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin maps_photos tx")?;
-    bulk_upsert_in_tx(&mut tx, &complete, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &complete, now).await?;
+    bulk_upsert_in_tx(&mut tx, &files, now).await?;
     // Without the bookkeeping a complete row gets: the attempt below is
     // its stamp, and it keeps when the problem was first seen.
     let rows: Vec<MapsPhotoRow> = without_media.iter().map(|(r, _)| r.clone()).collect();
@@ -129,15 +142,15 @@ pub async fn ingest(
         let id = &row.id_and_payload.id;
         match problem {
             MediaProblem::NotFound(detail) => {
-                record_object_skipped(&mut tx, TABLE, id, Reason::NotFound, detail).await?
+                record_object_skipped(&mut tx, TABLE, id, Reason::NotFound, detail, now).await?
             }
             MediaProblem::Unreadable(detail) => {
-                record_object_error(&mut tx, TABLE, id, detail).await?
+                record_object_error(&mut tx, TABLE, id, detail, now).await?
             }
         }
     }
     for f in &done {
-        file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
     }
     tx.commit().await.context("commit maps_photos tx")?;
     found.skipped("maps_photos", skipped);
@@ -145,7 +158,7 @@ pub async fn ingest(
     // A photo row is keyed by its sidecar's stem, so a row whose stem no
     // sidecar here carries is gone — read as "not exported" when the
     // folder is missing, and as nothing when the walk could not see it all.
-    let removed = if super::product_exported(scan, DIR_REL) && changes.walk_errors == 0 {
+    let removed = if scan.any_under(DIR_REL) && changes.walk_errors == 0 {
         // A sidecar there and unread is there.
         let present: HashSet<String> = scan
             .files
@@ -156,14 +169,20 @@ pub async fn ingest(
             .filter_map(stem)
             .map(str::to_string)
             .collect();
-        prune::prune_scope(db.pool(), TABLE, &[], &present)
-            .await?
-            .len()
+        let gone = prune::prune_scope(db.pool(), TABLE, prune::Scope::All, &present).await?;
+        prune::delete_owned(
+            db.pool(),
+            MapsPhotoFileRow::TABLE,
+            MapsPhotoFileRow::OWNED_BY,
+            &gone,
+        )
+        .await?;
+        gone.len()
     } else {
         0
     };
     let gone = changes.gone();
-    file_checkpoint::forget_files(db.pool(), SCOPE, &gone).await?;
+    file_checkpoint::delete_file_stamps(db.pool(), SCOPE, &gone).await?;
     Ok(MapsPhotosSummary {
         rows: row_count,
         blobs: blob_count,
@@ -173,18 +192,16 @@ pub async fn ingest(
 }
 
 fn is_sidecar(rel: &str) -> bool {
-    fsscan::is_under(rel, DIR_REL) && rel.ends_with(".json")
+    file_changes_scan::is_under(rel, DIR_REL) && rel.ends_with(".json")
 }
 
 fn stem(rel: &str) -> Option<&str> {
     Path::new(rel).file_stem()?.to_str()
 }
 
-fn ingest_one(json_path: &Path) -> Result<Option<Photo>> {
-    let bytes =
-        std::fs::read(json_path).with_context(|| format!("read {}", json_path.display()))?;
+fn ingest_one(json_path: &Path, bytes: &[u8]) -> Result<Option<Photo>> {
     let payload: Value =
-        serde_json::from_slice(&bytes).with_context(|| format!("parse {}", json_path.display()))?;
+        serde_json::from_slice(bytes).with_context(|| format!("parse {}", json_path.display()))?;
     let stem = json_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -193,11 +210,11 @@ fn ingest_one(json_path: &Path) -> Result<Option<Photo>> {
     if stem.is_empty() {
         return Ok(None);
     }
-    let when_ts = payload
+    let occurred_at = payload
         .get("creationTime")
         .and_then(|v| v.get("timestamp"))
         .and_then(|v| v.as_str())
-        .map(str::to_string);
+        .map(unix_seconds_as_rfc9557);
     let (cas, media_problem) = match media_beside(json_path) {
         None => (
             None,
@@ -227,9 +244,7 @@ fn ingest_one(json_path: &Path) -> Result<Option<Photo>> {
                 id: stem,
                 payload: payload_str,
             },
-            when_ts,
-            // The CAS's key for the media, once `ingest` has stored it.
-            blake3: None,
+            occurred_at,
         },
         cas,
         media_problem,
@@ -240,7 +255,7 @@ fn ingest_one(json_path: &Path) -> Result<Option<Photo>> {
 /// `2026-06-04-tenfwd.jpg.json` describes `2026-06-04-tenfwd.jpg`.
 fn media_beside(json_path: &Path) -> Option<PathBuf> {
     let media = json_path.with_extension("");
-    media.is_file().then_some(media)
+    is_regular_file(&media).then_some(media)
 }
 
 fn content_type_for(path: &Path) -> Option<String> {
@@ -255,4 +270,33 @@ fn content_type_for(path: &Path) -> Option<String> {
         _ => return None,
     };
     Some(ct.to_string())
+}
+
+/// The export's `creationTime.timestamp`, Unix seconds written as text,
+/// as the RFC 9557 time every other `occurred_at` holds: `Z`, since a Unix
+/// stamp names no clock. Text that is not a whole number of seconds is
+/// kept as written, and the render reports it.
+pub fn unix_seconds_as_rfc9557(written: &str) -> String {
+    written
+        .parse::<i64>()
+        .ok()
+        .and_then(|secs| secs.checked_mul(1000))
+        .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
+        .map_or_else(|| written.to_string(), |t| t.to_rfc9557_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unix_seconds_as_rfc9557;
+
+    /// A Maps photo's time is stored as RFC 9557 like every other
+    /// `occurred_at`, and the rung's SQL writes the same text.
+    #[test]
+    fn a_unix_time_is_written_as_rfc9557_with_no_clock() {
+        assert_eq!(
+            unix_seconds_as_rfc9557("1693526400"),
+            "2023-09-01T00:00:00Z"
+        );
+        assert_eq!(unix_seconds_as_rfc9557("soon"), "soon");
+    }
 }

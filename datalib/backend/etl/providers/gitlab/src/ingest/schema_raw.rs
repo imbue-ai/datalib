@@ -1,16 +1,53 @@
 //! Raw-store schema for the GitLab provider.
 
+use datalib_etl::account::{self, AccountRow};
+use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl_forge_ingest_common::{numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL};
-use datalib_etl_macros::WirePayloadRow;
+use datalib_etl_forge_ingest_common::{media, opt_str, rung_listed_minus_held, LISTED_DDL};
+use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
+use datalib_sql::sql;
 use serde_json::Value;
 
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
-pub const DATA_TABLES: &[&str] = &["self_identity", "merge_requests", "discussions"];
+pub const DATA_TABLES: &[&str] = &[
+    account::TABLE,
+    "merge_requests",
+    "discussions",
+    ATTACHMENTS,
+    REMOTE_MEDIA,
+];
 
-/// Per-fetch volatile fields split out of the `self_identity` content
+pub const ATTACHMENTS: &str = "gitlab_attachments";
+pub const REMOTE_MEDIA: &str = "gitlab_remote_media";
+
+/// `gitlab_attachments` — an edge from a merge request to an image
+/// uploaded to its description or a note (`super::uploads`), keyed by the
+/// URL its project's `/uploads/…` path names. The download fetches each
+/// as the source's own account.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "gitlab_attachments")]
+pub struct GitlabAttachmentRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
+/// `gitlab_remote_media` — an edge from a merge request to an image its
+/// bodies load from another host (`datalib_etl::remote_media`), fetched
+/// once a person lets it load.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "gitlab_remote_media")]
+pub struct GitlabRemoteMediaRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
+/// Per-fetch volatile fields split out of the `account` content
 /// payload into its sidecar (see
 /// [`datalib_etl::doltlite_raw::split_volatile`]). `GET /user` answers
 /// with `local_time` — the clock in the user's timezone at the instant
@@ -18,31 +55,7 @@ pub const DATA_TABLES: &[&str] = &["self_identity", "merge_requests", "discussio
 /// row in this table differ on every single sync, forever. The
 /// timezone it is rendered in *is* information and stays; the reading
 /// of the clock is not.
-pub const SELF_IDENTITY_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["local_time"]];
-
-/// `self_identity` — exactly one row carrying the authenticated
-/// GitLab user (the result of `GET /user`).
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "self_identity")]
-pub struct SelfIdentityRow {
-    pub id_and_payload: WirePayload,
-    pub username: Option<String>,
-    pub web_url: Option<String>,
-}
-
-impl SelfIdentityRow {
-    pub fn from_payload(payload: &Value) -> anyhow::Result<Self> {
-        let id = numeric_id(payload, "/user response")?;
-        Ok(Self {
-            id_and_payload: WirePayload {
-                id,
-                payload: serde_json::to_string(payload)?,
-            },
-            username: opt_str(payload, "username"),
-            web_url: opt_str(payload, "web_url"),
-        })
-    }
-}
+pub const ACCOUNT_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["local_time"]];
 
 /// `merge_requests` — one row per discovered merge request.
 #[derive(Debug, Clone, WirePayloadRow)]
@@ -88,12 +101,6 @@ impl MergeRequestRow {
         })
     }
 }
-
-/// Index on `merge_requests(project_full_path, mr_iid)` — supports
-/// the project-scoped lookups render uses to walk all MRs under a
-/// given project without scanning.
-pub const MERGE_REQUESTS_BY_PROJ_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS merge_requests_by_proj ON merge_requests(project_full_path, mr_iid)";
 
 /// `discussions` — one row per discussion thread on an MR.
 #[derive(Debug, Clone, WirePayloadRow)]
@@ -144,9 +151,9 @@ impl DiscussionRow {
     }
 }
 
-/// Index on `discussions(project_full_path, mr_iid)` — supports the
-/// "all discussions for one MR" scan that render uses to assemble
-/// the per-MR rendered thread.
+/// One MR's discussions, which a complete listing of them prunes.
+pub const DISCUSSIONS_BY_MR: &str = "discussions_by_mr";
+
 pub const DISCUSSIONS_BY_MR_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS discussions_by_mr ON discussions(project_full_path, mr_iid)";
 
@@ -162,16 +169,58 @@ pub fn discussion_pk_recipe(project_full_path: &str, mr_iid: u32, discussion_id:
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what is held is the sidecar's held_version; the listing cursors are coverage",
-    apply: |conn| {
-        Box::pin(rung_listed_minus_held(
-            conn,
-            MergeRequestRow::TABLE,
-            super::stamp,
-        ))
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what is held is the sidecar's held_version; the listing cursors are coverage",
+        apply: |conn| {
+            Box::pin(rung_listed_minus_held(
+                conn,
+                MergeRequestRow::TABLE,
+                super::stamp,
+            ))
+        },
     },
+    Migration {
+        version: 2,
+        name: "the images each stored merge request's bodies load",
+        apply: |conn| {
+            Box::pin(media::add_and_list::<
+                GitlabAttachmentRow,
+                GitlabRemoteMediaRow,
+            >(
+                conn,
+                &super::uploads::HOSTS,
+                sql!(
+                    "gitlab.migrate.list_records_of_merge_requests",
+                    "SELECT id, json(payload) FROM merge_requests \
+                     UNION ALL SELECT project_full_path || '!' || mr_iid, json(payload) \
+                       FROM discussions"
+                ),
+            ))
+        },
+    },
+    Migration {
+        version: 3,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 4,
+        name: "self_identity becomes account",
+        apply: |conn| Box::pin(account::carry_into_account(conn, "self_identity")),
+    },
+    Migration {
+        version: 5,
+        name: "the listing's updated_at is its version",
+        apply: |conn| Box::pin(datalib_etl_forge_ingest_common::rung_listing_version(conn)),
+    },
+];
+
+/// Rung 3.
+const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping merge_requests_by_proj",
+    sql: "DROP INDEX IF EXISTS merge_requests_by_proj",
 }];
 
 /// Compose the full DDL list passed to
@@ -181,14 +230,15 @@ pub const LADDER: &[Migration] = &[Migration {
 /// produced by the shared layer.
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
-        SelfIdentityRow::ddl(),
+        AccountRow::ddl(),
         MergeRequestRow::ddl(),
-        MERGE_REQUESTS_BY_PROJ_INDEX_DDL.to_string(),
         DiscussionRow::ddl(),
         DISCUSSIONS_BY_MR_INDEX_DDL.to_string(),
         LISTED_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),
     ];
+    out.extend(GitlabAttachmentRow::all_ddl());
+    out.extend(GitlabRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }
@@ -200,7 +250,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn self_identity(local_time: &str) -> serde_json::Value {
+    fn account(local_time: &str) -> serde_json::Value {
         json!({
             "id": 20370006,
             "username": "thadd3us",
@@ -212,16 +262,11 @@ mod tests {
     /// `GET /user` answers with the clock in the user's timezone, so
     /// two syncs five minutes apart differ — and this table has exactly
     /// one row, which would then be modified on every sync forever.
-    ///
-    /// The manual-e2e bake caught it on 2026-09-22: the
-    /// reset-then-resync stability check failed on
-    /// `self_identity.local_time`, `'5:13 AM' -> '5:18 AM'`.
     #[test]
     fn the_clock_does_not_move_the_content_payload() {
         let (early, early_volatile) =
-            dr::split_volatile(&self_identity("5:13 AM"), SELF_IDENTITY_VOLATILE_PATHS);
-        let (late, late_volatile) =
-            dr::split_volatile(&self_identity("5:18 AM"), SELF_IDENTITY_VOLATILE_PATHS);
+            dr::split_volatile(&account("5:13 AM"), ACCOUNT_VOLATILE_PATHS);
+        let (late, late_volatile) = dr::split_volatile(&account("5:18 AM"), ACCOUNT_VOLATILE_PATHS);
 
         assert_eq!(early, late, "local_time reached the content payload");
         assert_ne!(

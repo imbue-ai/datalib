@@ -2,9 +2,10 @@
 // `historyView({ trees, title, source, compare })`: every commit in the
 // doltlite stores under some trees — one per sync, checkpoint or render
 // pass — as a tree of store, commit and table, re-read whenever the
-// runner's record moves. Opened from a Manage row's menu. On a source,
-// two commits of its download's store can be compared: the comparison
-// is a diff group added to the config and synced.
+// loop's store (`system/supervisor.sqlite`) changes. Opened from a
+// Manage row's menu. On a source, two commits of its download's store
+// can be compared: the comparison is a diff group added to the config
+// and synced.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { Column } from "@slickgrid-universal/common";
 import type { ColumnSpec } from "@/api";
@@ -90,11 +91,15 @@ const storeNote = computed(() =>
     : `every store under ${props.opts.trees.map((t) => `${t}/`).join(", ")}`,
 );
 
-/// A commit names its run, and that run's log is the "how" behind the
-/// commit's "what" — filtered to the step that writes the store.
+/// A commit names the invocation that made it, or an older build's run,
+/// and that log is the "how" behind the commit's "what" — an old run's
+/// filtered to the step that writes the store.
 function openRunLog(row: HistoryRow) {
-  if (!row.run) return;
-  props.ctx.host.openCards(logSource({ run: row.run, step: row.stepId }));
+  if (row.invocation) {
+    props.ctx.host.open(logSource({ q: `min_level:info invocation:${row.invocation}` }));
+  } else if (row.run) {
+    props.ctx.host.open(logSource({ run: row.run, step: row.stepId }));
+  }
 }
 
 // ── Compare. The pair being compared, or why the pair asked for is not
@@ -170,8 +175,8 @@ function menu(anchor: HistoryRow, targets: HistoryRow[]): MenuEntry[] {
     });
   }
   entries.push({
-    name: "Show the run's log",
-    disabled: anchor.run ? null : "No run is named on this commit",
+    name: "Show the log of what made it",
+    disabled: anchor.invocation || anchor.run ? null : "No run is named on this commit",
     action: () => openRunLog(anchor),
   });
   entries.push({
@@ -263,12 +268,15 @@ const historyOverrides: Record<string, Partial<Column<HistoryRow>>> = {
     width: 120,
     formatter: (_r, _c, _v, _col, row) => {
       const wrap = document.createElement("span");
-      if (!row?.run) return wrap;
+      const id = row?.invocation ?? row?.run;
+      if (!row || !id) return wrap;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "hc-run";
-      btn.textContent = row.run.slice(0, 8);
-      btn.title = `Show the log of run ${row.run}`;
+      btn.textContent = id.slice(0, 8);
+      btn.title = row.invocation
+        ? `Show the log of invocation ${row.invocation}`
+        : `Show the log of run ${row.run}`;
       btn.addEventListener("click", () => void openRunLog(row));
       wrap.appendChild(btn);
       return wrap;
@@ -288,8 +296,8 @@ const historyOverrides: Record<string, Partial<Column<HistoryRow>>> = {
   },
 };
 
-/// The 🆔 button the chat views put beside every uuid, for a commit
-/// hash: the full 40 characters, where the cell shows ten.
+/// A commit hash's copy button, drawn like a document's 🔗: it copies
+/// the full 40 characters, where the cell shows ten.
 function copyIdButton(id: string, label: string): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.type = "button";
@@ -329,7 +337,7 @@ onMounted(() => {
   void load();
   unsubscribe = subscribeLive(
     {
-      // The loop's record moving is the nearest thing to "a step
+      // A change to the loop's store is the nearest thing to "a step
       // committed" — nothing watches the stores themselves.
       root: (e) => {
         if (changed(e, "dag")) void load();
@@ -349,8 +357,7 @@ onBeforeUnmount(() => unsubscribe?.());
         Each commit in {{ storeNote }}, newest first; open one for what it did to each table.
         <span v-if="opts.source">Select two commits and right-click to compare them.</span>
         <span v-if="truncated.length">
-          Only the newest commits are shown for <code>{{ truncated.join(", ") }}</code
-          >.
+          Only the newest commits are shown for <code>{{ truncated.join(", ") }}</code>.
         </span>
         <!-- A failed refresh leaves the log already read in place, and
              whatever was opened in it. -->
@@ -394,7 +401,7 @@ onBeforeUnmount(() => unsubscribe?.());
     <p v-else-if="error && lines.length === 0" class="hc-note bad">{{ error }}</p>
     <p v-else-if="lines.length === 0" class="hc-note">
       No doltlite store under <code>{{ storeNote }}</code> yet. A step that has never run has
-      written nothing, and the QMD index keeps no store of its own.
+      written nothing, and the document index keeps no store with a history.
     </p>
     <div v-else class="hc-grid">
       <!-- Stores open, commits closed until asked. -->

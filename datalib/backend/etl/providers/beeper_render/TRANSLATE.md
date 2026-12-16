@@ -9,6 +9,13 @@ meaning into it is here (`src/render/parse.rs`):
   Google Chat); a thread on no known network, such as a Beeper `$space`,
   is no room. The render step's `networks` param keeps only the rooms of
   the networks it names, and every network when unset.
+- **An account** is a room's `accountID`, and a place in the Library
+  tree under the source (`Beeper Account`, found by `account:`); each of
+  its chats sits in it. It is named for its network, and where the
+  source holds two accounts on one network, for the login after the
+  bridge's name too (`Slack T1701D-U0PICARD`). The accounts are one
+  render unit, `accounts`, that reads `threads` whole
+  (`src/render/accounts.rs`).
 - **A message** is an `mx_room_messages` row. Its type is Beeper's own
   (`TEXT`, `IMAGE`, `FILE`, `HIDDEN`, …); its text is `text_content`, or
   the `text` in its `message` JSON.
@@ -21,10 +28,9 @@ meaning into it is here (`src/render/parse.rs`):
   a Slack room, who appears under their Beeper id, by the Slack user the
   room was bridged for), else the first number or address
   `participant_identifiers` lists for them; a Matrix id alone gets none.
-  Every person with a handle is a source contact of the chat, with those
+  Every person with a handle has a card under the source's `People`, with those
   numbers and addresses and their avatar (`img_url`) where the app
-  cached it; render sniffs its image type, since the cache's file names
-  have no extension. A chat with no `title` is called by its people
+  cached it. A chat with no `title` is called by its people
   other than the owner.
 - **An attachment** is an entry of the message JSON's `attachments`. Its
   `mxc://<server>/<id>` names the cached file `media/<server>/<id>`, and
@@ -38,26 +44,28 @@ meaning into it is here (`src/render/parse.rs`):
   id. Other networks' rooms, and every message, have none: the cache
   holds no id that makes one.
 
-Render groups the rooms by network and calls chat-common once per
-network (`src/render/normalize.rs`), because the `grid_rows` taxonomy is
-per-network too: the `source_label` is `Beeper:<Network>` (so
-`LIKE 'Beeper:%'` selects everything Beeper delivered and
-`LIKE '%:Signal'` every Signal chat whichever source brought it), and
-the kinds are `<Network> Chat`, `<Network> Message` and
-`<Network> Reaction`.
+The kinds and the `source_label` are per network: `<Network> Chat`,
+`<Network> Message` and `<Network> Reaction`, under `Beeper:<Network>`.
+So chat-common, whose [README](../../chat-common/README.md) has the
+layout, is called once per network (`src/render/normalize.rs`).
 
-The markdown layout, `path_prefix`, orphan reactions and `LAYOUT_VERSION`
-are chat-common's ([`chat-common/README.md`](../../chat-common/README.md)).
+## Chats no document shows
 
-## Documents are room × period
+A room renders only on an account `network_for_account` knows. A chat holding
+messages on any other account is counted in a row per kind of account,
+`unlisted_bridges:<kind>`, with no login in it: `info` for Beeper's own
+(`hungryserv`, and `$space` and the like, which are not bridges), a warning for a
+bridge the list does not know. A thread with no messages is not reported.
 
-A document is one room's events in one period: `month` by default, or
-`day`, `year` or `all`, set by the render step's `period` param. A
-reaction is filed under its target's period however late it arrived;
-one whose target is not in the store at all is an orphan reaction. A
-reply is drawn as a quoted "in reply to" line naming the upstream id it
-points at. A `HIDDEN` event gets a one-line system note, so a room made
-only of those still renders.
+## A document is a room
+
+A document is one room's events, under the room's own uuid. A reaction
+is drawn under the message it targets; one whose target is not in the
+store at all is an orphan reaction. A reply (`inReplyToID`) is drawn as
+a quoted "in reply to" line naming the upstream id it points at, and is
+a reply edge to that message when the store holds it. A `HIDDEN` event
+gets a one-line system note, so a room made only of those is a document
+too.
 
 Each document declares the `threads`, `participants`,
 `mx_room_messages` and `mx_reactions` rows it read, so a room whose

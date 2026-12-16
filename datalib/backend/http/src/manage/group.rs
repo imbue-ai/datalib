@@ -3,13 +3,15 @@
 //! shows, the instants it calls "last synced" and "last success", and
 //! the steps a sync of the group starts at. docs/dev/config_model.md
 //! § "What the Manage screen and the wizard make of it" states the
-//! rules in prose. Nothing here does arithmetic across children: a
-//! group's bytes come from its own measured series.
+//! rules in prose. A group's bytes come from its own measured series,
+//! never a sum of its children's.
+
+use datalib_supervisor_store::run_state::RunState;
 
 use super::status::{compare_stamps, StatusView};
 
 /// The grid's row id for a group. An applet may share its group's id —
-/// the `unified_document_index` applet sits under the `unified_document_index` group — so
+/// the `unified_grid_and_search_index` applet sits under the `unified_grid_and_search_index` group — so
 /// a group row needs a key no entry can have.
 pub fn group_row_key(group_id: &str) -> String {
     format!("group:{group_id}")
@@ -67,21 +69,52 @@ pub struct ChildStatus {
     pub status: StatusView,
 }
 
-/// The status a group row shows, and which child it is read from.
-/// Running if any child is running; then waiting, failed, queued,
-/// stopped, in that order; otherwise the last step in pipeline order —
+/// The worst a group's child can be, worst first: what a group row shows
+/// is the first of these any child is, else its last step's.
+const WORST_FIRST: &[&str] = &[
+    "running",
+    "waiting",
+    "failed",
+    "config_rejected",
+    "interrupted",
+    "queued",
+    "stopped",
+    // After stopped: a step blocked by one before it that stopped or
+    // failed says less than that step does.
+    "blocked",
+    "config_blocked",
+    "never_run",
+];
+
+/// The status a group row shows, and which child it is read from: its
+/// worst child's (`WORST_FIRST`), else the last step in pipeline order —
 /// the one whose state says how far the group's data got. A child
 /// turned off is passed over (an embed step turned off says nothing
 /// about the source), so the group reads Off only when every child is.
-/// A group with only applets reads its last applet. `children` must
-/// already be in pipeline order.
+/// A child that has never run counts only when a step after it has run:
+/// a render that ran over an Import that never did is worth saying, but
+/// an embed step the sync has not reached yet does not unsay the sync
+/// before it, so the group reads Never run then only when nothing under
+/// it has run. A group with only applets reads its last applet.
+/// `children` must already be in pipeline order.
 pub fn group_status(children: &[ChildStatus]) -> Option<(StatusView, String)> {
     let on: Vec<&ChildStatus> = children.iter().filter(|c| c.status.key != "off").collect();
     if on.is_empty() {
         return children.first().map(read);
     }
-    for key in ["running", "waiting", "failed", "queued", "stopped"] {
-        if let Some(child) = on.iter().find(|c| c.status.key == key) {
+    let has_run = |c: &&ChildStatus| c.kind == ChildKind::Step && c.status.key != "never_run";
+    let counted: Vec<&ChildStatus> = on
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| c.status.key != "never_run" || on[i + 1..].iter().any(has_run))
+        .map(|(_, c)| *c)
+        .collect();
+    let on = if counted.is_empty() { on } else { counted };
+    for key in WORST_FIRST
+        .iter()
+        .filter(|k| **k != "never_run" || on.iter().any(has_run))
+    {
+        if let Some(child) = on.iter().find(|c| c.status.key == *key) {
             return Some(read(child));
         }
     }
@@ -101,6 +134,58 @@ fn read(child: &ChildStatus) -> (StatusView, String) {
         ..child.status.clone()
     };
     (status, child.id.clone())
+}
+
+/// Where one of a group's steps stands in the sync under way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InSync {
+    /// Turned off, or this sync does not reach it.
+    Outside,
+    /// It has work left in an open request, or is running.
+    Left,
+    /// It ran in this run and has no work left.
+    Complete,
+}
+
+impl InSync {
+    /// `run_state` is the step's state in the run under way, absent when
+    /// it has not run in it or no run is under way.
+    pub fn of(on: bool, has_work_left: bool, run_state: Option<RunState>) -> Self {
+        match run_state {
+            _ if !on => InSync::Outside,
+            _ if has_work_left => InSync::Left,
+            Some(s) if s.is_terminal() => InSync::Complete,
+            Some(_) => InSync::Left,
+            None => InSync::Outside,
+        }
+    }
+}
+
+/// How many of the steps this sync reaches it has finished, and how many
+/// it reaches; `None` when it reaches none.
+pub fn sync_progress(steps: &[InSync]) -> Option<(usize, usize)> {
+    let reached = steps.iter().filter(|s| **s != InSync::Outside).count();
+    let complete = steps.iter().filter(|s| **s == InSync::Complete).count();
+    (reached > 0).then_some((complete, reached))
+}
+
+/// What a group row says while it is busy: the word of the step it reads
+/// its status from, that step's name, and how far the sync has got
+/// through the group ("Running: Download · 1/3 complete"). `None` for a
+/// group at rest, which keeps its child's word alone.
+pub fn busy_label(
+    status: &StatusView,
+    step_name: &str,
+    progress: Option<(usize, usize)>,
+) -> Option<String> {
+    if !matches!(status.key.as_str(), "running" | "waiting" | "queued") {
+        return None;
+    }
+    let named = format!("{}: {step_name}", status.label);
+    Some(match progress {
+        Some((complete, reached)) => format!("{named} \u{b7} {complete}/{reached} complete"),
+        None => named,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -125,7 +210,7 @@ pub fn group_instant(children: &[ChildStamp]) -> Option<String> {
 }
 
 /// The steps a sync of the group starts at: its steps with no declared
-/// inputs, less any the loader dropped. `datalib-dag --sync` takes
+/// inputs, less any the loader dropped. `datalib-pipeline sync` takes
 /// exactly these, and everything downstream follows.
 pub fn group_seeds<T: Child>(children: &[T], is_dropped: impl Fn(&T) -> bool) -> Vec<String> {
     children
@@ -207,13 +292,13 @@ mod tests {
     }
     use ChildKind::{Applet, Step};
 
-    /// The scaffold files the `unified_document_index` applet under the
-    /// `unified_document_index` group; both are rows, and the grid keys rows by id.
+    /// The scaffold files the `unified_grid_and_search_index` applet under the
+    /// `unified_grid_and_search_index` group; both are rows, and the grid keys rows by id.
     #[test]
     fn group_row_key_cannot_collide_with_an_applet_that_shares_the_groups_id() {
         assert_ne!(
-            group_row_key("unified_document_index"),
-            "unified_document_index"
+            group_row_key("unified_grid_and_search_index"),
+            "unified_grid_and_search_index"
         );
     }
 
@@ -229,26 +314,99 @@ mod tests {
     #[test]
     fn pipeline_order_keeps_config_order_between_steps_that_do_not_read_each_other() {
         let out = pipeline_order(&[
-            step("u/grid_index", &["a/render_markdown"]),
-            step("u/qmd_aggregator", &["a/render_markdown"]),
+            step("u/unified_grid_and_search_index", &["a/render_markdown"]),
+            step("u/embedding_map", &["a/render_markdown"]),
         ]);
-        assert_eq!(ids(&out), ["u/grid_index", "u/qmd_aggregator"]);
+        assert_eq!(
+            ids(&out),
+            ["u/unified_grid_and_search_index", "u/embedding_map"]
+        );
     }
 
     #[test]
     fn pipeline_order_trails_the_applets_which_are_never_scheduled() {
         let out = pipeline_order(&[
             applet("u"),
-            step("u/qmd_aggregator", &[]),
-            step("u/grid_index", &[]),
+            step("u/embedding_map", &[]),
+            step("u/unified_grid_and_search_index", &[]),
         ]);
-        assert_eq!(ids(&out), ["u/qmd_aggregator", "u/grid_index", "u"]);
+        assert_eq!(
+            ids(&out),
+            ["u/embedding_map", "u/unified_grid_and_search_index", "u"]
+        );
     }
 
     #[test]
     fn pipeline_order_does_not_spin_on_a_cycle() {
         let out = pipeline_order(&[step("s/a", &["s/b"]), step("s/b", &["s/a"])]);
         assert_eq!(ids(&out), ["s/a", "s/b"]);
+    }
+
+    #[test]
+    fn a_step_is_complete_once_it_ran_in_this_run_and_has_no_work_left() {
+        use InSync::{Complete, Left, Outside};
+        assert_eq!(InSync::of(true, false, Some(RunState::Succeeded)), Complete);
+        assert_eq!(
+            InSync::of(true, false, Some(RunState::SkippedUpToDate)),
+            Complete
+        );
+        assert_eq!(InSync::of(true, false, Some(RunState::Failed)), Complete);
+        assert_eq!(InSync::of(true, false, Some(RunState::Running)), Left);
+        // Ran earlier in this run, and an open request has more for it.
+        assert_eq!(InSync::of(true, true, Some(RunState::Succeeded)), Left);
+        assert_eq!(InSync::of(true, true, None), Left);
+        assert_eq!(InSync::of(true, false, None), Outside);
+        assert_eq!(InSync::of(false, true, Some(RunState::Running)), Outside);
+    }
+
+    #[test]
+    fn sync_progress_counts_only_the_steps_the_sync_reaches() {
+        use InSync::{Complete, Left, Outside};
+        assert_eq!(
+            sync_progress(&[Complete, Left, Left, Outside]),
+            Some((1, 3))
+        );
+        assert_eq!(sync_progress(&[Left, Left, Left]), Some((0, 3)));
+        assert_eq!(sync_progress(&[Outside, Outside]), None);
+        assert_eq!(sync_progress(&[]), None);
+    }
+
+    /// A busy group said only "Running", leaving which step, and how far
+    /// the sync had got through the group, to the tooltip.
+    #[test]
+    fn a_busy_group_names_its_step_and_how_far_the_sync_has_got() {
+        let running = StatusView {
+            label: "Running".into(),
+            ..view("running", None, None)
+        };
+        assert_eq!(
+            busy_label(&running, "Download", Some((0, 3))).as_deref(),
+            Some("Running: Download \u{b7} 0/3 complete")
+        );
+        let queued = StatusView {
+            label: "Queued".into(),
+            ..view("queued", None, None)
+        };
+        assert_eq!(
+            busy_label(&queued, "Render markdown", Some((1, 3))).as_deref(),
+            Some("Queued: Render markdown \u{b7} 1/3 complete")
+        );
+        assert_eq!(
+            busy_label(&queued, "Render markdown", None).as_deref(),
+            Some("Queued: Render markdown")
+        );
+        for at_rest in [
+            "succeeded",
+            "failed",
+            "skipped_up_to_date",
+            "never_run",
+            "off",
+        ] {
+            assert_eq!(
+                busy_label(&view(at_rest, None, None), "Download", Some((3, 3))),
+                None
+            );
+        }
     }
 
     #[test]
@@ -345,6 +503,73 @@ mod tests {
         assert_eq!(got.1, "s/ingest");
     }
 
+    /// The demo, baked without its embed steps, read "Never run" on every
+    /// source beside "Synced seconds ago": a step that has never run
+    /// unsaid the sync its siblings had finished.
+    #[test]
+    fn group_status_passes_over_a_child_that_has_never_run() {
+        let got = group_status(&[
+            child("s/ingest", "succeeded", Step, None),
+            child("s/render_markdown", "succeeded", Step, None),
+            child("s/embed", "never_run", Step, None),
+        ])
+        .unwrap();
+        assert_eq!(got.0.key, "succeeded");
+        assert_eq!(got.1, "s/render_markdown");
+
+        let nothing_yet = group_status(&[
+            child("s/ingest", "never_run", Step, None),
+            child("s/embed", "never_run", Step, None),
+        ])
+        .unwrap();
+        assert_eq!(nothing_yet.0.key, "never_run");
+        assert_eq!(nothing_yet.1, "s/embed");
+    }
+
+    /// On the demo a source's Import had never run and held the error,
+    /// while its render and embed had run: the row read Succeeded, and a
+    /// green mark on its chip would have said more than that.
+    #[test]
+    fn group_status_is_never_run_when_a_step_never_ran_and_one_after_it_did() {
+        let got = group_status(&[
+            child("s/ingest", "never_run", Step, None),
+            child("s/render_markdown", "succeeded", Step, None),
+            child("s/embed", "succeeded", Step, None),
+        ])
+        .unwrap();
+        assert_eq!(got.0.key, "never_run");
+        assert_eq!(got.1, "s/ingest");
+    }
+
+    /// The group reads the worst of its steps, not its last: a download
+    /// the loop never saw end is not unsaid by the render after it.
+    #[test]
+    fn group_status_is_interrupted_or_not_loaded_over_a_later_success() {
+        for key in ["interrupted", "config_rejected"] {
+            let got = group_status(&[
+                child("s/ingest", key, Step, None),
+                child("s/render_markdown", "succeeded", Step, None),
+            ])
+            .unwrap();
+            assert_eq!(got.0.key, key);
+            assert_eq!(got.1, "s/ingest");
+        }
+    }
+
+    /// An applet trails the steps and is never scheduled, so its running
+    /// does not make an embed step the sync has not reached count.
+    #[test]
+    fn group_status_passes_over_a_never_run_step_followed_only_by_an_applet() {
+        let got = group_status(&[
+            child("s/ingest", "succeeded", Step, None),
+            child("s/embed", "never_run", Step, None),
+            child("s_view", "succeeded", Applet, None),
+        ])
+        .unwrap();
+        assert_eq!(got.0.key, "succeeded");
+        assert_eq!(got.1, "s/ingest");
+    }
+
     /// A source at rest with its embed step turned off read "Off", as
     /// though the whole source were, when everything it runs had
     /// succeeded.
@@ -352,13 +577,12 @@ mod tests {
     fn group_status_passes_over_a_child_that_is_turned_off() {
         let got = group_status(&[
             child("s/ingest", "succeeded", Step, None),
-            child("s/render_markdown", "succeeded", Step, None),
-            child("s/keyword_index", "skipped_up_to_date", Step, None),
+            child("s/render_markdown", "skipped_up_to_date", Step, None),
             child("s/embed", "off", Step, None),
         ])
         .unwrap();
         assert_eq!(got.0.key, "skipped_up_to_date");
-        assert_eq!(got.1, "s/keyword_index");
+        assert_eq!(got.1, "s/render_markdown");
 
         let failed = group_status(&[
             child("s/ingest", "failed", Step, None),
@@ -382,12 +606,12 @@ mod tests {
     #[test]
     fn group_status_reads_the_last_step_not_a_trailing_applet() {
         let got = group_status(&[
-            child("u/grid_index", "succeeded", Step, None),
-            child("u/qmd_aggregator", "skipped_up_to_date", Step, None),
+            child("u/unified_grid_and_search_index", "succeeded", Step, None),
+            child("u/embedding_map", "skipped_up_to_date", Step, None),
             child("u", "succeeded", Applet, None),
         ])
         .unwrap();
-        assert_eq!(got.1, "u/qmd_aggregator");
+        assert_eq!(got.1, "u/embedding_map");
     }
 
     #[test]
@@ -502,7 +726,13 @@ mod tests {
 
     #[test]
     fn group_seeds_is_empty_for_a_group_whose_steps_all_read_something() {
-        let got = group_seeds(&[step("u/grid_index", &["a/render_markdown"])], |_| false);
+        let got = group_seeds(
+            &[step(
+                "u/unified_grid_and_search_index",
+                &["a/render_markdown"],
+            )],
+            |_| false,
+        );
         assert!(got.is_empty());
     }
 

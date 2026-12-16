@@ -10,19 +10,22 @@
 //! `last_edited_time` they were read for, a user or a commented block at
 //! no version (read once). No table carries a stamp of its own.
 
+use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow as _;
-use datalib_etl::doltlite_raw::{self as dr, Migration};
+use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayloadRow as _};
+use datalib_etl::remote_media::{self, Text};
 use datalib_etl_macros::CasEdgeRow;
+use datalib_sql::{sql, sql_id, Sql};
 
 pub const PAGES: &str = "pages";
 pub const PAGE_MARKDOWN: &str = "page_markdown";
-pub const PAGE_COMMENTS: &str = "page_comments";
+pub const PAGE_COMMENTS: &str = "page_comments_listings";
 pub const COMMENTS: &str = "comments";
 pub const COMMENT_ANCHORS: &str = "comment_anchors";
 pub const USERS: &str = "users";
 pub const ATTACHMENTS: &str = "notion_attachments";
+pub const REMOTE_MEDIA: &str = "notion_remote_media";
 pub const TREE: &str = "tree";
-pub const LISTED_PAGES: &str = "listed_pages";
 
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
@@ -33,7 +36,9 @@ pub const DATA_TABLES: &[&str] = &[
     COMMENTS,
     COMMENT_ANCHORS,
     USERS,
+    account::TABLE,
     ATTACHMENTS,
+    REMOTE_MEDIA,
     TREE,
 ];
 
@@ -44,6 +49,10 @@ pub const DATA_TABLES: &[&str] = &[
 /// other table is owed against: a body, a comments listing and the
 /// users a page names are all owed by the page's `last_edited_time`.
 ///
+/// `in_trash` is whether Notion's trash holds the page now, as the trash
+/// pass last found. The payload's `in_trash` is the object as last
+/// returned, so a page deleted for good reads 0 here and true there.
+///
 /// PK choice: upstream Notion page UUID, dashed.
 pub const PAGES_DDL: &str = "CREATE TABLE IF NOT EXISTS pages (
     id TEXT PRIMARY KEY,
@@ -53,14 +62,8 @@ pub const PAGES_DDL: &str = "CREATE TABLE IF NOT EXISTS pages (
     created_time TEXT NULL,
     last_edited_time TEXT NULL,
     url TEXT NULL,
-    payload TEXT NULL
+    payload BLOB NULL
 )";
-
-pub const PAGES_LAST_EDITED_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS pages_last_edited ON pages(last_edited_time)";
-
-pub const PAGES_PARENT_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS pages_parent ON pages(parent_id)";
 
 /// `page_markdown` — the page body, as Notion's own enhanced markdown.
 ///
@@ -84,14 +87,14 @@ pub const PAGE_MARKDOWN_DDL: &str = "CREATE TABLE IF NOT EXISTS page_markdown (
     unresolved_block_ids TEXT NULL
 )";
 
-/// `page_comments` — one row per page whose comments have been listed,
+/// `page_comments_listings` — one row per page whose comments have been listed,
 /// keyed by the page. The row is only its id: what the listing is held
 /// at, the page's `last_edited_time` it was read for, is `held_version`
 /// in its sidecar, and a listing that failed is an attempt there. Its
 /// own row rather than the page's, so that the page being written again
 /// does not clear a listing that failed.
 pub const PAGE_COMMENTS_DDL: &str =
-    "CREATE TABLE IF NOT EXISTS page_comments (id TEXT PRIMARY KEY)";
+    "CREATE TABLE IF NOT EXISTS page_comments_listings (id TEXT PRIMARY KEY)";
 
 /// `comments` — one row per Notion comment UUID.
 ///
@@ -109,14 +112,14 @@ pub const COMMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS comments (
     page_id TEXT NULL,
     created_time TEXT NULL,
     last_edited_time TEXT NULL,
-    payload TEXT NULL
+    payload BLOB NULL
 )";
+
+/// A page's comments, which a complete listing of the page prunes.
+pub const COMMENTS_BY_PAGE: &str = "comments_page";
 
 pub const COMMENTS_PAGE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS comments_page ON comments(page_id)";
-
-pub const COMMENTS_DISCUSSION_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS comments_discussion ON comments(discussion_id)";
 
 /// `users` — one row per Notion user a page or a comment names.
 ///
@@ -131,7 +134,7 @@ pub const COMMENTS_DISCUSSION_INDEX_DDL: &str =
 pub const USERS_DDL: &str = "CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NULL,
-    payload TEXT NULL
+    payload BLOB NULL
 )";
 
 /// `comment_anchors` — the text a block-anchored comment hangs off.
@@ -221,7 +224,9 @@ pub fn tree_rows_of_pages_sql(filter: &str) -> String {
 /// the page, whose row stays a `page`. Its title is read as
 /// [`tree_rows_of_pages_sql`] reads it, so a held page's row written
 /// again from the search is unchanged.
-pub const TREE_ROW_OF_LISTED_PAGE_SQL: &str = "INSERT INTO tree \
+pub const TREE_ROW_OF_LISTED_PAGE_SQL: Sql = sql!(
+    "notion.insert_tree_row_of_listed_page",
+    "INSERT INTO tree \
         (id, kind, title, parent_type, parent_id, created_time) \
      VALUES (?, 'unmirrored_page', \
         (SELECT group_concat(json_extract(t.value, '$.plain_text'), '') \
@@ -231,19 +236,30 @@ pub const TREE_ROW_OF_LISTED_PAGE_SQL: &str = "INSERT INTO tree \
      ON CONFLICT(id) DO UPDATE SET \
         kind = CASE WHEN tree.kind = 'page' THEN 'page' ELSE excluded.kind END, \
         title = excluded.title, parent_type = excluded.parent_type, \
-        parent_id = excluded.parent_id, created_time = excluded.created_time";
+        parent_id = excluded.parent_id, created_time = excluded.created_time"
+);
 
-/// `listed_pages` — every page roots mode's search listed, at the
-/// `last_edited_time` it was listed at: what a page under a root is owed
+/// Writes the `tree` row of a page seen as a block, its title bound:
+/// an `unmirrored_page`, unless the store holds the page.
+pub const TREE_ROW_OF_PLACED_PAGE_SQL: Sql = sql!(
+    "notion.upsert_tree_row_of_placed_page",
+    "INSERT INTO tree \
+        (id, kind, title, parent_type, parent_id, created_time) \
+     VALUES (?, 'unmirrored_page', ?, ?, ?, ?) \
+     ON CONFLICT(id) DO UPDATE SET \
+        kind = CASE WHEN tree.kind = 'page' THEN 'page' ELSE excluded.kind END, \
+        title = excluded.title, parent_type = excluded.parent_type, \
+        parent_id = excluded.parent_id, created_time = excluded.created_time"
+);
+
+/// `listed_pages` — every page roots mode listed, by the walk down from
+/// the roots or by the search, at the `last_edited_time` it was listed at, its `version`: what a page under a root is owed
 /// against. Its own table, not a `tree` column, because `tree` changes
 /// only when a title or a parent does, and render reads it for every
 /// page under a parent.
 ///
 /// PK choice: the page's Notion id.
-pub const LISTED_PAGES_DDL: &str = "CREATE TABLE IF NOT EXISTS listed_pages (
-    id TEXT PRIMARY KEY,
-    last_edited_time TEXT NULL
-)";
+pub const LISTED_PAGES_DDL: &str = datalib_etl_web::listing_ddl!("listed_pages");
 
 /// The `ON CONFLICT` half of every `tree` write. Doltlite diffs by
 /// content, so a row written again unchanged names no change for render.
@@ -251,25 +267,45 @@ pub const TREE_UPDATE: &str = "kind = excluded.kind, title = excluded.title, \
     parent_type = excluded.parent_type, parent_id = excluded.parent_id, \
     created_time = excluded.created_time";
 
-/// `notion_attachments` — N:M edge between a page and a `cas_objects`
-/// blob, written with the body that names the file.
+/// `notion_attachments` — a file a page (`owner_id`) holds, written with
+/// the body that names it.
 ///
-/// `ref_id` is the attachment's **slot**: the unsigned URL, query
+/// `name` is the attachment's **slot**: the unsigned URL, query
 /// string discarded. That is the one identifier upstream keeps stable —
 /// the signature rotates hourly and the bytes can be replaced in place
 /// — so it is what both the stored markdown and this edge are keyed on.
-/// `blake3` is null until the CAS write lands; an edge without bytes is
-/// what the attachment loop owes.
-///
-/// PK choice: the synthesized `{owning_id}#{ref_id}` every CAS edge
-/// table uses.
+/// An edge without bytes is what the attachment loop owes.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "notion_attachments")]
 pub struct NotionAttachmentRow {
     pub id: String,
-    pub page_id: String,
-    pub ref_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
+}
+
+/// `notion_remote_media` — an edge from a page to an image or a video its
+/// body loads from another host (`datalib_etl::remote_media`), keyed by
+/// the URL as it is fetched. Listed with the body; `blake3` is NULL until
+/// a person lets it load and the download fetches it. An upload is an
+/// attachment, never one of these.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "notion_remote_media")]
+pub struct NotionRemoteMediaRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
+/// The remote media a stored body loads, as its download lists them and
+/// its render points them at their keys: what the shared reader finds in
+/// its markdown, less its uploads' slots.
+pub fn remote_urls(markdown: &str) -> Vec<String> {
+    remote_media::urls(Text::Markdown, markdown)
+        .into_iter()
+        .filter(|url| !super::slots::is_slot(url))
+        .collect()
 }
 
 /// The page and the slot of an attachment edge's key.
@@ -290,7 +326,115 @@ pub const LADDER: &[Migration] = &[
         name: "every page held has its row in tree",
         apply: |conn| Box::pin(pages_into_the_tree(conn)),
     },
+    Migration {
+        version: 3,
+        name: "a body whose holes this build can do better with is owed",
+        apply: |conn| Box::pin(bodies_with_holes_are_owed(conn)),
+    },
+    Migration {
+        version: 4,
+        name: "the remote media each held body loads",
+        apply: |conn| Box::pin(list_remote_media(conn)),
+    },
+    Migration {
+        version: 5,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 6,
+        name: "self_identity becomes account, keyed by the bot's id",
+        apply: |conn| {
+            Box::pin(async move {
+                account::carry_into_account(conn, "self_identity").await?;
+                account::rekey_me(conn, "id").await
+            })
+        },
+    },
+    Migration {
+        version: 7,
+        name: "a kept listing's stamp is its version; page_comments is page_comments_listings",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::rename_columns(conn, "listed_pages", &[("last_edited_time", "version")])
+                    .await?;
+                dr::rename_record_table(conn, "page_comments", PAGE_COMMENTS).await
+            })
+        },
+    },
 ];
+
+/// Rung 5.
+const UNREAD_INDEXES: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "dropping pages_parent",
+        sql: "DROP INDEX IF EXISTS pages_parent",
+    },
+    dr::Statement {
+        what: "dropping pages_last_edited",
+        sql: "DROP INDEX IF EXISTS pages_last_edited",
+    },
+    dr::Statement {
+        what: "dropping comments_discussion",
+        sql: "DROP INDEX IF EXISTS comments_discussion",
+    },
+];
+
+/// Rung 4. A held body is not asked for again until its page is edited,
+/// so the remote media of each one is listed here, from the markdown the
+/// store holds.
+async fn list_remote_media(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    remote_media::add_tables::<NotionRemoteMediaRow>(conn).await?;
+    let bodies: Vec<(String, Option<String>)> = sql!(
+        "notion.migrate_remote_media.list_bodies",
+        "SELECT id, markdown FROM page_markdown"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut tx = sqlx::Connection::begin(&mut *conn).await?;
+    for (id, markdown) in bodies {
+        let urls = remote_urls(markdown.as_deref().unwrap_or(""));
+        remote_media::list::<NotionRemoteMediaRow>(&mut tx, &id, &urls, false).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Rung 3. A held body is not asked for again until its page is edited,
+/// so one stored before holes were filled in place, and links kept, would
+/// stay as it is and report nothing. Those bodies are read again once.
+async fn bodies_with_holes_are_owed(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let rows: Vec<(String, Option<String>, Option<String>)> = sql!(
+        "notion.migrate_holes.list_bodies_with_holes",
+        "SELECT id, markdown, unresolved_block_ids FROM page_markdown \
+         WHERE markdown LIKE '%<unknown%' \
+            OR (unresolved_block_ids IS NOT NULL AND unresolved_block_ids NOT IN ('', '[]'))"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, markdown, unresolved) in rows {
+        let unresolved: serde_json::Value = unresolved
+            .and_then(|u| serde_json::from_str(&u).ok())
+            .unwrap_or_default();
+        let body = super::markdown::parse(&serde_json::json!({
+            "markdown": markdown,
+            "unresolved_block_ids": unresolved,
+        }));
+        if body.has_holes_that_matter() {
+            sql!(
+                "notion.migrate_holes.mark_body_owed",
+                "UPDATE page_markdown_bookkeeping SET held_version = NULL WHERE id = ?"
+            )
+            .query()
+            .bind(&id)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    Ok(())
+}
 
 /// Rung 2. A store from before `tree` holds pages whose rows it lacks,
 /// and a search walk past them never lists them again; each gets its
@@ -299,19 +443,26 @@ pub const LADDER: &[Migration] = &[
 async fn pages_into_the_tree(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     for ddl in [TREE_DDL.to_string(), dr::bookkeeping_ddl_for(TREE)] {
         // Audited: this module's own DDL.
-        sqlx::query(sqlx::AssertSqlSafe(ddl))
+        Sql::dynamic(sql_id!("notion.migrate_tree.create_tree_tables"), ddl)
+            .query()
             .execute(&mut *conn)
             .await?;
     }
     // Audited: a constant filter.
-    sqlx::query(sqlx::AssertSqlSafe(tree_rows_of_pages_sql("true")))
-        .execute(&mut *conn)
-        .await?;
-    let (now, offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
-    sqlx::query(
-        "INSERT INTO tree_bookkeeping (id, attempt_count, fetched_at_utc, tz_offset) \
-         SELECT id, 0, ?, ? FROM tree WHERE true ON CONFLICT(id) DO NOTHING",
+    Sql::dynamic(
+        sql_id!("notion.migrate_tree.place_all_pages_in_tree"),
+        tree_rows_of_pages_sql("true"),
     )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    let (now, offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+    sql!(
+        "notion.migrate_tree.hold_all_tree_rows",
+        "INSERT INTO tree_bookkeeping (id, attempt_count, fetched_at_utc, tz_offset) \
+         SELECT id, 0, ?, ? FROM tree WHERE true ON CONFLICT(id) DO NOTHING"
+    )
+    .query()
     .bind(&now)
     .bind(&offset)
     .execute(&mut *conn)
@@ -328,9 +479,11 @@ async fn pages_into_the_tree(conn: &mut sqlx::SqliteConnection) -> anyhow::Resul
 /// held).
 async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     let has = |table: &'static str| {
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+        sql!(
+            "notion.migrate_held.table_exists",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)"
         )
+        .query_scalar::<bool>()
         .bind(table)
     };
     for ddl in [
@@ -339,22 +492,27 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
         datalib_etl_web::coverage::DDL.to_string(),
     ] {
         // Audited: this module's own DDL.
-        sqlx::query(sqlx::AssertSqlSafe(ddl))
+        Sql::dynamic(sql_id!("notion.migrate_held.create_comment_tables"), ddl)
+            .query()
             .execute(&mut *conn)
             .await?;
     }
     for table in [PAGES, PAGE_MARKDOWN] {
-        let has_column: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = 'held_version')",
+        let has_column: bool = sql!(
+            "notion.migrate_held.has_held_version_column",
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = 'held_version')"
         )
+        .query_scalar()
         .bind(format!("{table}_bookkeeping"))
         .fetch_one(&mut *conn)
         .await?;
         if !has_column {
             // Audited: `table` is one of this module's constants.
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "ALTER TABLE {table}_bookkeeping ADD COLUMN held_version TEXT NULL"
-            )))
+            Sql::dynamic(
+                sql_id!("notion.migrate_held.add_held_version_column"),
+                format!("ALTER TABLE {table}_bookkeeping ADD COLUMN held_version TEXT NULL"),
+            )
+            .query()
             .execute(&mut *conn)
             .await?;
         }
@@ -364,44 +522,54 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
 
     // A stub without an object is nothing the new listing knows of.
     if problems {
-        sqlx::query(
+        sql!(
+            "notion.migrate_held.delete_problems_of_stubs",
             "DELETE FROM problems WHERE scope_kind = ? \
-             AND scope_key IN (SELECT 'pages:' || id FROM pages WHERE payload IS NULL)",
+             AND scope_key IN (SELECT 'pages:' || id FROM pages WHERE payload IS NULL)"
         )
+        .query()
         .bind(datalib_problems::ScopeKind::Entity.as_str())
         .execute(&mut *conn)
         .await?;
     }
-    sqlx::query(
-        "DELETE FROM pages_bookkeeping WHERE id IN (SELECT id FROM pages WHERE payload IS NULL)",
+    sql!(
+        "notion.migrate_held.delete_stub_sidecars",
+        "DELETE FROM pages_bookkeeping WHERE id IN (SELECT id FROM pages WHERE payload IS NULL)"
     )
+    .query()
     .execute(&mut *conn)
     .await?;
-    sqlx::query("DELETE FROM pages WHERE payload IS NULL")
-        .execute(&mut *conn)
-        .await?;
+    sql!(
+        "notion.migrate_held.delete_page_stubs",
+        "DELETE FROM pages WHERE payload IS NULL"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
 
     // Comments were listed with the page, so a page is held for them
     // unless its row says the listing failed, or the credential could
     // not read comments at all.
     let forbidden = problems
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM problems WHERE scope_key = 'listing:comments')",
+        && sql!(
+            "notion.migrate_held.comments_listing_forbidden",
+            "SELECT EXISTS(SELECT 1 FROM problems WHERE scope_key = 'listing:comments')"
         )
+        .query_scalar::<bool>()
         .fetch_one(&mut *conn)
         .await?;
     if !forbidden {
-        sqlx::query(
-            "INSERT INTO page_comments (id) \
+        sql!(
+            "notion.migrate_held.list_comments_of_pages",
+            "INSERT INTO page_comments_listings (id) \
              SELECT p.id FROM pages p LEFT JOIN pages_bookkeeping b ON b.id = p.id \
-             WHERE b.last_error IS NULL OR b.last_error NOT LIKE 'comments: %'",
+             WHERE b.last_error IS NULL OR b.last_error NOT LIKE 'comments: %'"
         )
+        .query()
         .execute(&mut *conn)
         .await?;
-        sqlx::query(
-            "INSERT INTO page_comments_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
-             SELECT p.id, 0, ?, p.last_edited_time FROM page_comments c JOIN pages p ON p.id = c.id",
-        )
+        sql!("notion.migrate_held.hold_page_comments", "INSERT INTO page_comments_listings_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
+             SELECT p.id, 0, ?, p.last_edited_time FROM page_comments_listings c JOIN pages p ON p.id = c.id").query()
         .bind(&now)
         .execute(&mut *conn)
         .await?;
@@ -409,38 +577,46 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
 
     // Every page with an object is held at its last_edited_time, and
     // the failures its row carried are owed listings now.
-    sqlx::query(
+    sql!(
+        "notion.migrate_held.hold_pages",
         "INSERT INTO pages_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
          SELECT id, 0, ?, last_edited_time FROM pages WHERE true \
          ON CONFLICT(id) DO UPDATE SET held_version = excluded.held_version, \
             fetched_at_utc = COALESCE(pages_bookkeeping.fetched_at_utc, excluded.fetched_at_utc), \
-            last_error = NULL",
+            last_error = NULL"
     )
+    .query()
     .bind(&now)
     .execute(&mut *conn)
     .await?;
     if problems {
-        sqlx::query("DELETE FROM problems WHERE scope_kind = ? AND scope_key LIKE 'pages:%'")
-            .bind(datalib_problems::ScopeKind::Entity.as_str())
-            .execute(&mut *conn)
-            .await?;
+        sql!(
+            "notion.migrate_held.delete_page_problems",
+            "DELETE FROM problems WHERE scope_kind = ? AND scope_key LIKE 'pages:%'"
+        )
+        .query()
+        .bind(datalib_problems::ScopeKind::Entity.as_str())
+        .execute(&mut *conn)
+        .await?;
     }
 
     // A body is held at the stamp its row carried; a stub that never
     // fetched carried none and stays owed.
-    sqlx::query(
-        "INSERT INTO page_markdown_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
+    sql!("notion.migrate_held.hold_page_markdown", "INSERT INTO page_markdown_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
          SELECT id, 0, ?, source_last_edited_time FROM page_markdown \
          WHERE source_last_edited_time IS NOT NULL \
          ON CONFLICT(id) DO UPDATE SET held_version = excluded.held_version, \
-            fetched_at_utc = COALESCE(page_markdown_bookkeeping.fetched_at_utc, excluded.fetched_at_utc)",
-    )
+            fetched_at_utc = COALESCE(page_markdown_bookkeeping.fetched_at_utc, excluded.fetched_at_utc)").query()
     .bind(&now)
     .execute(&mut *conn)
     .await?;
-    sqlx::query("ALTER TABLE page_markdown DROP COLUMN source_last_edited_time")
-        .execute(&mut *conn)
-        .await?;
+    sql!(
+        "notion.migrate_held.drop_source_edited_column",
+        "ALTER TABLE page_markdown DROP COLUMN source_last_edited_time"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
 
     for (table, sql) in [
         (
@@ -453,7 +629,10 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
         ),
     ] {
         if has(table).fetch_one(&mut *conn).await? {
-            sqlx::query(sql).execute(&mut *conn).await?;
+            Sql::dynamic(sql_id!("notion.migrate_held.forget_workspace_cursors"), sql)
+                .query()
+                .execute(&mut *conn)
+                .await?;
         }
     }
     Ok(())
@@ -464,20 +643,19 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         PAGES_DDL.to_string(),
-        PAGES_LAST_EDITED_INDEX_DDL.to_string(),
-        PAGES_PARENT_INDEX_DDL.to_string(),
         PAGE_MARKDOWN_DDL.to_string(),
         PAGE_COMMENTS_DDL.to_string(),
         COMMENTS_DDL.to_string(),
         COMMENTS_PAGE_INDEX_DDL.to_string(),
-        COMMENTS_DISCUSSION_INDEX_DDL.to_string(),
         COMMENT_ANCHORS_DDL.to_string(),
         USERS_DDL.to_string(),
+        AccountRow::ddl(),
         TREE_DDL.to_string(),
         LISTED_PAGES_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),
     ];
     out.extend(NotionAttachmentRow::all_ddl());
+    out.extend(NotionRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }

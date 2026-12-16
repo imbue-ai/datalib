@@ -12,6 +12,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_garmin::ingest::daily_path;
 
 use crate::prune_gate::{status, Account, TODAY};
+use datalib_sql::test_sql;
 
 const DISPLAY_NAME: &str = "jean-luc.picard";
 
@@ -36,8 +37,10 @@ async fn a_failed_day_behind_the_resume_point_is_fetched_again_and_only_it() {
     assert_eq!(s2.errors, 0, "{}", s2.line());
     assert!(a.problems().await.is_empty(), "{:?}", a.problems().await);
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_daily WHERE id = 'sleep#2369-04-03'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_daily WHERE id = 'sleep#2369-04-03'"
+        ))
+        .await,
         1
     );
 
@@ -62,12 +65,12 @@ async fn the_default_window_stays_where_the_first_run_put_it() {
     // default window opens on it; `until` keeps the walk inside the
     // fixture.
     let first_day = "2369-04-03";
-    let first_run = chrono::NaiveDate::parse_from_str(first_day, "%Y-%m-%d").unwrap()
-        + chrono::Duration::days(365);
+    let first_run =
+        datalib_time::parse_day(first_day).unwrap() + jiff::SignedDuration::from_hours(24 * 365);
     a.spec["since"] = first_day.into();
     a.resynthesize();
     a.api.since = None;
-    a.api.until = Some(TODAY.format("%Y-%m-%d").to_string());
+    a.api.until = Some(TODAY.to_string());
     a.api.metrics = Some(vec!["sleep".into()]);
     a.answer(
         &daily_path("sleep", DISPLAY_NAME, first_day),
@@ -79,14 +82,16 @@ async fn the_default_window_stays_where_the_first_run_put_it() {
     assert_eq!(a.problems().await.keys().collect::<Vec<_>>(), [&key]);
 
     a.resynthesize();
-    let s2 = a.run_on(first_run + chrono::Duration::days(3)).await;
+    let s2 = a
+        .run_on(first_run + jiff::SignedDuration::from_hours(24 * 3))
+        .await;
     assert_eq!(s2.errors, 0, "{}", s2.line());
     assert!(a.problems().await.is_empty(), "{:?}", a.problems().await);
     assert_eq!(
-        a.count(
+        a.count(test_sql!(
             "SELECT COUNT(*) FROM garmin_daily_bookkeeping \
              WHERE id = 'sleep#2369-04-03' AND last_error IS NULL AND fetched_at_utc IS NOT NULL"
-        )
+        ))
         .await,
         1,
         "the failed day was fetched again, not just forgotten"
@@ -154,7 +159,8 @@ async fn a_failed_activity_detail_is_fetched_again_though_the_listing_did_not_ch
     );
 }
 
-/// Asks the step to stop the moment the walk announces one unit of work.
+/// Requests a stop on `stop` when the walk sets its progress message to
+/// `message`.
 pub(crate) struct StopAt {
     pub(crate) message: &'static str,
     pub(crate) stop: StopFlag,
@@ -168,9 +174,9 @@ impl ProgressSink for StopAt {
     }
 }
 
-/// A stop mid-walk makes every request after it fail at once. Those
-/// failures used to be recorded as fetch failures of ten days of every
-/// remaining metric.
+/// A stop mid-walk makes every request after it fail at once. Guards
+/// against recording those failures as fetch failures of ten days of
+/// every remaining metric.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_is_no_problem_and_the_days_after_it_are_fetched_next_run() {
     let a = Account::tng();
@@ -187,28 +193,33 @@ async fn a_stop_is_no_problem_and_the_days_after_it_are_fetched_next_run() {
     assert_eq!(s.errors, 0, "{}", s.line());
     assert!(a.problems().await.is_empty(), "{:?}", a.problems().await);
     assert_eq!(
-        a.count(
+        a.count(test_sql!(
             "SELECT COUNT(*) FROM garmin_daily \
              WHERE metric = 'sleep' AND calendar_date <= '2369-04-04'"
-        )
+        ))
         .await,
         4,
         "the days fetched before the stop are stored"
     );
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_daily WHERE metric = 'sleep'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_daily WHERE metric = 'sleep'"
+        ))
+        .await,
         4,
         "and no day after it"
     );
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_daily WHERE metric = 'stress'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_daily WHERE metric = 'stress'"
+        ))
+        .await,
         0,
         "a metric after the stop is not walked"
     );
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_weigh_ins").await,
+        a.count(test_sql!("SELECT COUNT(*) FROM garmin_weigh_ins"))
+            .await,
         0,
         "a phase after the stop is not started"
     );
@@ -217,8 +228,10 @@ async fn a_stop_is_no_problem_and_the_days_after_it_are_fetched_next_run() {
     assert_eq!(s.errors, 0, "{}", s.line());
     assert!(a.problems().await.is_empty());
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_daily WHERE metric = 'sleep'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_daily WHERE metric = 'sleep'"
+        ))
+        .await,
         15
     );
 }
@@ -247,12 +260,12 @@ async fn a_changed_activity_whose_detail_refetch_fails_is_fetched_again() {
     assert_eq!((s3.errors, s3.activities_fetched), (0, 1), "{}", s3.line());
     assert_eq!(
         a.count(
-            "SELECT COUNT(*) FROM garmin_activity_details d \
+            test_sql!("SELECT COUNT(*) FROM garmin_activity_details d \
              JOIN garmin_activities a ON a.id = d.id \
              JOIN garmin_activity_details_bookkeeping b \
                ON b.id = d.id AND b.held_version = a.listing_hash \
              WHERE d.id = '17010413001' \
-               AND json_extract(json(d.payload), '$.activityName') = 'Holodeck run: Dixon Hill, again'"
+               AND json_extract(json(d.payload), '$.activityName') = 'Holodeck run: Dixon Hill, again'")
         )
         .await,
         1,
@@ -296,7 +309,11 @@ async fn a_widened_since_is_walked_once_though_one_day_keeps_failing() {
         "the listing reaches back to the new start: {}",
         s2.line()
     );
-    assert_eq!(a.count("SELECT COUNT(*) FROM garmin_weigh_ins").await, 4);
+    assert_eq!(
+        a.count(test_sql!("SELECT COUNT(*) FROM garmin_weigh_ins"))
+            .await,
+        4
+    );
 
     let s3 = a.run().await;
     assert_eq!(s3.errors, 1, "{}", s3.line());

@@ -101,6 +101,17 @@
       ],
       "topic_id": "N4",
       "message_id": "AAAATenFwd/N4/N4"
+    },
+    {
+      "creator": {
+        "name": "Ship's Computer",
+        "user_type": "Bot"
+      },
+      "created_date": "Sunday, March 9, 2025 at 11:00:00 PM PST",
+      "text": "Reminder: Ten Forward closes at 0100 hours.",
+      "secondary_message_key": "INT:PN-170100000000000000005:0123456789abcdef",
+      "topic_id": "N5",
+      "message_id": "AAAATenFwd/N5/N5"
     }
   ]
 }

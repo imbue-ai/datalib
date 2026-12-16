@@ -20,7 +20,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpRequest,
+    json_api_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpRequest,
     HttpResponse, HttpService, LatchkeySettings, Retryability,
 };
 use datalib_etl_web::owed::{self, BatchError, Fetched, Fetcher, Listed, Outcome};
@@ -31,7 +31,7 @@ use super::db::RawDb;
 use super::schema_raw::{
     calendly_uuid, AccountRow, CalendarRow, CalendlyEventRow, CalendlyInviteesRow,
 };
-use super::{FetchSummary, Window};
+use super::{summarized, FetchSummary, Window};
 
 pub const HTTP_SERVICE: HttpService = HttpService::Calendly;
 pub const BASE: &str = "https://api.calendly.com";
@@ -48,14 +48,21 @@ pub struct FetchOptions {
     pub latchkey: LatchkeySettings,
     pub progress: Progress,
     pub control: DownloadControl,
-    /// Seals as pages land, when the step driver hands one over.
+    /// Told after each page is stored, so it seals when a seal is due;
+    /// the processor passes the one `RunCtx::run_store` gives it.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| sync(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        summarized(found.clone(), sync(opts, found))
+    })
+    .await
 }
 
 /// The signed-in user, as `/users/me` describes them.
@@ -131,15 +138,19 @@ async fn sync(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
 
     opts.progress.set_message("reading the Calendly account");
     let me = me(lk, &mut summary).await?;
-    db.upsert_account(&AccountRow {
-        id: ACCOUNT_ID.into(),
-        method: "calendly".into(),
-        server_url: Some(BASE.into()),
-        principal_href: Some(me.uri.clone()),
-        login: me.email.clone(),
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: ACCOUNT_ID.into(),
+            method: "calendly".into(),
+            server_url: Some(BASE.into()),
+            principal_href: Some(me.uri.clone()),
+            login: me.email.clone(),
+        },
+        found.now(),
+    )
     .await?;
-    db.upsert_calendars(&[calendar_row(&me)]).await?;
+    db.upsert_calendars(&[calendar_row(&me)], found.now())
+        .await?;
     // A token for someone else: the other user's meetings go.
     summary.events_deleted += db
         .delete_calendars_not_in(ACCOUNT_ID, std::slice::from_ref(&me.uuid))
@@ -154,6 +165,7 @@ async fn sync(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
         window: opts.window.as_ref(),
         stop,
         sealer: opts.sealer.as_ref(),
+        now: found.now(),
     };
     match listing.run(&mut summary).await {
         Ok(None) => {}
@@ -175,6 +187,7 @@ async fn sync(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
         lk,
         stop,
         requests: AtomicUsize::new(0),
+        now: found.now(),
     };
     let drained = owed::drain(
         &owed::Loop {
@@ -240,6 +253,7 @@ struct Listing<'a> {
     window: Option<&'a Window>,
     stop: &'a StopFlag,
     sealer: Option<&'a Sealer>,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 impl Listing<'_> {
@@ -297,7 +311,7 @@ impl Listing<'_> {
             }
             let last = next.is_none();
             let mut tx = self.db.pool().begin().await.context("begin a page")?;
-            RawDb::upsert_calendly_events_in_tx(&mut tx, &rows).await?;
+            RawDb::upsert_calendly_events_in_tx(&mut tx, &rows, self.now).await?;
             let mut wrote = rows.len() as u64;
             let held_back = (unidentified > 0).then(|| {
                 format!(
@@ -350,6 +364,7 @@ struct Invitees<'a> {
     lk: &'a LatchkeySettings,
     stop: &'a StopFlag,
     requests: AtomicUsize,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 #[async_trait]
@@ -389,7 +404,7 @@ impl Fetcher<Vec<Value>> for Invitees<'_> {
                 _ => None,
             })
             .collect();
-        RawDb::upsert_calendly_invitees_in_tx(tx, &rows).await
+        RawDb::upsert_calendly_invitees_in_tx(tx, &rows, self.now).await
     }
 }
 
@@ -457,7 +472,7 @@ async fn get_json(url: &str, lk: &LatchkeySettings) -> Result<Value> {
 /// Calendly says when a rate limit lifts in `X-RateLimit-Reset`, in
 /// seconds, rather than `Retry-After`.
 fn retryability(resp: &HttpResponse) -> Retryability {
-    match default_retryability(resp) {
+    match json_api_retryability(resp) {
         Retryability::Retry { retry_after: None } if resp.status == 429 => Retryability::Retry {
             retry_after: resp
                 .header("x-ratelimit-reset")
@@ -507,8 +522,8 @@ mod tests {
     #[test]
     fn the_listing_asks_for_one_user_soonest_first_in_the_window() {
         let window = Window {
-            start: chrono::NaiveDate::from_ymd_opt(2026, 3, 1),
-            end: chrono::NaiveDate::from_ymd_opt(2026, 4, 1),
+            start: Some(jiff::civil::date(2026, 3, 1)),
+            end: Some(jiff::civil::date(2026, 4, 1)),
         };
         let url = events_url(
             "https://api.calendly.com/users/PICARD",

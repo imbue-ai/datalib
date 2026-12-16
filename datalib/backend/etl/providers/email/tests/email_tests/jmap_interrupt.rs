@@ -19,6 +19,7 @@ use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 
 use crate::jmap_tape::{Account, Email, Tape, HOST};
+use datalib_sql::test_sql;
 
 /// What the download mirrors, what upstream listed, and the state
 /// tokens. Not the `_bookkeeping` sidecars (attempt counts and stamps,
@@ -32,9 +33,10 @@ pub const MIRRORED: &[&str] = &[
     "emails",
     "email_mailboxes",
     "email_keywords",
+    "read_marks",
     "email_blobs",
     "listed_messages",
-    "listed_whole",
+    "messages_listings",
     "thread_members",
     "sync_scope_state",
 ];
@@ -43,10 +45,11 @@ pub const MIRRORED: &[&str] = &[
 pub async fn contents(db: &RawDb) -> Result<String> {
     let mut out = dump_tables(db.pool(), MIRRORED).await?;
     out.push_str("== held\n");
-    let held: Vec<(String, String)> = sqlx::query_as(
+    let held: Vec<(String, String)> = test_sql!(
         "SELECT id, held_version FROM listed_messages_bookkeeping
-         WHERE held_version IS NOT NULL ORDER BY id",
+         WHERE held_version IS NOT NULL ORDER BY id"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await?;
     for (id, version) in held {
@@ -66,7 +69,7 @@ pub fn copy_store(earlier: &Path, dir: &Path) -> Result<()> {
 
 struct Jmap {
     playback: PathBuf,
-    /// A store an earlier run left, which every run of this rig starts
+    /// A store an earlier run left, which every run of this harness starts
     /// from in place of an empty one.
     earlier: Option<PathBuf>,
 }
@@ -138,6 +141,9 @@ fn before() -> Account {
                 mailboxes,
                 thread: format!("T{}", 1 + (n - 1) / 20),
                 flagged: false,
+                seen: true,
+                muted: false,
+                preview: format!("Preview of log {}", id(n)),
             },
         );
     }
@@ -157,6 +163,9 @@ fn after() -> Account {
             mailboxes: vec!["MB1".into()],
             thread: "T3".into(),
             flagged: false,
+            seen: true,
+            muted: false,
+            preview: "Preview of log M56".into(),
         },
     );
     a.emails.get_mut("M03").unwrap().mailboxes = vec!["MB3".into()];

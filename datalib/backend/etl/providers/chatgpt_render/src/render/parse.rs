@@ -1,16 +1,11 @@
-//! Port of `src/ingest/providers/openai/parse.py`. Reads the doltlite
-//! database written by [`datalib_etl_chatgpt::ingest`] (or, when no DB is present,
-//! the legacy JSON tree under
-//! `me.json` + `conversations.json` + `conversations/<id>.json`) and
-//! flattens it into typed rows.
+//! Reads the doltlite database written by [`datalib_etl_chatgpt::ingest`]
+//! and flattens it into typed rows.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl_chat_common::BlobsAt;
 use datalib_etl_render::inputs::{Inputs, RawRange};
@@ -23,14 +18,7 @@ use super::sentinels::clean_text;
 use datalib_etl_chatgpt::ingest::db::{db_path_for, LoadedConversation, LoadedRaw};
 use datalib_etl_chatgpt::ingest::image_asset_file_id;
 use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
-
-/// SQL projection that maps a ChatGPT `file_id` to its CAS blake3.
-/// Render reads a batch of conversations' bytes through it.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT file_id AS ref_id, blake3,
-           NULL AS content_type, NULL AS upstream_name
-      FROM chatgpt_attachments
-     WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL";
+use datalib_sql::sql;
 
 #[derive(Debug, Clone)]
 pub struct OAAccountRow {
@@ -120,8 +108,8 @@ pub struct ShreddedConversation {
     pub content_parts: Vec<OAContentPartRow>,
 }
 
-/// Result of the dolt_diff scan. Travels alongside the parsed bag so
-/// render can advance the cursor + log timing without a second
+/// Result of the dolt_diff scan. Returned with the parsed conversations
+/// so render can advance the cursor and log timing without a second
 /// round-trip.
 #[derive(Debug, Clone, Default)]
 pub struct ScanResult {
@@ -131,9 +119,6 @@ pub struct ScanResult {
     /// conversation (first run, a non-doltlite db, or
     /// `dolt_diff_<table>` unavailable).
     pub render: Option<HashSet<String>>,
-    /// Bucket keys the driver found stale whose conversation row is
-    /// gone — declared with nothing so their pages go.
-    pub gone: Vec<String>,
     /// The HEAD commit hash at scan time, ready to stamp into the
     /// render cursor on success. `None` if `dolt_log()` was
     /// unavailable; cursor stays unwritten.
@@ -146,10 +131,6 @@ pub struct ScanResult {
 pub struct ParsedChatGPTApi {
     pub accounts: Vec<OAAccountRow>,
     pub conversations: Vec<ChatGPTConversation>,
-    /// Count of conversations `dolt_diff` reported as unchanged.
-    /// Reported into the render summary so the orchestrator's
-    /// progress accounting stays accurate.
-    pub docs_skipped: usize,
     /// Scan diagnostics propagated up to render so it can write the
     /// cursor + log elapsed_ms.
     pub scan: ScanResult,
@@ -160,7 +141,25 @@ pub struct ParsedChatGPTApi {
     /// Where render reads the conversations' attachment bytes, a batch
     /// at a time. `None` for the legacy JSON tree, which has none.
     pub blobs_at: Option<BlobsAt>,
+    /// Every project or custom GPT a stored conversation was held in,
+    /// whichever conversations this pass renders.
+    pub gizmos: Vec<String>,
 }
+
+/// Each `gizmo_id` the conversations' payloads name, found by a seek past
+/// the one before it in `conversations_by_gizmo`, which reads no payload.
+const GIZMOS_SQL: datalib_sql::Sql = sql!(
+    "chatgpt_render.list_gizmos",
+    "WITH RECURSIVE g(id) AS (
+        SELECT min(json_extract(payload, '$.gizmo_id'))
+          FROM conversations INDEXED BY conversations_by_gizmo
+        UNION ALL
+        SELECT (SELECT min(json_extract(payload, '$.gizmo_id'))
+                  FROM conversations INDEXED BY conversations_by_gizmo
+                 WHERE json_extract(payload, '$.gizmo_id') > g.id)
+          FROM g WHERE g.id IS NOT NULL)
+     SELECT id FROM g WHERE id IS NOT NULL"
+);
 
 impl ParsedChatGPTApi {
     /// What the grid's Account column shows for one `me.id`: the email
@@ -183,8 +182,8 @@ fn epoch_to_iso(v: &Value) -> Option<String> {
         Value::Number(n) => {
             let secs = n.as_f64()?;
             let micros = (secs * 1_000_000.0).round() as i64;
-            let dt: DateTime<Utc> = DateTime::from_timestamp_micros(micros)?;
-            Some(dt.format("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string())
+            let at = jiff::Timestamp::from_microsecond(micros).ok()?;
+            Some(at.strftime("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string())
         }
         _ => None,
     }
@@ -497,43 +496,27 @@ fn content_parts(message_id: &str, content: Option<&Value>) -> Vec<OAContentPart
     rows
 }
 
-pub fn parse_api_dir(path: &Path, source_id: &str) -> Result<ParsedChatGPTApi> {
-    parse(path, source_id, RawRange::cold())
-}
-
-pub fn parse(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<ParsedChatGPTApi> {
+pub fn parse(path: &Path, range: RawRange<'_>) -> Result<ParsedChatGPTApi> {
     let db_path = db_path_for(path);
     if db_path.exists() {
-        return parse_doltlite(&db_path, source_id, range);
+        return parse_doltlite(&db_path, range);
     }
-    if path.is_dir() {
-        return parse_api_json_dir(path);
-    }
-    // No store and no legacy tree: this source has never been
-    // downloaded. That is the normal state of every source in a
-    // freshly scaffolded config, not an error — render nothing and
-    // succeed. A store that exists but can't be read still fails
-    // above. See docs/dev/step_protocol.md, "Rendering a source with
-    // no data".
+    // No store: this source has never been downloaded. That is the
+    // normal state of every source in a freshly scaffolded config, not
+    // an error, so render nothing and succeed. A store that exists but
+    // can't be read still fails above. See docs/dev/step_protocol.md,
+    // "Rendering a source with no data".
     Ok(ParsedChatGPTApi::default())
 }
 
-fn parse_doltlite(
-    db_path: &Path,
-    source_id: &str,
-    range: RawRange<'_>,
-) -> Result<ParsedChatGPTApi> {
+fn parse_doltlite(db_path: &Path, range: RawRange<'_>) -> Result<ParsedChatGPTApi> {
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
-            .block_on(async move { parse_doltlite_async(db_path, source_id, range).await })
+            .block_on(async move { parse_doltlite_async(db_path, range).await })
     })
 }
 
-async fn parse_doltlite_async(
-    db_path: &Path,
-    source_id: &str,
-    range: RawRange<'_>,
-) -> Result<ParsedChatGPTApi> {
+async fn parse_doltlite_async(db_path: &Path, range: RawRange<'_>) -> Result<ParsedChatGPTApi> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
     // has been committed here to render: emptiness, not a reason to read
     // the working set.
@@ -544,7 +527,7 @@ async fn parse_doltlite_async(
         return Ok(ParsedChatGPTApi::default());
     };
     let reader_commit = reader.pin().commit().to_string();
-    let parsed = parse_open(&reader, source_id, range).await;
+    let parsed = parse_open(&reader, range).await;
     // Closed, not dropped: render opens this store again for the bytes.
     reader.close().await;
     let mut parsed = parsed?;
@@ -557,39 +540,37 @@ async fn parse_doltlite_async(
 
 async fn parse_open(
     reader: &datalib_etl::doltlite_raw::Reader,
-    source_id: &str,
     range: RawRange<'_>,
 ) -> Result<ParsedChatGPTApi> {
     let pool = reader.pool().clone();
     let pin = reader.pin().clone();
 
-    // Load `me` + `conversations` payloads (filtered if Phase 1
+    // Load the account and the conversations (filtered if Phase 1
     // narrowed the set).
-    let (me_row_id, me) = load_me_payload(&pool).await?;
+    let (account_id, account) = datalib_etl::account::load(&pool).await?.unzip();
     let mut unparsed: Vec<Unparsed> = Vec::new();
     let all_convs = load_conversations(&pool, &mut unparsed).await?;
-    let total_convs = all_convs.len();
-    let scan = scan_diff(&pool, source_id, range, &pin, &all_convs).await?;
+    let scan = scan_diff(&pool, range, &pin).await?;
 
-    let (filtered, docs_skipped): (Vec<LoadedConversation>, usize) = match &scan.render {
-        None => (all_convs, 0usize),
-        Some(changed) => {
-            let kept: Vec<LoadedConversation> = all_convs
-                .into_iter()
-                .filter(|c| changed.contains(&c.id))
-                .collect();
-            let skipped = total_convs.saturating_sub(kept.len());
-            (kept, skipped)
-        }
+    let filtered: Vec<LoadedConversation> = match &scan.render {
+        None => all_convs,
+        Some(changed) => all_convs
+            .into_iter()
+            .filter(|c| changed.contains(&c.id))
+            .collect(),
     };
 
     let raw = LoadedRaw {
-        me,
+        account,
         conversations: filtered,
     };
 
     let mut parsed = parse_loaded(raw);
-    parsed.docs_skipped = docs_skipped;
+    parsed.gizmos = GIZMOS_SQL
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .context("list the projects and custom GPTs")?;
     parsed.scan = scan;
     parsed.unparsed.append(&mut unparsed);
 
@@ -601,9 +582,9 @@ async fn parse_open(
         .map(|conv| collect_attachment_ref_ids(&conv.upstream_payload))
         .collect();
     for (conv, refs) in parsed.conversations.iter_mut().zip(&refs_by_conv) {
-        // Every page's account column comes off the one `me` row.
-        if let Some(me_id) = &me_row_id {
-            conv.inputs.read("me", me_id);
+        // Every page's account column comes off the account row.
+        if let Some(id) = &account_id {
+            conv.inputs.read(datalib_etl::account::TABLE, id);
         }
         for file_id in refs {
             conv.inputs.read(
@@ -662,37 +643,25 @@ fn collect_attachment_ref_ids(payload: &Value) -> Vec<String> {
     out
 }
 
-/// The `me` row's primary key and payload, or neither.
-async fn load_me_payload(pool: &SqlitePool) -> Result<(Option<String>, Option<Value>)> {
-    let row = sqlx::query("SELECT id, json(payload) AS payload FROM me ORDER BY id LIMIT 1")
-        .fetch_optional(pool)
-        .await
-        .context("select me")?;
-    let Some(row) = row else {
-        return Ok((None, None));
-    };
-    let id: Option<String> = row.try_get("id").context("me id")?;
-    let s: Option<String> = row.try_get("payload").context("me payload")?;
-    Ok((id, s.and_then(|t| serde_json::from_str::<Value>(&t).ok())))
-}
-
 async fn load_conversations(
     pool: &SqlitePool,
     unparsed: &mut Vec<Unparsed>,
 ) -> Result<Vec<LoadedConversation>> {
-    let rows = sqlx::query(
+    let rows = sql!(
+        "chatgpt_render.load_conversations",
         "SELECT c.id, json(c.payload) AS payload, b.fetched_at_utc
            FROM conversations c
            LEFT JOIN conversations_bookkeeping b ON b.id = c.id
           WHERE c.payload IS NOT NULL
-          ORDER BY c.id",
+          ORDER BY c.id"
     )
+    .query()
     .fetch_all(pool)
     .await
     .context("select conversations")?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         let payload_str = match r.try_get::<String, _>("payload") {
             Ok(s) => s,
             Err(e) => {
@@ -718,27 +687,26 @@ async fn load_conversations(
 
 /// Phase 1: union over the per-table dolt_diff vtabs to project
 /// touched conversation ids. A renamed account reaches every page
-/// through the `me` row each one declared, so nothing fans out.
+/// through the `me` row each one declared, so the scan needs no
+/// `fanout_query`.
 async fn scan_diff(
     pool: &SqlitePool,
-    source_id: &str,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
-    conversations: &[LoadedConversation],
 ) -> Result<ScanResult> {
-    let scan = datalib_etl::doltlite_raw::scan_buckets(
+    let scan = datalib_etl::doltlite_raw::scan_render_units(
         pool,
         range.cursor,
         pin,
         &datalib_etl::doltlite_raw::DiffScanSpec {
-            global_fanout_tables: &[],
-            bucket_query: "
+            fanout_query: None,
+            render_unit_query: "
                 SELECT DISTINCT conversation_id FROM (
                     SELECT coalesce(to_id, from_id) AS conversation_id
                       FROM dolt_diff_conversations
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
-                    SELECT coalesce(to_conversation_id, from_conversation_id)
+                    SELECT coalesce(to_owner_id, from_owner_id)
                       FROM dolt_diff_chatgpt_attachments
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                 )
@@ -747,23 +715,8 @@ async fn scan_diff(
         },
     )
     .await?;
-    // The driver names buckets by the minted page uuid; the load wants
-    // the upstream id.
-    let by_key: HashMap<String, &str> = conversations
-        .iter()
-        .map(|c| {
-            (
-                super::ids::conversation(source_id, &c.id).uuid,
-                c.id.as_str(),
-            )
-        })
-        .collect();
-    let narrowed = range.narrow_by(scan.render.as_ref(), |key| {
-        by_key.get(key).map(|id| id.to_string())
-    });
     Ok(ScanResult {
-        render: narrowed.render,
-        gone: narrowed.gone,
+        render: range.narrow(scan.render.as_ref()),
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
     })
@@ -773,7 +726,7 @@ async fn scan_diff(
 /// the doltlite DB.
 pub fn parse_loaded(raw: LoadedRaw) -> ParsedChatGPTApi {
     let mut out = ParsedChatGPTApi::default();
-    let account_id = if let Some(me) = raw.me.as_ref() {
+    let account_id = if let Some(me) = raw.account.as_ref() {
         let id_opt = me.get("id").and_then(Value::as_str).map(String::from);
         if let Some(id) = id_opt.clone() {
             out.accounts.push(OAAccountRow {
@@ -804,91 +757,6 @@ pub fn parse_loaded(raw: LoadedRaw) -> ParsedChatGPTApi {
         });
     }
     out
-}
-
-/// Legacy fallback: walk a `me.json` / `conversations.json` /
-/// `conversations/<id>.json` tree. Kept for the in-crate TNG fixture
-/// used by the render golden test, which we'd rather not regenerate as
-/// a binary doltlite_db every time the source data changes.
-pub fn parse_api_json_dir(api_dir: &Path) -> Result<ParsedChatGPTApi> {
-    let mut out = ParsedChatGPTApi::default();
-
-    let me_path = api_dir.join("me.json");
-    let mut account_id: Option<String> = None;
-    if me_path.exists() {
-        let me: Value = serde_json::from_str(&fs::read_to_string(&me_path)?)
-            .with_context(|| format!("parsing {}", me_path.display()))?;
-        if let Some(id) = me.get("id").and_then(Value::as_str) {
-            account_id = Some(id.to_string());
-            out.accounts.push(OAAccountRow {
-                account_id: id.to_string(),
-                email: me.get("email").and_then(Value::as_str).map(String::from),
-                name: me.get("name").and_then(Value::as_str).map(String::from),
-                raw_json: me,
-            });
-        }
-    }
-
-    let listing_path = api_dir.join("conversations.json");
-    let mut listing_by_id: HashMap<String, Value> = HashMap::new();
-    if listing_path.exists() {
-        let v: Value = serde_json::from_str(&fs::read_to_string(&listing_path)?)
-            .with_context(|| format!("parsing {}", listing_path.display()))?;
-        if let Value::Array(items) = v {
-            for item in items {
-                if let Some(id) = item.get("id").and_then(Value::as_str) {
-                    listing_by_id.insert(id.to_string(), item);
-                }
-            }
-        }
-    }
-
-    let convs_dir = api_dir.join("conversations");
-    if !convs_dir.is_dir() {
-        return Ok(out);
-    }
-    let mut files: Vec<_> = fs::read_dir(&convs_dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-        .collect();
-    files.sort();
-    for f in files {
-        let Ok(body) = fs::read_to_string(&f) else {
-            continue;
-        };
-        let Ok(d): Result<Value, _> = serde_json::from_str(&body) else {
-            continue;
-        };
-        let Some(d_obj) = d.as_object() else { continue };
-        let cid = d_obj
-            .get("conversation_id")
-            .and_then(Value::as_str)
-            .or_else(|| d_obj.get("id").and_then(Value::as_str))
-            .map(String::from)
-            .unwrap_or_else(|| {
-                f.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string()
-            });
-        let listing_row = listing_by_id.get(&cid).cloned();
-        let Some(mut conv) = build_conv_row(&d, listing_row.as_ref(), &account_id) else {
-            continue;
-        };
-        // The legacy reader keys off the file name when the JSON
-        // didn't carry an `id`/`conversation_id` — preserve that shape.
-        if conv.conversation_id.is_empty() {
-            conv.conversation_id = cid;
-        }
-        out.conversations.push(ChatGPTConversation {
-            conv,
-            upstream_payload: d,
-            inputs: Inputs::default(),
-        });
-    }
-
-    Ok(out)
 }
 
 /// Build the `OAConversationRow` metadata for one upstream payload.
@@ -1047,7 +915,7 @@ mod no_data_tests {
     /// "Rendering a source with no data".
     #[test]
     fn parse_missing_source_returns_empty_silently() {
-        let parsed = parse(Path::new("/this/does/not/exist"), "src", RawRange::cold()).unwrap();
+        let parsed = parse(Path::new("/this/does/not/exist"), RawRange::cold()).unwrap();
         assert!(parsed.conversations.is_empty());
         assert!(parsed.accounts.is_empty());
     }

@@ -21,6 +21,7 @@ use crate::carddav_playback::{
     account_fixtures, card, cards, fixture, multistatus, resource, xml, BOOK, BRIDGE_V1, BRIDGE_V2,
     HOST,
 };
+use datalib_sql::test_sql;
 
 /// What the download mirrors and what upstream listed; not the
 /// `_bookkeeping` sidecars, whose attempt counts a run that was cut off
@@ -31,17 +32,18 @@ const TABLES: &[&str] = &[
     "contacts",
     "contact_group_members",
     "contact_categories",
-    "dav_resources",
+    "listed_dav_resources",
     "dav_unconfirmed",
 ];
 
 async fn contents(db: &RawDb) -> Result<String> {
     let mut out = dump_tables(db.pool(), TABLES).await?;
     out.push_str("== held\n");
-    let held: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+    let held: Vec<(String, bool, Option<String>)> = test_sql!(
         "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-         FROM dav_resources_bookkeeping ORDER BY id",
+         FROM listed_dav_resources_bookkeeping ORDER BY id"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await?;
     for (id, fetched, version) in held {
@@ -175,6 +177,7 @@ impl Rig for Carddav {
                 ..Default::default()
             },
             sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         });
         playback::scope(&self.playback, download).await.map(|_| ())
     }

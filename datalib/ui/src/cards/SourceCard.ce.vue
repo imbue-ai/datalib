@@ -1,31 +1,34 @@
 <script setup lang="ts">
 // One source as one card: its row of the Sources table at the top — its
-// chip, status, size and actions — then two tabs. Documents is its browse
-// grid (the search, with the columns that suit its type). Sync is each
-// step's row under the group's, each with its own toolbar and charts over
-// the run — what it has queued and done, the warnings and errors it
-// logged, what it weighs — and the group's log at the bottom. The rows
-// and their actions are the Sources table's (`GET /api/manage/rows`,
+// chip, status and size — then each step's row under the group's, each with its charts over the run — what it has
+// queued and done, the warnings and errors it logged, what it weighs —
+// and the group's log at the bottom. A row's actions are its chip's menu.
+// What the source holds is its data under Data, a `nodeView` of its own.
+// The rows are the Sources table's (`GET /api/manage/rows`,
 // `rowActions.ts`); the series are `GET /api/manage/groups/{id}/dashboard`.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Directive } from "vue";
-import { UNIFIED_DOCUMENT_INDEX, type Dashboard, type ManageResponse, type ManageRow } from "@/api";
+import {
+  UNIFIED_GRID_AND_SEARCH_INDEX,
+  type Dashboard,
+  type InvocationInfo,
+  type ManageResponse,
+  type ManageRow,
+  type RunInfo,
+} from "@/api";
 import { useApi } from "./cardApi";
-import { rowMenu, type MenuAction } from "@/config/rowMenu";
-import { isDesktopApp, revealActionLabel } from "@/desktop";
+import { isDesktopApp } from "@/desktop";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { formatShortStamp, formatStamp } from "@/config/timeFormat";
 import { formatBytes } from "@/config/bytes";
 import RunLogPanel from "@/components/RunLogPanel.ce.vue";
 import TimeChart from "./TimeChart.ce.vue";
 import { groupCharts, groupSpan, stepCharts, type Chart } from "./dashboardCharts";
-import { groupBrowseOpts, menuTarget, rowActions, withBrowse, type ActionRow } from "./rowActions";
+import { rowActions, withBrowse, type ActionRow } from "./rowActions";
 import { renderBadges, renderQuantity, renderStatus } from "./cellRenderers";
-import { sourceCardOpts, type SourceTab, type SourceViewOpts } from "./cardSources";
-import { uriFromEntity } from "./chipLinks";
+import { logSource, sourceCardOpts, type SourceViewOpts } from "./cardSources";
 import EntityChip from "./EntityChip.ce.vue";
-import GridCard from "./GridCard.ce.vue";
 import { logLineSource } from "./libs/logLineView";
-import { TOPIC_CARD_REOPENED, type CardCtx, type CardReopenedPayload } from "./types";
+import type { CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx; opts: SourceViewOpts }>();
 const api = useApi();
@@ -36,11 +39,11 @@ props.ctx.setHelp(`
 <p>One source — or the index — as one card. The top is the whole group, as
 its row in the Sources table reads: its status, how much is <b>queued</b>
 across its steps and when that is done (<b>ETA</b>, at the pace work has
-come off the queues lately), its size, and the same actions as its row.</p>
-<p><b>Documents</b> is what the source holds, as the search shows it, with
-the columns that suit its type: search, sort and open them here.</p>
-<p><b>Sync</b> has one section per step, each with its own toolbar — the
-same actions as its row — and its charts.</p>
+come off the queues lately) and its size. Right-click its name for the
+same menu as its row.</p>
+<p>Below it is one section per step, each with its charts. Right-click a
+step's name for the same menu as its row. What the source holds is under
+<b>Data</b> in the Library.</p>
 <p>The charts cover one run: the newest the group took part in, or the one
 picked above. Each metric a step reports is a running total over the run
 (API requests, rows written, checkpoints sealed); <b>queued</b> is how
@@ -49,23 +52,14 @@ log lines of those levels; <b>size on disk</b> is its tree. Every chart
 shares the run's time axis: hover one and the others read the same
 instant. While the run goes, the charts follow it.</p>
 <p><b>Log</b> at the bottom opens the group's lines from that run, as the
-log card shows them; double-click a line to open it beside this card. Edit,
-rename, remove and compare are on the Sources card's row menu.</p>
+log card shows them; double-click a line to open it beside this card.</p>
 `);
 
-/// Why this card does not edit a row: the form needs the config's text,
-/// which the Sources card holds.
-const EDIT_ELSEWHERE = "Edit settings from the Sources card";
-/// Menu entries this card leaves out: the ones that need that text, and
-/// the one that opens this card.
-const NOT_HERE: MenuAction[] = ["edit", "rename", "remove", "compare", "dashboard"];
-
 const canReveal = isDesktopApp();
-const revealLabel = revealActionLabel();
 
 // ── State ────────────────────────────────────────────────────────────
 
-type State = { run: string | null; logOpen: boolean; tab: SourceTab | null; docs: string };
+type State = { run: string | null; logOpen: boolean };
 
 function readState(): State {
   try {
@@ -73,27 +67,17 @@ function readState(): State {
     return {
       run: typeof s.run === "string" ? s.run : null,
       logOpen: !!s.logOpen,
-      tab: s.tab === "documents" || s.tab === "sync" ? s.tab : null,
-      docs: typeof s.docs === "string" ? s.docs : "",
     };
   } catch {
-    return { run: null, logOpen: false, tab: null, docs: "" };
+    return { run: null, logOpen: false };
   }
 }
 const initial = readState();
 /// The run picked, or null to follow the newest.
 const pickedRun = ref<string | null>(initial.run);
 const logOpen = ref(initial.logOpen);
-/// The tab asked for: kept from last time, else what the card source
-/// says — a step asks for its section of Sync — else the documents.
-const tab = ref<SourceTab>(
-  initial.tab ?? props.opts.tab ?? (props.opts.step ? "sync" : "documents"),
-);
-/// The documents grid's own state (its query, columns, selection), kept
-/// inside this card's.
-const docsState = ref(initial.docs);
-watch([pickedRun, logOpen, tab, docsState], ([run, open, t, docsKept]) => {
-  props.ctx.host.setState(JSON.stringify({ run, logOpen: open, tab: t, docs: docsKept }));
+watch([pickedRun, logOpen], ([run, open]) => {
+  props.ctx.host.setState(JSON.stringify({ run, logOpen: open }));
 });
 
 const manage = ref<ManageResponse | null>(null);
@@ -120,41 +104,6 @@ watch(groupRow, (g) => {
   if (g) props.ctx.setTitle(g.name.label);
 });
 
-/// What the Documents tab shows: the source's Browse, with the columns
-/// that suit its type; null for a group that has no documents, whose card
-/// is its sync alone.
-const docs = computed(() => (groupRow.value ? groupBrowseOpts(groupRow.value) : null));
-const shownTab = computed<SourceTab>(() => (docs.value ? tab.value : "sync"));
-/// Whether the Documents tab has shown yet: its grid mounts then.
-const docsSeen = ref(false);
-watch(
-  shownTab,
-  (t) => {
-    if (t === "documents") docsSeen.value = true;
-  },
-  { immediate: true },
-);
-
-/// The documents grid is a card of its own drawn inside this one: it opens
-/// what it opens beside this card, keeps its state inside this card's, and
-/// leaves the title and help to this card.
-const docsCtx: CardCtx = {
-  cardId: `${props.ctx.cardId}:documents`,
-  cardType: "searchView",
-  initialState: initial.docs,
-  setTitle: () => {},
-  setHelp: () => {},
-  bus: props.ctx.bus,
-  host: {
-    openCards: (...sources) => props.ctx.host.openCards(...sources),
-    hrefFor: (...sources) => props.ctx.host.hrefFor(...sources),
-    setState: (state) => (docsState.value = state),
-    setSource: () => {},
-    becomeComposite: () => {},
-    close: () => {},
-  },
-};
-
 const actions = rowActions<ActionRow>({
   api,
   host: props.ctx.host,
@@ -167,16 +116,6 @@ const actions = rowActions<ActionRow>({
     await Promise.all([loadRows(fresh), loadDashboard()]);
   },
 });
-
-function toolbar(row: ActionRow) {
-  return rowMenu([menuTarget(row, EDIT_ELSEWHERE)], { canReveal, revealLabel }).filter(
-    (e) => e.separator || !NOT_HERE.includes(e.action),
-  );
-}
-
-async function runEntry(action: MenuAction, row: ActionRow) {
-  await actions.runMenuAction(action, [row]);
-}
 
 // ── The run and its time axis ────────────────────────────────────────
 
@@ -206,9 +145,28 @@ const topCharts = computed(() =>
 const logCount = (s: { warnings: unknown[]; errors: unknown[] } | null) =>
   s ? { warnings: s.warnings.length, errors: s.errors.length } : null;
 
-function runLabel(r: { started_at_utc: string; finished_at_utc: string | null }): string {
+/// A run in the picker: who asked, when, and how it stands. A run an
+/// older Datalib recorded says so.
+function runLabel(r: RunInfo): string {
   const when = formatShortStamp(r.started_at_utc);
-  return r.finished_at_utc ? when : `${when} (running)`;
+  const by = r.by ? ` · ${r.by}` : "";
+  const state = r.finished_at_utc ? (r.outcome ? ` · ${r.outcome}` : "") : " (running)";
+  const old = r.old ? " · from an older Datalib" : "";
+  return `${when}${by}${state}${old}`;
+}
+
+/// The invocations the run shown started, oldest first: each step's
+/// processes for it, a streaming one's one per seal it read.
+const invocations = ref<InvocationInfo[]>([]);
+const invocationsOf = (step: string) => invocations.value.filter((i) => i.step === step);
+
+function openInvocationLog(i: InvocationInfo) {
+  props.ctx.host.open(
+    logSource({
+      run: run.value?.run_id ?? null,
+      q: `min_level:info invocation:${i.invocation_id}`,
+    }),
+  );
 }
 
 // ── Loading ──────────────────────────────────────────────────────────
@@ -229,8 +187,10 @@ async function loadDashboard() {
   const seq = ++dashSeq;
   try {
     const d = await api.fetchGroupDashboard(group, pickedRun.value);
+    const started = d.run && !d.run.old ? await api.fetchInvocations(d.run.run_id) : [];
     if (seq !== dashSeq) return;
     dash.value = d;
+    invocations.value = started;
     loadError.value = null;
   } catch (e) {
     loadError.value = (e as Error).message;
@@ -311,30 +271,17 @@ watch([wantedStep, panels], async ([id]) => {
   keepStepInView(id);
 });
 
-/// Show what a source's card source asks of this card: a step's section
-/// of Sync, or a tab.
+/// Show what a source's card source asks of this card: a step's section.
 function show(asked: SourceViewOpts) {
-  if (asked.step) {
-    tab.value = "sync";
-    wantedStep.value = asked.step;
-  } else if (asked.tab) {
-    tab.value = asked.tab;
-  }
+  if (asked.step) wantedStep.value = asked.step;
 }
-
-/// Opened again while open: show what the new open asks for.
-const stopReopened = props.ctx.bus.subscribe(TOPIC_CARD_REOPENED, (payload) => {
-  const p = payload as CardReopenedPayload;
-  const asked = p.cardId === props.ctx.cardId ? sourceCardOpts(p.source) : null;
-  if (asked) show(asked);
-});
 
 /// A chip on this card asking for a card: this source's card is this one,
 /// so its own chips show their part of it here; anything else opens beside.
 function openFromChip(source: string) {
   const asked = sourceCardOpts(source);
   if (asked?.group === group) show(asked);
-  else props.ctx.host.openCards(source);
+  else props.ctx.host.open(source);
 }
 let unsubscribe: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
@@ -373,7 +320,6 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  stopReopened();
   unsubscribe?.();
   if (clock) clearInterval(clock);
   if (dashTimer) clearTimeout(dashTimer);
@@ -388,8 +334,7 @@ onUnmounted(() => {
     </p>
 
     <p v-if="manage && !groupRow" class="sd-msg bad">
-      The config has no group <code>{{ group }}</code
-      >.
+      The config has no group <code>{{ group }}</code>.
     </p>
 
     <!-- The group: its row, read across its steps. -->
@@ -397,7 +342,7 @@ onUnmounted(() => {
       <header class="sd-head">
         <span class="sd-name">
           <EntityChip
-            :uri="uriFromEntity('group', group)"
+            :uri="groupRow.node ?? undefined"
             :shown="groupRow.name.label"
             quiet
             :open-card="openFromChip"
@@ -405,8 +350,16 @@ onUnmounted(() => {
           <span
             v-if="groupRow.problems.length"
             v-cell="renderBadges('problems', groupRow.problems)"
-            title="Double-click the counts for the problems"
-            @dblclick="actions.openProblems(groupRow, `${UNIFIED_DOCUMENT_INDEX}/problems`)"
+            :title="
+              groupRow.problems_query
+                ? 'Double-click the counts for the problems'
+                : 'Double-click the counts for the log'
+            "
+            @dblclick="
+              groupRow.problems_query
+                ? actions.openProblems(groupRow, `${UNIFIED_GRID_AND_SEARCH_INDEX}/problems`)
+                : actions.openStepLog(groupRow)
+            "
           />
         </span>
         <span v-cell="renderStatus(groupRow.status)" class="sd-status" />
@@ -415,6 +368,10 @@ onUnmounted(() => {
         <div>
           <dt>ETA</dt>
           <dd v-cell="renderQuantity(groupRow.eta)" />
+        </div>
+        <div v-if="groupRow.owed.value !== null">
+          <dt>Owed</dt>
+          <dd v-cell="renderQuantity(groupRow.owed)" />
         </div>
         <div v-if="groupRow.items.value !== null" :title="groupRow.items.detail ?? ''">
           <dt>Items</dt>
@@ -425,53 +382,9 @@ onUnmounted(() => {
           <dd>{{ formatBytes(groupRow.disk.value) }}</dd>
         </div>
       </dl>
-      <nav class="sd-tools" aria-label="Group actions">
-        <template v-for="(e, i) in toolbar(groupRow)" :key="i">
-          <span v-if="e.separator" class="sd-tools-gap" />
-          <button
-            v-else
-            class="sd-btn"
-            :class="{ danger: e.action === 'reset' || e.action === 'stop' }"
-            :disabled="busy || !!e.disabled"
-            :title="e.disabled ?? e.name"
-            @click="runEntry(e.action, groupRow)"
-          >
-            {{ e.name }}
-          </button>
-        </template>
-      </nav>
     </article>
 
-    <!-- What the source holds, and how it syncs: one tab each. A group
-         with no documents is its sync alone, with no tabs. -->
-    <nav v-if="groupRow && docs" class="sd-tabs" role="tablist" aria-label="Source">
-      <button
-        role="tab"
-        class="sd-tab"
-        :aria-selected="shownTab === 'documents'"
-        @click="tab = 'documents'"
-      >
-        Documents
-      </button>
-      <button role="tab" class="sd-tab" :aria-selected="shownTab === 'sync'" @click="tab = 'sync'">
-        Sync
-      </button>
-    </nav>
-
-    <!-- Mounted the first time it shows, then kept: the grid sizes itself
-         to a box it can measure, and keeps its query when hidden. -->
-    <div v-if="docs && docsSeen" v-show="shownTab === 'documents'" class="sd-docs">
-      <GridCard
-        :ctx="docsCtx"
-        :q="docs.q"
-        :columns="docs.columns"
-        :name="docs.name"
-        :view="docs.view"
-        one-source
-      />
-    </div>
-
-    <div v-show="shownTab === 'sync'" class="sd-sync">
+    <div class="sd-sync">
       <!-- The run the charts cover, and the whole group's charts over it. -->
       <section v-if="groupRow" class="sd-section sd-run-charts">
         <dl v-if="dash" class="sd-stats">
@@ -517,7 +430,7 @@ onUnmounted(() => {
         <header class="sd-head">
           <span class="sd-name">
             <EntityChip
-              :uri="uriFromEntity('step', row.id)"
+              :uri="row.node ?? undefined"
               :shown="row.name.label"
               short
               quiet
@@ -530,27 +443,16 @@ onUnmounted(() => {
             <span v-cell="renderQuantity(row.queue)" />
             <span class="sd-inline-key">ETA</span>
             <span v-cell="renderQuantity(row.eta)" />
+            <template v-if="row.owed.value !== null">
+              <span class="sd-inline-key">Owed</span>
+              <span v-cell="renderQuantity(row.owed)" />
+            </template>
             <template v-if="row.disk.value !== null">
               <span class="sd-inline-key">Size</span>
               <span :title="row.disk.detail ?? ''">{{ formatBytes(row.disk.value) }}</span>
             </template>
           </span>
         </header>
-        <nav class="sd-tools" :aria-label="`${row.name.label} actions`">
-          <template v-for="(e, i) in toolbar(row)" :key="i">
-            <span v-if="e.separator" class="sd-tools-gap" />
-            <button
-              v-else
-              class="sd-btn"
-              :class="{ danger: e.action === 'reset' || e.action === 'stop' }"
-              :disabled="busy || !!e.disabled"
-              :title="e.disabled ?? e.name"
-              @click="runEntry(e.action, row)"
-            >
-              {{ e.name }}
-            </button>
-          </template>
-        </nav>
         <p v-if="step?.msg && step.state === 'running'" class="sd-note">{{ step.msg }}</p>
         <p v-if="step?.error" class="sd-note bad">{{ step.error }}</p>
         <p v-if="!step || !step.in_run" class="sd-empty">Not in this run.</p>
@@ -581,6 +483,20 @@ onUnmounted(() => {
           <p v-if="charts.length === 0" class="sd-empty">
             This step reported no numbers in this run.
           </p>
+          <ul v-if="invocationsOf(row.id).length" class="sd-invocations">
+            <li v-for="i in invocationsOf(row.id)" :key="i.invocation_id" class="sd-note">
+              <button
+                class="sd-link"
+                :title="`Show the log of invocation ${i.invocation_id}`"
+                @click="openInvocationLog(i)"
+              >
+                {{ formatShortStamp(i.started_at_utc) }}</button>{{
+                i.verb ? ` · --${i.verb}` : ""
+              }}
+              · {{ i.state }}<template v-if="i.attempt > 1"> · {{ i.attempt }} attempts</template
+              ><template v-if="i.error"> · {{ i.error }}</template>
+            </li>
+          </ul>
         </template>
       </article>
 
@@ -599,8 +515,8 @@ onUnmounted(() => {
             :run-id="run.run_id"
             :step="null"
             :initial-query="`group:${group}`"
-            @line-opened="(seq: number) => ctx.host.openCards(logLineSource(seq))"
-            @open-card="(source: string) => ctx.host.openCards(source)"
+            @line-opened="(seq: number) => ctx.host.open(logLineSource(seq))"
+            @open-card="(source: string) => ctx.host.open(source)"
           />
         </div>
       </details>
@@ -615,8 +531,8 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
 }
-/* The card fills its box: the group's strip and the tabs stay put, the
-   documents grid takes the rest, and the sync scrolls on its own. */
+/* The card fills its box: the group's strip stays put, and the sync
+   scrolls on its own. */
 .sd {
   height: 100%;
   box-sizing: border-box;
@@ -630,13 +546,6 @@ onUnmounted(() => {
 .sd > * {
   flex: none;
 }
-.sd-docs {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin: 0 -12px;
-}
 .sd-sync {
   flex: 1 1 auto;
   min-height: 0;
@@ -645,24 +554,6 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 10px;
   padding-bottom: 16px;
-}
-.sd-tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--datalib-border);
-}
-.sd-tab {
-  font: inherit;
-  color: var(--datalib-muted);
-  background: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 4px 10px;
-  cursor: pointer;
-}
-.sd-tab[aria-selected="true"] {
-  color: var(--datalib-fg);
-  border-bottom-color: var(--datalib-accent);
 }
 .sd-section {
   border: 1px solid var(--datalib-border);
@@ -733,36 +624,6 @@ onUnmounted(() => {
   border-radius: var(--datalib-radius);
   max-width: 260px;
 }
-.sd-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-}
-.sd-tools-gap {
-  width: 8px;
-}
-.sd-btn {
-  font: inherit;
-  font-size: var(--datalib-font-size-small);
-  padding: 2px 8px;
-  border: 1px solid var(--datalib-border);
-  border-radius: var(--datalib-radius);
-  background: var(--datalib-bg);
-  color: var(--datalib-fg);
-  cursor: pointer;
-}
-.sd-btn:hover:not(:disabled) {
-  background: var(--datalib-hover);
-}
-.sd-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.sd-btn.danger:hover:not(:disabled) {
-  border-color: var(--datalib-log-error);
-  color: var(--datalib-log-error);
-}
 .sd-charts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -772,6 +633,19 @@ onUnmounted(() => {
   margin: 0;
   color: var(--datalib-muted);
   font-size: var(--datalib-font-size-small);
+}
+.sd-invocations {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sd-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--datalib-accent);
+  font: inherit;
+  cursor: pointer;
 }
 .sd-empty {
   margin: 0;

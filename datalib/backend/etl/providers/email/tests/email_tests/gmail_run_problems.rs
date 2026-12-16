@@ -15,6 +15,7 @@ use crate::support::{
     gmail_get_url, gmail_history_url, gmail_list_url, gmail_message, inbox_label, put_gmail,
     put_gmail_account, put_gmail_all_mail, put_gmail_response, Mirror,
 };
+use datalib_sql::test_sql;
 
 const PICARD: &str = "18c9f2a1b2c3d701";
 const RIKER: &str = "18c9f2a1b2c3d702";
@@ -51,8 +52,8 @@ async fn a_message_that_would_not_store_stays_owed() {
     );
     let second = run(&m, |_| {}).await.expect("second run");
     assert_eq!(
-        second.quota_units_spent, 64,
-        "profile, labels, history and the one message, whole: {second:?}"
+        second.quota_units_spent, 69,
+        "profile, labels, history, the muted search and the one message, whole: {second:?}"
     );
     assert_eq!(problems(&m).await, [format!("listed_messages:{RIKER}")]);
 
@@ -163,9 +164,9 @@ async fn a_refused_credential_ends_the_fetch() {
     assert!(problems(&m).await.is_empty());
 }
 
-/// The same refusal once something is mirrored was the run's error too,
-/// and a failed run commits nothing: the messages the run had fetched
-/// went with it. It is a `phase:` row now, and what was fetched stays.
+/// The same refusal once something is mirrored is a `phase:` row, not
+/// the run's error: a failed run commits nothing, so the messages the
+/// run had fetched would go with it. What was fetched stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_credential_keeps_what_the_run_fetched() {
     let m = Mirror::new();
@@ -232,7 +233,10 @@ async fn a_label_walk_that_fails_costs_only_that_label() {
     }
     put_gmail_all_mail(&m.playback, &messages);
     let labels = |o: &mut FetchOptions| {
-        o.only_labels = vec!["away team".into(), "holodeck".into()];
+        o.sections = vec![gmail_api::Section::labels(vec![
+            "away team".into(),
+            "holodeck".into(),
+        ])];
     };
     run(&m, labels)
         .await
@@ -240,7 +244,7 @@ async fn a_label_walk_that_fails_costs_only_that_label() {
     assert_eq!(m.gmail_ids().await, ids(&[PICARD]));
     assert_eq!(problems(&m).await, ["listing:messages.list holodeck"]);
     assert_eq!(
-        listed_whole(&m).await,
+        messages_listings(&m).await,
         ["#threads", "Label_7"],
         "the walk that failed is owed"
     );
@@ -320,7 +324,8 @@ async fn problems(m: &Mirror) -> Vec<String> {
 /// Each `problems` row: its key, severity and reason.
 async fn severities(m: &Mirror) -> Vec<(String, String, String)> {
     m.read(|db: RawDb| async move {
-        sqlx::query_as("SELECT scope_key, severity, reason FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, severity, reason FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap()
@@ -328,9 +333,10 @@ async fn severities(m: &Mirror) -> Vec<(String, String, String)> {
     .await
 }
 
-async fn listed_whole(m: &Mirror) -> Vec<String> {
+async fn messages_listings(m: &Mirror) -> Vec<String> {
     m.read(|db: RawDb| async move {
-        sqlx::query_scalar("SELECT scope FROM listed_whole ORDER BY scope")
+        test_sql!("SELECT id FROM messages_listings ORDER BY id")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap()

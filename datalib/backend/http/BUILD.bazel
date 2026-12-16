@@ -1,4 +1,4 @@
-load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools:insta.bzl", "insta_update")
 load("//tools:test_slice.bzl", "rust_test_slice", "skip_slices")
@@ -28,6 +28,7 @@ platform_transition_filegroup(
 rust_library(
     name = "datalib_http",
     srcs = [
+        "src/allowed_hosts.rs",
         "src/applet_memory.rs",
         "src/applets.rs",
         "src/auth.rs",
@@ -42,6 +43,7 @@ rust_library(
         "src/history.rs",
         "src/lib.rs",
         "src/library_bin.rs",
+        "src/library_id.rs",
         "src/lock.rs",
         "src/logging.rs",
         "src/loop_guard.rs",
@@ -50,10 +52,13 @@ rust_library(
         "src/manage/dashboard.rs",
         "src/manage/items.rs",
         "src/manage/group.rs",
+        "src/manage/ingest_word.rs",
         "src/manage/mod.rs",
         "src/manage/problems.rs",
+        "src/manage/spend.rs",
         "src/manage/status.rs",
         "src/manage/summary.rs",
+        "src/map_tiles.rs",
         "src/oauth_client.rs",
         "src/packages.rs",
         "src/params_check.rs",
@@ -62,6 +67,10 @@ rust_library(
         "src/prometheus.rs",
         "src/remote_media.rs",
         "src/request_log.rs",
+        "src/request_progress.rs",
+        "src/runs_view.rs",
+        "src/starter.rs",
+        "src/step_program.rs",
         "src/supervisor.rs",
         "src/ui_events.rs",
         "src/ui_mirror.rs",
@@ -76,12 +85,12 @@ rust_library(
         "@datalib_crates//:async-trait",
     ],
     # Sets CARGO_PKG_VERSION under rules_rust (which does NOT read
-    # Cargo.toml) — /api/health and the feedback cards report it, and
+    # Cargo.toml) — /api/health reports it, and
     # since the Tauri shell ships this bazel-built binary, it's also the
     # desktop app's version. Must match [package].version in
     # datalib/backend/Cargo.toml; the
     # //datalib/backend:version_consistency_test asserts that.
-    version = "0.48.0",
+    version = "0.63.0",
     # The rust-embed proc macro reads `$DATALIB_UI_DIST` (env-var
     # interpolation via the `interpolate-folder-path` feature). We
     # point it at the hermetic Bazel-built dist (via `:ui_dist_host`,
@@ -90,15 +99,18 @@ rust_library(
     # `$(execpath)` expands to the execroot-relative path of the
     # directory output — usable directly from rustc's CWD (execroot).
     # The guide .md files are `include_str!`'d by the `/agent/cards.md`
-    # and `/agent/config.md` handlers, the plugin's files by plugins.rs.
+    # and `/agent/config.md` handlers, the plugin's files by plugins.rs,
+    # and the ingest methods table by manage/ingest_word.rs.
     compile_data = [
         ":ui_dist_host",
         "src/agent_cards_guide.md",
         "src/agent_config_guide.md",
         "//third-party/latchkey-garmin:plugin",
+        "//datalib/ui:src/config/ingestMethods.json",
     ],
     rustc_env = {
         "DATALIB_UI_DIST": "$(execpath :ui_dist_host)",
+        "INGEST_METHODS_JSON": "$(execpath //datalib/ui:src/config/ingestMethods.json)",
         # Absolute, because `include_str!` resolves a relative path from
         # the source file, which rules_rust has copied under bazel-out.
         "LATCHKEY_GARMIN_DIR": "$${pwd}/third-party/latchkey-garmin",
@@ -108,13 +120,24 @@ rust_library(
         "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/columns:datalib_columns",
+        "//datalib/backend/uri:datalib_uri",
+        "//datalib/backend/log_filter:datalib_log_filter",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/problem_mutes:datalib_problem_mutes",
+        "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/parent_watch:datalib_parent_watch",
+        "//datalib/backend/process_memory:datalib_process_memory",
         "//datalib/backend/env:datalib_env",
+        "//datalib/backend/step_graph:datalib_step_graph",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
+        "//datalib/backend/step_sandbox:datalib_step_sandbox",
         "//datalib/backend/core:datalib_core",
-        "//datalib/backend/dag:datalib_dag",
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/disk_space:datalib_disk_space",
         "//datalib/backend/fetch:datalib_fetch",
+        "//datalib/backend/flock:datalib_flock",
         "//datalib/backend/history:datalib_history",
         "//datalib/backend/migrate_config:datalib_migrate_config",
         "//datalib/backend/packages:datalib_packages",
@@ -122,15 +145,22 @@ rust_library(
         "//datalib/backend/probe:datalib_probe",
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sql_work:datalib_sql_work",
         "//datalib/backend/store_meta:datalib_store_meta",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:axum",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:futures",
+        "@datalib_crates//:jiff",
+        "@datalib_crates//:libc",
         "@datalib_crates//:mime_guess",
         "@datalib_crates//:notify",
         "@datalib_crates//:reqwest",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:rust-embed",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
@@ -198,32 +228,47 @@ rust_test(
     srcs = glob(["tests/http_tests/**/*.rs"]),
     args = skip_slices(_SLICES),
     crate_root = "tests/http_tests/main.rs",
+    # The runner every booted server keeps as a child.
+    data = ["//datalib/backend/dag:datalib_pipeline_bin"],
     edition = "2021",
     env = {
-        "DATALIB_REMOTE_MEDIA_ALLOW_PRIVATE": "1",
+        "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
     },
     deps = [
+        "//datalib/backend/decided_how:datalib_decided_how",
+        "//datalib/backend/app_schema:app_schema",
         ":datalib_http",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/core:datalib_core",
-        "//datalib/backend/dag:datalib_dag",
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/disk_space:datalib_disk_space",
+        "//datalib/backend/step_graph:datalib_step_graph",
+        "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/metrics:datalib_metrics",
+        "//datalib/backend/packages:datalib_packages",
+        "//datalib/backend/problem_mutes:datalib_problem_mutes",
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sql_work:datalib_sql_work",
+        "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
+        "//datalib/backend/store_meta:datalib_store_meta",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
+        "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:axum",
         "@datalib_crates//:blake3",
-        "@datalib_crates//:futures",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tower",
         "@datalib_crates//:tracing",
-        "@datalib_crates//:url",
     ],
 )
 
@@ -281,11 +326,89 @@ rust_test_slice(
 rust_test(
     name = "shutdown_test",
     size = "small",
-    srcs = ["tests/shutdown.rs"],
-    data = [":datalib_http_bin"],
+    srcs = [
+        "tests/server/mod.rs",
+        "tests/shutdown.rs",
+    ],
+    crate_root = "tests/shutdown.rs",
+    data = [
+        ":datalib_http_bin",
+        "//datalib/backend/dag:datalib_pipeline_bin",
+    ],
     edition = "2021",
     env = {
         "DATALIB_HTTP_BIN": "$(rootpath :datalib_http_bin)",
+        "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
+    },
+    deps = [
+        "@datalib_crates//:tempfile",
+    ],
+)
+
+# Where a protected library's temp files go, and what clears them.
+rust_test(
+    name = "protected_temp_test",
+    size = "small",
+    srcs = [
+        "tests/protected_temp.rs",
+        "tests/server/mod.rs",
+    ],
+    crate_root = "tests/protected_temp.rs",
+    data = [
+        ":datalib_http_bin",
+        "//datalib/backend/dag:datalib_pipeline_bin",
+    ],
+    edition = "2021",
+    env = {
+        "DATALIB_HTTP_BIN": "$(rootpath :datalib_http_bin)",
+        "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
+    },
+    deps = [
+        "@datalib_crates//:tempfile",
+    ],
+)
+
+# Where the launch URL goes, which is where the token goes.
+rust_test(
+    name = "launch_url_test",
+    size = "small",
+    srcs = [
+        "tests/launch_url.rs",
+        "tests/server/mod.rs",
+    ],
+    crate_root = "tests/launch_url.rs",
+    data = [
+        ":datalib_http_bin",
+        "//datalib/backend/dag:datalib_pipeline_bin",
+    ],
+    edition = "2021",
+    env = {
+        "DATALIB_HTTP_BIN": "$(rootpath :datalib_http_bin)",
+        "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
+    },
+    deps = [
+        "@datalib_crates//:tempfile",
+    ],
+)
+
+# A relative data root, given from the server's own working directory:
+# every step is handed it absolute.
+rust_test(
+    name = "relative_root_test",
+    size = "small",
+    srcs = [
+        "tests/relative_root.rs",
+        "tests/server/mod.rs",
+    ],
+    crate_root = "tests/relative_root.rs",
+    data = [
+        ":datalib_http_bin",
+        "//datalib/backend/dag:datalib_pipeline_bin",
+    ],
+    edition = "2021",
+    env = {
+        "DATALIB_HTTP_BIN": "$(rootpath :datalib_http_bin)",
+        "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
     },
     deps = [
         "@datalib_crates//:tempfile",
@@ -303,12 +426,13 @@ rust_binary(
     deps = [
         ":datalib_http",
         "//datalib/backend/cli_help:datalib_cli_help",
-        "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/fetch:datalib_fetch",
         "//datalib/backend/parent_watch:datalib_parent_watch",
+        "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql_work:datalib_sql_work",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:axum",
-        "@datalib_crates//:chrono",
         "@datalib_crates//:clap",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
@@ -316,10 +440,15 @@ rust_binary(
     ],
 )
 
-# The command line's parse: its `--help` examples.
+# The command line's parse: its `--help` examples, and the commands the
+# docs `datalib-step help` prints show for it.
 rust_test(
     name = "datalib_http_bin_unittests",
     size = "small",
     crate = ":datalib_http_bin",
     edition = "2021",
+    deps = [
+        "//datalib/backend/agent_docs:datalib_agent_docs",
+        "@datalib_crates//:tempfile",
+    ],
 )

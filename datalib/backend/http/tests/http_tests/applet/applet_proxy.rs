@@ -2,18 +2,21 @@
 //! loopback socket, and the gateway's hand-written HTTP/1.1 client
 //! parsing bytes a separate hand-written server produced.
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use datalib_http::applets::AppletRegistry;
 use datalib_http::frontend::frontend_dir;
+use datalib_http::request_log::AppletWork;
 use datalib_http::{router, AppState};
 use std::path::Path;
+use tower::ServiceExt;
 
 use super::{applet_command, seed_doc};
-use crate::support::{get_json, state_with_applets};
+use crate::support::{get_json, state_with_applets, TEST_TOKEN};
 
 async fn state_with(root: &Path, config_toml: &str) -> AppState {
-    let cfg = datalib_dag::config::parse(config_toml).expect("fixture config parses");
-    datalib_dag::config::validate_applets(&cfg).expect("fixture config is valid");
+    let cfg = datalib_config::parse(config_toml).expect("fixture config parses");
+    datalib_config::validate_applets(&cfg).expect("fixture config is valid");
     let applets = AppletRegistry::build(cfg.applets, root.to_path_buf(), None);
     state_with_applets(root, applets).await
 }
@@ -36,6 +39,25 @@ fn seed_tree(root: &Path, rel: &str, channel: &str) {
         channel,
         &[(0, "cid", "second thread", "2026-02-01T00:00:00Z")],
     );
+}
+
+async fn rows_read(app: &axum::Router, uri: &str) -> (Option<u64>, axum::http::HeaderMap) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get(uri)
+                .header("x-datalib-token", TEST_TOKEN)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let read = resp
+        .extensions()
+        .get::<AppletWork>()
+        .expect("a proxied answer says what its applet said")
+        .rows_read;
+    (read, resp.headers().clone())
 }
 
 /// End to end against the shipped applet: discovery, module store,
@@ -75,6 +97,15 @@ workspace = "Work"
     assert_eq!(body["channels"][0]["threads"], 2);
     assert_eq!(body["channels"][0]["messages"], 3);
 
+    // What the applet read to answer reaches this server's request line
+    // (request_log.rs), and goes no further: five messages and threads.
+    let (read, headers) = rows_read(&app, "/applet/slack_work/channels").await;
+    assert!(read >= Some(5), "{read:?}");
+    assert!(
+        !headers.contains_key(datalib_sql_work::ROWS_READ_HEADER),
+        "{headers:?}"
+    );
+
     // Level 2 lists the channel's threads, each showing its opening
     // message with the rest counted as replies — the shape the Slack
     // app has.
@@ -83,7 +114,7 @@ workspace = "Work"
     let threads = body["threads"].as_array().unwrap();
     assert_eq!(threads.len(), 2);
     // Oldest first, the way a channel reads.
-    assert_eq!(threads[0]["markdown_uuid"], "md1");
+    assert_eq!(threads[0]["document_uuid"], "md1");
     assert_eq!(threads[0]["author"], "ann");
     assert_eq!(threads[0]["text"], "first thread");
     assert_eq!(
@@ -103,6 +134,12 @@ workspace = "Work"
     let (status, body) = get_json(&app, "/applet/slack_work/nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body["error"].as_str().unwrap().contains("/nope"), "{body}");
+
+    // An applet's root answers with or without the slash, rather than the
+    // app's page saying 200 to a script that left the slash off.
+    let with_slash = get_json(&app, "/applet/slack_work/").await;
+    assert_eq!(with_slash.0, StatusCode::NOT_FOUND, "{}", with_slash.1);
+    assert_eq!(get_json(&app, "/applet/slack_work").await, with_slash);
 }
 
 /// Two instances of the reference binary over two trees: one module in
@@ -160,11 +197,19 @@ workspace = "Home"
 // The client half on its own, against a listener this test owns.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::os::unix::net::UnixListener;
 
-fn one_shot_server(response: &'static [u8]) -> (u16, std::thread::JoinHandle<String>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
+/// A fake applet listening on a unix socket in a directory of its own
+/// under `/tmp`, as the gateway places one.
+struct Socket {
+    _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
+
+fn one_shot_server(response: &'static [u8]) -> (Socket, std::thread::JoinHandle<String>) {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("s");
+    let listener = UnixListener::bind(&path).unwrap();
     let handle = std::thread::spawn(move || {
         let (mut sock, _) = listener.accept().unwrap();
         let mut raw = Vec::new();
@@ -204,16 +249,16 @@ fn one_shot_server(response: &'static [u8]) -> (u16, std::thread::JoinHandle<Str
         drop(sock);
         seen
     });
-    (port, handle)
+    (Socket { _dir: dir, path }, handle)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn forwards_the_callers_content_type_verbatim() {
-    let (port, seen) =
+    let (socket, seen) =
         one_shot_server(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}");
     let resp = tokio::task::spawn_blocking(move || {
         datalib_http::applets::forward(
-            port,
+            &socket.path,
             "POST",
             "/thing?a=1",
             Some("text/csv"),
@@ -236,7 +281,7 @@ async fn forwards_the_callers_content_type_verbatim() {
     assert!(req.contains("Content-Type: text/csv\r\n"), "{req:?}");
     assert!(req.contains("Content-Length: 7\r\n"), "{req:?}");
     assert!(
-        req.contains("X-Datalib-Applet-Secret: s3cret\r\n"),
+        req.contains("x-datalib-applet-secret: s3cret\r\n"),
         "{req:?}"
     );
     assert!(req.ends_with("a,b\n1,2"), "{req:?}");
@@ -244,11 +289,11 @@ async fn forwards_the_callers_content_type_verbatim() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn preserves_an_arbitrary_status_and_type() {
-    let (port, seen) = one_shot_server(
+    let (socket, seen) = one_shot_server(
         b"HTTP/1.1 418 I'm a teapot\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nshort and stout",
     );
     let resp = tokio::task::spawn_blocking(move || {
-        datalib_http::applets::forward(port, "GET", "/teapot", None, b"", None)
+        datalib_http::applets::forward(&socket.path, "GET", "/teapot", None, b"", None)
     })
     .await
     .unwrap()

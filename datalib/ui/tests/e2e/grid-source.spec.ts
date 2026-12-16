@@ -1,28 +1,37 @@
-// The unified document index grid's "Source" column, and the `source:`
+// The unified grid and search index grid's "Source" column, and the `source:`
 // filter behind it.
 //
 // The column answers which *configured source* a row came from, led by
 // the mark of the service it mirrors. Two Slack workspaces share the
 // mark and are two sources. The value on the row is the source's id
-// (derived server-side from `qmd_path`); the text in the cell is the
+// (`datalib_nodes.source_id`); the text in the cell is the
 // `name` that source's steps declare in config.toml, joined
 // client-side. That join is the thing worth an end-to-end test — it
 // crosses the backend, the config file and the grid, and it is the
 // reason renaming a source never needs a re-index.
 import { test, expect, type Page } from "@playwright/test";
 import {
+  fillConfigEditor,
   GRID,
   actOnRowByUuid,
-  searchAndSettle,
-  MANAGE_WITH_CONFIG,
+  searchAndAwaitResults,
+  gotoManageWithConfig,
   savedConfig,
+  expectSyncEverything,
+  SAVE_ANSWERED,
 } from "./grid-helpers";
 
 const SOURCE_CELLS = '.grid-box .slick-row [col-id="source_ref"]';
 
-/// The distinct, non-empty texts in the Source column, in set order.
+/// The distinct, non-empty names in the Source column, in set order: a
+/// source's chip's name, without the problem counts after it, or the
+/// cell's text where it holds no chip (Datalib's own rows).
 async function distinctSourceCells(page: Page): Promise<string[]> {
-  const seen = await page.locator(SOURCE_CELLS).allInnerTexts();
+  const seen = await page
+    .locator(SOURCE_CELLS)
+    .evaluateAll((cells) =>
+      cells.map((c) => (c.querySelector(".chip-text") ?? c).textContent ?? ""),
+    );
   return [...new Set(seen.map((t) => t.trim()).filter(Boolean))];
 }
 
@@ -34,11 +43,11 @@ async function openGrid(page: Page) {
 /// Replace config.toml through the Manage screen's Advanced editor,
 /// which PUTs through the same validating endpoint everything else uses.
 async function writeConfig(page: Page, text: string): Promise<void> {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
-  await page.locator(".m2-editor").fill(text);
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
+  await fillConfigEditor(page, text);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 }
 
 // Captured before the test edits it and put back afterwards even when
@@ -48,8 +57,8 @@ async function writeConfig(page: Page, text: string): Promise<void> {
 let original = "";
 
 test.beforeEach(async ({ page, request }) => {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
   original = await savedConfig(request);
 });
 
@@ -62,7 +71,7 @@ test("the Source column shows the configured name, and source: filters by id", a
   request,
 }) => {
   // Two config writes plus five searches, any of which may land after
-  // an applet restart and pay a qmd model load — see `SEARCH_SETTLE`.
+  // an applet restart and pay a model load — see `SEARCH_TIMEOUT`.
   test.setTimeout(210_000);
 
   // --- With no name in the config, the column falls back to the id --
@@ -70,36 +79,29 @@ test("the Source column shows the configured name, and source: filters by id", a
   // paints only the rows in view, and which those are is the sort's
   // business, not this test's.
   const slackRow = (await (
-    await request.get("/applet/unified_document_index/search?q=source:slack&limit=1")
+    await request.get("/applet/unified_grid_and_search_index/search?q=source:slack&limit=1")
   ).json()) as { rows: { uuid: string }[] };
   expect(slackRow.rows.length, "the fixture has slack rows").toBe(1);
   await openGrid(page);
   const cellText = await actOnRowByUuid(
     page,
     slackRow.rows[0].uuid,
-    (row) => row.locator('[col-id="source_ref"]').innerText({ timeout: 3_000 }),
+    (row) => row.locator('[col-id="source_ref"] .chip-text').innerText({ timeout: 3_000 }),
     "source_ref",
   );
   expect(cellText.trim()).toBe("slack");
 
   // --- `source:` narrows to one source --------------------------
-  // Every visible cell must read `slack` — the filter is a whole-segment
-  // prefix test on qmd_path, not a substring match on anything.
-  await searchAndSettle(page, "source:slack");
+  // Every visible cell must read `slack` — the filter is equality on
+  // `source_id`, not a substring match on anything.
+  await searchAndAwaitResults(page, "source:slack");
   await expect(page.locator(SOURCE_CELLS).first()).toBeVisible();
-  expect(await distinctSourceCells(page)).toEqual(["slack"]);
+  await expect.poll(() => distinctSourceCells(page)).toEqual(["slack"]);
 
   // A stanza that exists in the fixture but isn't the one asked for
   // must be excluded, so the filter is provably doing work.
-  await searchAndSettle(page, "source:claude-api");
-  expect(await distinctSourceCells(page)).toEqual(["claude-api"]);
-
-  // Datalib's own rows — every source's storage report — are filed
-  // under `datalib` rather than the source they measure, which is why
-  // neither search above turned one up. They have their own bucket,
-  // and the column spells it out.
-  await searchAndSettle(page, "source:datalib");
-  expect(await distinctSourceCells(page)).toEqual(["Datalib"]);
+  await searchAndAwaitResults(page, "source:claude-api");
+  await expect.poll(() => distinctSourceCells(page)).toEqual(["claude-api"]);
 
   // --- A name in the config changes the column's text --------------
   // The fixture root already declares `slack` (see
@@ -109,11 +111,11 @@ test("the Source column shows the configured name, and source: filters by id", a
   await writeConfig(page, original.replace(slackGroup, `${slackGroup}name = "Work Slack"\n`));
 
   await openGrid(page);
-  await searchAndSettle(page, "source:slack");
-  expect(await distinctSourceCells(page)).toEqual(["Work Slack"]);
+  await searchAndAwaitResults(page, "source:slack");
+  await expect.poll(() => distinctSourceCells(page)).toEqual(["Work Slack"]);
 
   // The filter token still carries the id, not the name: the index has
   // never heard of names, and two sources may share one.
-  await searchAndSettle(page, 'source:"Work Slack"');
+  await searchAndAwaitResults(page, 'source:"Work Slack"');
   await expect(page.locator(SOURCE_CELLS)).toHaveCount(0);
 });

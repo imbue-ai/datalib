@@ -7,7 +7,7 @@
 // has to be true while they are parked:
 //
 //   1. **The Pipeline table shows the whole chain in flight at once.**
-//      The index's Queue cell counts the work its producers handed it;
+//      The server counts the work the index's producers handed it;
 //      each render and the index behind it read Running, or Waiting for
 //      the next seal once it has read the last, *while the download is
 //      still Running* — not Queued behind it.
@@ -22,10 +22,10 @@
 //      showed stays shown, and a row the index did not touch keeps its
 //      element while new ones arrive.
 //
-// Both are states to wait for, not frames to catch: nothing upstream can
+// All four are states to wait for, not frames to catch: nothing upstream can
 // finish while the hold is in place.
 //
-// The qmd steps are deliberately not in this config: their sink is an FTS
+// The search steps are deliberately not in this config: their sink is an FTS
 // index rewritten in place, which cannot be read mid-write, so it is a
 // barrier by design and says nothing about streaming — and its model
 // load is the slowest thing in the suite.
@@ -33,23 +33,26 @@
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { rmSync, writeFileSync } from "node:fs";
 import {
+  fillConfigEditor,
   expandGroup,
   GRID,
   type GridApi,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   pipelineRow,
   readRow,
   savedConfig,
   SEARCH_ROWS,
-  searchAndSettle,
+  searchAndAwaitResults,
   searchHeader,
   selectRowByUuid,
-  settleRow,
-  settleRunner,
+  untilRowFinishesNewRun,
+  untilNoSyncThenReload,
   shownCards,
   stampsBefore,
   statusOf,
   TABLE_ROWS,
+  expectSyncEverything,
+  SAVE_ANSWERED,
 } from "./grid-helpers";
 import { expectSanePaints, watchPaints } from "./paint-watch";
 
@@ -73,7 +76,7 @@ function release() {
 const SOURCES = ["chatgpt-replay", "claude-replay"] as const;
 const INGESTS = SOURCES.map((s) => `${s}/ingest`);
 const RENDERS = SOURCES.map((s) => `${s}/render_markdown`);
-const INDEX = "unified_document_index/grid_index";
+const INDEX = "unified_grid_and_search_index/unified_grid_and_search_index";
 const STEPS = [...INGESTS, ...RENDERS, INDEX];
 
 type DagStep = { id: string; current_state: string | null };
@@ -87,30 +90,33 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
 }
 
 async function writeConfig(page: Page, text: string) {
   await openManager(page);
-  await page.locator(".m2-editor").fill(text);
+  await fillConfigEditor(page, text);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
-  // Remount, so the rows are painted from the config and the runner's
-  // record together — see data-sources-sync.spec.ts for the frame this
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
+  // Remount, so the rows are painted from the config and the loop's
+  // store together — see data-sources-sync.spec.ts for the frame this
   // avoids.
   await openManager(page);
 }
 
 /// One reading of the Pipeline rows this spec watches — each row's
-/// status word and its Queue — so "at once" means one reading.
+/// status word and its queue — so "at once" means one reading. The queue is
+/// the server's number: the page draws none when it is 0.
 async function readRows(page: Page, ids: readonly string[]) {
   const status: Record<string, string> = {};
-  const queue: Record<string, string> = {};
+  const queue: Record<string, number | null> = {};
+  const { rows } = (await (await page.request.get("/api/manage/rows")).json()) as {
+    rows: { key: string; queue: { value: number | null } | null }[];
+  };
   for (const id of ids) {
-    const drawn = await readRow(page, id);
-    status[id] = drawn.status;
-    queue[id] = drawn.queue;
+    status[id] = (await readRow(page, id)).status;
+    queue[id] = rows.find((r) => r.key === id)?.queue?.value ?? null;
   }
   return { status, queue };
 }
@@ -194,16 +200,15 @@ type = "${type}"
 name = "${type} (replayed)"
 
 [[steps]]
-group = "${id}"
-function = "ingest"
-command = "'${STEP_BIN}'"
+id = "${id}/ingest"
+command = "'${STEP_BIN}' run ingest ${type}"
 [steps.params.api]
 
 [[steps]]
-group = "${id}"
-function = "render_markdown"
-command = "'${STEP_BIN}'"
+id = "${id}/render_markdown"
+command = "'${STEP_BIN}' run render_markdown ${type}"
 inputs = ["${id}/ingest"]
+reads = "pinned"
 `;
   const config = (
     sources: readonly (readonly [string, string])[] = [
@@ -212,18 +217,28 @@ inputs = ["${id}/ingest"]
     ],
   ) => `data_root = "${dataRoot}"
 
-[checkpoint_cadence]
-at_most_every_secs = 0
+[env]
+DATALIB_STEP_CHECKPOINT_CADENCE = "0"
+
+[[programs]]
+command = "${STEP_BIN}"
+verbs = ["reset", "prepare", "compact", "collect", "check"]
+
+[[locks]]
+name = "index"
+slots = 2
 
 [[groups]]
-id = "unified_document_index"
-name = "Document Index"
+id = "unified_grid_and_search_index"
+name = "Grid and Search Index"
 
 [[steps]]
-group = "unified_document_index"
-function = "grid_index"
-command = "'${STEP_BIN}'"
+id = "unified_grid_and_search_index/unified_grid_and_search_index"
+command = "'${STEP_BIN}' run unified_grid_and_search_index"
+config_entries = true
 inputs = [${sources.map(([id]) => `"${id}/render_markdown"`).join(", ")}]
+reads = "pinned"
+locks = ["index"]
 ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
 
   test("every stage is in flight at once, and rows reach the grid mid-download", async ({
@@ -231,14 +246,14 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     context,
   }) => {
     await writeConfig(page, config());
-    for (const id of [...SOURCES, "unified_document_index"]) await expandGroup(page, id);
+    for (const id of [...SOURCES, "unified_grid_and_search_index"]) await expandGroup(page, id);
 
     // The Explore grid, in a second tab, filtered to the first source's
     // rows before it has any. Not touched again after this: the point
     // is that it updates itself.
     const grid = await context.newPage();
     await grid.goto(GRID);
-    await searchAndSettle(grid, `source:${SOURCES[0]}`);
+    await searchAndAwaitResults(grid, `source:${SOURCES[0]}`);
     await expect(grid.getByText("no matches.")).toBeVisible();
 
     // The pipeline DAG, in a third tab: its nodes are recoloured as the
@@ -276,14 +291,14 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     ).toBe("running");
 
     // ── 4. the person's columns outlive a refresh ───────────────────
-    // Every row is from one account, so the grid hides Account on its
-    // own. Show it the way the column picker does, and mark the rows'
-    // elements to see which ones the refreshes below redraw.
-    expect(await hiddenColumns(grid)).toContain("account");
+    // The grid hides Size until a person asks for it. Show it the way
+    // the column picker does, and mark the rows' elements to see which
+    // ones the refreshes below redraw.
+    expect(await hiddenColumns(grid)).toContain("size_bytes");
     await grid.evaluate(() =>
-      (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.showColumns(["account"]),
+      (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.showColumns(["size_bytes"]),
     );
-    expect(await hiddenColumns(grid)).not.toContain("account");
+    expect(await hiddenColumns(grid)).not.toContain("size_bytes");
     const explorePaints = await watchPaints(grid.locator(".grid-box"));
     await grid
       .locator(SEARCH_ROWS)
@@ -292,14 +307,14 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     // ── 1. the Pipeline table shows the whole chain in flight ───────
     // In one reading: both downloads Running, the render behind each and
     // the index behind both started (Running, or Waiting between passes),
-    // and a figure in the index's Queue: the scheduler keeps a `queued`
+    // and a count for the index's queue: the scheduler keeps a `queued`
     // gauge per producer.
     let last = await readRows(page, STEPS);
     const started = (id: string) =>
       INGESTS.includes(id)
         ? last.status[id] === "Running"
         : ["Running", "Waiting"].includes(last.status[id]);
-    const inFlight = () => STEPS.every(started) && /^[\d,]+$/.test(last.queue[INDEX]);
+    const inFlight = () => STEPS.every(started) && last.queue[INDEX] !== null;
     await expect
       .poll(
         async () => {
@@ -333,23 +348,23 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     // ── let every row finish ────────────────────────────────────────
     release();
     for (const id of STEPS) {
-      const st = await settleRow(page, id, was[id], 120_000);
+      const st = await untilRowFinishesNewRun(page, id, was[id], 120_000);
       expect(st, `${id} settled as ${st}`).toMatch(/^(Succeeded|Up to date)$/);
     }
     await expect(
       dag.locator(".dv-node[data-probe]"),
       "a live frame redrew the DAG's nodes rather than recolouring them",
     ).toHaveCount(STEPS.length);
-    // Before `settleRunner`, which reloads the page.
+    // Before `untilNoSyncThenReload`, which reloads the page.
     expectSanePaints(await pipelinePaints(), "the Pipeline table, through a streaming sync");
 
     // ── and the grid caught up with every pass, not just the first ──
     // Every conversation the tapes hold, once the run is over: the same
     // count the applet gives a fresh request.
-    await settleRunner(page, 120_000);
+    await untilNoSyncThenReload(page, 120_000);
     const search = (await (
       await page.request.get(
-        `/applet/unified_document_index/search?q=${encodeURIComponent(`source:${SOURCES[0]}`)}&limit=1000`,
+        `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(`source:${SOURCES[0]}`)}&limit=1000`,
       )
     ).json()) as { rows: unknown[] };
     expect(search.rows.length, "the tapes hold more than one conversation").toBeGreaterThan(
@@ -364,7 +379,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     expect(
       await hiddenColumns(grid),
       "a refresh of the same query hid a column the person showed",
-    ).not.toContain("account");
+    ).not.toContain("size_bytes");
     const keptSearch = await grid
       .locator(`${SEARCH_ROWS}[data-probe]`)
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-row")));
@@ -383,7 +398,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     const ingest = `${id}/ingest`;
     const steps = [ingest, `${id}/render_markdown`, INDEX];
     await writeConfig(page, config([[id, "chatgpt"]]));
-    for (const group of [id, "unified_document_index"]) await expandGroup(page, group);
+    for (const group of [id, "unified_grid_and_search_index"]) await expandGroup(page, group);
     const was = await stampsBefore(page, steps);
     hold();
     await page.getByRole("button", { name: "Sync everything" }).click();
@@ -391,7 +406,10 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
       .poll(() => statusOf(page, ingest), { timeout: 60_000, intervals: [250] })
       .toBe("Running");
 
-    await pipelineRow(page, ingest).locator('[col-id="status"] .tg-status').dblclick();
+    // Beside the table (⌥), which has to stay to show the run finish.
+    await pipelineRow(page, ingest)
+      .locator('[col-id="status"] .tg-status')
+      .dblclick({ modifiers: ["Alt"] });
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
     const lines = log.locator(".rl-grid .slick-row:not(.slick-group)");
     await expect(lines.first()).toBeVisible({ timeout: 10_000 });
@@ -407,7 +425,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     // The download runs to its end, writing lines the whole way, while
     // the menu stays open on the first one.
     release();
-    await settleRow(page, ingest, was[ingest], 120_000);
+    await untilRowFinishesNewRun(page, ingest, was[ingest], 120_000);
     await expect(menu, "a line arriving closed the menu").toBeVisible();
     expectSanePaints(await paints(), "the log of a running step, under an open menu");
 
@@ -420,8 +438,8 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
         message: "the lines held back while the menu was open never arrived",
       })
       .toBeGreaterThan(before);
-    for (const step of steps) await settleRow(page, step, was[step], 120_000);
-    await settleRunner(page, 120_000);
+    for (const step of steps) await untilRowFinishesNewRun(page, step, was[step], 120_000);
+    await untilNoSyncThenReload(page, 120_000);
   });
 
   // The keyboard's place in a grid is a row index inside the grid.
@@ -431,12 +449,12 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     const id = "chatgpt-keys";
     const steps = [`${id}/ingest`, `${id}/render_markdown`, INDEX];
     await writeConfig(page, config([[id, "chatgpt"]]));
-    for (const group of [id, "unified_document_index"]) await expandGroup(page, group);
+    for (const group of [id, "unified_grid_and_search_index"]) await expandGroup(page, group);
     const was = await stampsBefore(page, steps);
 
     const grid = await context.newPage();
     await grid.goto(GRID);
-    await searchAndSettle(grid, `source:${id}`);
+    await searchAndAwaitResults(grid, `source:${id}`);
     const activeUuid = () =>
       grid.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.activeUuid());
 
@@ -462,7 +480,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     expect(await activeUuid()).toBe(picked);
 
     release();
-    for (const step of steps) await settleRow(page, step, was[step], 120_000);
+    for (const step of steps) await untilRowFinishesNewRun(page, step, was[step], 120_000);
     await expect
       .poll(() => gridRowCount(grid), { timeout: 30_000, message: "no row landed above" })
       .toBeGreaterThan(first);
@@ -474,6 +492,6 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
       "the rows that arrived should sort above the picked one",
     ).toBeGreaterThan(0);
     expect(await activeUuid(), "the keyboard was left on another row").toBe(picked);
-    await settleRunner(page, 120_000);
+    await untilNoSyncThenReload(page, 120_000);
   });
 });

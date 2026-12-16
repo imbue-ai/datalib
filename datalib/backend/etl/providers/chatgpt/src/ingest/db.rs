@@ -14,11 +14,14 @@ use sqlx::{Row, Sqlite, Transaction};
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::bulk_upsert_entity_in_tx;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
+use datalib_etl::prune::Scope;
 use datalib_etl_web::owed::Listed;
 
 use super::schema_raw::{
-    full_ddl, ConversationAttachmentRow, ConversationRow, ATTACHMENTS, LADDER,
+    full_ddl, ChatgptRemoteMediaRow, ConversationAttachmentRow, ConversationRow, ATTACHMENTS,
+    LADDER, REMOTE_MEDIA,
 };
+use datalib_sql::sql;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
@@ -50,18 +53,6 @@ pub struct FileRef {
 }
 
 impl RawDb {
-    // ── `me` ────────────────────────────────────────────────────────
-
-    pub async fn load_me(&self) -> Result<Option<Value>> {
-        let row = sqlx::query("SELECT json(payload) AS payload FROM me ORDER BY id LIMIT 1")
-            .fetch_optional(self.pool())
-            .await
-            .context("select me")?;
-        let Some(row) = row else { return Ok(None) };
-        let payload: Option<String> = row.try_get("payload").context("me payload")?;
-        Ok(payload.and_then(|s: String| serde_json::from_str(&s).ok()))
-    }
-
     // ── what the store lists ───────────────────────────────────────
 
     /// Every attachment a stored conversation names, at the version its
@@ -69,11 +60,13 @@ impl RawDb {
     /// conversation, and a file chatgpt.com no longer serves is asked for
     /// again only when the conversation changes.
     pub async fn attachments_listed(&self) -> Result<Vec<Listed>> {
-        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        let rows: Vec<(String, Option<String>)> = sql!(
+            "chatgpt.list_attachments_with_held_version",
             "SELECT a.id, b.held_version FROM chatgpt_attachments a \
-             LEFT JOIN conversations_bookkeeping b ON b.id = a.conversation_id \
-             ORDER BY a.conversation_id, a.file_id",
+             LEFT JOIN conversations_bookkeeping b ON b.id = a.owner_id \
+             ORDER BY a.owner_id, a.name"
         )
+        .query_as()
         .fetch_all(self.pool())
         .await
         .context("list the attachments")?;
@@ -87,54 +80,82 @@ impl RawDb {
     /// their hash: signed URLs rotate, bytes do not, so a file landed
     /// under one conversation is not fetched for another.
     pub async fn blake3_of_file(&self, file_id: &str) -> Result<Option<String>> {
-        sqlx::query_scalar(
-            "SELECT blake3 FROM chatgpt_attachments \
-             WHERE file_id = ? AND blake3 IS NOT NULL LIMIT 1",
+        sql!(
+            "chatgpt.find_blake3_by_file_id",
+            "SELECT blake3 FROM chatgpt_attachments INDEXED BY chatgpt_attachments_by_name \
+             WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
+        .query_scalar()
         .bind(file_id)
         .fetch_optional(self.pool())
         .await
         .context("look a file up in the attachment edges")
     }
 
-    /// Delete every conversation not in `keep`, its attachment edges, and
-    /// the fetch problems of both.
+    /// Every conversation not in `keep`: deleted with its attachment
+    /// edges and the fetch problems of both, or, with `keep_local_copy`,
+    /// kept and counted. Answers `(deleted, kept)`.
     ///
     /// Only for a caller holding a **complete** listing — see the gate at
-    /// the callsite. That gate is the whole safety story: nothing here
-    /// second-guesses how much it deletes, because the rows stay in
-    /// doltlite history either way.
-    pub async fn prune_conversations(&self, keep: &HashSet<String>) -> Result<usize> {
-        let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations")
-            .fetch_one(self.pool())
-            .await
-            .context("count conversations for prune")?;
+    /// the callsite. That check is the only guard: nothing here checks
+    /// how much it deletes, because the rows stay in doltlite history
+    /// either way.
+    pub async fn prune_conversations(
+        &self,
+        keep: &HashSet<String>,
+        when: datalib_etl_chatgpt_config::WhenDeletedUpstream,
+    ) -> Result<(usize, usize)> {
+        let held: i64 = sql!(
+            "chatgpt.count_conversations",
+            "SELECT COUNT(*) FROM conversations"
+        )
+        .query_scalar()
+        .fetch_one(self.pool())
+        .await
+        .context("count conversations for prune")?;
         let mut tx = self.pool().begin().await.context("begin prune tx")?;
-        let gone =
-            datalib_etl::prune::prune_scope_in_tx(&mut tx, "conversations", &[], keep).await?;
-        datalib_etl::prune::delete_owned_in_tx(&mut tx, ATTACHMENTS, "conversation_id", &gone)
-            .await?;
+        let unlisted = datalib_etl::prune::follow_deletions_in_tx(
+            &mut tx,
+            when,
+            "conversations",
+            Scope::All,
+            keep,
+        )
+        .await?;
+        delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit prune tx")?;
-        datalib_etl::prune::record("chatgpt conversations", held as usize, gone.len());
-        Ok(gone.len())
+        datalib_etl::prune::record(
+            "chatgpt conversations",
+            held as usize,
+            unlisted.deleted.len(),
+        );
+        datalib_etl::prune::record_kept("chatgpt conversations", unlisted.kept.len());
+        Ok((unlisted.deleted.len(), unlisted.kept.len()))
     }
 
     pub async fn has_any_conversation(&self) -> Result<bool> {
-        let row = sqlx::query("SELECT 1 FROM conversations LIMIT 1")
-            .fetch_optional(self.pool())
-            .await
-            .context("has_any_conversation")?;
+        let row = sql!(
+            "chatgpt.has_any_conversation",
+            "SELECT 1 FROM conversations LIMIT 1"
+        )
+        .query()
+        .fetch_optional(self.pool())
+        .await
+        .context("has_any_conversation")?;
         Ok(row.is_some())
     }
 
     /// The conversation as stored, `None` for one never fetched.
     pub async fn load_conversation_payload(&self, id: &str) -> Result<Option<Value>> {
-        let payload: Option<Option<String>> =
-            sqlx::query_scalar("SELECT json(payload) FROM conversations WHERE id = ?")
-                .bind(id)
-                .fetch_optional(self.pool())
-                .await
-                .context("select one conversation")?;
+        let payload: Option<Option<String>> = sql!(
+            "chatgpt.read_conversation_payload",
+            "SELECT json(payload) FROM conversations WHERE id = ?"
+        )
+        .query_scalar()
+        .bind(id)
+        .fetch_optional(self.pool())
+        .await
+        .context("select one conversation")?;
         payload
             .flatten()
             .map(|s| serde_json::from_str(&s).context("parse a stored conversation"))
@@ -161,6 +182,13 @@ impl RawDb {
             update_time: c.update_time.clone(),
         };
         bulk_upsert_entity_in_tx(tx, &[row]).await?;
+        datalib_etl::remote_media::list_json::<ChatgptRemoteMediaRow>(
+            tx,
+            &c.id,
+            &[&c.payload],
+            true,
+        )
+        .await?;
         // The sidecar row may not exist yet: the loop records the fetch
         // after this. A copy with nothing volatile clears the last one's.
         let volatile = c
@@ -169,11 +197,13 @@ impl RawDb {
             .map(serde_json::to_string)
             .transpose()
             .context("serialize a conversation's volatile fields")?;
-        sqlx::query(
+        sql!(
+            "chatgpt.upsert_conversation_volatile_fields",
             "INSERT INTO conversations_bookkeeping (id, attempt_count, volatile_payload) \
              VALUES (?, 0, jsonb(?)) \
-             ON CONFLICT(id) DO UPDATE SET volatile_payload = excluded.volatile_payload",
+             ON CONFLICT(id) DO UPDATE SET volatile_payload = excluded.volatile_payload"
         )
+        .query()
         .bind(&c.id)
         .bind(volatile)
         .execute(&mut **tx)
@@ -182,30 +212,35 @@ impl RawDb {
         let mut keep: HashSet<String> = HashSet::new();
         for f in &c.files {
             let id = ConversationAttachmentRow::pk_recipe(&c.id, &f.id);
-            sqlx::query(
-                "INSERT INTO chatgpt_attachments (id, conversation_id, file_id, blake3) \
-                 VALUES (?, ?, ?, NULL) ON CONFLICT(id) DO NOTHING",
+            sql!(
+                "chatgpt.insert_attachment_edge",
+                "INSERT INTO chatgpt_attachments (id, owner_id, name, blake3) \
+                 VALUES (?, ?, ?, NULL) ON CONFLICT(id) DO NOTHING"
             )
+            .query()
             .bind(&id)
             .bind(&c.id)
             .bind(&f.id)
             .execute(&mut **tx)
             .await
             .with_context(|| format!("list attachment {id}"))?;
-            sqlx::query(
+            sql!(
+                "chatgpt.insert_attachment_bookkeeping",
                 "INSERT INTO chatgpt_attachments_bookkeeping (id, attempt_count) VALUES (?, 0) \
-                 ON CONFLICT(id) DO NOTHING",
+                 ON CONFLICT(id) DO NOTHING"
             )
+            .query()
             .bind(&id)
             .execute(&mut **tx)
             .await
             .with_context(|| format!("list attachment {id} in its sidecar"))?;
             keep.insert(id);
         }
+        let by = ConversationAttachmentRow::OWNED_BY;
         datalib_etl::prune::prune_scope_in_tx(
             tx,
             ATTACHMENTS,
-            &[("conversation_id", &c.id)],
+            Scope::by(by.index, &[(by.column, &c.id)]),
             &keep,
         )
         .await?;
@@ -214,23 +249,21 @@ impl RawDb {
 
     /// chatgpt.com no longer has the conversation: its row and its
     /// edges go. The loop takes the sidecar and the problem rows.
-    pub async fn forget_conversation(
+    pub async fn delete_conversation(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            ATTACHMENTS,
-            "conversation_id",
-            &[id.to_string()],
+        delete_edges_of(tx, &[id.to_string()]).await?;
+        sql!(
+            "chatgpt.delete_conversation",
+            "DELETE FROM conversations WHERE id = ?"
         )
-        .await?;
-        sqlx::query("DELETE FROM conversations WHERE id = ?")
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("forget conversation {id}"))?;
+        .query()
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("delete conversation {id}"))?;
         Ok(())
     }
 
@@ -241,32 +274,38 @@ impl RawDb {
         edge_id: &str,
         blake3: &str,
     ) -> Result<()> {
-        sqlx::query("UPDATE chatgpt_attachments SET blake3 = ? WHERE id = ?")
-            .bind(blake3)
-            .bind(edge_id)
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("record the bytes of {edge_id}"))?;
+        sql!(
+            "chatgpt.update_attachment_blake3",
+            "UPDATE chatgpt_attachments SET blake3 = ? WHERE id = ?"
+        )
+        .query()
+        .bind(blake3)
+        .bind(edge_id)
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("record the bytes of {edge_id}"))?;
         Ok(())
     }
 
     // ── loads ───────────────────────────────────────────────────────
 
     pub async fn load_conversations(&self) -> Result<Vec<LoadedConversation>> {
-        let rows = sqlx::query(
+        let rows = sql!(
+            "chatgpt.load_conversations_with_bookkeeping",
             "SELECT c.id, json(c.payload) AS payload, b.fetched_at_utc,
                     json(b.volatile_payload) AS volatile
              FROM conversations c
              LEFT JOIN conversations_bookkeeping b ON b.id = c.id
              WHERE c.payload IS NOT NULL
-             ORDER BY c.id",
+             ORDER BY c.id"
         )
+        .query()
         .fetch_all(self.pool())
         .await
         .context("select conversations")?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
+            let id: String = r.try_get("id")?;
             let payload: String = match r.try_get("payload") {
                 Ok(s) => s,
                 Err(_) => continue,
@@ -305,13 +344,12 @@ pub struct LoadedConversation {
     pub fetched_at_utc: Option<String>,
 }
 
-/// Bag returned to the synchronous render / synthesize path.
-/// Attachment bytes are no longer carried alongside — render's
-/// `parse` loads a per-doc [`BlobBundle`] for each conversation,
-/// keeping render fully sync.
+/// The account and every conversation, as [`block_on_load_all`] returns
+/// them. It carries no attachment bytes: render's `parse` loads a per-doc
+/// [`BlobBundle`] for each conversation, keeping render fully sync.
 #[derive(Clone, Default)]
 pub struct LoadedRaw {
-    pub me: Option<Value>,
+    pub account: Option<Value>,
     pub conversations: Vec<LoadedConversation>,
 }
 
@@ -327,11 +365,27 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
         tokio::runtime::Handle::current().block_on(async move {
             let db = RawDb::open(&path).await?;
             Ok::<_, anyhow::Error>(LoadedRaw {
-                me: db.load_me().await?,
+                account: datalib_etl::account::load(db.pool())
+                    .await?
+                    .map(|(_, me)| me),
                 conversations: db.load_conversations().await?,
             })
         })
     })
+}
+
+/// Deletes the attachment and remote-media edges of `owners`, which go.
+pub(super) async fn delete_edges_of(
+    tx: &mut Transaction<'_, Sqlite>,
+    owners: &[String],
+) -> Result<()> {
+    for (table, by) in [
+        (ATTACHMENTS, ConversationAttachmentRow::OWNED_BY),
+        (REMOTE_MEDIA, ChatgptRemoteMediaRow::OWNED_BY),
+    ] {
+        datalib_etl::prune::delete_owned_in_tx(tx, table, by, owners).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -340,35 +394,7 @@ mod tests {
     use datalib_etl_web::owed;
     use serde_json::json;
 
-    #[tokio::test]
-    async fn me_round_trips() {
-        use crate::ingest::schema_raw::MeRow;
-        use datalib_etl::bulk::bulk_upsert_in_tx;
-        use datalib_etl::doltlite_raw::WirePayload;
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("c.doltlite_db")).await.unwrap();
-        let me = json!({"id": "u1", "email": "x@y", "name": "X Y"});
-        let mut tx = db.pool().begin().await.unwrap();
-        bulk_upsert_in_tx(
-            &mut tx,
-            &[MeRow {
-                id_and_payload: WirePayload {
-                    id: "u1".into(),
-                    payload: serde_json::to_string(&me).unwrap(),
-                },
-                email: Some("x@y".into()),
-                name: Some("X Y".into()),
-            }],
-            &datalib_time::parse_strict("2026-06-11T00:00:00-07:00").unwrap(),
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        let loaded = db.load_me().await.unwrap().expect("me present");
-        assert_eq!(loaded["id"], "u1");
-        assert_eq!(loaded["email"], "x@y");
-    }
-
+    use datalib_sql::test_sql;
     fn conversation(id: &str, files: &[&str]) -> Conversation {
         Conversation {
             id: id.into(),
@@ -398,9 +424,15 @@ mod tests {
         db.store_conversation(&mut tx, &conversation("c1", &["f1", "f2"]))
             .await
             .unwrap();
-        owed::hold(&mut tx, "conversations", "c1", Some("1"))
-            .await
-            .unwrap();
+        owed::hold(
+            &mut tx,
+            "conversations",
+            "c1",
+            Some("1"),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         db.store_blob(&mut tx, "c1#f1", &"ab".repeat(32))
             .await
             .unwrap();
@@ -422,9 +454,15 @@ mod tests {
         db.store_conversation(&mut tx, &conversation("c1", &["f1", "f3"]))
             .await
             .unwrap();
-        owed::hold(&mut tx, "conversations", "c1", Some("2"))
-            .await
-            .unwrap();
+        owed::hold(
+            &mut tx,
+            "conversations",
+            "c1",
+            Some("2"),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         let listed = db.attachments_listed().await.unwrap();
         assert_eq!(
@@ -436,6 +474,48 @@ mod tests {
             "the dropped file's edge went; the kept one is owed again at the new version"
         );
         assert!(db.blake3_of_file("f1").await.unwrap().is_some());
+        db.close().await;
+    }
+
+    /// A conversation lists the images its messages load from other hosts,
+    /// from every string in it; a refetch that no longer loads one drops
+    /// its edge.
+    #[tokio::test]
+    async fn a_conversation_lists_the_remote_media_it_loads() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("r.doltlite_db")).await.unwrap();
+        let listed = |db: &RawDb| {
+            let pool = db.pool().clone();
+            async move {
+                test_sql!("SELECT owner_id || ' ' || name FROM chatgpt_remote_media ORDER BY name")
+                    .query_scalar::<String>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        for (payload, want) in [
+            (
+                json!({"id": "c1", "mapping": {"m1": {"message": {"content": {"parts": ["![a](https://cdn.example/a.png) ![b](https://cdn.example/b.png)"]}}}}}),
+                vec![
+                    "c1 https://cdn.example/a.png",
+                    "c1 https://cdn.example/b.png",
+                ],
+            ),
+            (
+                json!({"id": "c1", "mapping": {"m1": {"message": {"content": {"parts": ["![a](https://cdn.example/a.png)"]}}}}}),
+                vec!["c1 https://cdn.example/a.png"],
+            ),
+        ] {
+            let c = Conversation {
+                payload: payload.to_string(),
+                ..conversation("c1", &[])
+            };
+            let mut tx = db.pool().begin().await.unwrap();
+            db.store_conversation(&mut tx, &c).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(listed(&db).await, want);
+        }
         db.close().await;
     }
 }

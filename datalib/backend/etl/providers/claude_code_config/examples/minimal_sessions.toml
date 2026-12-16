@@ -7,14 +7,15 @@ name = "Claude Code"
 type = "claude_code"
 
 [[steps]]
-group = "claude_code"
-function = "ingest"
-command = "datalib-step"
+id = "claude_code/ingest"
+command = "datalib-step run ingest claude_code"
+network = "any"
 
 [steps.params.sessions]
 
 [[steps]]
-group = "claude_code"
-function = "render_markdown"
-command = "datalib-step"
+id = "claude_code/render_markdown"
+command = "datalib-step run render_markdown claude_code"
+network = "any"
 inputs = ["claude_code/ingest"]
+reads = "pinned"

@@ -5,13 +5,16 @@
 import type { Failure, IssueKind } from "@/api";
 
 /// Where a person can get a credential into latchkey from this dialog.
-export type SignInWhere = "here" | "gateway" | "terminal";
+export type SignInWhere = "here" | "gateway" | "terminal" | "nowhere";
 
 export type IssueText = { headline: string; advice: string | null };
 
 /// Longest headline kept whole; an unclassified failure is its first
 /// line, cut here.
 const HEADLINE_MAX = 140;
+
+export const CANNOT_SIGN_IN_HERE =
+  "A protected library can only sign in from this dialog, and this service has no way to do that yet.";
 
 function signInAgain(where: SignInWhere): string {
   switch (where) {
@@ -21,6 +24,8 @@ function signInAgain(where: SignInWhere): string {
       return "Sign in where the latchkey gateway is managed, then check again.";
     case "terminal":
       return "Store a new one with latchkey in a terminal, then check again.";
+    case "nowhere":
+      return CANNOT_SIGN_IN_HERE;
   }
 }
 
@@ -50,7 +55,9 @@ export function issueText(failure: Failure, service: string, where: SignInWhere)
             ? "Give it one below."
             : where === "gateway"
               ? "Set one up where the latchkey gateway is managed, then check again."
-              : "Create one with latchkey auth browser-prepare in a terminal, then check again.",
+              : where === "nowhere"
+                ? CANNOT_SIGN_IN_HERE
+                : "Create one with latchkey auth browser-prepare in a terminal, then check again.",
       };
     case "expired":
       return { headline: `The stored ${service} sign-in has expired.`, advice: signInAgain(where) };
@@ -64,6 +71,14 @@ export function issueText(failure: Failure, service: string, where: SignInWhere)
         headline: `${service} accepted the sign-in but refused this request.`,
         advice: "The account, or the key's permissions, may not cover it.",
       };
+    case "not_permitted":
+      return {
+        headline: `latchkey's permissions don't allow this ${service} request.`,
+        advice:
+          where === "gateway"
+            ? "Signing in again won't help. Grant the permission where the latchkey gateway is managed, then check again."
+            : "Signing in again won't help. Allow it in latchkey's permissions file, then check again.",
+      };
     case "blocked":
       return {
         headline: `${service}'s bot protection blocked the request.`,
@@ -71,7 +86,7 @@ export function issueText(failure: Failure, service: string, where: SignInWhere)
       };
     case "rate_limited":
       return {
-        headline: `${service} asked datalib to slow down.`,
+        headline: `${service} asked Datalib to slow down.`,
         advice: "Wait a minute, then try again.",
       };
     case "service_error":
@@ -91,13 +106,13 @@ export function issueText(failure: Failure, service: string, where: SignInWhere)
       };
     case "unexpected_response":
       return {
-        headline: `${service} answered with something datalib didn't expect.`,
+        headline: `${service} answered with something Datalib didn't expect.`,
         advice: "Try again. If it keeps happening, the details are what to report.",
       };
     case "no_runtime":
       return {
-        headline: "datalib's bundled sign-in tool, latchkey, is missing.",
-        advice: "Reinstalling datalib puts it back. The details say where it was looked for.",
+        headline: "Datalib's bundled sign-in tool, latchkey, is missing.",
+        advice: "Reinstalling Datalib puts it back. The details say where it was looked for.",
       };
     case "no_browser":
       return {

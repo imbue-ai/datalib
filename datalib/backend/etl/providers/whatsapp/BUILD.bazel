@@ -21,18 +21,23 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     proc_macro_deps = [
+        "//datalib/backend/etl/macros:datalib_etl_macros",
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/env:datalib_env",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/providers/whatsapp_config:datalib_etl_whatsapp_config",
         "//datalib/backend/etl/sqlite_mirror:datalib_etl_sqlite_mirror",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "//datalib/backend/whatsapp-backup:datalib_whatsapp_backup",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tracing",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 
@@ -44,6 +49,8 @@ rust_binary(
     # tree; mirrors signal_make_fixture's visibility.
     visibility = ["//visibility:public"],
     deps = [
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "//datalib/backend/whatsapp-backup:datalib_whatsapp_backup",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde",
@@ -60,7 +67,6 @@ rust_test(
     crate = ":datalib_etl_whatsapp",
     edition = "2021",
     deps = [
-        "//datalib/backend/obs:datalib_obs",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tempfile",
     ],
@@ -73,6 +79,8 @@ rust_binary(
     srcs = ["src/bin/whatsapp_msgstore_probe.rs"],
     edition = "2021",
     deps = [
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "//datalib/backend/whatsapp-backup:datalib_whatsapp_backup",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:sqlx",

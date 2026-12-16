@@ -1,22 +1,21 @@
-use chrono::NaiveDate;
 use datalib_etl_calendar::ingest::db::{LoadedCalendar, LoadedCalendlyEvent};
 use serde_json::json;
 
 use super::*;
+use datalib_sql::test_sql;
 
 const PICARD: &str = "picard@enterprise.test";
 const LA: &str = "America/Los_Angeles";
 
 fn window(from: &str, until: &str) -> Window {
     let p = |s: &str| {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        let midnight = datalib_time::parse_day(s)
             .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
+            .to_datetime(jiff::civil::Time::midnight());
+        jiff::tz::Offset::UTC.to_timestamp(midnight).unwrap()
     };
     Window {
-        from: p(from),
+        from: Some(p(from)),
         until: p(until),
     }
 }
@@ -282,7 +281,8 @@ fn a_moved_occurrence_is_listed_where_it_moved_to() {
 }
 
 /// An invitation to one occurrence of someone else's series comes as
-/// the changed occurrence alone.
+/// the changed occurrence alone, and so does one still confirmed after
+/// its series was cancelled.
 #[test]
 fn an_invitation_to_one_occurrence_is_listed_alone() {
     let parsed = google(vec![
@@ -371,7 +371,7 @@ fn what_cannot_be_listed_is_said() {
             ),
             one(
                 "outlook",
-                "DTSTART;TZID=Pacific Standard Time:20261006T090000\r\n",
+                "DTSTART;TZID=Customized Time Zone:20261006T090000\r\n",
             ),
             one(
                 "fortnightly",
@@ -394,7 +394,7 @@ fn what_cannot_be_listed_is_said() {
         [
             (
                 "bridge#outlook",
-                "unknown time zone \"Pacific Standard Time\""
+                "unknown time zone \"Customized Time Zone\""
             ),
             (
                 "bridge#fortnightly",
@@ -433,7 +433,8 @@ async fn a_reopened_store_does_not_migrate_again() {
     }
     let pool = store::open(&db).await.unwrap();
     let migrations: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM dolt_log() WHERE message LIKE 'migrate shared%'")
+        test_sql!("SELECT COUNT(*) FROM dolt_log() WHERE message LIKE 'migrate shared%'")
+            .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -451,25 +452,39 @@ async fn the_store_holds_the_last_pass_and_its_window() {
         "start": at("2026-10-01T15:00:00-07:00"), "end": at("2026-10-01T15:30:00-07:00"),
         "recurrence": ["RRULE:FREQ=DAILY"]
     })]);
-    for (from, until, want) in [
-        ("2026-10-01", "2026-10-04", 3),
-        ("2026-10-02", "2026-10-04", 2),
+    let until = window("2026-10-01", "2026-10-04");
+    for (w, want, want_from) in [
+        (until, 3, Some("2026-10-01T00:00:00Z")),
+        (
+            window("2026-10-02", "2026-10-04"),
+            2,
+            Some("2026-10-02T00:00:00Z"),
+        ),
+        (
+            Window {
+                from: None,
+                ..until
+            },
+            3,
+            None,
+        ),
     ] {
-        let w = window(from, until);
         let pool = store::open(&db).await.unwrap();
         store::replace(&pool, &list(&parsed, &w), &w).await.unwrap();
         doltlite_raw_commit(&pool).await;
-        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM occurrences")
+        let n: i64 = test_sql!("SELECT count(*) FROM occurrences")
+            .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
-        let from_utc: String = sqlx::query_scalar("SELECT from_utc FROM occurrences_window")
+        let from_utc: Option<String> = test_sql!("SELECT from_utc FROM occurrences_window")
+            .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         pool.close().await;
         assert_eq!(n, want);
-        assert_eq!(from_utc, format!("{from}T00:00:00Z"));
+        assert_eq!(from_utc.as_deref(), want_from);
     }
 }
 

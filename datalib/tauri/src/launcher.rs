@@ -1,6 +1,7 @@
 //! The libraries screen's decisions, with no Tauri in them: which
 //! libraries it lists, and where a new one goes.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 /// How many recent roots the libraries screen remembers. Enough to cover
@@ -10,6 +11,33 @@ pub const MAX_RECENTS: usize = 8;
 
 /// The name a person's first library gets, inside [`libraries_dir`].
 pub const DEFAULT_NAME: &str = "Default";
+
+/// The extension a library's folder gets, so that Finder shows it as one
+/// item and opens it with Datalib (`fileAssociations` in
+/// `tauri.conf.json`). A library made before it is a folder like any
+/// other and still opens.
+pub const EXTENSION: &str = "datalib";
+
+pub fn has_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
+
+/// The folder a new library named `path` goes in: `path` with the
+/// extension, unless it has it already or is a library as it is, which
+/// a name typed for one made before the extension still finds.
+pub fn with_extension(path: PathBuf) -> PathBuf {
+    if has_extension(&path) || is_library(&path) {
+        return path;
+    }
+    let Some(name) = path.file_name() else {
+        return path;
+    };
+    let mut name = name.to_os_string();
+    name.push(".");
+    name.push(EXTENSION);
+    path.with_file_name(name)
+}
 
 pub fn recents_file(home: &Path) -> PathBuf {
     home.join(".datalib").join("recent-roots.json")
@@ -33,20 +61,22 @@ pub fn record_recent(file: &Path, root: &Path) -> std::io::Result<()> {
     write_recents(file, &roots)
 }
 
-/// Whether the screen offers to forget `root`. A library in the libraries
-/// folder is listed because it is there, not because it was opened, so
-/// it stays while it is there; one elsewhere is listed only from the
-/// recent list, and so is one whose folder is gone.
-pub fn forgettable(root: &Path, libraries_dir: &Path) -> bool {
-    !deletable(root, libraries_dir)
+/// Whether the screen offers to forget `root`, which takes it off the
+/// recent list. A library in one of the app's libraries folders
+/// (`~/Datalib`, and the protected one) is listed because it is there,
+/// not because it was opened, so it stays while it is there; one
+/// elsewhere is listed only from the recent list, and so is one whose
+/// folder is gone.
+pub fn forgettable(root: &Path, libraries_dirs: &[PathBuf]) -> bool {
+    !deletable(root, libraries_dirs)
 }
 
-/// Whether the screen offers to delete `root`. Only a library in the
-/// libraries folder: the app made that folder, and such a row has no
-/// Forget, so nothing else takes it off the list. A library elsewhere
-/// sits among a person's own folders and is theirs to delete.
-pub fn deletable(root: &Path, libraries_dir: &Path) -> bool {
-    directly_inside(root, libraries_dir) && is_data_root(root)
+/// Whether the screen offers to delete `root`. Only a library in one of
+/// the app's libraries folders: the app made that folder, and such a row
+/// has no Forget, so nothing else takes it off the list. A library
+/// elsewhere sits among a person's own folders and is theirs to delete.
+pub fn deletable(root: &Path, libraries_dirs: &[PathBuf]) -> bool {
+    libraries_dirs.iter().any(|dir| directly_inside(root, dir)) && is_library(root)
 }
 
 /// `root` is a folder of its own one level inside `dir`, judged on the
@@ -96,7 +126,7 @@ fn create_owner_only_dir(dir: &Path) -> std::io::Result<()> {
 
 /// The claims a process working on a library holds for its life, relative
 /// to the library: the app server's and the runner's
-/// (`datalib/backend/dag/README.md`, "Locks").
+/// (`datalib/backend/dag/README.md`, "Two locks, two files").
 const HELD_WHILE_OPEN: [&str; 2] = ["system/lock", "system/runner-lock"];
 
 /// Whether some process has `root` open: a server or a sync run started
@@ -253,6 +283,48 @@ pub fn is_data_root(dir: &Path) -> bool {
     dir.is_dir() && (dir.join("config.toml").is_file() || dir.join("system").is_dir())
 }
 
+/// An encrypted library's folder holds its encrypted volume and the file
+/// that unlocks it. While it is unlocked the volume is attached at
+/// [`ENCRYPTED_DATA`], which is then its data root (`src/encrypted.rs`).
+pub const ENCRYPTED_VOLUME: &str = "library.sparsebundle";
+pub const UNLOCK_FILE: &str = "unlock.json";
+pub const ENCRYPTED_DATA: &str = "data";
+
+/// Known by its files whether it is locked or open, so the screen lists
+/// it either way.
+pub fn is_encrypted_library(dir: &Path) -> bool {
+    dir.join(ENCRYPTED_VOLUME).is_dir() && dir.join(UNLOCK_FILE).is_file()
+}
+
+/// A library the screen offers: a data root, or an encrypted library.
+pub fn is_library(dir: &Path) -> bool {
+    is_data_root(dir) || is_encrypted_library(dir)
+}
+
+/// The folder a library's server runs against: an encrypted library's
+/// attached volume, or the library's own folder.
+pub fn server_root(library: &Path) -> PathBuf {
+    if is_encrypted_library(library) {
+        library.join(ENCRYPTED_DATA)
+    } else {
+        library.to_path_buf()
+    }
+}
+
+/// The library a server root belongs to, the other way round from
+/// [`server_root`].
+pub fn library_of(server_root: &Path) -> PathBuf {
+    match server_root.parent() {
+        Some(library)
+            if server_root.file_name() == Some(ENCRYPTED_DATA.as_ref())
+                && is_encrypted_library(library) =>
+        {
+            library.to_path_buf()
+        }
+        _ => server_root.to_path_buf(),
+    }
+}
+
 /// A library the screen lists. `found` is false for a recent one whose
 /// folder is gone — a drive not plugged in, say — which stays listed so
 /// it comes back on its own when the folder does.
@@ -262,27 +334,26 @@ pub struct Library {
     pub found: bool,
 }
 
-/// The recent libraries, newest first, then any other library in
-/// `libraries_dir` by name: one made there and never opened again is
-/// still the person's.
-pub fn libraries(recents_file: &Path, libraries_dir: &Path) -> Vec<Library> {
+/// The recent libraries, newest first, then any other library in the
+/// app's libraries folders, by name whichever folder it is in: one made
+/// there and never opened again is still the person's.
+pub fn libraries(recents_file: &Path, libraries_dirs: &[PathBuf]) -> Vec<Library> {
     let recents = parse_recents(&std::fs::read_to_string(recents_file).unwrap_or_default());
     let mut out: Vec<Library> = recents
         .into_iter()
         .take(MAX_RECENTS)
         .map(|path| Library {
-            found: is_data_root(&path),
+            found: is_library(&path),
             path,
         })
         .collect();
-    let mut beside: Vec<PathBuf> = std::fs::read_dir(libraries_dir)
-        .into_iter()
-        .flatten()
-        .flatten()
+    let mut beside: Vec<PathBuf> = libraries_dirs
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
         .map(|e| e.path())
-        .filter(|p| is_data_root(p) && !out.iter().any(|l| &l.path == p))
+        .filter(|p| is_library(p) && !out.iter().any(|l| &l.path == p))
         .collect();
-    beside.sort();
+    beside.sort_by(|a, b| (a.file_name(), a).cmp(&(b.file_name(), b)));
     out.extend(beside.into_iter().map(|path| Library { path, found: true }));
     out
 }
@@ -290,7 +361,7 @@ pub fn libraries(recents_file: &Path, libraries_dir: &Path) -> Vec<Library> {
 /// What the new-library field starts with: the default library's name
 /// until there is one, then nothing.
 pub fn suggested_name(libraries_dir: &Path) -> &'static str {
-    if libraries_dir.join(DEFAULT_NAME).exists() {
+    if with_extension(libraries_dir.join(DEFAULT_NAME)).exists() {
         ""
     } else {
         DEFAULT_NAME
@@ -298,8 +369,8 @@ pub fn suggested_name(libraries_dir: &Path) -> &'static str {
 }
 
 /// The folder a new-library field names. A plain name is a library in
-/// `libraries_dir`; `/…` and `~/…` are taken as they are. `None` for an
-/// empty field.
+/// `libraries_dir`; `/…` and `~/…` are taken as they are. Either gets
+/// the extension ([`with_extension`]). `None` for an empty field.
 pub fn resolve_new(input: &str, home: &Path, libraries_dir: &Path) -> Option<PathBuf> {
     let t = input.trim();
     if t.is_empty() {
@@ -308,14 +379,54 @@ pub fn resolve_new(input: &str, home: &Path, libraries_dir: &Path) -> Option<Pat
     if t == "~" {
         return Some(home.to_path_buf());
     }
-    if let Some(rest) = t.strip_prefix("~/") {
-        return Some(home.join(rest));
+    let p = match t.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if Path::new(t).is_absolute() => PathBuf::from(t),
+        None => libraries_dir.join(t),
+    };
+    Some(with_extension(p))
+}
+
+/// The library "Create elsewhere…" puts in the folder it picked: named as
+/// the field names it, or [`DEFAULT_NAME`] when the field names nothing.
+pub fn library_in(folder: &Path, input: &str) -> PathBuf {
+    let typed = Path::new(input.trim())
+        .file_name()
+        .filter(|n| *n != "~")
+        .map(Path::new);
+    let name = typed.map_or(OsStr::new(DEFAULT_NAME), |n| match has_extension(n) {
+        true => n.file_stem().unwrap_or(n.as_os_str()),
+        false => n.as_os_str(),
+    });
+    with_extension(folder.join(name))
+}
+
+/// What opening `folder` from another app does: a library double-clicked
+/// in Finder, or named to `open`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// It is the library open now.
+    AlreadyOpen,
+    /// Open it, as the screen's "Open…" would: an empty folder gets the
+    /// app's first-run screen.
+    Open,
+    /// Not a folder, or not there.
+    NotAFolder,
+}
+
+pub fn opening(folder: &Path, open: Option<&Path>) -> Opening {
+    if !folder.is_dir() {
+        return Opening::NotAFolder;
     }
-    let p = Path::new(t);
-    if p.is_absolute() {
-        return Some(p.to_path_buf());
+    let same = |open: &Path| match (open.canonicalize(), folder.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => open == folder,
+    };
+    if open.is_some_and(same) {
+        Opening::AlreadyOpen
+    } else {
+        Opening::Open
     }
-    Some(libraries_dir.join(t))
 }
 
 /// What is at the folder a new library would go in.
@@ -344,7 +455,7 @@ impl Target {
 }
 
 pub fn classify(dir: &Path) -> Target {
-    if is_data_root(dir) {
+    if is_library(dir) {
         return Target::Library;
     }
     if !dir.exists() {
@@ -379,11 +490,15 @@ pub fn summary(root: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&text).ok()
 }
 
-/// What to call a root in a list: its own folder name, falling back to
-/// the whole path for a root at a filesystem's top level.
+/// What to call a root in a list: its own folder name without the
+/// extension, falling back to the whole path for a root at a
+/// filesystem's top level.
 pub fn display_name(root: &Path) -> String {
-    root.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+    let name = match has_extension(root) {
+        true => root.file_stem(),
+        false => root.file_name(),
+    };
+    name.map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.to_string_lossy().into_owned())
 }
 
@@ -410,7 +525,7 @@ mod tests {
     fn a_missing_recents_file_lists_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let none = tmp.path().join("none");
-        assert!(libraries(&tmp.path().join("nope.json"), &none).is_empty());
+        assert!(libraries(&tmp.path().join("nope.json"), std::slice::from_ref(&none)).is_empty());
     }
 
     /// The recents file is not a format anyone should have to repair by
@@ -420,7 +535,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let f = tmp.path().join("recent-roots.json");
         std::fs::write(&f, "{not json at all").unwrap();
-        assert!(libraries(&f, &tmp.path().join("none")).is_empty());
+        assert!(libraries(&f, &[tmp.path().join("none")]).is_empty());
     }
 
     #[test]
@@ -435,11 +550,17 @@ mod tests {
 
         record_recent(&f, &a).unwrap();
         record_recent(&f, &b).unwrap();
-        assert_eq!(paths(&libraries(&f, &none)), vec![b.clone(), a.clone()]);
+        assert_eq!(
+            paths(&libraries(&f, std::slice::from_ref(&none))),
+            vec![b.clone(), a.clone()]
+        );
 
         // Re-opening `a` moves it up; it does not appear twice.
         record_recent(&f, &a).unwrap();
-        assert_eq!(paths(&libraries(&f, &none)), vec![a, b]);
+        assert_eq!(
+            paths(&libraries(&f, std::slice::from_ref(&none))),
+            vec![a, b]
+        );
     }
 
     #[test]
@@ -451,7 +572,7 @@ mod tests {
             make_root(&d);
             record_recent(&f, &d).unwrap();
         }
-        let got = libraries(&f, &tmp.path().join("none"));
+        let got = libraries(&f, &[tmp.path().join("none")]);
         assert_eq!(got.len(), MAX_RECENTS);
         assert_eq!(
             got[0].path,
@@ -477,7 +598,7 @@ mod tests {
         std::fs::remove_dir_all(&gone).unwrap();
 
         assert_eq!(
-            libraries(&f, &none),
+            libraries(&f, std::slice::from_ref(&none)),
             vec![
                 Library {
                     path: kept.clone(),
@@ -490,7 +611,10 @@ mod tests {
             ]
         );
         forget_recent(&f, &gone).unwrap();
-        assert_eq!(paths(&libraries(&f, &none)), vec![kept]);
+        assert_eq!(
+            paths(&libraries(&f, std::slice::from_ref(&none))),
+            vec![kept]
+        );
     }
 
     /// Paths are round-tripped, not reconstructed. A line-oriented
@@ -502,7 +626,10 @@ mod tests {
         let weird = tmp.path().join("two\nlines \"quoted\"");
         make_root(&weird);
         record_recent(&f, &weird).unwrap();
-        assert_eq!(paths(&libraries(&f, &tmp.path().join("none"))), vec![weird]);
+        assert_eq!(
+            paths(&libraries(&f, &[tmp.path().join("none")])),
+            vec![weird]
+        );
     }
 
     /// A library made in the libraries folder and never opened again is
@@ -522,7 +649,38 @@ mod tests {
         record_recent(&f, &work).unwrap();
         record_recent(&f, &elsewhere).unwrap();
 
-        assert_eq!(paths(&libraries(&f, &dir)), vec![elsewhere, work, default]);
+        assert_eq!(
+            paths(&libraries(&f, std::slice::from_ref(&dir))),
+            vec![elsewhere, work, default]
+        );
+    }
+
+    /// The protected folder is a second libraries folder: what is in it
+    /// is listed whether or not it was opened, and can be deleted rather
+    /// than forgotten.
+    #[test]
+    fn a_second_libraries_folder_is_listed_and_deletable_like_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("recent-roots.json");
+        let dir = libraries_dir(&tmp.path().join("home"));
+        let protected = tmp.path().join("container").join("Libraries");
+        let work = dir.join("Work");
+        let mail = protected.join("Mail");
+        make_root(&work);
+        make_root(&mail);
+        let dirs = [dir.clone(), protected.clone()];
+
+        assert_eq!(
+            paths(&libraries(&f, &dirs)),
+            vec![mail.clone(), work.clone()],
+            "by name, not by folder"
+        );
+        assert!(deletable(&mail, &dirs));
+        assert!(!forgettable(&mail, &dirs));
+        assert!(
+            !deletable(&mail, std::slice::from_ref(&dir)),
+            "only where it is"
+        );
     }
 
     /// The libraries folder's libraries are always listed, so forgetting
@@ -539,10 +697,13 @@ mod tests {
         make_root(&nested);
         make_root(&elsewhere);
 
-        assert!(!forgettable(&default, &dir));
-        assert!(forgettable(&elsewhere, &dir));
-        assert!(forgettable(&nested, &dir));
-        assert!(forgettable(&dir.join("Deleted"), &dir));
+        assert!(!forgettable(&default, std::slice::from_ref(&dir)));
+        assert!(forgettable(&elsewhere, std::slice::from_ref(&dir)));
+        assert!(forgettable(&nested, std::slice::from_ref(&dir)));
+        assert!(forgettable(
+            &dir.join("Deleted"),
+            std::slice::from_ref(&dir)
+        ));
     }
 
     /// Delete is offered for exactly the libraries Forget is not: the ones
@@ -559,14 +720,20 @@ mod tests {
         make_root(&elsewhere);
         std::fs::create_dir_all(dir.join("not a library")).unwrap();
 
-        assert!(deletable(&default, &dir));
-        assert!(!deletable(&elsewhere, &dir));
-        assert!(!deletable(&nested, &dir));
-        assert!(!deletable(&dir.join("not a library"), &dir));
-        assert!(!deletable(&dir.join("Deleted"), &dir));
-        assert!(!deletable(&dir, &dir));
+        assert!(deletable(&default, std::slice::from_ref(&dir)));
+        assert!(!deletable(&elsewhere, std::slice::from_ref(&dir)));
+        assert!(!deletable(&nested, std::slice::from_ref(&dir)));
+        assert!(!deletable(
+            &dir.join("not a library"),
+            std::slice::from_ref(&dir)
+        ));
+        assert!(!deletable(&dir.join("Deleted"), std::slice::from_ref(&dir)));
+        assert!(!deletable(&dir, std::slice::from_ref(&dir)));
         for root in [&default, &nested, &elsewhere] {
-            assert_ne!(deletable(root, &dir), forgettable(root, &dir));
+            assert_ne!(
+                deletable(root, std::slice::from_ref(&dir)),
+                forgettable(root, std::slice::from_ref(&dir))
+            );
         }
     }
 
@@ -625,7 +792,7 @@ mod tests {
         assert!(!old.join("Work").exists());
         assert!(old.join("Never opened").is_dir());
         assert_eq!(
-            paths(&libraries(&f, &dir)),
+            paths(&libraries(&f, std::slice::from_ref(&dir))),
             vec![
                 elsewhere,
                 dir.join(DEFAULT_NAME),
@@ -721,14 +888,86 @@ mod tests {
         assert!(is_data_root(&tmp.path().join("with_toml")));
     }
 
-    /// A root whose config was deleted still holds feedback and job
-    /// stores under `system/`, so it is not an empty folder.
+    /// A root whose config was deleted still holds the app's stores
+    /// under `system/`, so it is not an empty folder.
     #[test]
     fn a_config_less_root_with_stores_still_counts() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("stores_only");
         std::fs::create_dir_all(dir.join("system")).unwrap();
         assert!(is_data_root(&dir));
+    }
+
+    fn make_encrypted(dir: &Path) {
+        std::fs::create_dir_all(dir.join(ENCRYPTED_VOLUME)).unwrap();
+        std::fs::create_dir_all(dir.join(ENCRYPTED_DATA)).unwrap();
+        std::fs::write(dir.join(UNLOCK_FILE), "{}").unwrap();
+    }
+
+    /// A locked encrypted library has no config and no `system/` to be
+    /// known by, and is listed anyway, under its own name, with its
+    /// server pointed at the volume's folder.
+    #[test]
+    fn a_locked_encrypted_library_is_listed_and_served_from_its_volume() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = libraries_dir(tmp.path());
+        let secret = dir.join("Secret");
+        make_encrypted(&secret);
+        make_root(&dir.join("Plain"));
+
+        assert!(!is_data_root(&secret));
+        assert!(is_library(&secret));
+        let listed = libraries(&tmp.path().join("none.json"), std::slice::from_ref(&dir));
+        assert_eq!(paths(&listed), vec![dir.join("Plain"), secret.clone()]);
+        assert!(listed.iter().all(|l| l.found));
+        assert!(deletable(&secret, std::slice::from_ref(&dir)));
+        assert_eq!(classify(&secret), Target::Library);
+
+        assert_eq!(server_root(&secret), secret.join("data"));
+        assert_eq!(library_of(&secret.join("data")), secret);
+        assert_eq!(server_root(&dir.join("Plain")), dir.join("Plain"));
+        assert_eq!(library_of(&dir.join("Plain")), dir.join("Plain"));
+    }
+
+    /// An encrypted library made today: its volume, its unlock file and the
+    /// folder the volume is attached at, all inside the `.datalib` folder.
+    #[test]
+    fn an_encrypted_library_goes_in_a_folder_with_the_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let dir = libraries_dir(&home);
+        let secret = resolve_new("Secret", &home, &dir).unwrap();
+        assert_eq!(secret, dir.join("Secret.datalib"));
+        make_encrypted(&secret);
+        assert!(is_library(&secret));
+        assert_eq!(display_name(&secret), "Secret");
+        assert_eq!(server_root(&secret), secret.join("data"));
+        assert_eq!(library_of(&secret.join("data")), secret);
+        assert_eq!(resolve_new("Secret", &home, &dir), Some(secret.clone()));
+        assert_eq!(
+            paths(&libraries(
+                &tmp.path().join("none.json"),
+                std::slice::from_ref(&dir)
+            )),
+            vec![secret]
+        );
+    }
+
+    /// Only both files make one: a folder holding a disk image of its own
+    /// is somebody's, not a library.
+    #[test]
+    fn a_volume_without_its_unlock_file_is_not_a_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let half = tmp.path().join("Half");
+        std::fs::create_dir_all(half.join(ENCRYPTED_VOLUME)).unwrap();
+        assert!(!is_library(&half));
+        assert_eq!(classify(&half), Target::Occupied);
+        let data = half.join(ENCRYPTED_DATA);
+        assert_eq!(
+            library_of(&data),
+            data,
+            "a folder named data elsewhere is its own root"
+        );
     }
 
     #[test]
@@ -744,6 +983,8 @@ mod tests {
             DEFAULT_NAME,
             "deleted, so offered again"
         );
+        make_root(&dir.join("Default.datalib"));
+        assert_eq!(suggested_name(&dir), "");
     }
 
     #[test]
@@ -751,19 +992,95 @@ mod tests {
         let home = Path::new("/Users/x");
         let dir = Path::new("/Users/x/Datalib");
         assert_eq!(resolve_new("  ", home, dir), None);
-        assert_eq!(resolve_new("Work", home, dir), Some(dir.join("Work")));
+        assert_eq!(
+            resolve_new("Work", home, dir),
+            Some(dir.join("Work.datalib"))
+        );
         assert_eq!(
             resolve_new(" Photo archive ", home, dir),
-            Some(dir.join("Photo archive"))
+            Some(dir.join("Photo archive.datalib"))
+        );
+        assert_eq!(
+            resolve_new("Work.datalib", home, dir),
+            Some(dir.join("Work.datalib")),
+            "typed with the extension, it gets no second one"
+        );
+        assert_eq!(
+            resolve_new("Work.Datalib", home, dir),
+            Some(dir.join("Work.Datalib"))
         );
         assert_eq!(
             resolve_new("~/Work/datalib", home, dir),
-            Some(home.join("Work/datalib"))
+            Some(home.join("Work/datalib.datalib"))
         );
         assert_eq!(resolve_new("~", home, dir), Some(home.to_path_buf()));
         assert_eq!(
             resolve_new("/Volumes/Archive/lib", home, dir),
-            Some(PathBuf::from("/Volumes/Archive/lib"))
+            Some(PathBuf::from("/Volumes/Archive/lib.datalib"))
+        );
+    }
+
+    /// A library made before the extension is found by the name it has,
+    /// not offered a second folder beside it.
+    #[test]
+    fn a_name_finds_a_library_made_without_the_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let dir = libraries_dir(&home);
+        make_root(&dir.join("Work"));
+        assert_eq!(resolve_new("Work", &home, &dir), Some(dir.join("Work")));
+        assert_eq!(classify(&dir.join("Work")), Target::Library);
+        assert_eq!(
+            resolve_new("Play", &home, &dir),
+            Some(dir.join("Play.datalib"))
+        );
+        let elsewhere = tmp.path().join("old");
+        make_root(&elsewhere);
+        assert_eq!(
+            resolve_new(&elsewhere.to_string_lossy(), &home, &dir),
+            Some(elsewhere)
+        );
+    }
+
+    #[test]
+    fn create_elsewhere_puts_the_named_library_in_the_folder_picked() {
+        let picked = Path::new("/Volumes/Archive");
+        for (field, made) in [
+            ("", "Default.datalib"),
+            ("  ", "Default.datalib"),
+            ("~", "Default.datalib"),
+            ("Work", "Work.datalib"),
+            ("Work.datalib", "Work.datalib"),
+            ("~/Datalib/Photos", "Photos.datalib"),
+            ("/Users/x/Mail.datalib", "Mail.datalib"),
+        ] {
+            assert_eq!(library_in(picked, field), picked.join(made), "{field:?}");
+        }
+    }
+
+    /// A library opened from Finder: the open one only comes to the
+    /// front, however its path is spelled.
+    #[test]
+    fn opening_a_folder_from_another_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("Work.datalib");
+        make_root(&lib);
+        let other = tmp.path().join("Play.datalib");
+        std::fs::create_dir_all(&other).unwrap();
+        let file = tmp.path().join("notes.datalib");
+        std::fs::write(&file, "x").unwrap();
+
+        assert_eq!(opening(&lib, None), Opening::Open);
+        assert_eq!(opening(&lib, Some(&lib)), Opening::AlreadyOpen);
+        assert_eq!(
+            opening(&tmp.path().join(".").join("Work.datalib"), Some(&lib)),
+            Opening::AlreadyOpen
+        );
+        assert_eq!(opening(&other, Some(&lib)), Opening::Open);
+        assert_eq!(opening(&file, None), Opening::NotAFolder);
+        assert_eq!(
+            opening(&tmp.path().join("gone.datalib"), None),
+            Opening::NotAFolder
         );
     }
 
@@ -800,6 +1117,9 @@ mod tests {
     #[test]
     fn a_root_is_listed_under_its_folder_name() {
         assert_eq!(display_name(Path::new("/a/b/Work Library")), "Work Library");
+        assert_eq!(display_name(Path::new("/a/b/Work.datalib")), "Work");
+        assert_eq!(display_name(Path::new("/a/b/v1.2.datalib")), "v1.2");
+        assert_eq!(display_name(Path::new("/a/b/v1.2")), "v1.2");
         assert_eq!(display_name(Path::new("/")), "/");
     }
 
@@ -833,8 +1153,8 @@ mod tests {
             "the text test alone passes"
         );
         assert!(is_data_root(&up));
-        assert!(!deletable(&up, &dir));
-        assert!(forgettable(&up, &dir));
+        assert!(!deletable(&up, std::slice::from_ref(&dir)));
+        assert!(forgettable(&up, std::slice::from_ref(&dir)));
 
         let outside = tmp.path().join("elsewhere");
         make_root(&outside);
@@ -843,10 +1163,10 @@ mod tests {
             let link = dir.join("Linked");
             std::os::unix::fs::symlink(&outside, &link).unwrap();
             assert!(is_data_root(&link));
-            assert!(!deletable(&link, &dir));
-            assert!(forgettable(&link, &dir));
+            assert!(!deletable(&link, std::slice::from_ref(&dir)));
+            assert!(forgettable(&link, std::slice::from_ref(&dir)));
         }
-        assert!(deletable(&dir.join("Default"), &dir));
+        assert!(deletable(&dir.join("Default"), std::slice::from_ref(&dir)));
     }
 
     #[cfg(unix)]

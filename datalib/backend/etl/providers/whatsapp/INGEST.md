@@ -4,17 +4,18 @@ WhatsApp for Android backs its message store up as
 `Databases/msgstore.db.crypt15`: an ordinary SQLite database, encrypted
 with a 32-byte key the user can read off the app. This provider decrypts
 it to a tempfile and mirrors that file into a doltlite store with the
-engine `lightroom` and `apple_photos` use,
+engine `lightroom`, `apple_photos`, `apple_messages` and `beeper` use,
 [`datalib_etl_sqlite_mirror`](/datalib/backend/etl/sqlite_mirror/) —
 every table, dropped and refilled each run, doltlite keeping only what
 changed. **Read [`lightroom/INGEST.md`](../lightroom/INGEST.md) first**;
 this document covers only what is WhatsApp-shaped, and the one thing the
 engine does not do here: the attachments.
 
-Unlike `lightroom` and `apple_photos`, this one **renders**. The render
-crate (`datalib_etl_whatsapp_render`) reads the mirrored tables straight
-off the pinned commit and turns them into the chat-common markdown, so
-there is a `render_markdown` step and the messages reach `grid_rows`.
+How to get the key and the backup, the options, what is left out, and
+the store's tables are on the source's page,
+[`docs/user/sources/whatsapp.md`](../../../../../docs/user/sources/whatsapp.md)
+(`datalib-step help whatsapp`). What becomes of a message is in
+[`../whatsapp_render/TRANSLATE.md`](../whatsapp_render/TRANSLATE.md).
 
 ## What a backup looks like
 
@@ -25,7 +26,7 @@ below, prints this for any backup):
 | --- | --- |
 | tables | 277 plain + 1 virtual (`ai_thread_info_fts`, with 5 shadow tables the engine skips) |
 | keys | 83 tables on `_id INTEGER PRIMARY KEY`, 87 `AUTOINCREMENT`, 5 composite |
-| indexes | **none** — WhatsApp drops every secondary index before backing up; the 27 that remain are the auto-indexes of PRIMARY KEY / UNIQUE constraints |
+| indexes | **none** — WhatsApp drops every secondary index before backing up; the 27 that remain are the auto-indexes of PRIMARY KEY / UNIQUE constraints. The mirror adds two, over a chat's messages and a message's reactions (`schema_raw::MSGSTORE_INDEXES`) |
 | the graph | `chat.jid_row_id → jid._id`; `message.chat_row_id → chat._id`; `message_text` / `message_media` keyed on `message_row_id`; `message_add_on_reaction` keyed on `message_add_on_row_id` |
 | the body | `message.text_data` only for plain text; captions, link previews and add-ons live in the child tables |
 | attachments | `message_media.file_path` is `Media/WhatsApp Images/IMG-….jpg` — a path under the backup root, into the plaintext `Media/` tree beside `Databases/` |
@@ -51,12 +52,6 @@ happened.
 The one table that *does* renumber is `props`, which WhatsApp rewrites
 wholesale, and it is excluded by default (below).
 
-Identity lives where it is used: render resolves the rowid graph to
-natural keys and mints the uuids from those
-(`whatsapp_render/src/render/ids.rs`; a message is
-`(chat jid, key_id, from_me)`), so a uuid never contains a rowid even
-though the store is keyed on them.
-
 ## Read state: one mark per chat
 
 msgstore has no per-message "read" flag. Each `chat` row carries a read
@@ -67,8 +62,7 @@ counts exactly each chat's
 the seed row, `_id` 1, so everything in it counts; a chat with only the
 account's own messages leaves it NULL. `last_read_message_sort_id` is
 the same mark in `sort_id` terms, and `sort_id` equals `_id` on every
-row we have seen. Render reads the row-id form (`whatsapp_render`'s
-`parse.rs`).
+row we have seen.
 
 The fixture (`whatsapp_make_fixture`) builds `chat` with the real
 table's columns in the real order, and fills the message pointers the
@@ -79,8 +73,7 @@ receipt, the unseen counters from the mark.
 ## Names: `wa.db`, beside msgstore
 
 msgstore knows almost nothing about who people are: `lid_display_name`
-names some linked ids, and on the real test phone it was empty, so every
-chat rendered as a phone number or a raw `…@lid`. The names the phone
+names some linked ids, and on the real test phone it was empty. The names the phone
 shows live in `wa.db`, which WhatsApp backs up as
 `Backups/wa.db.crypt15`, encrypted with the same key. Its `wa_contacts`
 holds `display_name` (the phone's address book), `given_name` /
@@ -90,21 +83,11 @@ row per address-book entry, keyed by jid.
 The mirror engine mirrors one source per store, so `wa.db` is not
 mirrored: the ingest decrypts it and copies `wa_contacts` into
 `wa_db_contacts`, one row per jid holding all that jid's rows as JSON
-(`schema_raw.rs` says why). A backup without `Backups/wa.db.crypt15`
-leaves the stored contacts as they were, as a missing `Media/` does.
+(`schema_raw.rs` says why).
 
-Render names a jid by the first of: its address-book name, its
-`lid_display_name`, the name the person set, its phone number, the raw
-jid — each looked up under the jid and, for a linked id, under the phone
-number `jid_map` gives it. The same rows are each author's account of
-the person in the chat's contacts (`NormalizedChat::contacts`): every
-name the entries give, the name they set, company and title, keyed by
-the number.
-
-Profile photos are not in any backup: `wa_contacts` has only their
+Profile photos are in no backup: `wa_contacts` has only their
 timestamps (`photo_ts`, `thumb_ts`), and the images stay in the app's
-private storage. `Media/WhatsApp Profile Photos` holds only photos
-someone saved by hand.
+private storage.
 
 ## `skip_churn`: what moves when nothing happened
 
@@ -124,9 +107,6 @@ device row: real data. With the three excluded, mirroring the same
 backup twice produces no commit, which is what makes an unchanged phone
 an unchanged store.
 
-`exclude_tables`, `exclude_columns` and `include_tables` take globs
-exactly as `apple_photos` does.
-
 ## Media: the part the engine does not do
 
 The database names attachments; the bytes are in `Media/`, in the
@@ -138,44 +118,34 @@ the two tables this provider authors; they sit in the same store as the
 mirrored tables and survive the engine's per-run drop because they are
 named in `MirrorOptions::sidecar_tables`.
 
-`wa_media_files.relative_path` is anchored at the backup root, with the
+`wa_media_files.name` is anchored at the backup root, with the
 `Media/` prefix, because that is exactly how `message_media.file_path`
 spells it and the join is the only thing linking a message to its bytes.
-A backup pulled without `Media/` mirrors fine and renders every
-attachment as a placeholder; copying `Media/` in later and re-running
-fills them in — render's diff scan follows a changed registry row back
-to its message.
+The table is an edge of the blob store's, one row per path.
 
 ## When part of a backup will not read
 
 msgstore is the backup: if it will not decrypt or mirror, the step
-fails. The things beside it cost only themselves, as `problems` rows,
-and every run tries them again:
+fails. The things beside it cost only themselves, as `problems` rows
+(the page lists them and what each keeps), and every run tries them
+again. A msgstore that decrypts to no table is the engine's refusal
+([lightroom/INGEST.md](../lightroom/INGEST.md#a-source-with-nothing-in-it-is-refused)),
+which keeps every mirrored table a refill from nothing would have
+emptied. A `Media/` that will not list keeps the whole registry, since
+a file the walk could not see is not gone; a media file that will not
+open or read keeps its own registry row, and the refill goes on for
+every other file.
 
-| what failed | its row | what is kept |
-| --- | --- | --- |
-| msgstore decrypts to a database with no table in it | `phase:source` | every mirrored table, which a refill from nothing would have emptied (the engine's refusal: [lightroom/INGEST.md](../lightroom/INGEST.md#a-source-with-nothing-in-it-is-refused)) |
-| `wa.db` will not decrypt or read | `phase:wa.db contacts` | the stored `wa_db_contacts` |
-| part of `Media/` will not list | `listing:media` | the whole registry: the drop-and-refill is held back, since a file the walk could not see is not gone |
-| a media file will not open to be hashed | `record:media:<path under Media/>` | its registry row; the refill goes on for every other file |
-| a media file's bytes will not read | `record:wa_media_files:<relative_path>` | its registry row, so the message names the file and says it is not fetched |
+A backup folder can be made by anyone (`etl/files/README.md` § "An
+export can be made by anyone"), so no symbolic link below the folder a
+person chose is followed. A link under `Media/` is a walk error.
+`Media`, `Backups/wa.db.crypt15` and `Databases/msgstore.db.crypt15`
+are fixed names, checked part by part (`export_files::refuse_links_below`)
+before anything is read; the page says what a link at each costs.
 
 A run reads again every file whose bytes the CAS lacks, so the
-`record:` rows are replaced whole each run that walks `Media/`; a run
+`<table>:<id>` rows are replaced whole each run that walks `Media/`; a run
 without `Media/` leaves them as they were.
-
-## What render does with it
-
-`whatsapp_render/src/render/parse.rs` loads `jid`, `chat`, `message`,
-`message_media` ⋈ `wa_media_files`, and `message_add_on` ⋈
-`message_add_on_reaction` off the pinned commit and resolves the rowid
-graph in memory. The incremental scan (`render.rs`) asks
-`dolt_diff_<table>` for each table's changed rows, walks them up to a
-`chat._id` — at HEAD for a row that still exists, at the previous
-commit for one that was removed, since a rowid is the same row at
-either — and then to a JID the same way. A chat that only the previous
-commit can name is one the phone deleted, and its documents are
-dropped.
 
 ## Running it
 
@@ -188,20 +158,20 @@ id = "whatsapp"
 type = "whatsapp"
 
 [[steps]]
-group = "whatsapp"
-function = "ingest"
+id = "whatsapp/ingest"
+command = "datalib-step run ingest whatsapp"
+network = "any"
 [steps.params.backup]
 path = "~/backups/WhatsApp"      # holds Databases/msgstore.db.crypt15 and Media/
+key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"  # the variable holding the key
 
 [[steps]]
-group = "whatsapp"
-function = "render_markdown"
+id = "whatsapp/render_markdown"
+command = "datalib-step run render_markdown whatsapp"
+network = "any"
 inputs = ["whatsapp/ingest"]
+reads = "pinned"
 ```
-
-The key comes from `WHATSAPP_BACKUP_DECRYPTION_KEY` (or the env var
-named by `key_env_var`); how to get it is in
-[`getting_your_data.md`](/docs/user/getting_your_data.md#whatsapp-backups).
 
 ## Measuring a backup
 

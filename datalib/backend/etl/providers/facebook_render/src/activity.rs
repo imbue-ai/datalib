@@ -1,13 +1,12 @@
 //! The owner's comments and reactions. Neither names the post it was
 //! left on in any way the export lets us resolve, so each feed is one
-//! chat bucketed by year rather than a thread per post.
+//! chat, one document, rather than a thread per post.
 
 use std::collections::BTreeMap;
 
-use datalib_etl_chat_common::period::year_of;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, UpstreamRef,
+    AuthorKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
 };
 use datalib_etl_facebook::ingest::schema_raw::GROUP_COMMENTS_TABLE;
 use datalib_etl_facebook::ingest::schema_raw::{
@@ -15,7 +14,7 @@ use datalib_etl_facebook::ingest::schema_raw::{
 };
 
 use crate::edits::{histories, version_items, Target, Version};
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, typed, Block};
 use datalib_schema::problems::Problem;
 
 use crate::ids;
@@ -31,19 +30,17 @@ use crate::processor::Owner;
 
 pub fn comments_profile() -> RenderProfile {
     profile(
-        "Facebook Comments",
-        "Facebook Comment",
+        crate::kinds::FACEBOOK_COMMENTS,
+        crate::kinds::FACEBOOK_COMMENT,
         ids::KIND_FEED,
-        TextFormat::Markdown,
     )
 }
 
 pub fn reactions_profile() -> RenderProfile {
     profile(
-        "Facebook Reactions",
-        "Facebook Reaction",
+        crate::kinds::FACEBOOK_REACTIONS,
+        crate::kinds::FACEBOOK_REACTION,
         ids::KIND_FEED,
-        TextFormat::Plain,
     )
 }
 
@@ -83,13 +80,10 @@ pub fn build_comments(
         };
         let mut text = comment
             .and_then(|c| str_field(c, "comment"))
-            .map(|c| escape_md_block(&strip_mentions(c)))
+            .map(|c| typed(&strip_mentions(c)))
             .unwrap_or_default();
         if let Some(title) = str_field(v, "title") {
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&format!("*{}*", escape_md_inline(title)));
+            text.push(Block::Para(vec![blocks::em(title)]));
         }
         let attachments: Vec<_> = attachment_entries(v)
             .filter_map(|e| e.get("media"))
@@ -99,20 +93,12 @@ pub fn build_comments(
             .filter_map(|e| e.get("external_context"))
             .filter_map(|c| str_field(c, "url"))
         {
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&format!("🔗 <{}>", md_link_dest(url)));
+            let link = vec![blocks::text("🔗 "), blocks::url(url)];
+            text.push(Block::Para(link));
         }
         let date_ms = ts_ms(v, "timestamp");
         let item_id = ids::comment(&owner.source_id, row_id, date_ms);
-        let mut item = chat_item(
-            item_id,
-            author,
-            date_ms,
-            (!text.is_empty()).then_some(text),
-            attachments,
-        );
+        let mut item = chat_item(item_id, author, date_ms, text, attachments);
         item.problems = comment_unread(v);
         groups.push(Group {
             at: date_ms,
@@ -138,8 +124,12 @@ pub fn build_comments(
         match history.target {
             Some(i) => {
                 let earlier: Vec<&Version> = history.earlier(&texts[i].0).collect();
-                let items =
-                    version_items(&earlier, ids::KIND_COMMENT_VERSION, COMMENT_VERSION, owner);
+                let items = version_items(
+                    &earlier,
+                    ids::KIND_COMMENT_VERSION,
+                    crate::kinds::FACEBOOK_COMMENT_VERSION,
+                    owner,
+                );
                 if let Some(item) = groups[i].items.last_mut() {
                     item.problems.extend(history.unshown_problems(&texts[i].0));
                 }
@@ -148,21 +138,26 @@ pub fn build_comments(
             None => {
                 let all: Vec<&Version> = history.versions.iter().collect();
                 let (shown, earlier) = all.split_last().expect("a history has a version");
-                let mut items =
-                    version_items(earlier, ids::KIND_COMMENT_VERSION, COMMENT_VERSION, owner);
-                let mut last =
-                    version_items(&[*shown], ids::KIND_COMMENT_VERSION, COMMENT_VERSION, owner);
+                let mut items = version_items(
+                    earlier,
+                    ids::KIND_COMMENT_VERSION,
+                    crate::kinds::FACEBOOK_COMMENT_VERSION,
+                    owner,
+                );
+                let mut last = version_items(
+                    &[*shown],
+                    ids::KIND_COMMENT_VERSION,
+                    crate::kinds::FACEBOOK_COMMENT_VERSION,
+                    owner,
+                );
                 for item in &mut last {
                     item.branch.clear();
                     item.problems.push(noted(
                         "Text",
                         "an edit of a comment the export no longer has; rendered at its own time",
                     ));
-                    if let Some(text) = &mut item.text {
-                        text.push_str(
-                            "\n\n*The last saved version of a comment the export no longer has.*",
-                        );
-                    }
+                    let gone = "The last saved version of a comment the export no longer has.";
+                    item.text.push(Block::Para(vec![blocks::em(gone)]));
                 }
                 items.extend(last);
                 groups.push(Group {
@@ -172,19 +167,11 @@ pub fn build_comments(
             }
         }
     }
-    vec![yearly_chat(
-        COMMENTS_CHAT,
-        "Comments",
-        groups,
-        inputs,
-        owner,
-    )]
+    vec![feed_chat(COMMENTS_CHAT, "Comments", groups, inputs, owner)]
 }
 
-const COMMENT_VERSION: &str = "Facebook Comment Version";
-
-/// Items that read together, filed by one time: a comment and the
-/// versions folded in above it go into the year the comment was made.
+/// Items that read together, ordered by one time: a comment and the
+/// versions folded in above it go where the comment was made.
 struct Group {
     at: Option<i64>,
     items: Vec<NormalizedChatItem>,
@@ -271,7 +258,7 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
             let item_id = ids::reaction(&owner.source_id, &row_ids, Some(ms));
             NormalizedChatItem {
                 source_url: r.url.clone(),
-                ..chat_item(item_id, owner.author(), Some(ms), Some(text), Vec::new())
+                ..chat_item(item_id, owner.author(), Some(ms), typed(&text), Vec::new())
             }
         })
         .collect();
@@ -282,7 +269,7 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
             items: vec![item],
         })
         .collect();
-    vec![yearly_chat(
+    vec![feed_chat(
         REACTIONS_CHAT,
         "Reactions",
         groups,
@@ -339,51 +326,40 @@ fn capitalize(s: &str) -> String {
     }
 }
 
-fn yearly_chat(
+fn feed_chat(
     id: &str,
     display: &str,
     mut groups: Vec<Group>,
     inputs: Inputs,
     owner: &Owner,
 ) -> NormalizedChat {
-    groups.sort_by_key(|g| g.at);
-    let mut years: BTreeMap<String, Vec<NormalizedChatItem>> = BTreeMap::new();
-    for g in groups {
-        years.entry(year_of(g.at)).or_default().extend(g.items);
-    }
+    groups.sort_by_key(|g| (g.at.is_none(), g.at));
+    let items: Vec<NormalizedChatItem> = groups.into_iter().flat_map(|g| g.items).collect();
     for input in &owner.inputs {
         inputs.read(&input.table, &input.id);
     }
     let feed = ids::feed(&owner.source_id, id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: owner.contact().into_iter().collect(),
+        account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: id.to_string(),
-        chat_uuid: feed.uuid,
+        containers: Vec::new(),
+        filed_under: Vec::new(),
+        kind: None,
+        chat_uuid: feed.uuid.clone(),
         display: display.to_string(),
         title: None,
         author: Some(owner.name.clone()),
-        account: owner.account.clone(),
-        project: None,
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
-        buckets: years
-            .into_iter()
-            .map(|(period_key, items)| {
-                let year = ids::feed_year(&owner.source_id, id, &period_key);
-                NormalizedDoc {
-                    orphan_reactions: Vec::new(),
-                    markdown_uuid: year.uuid,
-                    source_ref: Some(UpstreamRef::new(year.entity_kind, year.natural_key)),
-                    period_key,
-                    items,
-                }
-            })
-            .collect(),
+        render_units: vec![NormalizedDoc {
+            orphan_reactions: Vec::new(),
+            document_uuid: feed.uuid,
+            source_ref: None,
+            items,
+        }],
     }
 }
 
@@ -410,7 +386,7 @@ mod tests {
     const NEXT_YEAR: i64 = MARCH + 365 * 86_400;
 
     #[test]
-    fn comments_bucket_by_year_and_keep_the_title() {
+    fn comments_spanning_two_years_are_one_document_and_keep_the_title() {
         let rows = vec![
             (
                 "c1".to_string(),
@@ -432,19 +408,17 @@ mod tests {
         ];
         let chats = build_comments(&rows, &[], &[], &owner());
         assert_eq!(chats.len(), 1);
-        let years: Vec<&str> = chats[0]
-            .buckets
-            .iter()
-            .map(|b| b.period_key.as_str())
-            .collect();
-        assert_eq!(years, ["2369", "2370"], "one document per year");
-        let first = &chats[0].buckets[0].items[0];
+        let [doc] = chats[0].render_units.as_slice() else {
+            panic!("one document: {:?}", chats[0].render_units)
+        };
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
+        let first = &doc.items[0];
         assert_eq!(
-            first.text.as_deref(),
-            Some("Enjoy the chair, Will.\n\n*Jean-Luc Picard commented on William Riker's post.*")
+            datalib_etl_render::blocks::draw(&first.text).trim_end(),
+            "Enjoy the chair, Will.\n\n*Jean-Luc Picard commented on William Riker's post.*"
         );
         assert_eq!(first.author_display, owner().name);
-        let second = &chats[0].buckets[1].items[0];
+        let second = &doc.items[1];
         assert_eq!(second.kind, ItemKind::Attachment);
         assert_eq!(second.attachments[0].ref_id.as_deref(), Some("m/4.png"));
         // Two comment rows, plus the media edge the second one shows.
@@ -481,18 +455,25 @@ mod tests {
         ];
         let chats = build_reactions(&rows, &owner());
         assert_eq!(chats.len(), 1);
-        let items: Vec<_> = chats[0].buckets.iter().flat_map(|b| &b.items).collect();
+        let items: Vec<_> = chats[0]
+            .render_units
+            .iter()
+            .flat_map(|b| &b.items)
+            .collect();
         assert_eq!(items.len(), 2, "two events, not three rows");
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("👍 Jean-Luc Picard liked William Riker's post.")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "👍 Jean-Luc Picard liked William Riker's post."
         );
         assert_eq!(
             items[0].source_url.as_deref(),
             Some("https://www.facebook.com/will.riker/posts/1")
         );
         // No title in either shape: the reaction and the owner's name.
-        assert_eq!(items[1].text.as_deref(), Some("❤️ Love: Guinan"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "❤️ Love: Guinan"
+        );
         // Every row is declared, including the one that merged away.
         assert_eq!(chats[0].inputs.len(), 3);
     }

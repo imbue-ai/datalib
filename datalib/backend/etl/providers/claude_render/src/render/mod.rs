@@ -1,9 +1,8 @@
 //! Claude render: raw API capture → parsed rows → markdown +
-//! grid_rows into the source's render store;
+//! datalib_nodes into the source's render store;
 //! `parse` is in place.
 
 /// Every entity id this provider mints. See `docs/dev/entity_ids.md`.
-pub mod ids;
 pub mod parse;
 // `render/render.rs` inside `render/` is the repo-wide stage layout, not
 // an accident: the directory is the pipeline STAGE (mirroring

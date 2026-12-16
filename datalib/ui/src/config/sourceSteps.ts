@@ -3,12 +3,10 @@
 //
 // A `[[groups]]` entry is a source: an `id` that is the directory its
 // steps write into, a `name` that is free text, and a `type`. A step
-// under it is `group` + `function`, and its id is composed as
-// `<group>/<function>` — never written, and never split. What a step is
-// (ingest, render, index) is read off its `function`; which group it
-// belongs to is read off `group`. Nothing here takes an id apart to
-// learn either. A step outside any group carries a verbatim `id` and is
-// a custom executable the wizard knows nothing about.
+// writes its `id` as `<group>/<function>`: the part before the first `/`
+// is its group, and the rest is what it does there (ingest, render,
+// index). A step whose first part names no `[[groups]]` entry is a custom
+// executable the wizard knows nothing about.
 //
 // The wizard writes a source as one unit — the group, its `ingest`
 // step and its `render_markdown` step — from one form. Adding and
@@ -26,29 +24,31 @@ import { parseTOML, getStaticTOMLValue } from "toml-eslint-parser";
 
 import { NAME_IT_HELP } from "./accountNaming";
 import { formatBytes, parseByteSize } from "./byteSize";
-import { catalogForStep } from "./catalog";
+import { expandInputs, namesStep, patternFunction } from "./inputPattern";
+import { catalogForStep, packageLockSlots } from "./catalog";
 import type { Answer, CatalogEntry, Field, FieldPhase, PackageOrigin, Preset } from "./catalog";
+import type { PackageCommand } from "@/api";
+import type { Network } from "@/generated/enums";
 import { editStringArray, quote } from "./tomlText";
 import { deleteIn, setIn } from "./tomlPatch";
 
-/// Which wave a step belongs to, for display and for picking the right
-/// half of a catalog entry's fields. Read off the step's `function`.
+/// Which phase a step belongs to, for display and for picking the right
+/// half of a catalog entry's fields. Read off the function part of its id.
 export type StepPhase = "ingest" | "render" | "index" | "other";
 
 export type EntryKind = "step" | "applet";
 
 export type ConfiguredStep = {
-  /// Identity, and the tree this step writes: `<group>/<function>` for
-  /// a grouped step, the written `id` for one outside any group.
-  /// Path-safe, unique, and what the directory structure is formed
+  /// Identity, and the tree this step writes: its `id`, which a step
+  /// the wizard writes spells `<group>/<function>`. Path-safe, unique, and what the directory structure is formed
   /// from — so changing it moves data on disk and strands the paths the
   /// index recorded, which is why the wizard holds it fixed after
   /// creation.
   id: string;
   kind: EntryKind;
-  /// The `[[groups]]` entry this step is filed under, and what it does
-  /// there. Both null for a custom step with a verbatim id, and for an
-  /// applet.
+  /// The step's group, the first part of its id, and what it does
+  /// there, the rest. `function` is null for an id with no `/`; both are
+  /// null for an applet, whose `group` is its own key.
   group: string | null;
   function: string | null;
   /// What to show: the step's own `name =`; else, for a grouped step,
@@ -63,10 +63,13 @@ export type ConfiguredStep = {
   /// whose directory its command's program is in (`packageOfCommand`).
   package: string | null;
   /// The `command` it declares; null when it declares none, which the
-  /// loader reads as `datalib-step` (`isDatalibStep`).
+  /// loader refuses.
   command: string | null;
-  /// The ids this step declares as inputs.
+  /// The ids this step reads: its `inputs`, each pattern expanded.
   inputs: string[];
+  /// The patterns among its `inputs` as written (`*/embed`), which also
+  /// name a step not in the file yet.
+  patterns?: string[];
   params: Record<string, unknown>;
   /// [start, end) character offsets covering this entry's TOML tables,
   /// for splice-based edit and delete.
@@ -100,8 +103,8 @@ function groupedName(
   if (fn === "render_time_series") return `${group.name} (render time series)`;
   if (fn === "render_occurrences") return `${group.name} (render occurrences)`;
   if (phase === "render") return `${group.name} (render markdown)`;
-  if (fn === "keyword_index") return `${group.name} (QMD keyword index)`;
-  if (fn === "embed") return `${group.name} (QMD embedding index)`;
+  if (fn === "embed") return `${group.name} (Semantic indexing)`;
+  if (fn === "embed_images") return `${group.name} (Semantic indexing of pictures)`;
   return defaultName(id);
 }
 
@@ -113,16 +116,15 @@ const PHASE_BY_FUNCTION: Record<string, StepPhase> = {
   render_markdown: "render",
   render_time_series: "render",
   render_occurrences: "render",
-  grid_index: "index",
+  unified_grid_and_search_index: "index",
   time_series_index: "index",
-  qmd_aggregator: "index",
-  keyword_index: "index",
   embed: "index",
+  embed_images: "index",
   embedding_map: "index",
 };
 
-/// A step's phase, from its function. A step outside any group has no
-/// function and is a custom executable: `other`.
+/// A step's phase, from its function. A step whose id has no function
+/// part is a custom executable: `other`.
 function phaseOfFunction(fn: string | null): StepPhase {
   return fn === null ? "other" : (PHASE_BY_FUNCTION[fn] ?? "other");
 }
@@ -131,10 +133,9 @@ function phaseOfFunction(fn: string | null): StepPhase {
 /// that lives here rather than in anyone's config file. A `name =` someone did
 /// set still wins, and the id stays visible beside the name in the grid.
 const DEFAULT_NAMES: Record<string, string> = {
-  "unified_document_index/grid_index": "Document Index (table)",
-  "unified_document_index/qmd_aggregator": "Document Index (QMD)",
-  "unified_document_index/embedding_map": "Document Index (map)",
-  unified_document_index: "Document Index (Applet)",
+  "unified_grid_and_search_index/unified_grid_and_search_index": "Grid and Search Index (table)",
+  "unified_grid_and_search_index/embedding_map": "Grid and Search Index (map)",
+  unified_grid_and_search_index: "Grid and Search Index (Applet)",
   "unified_time_series_index/time_series_index": "Time Series Index",
   unified_time_series_index: "Time Series Index (Applet)",
   datalib_contacts: "Contacts (Applet)",
@@ -148,7 +149,14 @@ export function defaultName(id: string): string {
 
 type ParsedConfig = {
   ast: ReturnType<typeof parseTOML>;
-  root: { groups?: unknown; steps?: unknown; applets?: unknown; packages?: unknown };
+  root: {
+    groups?: unknown;
+    steps?: unknown;
+    applets?: unknown;
+    packages?: unknown;
+    programs?: unknown;
+    locks?: unknown;
+  };
 };
 
 /// Parse the config text, throwing with the parser's message (and line,
@@ -216,17 +224,57 @@ export type ConfiguredPackage = {
   end: number;
 };
 
-/// The program every built-in step runs. It reads its function and its
-/// group's type from the environment, so it takes no arguments.
+/// The program every built-in step runs, told what to do by its
+/// arguments (`datalibStepCommand`).
 export const DATALIB_STEP = "datalib-step";
 
-/// Whether a step's `command` runs `datalib-step`. A step with no
-/// command does too: the loader reads one written before commands were
-/// spelled out that way.
+/// The verbs `datalib-step` takes, as its `[[programs]]` entry lists them.
+export const DATALIB_STEP_VERBS = ["reset", "prepare", "compact", "collect", "check"];
+
+/// The first word of a command, split shell-style as the runner splits
+/// it: the program it starts, which a `[[programs]]` entry names.
+export function programOf(command: string): string {
+  let word = "";
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      else word += c;
+    } else if (quote === '"') {
+      if (c === '"') quote = null;
+      else if (c === "\\" && i + 1 < command.length) word += command[++i];
+      else word += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (c === "\\" && i + 1 < command.length) {
+      word += command[++i];
+    } else if (/\s/.test(c)) {
+      if (word) break;
+    } else {
+      word += c;
+    }
+  }
+  return word;
+}
+
+/// Whether a step's `command` runs `datalib-step`.
 export function isDatalibStep(command: string | null | undefined): boolean {
-  if (command === null || command === undefined) return true;
-  const program = command.trim().split(/\s+/)[0] ?? "";
+  const program = programOf(command ?? "");
   return program === DATALIB_STEP || program.endsWith(`/${DATALIB_STEP}`);
+}
+
+/// The command a built-in step runs: `datalib-step run <function>`, then
+/// its group's `type` when the group has one, then, under a comparison,
+/// the type of the source it compares.
+export function datalibStepCommand(
+  fn: string,
+  type: string | null | undefined,
+  sourceType?: string | null,
+): string {
+  return [DATALIB_STEP, "run", fn, type, sourceType ? `--source-type ${sourceType}` : null]
+    .filter((w) => w)
+    .join(" ");
 }
 
 /// Where the package pinned at `sha256` is unpacked, relative to the data
@@ -247,7 +295,7 @@ export function packageOfCommand(
   command: string | null,
   packages: ConfiguredPackage[],
 ): string | null {
-  const program = command?.trim().split(/\s+/)[0] ?? "";
+  const program = programOf(command ?? "");
   return packages.find((p) => program.startsWith(`${packageDir(p.sha256)}/`))?.id ?? null;
 }
 
@@ -296,24 +344,15 @@ export function listSteps(text: string): ConfiguredStep[] {
     root.steps.forEach((raw, i) => {
       const step = raw as {
         id?: unknown;
-        group?: unknown;
-        function?: unknown;
         name?: unknown;
         command?: unknown;
         inputs?: unknown;
         params?: unknown;
       } | null;
-      const group = typeof step?.group === "string" ? step.group : null;
-      const fn = typeof step?.function === "string" ? step.function : null;
-      // The id the loader composes — `<group>/<function>` — or the one
-      // written. A half-declared step is malformed and the loader will
-      // say so; it just needs to be addressable here.
-      const id =
-        group !== null && fn !== null
-          ? `${group}/${fn}`
-          : typeof step?.id === "string"
-            ? step.id
-            : "";
+      // A step with no id is malformed and the loader will say so; it
+      // just needs to be addressable here.
+      const id = typeof step?.id === "string" ? step.id : "";
+      const { group, fn } = splitStepId(id);
       const groupEntry = group !== null ? groupsById.get(group) : undefined;
       const phase = phaseOfFunction(fn);
       // Blank is the same as absent: the row falls back to the derived
@@ -335,7 +374,7 @@ export function listSteps(text: string): ConfiguredStep[] {
               : `step ${i + 1}`),
         phase,
         // The group's type is the only place a step's provider is
-        // written; a step outside any group has none.
+        // written; a step whose group has no entry has none.
         type: groupEntry?.type ?? null,
         package: packageOfCommand(
           typeof step?.command === "string" ? step.command : null,
@@ -353,6 +392,14 @@ export function listSteps(text: string): ConfiguredStep[] {
         end,
       });
     });
+  }
+
+  // A pattern (`*/render_markdown`) is read as the ids it names, as the
+  // loader reads it; the text keeps the pattern.
+  const ids = steps.map((s) => s.id);
+  for (const s of steps) {
+    s.patterns = s.inputs.filter((i) => patternFunction(i) !== null);
+    s.inputs = expandInputs(s.id, s.inputs, ids);
   }
 
   const applets: ConfiguredStep[] = [];
@@ -399,7 +446,17 @@ export function listSteps(text: string): ConfiguredStep[] {
   return [...steps, ...applets];
 }
 
-/// `datalib-applet unified_document_index` → `unified_document_index`. Null for anything
+/// A step id's group, the part before the first `/`, and its function,
+/// the rest: null for an id with no `/`.
+export function splitStepId(id: string): { group: string | null; fn: string | null } {
+  if (id === "") return { group: null, fn: null };
+  const slash = id.indexOf("/");
+  return slash < 0
+    ? { group: id, fn: null }
+    : { group: id.slice(0, slash), fn: id.slice(slash + 1) };
+}
+
+/// `datalib-applet unified_grid_and_search_index` → `unified_grid_and_search_index`. Null for anything
 /// else, which is legitimate — an applet may be any executable.
 function appletType(command: string): string | null {
   const words = command.trim().split(/\s+/);
@@ -447,15 +504,28 @@ export function paramsAreRepresentable(
   const known = new Set([
     ...fieldsFor(entry, phase).map((f) => f.target),
     ...presetsFor(entry, phase).map((p) => p.target),
+    ...(phase === "render" ? alsoRendered(entry).map((f) => f.alsoRender) : []),
   ]);
   const unknown = leafPaths(step.params).filter((path) => !known.has(path) && !INERT.has(path));
   return unknown.length === 0 ? { ok: true } : { ok: false, unknown };
 }
 
 /// Keys a hand-written config may still carry that no longer do anything
-/// (`datalib-dag --check` warns at each). Saving the form drops them,
+/// (`datalib-pipeline check` warns at each). Saving the form drops them,
 /// which is what the warning asks for.
-const INERT = new Set(["common.always_clear_before_ingest", "export.fetch_photos"]);
+const INERT = new Set([
+  "backup.period",
+  "common.always_clear_before_ingest",
+  "export.fetch_photos",
+  "period",
+]);
+
+/// The download fields the render step is written too (`alsoRender`).
+function alsoRendered(entry: CatalogEntry): (Field & { alsoRender: string })[] {
+  return fieldsFor(entry, "download").filter(
+    (f): f is Field & { alsoRender: string } => f.alsoRender !== undefined,
+  );
+}
 
 /// A descriptor's presets for one phase. Same default as a field's:
 /// absent means `download`.
@@ -623,8 +693,21 @@ function paramEntries(
   for (const field of fieldsFor(entry, phase)) {
     if (!fieldIsActive(field, values)) continue;
     const value = values[field.target];
-    if (!isSet(field, value)) continue;
-    out.push({ target: field.target, value, field });
+    if (isSet(field, value)) {
+      out.push({ target: field.target, value, field });
+    } else if (field.kind === "text" && field.envVar) {
+      // The runner hands a step only the variables its params name
+      // (docs/dev/step_protocol.md), so the default is written out.
+      out.push({ target: field.target, value: field.envVar.default, field });
+    }
+  }
+  if (phase === "render") {
+    for (const field of alsoRendered(entry)) {
+      const value = values[field.target];
+      if (fieldIsActive(field, values) && isSet(field, value)) {
+        out.push({ target: field.alsoRender, value, field });
+      }
+    }
   }
   return out;
 }
@@ -854,8 +937,7 @@ export function functionOf(phase: FieldPhase): string {
   return phase === "render" ? "render_markdown" : "ingest";
 }
 
-/// The id the loader composes for a group's step of this phase — the
-/// one place this side of the app puts a group and a function together.
+/// The id the wizard writes for a group's step of this phase.
 export function stepIdFor(group: string, phase: FieldPhase): string {
   return `${group}/${functionOf(phase)}`;
 }
@@ -895,8 +977,7 @@ function descriptionLine(description: string): string | null {
 
 /// One step, as a `[[steps]]` block. No name: a grouped step's label
 /// comes from its group and its function. A built-in step runs
-/// `datalib-step`, which reads the function and the group's type from the
-/// environment; a package source's step runs the package's program.
+/// `datalib-step`; a package source's step runs the package's program.
 export function buildStep(opts: {
   entry: CatalogEntry;
   group: string;
@@ -908,33 +989,112 @@ export function buildStep(opts: {
   const command = entry.package?.commands[functionOf(phase)];
   return stepToml({
     group,
-    phase,
+    fn: functionOf(phase),
+    type: entry.type,
     inputs: opts.inputs,
-    command: entry.package && command ? inPackage(entry.package.dir, command) : undefined,
+    command: entry.package && command ? inPackage(entry.package.dir, command.command) : undefined,
+    scheduling: command,
     params: paramsToml(entry, values, phase),
   });
 }
 
-/// The `[[steps]]` block itself: group, function, command, inputs, then
-/// a params body already rendered as TOML. What `buildStep` writes once
-/// it has turned form values into that body — the one place the shape of
-/// a step is spelled out.
+/// The functions whose `datalib-step` reads its inputs' files as they
+/// are, so no producer of an input may run beside it.
+const READS_FILES = new Set(["embed", "embed_images", "embedding_map"]);
+
+/// The lock a `datalib-step` function holds: every embed, of text or of
+/// pictures, loads the model and writes the search index's vectors, so one
+/// runs at a time.
+const LOCK_OF_FUNCTION: Record<string, string> = {
+  embed: "embedder",
+  embed_images: "embedder",
+};
+
+/// The locks a step the wizard writes may hold, and the slots each
+/// `[[locks]]` entry declares.
+export const LOCK_SLOTS: Record<string, number> = { embedder: 1, index: 2 };
+
+/// `reads` and `locks` for a step. A package's step takes what its
+/// manifest's command says, and `reads = "pinned"` once it has inputs
+/// where the manifest says nothing. A `datalib-step` step follows the
+/// rules `datalib-http`'s config upgrade writes (docs/dev/config_model.md
+/// §"The retired shapes"): one other than `ingest` gets both whether or
+/// not its inputs are empty yet (a fan-in's are, until a source is
+/// added); any other step only once it has inputs.
+function schedulingLines(opts: {
+  fn: string;
+  type: string | null;
+  inputs: string[] | undefined;
+  builtin: boolean;
+  scheduling?: PackageCommand;
+}): string[] {
+  const { fn, type, inputs, builtin, scheduling } = opts;
+  if (scheduling) {
+    const reads = scheduling.reads ?? ((inputs ?? []).length > 0 ? "pinned" : null);
+    const locks = scheduling.locks ?? [];
+    return [
+      ...(reads ? [`reads = ${quote(reads)}`] : []),
+      ...(locks.length ? [`locks = [${locks.map(quote).join(", ")}]`] : []),
+    ];
+  }
+  const reads = builtin ? fn !== "ingest" : (inputs ?? []).length > 0;
+  if (!reads) return [];
+  const readsFiles =
+    builtin && (READS_FILES.has(fn) || (fn === "render_markdown" && type === "perseus"));
+  const lock = builtin ? LOCK_OF_FUNCTION[fn] : undefined;
+  const locks = lock ? [lock] : type ? [] : ["index"];
+  return [
+    `reads = ${quote(readsFiles ? "files" : "pinned")}`,
+    ...(locks.length ? [`locks = [${locks.map(quote).join(", ")}]`] : []),
+  ];
+}
+
+/// What a step may reach over the network: what a package's manifest
+/// says for its command, and otherwise `"any"`, as a step that leaves the
+/// line out. The hold is something a person asks for by writing
+/// `"none"`.
+function networkOf(scheduling?: PackageCommand): Network {
+  return scheduling?.network ?? "any";
+}
+
+/// The `[[steps]]` block itself: id, command, what it may reach, inputs,
+/// how it reads and what it locks, then a params body already rendered as TOML. What
+/// `buildStep` writes once it has turned form values into that body — the
+/// one place the shape of a step is spelled out.
 export function stepToml(opts: {
   group: string;
-  phase: FieldPhase;
+  fn: string;
+  /// The group's `type`; null for a group with none.
+  type: string | null;
+  /// The compared source's type, for a step under a comparison.
+  sourceType?: string | null;
+  /// The steps it reads; written, even empty, when present.
   inputs?: string[];
-  /// What it runs; `datalib-step` when absent.
+  /// What it runs; `datalib-step run …` when absent.
   command?: string;
+  /// A package step's command as its manifest has it, whose `reads` and
+  /// `locks` the step takes.
+  scheduling?: PackageCommand;
   params?: string;
 }): string {
-  const inputs = opts.inputs ?? [];
-  const inputsLine = inputs.length ? `\ninputs = [${inputs.map(quote).join(", ")}]` : "";
+  const { fn, type, inputs } = opts;
+  const command = opts.command ?? datalibStepCommand(fn, type, opts.sourceType);
+  const lines = [
+    "[[steps]]",
+    `id = ${quote(`${opts.group}/${fn}`)}`,
+    `command = ${quote(command)}`,
+    `network = ${quote(networkOf(opts.scheduling))}`,
+    ...(inputs !== undefined ? [`inputs = [${inputs.map(quote).join(", ")}]`] : []),
+    ...schedulingLines({
+      fn,
+      type,
+      inputs,
+      builtin: isDatalibStep(command),
+      scheduling: opts.scheduling,
+    }),
+  ];
   const params = opts.params ?? "";
-  const block = `[[steps]]
-group = ${quote(opts.group)}
-function = ${quote(functionOf(opts.phase))}
-command = ${quote(opts.command ?? DATALIB_STEP)}${inputsLine}${params ? `\n${params}` : ""}`;
-  return block.trimEnd();
+  return `${lines.join("\n")}${params ? `\n${params}` : ""}`.trimEnd();
 }
 
 /// Whether a source of `entry` gets its render step, given what the
@@ -985,7 +1145,7 @@ export function buildSource(opts: {
 }
 
 /// The group `type` of a comparison between two commits of a source's
-/// raw store — `docs/dev/plans/completed/diff_renderer.md`. Not a source type
+/// raw store — `docs/dev/config_model.md`. Not a source type
 /// the catalog offers: one is made from a source, by "Compare…".
 export const DIFF_TYPE = "diff";
 
@@ -997,18 +1157,17 @@ export function buildDiffSource(opts: {
   id: string;
   name: string;
   source: string;
+  /// The compared source's group `type`.
+  sourceType: string;
   from: string;
   to: string;
   maxDocuments: number;
 }): { groupBody: string; stepsBody: string; renderId: string } {
   const { id, source } = opts;
   const divider = `# ── ${id} ${"─".repeat(Math.max(4, 66 - id.length))}`;
-  const lines = [
-    `id = ${quote(id)}`,
-    nameLine(id, opts.name),
-    `type = ${quote(DIFF_TYPE)}`,
-    `source = ${quote(source)}`,
-  ].filter((l): l is string => l !== null);
+  const lines = [`id = ${quote(id)}`, nameLine(id, opts.name), `type = ${quote(DIFF_TYPE)}`].filter(
+    (l): l is string => l !== null,
+  );
   const params = [
     "[steps.params.diff]",
     `from = ${quote(opts.from)}`,
@@ -1019,7 +1178,9 @@ export function buildDiffSource(opts: {
     groupBody: `${divider}\n[[groups]]\n${lines.join("\n")}`,
     stepsBody: stepToml({
       group: id,
-      phase: "render",
+      fn: functionOf("render"),
+      type: DIFF_TYPE,
+      sourceType: opts.sourceType,
       inputs: [stepIdFor(source, "download")],
       params,
     }),
@@ -1061,18 +1222,17 @@ function setGroupLine(text: string, groupId: string, key: string, line: string |
 }
 
 /// The fan-in steps, by function: the SQL index the grid reads, which
-/// consumes rendered markdown; the qmd aggregator, which runs after each
-/// source's own qmd steps; the map, which reads the aggregator; and the
-/// time-series index, which reads each source's time series. A source
-/// can be in one and not another.
-export type FanInFunction = "grid_index" | "qmd_aggregator" | "embedding_map" | "time_series_index";
+/// consumes rendered markdown; the map, which reads every source's
+/// `embed`; and the time-series index, which reads each source's time
+/// series. A source can be in one and not another.
+export type FanInFunction = "unified_grid_and_search_index" | "embedding_map" | "time_series_index";
 
 /// The groups the fan-ins are filed under: the document index and the
 /// time-series index.
-const FAN_IN_GROUPS = ["unified_document_index", "unified_time_series_index"];
+const FAN_IN_GROUPS = ["unified_grid_and_search_index", "unified_time_series_index"];
 
 /// The fan-ins a render step feeds.
-const RENDER_FAN_INS: FanInFunction[] = ["grid_index"];
+const RENDER_FAN_INS: FanInFunction[] = ["unified_grid_and_search_index"];
 
 /// One `[[steps]]` table and its body: up to the next line opening a
 /// table — its own `[steps.params…]` sub-table, or the next entry.
@@ -1083,17 +1243,13 @@ const STEP_TABLE = /(\[\[steps\]\])([\s\S]*?)(?=\n[ \t]*\[|$)/g;
 
 const INPUTS_OPEN = /^[ \t]*inputs[ \t]*=[ \t]*\[/m;
 
-/// Is this step body a fan-in — filed under one of `FAN_IN_GROUPS`, or,
-/// for a custom step, writing an id under one — and, when `only` names
-/// some, one of those?
+/// Is this step body a fan-in — its id under one of `FAN_IN_GROUPS` —
+/// and, when `only` names some, one of those?
 function isFanIn(body: string, only?: FanInFunction[]): boolean {
-  const verbatim = /id\s*=\s*"([^"/]*)\/([^"]*)"/.exec(body);
-  const filed = /group\s*=\s*"([^"]*)"/.exec(body)?.[1];
-  const underFanIn = verbatim !== null && FAN_IN_GROUPS.includes(verbatim[1]!);
-  if (!underFanIn && !(filed !== undefined && FAN_IN_GROUPS.includes(filed))) return false;
-  if (!only) return true;
-  const fn = /function\s*=\s*"([^"]*)"/.exec(body)?.[1] ?? (underFanIn ? verbatim?.[2] : undefined);
-  return only.includes(fn as FanInFunction);
+  const id = /^[ \t]*id[ \t]*=[ \t]*"([^"]*)"/m.exec(body)?.[1];
+  const { group, fn } = splitStepId(id ?? "");
+  if (group === null || !FAN_IN_GROUPS.includes(group)) return false;
+  return !only || only.includes(fn as FanInFunction);
 }
 
 /// Rewrite the `inputs` of the fan-ins `only` selects — all of them
@@ -1118,12 +1274,13 @@ function editFanInInputs(
 /// rendered markdown, or into just the one `only` names — which is how
 /// an embed step reaches the map.
 ///
-/// The fan-ins name their inputs by id, so a source added without this renders
-/// happily and is never indexed — invisible in search, with nothing on screen
-/// to say why.
+/// A fan-in that reads by pattern (`*/render_markdown`) already names the
+/// step and is left as it is. One that names its inputs by id needs this,
+/// or the source renders happily and is never indexed — invisible in
+/// search, with nothing on screen to say why.
 export function wireIntoFanIns(text: string, stepId: string, only?: FanInFunction): string {
   return editFanInInputs(text, only ? [only] : RENDER_FAN_INS, (ids) =>
-    ids.includes(stepId) ? ids : [...ids, stepId],
+    ids.some((i) => namesStep(i, stepId)) ? ids : [...ids, stepId],
   );
 }
 
@@ -1135,19 +1292,16 @@ export function unwireFromFanIns(text: string, stepId: string, only?: FanInFunct
   return editFanInInputs(text, only ? [only] : undefined, (ids) => ids.filter((t) => t !== stepId));
 }
 
-/// Which fan-in a step is, or null for a step that is not one. A
-/// grouped step says so with `group` + `function`; a custom step filed
-/// outside any group says it in the id it writes.
+/// Which fan-in a step is, or null for a step that is not one: the
+/// function of a step whose group is one of `FAN_IN_GROUPS`.
 export function fanInFunctionOf(step: ConfiguredStep): string | null {
-  if (step.group !== null && FAN_IN_GROUPS.includes(step.group)) return step.function;
-  const [group, fn] = step.id.split("/");
-  return step.group === null && group !== undefined && FAN_IN_GROUPS.includes(group)
-    ? (fn ?? null)
+  return step.kind === "step" && step.group !== null && FAN_IN_GROUPS.includes(step.group)
+    ? step.function
     : null;
 }
 
 /// The source types whose data is also time series. Mirrors
-/// `datalib_dag::config::TIME_SERIES_SOURCE_TYPES`; hand-kept in step with it.
+/// `SourceType::renders_time_series` in datalib-step; hand-kept in step with it.
 export const TIME_SERIES_TYPES = ["garmin", "yolink", "airvisual"];
 
 const TIME_SERIES_GROUP = "unified_time_series_index";
@@ -1178,19 +1332,31 @@ export function setTimeSeriesStep(
   const id = `${group}/render_time_series`;
   let next = text;
   if (!listSteps(next).some((s) => s.id === id)) {
-    const program = pkg && command ? inPackage(pkg.dir, command) : DATALIB_STEP;
     next = insertEntries(
       next,
-      `[[steps]]\ngroup = ${quote(group)}\nfunction = "render_time_series"\ncommand = ${quote(program)}\ninputs = [${quote(stepIdFor(group, "download"))}]`,
+      stepToml({
+        group,
+        fn: "render_time_series",
+        type,
+        command: pkg && command ? inPackage(pkg.dir, command.command) : undefined,
+        scheduling: command,
+        inputs: [stepIdFor(group, "download")],
+      }),
     );
   }
   if (!listSteps(next).some((s) => fanInFunctionOf(s) === "time_series_index")) {
-    next =
+    const index = stepToml({
+      group: TIME_SERIES_GROUP,
+      fn: "time_series_index",
+      type: null,
+      inputs: ["*/render_time_series"],
+    });
+    next = withDeclarations(
       `${next.replace(/\s*$/, "")}\n\n[[groups]]\nid = ${quote(TIME_SERIES_GROUP)}\n` +
-      `name = "Time Series Index"\n\n[[steps]]\ngroup = ${quote(TIME_SERIES_GROUP)}\n` +
-      `function = "time_series_index"\ncommand = ${quote(DATALIB_STEP)}\ninputs = []\n\n[[applets]]\n` +
-      `group = ${quote(TIME_SERIES_GROUP)}\nid = ${quote(TIME_SERIES_GROUP)}\n` +
-      `command = ${quote(`datalib-applet ${TIME_SERIES_GROUP}`)}\n`;
+        `name = "Time Series Index"\n\n${index}\n\n[[applets]]\n` +
+        `group = ${quote(TIME_SERIES_GROUP)}\nid = ${quote(TIME_SERIES_GROUP)}\n` +
+        `command = ${quote(`datalib-applet ${TIME_SERIES_GROUP}`)}\nnetwork = "any"\n`,
+    );
   }
   return wireIntoFanIns(next, id, "time_series_index");
 }
@@ -1201,87 +1367,209 @@ export function setTimeSeriesStep(
 export const OCCURRENCE_TYPES = ["calendar"];
 
 /// Give a source of a type with occurrences its `render_occurrences`
-/// step, which lists every occurrence in a window of days. Nothing
-/// reads it but the person or the agent who asks, so it joins no index.
+/// step, which lists every occurrence, past and some way ahead. Its rows
+/// are read by the person or the agent who asks; no index reads it.
 export function setOccurrencesStep(text: string, group: string, type: string): string {
   if (!OCCURRENCE_TYPES.includes(type)) return text;
   const id = `${group}/render_occurrences`;
   if (listSteps(text).some((s) => s.id === id)) return text;
   return insertEntries(
     text,
-    `[[steps]]\ngroup = ${quote(group)}\nfunction = "render_occurrences"\ncommand = ${quote(DATALIB_STEP)}\ninputs = [${quote(stepIdFor(group, "download"))}]`,
+    stepToml({
+      group,
+      fn: "render_occurrences",
+      type,
+      inputs: [stepIdFor(group, "download")],
+    }),
   );
 }
 
-/// A source's own qmd steps, as `[[steps]]` blocks: its keyword index,
-/// which reads its render, and its embeddings, which read the keyword
-/// index.
-export function buildQmdSteps(group: string): { id: string; body: string }[] {
-  const keywordId = `${group}/keyword_index`;
-  const block = (fn: string, inputs: string[]) => ({
-    id: `${group}/${fn}`,
-    body: `[[steps]]\ngroup = ${quote(group)}\nfunction = ${quote(fn)}\ncommand = ${quote(DATALIB_STEP)}\ninputs = [${inputs.map(quote).join(", ")}]`,
-  });
-  return [block("keyword_index", [stepIdFor(group, "render")]), block("embed", [keywordId])];
+/// The step that puts every source it reads in the keyword search.
+const UNIFIED_GRID_AND_SEARCH_INDEX_STEP =
+  "unified_grid_and_search_index/unified_grid_and_search_index";
+
+/// A source's own search step, as a `[[steps]]` block: its embeddings,
+/// which read the `unified_grid_and_search_index` step, whose keyword pass
+/// cuts what they embed. `type` is the group's, and `sourceType` the
+/// compared source's for a comparison.
+export function buildEmbedStep(
+  group: string,
+  type: string | null,
+  sourceType?: string | null,
+): { id: string; body: string } {
+  return {
+    id: `${group}/embed`,
+    body: stepToml({
+      group,
+      fn: "embed",
+      type,
+      sourceType,
+      inputs: [UNIFIED_GRID_AND_SEARCH_INDEX_STEP],
+    }),
+  };
 }
 
-/// How far into qmd a source's markdown goes: not at all, a keyword
-/// index, or a keyword index and the embeddings that read it. There is
-/// no embeddings-only: the embed step reads the keyword index.
-export type QmdIndexing = "none" | "keyword" | "keyword_and_embed";
-
-/// Which of a source's qmd steps the config has, as a `QmdIndexing`.
-export function qmdIndexingOf(steps: ConfiguredStep[], group: string): QmdIndexing {
-  const has = (fn: string) => steps.some((s) => s.id === `${group}/${fn}`);
-  if (!has("keyword_index")) return "none";
-  return has("embed") ? "keyword_and_embed" : "keyword";
+/// The compared source's type a comparison's steps run with, read off
+/// the `--source-type` of a step already under `group`.
+function sourceTypeIn(steps: ConfiguredStep[], group: string): string | null {
+  for (const s of steps) {
+    if (s.kind !== "step" || s.group !== group) continue;
+    const m = /(?:^|\s)--source-type\s+(\S+)/.exec(s.command ?? "");
+    if (m) return m[1]!;
+  }
+  return null;
 }
 
-/// Give a source the qmd steps `asked` for — those it lacks — and a place
-/// in the aggregator's inputs, and take away the ones it does not ask
-/// for, with every step that reads them. Never an `embed` step for a
-/// type that may not have one (`embedAllowed`). Only where the config has the
-/// aggregator: search is off without one, and the aggregator is what
-/// retires a source's collection once it goes.
-export function setQmdSteps(text: string, group: string, asked: QmdIndexing): string {
-  const [keyword, embed] = buildQmdSteps(group);
-  const all = listSteps(text);
+/// How far into search a source goes: not at all, by its words, or by its
+/// words and its meaning. There is no meaning alone: the embeddings are
+/// of what the keyword pass cut.
+export type SearchIndexing = "none" | "keyword" | "keyword_and_embed";
+
+/// The sources the `unified_grid_and_search_index` step keeps out of search
+/// (`params.not_searched`).
+function notSearched(steps: ConfiguredStep[]): string[] {
+  const listed = steps.find((s) => s.kind === "step" && s.id === UNIFIED_GRID_AND_SEARCH_INDEX_STEP)
+    ?.params?.not_searched;
+  return Array.isArray(listed) ? listed.filter((g): g is string => typeof g === "string") : [];
+}
+
+/// How far into search the config puts a source, as a `SearchIndexing`.
+export function searchIndexingOf(steps: ConfiguredStep[], group: string): SearchIndexing {
+  const hasIndexStep = steps.some(
+    (s) => s.kind === "step" && s.id === UNIFIED_GRID_AND_SEARCH_INDEX_STEP,
+  );
+  if (!hasIndexStep || notSearched(steps).includes(group)) return "none";
+  return steps.some((s) => s.id === `${group}/embed`) ? "keyword_and_embed" : "keyword";
+}
+
+/// Put `group` in the `unified_grid_and_search_index` step's `not_searched`, or take it out.
+function setNotSearched(text: string, group: string, out: boolean): string {
+  const steps = listSteps(text).filter((s) => s.kind === "step");
+  const at = steps.findIndex((s) => s.id === UNIFIED_GRID_AND_SEARCH_INDEX_STEP);
+  if (at < 0) return text;
+  const had = notSearched(steps);
+  const want = out ? (had.includes(group) ? had : [...had, group]) : had.filter((g) => g !== group);
+  if (want.length === had.length) return text;
+  const ref = { array: "steps", index: at };
+  const path = ["params", "not_searched"];
+  return want.length
+    ? setIn(text, ref, path, `[${want.map(quote).join(", ")}]`)
+    : deleteIn(text, ref, path);
+}
+
+/// Put a source in search as far as `asked` says: out of the `unified_grid_and_search_index` step's
+/// `not_searched` for its words, and an `embed` step for its meaning, or back. Never an `embed`
+/// step for a type that may not have one (`embedAllowed`), nor where the config has no
+/// `unified_grid_and_search_index` step for it to read; taking one away takes every step that reads
+/// it.
+export function setSearchSteps(text: string, group: string, asked: SearchIndexing): string {
   const type = listGroups(text).find((g) => g.id === group)?.type;
   const indexing = asked === "keyword_and_embed" && !embedAllowed(type) ? "keyword" : asked;
-  const aggregated = all.some((s) => s.kind === "step" && fanInFunctionOf(s) === "qmd_aggregator");
-  const wanted =
-    !aggregated || indexing === "none" ? [] : indexing === "keyword" ? [keyword] : [keyword, embed];
-  const unwanted = [keyword, embed].filter((b) => !wanted.includes(b)).map((b) => b.id);
-  const gone = [...all.filter((s) => unwanted.includes(s.id)), ...readersOf(unwanted, all)];
-  let next = gone.length ? removeSteps(text, gone) : text;
-  const missing = wanted.filter((b) => !all.some((s) => s.id === b.id));
-  if (missing.length) next = insertEntries(next, missing.map((b) => b.body).join("\n\n"));
-  for (const b of [keyword, embed]) {
-    next = wanted.includes(b)
-      ? wireIntoFanIns(next, b.id, "qmd_aggregator")
-      : unwireFromFanIns(next, b.id, "qmd_aggregator");
+  let next = setNotSearched(text, group, indexing === "none");
+  const steps = listSteps(next);
+  const hasIndexStep = steps.some(
+    (s) => s.kind === "step" && s.id === UNIFIED_GRID_AND_SEARCH_INDEX_STEP,
+  );
+  const embed = buildEmbedStep(
+    group,
+    type ?? null,
+    type === DIFF_TYPE ? sourceTypeIn(steps, group) : null,
+  );
+  const has = steps.some((s) => s.id === embed.id);
+  if (hasIndexStep && indexing === "keyword_and_embed") {
+    if (!has) next = wireIntoFanIns(insertEntries(next, embed.body), embed.id, "embedding_map");
+  } else if (has) {
+    const gone = [...steps.filter((s) => s.id === embed.id), ...readersOf([embed.id], steps)];
+    next = unwireFromFanIns(removeSteps(next, gone), embed.id, "embedding_map");
   }
-  return next;
+  return indexing === "none" ? setPictureSteps(next, group, false) : next;
+}
+
+/// The source types whose pictures an `embed_images` step reads: a
+/// Lightroom catalog's previews, the JPEGs an Apple Photos library drew of
+/// its photos, and the images a chat source's messages,
+/// a Markdown folder's notes or a mailbox's emails carry in their blob
+/// store. Mirrors
+/// `datalib_step_lib::embed_images` and the renders that fill
+/// `row_images`; hand-kept in step with them.
+export const PICTURE_TYPES = [
+  "lightroom",
+  "apple_photos",
+  "markdown",
+  "beeper",
+  "chatgpt",
+  "claude",
+  "claude_code",
+  "codex",
+  "discord",
+  "email",
+  "facebook",
+  "google_takeout",
+  "signal",
+  "slack",
+  "sms_backup_restore",
+  "whatsapp",
+];
+
+/// Whether a source of `type` may have an `embed_images` step.
+export function picturesAllowed(type: string | null | undefined): boolean {
+  return !!type && PICTURE_TYPES.includes(type);
+}
+
+/// A source's step that embeds its pictures, as a `[[steps]]` block. It
+/// reads the photos the `unified_grid_and_search_index` step lists.
+export function buildEmbedImagesStep(group: string, type: string): { id: string; body: string } {
+  return {
+    id: `${group}/embed_images`,
+    body: stepToml({
+      group,
+      fn: "embed_images",
+      type,
+      inputs: [UNIFIED_GRID_AND_SEARCH_INDEX_STEP],
+    }),
+  };
+}
+
+/// Whether the config embeds `group`'s pictures.
+export function embedsPicturesOf(steps: ConfiguredStep[], group: string): boolean {
+  return steps.some((s) => s.kind === "step" && s.id === `${group}/embed_images`);
+}
+
+/// Give `group` an `embed_images` step, or take it away with every step
+/// that reads it. Only for a type whose pictures it reads
+/// (`picturesAllowed`), and only while the source is searched: the index's
+/// sweep drops what is filed for a source it does not search.
+export function setPictureSteps(text: string, group: string, on: boolean): string {
+  const type = listGroups(text).find((g) => g.id === group)?.type;
+  const steps = listSteps(text);
+  const step = picturesAllowed(type) ? buildEmbedImagesStep(group, type!) : null;
+  const has = embedsPicturesOf(steps, group);
+  const searched = searchIndexingOf(steps, group) !== "none";
+  if (on && step && searched && !has) return insertEntries(text, step.body);
+  if ((!on || !step || !searched) && has) {
+    const id = `${group}/embed_images`;
+    return removeSteps(text, [...steps.filter((s) => s.id === id), ...readersOf([id], steps)]);
+  }
+  return text;
 }
 
 /// What has to leave the config with `ids`: every step that reads one of
-/// them ([`readersOf`]), and, when the qmd aggregator is among them, every
-/// source's own qmd steps — search is off without it, and nothing would
-/// retire what they index.
+/// them ([`readersOf`]), and a source's `embed` or `embed_images` when its
+/// render goes: it embeds that render's documents or pictures, though it
+/// reads the `unified_grid_and_search_index` step.
+/// Each `embed` reads the `unified_grid_and_search_index` step, so that step takes them all
+/// with it.
 export function removedWith(ids: string[], all: ConfiguredStep[]): ConfiguredStep[] {
-  const aggregatorGoes = all.some(
-    (s) => ids.includes(s.id) && s.kind === "step" && fanInFunctionOf(s) === "qmd_aggregator",
+  const readers = readersOf(ids, all);
+  const going = new Set([...ids, ...readers.map((s) => s.id)]);
+  const unrendered = all.filter(
+    (s) =>
+      s.kind === "step" &&
+      (s.function === "embed" || s.function === "embed_images") &&
+      !going.has(s.id) &&
+      going.has(`${s.group}/render_markdown`),
   );
-  const qmdSteps = aggregatorGoes
-    ? all.filter(
-        (s) =>
-          s.kind === "step" &&
-          !ids.includes(s.id) &&
-          (s.function === "keyword_index" || s.function === "embed"),
-      )
-    : [];
-  const readers = readersOf([...ids, ...qmdSteps.map((s) => s.id)], all);
-  return [...qmdSteps, ...readers];
+  return [...readers, ...unrendered];
 }
 
 /// Every step that reads one of `ids`, directly or through another, other
@@ -1306,18 +1594,95 @@ export function readersOf(ids: string[], all: ConfiguredStep[]): ConfiguredStep[
 }
 
 /// The group every source feeds.
-const INDEX_GROUP = "unified_document_index";
+const INDEX_GROUP = "unified_grid_and_search_index";
 
-/// Add entries — a source, a comparison, a source's qmd steps — where the
+/// Add entries — a source, a comparison, a source's search steps — where the
 /// file keeps reading in the order data flows: each step below the steps
 /// it reads, a source's entries together. That is beside its own group's
 /// entries when the group is already in the file, and otherwise after the
 /// last source, just above the index every source feeds. A file already
 /// out of that order may have no such place; then the entries go at the
 /// end, which loads the same — the runner follows `inputs`, not the file.
+///
+/// The `[[programs]]` and `[[locks]]` entries the added steps need come
+/// with them (`withDeclarations`).
 export function insertEntries(text: string, body: string): string {
   const at = placeFor(text, body);
+  return withDeclarations(
+    at === null ? `${text.replace(/\s*$/, "")}\n\n${body}\n` : splice(text, at, at, body),
+  );
+}
+
+/// `text` with the top-level entries its steps need and it lacks: a
+/// `[[programs]]` entry for each spelling of `datalib-step` a step runs,
+/// listing the verbs it takes, and a `[[locks]]` entry for each lock of
+/// `LOCK_SLOTS` or of a package's manifest (`packageLockSlots`) a step
+/// holds. Without the first the runner sends
+/// `datalib-step` no verb; without the second it refuses the step. They
+/// go after the file's last `[[packages]]`, `[[programs]]` or `[[locks]]`
+/// entry, else above its first table. Unchanged text when nothing is
+/// missing.
+export function withDeclarations(text: string): string {
+  const { ast, root } = parseConfig(text);
+  const entries = (v: unknown) =>
+    (Array.isArray(v) ? v : []).filter(
+      (e): e is Record<string, unknown> => e !== null && typeof e === "object",
+    );
+  const steps = entries(root.steps);
+  const programs = new Set(
+    entries(root.programs).map((p) => (typeof p.command === "string" ? p.command.trim() : "")),
+  );
+  const locks = new Set(entries(root.locks).map((l) => l.name));
+  const slots: Record<string, number> = { ...packageLockSlots(), ...LOCK_SLOTS };
+  const blocks: string[] = [];
+  const seen = new Set<string>();
+  for (const step of steps) {
+    const command = typeof step.command === "string" ? step.command : "";
+    const program = programOf(command);
+    // A `[[programs]]` entry names one word, so a path with a space in it
+    // cannot be declared.
+    if (!isDatalibStep(command) || /\s/.test(program)) continue;
+    if (programs.has(program) || seen.has(program)) continue;
+    seen.add(program);
+    blocks.push(
+      `[[programs]]\ncommand = ${quote(program)}\nverbs = [${DATALIB_STEP_VERBS.map(quote).join(", ")}]`,
+    );
+  }
+  for (const step of steps) {
+    for (const name of Array.isArray(step.locks) ? step.locks : []) {
+      if (typeof name !== "string" || !(name in slots)) continue;
+      if (locks.has(name) || seen.has(`lock:${name}`)) continue;
+      seen.add(`lock:${name}`);
+      blocks.push(`[[locks]]\nname = ${quote(name)}\nslots = ${slots[name]}`);
+    }
+  }
+  if (blocks.length === 0) return text;
+  const body = blocks.join("\n\n");
+  const after = ["packages", "programs", "locks"].flatMap((k) =>
+    [...ranges(ast, k).values()].map(([, end]) => end),
+  );
+  const at = after.length ? Math.max(...after) : firstTableStart(text);
   return at === null ? `${text.replace(/\s*$/, "")}\n\n${body}\n` : splice(text, at, at, body);
+}
+
+/// Where the first `[[…]]` table starts, with the comment lines directly
+/// above it (its banner); null when the file has none.
+function firstTableStart(text: string): number | null {
+  const m = /^[ \t]*\[\[/m.exec(text);
+  if (!m) return null;
+  let at = m.index;
+  while (at > 0) {
+    const prevStart = text.lastIndexOf("\n", at - 2) + 1;
+    if (
+      !text
+        .slice(prevStart, at - 1)
+        .trim()
+        .startsWith("#")
+    )
+      break;
+    at = prevStart;
+  }
+  return at;
 }
 
 /// Where [`insertEntries`] puts `body`, or null for the end. Always
@@ -1331,10 +1696,22 @@ function placeFor(text: string, body: string): number | null {
   const addedIds = new Set(added.map((s) => s.id));
   const reads = new Set(added.flatMap((s) => s.inputs).filter((id) => !addedIds.has(id)));
   const earliest = Math.max(0, ...steps.filter((s) => reads.has(s.id)).map((s) => s.end));
+  const isIndex = (s: ConfiguredStep) => s.group === INDEX_GROUP || fanInFunctionOf(s) !== null;
+  // A source's entries go above the index that reads them all; one that
+  // reads the index itself (an `embed`) goes below it, above whatever
+  // reads it in turn.
+  const readsIndex = steps.some((s) => reads.has(s.id) && isIndex(s));
+  const readsAdded = (s: ConfiguredStep) =>
+    s.inputs.some((id) => addedIds.has(id)) ||
+    (s.patterns ?? []).some((p) => [...addedIds].some((id) => namesStep(p, id)));
+  // The map reads every embed, though one written as a list only names a
+  // new one once it is wired in.
+  const embeds = added.some((s) => s.function === "embed");
   const readers = [
-    ...steps.filter((s) => s.group === INDEX_GROUP || fanInFunctionOf(s) !== null),
-    ...steps.filter((s) => s.inputs.some((id) => addedIds.has(id))),
-    ...groups.filter((g) => g.id === INDEX_GROUP),
+    ...(readsIndex ? [] : steps.filter(isIndex)),
+    ...steps.filter(readsAdded),
+    ...(embeds ? steps.filter((s) => fanInFunctionOf(s) === "embedding_map") : []),
+    ...(readsIndex ? [] : groups.filter((g) => g.id === INDEX_GROUP)),
   ];
   const latest = Math.min(text.length, ...readers.map((r) => extendOverComments(text, r.start)));
   const own = new Set(added.map((s) => s.group).filter((g) => g !== null));
@@ -1344,7 +1721,8 @@ function placeFor(text: string, body: string): number | null {
         ...steps.filter((s) => s.group !== null && own.has(s.group)),
         ...groups.filter((g) => own.has(g.id)),
       ];
-  const at = beside.length ? Math.max(...beside.map((e) => e.end)) : latest;
+  const besideAt = beside.length ? Math.max(...beside.map((e) => e.end)) : null;
+  const at = besideAt !== null && besideAt >= earliest ? besideAt : latest;
   return earliest <= at && at <= latest ? at : null;
 }
 
@@ -1404,7 +1782,7 @@ function extendOverComments(text: string, start: number): number {
 /// changes, since it lists groups in the order their `[[groups]]`
 /// entries are written. The moved entries land together, in the order
 /// they were written, each with its banner: the block the server's
-/// sorter (`datalib_dag::config_order`) moves a group as. Nothing else
+/// sorter (`datalib_config::order`) moves a group as. Nothing else
 /// changes — the runner follows `inputs`, not the file — and a result
 /// that would parse to different entries is refused (throws), as the
 /// sorter refuses one.
@@ -1449,8 +1827,11 @@ function declaredEntries(text: string): string {
 
 /// The group a move would put on the wrong side of it, when it would:
 /// above a group whose steps it reads, or below one that reads it. The
-/// file reads in the order data flows (`datalib_dag::config_order`, which
-/// `datalib-step topo-sort-config` restores), and a drag keeps it so.
+/// file reads in the order data flows (`datalib_config::order`, which
+/// `datalib-step topo-sort-config` restores), and a drag keeps it so. A
+/// source's `embed` reads the index group that reads the source, so a
+/// source group's reads of an index group are left out, or no source
+/// could move.
 export function moveAgainstDataFlow(
   text: string,
   groupId: string,
@@ -1458,12 +1839,14 @@ export function moveAgainstDataFlow(
 ): { reads: string } | { readBy: string } | null {
   const steps = listSteps(text).filter((s) => s.kind === "step");
   const groupOfStep = new Map(steps.map((s) => [s.id, s.group]));
+  const fanInGroups = new Set(steps.filter((s) => fanInFunctionOf(s) !== null).map((s) => s.group));
   const reads = (id: string) =>
     new Set(
       steps
         .filter((s) => s.group === id)
         .flatMap((s) => s.inputs.map((i) => groupOfStep.get(i)))
-        .filter((g): g is string => !!g && g !== id),
+        .filter((g): g is string => !!g && g !== id)
+        .filter((g) => fanInGroups.has(id) || !fanInGroups.has(g)),
     );
   const order = listGroups(text)
     .map((g) => g.id)
@@ -1611,9 +1994,10 @@ export function untouchedSettings(
 }
 
 /// The keys of a `[[steps]]` entry the wizard writes or reads its
-/// meaning from. `inputs` is here because the form never changes a step's
-/// inputs, so there is nothing to warn about.
-const FORM_STEP_KEYS = new Set(["group", "function", "inputs", "params"]);
+/// meaning from. `command`, `network`, `inputs`, `reads` and `locks` are
+/// here because the form never changes them, so there is nothing to warn
+/// about.
+const FORM_STEP_KEYS = new Set(["id", "command", "network", "inputs", "reads", "locks", "params"]);
 
 /// A human name reduced to something that can be a directory: NFKD
 /// normalize, drop combining marks, lowercase, every run of
@@ -1628,15 +2012,17 @@ export function slugify(name: string): string {
   return ascii.slice(0, 40).replace(/-+$/, "");
 }
 
-/// The ids a source may not take, mirroring `dag::config::RESERVED_DIRS`
-/// and `dag::config::RESERVED_STANZA_NAMES`. An id landing on one of these
-/// is suffixed like any other collision rather than rejected, so the
-/// wizard never proposes a name the loader would refuse.
+/// The ids a source may not take: the directories the runner reserves
+/// (`dag::config::RESERVED_DIRS`), and the index groups' ids, which a
+/// source would collide with. An id landing on one of these is suffixed
+/// like any other collision rather than rejected, so the wizard never
+/// proposes a name the loader would refuse or an index already holds.
 const RESERVED_IDS = new Set([
   "system",
   "datalib_curated",
   "unified_index",
   "unified_document_index",
+  "unified_grid_and_search_index",
   "unified_time_series_index",
 ]);
 

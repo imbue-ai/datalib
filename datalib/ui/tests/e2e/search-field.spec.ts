@@ -1,12 +1,134 @@
 // The search field: typing a key offers it, taking it offers its values
 // from the table, and a source picked is drawn as its chip in the text,
-// over the query it still is (docs/dev/plans/search_autocomplete.md).
+// over the query it still is.
 
 import { test, expect, type Page } from "@playwright/test";
-import { GRID, shownCards, typeInto } from "./grid-helpers";
+import { cardOf, GRID, sidebarEntry, SEARCH_TIMEOUT, typeInto, entryChip } from "./grid-helpers";
 
-const field = (page: Page) => shownCards(page).getByTestId("search-input");
-const menu = (page: Page) => shownCards(page).locator(".cm-tooltip-autocomplete");
+const field = (page: Page) => page.getByTestId("search-input");
+const menu = (page: Page) => page.locator(".cm-tooltip-autocomplete");
+const onSearchCard = (page: Page) => page.locator(".command-box");
+const shownQuery = (page: Page) => cardOf(page, "searchView()").locator(".grid-wrap");
+
+/// The toolbar's box is up before the app's first read of the config lands,
+/// and no card mounts until it does. Holding that read keeps the search card
+/// away for as long as a spec needs; the function it returns lets it through.
+async function holdTheCards(page: Page): Promise<() => void> {
+  let letThrough!: () => void;
+  const mayLand = new Promise<void>((land) => (letThrough = land));
+  await page.route("**/api/config", async (route) => {
+    await mayLand;
+    await route.continue();
+  });
+  return letThrough;
+}
+
+/// The search card arriving wrote its query over whatever was in the box, so
+/// someone quick lost what they typed, and specs that typed straight after a
+/// page load failed on a box holding `is:document`.
+test("what is typed while the app loads stays when the search card arrives", async ({ page }) => {
+  const letThrough = await holdTheCards(page);
+  await page.goto(GRID);
+  await typeInto(field(page), "warp");
+  await expect(field(page)).toHaveAttribute("data-query", "warp");
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
+
+  letThrough();
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "true");
+  await expect(field(page)).toHaveAttribute("data-query", "warp");
+  // It is still a draft: the card shows its own search until Enter.
+  await expect(shownQuery(page)).toHaveAttribute("data-shown-query", "is:document", {
+    timeout: SEARCH_TIMEOUT,
+  });
+  await field(page).press("Enter");
+  await expect(shownQuery(page)).toHaveAttribute("data-shown-query", "warp", {
+    timeout: SEARCH_TIMEOUT,
+  });
+  await expect(field(page)).toHaveAttribute("data-query", "warp");
+});
+
+/// Typed text stays after the keyboard has left the box, too: someone can click
+/// away, or to another window, before the card has come.
+test("what is typed while the app loads stays after a click away", async ({ page }) => {
+  const letThrough = await holdTheCards(page);
+  await page.goto(GRID);
+  await typeInto(field(page), "warp");
+  await field(page).blur();
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
+
+  letThrough();
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "true");
+  await expect(field(page)).toHaveAttribute("data-query", "warp");
+});
+
+/// Enter before there is a card opens one on the search, and the box then shows
+/// what ran; what is typed after that Enter is a new draft, and stays.
+const ownCard = (page: Page) =>
+  cardOf(page, 'searchView({"q":"source:slack"})').locator(".grid-wrap");
+
+test("Enter while the app loads opens the search, and the box shows what ran", async ({ page }) => {
+  const letThrough = await holdTheCards(page);
+  await page.goto(GRID);
+  await typeInto(field(page), "source:slack ");
+  await field(page).press("Enter");
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
+
+  letThrough();
+  await expect(ownCard(page)).toHaveAttribute("data-shown-query", "source:slack", {
+    timeout: SEARCH_TIMEOUT,
+  });
+  await expect(field(page)).toHaveAttribute("data-query", "source:slack");
+});
+
+test("what is typed after an Enter while the app loads stays too", async ({ page }) => {
+  const letThrough = await holdTheCards(page);
+  await page.goto(GRID);
+  await typeInto(field(page), "source:slack");
+  await field(page).press("Enter");
+  await typeInto(field(page), "source:slack warp");
+  await field(page).blur();
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
+
+  letThrough();
+  await expect(ownCard(page)).toHaveAttribute("data-shown-query", "source:slack", {
+    timeout: SEARCH_TIMEOUT,
+  });
+  await expect(field(page)).toHaveAttribute("data-query", "source:slack warp");
+});
+
+/// A draft typed with no search on screen goes with the person to the Search
+/// card, where Enter would run it; Escape puts back what that tab shows.
+test("what is typed off a search tab stays when the sidebar's Search is clicked", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
+  await typeInto(field(page), "warp");
+  await sidebarEntry(page, "Search").click();
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "true");
+  await expect(field(page)).toHaveAttribute("data-query", "warp");
+  // The first closes any suggestions; the next puts back what is shown.
+  await field(page).press("Escape");
+  await field(page).press("Escape");
+  await expect(field(page)).toHaveAttribute("data-query", "is:document");
+});
+
+/// Someone who has clicked in and not typed yet gets the card's query, and
+/// typing replaces it rather than landing on the end of it.
+test("typing replaces the query a search card brought to a box already clicked in", async ({
+  page,
+}) => {
+  const letThrough = await holdTheCards(page);
+  await page.goto(GRID);
+  await field(page).click();
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
+
+  letThrough();
+  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "true");
+  await expect(field(page)).toHaveAttribute("data-query", "is:document");
+  await page.keyboard.type("warp");
+  await expect(field(page)).toHaveAttribute("data-query", "warp");
+});
 
 test("a key, then a source picked from its values, is drawn as the source's chip", async ({
   page,
@@ -19,18 +141,18 @@ test("a key, then a source picked from its values, is drawn as the source's chip
   // Tab takes the first suggestion, and taking a key asks for its values.
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "is:document source:");
-  const slack = menu(page).locator('a.chip[data-entity="datalib:group/slack"]');
+  const slack = menu(page).locator(entryChip("slack"));
   await expect(slack).toBeVisible();
 
   // Most documents first: slack's 12 ahead of slack-diff's 3.
   await field(page).pressSequentially("slac");
   await expect(menu(page).locator("li").first().locator("a.chip")).toHaveAttribute(
     "data-entity",
-    "datalib:group/slack",
+    /^datalib:node\/slack-00000000-/,
   );
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "is:document source:slack ");
-  await expect(field(page).locator('a.chip[data-entity="datalib:group/slack"]')).toBeVisible();
+  await expect(field(page).locator(entryChip("slack"))).toBeVisible();
 
   // Backspace at the chip's end takes it whole; the key stays.
   await field(page).press("End");
@@ -52,7 +174,7 @@ test("Enter with no suggestion chosen leaves the typed value as it is", async ({
   await expect(menu(page)).toBeHidden();
 });
 
-const slackChip = (page: Page) => field(page).locator('a.chip[data-entity="datalib:group/slack"]');
+const slackChip = (page: Page) => field(page).locator(entryChip("slack"));
 
 /// One click selects a chip whole: typing replaces it, and what was
 /// typed stays text until the cursor leaves it.
@@ -86,7 +208,7 @@ test("a chip's menu excludes what it names, and opens it as text", async ({ page
   await page.goto(GRID);
   await typeInto(field(page), "is:document source:slack ");
   await slackChip(page).click({ button: "right" });
-  const chipMenu = shownCards(page).locator(".cm-chip-menu");
+  const chipMenu = page.locator(".cm-chip-menu");
   await expect(chipMenu.getByRole("menuitem")).toContainText([
     "Edit as text",
     /^Exclude /,
@@ -131,6 +253,28 @@ test("a name picked for from: is quoted, to be matched whole", async ({ page }) 
   await expect(field(page)).toHaveAttribute("data-query", 'from:"Gemini" ');
 });
 
+/// Text put in the field before the keys arrive, as a paste is, had no
+/// menu: nothing asked again when they landed.
+test("what was typed before the keys arrived gets its menu when they do", async ({ page }) => {
+  let letKeysLand!: () => void;
+  const keysMayLand = new Promise<void>((land) => (letKeysLand = land));
+  await page.route("**/search/keys", async (route) => {
+    await keysMayLand;
+    await route.continue();
+  });
+  // The menu asks on a timer after a keystroke, and finding no keys shows
+  // nothing to wait for. So the page's clock is driven past that timer:
+  // the menu has asked before the keys land, however slow the machine.
+  await page.clock.install();
+  await page.goto(GRID);
+  await typeInto(field(page), "from:gemin");
+  await expect(field(page)).toHaveAttribute("data-query", "from:gemin");
+  await page.clock.runFor(1000);
+  await expect(menu(page)).toBeHidden();
+  letKeysLand();
+  await expect(menu(page).getByText("Gemini", { exact: true })).toBeVisible();
+});
+
 /// A Tab pressed while the values for what was just typed are still on
 /// their way, as on a loaded machine, waits for them and takes the first,
 /// rather than doing nothing and moving focus away.
@@ -141,7 +285,7 @@ test("a Tab while the values are on their way takes the first of them", async ({
   });
   await page.goto(GRID);
   await typeInto(field(page), "source:");
-  await expect(menu(page).locator('a.chip[data-entity="datalib:group/slack"]')).toBeVisible();
+  await expect(menu(page).locator(entryChip("slack"))).toBeVisible();
   await field(page).pressSequentially("slac");
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "source:slack ");

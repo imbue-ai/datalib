@@ -1,4 +1,4 @@
-//! Google Chat: a space or a DM is a conversation, a page per month. A
+//! Google Chat: a space or a DM is a conversation, one document. A
 //! message draws what its `messages.json` entry carries — text, the
 //! message it quotes, its thread, link and Drive previews, a call, its
 //! attachments, reactions and labels — with its earlier versions folded
@@ -8,23 +8,21 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
+use crate::feeds::marked_link;
 use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
-use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_google_takeout::ingest::schema_raw::ChatAttachmentRow;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{em, strong, text as plain, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::stamp_html;
 use datalib_handle::Handle;
 use datalib_schema::problems::{Problem, Reason, Severity};
 use serde_json::Value;
 
 use crate::ids;
-use crate::render::{mime_of, month_of};
+use crate::render::mime_of;
 
 const MESSAGE_KEYS: &[&str] = &[
     "message_id",
@@ -39,6 +37,9 @@ const MESSAGE_KEYS: &[&str] = &[
     "quoted_message_metadata",
     "reactions",
     "message_labels",
+    // A second id Google gives a message a bot sent; `message_id`
+    // already keys the message, and the id says nothing to a reader.
+    "secondary_message_key",
 ];
 const PERSON_KEYS: &[&str] = &["name", "email", "user_type"];
 const CREATOR_KEYS: &[&str] = &["name", "email", "user_type", "acting_user"];
@@ -243,7 +244,11 @@ pub fn build(
         // What `user_info.json` leaves unread goes on the first
         // conversation, once.
         if let Some(found) = user_findings.take() {
-            if let Some(first) = chat.buckets.first_mut().and_then(|b| b.items.first_mut()) {
+            if let Some(first) = chat
+                .render_units
+                .first_mut()
+                .and_then(|b| b.items.first_mut())
+            {
                 first.problems.extend(found);
             }
         }
@@ -307,7 +312,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         }
     }
 
-    let mut by_month: BTreeMap<String, Vec<NormalizedChatItem>> = BTreeMap::new();
+    let mut items: Vec<NormalizedChatItem> = Vec::new();
     for (_, row_id, m) in &ordered {
         inputs.read("chat_messages", row_id);
         let starter = m
@@ -324,24 +329,8 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
             members: &by_email,
             account,
         };
-        let items = message_items(&ctx, m, starter.copied(), &mut inputs);
-        let month = month_of(items.last().and_then(|i| i.date_ms));
-        by_month.entry(month).or_default().extend(items);
+        items.extend(message_items(&ctx, m, starter.copied(), &mut inputs));
     }
-
-    let buckets: Vec<NormalizedDoc> = by_month
-        .into_iter()
-        .map(|(period_key, items)| {
-            let month = ids::space_month(source_id, space, &period_key);
-            NormalizedDoc {
-                orphan_reactions: Vec::new(),
-                markdown_uuid: month.uuid,
-                source_ref: Some(UpstreamRef::new(month.entity_kind, month.natural_key)),
-                period_key,
-                items,
-            }
-        })
-        .collect();
 
     let mut findings = account.space_findings(space);
     if let Some(dir) = s.dir {
@@ -358,8 +347,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
             ));
         }
     }
-    let mut buckets = buckets;
-    if let Some(first) = buckets.first_mut().and_then(|b| b.items.first_mut()) {
+    if let Some(first) = items.first_mut() {
         first.problems.extend(findings);
     }
 
@@ -382,23 +370,25 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
     let chat_id = ids::space(source_id, space);
     NormalizedChat {
         named_after,
-        contacts: account_contact(source_id, account.handle.clone())
-            .into_iter()
-            .collect(),
+        account_handles: account.handle.clone().into_iter().collect(),
         inputs: inputs.declared(),
         id: space.to_string(),
-        chat_uuid: chat_id.uuid,
+        containers: vec![crate::render::product_node(source_id, "Google Chat")],
+        filed_under: Vec::new(),
+        kind: name.map(|_| crate::kinds::GOOGLE_CHAT_SPACE),
+        chat_uuid: chat_id.uuid.clone(),
         display,
         author: None,
-        account: None,
-        project: None,
         external_id: Some(chat_id.natural_key),
         source_url: None,
         upstream_account: None,
         title: name.map(str::to_string),
-        org_uuid: None,
-        org_name: None,
-        buckets,
+        render_units: vec![NormalizedDoc {
+            orphan_reactions: Vec::new(),
+            document_uuid: chat_id.uuid,
+            source_ref: None,
+            items,
+        }],
     }
 }
 
@@ -456,25 +446,21 @@ fn message_items(
         &mut problems,
     );
 
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<Block> = Vec::new();
     if let Some(first) = thread_starter {
         let who = first
             .get("creator")
             .and_then(|c| c.get("name"))
             .and_then(Value::as_str)
             .unwrap_or("someone");
-        parts.push(format!(
-            "↪ *In the thread {} started*",
-            escape_md_inline(who)
-        ));
+        let thread = em(format!("In the thread {who} started"));
+        parts.push(Block::Para(vec![plain("↪ "), thread]));
     }
     if let Some(q) = m.get("quoted_message_metadata") {
         parts.push(quote(q, &mut problems));
     }
     let text = m.get("text").and_then(Value::as_str).unwrap_or("");
-    if !text.trim().is_empty() {
-        parts.push(escape_md_block(text));
-    }
+    parts.extend(typed(text));
     let shown = Shown::read(
         m.get("annotations"),
         text,
@@ -501,19 +487,21 @@ fn message_items(
         .filter(|u| !u.trim().is_empty());
     if let Some(u) = edited {
         let ms = own_stamp_ms(Some(u), "updated_date", parse_date_ms, &mut problems);
-        parts.push(
-            match ms.and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis) {
-                Some(t) => format!("*Edited {}*", stamp_html(&t)),
-                None => "*Edited*".to_string(),
-            },
-        );
+        let at = ms.and_then(|ms| {
+            datalib_time::IsoOffsetTimestamp::from_unix_millis_at(ms, parse_date_offset_secs(u))
+        });
+        let edited = match at {
+            Some(t) => Inline::Em(vec![plain("Edited "), Inline::Time(t.to_rfc9557_secs())]),
+            None => em("Edited"),
+        };
+        parts.push(Block::Para(vec![edited]));
     }
     if let Some(acting) = creator
         .and_then(|c| c.get("acting_user"))
         .and_then(|a| a.get("name"))
         .and_then(Value::as_str)
     {
-        parts.push(format!("*Sent via {}*", escape_md_inline(acting)));
+        parts.push(Block::Para(vec![em(format!("Sent via {acting}"))]));
     }
 
     let mut labels = Vec::new();
@@ -531,9 +519,10 @@ fn message_items(
         labels.push("Starred".to_string());
     }
 
-    let body = (!parts.is_empty()).then(|| parts.join("\n\n"));
     let id = ids::message(ctx.source_id, ctx.message_id, date_ms);
     let mut item = NormalizedChatItem {
+        place: None,
+        reply_to: None,
         message_uuid: id.uuid.clone(),
         author_handle: handle,
         author_kind: match name {
@@ -542,7 +531,11 @@ fn message_items(
         },
         author_display: name.unwrap_or("Unknown").to_string(),
         date_ms,
-        text: body,
+        date_offset_secs: m
+            .get("created_date")
+            .and_then(Value::as_str)
+            .and_then(parse_date_offset_secs),
+        text: parts,
         kind: ItemKind::Text,
         attachments: files,
         reactions: Vec::new(),
@@ -552,8 +545,10 @@ fn message_items(
         kind_label: None,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
         problems: Vec::new(),
@@ -561,22 +556,17 @@ fn message_items(
     if let Some(call) = shown.call {
         // A call with nothing else to show is a system note; one with a
         // text, a link or a file says so under them.
-        if item.text.is_none() && item.attachments.is_empty() {
+        if item.text.is_empty() && item.attachments.is_empty() {
             item.kind = ItemKind::System;
             item.system_note = Some(call);
         } else {
-            let mut t = item.text.take().unwrap_or_default();
-            if !t.is_empty() {
-                t.push_str("\n\n");
-            }
-            t.push_str(&format!("*{call}*"));
-            item.text = Some(t);
+            item.text.push(Block::Para(vec![em(call)]));
         }
     }
     if !item.attachments.is_empty() {
         item.kind = ItemKind::Attachment;
     }
-    if item.text.is_none() && item.attachments.is_empty() && item.system_note.is_none() {
+    if item.text.is_empty() && item.attachments.is_empty() && item.system_note.is_none() {
         item.kind = ItemKind::System;
         item.system_note = Some("No content in the export".to_string());
         problems.push(noted(
@@ -601,11 +591,13 @@ fn message_items(
         for email in reactors.into_iter().flatten().filter_map(Value::as_str) {
             let rid = ids::message_reaction(ctx.source_id, ctx.message_id, email, unicode);
             item.reactions.push(NormalizedReaction {
+                count: 1,
                 reaction_uuid: rid.uuid,
                 reactor_handle: Handle::email(email),
                 reactor_display: ctx.name_of(email),
                 reactor_kind: AuthorKind::Named,
                 emoji: unicode.to_string(),
+                image: None,
                 date_ms: None,
                 source_ref: Some(UpstreamRef::new(rid.entity_kind, rid.natural_key)),
             });
@@ -642,10 +634,7 @@ fn versions(
             .and_then(Value::as_str);
         let date_ms = own_stamp_ms(stamp, "updated_date", parse_date_ms, &mut problems);
         let text = v.get("text").and_then(Value::as_str).unwrap_or("");
-        let mut parts: Vec<String> = Vec::new();
-        if !text.trim().is_empty() {
-            parts.push(escape_md_block(text));
-        }
+        let mut parts = typed(text);
         let shown = Shown::read(
             v.get("annotations"),
             text,
@@ -666,9 +655,11 @@ fn versions(
         }
         let id = ids::message_version(ctx.source_id, ctx.message_id, n, date_ms);
         out.push(NormalizedChatItem {
+            reply_to: None,
             message_uuid: id.uuid,
             date_ms,
-            text: (!parts.is_empty()).then(|| parts.join("\n\n")),
+            date_offset_secs: stamp.and_then(parse_date_offset_secs),
+            text: parts,
             kind: if files.is_empty() {
                 ItemKind::Text
             } else {
@@ -678,7 +669,7 @@ fn versions(
             reactions: Vec::new(),
             labels: Vec::new(),
             system_note: None,
-            kind_label: Some("Google Chat Message Version".to_string()),
+            kind_label: Some(crate::kinds::GOOGLE_CHAT_MESSAGE_VERSION),
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
             branch: vec![branch.clone()],
             problems,
@@ -689,7 +680,7 @@ fn versions(
 }
 
 /// The message a reply quotes, as a quote block above the reply.
-fn quote(q: &Value, problems: &mut Vec<Problem>) -> String {
+fn quote(q: &Value, problems: &mut Vec<Problem>) -> Block {
     let path = "/message/quoted_message_metadata";
     problems.extend(unread_keys(q, QUOTE_KEYS, path));
     let creator = q.get("creator");
@@ -702,10 +693,8 @@ fn quote(q: &Value, problems: &mut Vec<Problem>) -> String {
         .or_else(|| creator.and_then(|c| c.get("email")).and_then(Value::as_str))
         .unwrap_or("Unknown");
     let text = q.get("text").and_then(Value::as_str).unwrap_or("");
-    let mut lines = vec![format!("**{}**:", escape_md_inline(who))];
-    if !text.trim().is_empty() {
-        lines.push(escape_md_block(text));
-    }
+    let mut lines = vec![Block::Para(vec![strong(who), plain(":")])];
+    lines.extend(typed(text));
     // The quoted message's own previews and files are drawn where it is;
     // here they only need counting.
     let mut ignored = Vec::new();
@@ -731,30 +720,18 @@ fn quote(q: &Value, problems: &mut Vec<Problem>) -> String {
             a.len()
         });
     if n_files > 0 {
-        lines.push(format!(
-            "*{n_files} attached file{}*",
-            if n_files == 1 { "" } else { "s" }
-        ));
+        let s = if n_files == 1 { "" } else { "s" };
+        let files = em(format!("{n_files} attached file{s}"));
+        lines.push(Block::Para(vec![files]));
     }
-    lines
-        .join("\n\n")
-        .lines()
-        .map(|l| {
-            if l.is_empty() {
-                ">".to_string()
-            } else {
-                format!("> {l}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    Block::Quote(lines)
 }
 
 /// What a message's annotations add to its text: a link, a Drive file or
 /// a video the text does not already show, a Meet link, a call.
 #[derive(Default)]
 struct Shown {
-    lines: Vec<String>,
+    lines: Vec<Block>,
     call: Option<String>,
 }
 
@@ -779,10 +756,7 @@ impl Shown {
                     .map(str::trim)
                     .filter(|t| !t.is_empty());
                 if let Some(url) = url.filter(|url| !text.contains(url)) {
-                    out.lines.push(match title {
-                        Some(t) => format!("🔗 [{}]({})", escape_md_inline(t), md_link_dest(url)),
-                        None => format!("🔗 [{}]({})", escape_md_inline(url), md_link_dest(url)),
-                    });
+                    out.lines.push(marked_link("🔗", url, title.unwrap_or(url)));
                 }
             }
             if let Some(d) = a.get("drive_metadata") {
@@ -803,11 +777,7 @@ impl Shown {
                         .filter(|t| !t.is_empty())
                         .unwrap_or("A Drive file");
                     let url = format!("https://drive.google.com/open?id={id}");
-                    out.lines.push(format!(
-                        "📄 [{}]({})",
-                        escape_md_inline(title),
-                        md_link_dest(&url)
-                    ));
+                    out.lines.push(marked_link("📄", &url, title));
                 }
             }
             if let Some(y) = a.get("youtube_metadata") {
@@ -822,7 +792,7 @@ impl Shown {
                     .filter(|id| !text.contains(id))
                 {
                     let url = format!("https://www.youtube.com/watch?v={id}");
-                    out.lines.push(format!("▶ [{url}]({url})"));
+                    out.lines.push(marked_link("▶", &url, &url));
                 }
             }
             if let Some(f) = a.get("format_metadata") {
@@ -858,11 +828,7 @@ impl Shown {
                         .and_then(Value::as_str)
                         .filter(|u| !text.contains(u))
                     {
-                        out.lines.push(format!(
-                            "📹 [{}]({})",
-                            escape_md_inline(url),
-                            md_link_dest(url)
-                        ));
+                        out.lines.push(marked_link("📹", url, url));
                     }
                 }
             }
@@ -919,7 +885,10 @@ fn files(
             mime_type: mime_of(export),
             byte_len: None,
             source_url: None,
-            ref_id: Some(ChatAttachmentRow::pk_recipe(ctx.message_id, export)),
+            ref_id: Some(ChatAttachmentRow::edge_id(ctx.message_id, export)),
+            key: Some(FileKey::of::<ChatAttachmentRow>(
+                ChatAttachmentRow::attachment(ctx.message_id, export),
+            )),
         });
     }
     out
@@ -942,7 +911,7 @@ pub fn attachment_ids(m: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|f| f.get("export_name").and_then(Value::as_str))
         .filter(|n| !n.is_empty())
-        .map(|n| ChatAttachmentRow::pk_recipe(message_id, n))
+        .map(|n| ChatAttachmentRow::edge_id(message_id, n))
         .collect()
 }
 
@@ -972,6 +941,14 @@ pub fn space_of_dir(dir: &str) -> String {
 /// Google Chat's `Tuesday, February 11, 2025 at 11:33:35 AM UTC`, read
 /// the way the ingest reads it, so a zone it knows is one the render
 /// knows.
+/// The offset a chat date was written in (`CET` is `+01:00`), in
+/// seconds east of UTC.
+pub fn parse_date_offset_secs(s: &str) -> Option<i32> {
+    datalib_time::written_offset_secs(
+        &datalib_etl_google_takeout::ingest::time::parse_chat_long_form(s)?,
+    )
+}
+
 pub fn parse_date_ms(s: &str) -> Option<i64> {
     let rfc3339 = datalib_etl_google_takeout::ingest::time::parse_chat_long_form(s)?;
     datalib_time::parse_strict(&rfc3339)
@@ -1014,7 +991,7 @@ mod tests {
     fn items(chats: &[NormalizedChat]) -> Vec<&NormalizedChatItem> {
         chats
             .iter()
-            .flat_map(|c| &c.buckets)
+            .flat_map(|c| &c.render_units)
             .flat_map(|b| &b.items)
             .collect()
     }
@@ -1046,12 +1023,12 @@ mod tests {
         let got = items(&chats);
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].branch, ["versions:AAAA-BRIDGE/t1/m1"]);
-        assert_eq!(got[0].text.as_deref(), Some("Spot is well."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&got[0].text).trim_end(),
+            "Spot is well."
+        );
         assert!(got[1].branch.is_empty());
-        assert!(got[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&got[1].text)
             .contains("*Edited <time datetime=\"2364-02-11T"));
         assert!(got.iter().all(|i| i.problems.is_empty()), "{got:?}");
     }
@@ -1073,13 +1050,13 @@ mod tests {
             }),
         );
         let chats = build("src", &[first, reply], &[group()], &[]);
-        let text = items(&chats)[1].text.clone().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items(&chats)[1].text);
         assert!(text.starts_with("↪ *In the thread Data started*"), "{text}");
         assert!(
             text.contains("> **Data**:\n>\n> Shall I feed Spot?"),
             "{text}"
         );
-        assert!(text.ends_with("Make it so."));
+        assert!(text.ends_with("Make it so.\n\n"));
     }
 
     #[test]
@@ -1116,7 +1093,7 @@ mod tests {
         );
         let chats = build("src", &[link, call], &[group()], &[]);
         let got = items(&chats);
-        let text = got[0].text.clone().unwrap();
+        let text = datalib_etl_render::blocks::draw(&got[0].text);
         assert!(
             text.contains("🔗 [Spot](https://memory-alpha.example/wiki/Spot)"),
             "{text}"
@@ -1142,8 +1119,7 @@ mod tests {
         let item = items(&chats)[0];
         assert_eq!(item.kind, ItemKind::Text);
         assert_eq!(
-            item.text.as_deref(),
-            Some("📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*")
+            datalib_etl_render::blocks::draw(&item.text).trim_end(), "📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*"
         );
     }
 
@@ -1166,6 +1142,27 @@ mod tests {
             .collect();
         assert!(fields.contains(&("future_field".into(), "object{a}".into())));
         assert!(fields.contains(&("unsent_drafts".into(), "array(2)".into())));
+    }
+
+    /// A message a bot sent carries `secondary_message_key`, a second id
+    /// for it; it was reported as a key the render left unread.
+    #[test]
+    fn a_bots_second_message_id_is_no_problem() {
+        let m = msg(
+            "m1",
+            "t1",
+            json!({
+                "creator": {"name": "Ship's Computer", "email": "computer@enterprise.starfleet", "user_type": "Bot"},
+                "secondary_message_key": "INT:PN-170100000000000000001:0123456789abcdef",
+            }),
+        );
+        let chats = build("src", &[m], &[group()], &[]);
+        let problems: Vec<Option<&str>> = items(&chats)[0]
+            .problems
+            .iter()
+            .map(|p| p.field.as_deref())
+            .collect();
+        assert_eq!(problems, Vec::<Option<&str>>::new());
     }
 
     #[test]

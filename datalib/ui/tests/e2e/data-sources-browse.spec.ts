@@ -8,16 +8,22 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import {
+  fillConfigEditor,
   cardOf,
   expandGroup,
   type GridApi,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   pipelineRow,
   savedConfig,
   SEARCH_ROWS,
-  searchAndSettle,
+  searchAndAwaitResults,
   searchHeader,
+  shownCards,
+  shownTabName,
+  viewPane,
   TABLE_ROWS,
+  expectSyncEverything,
+  SAVE_ANSWERED,
 } from "./grid-helpers";
 
 const ROWS = TABLE_ROWS;
@@ -27,16 +33,27 @@ const SEARCH = '[data-testid="search-input"]';
 /// … — see `materialize_tng_root.sh`), so the positive cases browse
 /// what is already there. The negative case is not in the fixture: a
 /// `media` source with no `render_markdown` step, as a config written
-/// before download-only providers got one still has.
-const GROUPS = `
+/// before download-only providers got one still has. Its folder is the
+/// scan tree the materializer puts in the root: a save checks the params
+/// a sync would get, and an ingest has to say where it reads from.
+const groups = (config: string) => `
 [[groups]]
 id = "media"
 type = "media"
 
 [[steps]]
-group = "media"
-function = "ingest"
+id = "media/ingest"
+command = "datalib-step run ingest media"
+
+[steps.params.fswalk]
+path = "${dataRoot(config)}/file_inventory_scan"
 `;
+
+function dataRoot(config: string): string {
+  const root = /^data_root = "(.*)"$/m.exec(config)?.[1];
+  if (!root) throw new Error(`no data_root in the saved config:\n${config}`);
+  return root;
+}
 
 /// The painted values of one column of the search grid, retried until
 /// the grid has them.
@@ -51,16 +68,16 @@ function columnValues(page: Page, colId: string) {
 }
 
 async function openManage(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
   await page.locator(ROWS).first().waitFor({ timeout: 10_000 });
 }
 
 async function writeConfig(page: Page, text: string): Promise<void> {
   await openManage(page);
-  await page.locator(".m2-editor").fill(text);
+  await fillConfigEditor(page, text);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 }
 
 /// The Browse button on a group's row. Group rows carry `group:<id>` as
@@ -72,7 +89,12 @@ const groupRowOf = (page: Page, groupId: string) =>
 const browseButton = (page: Page, groupId: string) =>
   groupRowOf(page, groupId).getByRole("button", { name: /^Browse/ });
 
-/// Click Browse and wait until the grid card is actually up.
+const viewTab = (page: Page, name: string) =>
+  shownCards(page).getByRole("tab", { name, exact: true });
+
+/// Click Browse, wait until the card is up, then show its table, whose
+/// columns the tests below are about. A source's Browse opens on the
+/// list; the index group's is the plain search, on the view picked last.
 ///
 /// The search box belongs to the card and to nothing else, so it is
 /// the honest signal that the navigation landed; the card's grid has
@@ -81,6 +103,10 @@ async function browse(page: Page, groupId: string, expectQuery: string) {
   await browseButton(page, groupId).click();
   await expect(page.locator(SEARCH)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(SEARCH)).toHaveAttribute("data-query", expectQuery);
+  if (groupId !== "unified_grid_and_search_index") {
+    await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
+  }
+  await viewTab(page, "Table").click();
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 30_000 });
 }
 
@@ -91,7 +117,7 @@ let original = "";
 test.beforeEach(async ({ page, request }) => {
   await openManage(page);
   original = await savedConfig(request);
-  await writeConfig(page, `${original.replace(/\s*$/, "")}\n${GROUPS}`);
+  await writeConfig(page, `${original.replace(/\s*$/, "")}\n${groups(original)}`);
 });
 
 test.afterEach(async ({ page }) => {
@@ -108,56 +134,87 @@ test("a source's row opens that source, with its type's columns", async ({ page 
 
   // The card is named for what it holds, not for its query, and keeps
   // that name while the person searches inside it (checked below).
-  const name = page.locator(".ct-main .ct-card-title").last();
+  const name = shownTabName(page);
   await expect(name).toHaveText(/ documents$/);
 
   // Every row came from this source, and every row is a document: one
-  // per thread, not the messages inside them. Both facts leave one
-  // value in their column — Source, Kind — and the adaptive rule drops
-  // a column with one value, so neither is on screen; the subject is,
-  // and every one of them is a Slack channel or DM. The storage rows sit
-  // in this source's directory but are filed under datalib, so a browse
-  // of the source is the source's data — see docs/dev/grid_rows.md. A
-  // channel reads as its name; a DM, named by its people, as their chips.
+  // per thread, not the messages inside them, and a card for each
+  // person under the workspace's People. The first fact leaves one value
+  // in its column — Source — and the adaptive rule drops a column with
+  // one value, so it is not on screen; Kind is, with a thread's kind and
+  // a card's (`Contact`). The storage rows sit in this source's directory
+  // but are filed under datalib, so a browse of the source is the
+  // source's data — see docs/dev/datalib_nodes.md. A thread in a channel
+  // reads as its first line, with no #; a thread in a DM, named by its
+  // people, and a person's card, as their chips.
   await expect
     .poll(async () => {
-      const subjects = await page
-        .locator(`${SEARCH_ROWS} [col-id="subject_ref"]`)
+      const names = await page
+        .locator(`${SEARCH_ROWS} [col-id="name_ref"]`)
         .evaluateAll((cells) =>
           cells.map((c) =>
             c.querySelector('a.chip[data-handle^="slack:"]')
               ? "people"
-              : (c as HTMLElement).innerText.trim().startsWith("#")
-                ? "channel"
-                : "other",
+              : (c as HTMLElement).innerText.trim() === ""
+                ? "empty"
+                : (c as HTMLElement).innerText.trim().startsWith("#")
+                  ? "sigil"
+                  : "named",
           ),
         );
       return (
-        subjects.includes("channel") && subjects.includes("people") && !subjects.includes("other")
+        names.includes("named") &&
+        names.includes("people") &&
+        !names.includes("empty") &&
+        !names.includes("sigil")
       );
     })
     .toBe(true);
-  await expect(searchHeader(page, "kind")).toHaveCount(0);
+  // The grid paints only the rows in view, and a card has no date, so
+  // the cards may be below them: the column showing is what says there
+  // are two kinds, and every row painted is one of them.
+  await expect(searchHeader(page, "source_ref")).toHaveCount(0);
+  await expect(searchHeader(page, "kind")).toBeVisible();
+  await expect
+    .poll(async () => {
+      const kinds = await columnValues(page, "kind");
+      return kinds.length > 0 && kinds.every((k) => ["Contact", "Slack Thread"].includes(k.trim()));
+    })
+    .toBe(true);
 
   // The messages are one chip-delete away: drop `is:document` and the
   // Kind column earns its place back, with the thread's rows under it.
-  await searchAndSettle(page, "source:slack");
+  await searchAndAwaitResults(page, "source:slack");
   await expect
     .poll(async () => {
       const kinds = await columnValues(page, "kind");
       return kinds.length > 0 && kinds.every((k) => /^Slack /.test(k.trim()));
     })
     .toBe(true);
-  expect(await columnValues(page, "kind")).toContain("Slack Message");
+  await expect.poll(() => columnValues(page, "kind")).toContain("Slack Message");
   await expect(name).toHaveText(/ documents$/);
 
-  // Slack's preset: the subject (a channel or DM) and an author, and no
-  // Project or Channel — a chat is filed nowhere but its conversation,
-  // and a column of empty cells is what a preset exists to prevent.
-  await expect(searchHeader(page, "subject_ref")).toBeVisible();
-  await expect(searchHeader(page, "channel")).toHaveCount(0);
+  // Slack's preset: the name (a thread's, or a DM's people) and an author.
+  await expect(searchHeader(page, "name_ref")).toBeVisible();
   await expect(searchHeader(page, "author_ref")).toBeVisible();
-  await expect(searchHeader(page, "project")).toHaveCount(0);
+});
+
+/// A Browse once opened on the table, where a click only selects a row,
+/// so a person who clicked a result saw nothing happen.
+test("a Browse opens on the list, and a click shows the document", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openManage(page);
+  await browseButton(page, "slack").click();
+  await expect(page.locator(SEARCH)).toHaveAttribute("data-query", "source:slack is:document", {
+    timeout: 30_000,
+  });
+  await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
+  const first = shownCards(page)
+    .getByRole("list", { name: "Results" })
+    .locator(".sc-result")
+    .first();
+  await first.click();
+  await expect(viewPane(page).locator(".chat-preview").first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("a different type gets a different column set", async ({ page }) => {
@@ -165,16 +222,14 @@ test("a different type gets a different column set", async ({ page }) => {
   await openManage(page);
   await browse(page, "github", "source:github is:document");
 
-  // GitHub's preset is an author and the repo the row belongs to, and
-  // no channel — the opposite pair to Slack's, from the same fixture.
-  // Only `author` is asserted on screen: this library holds one
-  // repository, so every row agrees on `project` and the adaptive rule
-  // trims it. A preset is a ceiling, not a fixed set — and the two PRs
-  // share an author too, so the column shows once the review comments
-  // are back in the grid.
-  await searchAndSettle(page, "source:github");
+  // GitHub's preset is an author and the repo the row is in. Only
+  // `author` is asserted on screen: this library holds one repository,
+  // so every row agrees on the In column and the adaptive rule trims it.
+  // A preset is a ceiling, not a fixed set — and the two PRs share an
+  // author too, so the column shows once the review comments are back
+  // in the grid.
+  await searchAndAwaitResults(page, "source:github");
   await expect(searchHeader(page, "author_ref")).toBeVisible();
-  await expect(searchHeader(page, "channel")).toHaveCount(0);
 });
 
 test("the index group browses every source", async ({ page }) => {
@@ -182,7 +237,7 @@ test("the index group browses every source", async ({ page }) => {
   await openManage(page);
   // No source filter: the index group's browse is every source's
   // documents at once, the grid the app opens on.
-  await browse(page, "unified_document_index", "is:document");
+  await browse(page, "unified_grid_and_search_index", "is:document");
 
   // The column that separates sources is the one that earns its place
   // here — the opposite of a per-source browse: the rows come from more

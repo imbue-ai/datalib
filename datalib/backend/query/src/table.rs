@@ -48,9 +48,6 @@ pub struct SearchKey<C: 'static> {
     /// hold them.
     pub aliases: &'static [&'static str],
     pub column: C,
-    /// The value is a uuid, which a term may carry as `slug-uuid`, the
-    /// slug only there to be read.
-    pub uuid: bool,
     /// The words the column can hold, when it is a closed set: a word
     /// outside it is refused with these, never matched against nothing
     /// (`severity:eror` would read as "no errors").
@@ -69,8 +66,9 @@ impl<C> Eq for SearchKey<C> {}
 /// What text outside any `key:` matches.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FreeText<C: 'static> {
-    /// The words go to the table's qmd index; SQL never sees them.
-    Qmd,
+    /// The words go to the search index, which ranks the rows; SQL never
+    /// sees them.
+    Ranked,
     /// A case-insensitive substring of any of these columns.
     Like(&'static [C]),
 }

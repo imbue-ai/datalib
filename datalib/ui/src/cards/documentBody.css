@@ -77,6 +77,18 @@
   width: max-content;
   max-width: 100%;
   overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+}
+.chat-body th,
+.chat-body td {
+  border: 1px solid var(--datalib-border);
+  padding: 0.25rem 0.6rem;
+  vertical-align: top;
+}
+.chat-body th {
+  background: var(--datalib-code-bg);
+  text-align: left;
 }
 
 /* Per-message wrappers emitted by ingest. */
@@ -85,6 +97,13 @@
   padding: 0.5rem 0.75rem;
   border-left: 3px solid transparent;
   margin: 0.5rem 0;
+}
+/* A message draws only inside its own box: `position: fixed`, a
+   negative margin or a transform in its text cannot cover another
+   message (docs/dev/data_architecture_parse_and_render.md §"One section
+   cannot reach the next"). */
+.chat-body .msg[data-section-uuid] {
+  contain: paint;
 }
 /* Every outermost item — a message, or a whole run of tool steps — is a
    card, so where one ends and the next begins is drawn rather than
@@ -102,7 +121,7 @@
   background: var(--datalib-card-bg, #fafafa);
   margin: 0.4rem 0;
 }
-/* A diff group's document (docs/dev/plans/completed/diff_renderer.md): a whole
+/* A diff group's document (docs/dev/data_architecture_parse_and_render.md): a whole
    section wrapped by what happened to it between the two commits, and
    inside a modified one the words that moved. The tints sit over the
    card background so they read in either colour scheme. */
@@ -190,10 +209,13 @@
 /* A message too tall to scroll past comfortably shows its first
    screenful and says so. `--clamped` is toggled by the button
    `decorateLongMessages` appends; `--long` stays for as long as the
-   message is long, which is what the sticky header keys off. */
+   message is long, which is what the sticky header keys off. `clip`,
+   not `hidden`: a `hidden` box is a scroll container, and the sticky
+   header inside it would pin below the message's padding, over the
+   recipients line. */
 .chat-body > .msg.msg--clamped {
   max-height: 22rem;
-  overflow: hidden;
+  overflow: clip;
   position: relative;
 }
 .chat-body > .msg.msg--clamped::after {
@@ -260,7 +282,6 @@
   box-shadow: 0 4px 6px -4px rgba(0, 0, 0, 0.35);
 }
 .chat-body .msg-nav {
-  margin-left: auto;
   display: inline-flex;
   gap: 0.15rem;
 }
@@ -283,7 +304,7 @@
    (chat-common's `unread`). The first one in a document opens with a
    "New" rule, the way the upstream apps mark where you left off. The
    rule is drawn inside the card, not above it: a clamped card is
-   `overflow: hidden` and would clip anything outside its box. Declared
+   clipped and would cut off anything outside its box. Declared
    before `.selected` so a selection still wins the border. */
 .chat-body .msg.unread {
   border-left-color: #e01e5a;
@@ -350,7 +371,7 @@
 .chat-body .remote-blocked {
   display: none;
 }
-.chat-body button.remote-media {
+.chat-body .remote-media {
   display: inline-flex;
   align-items: baseline;
   gap: 0.35rem;
@@ -364,8 +385,10 @@
   background: var(--datalib-card-bg, #fafafa);
   border: 1px dashed var(--datalib-border, #d8d8d8);
   border-radius: 6px;
-  cursor: pointer;
   text-align: left;
+}
+.chat-body button.remote-media {
+  cursor: pointer;
 }
 .chat-body button.remote-media:hover {
   color: inherit;
@@ -392,6 +415,26 @@
   padding: 0.1rem 0.45rem;
   opacity: 0.8;
 }
+/* No source keeps a copy: it is named, and never loads. */
+.chat-body .remote-media--not-kept {
+  border-style: dotted;
+  opacity: 0.8;
+}
+/* Let load, and waiting for the source's download to fetch it. */
+.chat-body .remote-media--waiting {
+  border-style: dotted;
+  cursor: progress;
+}
+/* A file the source knows of but does not hold. One named by its key
+   (`data-key`) offers to fetch it on a right-click. */
+.chat-body .file-missing {
+  color: var(--datalib-muted, #94a3b8);
+  font-style: italic;
+}
+.chat-body .file-missing[data-key] {
+  border-bottom: 1px dashed var(--datalib-border, #d8d8d8);
+  cursor: context-menu;
+}
 /* Attachment images arrive at their original resolution; without a
    cap a phone photo renders thousands of pixels wide inside the pane.
    Fit the column width and keep tall images from swallowing the whole
@@ -403,19 +446,163 @@
   width: auto;
   height: auto;
 }
-.chat-body .msg-meta {
+/* A chat (chat-common's `Layout::Chat`): its messages are rows, not
+   cards, with one header over a run of one person's messages and a
+   divider for each day (`decorateChatDays` in dates.ts). The left border
+   stays, for unread and selection. */
+.chat-body > .msg.msg--chat {
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0.35rem 0.75rem 0.1rem;
+}
+.chat-body > .msg.msg--chat.unread {
+  border-left-color: #e01e5a;
+}
+.chat-body > .msg.msg--chat.selected {
+  background: var(--datalib-hover, #f0f0f0);
+  border-left-color: var(--datalib-accent);
+}
+.chat-body > .msg.msg--chat.first-unread::before {
+  margin-top: -0.35rem;
+}
+.chat-body > .msg.msg--cont {
+  padding-top: 0;
+}
+.chat-body .msg--chat > p {
+  margin: 0.1rem 0;
+}
+/* A run's later message has no header; its time and its link show on
+   hover, at the right, where the copy button is. */
+.chat-body .msg--chat > p:has(> .msg-cont:first-child) {
+  float: right;
+  margin: 0 0 0 0.5rem;
+  visibility: hidden;
+}
+/* Its labels (a starred message) stay in sight. */
+.chat-body .msg--chat > p:has(> .msg-cont:first-child) .msg-labels {
+  visibility: visible;
+}
+.chat-body .msg--chat:hover > p:has(> .msg-cont:first-child),
+.chat-body .msg--chat.selected > p:has(> .msg-cont:first-child) {
+  visibility: visible;
+}
+.chat-body .day-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.9rem 0 0.3rem;
   color: var(--datalib-muted, #94a3b8);
-  font-size: 0.85rem;
-  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
 }
-.chat-body .msg-meta a {
-  color: inherit;
-  text-decoration: underline;
+.chat-body .day-divider::before,
+.chat-body .day-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--datalib-border, #d8d8d8);
 }
-/* The chat-common message header. It is a real `## ` heading because
-   qmd cuts its chunks at the best nearby break point and scores an h2
-   far above a blank line — so the heading is what makes every message
-   start a preferred chunk boundary. On screen it should read as
+/* A message's actions — its copy-link button, its ↗, the jumps of a
+   long one — at the header's right, shown where a pointer can hover
+   only while it is over the message, as mail and chat clients do. A
+   copy just made stays in sight to say it worked. */
+.chat-body .msg-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+@media (hover: hover) {
+  .chat-body .msg h2 > .msg-actions {
+    visibility: hidden;
+  }
+  .chat-body .msg:hover > h2 > .msg-actions,
+  .chat-body .msg.selected > h2 > .msg-actions,
+  .chat-body .msg h2 > .msg-actions:focus-within,
+  .chat-body .msg h2 > .msg-actions:has(.copied, .copy-failed) {
+    visibility: visible;
+  }
+}
+/* A section with no header has its 🔗 floated at its top; it too shows
+   only while the pointer is over the section. */
+@media (hover: hover) {
+  .chat-body .msg > button.copy-link:first-child:not(.copied, .copy-failed) {
+    visibility: hidden;
+  }
+  .chat-body .msg:hover > button.copy-link:first-child,
+  .chat-body .msg.selected > button.copy-link:first-child,
+  .chat-body .msg > button.copy-link:first-child:focus-visible {
+    visibility: visible;
+  }
+}
+/* A part of a page — a PDF's page, a device on a time-series page — is
+   the page itself, not a message on it: no card, read whole (no "Show
+   more"), a hairline where one part ends and the next begins. */
+.chat-body > .msg.msg--page {
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+}
+.chat-body > .msg.msg--page + .msg.msg--page {
+  border-top: 1px solid var(--datalib-border, #d8d8d8);
+}
+.chat-body > .msg.msg--page.selected {
+  border-left-color: var(--datalib-accent);
+}
+/* Where a message is filed upstream: one chip per label after its time
+   (`decorateLabels`). */
+.chat-body .msg-labels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.chat-body .msg-label {
+  padding: 0 0.5em;
+  border-radius: 999px;
+  background: var(--datalib-chip-unlinked-bg, rgba(110, 110, 115, 0.16));
+  font-size: 0.75rem;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.chat-body .msg-label.chip {
+  cursor: pointer;
+}
+/* A chat's reactions: one pill per emoji with how many reacted, naming
+   them on hover, or when one of them is the selected row. */
+.chat-body .msg-reaction {
+  display: inline-block;
+  padding: 0 0.5rem;
+  margin: 0 0.2rem 0.2rem 0;
+  border: 1px solid var(--datalib-border, #d8d8d8);
+  border-radius: 999px;
+  background: var(--datalib-card-bg, #fafafa);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+/* A workspace's own emoji, drawn as its image: the height of the line
+   it sits in, as Slack draws it. */
+.chat-body img.emoji {
+  height: 1.375em;
+  width: auto;
+  vertical-align: -0.3em;
+  margin: 0;
+}
+.chat-body .msg-reactors {
+  display: none;
+  color: var(--datalib-muted, #94a3b8);
+}
+.chat-body .msg-reaction:hover .msg-reactors,
+.chat-body .msg-reaction:has(.selected) .msg-reactors {
+  display: inline;
+}
+
+/* The chat-common message header.
+   It is a real `## ` heading in the file; on screen it should read as
    Slack's one-line "Name  time", not as a document section, hence the
    reset below. `:has()` keeps it off an h2 that came from the message
    *body* (someone pasting markdown with their own headings). */
@@ -449,6 +636,12 @@
 .chat-body .msg-recipients .msg-recipient,
 .chat-body .msg-recipients a.chip:not(.handle-resolved) {
   color: var(--datalib-fg, inherit);
+}
+/* Under a thread's first message: how many replies, and how many are not
+   mirrored yet. */
+.chat-body .msg-replies {
+  font-size: 0.8rem;
+  color: var(--datalib-muted, #94a3b8);
 }
 /* A list longer than two lines folds to two, beside a button saying how
    many people it names (`foldRecipients` in chatSections.js). */
@@ -494,6 +687,17 @@
   /* The full instant is in `title`; say so with the cursor. */
   cursor: help;
 }
+/* A word the source says about a message beside its author (a review's
+   `APPROVED`, `reply`): small and muted, as the time is. */
+.chat-body .msg-tag {
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: var(--datalib-muted, #94a3b8);
+  text-transform: lowercase;
+  padding: 0 0.35em;
+  border: 1px solid var(--datalib-border, #d8d8d8);
+  border-radius: 999px;
+}
 /* A version of the conversation the account left (an edited prompt, a
    regenerated answer), folded in where it forked. Dashed, so it reads as
    beside the conversation rather than part of it. */
@@ -535,8 +739,14 @@
   font-size: 0.8em;
   opacity: 0.7;
 }
-.chat-body button.copy-uuid {
-  /* The 🆔 glyph is a saturated purple that outshouts the message it
+/* A section with no header line has its 🔗 at its top, set to the right
+   rather than on a line of its own. */
+.chat-body [data-section-uuid] > button.copy-link:first-child {
+  float: right;
+  margin-left: 0.5em;
+}
+.chat-body button.copy-link {
+  /* The 🔗 glyph is a coloured emoji that outshouts the message it
      sits next to; grey it out so it reads as a control rather than as
      content. The `copied` / `copy-failed` states below re-colour on
      purpose, so they drop the filter. */
@@ -560,15 +770,15 @@
 /* Opacity only. A hover border would draw a box a different shape from
    the glyph inside it, which reads as the control changing rather than
    as it lighting up. */
-.chat-body button.copy-uuid:hover {
+.chat-body button.copy-link:hover {
   opacity: 1;
 }
-.chat-body button.copy-uuid.copied {
+.chat-body button.copy-link.copied {
   color: #16a34a;
   opacity: 1;
   filter: none;
 }
-.chat-body button.copy-uuid.copy-failed {
+.chat-body button.copy-link.copy-failed {
   color: #dc2626;
   opacity: 1;
   filter: none;

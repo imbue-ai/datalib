@@ -15,6 +15,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
 use crate::fswalk::{Blake3, StampCursor, StampKind};
+use datalib_sql::{sql, sql_id, Sql};
 
 /// What kind of thing a cached entry describes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,17 +135,18 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fingerprints (
     kind        TEXT NOT NULL,
     blake3      BLOB NOT NULL,
     mtime_ns    INTEGER NOT NULL,
-    size        INTEGER NOT NULL,
+    size_bytes  INTEGER NOT NULL,
     ctime_ns    INTEGER,
     stamp_kind  TEXT NOT NULL,
     inode       INTEGER,
     dev         INTEGER
 )";
 
-/// The shape of [`SCHEMA`], kept in the file's `user_version`. A cache in
-/// any other shape is dropped and refilled: it is a cache, so that costs
-/// one rehash of whatever is scanned next, and nothing else.
-const SCHEMA_VERSION: i64 = 2;
+/// The shape of [`SCHEMA`], kept in the file's `user_version`. A cache one
+/// shape back, whose `size_bytes` was `size`, has the column renamed: a
+/// rename costs nothing, and dropping it would rehash every file a scan
+/// reads. A cache in any other shape is dropped and refilled.
+const SCHEMA_VERSION: i64 = 3;
 
 pub fn default_cache_path() -> Result<PathBuf> {
     cache_path_from_env(|key| std::env::var_os(key), cfg!(target_os = "macos"))
@@ -219,23 +221,45 @@ impl FingerprintCache {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .context("lock fingerprint cache to check its shape")?;
-        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
-            .fetch_one(&mut *tx)
+        let version: i64 = sql!(
+            "etl.files.fingerprints.read_schema_version",
+            "PRAGMA user_version"
+        )
+        .query_scalar()
+        .fetch_one(&mut *tx)
+        .await
+        .context("read fingerprint cache version")?;
+        if version == 2 {
+            sql!(
+                "etl.files.fingerprints.rename_size",
+                "ALTER TABLE fingerprints RENAME COLUMN size TO size_bytes"
+            )
+            .query()
+            .execute(&mut *tx)
             .await
-            .context("read fingerprint cache version")?;
-        if version != SCHEMA_VERSION {
-            sqlx::query("DROP TABLE IF EXISTS fingerprints")
-                .execute(&mut *tx)
-                .await
-                .context("drop an older fingerprints table")?;
-            sqlx::query(SCHEMA)
+            .context("rename the fingerprint cache's size")?;
+        } else if version != SCHEMA_VERSION {
+            sql!(
+                "etl.files.fingerprints.drop_outdated_table",
+                "DROP TABLE IF EXISTS fingerprints"
+            )
+            .query()
+            .execute(&mut *tx)
+            .await
+            .context("drop an older fingerprints table")?;
+            Sql::ddl(sql_id!("etl.files.fingerprints.create_table"), SCHEMA)
+                .query()
                 .execute(&mut *tx)
                 .await
                 .context("create fingerprints table")?;
+        }
+        if version != SCHEMA_VERSION {
             // Audited: an integer constant, not input.
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "PRAGMA user_version = {SCHEMA_VERSION}"
-            )))
+            Sql::dynamic(
+                sql_id!("etl.files.fingerprints.stamp_schema_version"),
+                format!("PRAGMA user_version = {SCHEMA_VERSION}"),
+            )
+            .query()
             .execute(&mut *tx)
             .await
             .context("stamp fingerprint cache version")?;
@@ -265,12 +289,16 @@ impl FingerprintCache {
     pub async fn load_under(&self, root: &Path) -> Result<CachedTree> {
         let root_s = canonical_root(root).display().to_string();
         let prefix = format!("{}/", root_s.trim_end_matches('/'));
-        let rows = sqlx::query(
-            "SELECT abs_path, kind, blake3, mtime_ns, size, ctime_ns, stamp_kind, inode, dev \
-             FROM fingerprints WHERE abs_path = ? OR abs_path GLOB ?",
+        let end = datalib_etl::key_range::prefix_end(&prefix).context("a path ends in '/'")?;
+        let rows = sql!(
+            "etl.files.fingerprints.list_under_root",
+            "SELECT abs_path, kind, blake3, mtime_ns, size_bytes, ctime_ns, stamp_kind, inode, dev \
+             FROM fingerprints WHERE abs_path = ? OR (abs_path >= ? AND abs_path < ?)"
         )
+        .query()
         .bind(&root_s)
-        .bind(format!("{}*", glob_escape(&prefix)))
+        .bind(&prefix)
+        .bind(&end)
         .fetch_all(&self.pool)
         .await
         .context("load fingerprints")?;
@@ -290,7 +318,7 @@ impl FingerprintCache {
             };
             let cursor = StampCursor {
                 mtime_ns: row.try_get("mtime_ns")?,
-                size: row.try_get("size")?,
+                size: row.try_get("size_bytes")?,
                 ctime_ns: row.try_get("ctime_ns")?,
                 stamp_kind: StampKind::from_str_or_rescan(&row.try_get::<String, _>("stamp_kind")?),
                 inode: row.try_get("inode")?,
@@ -317,10 +345,12 @@ impl FingerprintCache {
             .with_context(|| format!("resolve {}", path.display()))?
             .display()
             .to_string();
-        let done = sqlx::query(
-            "UPDATE fingerprints SET mtime_ns = ?, size = ?, ctime_ns = ?, inode = ?, dev = ? \
-             WHERE abs_path = ?",
+        let done = sql!(
+            "etl.files.fingerprints.update_stat_for_test",
+            "UPDATE fingerprints SET mtime_ns = ?, size_bytes = ?, ctime_ns = ?, inode = ?, dev = ? \
+             WHERE abs_path = ?"
         )
+        .query()
         .bind(fresh.mtime_ns)
         .bind(fresh.size)
         .bind(fresh.ctime_ns)
@@ -342,17 +372,19 @@ impl FingerprintCache {
         }
         let mut tx = self.pool.begin().await.context("begin cache tx")?;
         for fp in batch {
-            sqlx::query(
+            sql!(
+                "etl.files.fingerprints.upsert_fingerprint",
                 "INSERT INTO fingerprints
-                     (abs_path, kind, blake3, mtime_ns, size, ctime_ns, stamp_kind, inode, dev)
+                     (abs_path, kind, blake3, mtime_ns, size_bytes, ctime_ns, stamp_kind, inode, dev)
                  VALUES (?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(abs_path) DO UPDATE SET
                      kind=excluded.kind, blake3=excluded.blake3,
-                     mtime_ns=excluded.mtime_ns, size=excluded.size,
+                     mtime_ns=excluded.mtime_ns, size_bytes=excluded.size_bytes,
                      ctime_ns=excluded.ctime_ns,
                      stamp_kind=excluded.stamp_kind,
-                     inode=excluded.inode, dev=excluded.dev",
+                     inode=excluded.inode, dev=excluded.dev"
             )
+            .query()
             .bind(&fp.abs_path)
             .bind(fp.kind.as_str())
             .bind(&fp.blake3[..])
@@ -370,21 +402,25 @@ impl FingerprintCache {
         Ok(())
     }
 
-    pub async fn forget(&self, abs_paths: &[String]) -> Result<u64> {
+    pub async fn delete_paths(&self, abs_paths: &[String]) -> Result<u64> {
         if abs_paths.is_empty() {
             return Ok(0);
         }
         let mut removed = 0u64;
-        let mut tx = self.pool.begin().await.context("begin forget tx")?;
+        let mut tx = self.pool.begin().await.context("begin the delete tx")?;
         for path in abs_paths {
-            let r = sqlx::query("DELETE FROM fingerprints WHERE abs_path = ?")
-                .bind(path)
-                .execute(&mut *tx)
-                .await
-                .context("forget fingerprint")?;
+            let r = sql!(
+                "etl.files.fingerprints.delete_by_path",
+                "DELETE FROM fingerprints WHERE abs_path = ?"
+            )
+            .query()
+            .bind(path)
+            .execute(&mut *tx)
+            .await
+            .context("delete fingerprint")?;
             removed += r.rows_affected();
         }
-        tx.commit().await.context("commit forget tx")?;
+        tx.commit().await.context("commit the delete tx")?;
         Ok(removed)
     }
 
@@ -401,37 +437,26 @@ impl FingerprintCache {
     }
 
     pub async fn checkpoint(&self) {
-        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-            .execute(&self.pool)
-            .await;
+        let _ = sql!(
+            "etl.files.fingerprints.truncate_wal",
+            "PRAGMA wal_checkpoint(TRUNCATE)"
+        )
+        .query()
+        .execute(&self.pool)
+        .await;
     }
 
     pub async fn count(&self) -> Result<i64> {
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fingerprints")
-            .fetch_one(&self.pool)
-            .await
-            .context("count fingerprints")?;
+        let n: i64 = sql!(
+            "etl.files.fingerprints.count_all",
+            "SELECT COUNT(*) FROM fingerprints"
+        )
+        .query_scalar()
+        .fetch_one(&self.pool)
+        .await
+        .context("count fingerprints")?;
         Ok(n)
     }
-}
-
-/// Escape a literal for use inside a `GLOB` pattern.
-///
-/// `GLOB` is not `LIKE`: it takes `*`, `?` and `[...]`, and has no
-/// escape character — a bracket class is the only way to quote one.
-fn glob_escape(literal: &str) -> String {
-    let mut out = String::with_capacity(literal.len());
-    for ch in literal.chars() {
-        match ch {
-            '*' | '?' | '[' => {
-                out.push('[');
-                out.push(ch);
-                out.push(']');
-            }
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 pub fn canonical_root(root: &Path) -> PathBuf {
@@ -454,6 +479,7 @@ pub fn abs_key(root: &Path, rel: &str) -> String {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
     fn cursor(mtime: i64, size: i64, inode: Option<i64>) -> StampCursor {
         StampCursor {
             mtime_ns: mtime,
@@ -504,7 +530,7 @@ mod tests {
     }
 
     /// A cache an older build wrote has no ctime to compare, so its rows
-    /// would vouch for files the current check would rehash. It goes.
+    /// would vouch for files the current check would rehash. It is dropped.
     #[tokio::test]
     async fn a_cache_in_an_older_shape_is_dropped_not_read() {
         let tmp = tempfile::tempdir().unwrap();
@@ -520,17 +546,19 @@ mod tests {
             )
             .await
             .unwrap();
-        sqlx::query(
+        test_sql!(
             "CREATE TABLE fingerprints (abs_path TEXT PRIMARY KEY, kind TEXT NOT NULL, \
              blake3 BLOB NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL, \
-             stamp_kind TEXT NOT NULL, inode INTEGER, dev INTEGER)",
+             stamp_kind TEXT NOT NULL, inode INTEGER, dev INTEGER)"
         )
+        .query()
         .execute(&old)
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO fingerprints VALUES ('/r/a', 'file', zeroblob(32), 1, 1, 'inode', 1, 1)",
+        test_sql!(
+            "INSERT INTO fingerprints VALUES ('/r/a', 'file', zeroblob(32), 1, 1, 'inode', 1, 1)"
         )
+        .query()
         .execute(&old)
         .await
         .unwrap();
@@ -544,6 +572,45 @@ mod tests {
             .unwrap();
         let tree = cache.load_under(Path::new("/r")).await.unwrap();
         assert_eq!(tree.cursor("a").unwrap().ctime_ns, Some(1_002));
+        cache.pool().close().await;
+    }
+
+    /// A cache one shape back keeps its rows, its `size` now `size_bytes`:
+    /// dropping it would rehash every file the next scan reads.
+    #[tokio::test]
+    async fn a_cache_one_shape_back_keeps_its_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("c.sqlite");
+        let old = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        for sql in [
+            test_sql!(
+                "CREATE TABLE fingerprints (abs_path TEXT PRIMARY KEY, kind TEXT NOT NULL, \
+                 blake3 BLOB NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL, \
+                 ctime_ns INTEGER, stamp_kind TEXT NOT NULL, inode INTEGER, dev INTEGER)"
+            ),
+            test_sql!(
+                "INSERT INTO fingerprints VALUES \
+                 ('/r/a', 'file', zeroblob(32), 1, 7, 2, 'inode', 1, 1)"
+            ),
+            test_sql!("PRAGMA user_version = 2"),
+        ] {
+            sql.query().execute(&old).await.unwrap();
+        }
+        old.close().await;
+
+        let cache = FingerprintCache::open(&path).await.unwrap();
+        let tree = cache.load_under(Path::new("/r")).await.unwrap();
+        assert_eq!(tree.cursor("a").unwrap().size, 7);
         cache.pool().close().await;
     }
 
@@ -625,7 +692,7 @@ mod tests {
         assert_eq!(tree.children("top.txt"), None, "a file has no children");
     }
 
-    /// Absolute keys are what make one host one chain — a sibling root
+    /// Absolute keys are what make one host one cache — a sibling root
     /// must not leak into this one's view.
     #[tokio::test]
     async fn a_sibling_root_is_not_visible() {
@@ -764,7 +831,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forget_removes_only_what_it_is_given() {
+    async fn delete_paths_removes_only_what_it_is_given() {
         let tmp = tempfile::tempdir().unwrap();
         let root = Path::new("/r");
         let cache = FingerprintCache::open(&tmp.path().join("c.sqlite"))
@@ -778,18 +845,21 @@ mod tests {
             .await
             .unwrap();
 
-        let removed = cache.forget(&[abs_key(root, "a.bin")]).await.unwrap();
+        let removed = cache.delete_paths(&[abs_key(root, "a.bin")]).await.unwrap();
         assert_eq!(removed, 1);
         let tree = cache.load_under(root).await.unwrap();
         assert!(tree.blake3("a.bin").is_none());
         assert_eq!(tree.blake3("b.bin"), Some([2u8; 32]));
 
-        // Forgetting something absent is not an error.
-        assert_eq!(cache.forget(&[abs_key(root, "never")]).await.unwrap(), 0);
-        assert_eq!(cache.forget(&[]).await.unwrap(), 0);
+        // `delete_paths` of a key the cache does not hold is not an error.
+        assert_eq!(
+            cache.delete_paths(&[abs_key(root, "never")]).await.unwrap(),
+            0
+        );
+        assert_eq!(cache.delete_paths(&[]).await.unwrap(), 0);
     }
 
-    /// A path containing GLOB metacharacters must not become a pattern.
+    /// A path containing GLOB metacharacters is read as written.
     #[tokio::test]
     async fn glob_metacharacters_in_a_root_are_literal() {
         let tmp = tempfile::tempdir().unwrap();
@@ -845,14 +915,6 @@ mod tests {
         // A deleted root simply finds nothing; it must not panic.
         let p = Path::new("/definitely/not/here/at/all");
         assert_eq!(canonical_root(p), p.to_path_buf());
-    }
-
-    #[test]
-    fn glob_escaping_quotes_every_metacharacter() {
-        assert_eq!(glob_escape("plain/path/"), "plain/path/");
-        assert_eq!(glob_escape("a*b"), "a[*]b");
-        assert_eq!(glob_escape("a?b"), "a[?]b");
-        assert_eq!(glob_escape("a[b"), "a[[]b");
     }
 
     fn env<'a>(pairs: &'a [(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + 'a {

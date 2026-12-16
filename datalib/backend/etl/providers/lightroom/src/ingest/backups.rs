@@ -1,16 +1,19 @@
 //! A folder of Lightroom backups: which entries are backups, and which
-//! the store does not hold yet. Pure over an `fsscan` of the folder and
+//! the store does not hold yet. Pure over a `file_changes_scan` of the folder and
 //! the ledger; `sync` acts on it.
 
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
-use chrono::{NaiveDateTime, TimeZone};
+use datalib_time::NamedZone;
+use jiff::civil::DateTime;
+use jiff::tz::AmbiguousOffset;
 use sqlx::sqlite::SqlitePool;
 
-use datalib_etl_files::fsscan::{self, ScannedFile};
+use datalib_etl_files::file_changes_scan::{self, ScannedFile};
 
 use super::unpack::{is_catalog, is_zip};
+use datalib_sql::sql;
 
 /// The store's record of the backups it holds, one row per backup,
 /// written in the commit that mirrored it.
@@ -43,7 +46,7 @@ pub struct Entry {
 pub struct Backup {
     /// The entry's name, which is also its key in [`LEDGER`].
     pub name: String,
-    pub taken_at: NaiveDateTime,
+    pub taken_at: DateTime,
     /// What to mirror: the `.zip` Lightroom wrote, else a bare `.lrcat`.
     pub file: ScannedFile,
 }
@@ -52,7 +55,7 @@ pub struct Backup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub snapshot: String,
-    pub taken_at: NaiveDateTime,
+    pub taken_at: DateTime,
     pub blake3: String,
 }
 
@@ -106,7 +109,7 @@ pub fn plan(entries: Vec<Entry>, ledger: &[Held]) -> Plan {
         .found
         .iter()
         .filter(|b| {
-            let hash = fsscan::hex(&b.file.blake3);
+            let hash = file_changes_scan::hex(&b.file.blake3);
             !ledger.iter().any(|h| h.blake3 == hash)
         })
         .cloned()
@@ -149,18 +152,24 @@ fn read_entry(entry: &Entry) -> Result<Option<Backup>, String> {
     }))
 }
 
-fn taken_at(name: &str) -> Option<NaiveDateTime> {
+fn taken_at(name: &str) -> Option<DateTime> {
     let head = name.get(..NAME_DATE_LEN)?;
-    NaiveDateTime::parse_from_str(head, NAME_DATE_FORMAT).ok()
+    DateTime::strptime(NAME_DATE_FORMAT, head).ok()
 }
 
 /// The commit date for a backup: its folder's time, read in this
 /// machine's time zone, which is the one Lightroom named it in.
-pub fn commit_date(taken_at: NaiveDateTime) -> Option<String> {
-    let date = chrono::Local
-        .from_local_datetime(&taken_at)
-        .earliest()
-        .map(|t| t.to_rfc3339());
+pub fn commit_date(taken_at: DateTime) -> Option<String> {
+    let zone = NamedZone::system();
+    let date = match zone.from_local(taken_at).offset() {
+        AmbiguousOffset::Unambiguous { offset } | AmbiguousOffset::Fold { before: offset, .. } => {
+            offset
+                .to_timestamp(taken_at)
+                .ok()
+                .map(|at| zone.at(at).to_rfc3339())
+        }
+        AmbiguousOffset::Gap { .. } => None,
+    };
     if date.is_none() {
         tracing::warn!(
             %taken_at,
@@ -171,14 +180,17 @@ pub fn commit_date(taken_at: NaiveDateTime) -> Option<String> {
 }
 
 pub async fn read_ledger(pool: &SqlitePool) -> Result<Vec<Held>> {
-    let rows: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT snapshot, taken_at, blake3 FROM lightroom_snapshots")
-            .fetch_all(pool)
-            .await
-            .context("read the snapshots ledger")?;
+    let rows: Vec<(String, String, String)> = sql!(
+        "lightroom.list_snapshots",
+        "SELECT snapshot, taken_at, blake3 FROM lightroom_snapshots"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("read the snapshots ledger")?;
     rows.into_iter()
         .map(|(snapshot, t, blake3)| {
-            let taken_at = NaiveDateTime::parse_from_str(&t, LEDGER_DATE_FORMAT)
+            let taken_at = DateTime::strptime(LEDGER_DATE_FORMAT, &t)
                 .with_context(|| format!("ledger row {snapshot:?} has taken_at {t:?}"))?;
             Ok(Held {
                 snapshot,
@@ -192,16 +204,18 @@ pub async fn read_ledger(pool: &SqlitePool) -> Result<Vec<Held>> {
 pub async fn record(
     pool: &SqlitePool,
     snapshot: &str,
-    taken_at: NaiveDateTime,
+    taken_at: DateTime,
     file: &str,
     blake3: &str,
 ) -> Result<()> {
-    sqlx::query(
+    sql!(
+        "lightroom.upsert_snapshot",
         "INSERT OR REPLACE INTO lightroom_snapshots (snapshot, taken_at, file, blake3) \
-         VALUES (?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?)"
     )
+    .query()
     .bind(snapshot)
-    .bind(taken_at.format(LEDGER_DATE_FORMAT).to_string())
+    .bind(taken_at.strftime(LEDGER_DATE_FORMAT).to_string())
     .bind(file)
     .bind(blake3)
     .execute(pool)
@@ -215,8 +229,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn at(s: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(s, LEDGER_DATE_FORMAT).unwrap()
+    fn at(s: &str) -> DateTime {
+        DateTime::strptime(LEDGER_DATE_FORMAT, s).unwrap()
     }
 
     /// A stand-in digest: equal for equal `content`, distinct for the
@@ -242,7 +256,7 @@ mod tests {
     }
 
     fn hash(content: &str) -> String {
-        fsscan::hex(&digest(content))
+        file_changes_scan::hex(&digest(content))
     }
 
     fn held(snapshot: &str, t: &str, content: &str) -> Held {
@@ -262,7 +276,7 @@ mod tests {
     }
 
     /// The layout of a real backups folder, which a person has partly
-    /// unpacked and annotated by hand, as `fsscan` reports it: catalog
+    /// unpacked and annotated by hand, as `file_changes_scan` reports it: catalog
     /// files only, `-wal`/`-shm` and `.DS_Store` filtered out.
     fn lightroom_folder() -> Vec<ScannedFile> {
         vec![

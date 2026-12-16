@@ -1,4 +1,4 @@
-//! The render wave for the todoist source: its planner and the
+//! The render step for the todoist source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use std::path::Path;
@@ -6,13 +6,16 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
-use datalib_etl_render::inputs::{Bucket, Inputs};
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::inputs::{Inputs, RenderUnit};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
+};
 use datalib_etl_todoist::ingest::{db_path_for, RawDb};
 use datalib_etl_todoist_config::TodoistRenderConfig;
+use datalib_schema::providers::Provider;
 
 use crate::ids;
-use crate::render::{render_project, RENDER_VERSION};
+use crate::render::{self, build, RENDER_VERSION};
 use crate::store::{self, flag};
 
 pub fn plan_render(
@@ -36,10 +39,11 @@ impl SourceRender for TodoistRender {
         RENDER_VERSION
     }
 
-    /// A fetch problem names a project by its id; it belongs on that
-    /// project's document.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        (table == "projects").then(|| ids::project(source_id, id).uuid)
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        if table != "projects" {
+            return Vec::new();
+        }
+        vec![ids::project(source_id, id).into()]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -62,7 +66,17 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
     let projects = store.project_ids();
     ctx.progress.set_length(Some(projects.len() as u64));
 
-    let mut buckets: Vec<Bucket> = Vec::new();
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: render::CONTAINERS_RENDER_UNIT,
+            reads: render::CONTAINERS_READ,
+            provider: Provider::Todoist,
+            source_label: render::SOURCE_LABEL,
+            render_version: render::RENDER_VERSION,
+        },
+        || Ok(render::containers(&store, ctx.name)),
+    )?;
+    let mut render_units: Vec<RenderUnit> = Vec::new();
     let mut excluded = 0;
     for project in projects.iter().filter(|p| store.renders(p)) {
         ctx.progress.inc(1);
@@ -73,15 +87,15 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
             .get(project)
             .is_some_and(|p| flag(p, "is_deleted"))
         {
-            ctx.exclude_bucket(project)?;
+            ctx.exclude_render_unit(project)?;
             excluded += 1;
             continue;
         }
         let inputs = Inputs::default();
-        let md = render_project(ctx.root, ctx.name, &store, project, &inputs)?;
+        let md = build(ctx.name, &store, project, &inputs);
         ctx.emit_doc(md)
             .with_context(|| format!("store the document for project {project}"))?;
-        buckets.push(Bucket {
+        render_units.push(RenderUnit {
             key: project.clone(),
             inputs: inputs.declared(),
         });
@@ -95,8 +109,8 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
         .filter(|p| !projects.contains(p))
         .collect();
     ctx.declare_empty(gone.iter().map(|s| s.as_str()))?;
-    let rendered = buckets.len();
-    ctx.finish(&buckets, head.as_deref())?;
+    let rendered = render_units.len();
+    ctx.finish(&render_units, head.as_deref())?;
     Ok(format!(
         "rendered {rendered} project(s), {excluded} deleted"
     ))

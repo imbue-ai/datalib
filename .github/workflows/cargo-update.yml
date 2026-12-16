@@ -49,7 +49,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer:latest
+      image: ghcr.io/imbue-ai/datalib_devcontainer@sha256:45e0a1c539d87a09b4ba68e4b528ac02d7914f126d941d00166a6e31e3d95adb
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -58,13 +58,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          persist-credentials: false
       - id: base
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
-          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}
+          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}  # zizmor: ignore[secrets-outside-env] the contributor key, which every laptop and PR run holds (ci.md)
           buildbuddy-config: buildbuddy
       - name: cargo update, nothing under a week old
         run: |
@@ -80,8 +81,15 @@ jobs:
           # only the crates it would move up are unlocked. libsqlite3-sys
           # stays: the doltlite patch in MODULE.bazel is made against one
           # version (Cargo.toml's sqlx entry), and sqlx accepts newer.
-          upgrades="$(cargo update "${age[@]}" --dry-run 2>&1 \
-            | awk '$1 == "Updating" && $2 != "crates.io" && $2 != "libsqlite3-sys" {printf " -p %s@%s", $2, substr($3, 2)}')"
+          # cargo writes its plan to stderr, and its error too: print it
+          # all when the dry run fails, or the log says only "exit 101".
+          status=0
+          plan="$(cargo update "${age[@]}" --dry-run 2>&1)" || status=$?
+          if (( status != 0 )); then
+              printf '%s\n' "${plan}" >&2
+              exit "${status}"
+          fi
+          upgrades="$(awk '$1 == "Updating" && $2 != "crates.io" && $2 != "libsqlite3-sys" {printf " -p %s@%s", $2, substr($3, 2)}' <<<"${plan}")"
           if [[ -n "${upgrades}" ]]; then
               cargo update "${age[@]}" ${upgrades}
           fi
@@ -117,6 +125,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.repin.outputs.base_sha }}
+          # The one checkout that keeps the token: the step below pushes,
+          # and this job runs no build.
+          persist-credentials: true  # zizmor: ignore[artipacked] uploads no artifact; pushes the branch
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: lockfiles

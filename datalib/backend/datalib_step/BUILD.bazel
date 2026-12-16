@@ -1,44 +1,35 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
 load("//tools:insta.bzl", "insta_update")
 
-# `datalib-step` — the built-in step program for the DAG runner
-# (//datalib/backend/dag:datalib_dag_bin). Reads its function (ingest /
-# render_markdown / grid_index / qmd_aggregator / embedding_map) and its
-# group's type from the environment the runner sets, and honors the DAG
-# step contract (NDJSON events on stdout, final outcome line).
+# `datalib-step` — the step program datalib ships, which the runner
+# (//datalib/backend/dag:datalib_pipeline_bin) starts as `datalib-step run
+# <function> [<type>]`, the step's `command`. Honors the step protocol
+# (NDJSON events on stdout, final outcome line).
 #
 # Bazel-only: it links the provider crates, which have no cargo
 # counterpart.
 rust_binary(
     name = "datalib_step",
     srcs = glob(["src/**/*.rs"]),
-    # `datalib-step help` prints these (src/help.rs).
-    compile_data = [
-        "//docs:agent_user.md",
-        "//docs/user:building_on_datalib.md",
-        "//docs/user:getting_your_data.md",
-        "//docs/user:raw_stores.md",
-        "//docs/user:searching.md",
-    ],
     crate_name = "datalib_step",
     crate_root = "src/main.rs",
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = [
+        "//datalib/backend/datalib_step/lib:datalib_step_lib",
+        "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
+        "//datalib/backend/agent_docs:datalib_agent_docs",
         "//datalib/backend/core:datalib_core",
-        "//datalib/backend/dag:datalib_dag",
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/step_graph:datalib_step_graph",
         "//datalib/backend/etl/time_series:datalib_etl_time_series",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
-        "//datalib/backend/embedding_map:datalib_embedding_map",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/web:datalib_etl_web",
         "//datalib/backend/etl/render:datalib_etl_render",
-        "//datalib/backend/columns:datalib_columns",
-        "//datalib/backend/handle:datalib_handle",
-        "//datalib/backend/id:datalib_id",
-        "//datalib/backend/metrics:datalib_metrics",
-        "//datalib/backend/migrate_config:datalib_migrate_config",
         "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql_work:datalib_sql_work",
         "//datalib/backend/etl/providers/claude:datalib_etl_claude",
         "//datalib/backend/etl/providers/claude_render:datalib_etl_claude_render",
         "//datalib/backend/etl/providers/claude_config:datalib_etl_claude_config",
@@ -46,11 +37,15 @@ rust_binary(
         "//datalib/backend/etl/providers/airvisual:datalib_etl_airvisual",
         "//datalib/backend/etl/providers/airvisual_render:datalib_etl_airvisual_render",
         "//datalib/backend/etl/providers/airvisual_config:datalib_etl_airvisual_config",
+        "//datalib/backend/etl/providers/baby_connect:datalib_etl_baby_connect",
+        "//datalib/backend/etl/providers/baby_connect_config:datalib_etl_baby_connect_config",
+        "//datalib/backend/etl/providers/baby_connect_render:datalib_etl_baby_connect_render",
         "//datalib/backend/etl/providers/apple_messages:datalib_etl_apple_messages",
         "//datalib/backend/etl/providers/apple_messages_render:datalib_etl_apple_messages_render",
         "//datalib/backend/etl/providers/apple_messages_config:datalib_etl_apple_messages_config",
         "//datalib/backend/etl/providers/apple_photos:datalib_etl_apple_photos",
         "//datalib/backend/etl/providers/apple_photos_config:datalib_etl_apple_photos_config",
+        "//datalib/backend/etl/providers/apple_photos_render:datalib_etl_apple_photos_render",
         "//datalib/backend/etl/providers/beeper_render:datalib_etl_beeper_render",
         "//datalib/backend/etl/providers/beeper_config:datalib_etl_beeper_config",
         "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
@@ -66,16 +61,26 @@ rust_binary(
         "//datalib/backend/etl/providers/chatgpt_config:datalib_etl_chatgpt_config",
         "//datalib/backend/etl/providers/contacts:datalib_etl_contacts",
         "//datalib/backend/etl/providers/contacts_render:datalib_etl_contacts_render",
+        "//datalib/backend/etl/providers/discord:datalib_etl_discord",
+        "//datalib/backend/etl/providers/discord_config:datalib_etl_discord_config",
+        "//datalib/backend/etl/providers/discord_render:datalib_etl_discord_render",
+        "//datalib/backend/etl/providers/google_chat:datalib_etl_google_chat",
+        "//datalib/backend/etl/providers/google_chat_config:datalib_etl_google_chat_config",
+        "//datalib/backend/etl/providers/google_chat_render:datalib_etl_google_chat_render",
         "//datalib/backend/etl/providers/email:datalib_etl_email",
         "//datalib/backend/etl/providers/email_render:datalib_etl_email_render",
         "//datalib/backend/etl/providers/email_config:datalib_etl_email_config",
-        "//datalib/backend/etl/providers/fsindex:datalib_etl_fsindex",
-        "//datalib/backend/etl/providers/fsindex_config:datalib_etl_fsindex_config",
+        "//datalib/backend/etl/providers/file_inventory:datalib_etl_file_inventory",
+        "//datalib/backend/etl/providers/file_inventory_config:datalib_etl_file_inventory_config",
         "//datalib/backend/etl/providers/garmin:datalib_etl_garmin",
+        "//datalib/backend/etl/providers/granola:datalib_etl_granola",
+        "//datalib/backend/etl/providers/granola_config:datalib_etl_granola_config",
+        "//datalib/backend/etl/providers/granola_render:datalib_etl_granola_render",
         "//datalib/backend/etl/providers/garmin_render:datalib_etl_garmin_render",
         "//datalib/backend/etl/providers/garmin_config:datalib_etl_garmin_config",
         "//datalib/backend/etl/providers/lightroom:datalib_etl_lightroom",
         "//datalib/backend/etl/providers/lightroom_config:datalib_etl_lightroom_config",
+        "//datalib/backend/etl/providers/lightroom_render:datalib_etl_lightroom_render",
         "//datalib/backend/etl/providers/github:datalib_etl_github",
         "//datalib/backend/etl/providers/github_render:datalib_etl_github_render",
         "//datalib/backend/etl/providers/github_config:datalib_etl_github_config",
@@ -98,6 +103,9 @@ rust_binary(
         "//datalib/backend/etl/providers/notion_config:datalib_etl_notion_config",
         "//datalib/backend/etl/providers/media:datalib_etl_media",
         "//datalib/backend/etl/providers/media_config:datalib_etl_media_config",
+        "//datalib/backend/etl/providers/markdown:datalib_etl_markdown",
+        "//datalib/backend/etl/providers/markdown_config:datalib_etl_markdown_config",
+        "//datalib/backend/etl/providers/markdown_render:datalib_etl_markdown_render",
         "//datalib/backend/etl/providers/pdf:datalib_etl_pdf",
         "//datalib/backend/etl/providers/pdf_render:datalib_etl_pdf_render",
         "//datalib/backend/etl/providers/pdf_config:datalib_etl_pdf_config",
@@ -132,26 +140,27 @@ rust_binary(
         "//datalib/backend/parent_watch:datalib_parent_watch",
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/probe:datalib_probe",
-        "//datalib/backend/qmd_indexer:datalib_qmd_indexer",
         "//datalib/backend/fetch:datalib_fetch",
-        "//datalib/backend/qmd_models:datalib_qmd_models",
+        "//datalib/backend/embedding_models:datalib_embedding_models",
+        "//datalib/backend/search_index:datalib_search_index",
+        "//datalib/backend/embedder:datalib_embedder",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/time:datalib_time",
-        "//datalib/backend/unified_document_index:datalib_unified_document_index",
-        "@datalib_crates//:anyhow",
-        "@datalib_crates//:blake3",
-        "@datalib_crates//:chrono",
+        "//datalib/backend/unified_grid_and_search_index:datalib_unified_grid_and_search_index",
         "//datalib/backend/cli_help:datalib_cli_help",
+        "@datalib_crates//:anyhow",
         "@datalib_crates//:clap",
-        "@datalib_crates//:futures",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:jiff",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:schemars",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
+        "@datalib_crates//:shlex",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:strum",
+        "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:toml",
         "@datalib_crates//:tracing",
@@ -170,26 +179,40 @@ rust_test(
     # from the provider schemas.
     data = [
         "//configs:dag_example.toml",
-        "//datalib/docker:demo/config.toml",
         "//docs/user/config_examples:all_sources.toml",
         "//docs/user/config_examples:claude_only.toml",
         "//docs/user/config_examples:sample_config.toml",
         "//datalib/backend/http:src/agent_config_guide.md",
+        # The source grid, which `help.rs` holds to the source pages.
+        "//:README.md",
+        # The TNG Garmin account, for the time-series step's problem rows.
+        "//datalib/backend/etl/providers/garmin:tng_fixture",
         # The UI's copy of the ingest-method declarations, which
         # `methods.rs` checks is generated from the config crates.
         "//datalib/ui:src/config/ingestMethods.json",
     ] + glob(["raw_shapes/*.json"]),
     edition = "2021",
-    # Stub `DataProcessor`s for the render-version staleness tests.
-    proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
+        "//datalib/backend/blob_store:datalib_blob_store",
+        # `datalib-pipeline`'s command line and the config its `init`
+        # writes, which the help and the append are checked against.
+        "//datalib/backend/pipeline_cli:datalib_pipeline_cli",
+        "//datalib/backend/migrate_config:datalib_migrate_config",
+        "//datalib/backend/pin:datalib_pin",
+        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:runfiles",
-        "@datalib_crates//:tempfile",
     ],
 )
 
+# Rewrites the fixture's index-text goldens (tests/step_tests/snapshots/).
+insta_update(
+    name = "index_text.update",
+    test = ":step_tests",
+    test_args = ["every_sources_index_text_is_this"],
+)
+
 # Rewrites raw_shapes/current.json: the raw-store shape every source type
-# has in this tree, which `migrate.rs` checks and a release copies forward.
+# has in this tree, which `prepare.rs` checks and a release copies forward.
 insta_update(
     name = "raw_shapes.update",
     test = ":datalib_step_unittests",
@@ -219,36 +242,62 @@ rust_test(
     name = "step_tests",
     srcs = glob(["tests/step_tests/*.rs"]),
     crate_root = "tests/step_tests/main.rs",
-    data = [
+    data = glob(["tests/step_tests/snapshots/*.snap"], allow_empty = True) + [
         ":datalib_step",
-        "//datalib/backend/dag:datalib_dag_bin",
+        "//datalib/backend/dag:datalib_pipeline_bin",
+        "//datalib/backend/etl/providers/apple_photos:tng_library",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
         "//datalib/backend/etl/providers/calendar:split_fixture",
         "//datalib/backend/etl/providers/sms_backup_restore:tng_fixture",
-        "//tests/fixtures:ingested/qmd-index.tar",
+        "//datalib/backend/etl/sqlite_mirror:tng_catalog",
+        "//tests/fixtures:ingested/inference_cache.sqlite",
+        "//tests/fixtures:ingested_tng_inference_cache_files",
+        "//tests/fixtures:ingested/rendered.tar",
+        "//tests/fixtures:ingested/search_index.sqlite",
+        "//tests/fixtures:ingested/search_prompts.tsv",
         "//third-party/doltlite:doltlite",
+        "//third-party/embedding_models:embeddinggemma",
     ],
     edition = "2021",
     env = {
+        "APPLE_PHOTOS_TNG_DB": "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
         "CALENDAR_SPLIT_FIXTURE_DIR": "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_split_tng",
-        "DATALIB_DAG_BIN": "$(rootpath //datalib/backend/dag:datalib_dag_bin)",
+        "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
         "DATALIB_STEP_BIN": "$(rootpath :datalib_step)",
         "DOLTLITE_BIN": "$(rootpath //third-party/doltlite:doltlite)",
-        "QMD_INDEX_TAR": "$(rootpath //tests/fixtures:ingested/qmd-index.tar)",
+        "EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)",
+        "INGESTED_RENDERED_TAR": "$(rootpath //tests/fixtures:ingested/rendered.tar)",
+        "INSTA_WORKSPACE_ROOT": ".",
+        "LIGHTROOM_TNG_CATALOG": "$(rootpath //datalib/backend/etl/sqlite_mirror:tng_catalog)",
+        "SEARCH_INDEX_CACHE": "$(rootpath //tests/fixtures:ingested/inference_cache.sqlite)",
+        "SEARCH_INDEX_GRID": "$(rootpath //tests/fixtures:ingested/search_index.sqlite)",
+        "SEARCH_PROMPTS": "$(rootpath //tests/fixtures:ingested/search_prompts.tsv)",
         "SMS_FIXTURE_DIR": "datalib/backend/etl/providers/sms_backup_restore/tests/fixtures/sms_backup_restore_tng",
     },
     deps = [
+        "//datalib/backend/datalib_step/lib:datalib_step_lib",
+        "//datalib/backend/embedder:datalib_embedder",
+        "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
+        "//datalib/backend/etl/providers/file_inventory:datalib_etl_file_inventory",
+        "//datalib/backend/etl/providers/perseus_render:datalib_etl_perseus_render",
         "//datalib/backend/etl/providers/slack:datalib_etl_slack",
         "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl/web:datalib_etl_web",
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/search_index:datalib_search_index",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:anyhow",
         "@datalib_crates//:flate2",
-        "@datalib_crates//:libc",
+        "@datalib_crates//:insta",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sha2",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tar",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 

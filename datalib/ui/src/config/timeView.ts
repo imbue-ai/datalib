@@ -27,14 +27,23 @@ export type Instant = { ms: number; offsetMin: number | null };
 
 const OFFSET = /(Z|([+-])(\d{2}):?(\d{2}))$/;
 
+/** Whether an offset says the instant's UTC is known and its local clock
+ *  is not: `Z` since RFC 9557, and RFC 3339's older `-00:00`. A render
+ *  writes `Z` for a source that names no clock (a Slack author with no
+ *  profile zone, a phone backup's milliseconds); `+00:00` is a clock
+ *  that really was UTC. */
+export function namesNoClock(offset: string): boolean {
+  return offset === "Z" || offset === "z" || offset === "-00:00";
+}
+
 /** The instant an ISO stamp names and its offset; null when it is not one. */
 export function parseInstant(iso: string): Instant | null {
   const s = iso.trim();
   const ms = Date.parse(s);
   if (Number.isNaN(ms)) return null;
   const m = /T\d/.test(s) ? OFFSET.exec(s) : null;
-  if (!m) return { ms, offsetMin: null };
-  const offsetMin = m[1] === "Z" ? 0 : (m[2] === "-" ? -1 : 1) * (+m[3]! * 60 + +m[4]!);
+  if (!m || namesNoClock(m[1]!)) return { ms, offsetMin: null };
+  const offsetMin = (m[2] === "-" ? -1 : 1) * (+m[3]! * 60 + +m[4]!);
   return { ms, offsetMin };
 }
 
@@ -147,7 +156,7 @@ const DAY_OPTS: Record<DayWidth, Intl.DateTimeFormatOptions> = {
 /** What `formatAt` writes: the day, the clock, or both; with seconds or
  *  the year left off where the caller has no room for them. */
 export type Shape = {
-  day?: DayWidth | "noYear" | "monthDay";
+  day?: DayWidth | "noYear";
   clock?: boolean;
   seconds?: boolean;
   zoneName?: boolean;
@@ -161,7 +170,7 @@ function clockText(w: Wall, hours: HourCycle, seconds: boolean): string {
 }
 
 function isoDay(w: Wall, shape: Shape["day"]): string {
-  if (shape === "noYear" || shape === "monthDay") return `${p2(w.month)}-${p2(w.day)}`;
+  if (shape === "noYear") return `${p2(w.month)}-${p2(w.day)}`;
   return `${w.year}-${p2(w.month)}-${p2(w.day)}`;
 }
 
@@ -169,11 +178,9 @@ function localeOpts(shape: Shape, hours: HourCycle): Intl.DateTimeFormatOptions 
   const day: Intl.DateTimeFormatOptions =
     shape.day === "noYear"
       ? { weekday: "short", month: "short", day: "numeric" }
-      : shape.day === "monthDay"
-        ? { month: "short", day: "numeric" }
-        : shape.day
-          ? DAY_OPTS[shape.day]
-          : {};
+      : shape.day
+        ? DAY_OPTS[shape.day]
+        : {};
   const clock: Intl.DateTimeFormatOptions = shape.clock
     ? {
         hour: hours === "h23" ? "2-digit" : "numeric",

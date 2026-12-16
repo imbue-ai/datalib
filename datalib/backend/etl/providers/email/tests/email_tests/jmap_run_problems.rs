@@ -4,11 +4,12 @@
 //! landed; and each row clears only once the thing it is about is tried
 //! again and works.
 
-use datalib_etl::run_problems::noting_give_up;
+use datalib_etl::run_problems::{noting_run_end, RunEnd};
 use datalib_etl_email::ingest::{FetchOptions, FetchSummary, RawDb};
 
 use crate::jmap_tape::{mailbox_get_args, query_args, status, Account, Tape, HOST};
 use crate::support::Mirror;
+use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// A re-list whose `Mailbox/get` fails keeps the mailboxes an earlier
 /// run stored and still mirrors the mail.
@@ -121,7 +122,8 @@ async fn a_run_of_failed_downloads_stops_the_phase_and_keeps_what_downloaded() {
     for id in &ids[3..23] {
         tape.blob(id, status(404));
     }
-    let (first, gave_up) = noting_give_up(run(&m, |o| o.blob_download_concurrency = Some(1))).await;
+    let (first, RunEnd { gave_up, .. }) =
+        noting_run_end(run(&m, |o| o.blob_download_concurrency = Some(1))).await;
     let first = first.expect("a spent failure budget keeps the run's work");
     assert_eq!(first.blobs_downloaded, 3, "{first:?}");
     // The step ends `incomplete`, not `succeeded`, once this is committed
@@ -149,7 +151,7 @@ async fn a_run_of_failed_downloads_stops_the_phase_and_keeps_what_downloaded() {
     );
 
     tape.serve(&Account::new(&[("MB1", "Inbox")], &mail));
-    let (second, gave_up) = noting_give_up(run(&m, |_| {})).await;
+    let (second, RunEnd { gave_up, .. }) = noting_run_end(run(&m, |_| {})).await;
     let second = second.expect("second run");
     assert_eq!(gave_up, None, "a run that finished did not give up");
     assert_eq!(second.blobs_downloaded, 22, "{second:?}");
@@ -182,19 +184,24 @@ async fn bodies_are_written_and_sealed_as_they_land() {
 
     let held = m
         .read(|db: RawDb| async move {
-            let commits: Vec<String> = sqlx::query_scalar("SELECT commit_hash FROM dolt_log")
+            let commits: Vec<String> = test_sql!("SELECT commit_hash FROM dolt_log")
+                .query_scalar()
                 .fetch_all(db.pool())
                 .await
                 .unwrap();
             let mut held = Vec::new();
             for commit in commits {
-                // Audited for `AssertSqlSafe`: `commit` is a hash doltlite
+                // Audited: `commit` is a hash doltlite
                 // just listed, and the table function takes a literal. The
                 // store's first commit predates the table.
-                let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                    "SELECT count(*) FROM dolt_at_email_blobs('{commit}') \
+                let n: i64 = Sql::dynamic(
+                    test_sql_id!(),
+                    format!(
+                        "SELECT count(*) FROM dolt_at_email_blobs('{commit}') \
                      WHERE blake3 IS NOT NULL"
-                )))
+                    ),
+                )
+                .query_scalar()
                 .fetch_one(db.pool())
                 .await
                 .unwrap_or(0);
@@ -225,12 +232,11 @@ async fn an_oversize_eml_is_a_skip_not_a_failure() {
         .expect("run");
     let rows = m
         .read(|db: RawDb| async move {
-            sqlx::query_as::<_, (String, String, String)>(
-                "SELECT scope_key, severity, reason FROM problems",
-            )
-            .fetch_all(db.pool())
-            .await
-            .unwrap()
+            test_sql!("SELECT scope_key, severity, reason FROM problems")
+                .query_as::<(String, String, String)>()
+                .fetch_all(db.pool())
+                .await
+                .unwrap()
         })
         .await;
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -281,7 +287,8 @@ fn row(key: &str, severity: &str) -> (String, String) {
 
 async fn problems(m: &Mirror) -> Vec<(String, String)> {
     m.read(|db: RawDb| async move {
-        sqlx::query_as("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap()
@@ -291,7 +298,8 @@ async fn problems(m: &Mirror) -> Vec<(String, String)> {
 
 async fn sample(m: &Mirror, key: &'static str) -> String {
     m.read(|db: RawDb| async move {
-        sqlx::query_scalar("SELECT sample FROM problems WHERE scope_key = ?")
+        test_sql!("SELECT sample FROM problems WHERE scope_key = ?")
+            .query_scalar()
             .bind(key)
             .fetch_one(db.pool())
             .await
@@ -300,23 +308,24 @@ async fn sample(m: &Mirror, key: &'static str) -> String {
     .await
 }
 
-async fn ids(m: &Mirror, sql: &'static str) -> Vec<String> {
-    m.read(|db: RawDb| async move { sqlx::query_scalar(sql).fetch_all(db.pool()).await.unwrap() })
+async fn ids(m: &Mirror, sql: Sql) -> Vec<String> {
+    m.read(|db: RawDb| async move { sql.query_scalar().fetch_all(db.pool()).await.unwrap() })
         .await
 }
 
 async fn mailboxes(m: &Mirror) -> Vec<String> {
-    ids(m, "SELECT id FROM mailboxes ORDER BY id").await
+    ids(m, test_sql!("SELECT id FROM mailboxes ORDER BY id")).await
 }
 
 async fn emails(m: &Mirror) -> Vec<String> {
-    ids(m, "SELECT id FROM emails ORDER BY id").await
+    ids(m, test_sql!("SELECT id FROM emails ORDER BY id")).await
 }
 
 /// Each `email_blobs` edge: its email, and whether its bytes landed.
 async fn blobs(m: &Mirror) -> Vec<(String, bool)> {
     m.read(|db: RawDb| async move {
-        sqlx::query_as("SELECT email_id, blake3 IS NOT NULL FROM email_blobs ORDER BY email_id")
+        test_sql!("SELECT owner_id, blake3 IS NOT NULL FROM email_blobs ORDER BY owner_id")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap()

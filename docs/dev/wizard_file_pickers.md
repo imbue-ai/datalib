@@ -47,7 +47,10 @@ Three pieces, one per layer:
    to the `main` and `card-*` windows, plus
    `core:path:allow-resolve-directory` so the page can expand a `~`. `tauri-plugin-dialog` is
    registered in [`main.rs`](../../datalib/tauri/src/main.rs), which
-   also uses it for the launcher's own folder picker (`launcher_pick`).
+   also uses it for the launcher's "Create elsewhere…" picker
+   (`launcher_choose_folder`). The launcher's **Open…** calls `rfd`
+   itself on macOS (`pick_library`): its panel chooses a folder or a
+   `.datalib` package, which a folder-only panel greys out as a file.
 2. **`pickPath()`** in
    [`ui/src/desktop.ts`](../../datalib/ui/src/desktop.ts) — calls the
    dialog through `@tauri-apps/plugin-dialog` and returns one of three
@@ -85,9 +88,8 @@ back a sandboxed `File` and never a filesystem path, and
 necessarily local: it is a path on the machine running the *backend*,
 which in the browser-served case need not be the user's machine at all.
 
-The fix is a server-side browse endpoint (`GET /api/fs/browse`,
-sketched in [`source_wizard.md`](plans/source_wizard.md)) — the backend
-enumerating its own filesystem, which is the only party that can. It
+The fix is a server-side browse endpoint (`GET /api/fs/browse`) — the
+backend enumerating its own filesystem, which is the only party that can. It
 is not built. Until it is, a browser user types the path, and
 `pickPath` returns `unavailable` rather than pretending.
 
@@ -140,7 +142,7 @@ The wizard keeps the pick and says under the field that a sync would
 fail on it. What is still missing is checking the *contents*: the
 descriptor knows what the folder should contain
 (`Databases/msgstore.db.crypt15` for WhatsApp) and nothing checks it.
-That is where the design's `inspect` probe goes.
+A probe that checks it is not built.
 
 ## What the picker buys us in macOS permissions
 
@@ -152,12 +154,13 @@ the *only* way in short of Full Disk Access.
 
 What is established by reading the tree:
 
-- **The app is not sandboxed.** No `.entitlements` file exists for it;
+- **The app is not sandboxed.** Its one entitlement
+  (`Datalib.entitlements`) is the application group that holds a
+  protected library's folder, with no `com.apple.security.app-sandbox`;
   `build-signed-app.sh` has Tauri sign with the Developer ID identity,
-  `tauri.conf.json`'s `beforeBuildCommand` signs the bundled binaries
-  with `--options runtime` (hardened runtime), and neither sets macOS
-  entitlements. So the mechanism usually meant by this question —
-  Powerbox handing a *sandboxed* app a grant for the user-selected
+  and `sign-staged.sh` signs the bundled binaries with `--options
+  runtime` (hardened runtime) and no entitlements. So the mechanism
+  usually meant by this question — Powerbox handing a *sandboxed* app a grant for the user-selected
   file, persisted with a security-scoped bookmark — is not in play at
   all. There is no `com.apple.security.files.user-selected.read-only`
   for the panel to satisfy. **Do not reach for security-scoped
@@ -218,9 +221,9 @@ the durable fallback, and a lapse is recovered where it is seen:
 
 - **The step says so.** `datalib-step` classifies an
   `io::ErrorKind::PermissionDenied` anywhere in a failure's cause chain
-  as `FailureKind::Permission` (`datalib_step/src/hints.rs`), which is
+  as `FailureKind::Permission` (`datalib_step/lib/src/hints.rs`), which is
   not retried, and emits a hint naming the fix.
-- **The loop keeps the kind** on the step's record
+- **The loop keeps the kind** in the step's row
   (`steps.last_failure_kind` in `system/supervisor.sqlite`).
 - **The Manage row offers the picker.** While a step's last run failed
   that way, its row and its group's carry a **Choose folder again**
@@ -231,6 +234,6 @@ the durable fallback, and a lapse is recovered where it is seen:
   moved, and syncs the step. A browser has no picker and drops the
   button.
 
-None of this reaches the CLI. `datalib-dag <config>` from a terminal is
+None of this reaches the CLI. `datalib-pipeline sync <config>` from a terminal is
 attributed to the terminal, which has its own grants or prompts for
 them; the app's consent is irrelevant there.

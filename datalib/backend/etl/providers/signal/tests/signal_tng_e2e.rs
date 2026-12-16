@@ -4,19 +4,25 @@
 //! render path, and assert on both the doltlite row counts and the
 //! rendered markdown.
 
+// Signal's backup format is SHA-256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::path::Path;
 
 use anyhow::Result;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::section::join;
 use datalib_etl_signal::ingest::{self, FetchOptions};
 use datalib_etl_signal_render::render::{parse_raw_dir, render_all};
+use datalib_schema::edges::EdgeKind;
 use datalib_signal_backup::{
     backup, encrypt_attachment, local_media_name,
     write::{write_snapshot, SnapshotInput},
 };
+use datalib_sql::{test_sql, test_sql_id, Sql};
 use sha2::{Digest, Sha256};
 
 /// The raw store's keys for the bridge crew: Picard is the account, the
@@ -97,7 +103,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     // Stash one encrypted PNG under `<snapshot_root>/files/<XX>/<name>`
     // — the layout download walks. Picard's "Make it so." message will
-    // reference this attachment so the rendered .md should contain an
+    // reference this attachment so the rendered markdown should contain an
     // `![…](/data/…/blob/<hash>)` image link.
     let files_root = snapshot_root.join("files");
     let (png_media_name, png_plaintext_hash) = write_test_attachment(&files_root)?;
@@ -109,7 +115,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     // A temp cache: tests must never touch this host's real one.
     let cache = FingerprintCache::open(&tmp.path().join("fingerprints.sqlite")).await?;
-    // One handle for the whole pass: the file takes one writer at
+    // One handle for the whole download: the file takes one writer at
     // a time.
     let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&raw_db_path)).await?;
     let summary = ingest::fetch(FetchOptions {
@@ -120,6 +126,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         aep: FIXTURE_AEP.into(),
         progress: Progress::noop(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await?;
     assert_eq!(summary.recipients, 3, "expected 3 recipients");
@@ -131,28 +138,28 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     );
     assert_eq!(summary.blob_errors, 0, "no download-side blob errors");
 
-    // Mirror what the orchestrator does in production: dolt_commit
-    // the freshly-extracted rows so the `dolt_diff_<table>` vtabs the
+    // Commit the freshly-extracted rows, as `RawStoreSession::finish`
+    // does after a real download, so the `dolt_diff_<table>` vtabs the
     // render path queries actually resolve. Without a commit the
     // vtabs may report "no such table" on a brand-new working set,
     // and the second-pass docs_skipped assertion below would fail.
-    // Self-skips on stock libsqlite3.
     {
         for q in [
-            "SELECT dolt_config('user.name', 'datalib-test')",
-            "SELECT dolt_config('user.email', 'test@datalib.local')",
+            test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
+            test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
         ] {
-            let _ = sqlx::query(q).execute(db.pool()).await;
+            q.query().execute(db.pool()).await.unwrap();
         }
-        let _ = datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test download").await;
+        datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test download")
+            .await
+            .unwrap();
     }
     db.close().await;
 
     // Render runs against the doltlite-extended sqlite the
     // extractor wrote. parse_raw_dir wants the raw path (without the
     // .doltlite_db extension) — ingest::fetch normalized it the
-    // same way internally. Default period (Month) is fine here; all
-    // 4 messages share a single month (2364-04) so one bucket.
+    // same way internally.
     let parsed = tokio::task::spawn_blocking({
         let raw = raw_db_path.clone();
         move || parse_raw_dir(&raw)
@@ -160,31 +167,26 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     .await??;
     assert_eq!(parsed.chats.len(), 1, "expected 1 chat parsed");
     assert_eq!(parsed.recipients.len(), 3, "expected 3 recipients parsed");
-    assert_eq!(
-        parsed.docs.len(),
-        1,
-        "expected 1 (chat, period_key) bucket; all messages in same month"
-    );
+    assert_eq!(parsed.docs.len(), 1, "expected one document, the chat");
     assert_eq!(
         parsed.docs_skipped, 0,
         "first parse: no render cursor → cold start → nothing skipped"
     );
-    assert_eq!(parsed.docs[0].period_key, "2364-04");
 
     let progress = Progress::noop();
-    let mut rendered_docs: Vec<RenderedMarkdown> = Vec::new();
+    let mut rendered_docs: Vec<RenderedDocument> = Vec::new();
     {
-        let mut on_doc_complete = |doc: RenderedMarkdown| -> Result<()> {
+        let mut on_doc_complete = |doc: RenderedDocument| -> Result<()> {
             rendered_docs.push(doc);
             Ok(())
         };
         let render_summary = render_all(
             &parsed,
-            &data_root,
             "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
             &progress,
             &mut on_doc_complete,
-            // One bucket's attachments a batch.
+            // One render unit's attachments a batch.
             1,
         )?;
         assert_eq!(render_summary.docs_rendered, 1);
@@ -201,19 +203,18 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     assert_eq!(rendered_docs.len(), 1, "expected one rendered doc");
     let doc = &rendered_docs[0];
-    let md = std::fs::read_to_string(&doc.md_path)?;
+    let md = doc.markdown();
     // Signal uses the shared `Title` helper, which renders an
     // HTML-in-markdown `<h1 class="page-title">` block (not a
     // markdown `# …` line) so the Vue side can hook a copy-id button
     // off `data-page-title-uuid`.
     assert!(
-        md.contains("class=\"page-title\"") && md.contains(">Will Riker (2364-04)"),
-        "page-title H1 with markdown_uuid hook present in:\n{md}"
+        md.contains("class=\"page-title\"") && md.contains(">Will Riker<"),
+        "page-title H1 with document_uuid hook present in:\n{md}"
     );
     assert!(md.contains("Make it so."), "Picard's order rendered");
-    // Signal renders through `chat-common` now, so a message is the
-    // same `## …` header every chat source writes rather than the
-    // bulleted line this provider used to emit; the account is the
+    // Signal renders through `chat-common`, so a message is the same
+    // `## …` header every chat source writes; the account is the
     // `me:self` chip.
     assert!(
         md.contains("## [Me](datalib:handle/me/self \"Me\") "),
@@ -226,28 +227,18 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     // PNG attachment surfaces as an inline image under the "Make it
     // so." message, with the upstream filename as the alt text, linked
-    // at its address in the source's blob store. Nothing is copied
-    // beside the page.
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    // by its key in the source's blob store.
     assert!(
-        md.contains(&format!(
-            "![delta-shield.png](/data/raw/signal/blob/{png_hash})"
-        )),
+        md.contains("![delta-shield.png](/data/raw/signal/ref/chat_item_attachments/"),
         "expected the image attachment to link the blob store in:\n{md}"
-    );
-    assert!(
-        !doc.md_path
-            .parent()
-            .expect("md has a parent dir")
-            .join("blobs")
-            .exists(),
-        "nothing copied beside the page"
     );
     let cas = datalib_etl::blob_cas::BlobCas::open_reader(&datalib_etl::blob_cas::cas_path_for(
         &datalib_etl::doltlite_raw::db_path_for(&raw_db_path),
     ))
     .await?;
-    let stored = cas.get(&png_hash).await?;
+    let stored = cas
+        .get(&datalib_etl::blob_cas::blake3_hex(TINY_PNG))
+        .await?;
     cas.close().await;
     assert_eq!(
         stored.map(|o| o.bytes).as_deref(),
@@ -255,21 +246,21 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         "the store holds the plaintext we encrypted in"
     );
 
-    // 1 chat-level row + 4 message-level rows = 5 grid rows.
+    // 1 chat-level row + 4 message-level rows = 5 nodes.
     assert_eq!(doc.rows.len(), 5, "1 chat row + 4 message rows");
 
-    // Subject: every row — chat-level and message-level — carries the
-    // bare chat name (the recipient display); a chat is filed nowhere
-    // else, so `channel` stays empty.
+    // The chat's row carries the bare chat name (the recipient
+    // display); a message's row carries none of its own.
+    let names: Vec<_> = doc
+        .rows
+        .iter()
+        .map(|r| (r.is_document, r.name.as_deref()))
+        .collect();
     assert!(
-        doc.rows
+        names
             .iter()
-            .all(|r| r.conversation_name.as_deref() == Some("Will Riker") && r.channel.is_none()),
-        "every Signal grid row's subject is the chat name, and none has a channel, got: {:?}",
-        doc.rows
-            .iter()
-            .map(|r| (&r.conversation_name, &r.channel))
-            .collect::<Vec<_>>()
+            .all(|&(is_document, name)| name == is_document.then_some("Will Riker")),
+        "{names:?}"
     );
 
     // ── Second pass: prove the docs_skipped path works ─────────────
@@ -294,8 +285,6 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
             let stale = std::collections::HashSet::new();
             datalib_etl_signal_render::render::parse(
                 &raw,
-                datalib_etl::periodize::Period::Month,
-                "signal-tng",
                 datalib_etl_render::inputs::RawRange {
                     cursor: Some(last_hash.as_str()),
                     pin: None,
@@ -315,13 +304,13 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         "second parse should report one skipped chat"
     );
 
-    let mut rendered_docs_second_pass: Vec<RenderedMarkdown> = Vec::new();
+    let mut rendered_docs_second_pass: Vec<RenderedDocument> = Vec::new();
     let render_summary_2 = render_all(
         &parsed2,
-        &data_root,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
         &progress,
-        &mut |doc: RenderedMarkdown| -> Result<()> {
+        &mut |doc: RenderedDocument| -> Result<()> {
             rendered_docs_second_pass.push(doc);
             Ok(())
         },
@@ -342,7 +331,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     );
     assert!(
         rendered_docs_second_pass.is_empty(),
-        "on_doc_complete must not fire for skipped buckets"
+        "on_doc_complete must not fire for skipped render units"
     );
 
     Ok(())
@@ -468,7 +457,7 @@ async fn fetch_once(snapshot_root: &Path, store: &Path, cache: &Path) -> Result<
 }
 
 /// One fetch and its closing commit: HEAD after it, or `None` when the
-/// run changed nothing.
+/// run changed nothing but its own `sync_runs` row.
 async fn fetch_with(
     snapshot_root: &Path,
     store: &Path,
@@ -496,17 +485,24 @@ async fn fetch_summary(
         aep: FIXTURE_AEP.into(),
         progress: Progress::noop(),
         control,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await;
     // The CAS beside it is plain SQLite and commits as it writes.
     datalib_etl::doltlite_raw::commit_run(db.pool(), "test download").await?;
     let after = head(db.pool()).await;
+    // Every run commits its own `sync_runs` row; it moved the store only
+    // if it changed anything else.
+    let moved = before.is_empty()
+        || datalib_etl::doltlite_raw::tables_changed(db.pool(), &before, &after).await?
+            != ["sync_runs"];
     db.close().await;
-    summary.map(|s| (s, (after != before).then_some(after)))
+    summary.map(|s| (s, moved.then_some(after)))
 }
 
 async fn head(pool: &sqlx::SqlitePool) -> String {
-    sqlx::query_scalar("SELECT commit_hash FROM dolt_log LIMIT 1")
+    test_sql!("SELECT commit_hash FROM dolt_log LIMIT 1")
+        .query_scalar()
         .fetch_one(pool)
         .await
         .unwrap_or_default()
@@ -514,7 +510,8 @@ async fn head(pool: &sqlx::SqlitePool) -> String {
 
 async fn problems(store: &Path) -> Result<Vec<(String, String)>> {
     let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(store)).await?;
-    let rows = sqlx::query_as("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+    let rows = test_sql!("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+        .query_as()
         .fetch_all(db.pool())
         .await?;
     db.close().await;
@@ -553,6 +550,54 @@ fn write_frames_at(
 /// marked ingested all the same, so its records were gone with nothing
 /// to say so. An attachment the backup holds no bytes for had no edge
 /// and no row, though the summary's doc said it was counted.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_no_page_shows_is_one_row_with_counts() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let store = tmp.path().join("raw").join("signal");
+    let cache = tmp.path().join("fingerprints.sqlite");
+    let crew = [
+        recipient_self(1, "Jean-Luc Picard"),
+        recipient_contact(2, "Will Riker", 17015550101),
+        chat_frame(100, 2),
+    ];
+    let mut frames = crew.to_vec();
+    frames.push(chat_item(100, 2, 12442118460000, "Engage", false));
+    write_frames(&snapshots, "signal-backup-2364-04-09-12-00-00", &frames)?;
+    fetch_once(&snapshots, &store, &cache).await?;
+    assert_eq!(problems(&store).await?, Vec::<(String, String)>::new());
+
+    let mut reacted = chat_item(100, 2, 12442118470000, "Make it so", false);
+    if let Some(backup::frame::Item::ChatItem(item)) = &mut reacted.item {
+        if let Some(backup::chat_item::Item::StandardMessage(m)) = &mut item.item {
+            m.reactions = vec![backup::Reaction::default(), backup::Reaction::default()];
+        }
+    }
+    let mut sticker = chat_item(100, 2, 12442118480000, "", false);
+    if let Some(backup::frame::Item::ChatItem(item)) = &mut sticker.item {
+        item.item = Some(backup::chat_item::Item::StickerMessage(
+            backup::StickerMessage::default(),
+        ));
+    }
+    frames.push(reacted);
+    frames.push(sticker);
+    write_frames(&snapshots, "signal-backup-2364-04-10-12-00-00", &frames)?;
+    fetch_once(&snapshots, &store, &cache).await?;
+    let rows = problems(&store).await?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].0.starts_with("skipped:not_shown:"), "{rows:?}");
+    assert_eq!(rows[0].1, "warning");
+
+    let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&store)).await?;
+    let said: String = test_sql!("SELECT sample FROM problems")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await?;
+    db.close().await;
+    assert!(said.ends_with("reactions: 2, stickers: 1"), "{said}");
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_backup_does_not_hold_is_a_problem() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -674,18 +719,23 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
     let item = ingest::schema_raw::chat_item_id_recipe(BRIDGE, PICARD, 12442118940000);
     let edge = ingest::schema_raw::chat_item_attachment_id_recipe(&item, 0);
     let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&store)).await?;
-    let hashes: Vec<String> = sqlx::query_scalar(
+    let hashes: Vec<String> = test_sql!(
         "SELECT commit_hash FROM dolt_log WHERE message LIKE 'download signal: backup %' \
-          ORDER BY date",
+          ORDER BY date"
     )
+    .query_scalar()
     .fetch_all(db.pool())
     .await?;
     let mut came_and_went = Vec::new();
     for table in ["recipients", "chats", "chat_items", "chat_item_attachments"] {
-        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT diff_type, coalesce(to_id, from_id) FROM dolt_diff_{table}(?, ?) \
+        let rows: Vec<(String, String)> = Sql::dynamic(
+            test_sql_id!(),
+            format!(
+                "SELECT diff_type, coalesce(to_id, from_id) FROM dolt_diff_{table}(?, ?) \
               WHERE diff_type <> 'modified'"
-        )))
+            ),
+        )
+        .query_as()
         .bind(&hashes[0])
         .bind(&hashes[1])
         .fetch_all(db.pool())
@@ -693,13 +743,14 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         came_and_went.extend(rows);
     }
     assert_eq!(came_and_went, [], "the switch added or removed rows");
-    let (ref_id, blake3): (String, Option<String>) =
-        sqlx::query_as("SELECT ref_id, blake3 FROM chat_item_attachments WHERE id = ?")
+    let (name, blake3): (String, Option<String>) =
+        test_sql!("SELECT name, blake3 FROM chat_item_attachments WHERE id = ?")
+            .query_as()
             .bind(&edge)
             .fetch_one(db.pool())
             .await?;
     db.close().await;
-    assert_eq!(ref_id, media_name);
+    assert_eq!(name, media_name);
     assert_eq!(
         blake3.as_deref(),
         Some(datalib_etl::blob_cas::blake3_hex(TINY_PNG).as_str())
@@ -713,24 +764,27 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         move || parse_raw_dir(&raw)
     })
     .await??;
-    let out = tmp.path().join("data");
     let mut mds = Vec::new();
     render_all(
         &parsed,
-        &out,
         "signal-tng",
+        &datalib_etl::blob_cas::step_of_tree(&store),
         &Progress::noop(),
         &mut |doc| {
-            mds.push(std::fs::read_to_string(&doc.md_path)?);
+            mds.push(doc.markdown());
             Ok(())
         },
         1,
     )?;
     assert_eq!(mds.len(), 1);
-    let png_hash = datalib_etl::blob_cas::blake3_hex(TINY_PNG);
+    let key = datalib_blob_store::ref_address(
+        &datalib_etl::blob_cas::step_of_tree(&store),
+        "chat_item_attachments",
+        &media_name,
+    );
     assert!(
-        mds[0].contains("![delta-shield.png](") && mds[0].contains(&format!("/blob/{png_hash})")),
-        "the attachment links the old phone's bytes in:\n{}",
+        mds[0].contains(&format!("![delta-shield.png]({key})")),
+        "the attachment names the key whose edge holds the old phone's bytes in:\n{}",
         mds[0]
     );
     Ok(())
@@ -780,9 +834,11 @@ async fn a_stopped_run_still_reports_what_did_not_decode() -> Result<()> {
 
 async fn ids(store: &Path, table: &str) -> Result<Vec<String>> {
     let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(store)).await?;
-    let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT id FROM {table} ORDER BY id"
-    )))
+    let rows = Sql::dynamic(
+        test_sql_id!(),
+        format!("SELECT id FROM {table} ORDER BY id"),
+    )
+    .query_scalar()
     .fetch_all(db.pool())
     .await?;
     db.close().await;
@@ -925,10 +981,11 @@ async fn no_backup_to_read_deletes_nothing() -> Result<()> {
     Ok(())
 }
 
-/// Reading an unchanged backup again must leave the store as it was: a
-/// re-stamped sidecar is a commit, and a bigger store, on every sync.
+/// Reading an unchanged backup again must change nothing but its own
+/// `sync_runs` row: a re-stamped sidecar is a bigger store, and a new
+/// version for render to read, on every sync.
 #[tokio::test(flavor = "multi_thread")]
-async fn reading_an_unchanged_backup_again_commits_nothing() -> Result<()> {
+async fn reading_an_unchanged_backup_again_commits_only_its_run() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let snapshots = tmp.path().join("snapshots");
     let store = tmp.path().join("raw").join("signal");
@@ -951,7 +1008,7 @@ async fn reading_an_unchanged_backup_again_commits_nothing() -> Result<()> {
     assert!(first.is_some());
     assert_eq!(
         second, None,
-        "reading an unchanged backup again changes nothing in the store"
+        "reading an unchanged backup again changes nothing but its run's row"
     );
     Ok(())
 }
@@ -981,9 +1038,10 @@ fn bridge_crew() -> Vec<backup::Frame> {
 /// `(first line of message, date)` of every snapshot commit, oldest first.
 async fn backup_log(store: &Path) -> Result<Vec<(String, String)>> {
     let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(store)).await?;
-    let mut rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT message, date FROM dolt_log WHERE message LIKE 'download signal: backup %'",
+    let mut rows: Vec<(String, String)> = test_sql!(
+        "SELECT message, date FROM dolt_log WHERE message LIKE 'download signal: backup %'"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await?;
     db.close().await;
@@ -996,18 +1054,16 @@ async fn backup_log(store: &Path) -> Result<Vec<(String, String)>> {
 
 async fn texts(store: &Path) -> Result<Vec<String>> {
     let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(store)).await?;
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT (SELECT value FROM json_tree(payload) WHERE key = 'body') FROM chat_items ORDER BY date_sent",
-    )
+    let rows: Vec<String> = test_sql!("SELECT (SELECT value FROM json_tree(payload) WHERE key = 'body') FROM chat_items ORDER BY date_sent").query_scalar()
     .fetch_all(db.pool())
     .await?;
     db.close().await;
     Ok(rows)
 }
 
-/// Only the newest snapshot was read, so a folder of daily backups left
-/// no history to diff: a message lost or changed between two backups was
-/// invisible. Each is now a commit, dated when it was taken, and the
+/// Reading only the newest snapshot would leave a folder of daily backups
+/// no history to diff: a message lost or changed between two backups
+/// would be invisible. Each is a commit, dated when it was taken, and the
 /// diff between two of them names what went and what changed.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_backup_is_a_commit_and_two_diff_to_show_what_was_lost() -> Result<()> {
@@ -1079,28 +1135,30 @@ async fn each_backup_is_a_commit_and_two_diff_to_show_what_was_lost() -> Result<
     );
 
     let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&store)).await?;
-    let hashes: Vec<String> = sqlx::query_scalar(
+    let hashes: Vec<String> = test_sql!(
         "SELECT commit_hash FROM dolt_log WHERE message LIKE 'download signal: backup %' \
-          ORDER BY date",
+          ORDER BY date"
     )
+    .query_scalar()
     .fetch_all(db.pool())
     .await?;
-    let diff: Vec<(String, String)> = sqlx::query_as(
+    let diff: Vec<(String, String)> = test_sql!(
         "SELECT diff_type, coalesce(to_id, from_id) FROM dolt_diff_chat_items(?, ?) \
-          ORDER BY 2",
+          ORDER BY 2"
     )
+    .query_as()
     .bind(&hashes[1])
     .bind(&hashes[2])
     .fetch_all(db.pool())
     .await?;
     // The bookkeeping of a row a day did not change is not written again,
     // so the day's commit holds only what changed.
-    let restamped: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM dolt_diff_chat_items_bookkeeping(?, ?)")
-            .bind(&hashes[0])
-            .bind(&hashes[1])
-            .fetch_one(db.pool())
-            .await?;
+    let restamped: i64 = test_sql!("SELECT count(*) FROM dolt_diff_chat_items_bookkeeping(?, ?)")
+        .query_scalar()
+        .bind(&hashes[0])
+        .bind(&hashes[1])
+        .fetch_one(db.pool())
+        .await?;
     db.close().await;
     let id =
         |author: &str, sent: i64| ingest::schema_raw::chat_item_id_recipe(BRIDGE, author, sent);
@@ -1113,7 +1171,7 @@ async fn each_backup_is_a_commit_and_two_diff_to_show_what_was_lost() -> Result<
     );
     assert_eq!(restamped, 1, "only the vessel message is new on day one");
 
-    // Nothing new: the next run reads nothing and commits nothing.
+    // Nothing new: the next run reads nothing and commits only its run.
     let (again, moved) =
         fetch_summary(&snapshots, &store, &cache, DownloadControl::default()).await?;
     assert!(again.backups_read.is_empty());
@@ -1186,10 +1244,7 @@ async fn the_newest_backup_gone_from_the_folder_leaves_head_alone() -> Result<()
     assert_eq!(texts(&store).await?.len(), 2);
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{gone}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{gone}"), "error".to_string())]
     );
     Ok(())
 }
@@ -1216,14 +1271,8 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     assert_eq!(
         problems(&store).await?,
         [
-            (
-                format!("record:ingested_backups:{broken}"),
-                "error".to_string()
-            ),
-            (
-                format!("record:ingested_backups:{unsynced}"),
-                "error".to_string()
-            ),
+            (format!("ingested_backups:{broken}"), "error".to_string()),
+            (format!("ingested_backups:{unsynced}"), "error".to_string()),
         ]
     );
 
@@ -1232,10 +1281,79 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     fetch_once(&snapshots, &store, &cache).await?;
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{broken}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{broken}"), "error".to_string())]
+    );
+    Ok(())
+}
+
+/// A backup folder can be made by anyone. A snapshot that was a link was
+/// passed over and said nothing, a link at a part of one was followed, and
+/// so was a link in the attachment tree.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_in_the_backup_folder_is_not_followed() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let elsewhere = tmp.path().join("elsewhere");
+    let store = tmp.path().join("raw").join("signal");
+    let cache = tmp.path().join("fingerprints.sqlite");
+    let (media_name, hash) = write_test_attachment(&elsewhere.join("files"))?;
+    let shard = &media_name[..2];
+    std::fs::create_dir_all(snapshots.join("files").join(shard))?;
+    std::os::unix::fs::symlink(
+        elsewhere.join("files").join(shard).join(&media_name),
+        snapshots.join("files").join(shard).join(&media_name),
+    )?;
+    let mut frames = bridge_crew();
+    frames.push(with_attachment(
+        chat_item(100, 1, 12442118400000, "Status report.", true),
+        png_attachment(&hash),
+    ));
+    let good = write_day(&snapshots, 0, &frames)?;
+    let linked = write_day(&elsewhere, 1, &frames)?;
+    std::os::unix::fs::symlink(elsewhere.join(&linked), snapshots.join(&linked))?;
+    let part_linked = write_day(&snapshots, 2, &frames)?;
+    std::fs::remove_file(snapshots.join(&part_linked).join("main"))?;
+    std::os::unix::fs::symlink(
+        elsewhere.join(&linked).join("main"),
+        snapshots.join(&part_linked).join("main"),
+    )?;
+
+    let (summary, _) =
+        fetch_summary(&snapshots, &store, &cache, DownloadControl::default()).await?;
+    assert_eq!(summary.backups_read, [good.as_str()]);
+    let item = ingest::schema_raw::chat_item_id_recipe(BRIDGE, PICARD, 12442118400000);
+    let mut want = vec![
+        format!("chat_item_attachments:{item}#0"),
+        format!("ingested_backups:{linked}"),
+        format!("ingested_backups:{part_linked}"),
+    ];
+    want.sort();
+    let got: Vec<String> = problems(&store)
+        .await?
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    assert_eq!(got, want);
+
+    let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&store)).await?;
+    let samples: Vec<String> = test_sql!("SELECT sample FROM problems")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await?;
+    let stored: Vec<Option<String>> = test_sql!("SELECT blake3 FROM chat_item_attachments")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await?;
+    db.close().await;
+    assert!(
+        samples.iter().all(|s| s.contains("symbolic link")),
+        "{samples:?}"
+    );
+    assert_eq!(
+        stored,
+        [None],
+        "the linked attachment's bytes are not stored"
     );
     Ok(())
 }
@@ -1260,6 +1378,7 @@ async fn a_passphrase_that_opens_nothing_fails_the_run() -> Result<()> {
         aep: "1".repeat(64),
         progress: Progress::noop(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await;
     db.close().await;
@@ -1267,6 +1386,380 @@ async fn a_passphrase_that_opens_nothing_fails_the_run() -> Result<()> {
     assert!(
         err.contains("no Signal backup this run tried would read"),
         "{err}"
+    );
+    Ok(())
+}
+
+// ── read marks ───────────────────────────────────────────────────────
+
+const DATA: &str = "e164:+17015550103";
+
+/// A message someone else sent, read or not.
+fn incoming(chat_id: u64, author_id: u64, date_sent: u64, text: &str, read: bool) -> backup::Frame {
+    let mut frame = chat_item(chat_id, author_id, date_sent, text, false);
+    if let Some(backup::frame::Item::ChatItem(ci)) = &mut frame.item {
+        ci.directional_details = Some(backup::chat_item::DirectionalDetails::Incoming(
+            backup::chat_item::IncomingMessageDetails {
+                read,
+                ..Default::default()
+            },
+        ));
+    }
+    frame
+}
+
+/// Two chats: Riker's, where his green-status report is `riker_read`,
+/// and Data's, read.
+fn two_chats(riker_read: bool) -> Vec<backup::Frame> {
+    let mut frames = bridge_crew();
+    frames.extend([
+        recipient_contact(3, "Data Soong", 17015550103),
+        chat_frame(101, 3),
+        chat_item(100, 1, 12442118400000, "Status report.", true),
+        incoming(
+            100,
+            2,
+            12442118460000,
+            "All decks at green status.",
+            riker_read,
+        ),
+        incoming(101, 3, 12442118520000, "Sensor sweep complete.", true),
+    ]);
+    frames
+}
+
+/// Every mark, as `(item id, read)`.
+async fn read_marks(store: &Path) -> Result<Vec<(String, i64)>> {
+    let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(store)).await?;
+    let rows = test_sql!("SELECT id, read FROM read_marks WHERE read_through IS NULL ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await?;
+    db.close().await;
+    Ok(rows)
+}
+
+async fn render_signal(
+    store: &Path,
+    cursor: Option<String>,
+) -> Result<(Vec<RenderedDocument>, Option<String>)> {
+    let store = store.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        // From a cursor, the driver is taken to have found nothing stale
+        // through the declared inputs: what renders is what the
+        // provider's own scan names.
+        let nothing_stale = std::collections::HashSet::<String>::new();
+        let range = datalib_etl_render::inputs::RawRange {
+            cursor: cursor.as_deref(),
+            pin: None,
+            stale: cursor.as_ref().map(|_| &nothing_stale),
+        };
+        let parsed = datalib_etl_signal_render::render::parse(&store, range)?;
+        let mut docs = Vec::new();
+        render_all(
+            &parsed,
+            "signal-tng",
+            &datalib_etl::blob_cas::step_of_tree(&store),
+            &Progress::noop(),
+            &mut |d: RenderedDocument| {
+                docs.push(d);
+                Ok(())
+            },
+            u64::MAX,
+        )?;
+        Ok((docs, parsed.scan.new_head.clone()))
+    })
+    .await?
+}
+
+/// The messages a document draws unread, by their wrappers.
+fn unread_in(doc: &RenderedDocument) -> Vec<String> {
+    let md = doc.markdown();
+    md.split(r#"<div id="m-"#)
+        .skip(1)
+        .filter(|s| s.split('>').next().unwrap().contains(" unread"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn chat_of(doc: &RenderedDocument) -> &str {
+    doc.rows
+        .iter()
+        .find_map(|r| r.name.as_deref())
+        .unwrap_or_default()
+}
+
+/// An incoming message's read flag in its stored frame would make a read
+/// rewrite the message, so it is a row of its own in `read_marks`, the
+/// frame keeps none, and a message the next backup no longer holds takes
+/// its mark with it. Only an incoming message marked unread draws unread.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_incoming_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let store = tmp.path().join("raw").join("signal");
+    let cache = tmp.path().join("fingerprints.sqlite");
+    write_day(&snapshots, 0, &two_chats(false))?;
+    fetch_once(&snapshots, &store, &cache).await?;
+
+    let id = |author: &str, chat: &str, sent: i64| {
+        ingest::schema_raw::chat_item_id_recipe(chat, author, sent)
+    };
+    let riker = id(RIKER, BRIDGE, 12442118460000);
+    let data = id(DATA, DATA, 12442118520000);
+    assert_eq!(
+        read_marks(&store).await?,
+        [(riker.clone(), 0), (data.clone(), 1)],
+        "one mark per incoming message, none on Picard's own"
+    );
+    let db = ingest::RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&store)).await?;
+    let flagged: i64 = test_sql!(
+        "SELECT count(*) FROM chat_items \
+          WHERE json_type(payload, '$.directional_details.Incoming.read') IS NOT NULL"
+    )
+    .query_scalar()
+    .fetch_one(db.pool())
+    .await?;
+    let incoming: i64 = test_sql!(
+        "SELECT count(*) FROM chat_items \
+          WHERE json_type(payload, '$.directional_details.Incoming') = 'object'"
+    )
+    .query_scalar()
+    .fetch_one(db.pool())
+    .await?;
+    db.close().await;
+    assert_eq!((flagged, incoming), (0, 2), "no frame keeps its read flag");
+
+    let (docs, _) = render_signal(&store, None).await?;
+    let unread: Vec<String> = docs.iter().flat_map(unread_in).collect();
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].contains("All decks at green status."));
+
+    // The next backup no longer holds Riker's report.
+    let mut day1 = two_chats(false);
+    day1.retain(|f| {
+        !matches!(&f.item, Some(backup::frame::Item::ChatItem(ci)) if ci.date_sent == 12442118460000)
+    });
+    write_day(&snapshots, 1, &day1)?;
+    fetch_once(&snapshots, &store, &cache).await?;
+    assert_eq!(read_marks(&store).await?, [(data, 1)]);
+    Ok(())
+}
+
+/// A newer backup that says only that Riker's report was read changes no
+/// message. The mark alone still moves the store's version, so the next
+/// render redraws Riker's chat and not Data's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_alone_moves_the_version_and_redraws_its_chat() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let store = tmp.path().join("raw").join("signal");
+    let cache = tmp.path().join("fingerprints.sqlite");
+    let db_path = datalib_etl::doltlite_raw::db_path_for(&store);
+    write_day(&snapshots, 0, &two_chats(false))?;
+    fetch_once(&snapshots, &store, &cache).await?;
+    let before = datalib_etl::doltlite_raw::content_commit_at_path(&db_path).await?;
+    let (docs, cursor) = render_signal(&store, None).await?;
+    assert_eq!(docs.len(), 2);
+    let cursor = cursor.expect("a rendered commit");
+
+    write_day(&snapshots, 1, &two_chats(true))?;
+    fetch_once(&snapshots, &store, &cache).await?;
+    assert_ne!(
+        datalib_etl::doltlite_raw::content_commit_at_path(&db_path).await?,
+        before,
+        "the read moved the store's version"
+    );
+    let db = ingest::RawDb::open(&db_path).await?;
+    let moved: i64 = test_sql!(
+        "SELECT count(*) FROM dolt_diff_chat_items(?, 'HEAD') WHERE diff_type != 'unchanged'"
+    )
+    .query_scalar()
+    .bind(&cursor)
+    .fetch_one(db.pool())
+    .await?;
+    db.close().await;
+    assert_eq!(moved, 0, "no message changed");
+
+    let (docs, _) = render_signal(&store, Some(cursor)).await?;
+    let redrawn: Vec<&str> = docs.iter().map(chat_of).collect();
+    assert_eq!(redrawn, ["Will Riker"]);
+    assert!(
+        unread_in(&docs[0]).is_empty(),
+        "the report now reads as read"
+    );
+    Ok(())
+}
+
+/// A store from before `read_marks` kept each incoming message's flag in
+/// its frame. Opening it moves every flag to a mark and leaves each frame
+/// byte for byte as this build's ingest writes it, so the next backup
+/// changes nothing it did not change upstream.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_from_before_read_marks_moves_its_flags_on_open() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let store = tmp.path().join("raw").join("signal");
+    let db_path = datalib_etl::doltlite_raw::db_path_for(&store);
+    write_day(&snapshots, 0, &two_chats(false))?;
+    fetch_once(&snapshots, &store, &tmp.path().join("fingerprints.sqlite")).await?;
+
+    let payloads = |db: ingest::RawDb| async move {
+        let rows: Vec<(String, String)> =
+            test_sql!("SELECT id, hex(payload) FROM chat_items ORDER BY id")
+                .query_as()
+                .fetch_all(db.pool())
+                .await?;
+        anyhow::Ok(rows)
+    };
+    let db = ingest::RawDb::open(&db_path).await?;
+    let written = payloads(db.clone()).await?;
+    let marks: Vec<(String, i64)> = test_sql!("SELECT id, read FROM read_marks ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await?;
+    let ledger: i64 = test_sql!("SELECT count(*) FROM ingested_backups")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await?;
+
+    // The frame as the build before serialized it: `read` in its place
+    // between `date_server_sent` and `sealed_sender`, and no `read_marks`.
+    for (id, read) in &marks {
+        let frame: String = test_sql!("SELECT json(payload) FROM chat_items WHERE id = ?")
+            .query_scalar()
+            .bind(id)
+            .fetch_one(db.pool())
+            .await?;
+        let old = frame.replacen(
+            r#","sealed_sender":"#,
+            &format!(r#","read":{},"sealed_sender":"#, *read != 0),
+            1,
+        );
+        assert_ne!(old, frame);
+        test_sql!("UPDATE chat_items SET payload = jsonb(?) WHERE id = ?")
+            .query()
+            .bind(old)
+            .bind(id)
+            .execute(db.pool())
+            .await?;
+    }
+    for sql in [
+        test_sql!("DROP TABLE read_marks"),
+        test_sql!("UPDATE _datalib_meta SET value = '0' WHERE key = 'schema_version'"),
+    ] {
+        sql.query().execute(db.pool()).await?;
+    }
+    let old = datalib_etl::doltlite_raw::commit_run(db.pool(), "a store from before")
+        .await?
+        .expect("a commit");
+    assert_ne!(payloads(db.clone()).await?, written);
+    db.close().await;
+
+    let db = ingest::RawDb::open(&db_path).await?;
+    assert_eq!(
+        payloads(db.clone()).await?,
+        written,
+        "each frame as ingest writes it"
+    );
+    let marks_now: Vec<(String, i64)> = test_sql!("SELECT id, read FROM read_marks ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await?;
+    assert_eq!(marks_now, marks);
+    let ledger_now: i64 = test_sql!("SELECT count(*) FROM ingested_backups")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await?;
+    assert_eq!(ledger_now, ledger, "the snapshot ledger is kept");
+    let changed: Vec<String> = test_sql!(
+        "SELECT DISTINCT coalesce(nullif(to_table_name, ''), from_table_name) \
+           FROM dolt_diff_summary WHERE from_ref = ? AND to_ref = 'HEAD' \
+            AND to_table_name != '_datalib_meta' ORDER BY 1"
+    )
+    .query_scalar()
+    .bind(&old)
+    .fetch_all(db.pool())
+    .await?;
+    db.close().await;
+    assert_eq!(changed, ["chat_items", "read_marks"]);
+    Ok(())
+}
+
+/// A chat whose messages run from one month into the next is one
+/// document under the chat's own uuid, not a document per month.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_spanning_two_months_is_one_document() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let store = tmp.path().join("raw").join("signal");
+    let mut frames = bridge_crew();
+    frames.extend([
+        chat_item(100, 1, APRIL_11_MS, "Status report.", true),
+        incoming(100, 2, APRIL_11_MS + 30 * DAY_MS, "All decks green.", true),
+    ]);
+    write_day(&snapshots, 0, &frames)?;
+    fetch_once(&snapshots, &store, &tmp.path().join("fingerprints.sqlite")).await?;
+
+    let (docs, _) = render_signal(&store, None).await?;
+    assert_eq!(docs.len(), 1);
+    let chat = datalib_etl_signal_render::render::ids::chat("signal-tng", BRIDGE).uuid;
+    assert_eq!(docs[0].document_uuid, chat);
+    let md = join(&docs[0].sections);
+    assert!(
+        md.contains("Status report.") && md.contains("All decks green."),
+        "{md}"
+    );
+    Ok(())
+}
+
+/// A message that quotes another is a reply edge to it, found by the
+/// quoted message's `date_sent`; a quote nothing in the chat was sent at
+/// is no edge. Quotes were counted as not shown and linked nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quote_is_a_reply_edge_to_the_message_it_quotes() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let snapshots = tmp.path().join("snapshots");
+    let store = tmp.path().join("raw").join("signal");
+    let quoting = |date_sent: u64, text: &str, quotes: u64| {
+        let mut frame = incoming(100, 2, date_sent, text, true);
+        if let Some(backup::frame::Item::ChatItem(ci)) = &mut frame.item {
+            if let Some(backup::chat_item::Item::StandardMessage(sm)) = &mut ci.item {
+                sm.quote = Some(backup::Quote {
+                    target_sent_timestamp: Some(quotes),
+                    author_id: 1,
+                    ..Default::default()
+                });
+            }
+        }
+        frame
+    };
+    let mut frames = bridge_crew();
+    frames.extend([
+        chat_item(100, 1, APRIL_11_MS, "Status report.", true),
+        quoting(APRIL_11_MS + 60_000, "All decks green.", APRIL_11_MS),
+        quoting(APRIL_11_MS + 120_000, "As I said.", APRIL_11_MS - 1),
+    ]);
+    write_day(&snapshots, 0, &frames)?;
+    fetch_once(&snapshots, &store, &tmp.path().join("fingerprints.sqlite")).await?;
+
+    let (docs, _) = render_signal(&store, None).await?;
+    let message = |author: &str, sent: u64| {
+        datalib_etl_signal_render::render::ids::message("signal-tng", BRIDGE, author, sent as i64)
+            .uuid
+    };
+    let replies: Vec<_> = docs[0]
+        .edges
+        .iter()
+        .filter(|e| e.kind == EdgeKind::ReplyTo.as_i64())
+        .map(|e| (e.src_anchor_uuid.clone(), e.dst_anchor_uuid.clone()))
+        .collect();
+    assert_eq!(
+        replies,
+        [(
+            Some(message(RIKER, APRIL_11_MS + 60_000)),
+            Some(message(PICARD, APRIL_11_MS))
+        )]
     );
     Ok(())
 }

@@ -1,7 +1,9 @@
 //! Beeper render stage.
 
+pub mod accounts;
 pub mod normalize;
 pub mod parse;
+pub mod people;
 // `render/render.rs` inside `render/` is the repo-wide stage layout, not
 // an accident: the directory is the pipeline STAGE (mirroring
 // `download/`), and the file is the rendering step within it, beside
@@ -11,15 +13,6 @@ pub mod parse;
 pub mod ids;
 #[allow(clippy::module_inception)]
 pub mod render;
-
-// Period
-
-// The period-bucketing knob is shared with the other chat providers
-// (signal, whatsapp, googlechat, …) and lives in `datalib_etl`.
-// Re-export at the old path so existing call sites keep compiling.
-pub use datalib_etl::periodize::Period;
-
-// Public re-exports for the sync orchestrator
 
 pub use parse::ParsedBeeper;
 pub use render::{render_all, RenderSummary, RENDER_VERSION};

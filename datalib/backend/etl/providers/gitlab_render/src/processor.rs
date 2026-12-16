@@ -1,14 +1,16 @@
-//! The render wave for the gitlab source: its planner and the
+//! The render step for the gitlab source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_gitlab_config::GitlabRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, NodeName, RenderCtx, RenderProcessor, SourceRender,
+};
 use std::path::Path;
 
-/// Render wave: always present (renders whatever is in the raw store).
+/// One render processor, always (it renders whatever is in the raw store).
 pub fn plan_render(
     ctx: PlanContext,
     config: GitlabRenderConfig,
@@ -30,6 +32,17 @@ impl SourceRender for GitlabRender {
         crate::render::RENDER_VERSION
     }
 
+    fn nodes_of_record(&self, _source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        use datalib_etl::bulk::BulkUpsertable;
+        use datalib_etl_gitlab::ingest::schema_raw::{MergeRequestRow, ATTACHMENTS, REMOTE_MEDIA};
+        datalib_etl_forge_render_common::nodes_of_record(
+            table,
+            id,
+            MergeRequestRow::TABLE,
+            &[ATTACHMENTS, REMOTE_MEDIA],
+        )
+    }
+
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::{parse_api_dir, render_gitlab};
         let parsed = parse_api_dir(raw_path, ctx.name, ctx.raw_range())
@@ -38,12 +51,29 @@ impl SourceRender for GitlabRender {
         // one whose row is gone loses its document; the render below
         // re-declares the ones it produced.
         for key in parsed.render.iter().flatten() {
-            ctx.declare_bucket(key, &[])?;
+            ctx.declare_render_unit(key, &[])?;
         }
+        datalib_etl_forge_render_common::emit_containers(
+            ctx,
+            &crate::render::PROFILE,
+            &parsed,
+            ctx.name,
+        )?;
+        datalib_etl_forge_render_common::emit_people(
+            ctx,
+            &crate::render::PROFILE,
+            &parsed,
+            ctx.name,
+            |handle| datalib_etl_forge_render_common::AccountIds {
+                people: datalib_etl_gitlab::ids::people(ctx.name).uuid,
+                card: datalib_etl_gitlab::ids::user(ctx.name, handle.as_str()).uuid,
+            },
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let s = render_gitlab(&parsed, ctx.root, ctx.name, ctx.progress, &mut on_doc)
+        let blob_step = datalib_etl::blob_cas::step_of_tree(raw_path);
+        let s = render_gitlab(&parsed, ctx.name, &blob_step, ctx.progress, &mut on_doc)
             .context("render_gitlab")?;
-        ctx.finish(&s.buckets, parsed.head.as_deref())?;
+        ctx.finish(&s.render_units, parsed.head.as_deref())?;
         Ok(format!("rendered={}", s.rendered))
     }
 }

@@ -25,6 +25,8 @@ the light and dark backgrounds.
   commit `dafdf2df`:
   - `gmail.svg`, `google_calendar.svg` and `google_drive.svg`: the
     current (2020) product icons, `google-*-2020.svg` there;
+  - `google.svg`: the four-colour G, `google-icon.svg` there. It marks
+    a `google:` handle, a Google account seen from any Google product;
   - `gitlab.svg`: `gitlab-icon.svg`.
 
   `slack.svg` is Simple Icons' shape with each part filled in Slack's
@@ -43,19 +45,30 @@ the light and dark backgrounds.
   - `garmin.svg`: the Simple Icons mark is Garmin's black wordmark,
     unreadable at 18px. This is the delta from it on its own, in Garmin
     blue.
+  - `google_chat.svg`: on neither set. This is the product icon Google
+    serves (`productlogos/chat_2020q4/v8/192px.svg` on fonts.gstatic.com),
+    cropped to a square around the mark.
+  - `google_contacts.svg`: on neither set. This is the product icon Google
+    serves (`productlogos/contacts_2022/v2/192px.svg` on fonts.gstatic.com),
+    cropped to a square around the mark.
   - `yolink.png`: YoLink publishes no vector mark. This is the circle
     logo shop.yosmart.com serves as its favicon.
 - **A brand's own calendar or contacts** is the generic glyph below in
   the brand's colours: `fastmail_calendar.svg` and
   `fastmail_contacts.svg` take Fastmail's blue and yellow from
   `fastmail.svg`, so they sit beside Fastmail but read as what they hold.
-- **Generic glyphs** (`apple_photos`, `calendar`, `contacts`, `fsindex`,
-  `media`, `pdf`, `perseus`, `search`, `system`) are
+- **Generic glyphs** (`baby_connect`, `calendar`, `contacts`, `file_inventory`,
+  `granola`, `markdown`, `media`, `pdf`, `perseus`, `search`, `system`) are
   [Material Design Icons](https://pictogrammers.com/library/mdi/)
-  (Apache-2.0) in a mid grey that reads on both themes. Apple publishes
-  no vector app icons, and the rest are not products. `search` marks the
-  unified document index group, and `system` the System group.
+  (Apache-2.0) in a mid grey that reads on both themes. Baby Connect publishes no mark (`baby_connect` is
+  MDI's `baby-bottle-outline`), Granola is on neither set (`granola` is
+  MDI's `note-text-outline`), and the rest are not products (`markdown` is
+  MDI's `language-markdown`). `search` marks the
+  unified grid and search index group, and `system` the System group.
 - **Our own:**
+  - `apple_photos.svg`: Apple publishes no vector app icons. This is eight
+    petals drawn here in the Photos app's colours, each see-through so
+    two show where they overlap.
   - `claude_code.svg` and `codex.svg`: a terminal glyph in Claude's
     colour and in OpenAI's, so a list that shows Claude Code beside Claude,
     or Codex beside ChatGPT, tells them apart.

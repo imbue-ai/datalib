@@ -1,5 +1,5 @@
 //! The runner's settings and the pieces of a round that are not the
-//! decision: retries, recording an outcome in the record, the
+//! decision: retries, recording an outcome in the loop's store, the
 //! consumers' queue depth, reset. The round itself is
 //! `supervisor/round.rs`; what starts when is `supervisor/tick.rs`.
 //!
@@ -13,50 +13,67 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
+use datalib_config::Verb;
+
 use crate::events::{Event, EventSink, NoopSink, StepProgress};
-use crate::graph::Graph;
-use crate::run_state::RunState;
 use crate::step::{
     ArtifactState, FailureKind, StepCtx, StepError, StepId, StepOutcome, StepRun, StepSpec,
     StopSignal,
 };
-use crate::supervisor::record::{LastRun, Record};
+use crate::subprocess::Shrink;
+use crate::Graph;
+use datalib_step_graph::Command;
+use datalib_supervisor_store::record::{LastInvocation, LoopState};
+use datalib_supervisor_store::run_state::RunState;
 
-#[derive(Debug, Clone)]
-pub struct RetryPolicy {
-    /// Max invocations (first try + retries) per failure kind.
-    pub transient_attempts: u32,
-    pub rate_limited_attempts: u32,
-    /// Sleep before the first retry, doubled each further retry.
-    pub backoff: Duration,
+/// What the loop starts an invocation for: the open requests it serves,
+/// or the one job, and the `DATALIB_DAG_NOW` that gives it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Serves {
+    pub requests: Vec<String>,
+    pub now: String,
 }
 
-impl Default for RetryPolicy {
-    fn default() -> Self {
-        Self {
-            transient_attempts: 3,
-            rate_limited_attempts: 3,
-            backoff: Duration::from_secs(1),
-        }
+/// The variables one invocation is handed on top of the loop's
+/// environment: its id, under its own name and the name it had before,
+/// and its "now".
+pub(crate) fn invocation_env(
+    base: &BTreeMap<String, String>,
+    models: &crate::needed_files::Models,
+    invocation: &str,
+    now: &str,
+) -> BTreeMap<String, String> {
+    let mut env = base.clone();
+    // The folder the runner puts a `needs_file` in, so the step finds it
+    // there (docs/dev/step_protocol.md §"Files your runs read").
+    if let Ok(dir) = &models.dir {
+        env.insert(
+            datalib_runtime::models::MODELS_DIR_ENV.into(),
+            dir.to_string_lossy().into_owned(),
+        );
     }
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID.into(),
+        invocation.into(),
+    );
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_RUN_ID.into(),
+        invocation.into(),
+    );
+    env.insert(
+        datalib_step_protocol::env::DATALIB_DAG_NOW.into(),
+        now.into(),
+    );
+    env
 }
 
-impl RetryPolicy {
-    fn max_attempts(&self, kind: FailureKind) -> u32 {
-        match kind {
-            FailureKind::Transient => self.transient_attempts,
-            FailureKind::RateLimited => self.rate_limited_attempts,
-            // Auth: a human has to act. Data: retrying won't help.
-            // Cancelled: the user asked us to stop. Incomplete: the
-            // step's own retries already ran out.
-            FailureKind::Auth
-            | FailureKind::Permission
-            | FailureKind::Data
-            | FailureKind::Cancelled
-            | FailureKind::Incomplete => 1,
-        }
-    }
+/// A fresh invocation id. UUID v7, so ids sort in the order the
+/// invocations started while still being unique by construction.
+pub fn new_invocation_id() -> String {
+    uuid::Uuid::now_v7().to_string()
 }
+
+use crate::supervisor::tick::RetryPolicy;
 
 pub struct Runner {
     pub data_root: PathBuf,
@@ -65,22 +82,30 @@ pub struct Runner {
     pub lock_slots: BTreeMap<String, usize>,
     pub sink: Arc<dyn EventSink>,
     pub retry: RetryPolicy,
-    /// Extra environment applied to every subprocess step — run-wide
-    /// settings like `PATH` (with the binary dir prepended) and the
-    /// pinned `DATALIB_DAG_NOW`. A step's own `env:` entries win
-    /// on key collision.
-    pub child_env: Arc<BTreeMap<String, String>>,
+    /// Extra environment applied to every subprocess step, such as `PATH`
+    /// with the binary dir prepended; each invocation's own id and "now"
+    /// go on top. A step's own `env:` entries win on key collision.
+    /// [`Runner::run_forever`] builds it again from the host before each
+    /// tick that starts something.
+    child_env: std::sync::RwLock<Arc<BTreeMap<String, String>>>,
+    /// Every invocation's `DATALIB_DAG_NOW`, in place of the time its
+    /// request was opened: for fixtures, whose output must not depend on
+    /// the day they were built.
+    pub now: Option<String>,
     /// Flipped to `true` to stop the round: running steps get SIGINT on
     /// their process group and nothing new starts.
     pub stop: Option<tokio::sync::watch::Receiver<bool>>,
     /// How long a stopped subprocess step has before it is killed.
     pub stop_grace: std::time::Duration,
     /// Where the loop re-reads its graph while it runs. `None` keeps the
-    /// graph it was started with for the whole busy period.
+    /// graph it was started with for the whole run.
     pub reload: Option<Arc<dyn crate::supervisor::reload::GraphSource>>,
     /// How long the loop hears no announcement before it looks at its
     /// store anyway (`supervisor::announce`).
     pub backstop: Duration,
+    /// Where the files a step's `--prepare` names go, and where they come
+    /// from (`crate::needed_files`).
+    pub models: Arc<crate::needed_files::Models>,
 }
 
 impl Runner {
@@ -90,12 +115,19 @@ impl Runner {
             lock_slots: BTreeMap::new(),
             sink: Arc::new(NoopSink),
             retry: RetryPolicy::default(),
-            child_env: Arc::new(BTreeMap::new()),
+            child_env: Default::default(),
+            now: None,
             stop: None,
             stop_grace: crate::step::STOP_GRACE,
             reload: None,
-            backstop: crate::supervisor::announce::BACKSTOP,
+            backstop: datalib_supervisor_store::announce::BACKSTOP,
+            models: Arc::new(crate::needed_files::Models::from_env()),
         }
+    }
+
+    pub fn models(mut self, models: crate::needed_files::Models) -> Self {
+        self.models = Arc::new(models);
+        self
     }
 
     pub fn stop_on(mut self, rx: tokio::sync::watch::Receiver<bool>) -> Self {
@@ -113,18 +145,45 @@ impl Runner {
         self
     }
 
-    pub fn child_env(mut self, env: BTreeMap<String, String>) -> Self {
-        self.child_env = Arc::new(env);
+    pub fn child_env(self, env: BTreeMap<String, String>) -> Self {
+        self.set_steps_env(Arc::new(env));
         self
+    }
+
+    pub fn pin_now(mut self, now: Option<String>) -> Self {
+        self.now = now;
+        self
+    }
+
+    /// The `DATALIB_DAG_NOW` of an invocation whose oldest request (or
+    /// job) was opened at `opened_at`, to the second as a step reads it;
+    /// the pinned one when there is one.
+    pub(crate) fn now_for(&self, opened_at: Option<&str>) -> String {
+        if let Some(now) = &self.now {
+            return now.clone();
+        }
+        let at = opened_at
+            .and_then(|s| datalib_time::parse_strict(s).ok())
+            .unwrap_or_else(datalib_time::IsoOffsetTimestamp::now_local);
+        at.to_rfc3339_secs()
+    }
+
+    /// The environment a step started now gets on top of the host's.
+    pub(crate) fn steps_env(&self) -> Arc<BTreeMap<String, String>> {
+        self.child_env
+            .read()
+            .expect("the steps' environment")
+            .clone()
+    }
+
+    pub(crate) fn set_steps_env(&self, env: Arc<BTreeMap<String, String>>) {
+        *self.child_env.write().expect("the steps' environment") = env;
     }
 
     /// `--parallelism N`: N downloads and N renders at once, whatever the
     /// config says of `network` and `cpu`.
     pub fn parallelism(mut self, n: usize) -> Self {
-        for lock in [
-            crate::supervisor::locks::NETWORK,
-            crate::supervisor::locks::CPU,
-        ] {
+        for lock in [datalib_config::locks::NETWORK, datalib_config::locks::CPU] {
             self.lock_slots.insert(lock.to_string(), n);
         }
         self
@@ -137,390 +196,361 @@ impl Runner {
 }
 
 impl Runner {
-    /// Empty what the named steps wrote and forget that they ever ran, so
-    /// the next run does their work from the start. Each step is invoked
-    /// once with `--reset store` appended; what that empties is the
-    /// step's to say (`step_protocol.md` § Reset).
-    /// Nothing else runs: the caller holds the runner lock, which is what
-    /// makes emptying a store safe.
-    pub async fn reset(&self, graph: &Graph, steps: &[StepId]) -> Result<()> {
-        let store = crate::supervisor::store::Store::open(&self.data_root).await?;
-        let result = self.reset_each(graph, steps, &store).await;
-        store.close().await;
-        result
-    }
-
-    async fn reset_each(
-        &self,
-        graph: &Graph,
-        steps: &[StepId],
-        store: &crate::supervisor::store::Store,
-    ) -> Result<()> {
-        for step in steps {
-            let (_, version) = self.reset_one(graph, step).await?;
-            let saved = store.load_record().await.context("load the record")?;
-            let mut state = saved.clone();
-            state.steps.insert(
-                step.clone(),
-                crate::supervisor::wipe::emptied(saved.steps.get(step), version),
-            );
-            store
-                .save_record(&saved, &state)
-                .await
-                .context("save the record")?;
-        }
-        Ok(())
-    }
-
-    /// `step` invoked once with `--reset store`; its index, and the version
-    /// its emptied tree is at. Emptied, not gone: what reads it sees a new
+    /// `step` reset: invoked once with `--reset` when its program takes
+    /// the verb, else its tree deleted. Its index, and the version its
+    /// emptied tree is at. Emptied, not gone: what reads it sees a new
     /// version and runs, which is how the emptiness reaches the grid.
-    pub(crate) async fn reset_one(&self, graph: &Graph, step: &StepId) -> Result<(usize, String)> {
-        let (i, outcome) = self
-            .invoke_once(graph, step, &[crate::subprocess::RESET_FLAG, "store"])
-            .await
-            .map_err(|e| anyhow::anyhow!("reset {step}: {e}"))?;
-        let fingerprint = &graph.fingerprints[i];
-        let version = reported_version(&graph.steps[i], fingerprint, &outcome.outputs)?
-            .unwrap_or_else(|| {
-                fresh_version(fingerprint, &format!("reset-{}", uuid::Uuid::now_v7()))
-            });
-        Ok((i, version))
-    }
-
-    /// Ask each named step to bring what it wrote to this build's shape,
-    /// fetching nothing: each is invoked once with `--migrate` appended
-    /// (`step_protocol.md` § Migrate). What a step can migrate in place it
-    /// does, and reports its new version; what it cannot it answers
-    /// `needs_rerun`, which the record keeps until the step next succeeds.
-    /// One that fails is reported and the rest go on.
-    pub async fn migrate(&self, graph: &Graph, steps: &[StepId]) -> Result<Vec<Migrated>> {
-        let store = crate::supervisor::store::Store::open(&self.data_root).await?;
-        let mut out = Vec::new();
-        for step in steps {
-            let answer = match self
-                .invoke_once(graph, step, &[crate::subprocess::MIGRATE_FLAG])
-                .await
-            {
-                Ok((i, outcome)) => match record_answer(graph, i, &outcome, &store).await {
-                    Ok(()) => Ok(outcome.needs_rerun),
-                    Err(e) => Err(format!("{e:#}")),
-                },
-                Err(e) => Err(e),
-            };
-            out.push(Migrated {
-                step: step.clone(),
-                answer,
-            });
-        }
-        store.close().await;
-        Ok(out)
-    }
-
-    /// Ask every step that takes the verb to fold history nothing reads
-    /// into fewer commits and give back the disk it held, running nothing
-    /// else: each is invoked once with `--compact` appended
-    /// (`step_protocol.md` § Compact). A step that reports a version is
-    /// recorded at it, which for a fold that kept the content is the
-    /// version it had. One that fails is reported and the rest go on. The
-    /// caller holds the runner lock: nothing may read a store while its
-    /// history is folded away.
-    pub async fn compact(&self, graph: &Graph) -> Result<Vec<Compacted>> {
-        let store = crate::supervisor::store::Store::open(&self.data_root).await?;
-        let mut out = Vec::new();
-        let steps = crate::supervisor::wipe::compact_targets(graph, &[]);
-        for step in steps.iter().map(|&i| &graph.steps[i].id) {
-            let answer = match self
-                .invoke_once(graph, step, &[crate::subprocess::COMPACT_FLAG])
-                .await
-            {
-                Ok((i, outcome)) => record_answer(graph, i, &outcome, &store)
-                    .await
-                    .map_err(|e| format!("{e:#}")),
-                Err(e) => Err(e),
-            };
-            out.push(Compacted {
-                step: step.clone(),
-                answer,
-            });
-        }
-        store.close().await;
-        Ok(out)
-    }
-
-    /// `step` invoked once with `--compact`, and the version it reports.
-    pub(crate) async fn compact_one(
+    pub(crate) async fn reset_one(
         &self,
         graph: &Graph,
         step: &StepId,
-    ) -> std::result::Result<Option<String>, String> {
+        serves: Serves,
+    ) -> Result<(usize, String)> {
+        let &i = graph
+            .by_id
+            .get(step)
+            .ok_or_else(|| anyhow::anyhow!("reset {step}: no such step"))?;
+        let fingerprint = &graph.fingerprints[i];
+        let reported = if graph.steps[i].takes(Verb::Reset) {
+            let (_, outcome) = self
+                .invoke_once(graph, step, Verb::Reset, serves)
+                .await
+                .map_err(|e| anyhow::anyhow!("reset {step}: {e}"))?;
+            reported_version(&graph.steps[i], fingerprint, &outcome.outputs)?
+        } else {
+            let tree = self.data_root.join(step);
+            match std::fs::remove_dir_all(&tree) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(anyhow::Error::new(e))
+                        .with_context(|| format!("reset {step}: delete {}", tree.display()))
+                }
+            }
+            None
+        };
+        let version = reported.unwrap_or_else(|| {
+            fresh_version(fingerprint, &format!("reset-{}", uuid::Uuid::now_v7()))
+        });
+        Ok((i, version))
+    }
+
+    /// `step` invoked once with `how`'s flag: the version it reports, and
+    /// its store's size before and after when it had one.
+    pub(crate) async fn shrink_one(
+        &self,
+        graph: &Graph,
+        step: &StepId,
+        how: Shrink,
+        serves: Serves,
+    ) -> std::result::Result<(Option<String>, Option<crate::step::StoreBytes>), String> {
         let (i, outcome) = self
-            .invoke_once(graph, step, &[crate::subprocess::COMPACT_FLAG])
-            .await?;
-        reported_version(&graph.steps[i], &graph.fingerprints[i], &outcome.outputs)
-            .map_err(|e| format!("{e:#}"))
+            .invoke_once(graph, step, how.verb(), serves)
+            .await
+            .map_err(|e| e.to_string())?;
+        let version = reported_version(&graph.steps[i], &graph.fingerprints[i], &outcome.outputs)
+            .map_err(|e| format!("{e:#}"))?;
+        Ok((version, outcome.store_bytes))
+    }
+
+    /// What `step` reports when run with `verb` appended, outside any run:
+    /// its warnings when
+    /// it succeeds, its error when it does not, and `Ok(Err)` when its
+    /// process could not be started at all.
+    pub(crate) async fn invoke_verb(
+        &self,
+        graph: &Graph,
+        step: &StepId,
+        verb: Verb,
+    ) -> std::result::Result<std::result::Result<Vec<String>, String>, String> {
+        let serves = Serves {
+            requests: Vec::new(),
+            now: self.now_for(None),
+        };
+        match self.invoke_once(graph, step, verb, serves).await {
+            Ok((_, outcome)) => Ok(Ok(outcome.warnings)),
+            Err(InvokeError::NotStarted(why)) => Ok(Err(why)),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     /// One invocation of `step` with `verb` appended to its argv, outside
-    /// any run of the loop: no inputs, no retries, no stop.
+    /// any run of the loop: no retries, no stop. Its params and its inputs
+    /// go with it, as with any run.
     async fn invoke_once(
         &self,
         graph: &Graph,
         step: &StepId,
-        verb: &[&str],
-    ) -> std::result::Result<(usize, StepOutcome), String> {
+        verb: Verb,
+        serves: Serves,
+    ) -> std::result::Result<(usize, StepOutcome), InvokeError> {
         let &i = graph
             .by_id
             .get(step)
-            .ok_or_else(|| "no such step".to_string())?;
-        let spec = &graph.steps[i];
-        let StepRun::Subprocess { argv, env, .. } = &spec.run else {
-            return Err("not a subprocess step".to_string());
-        };
-        let ctx = StepCtx {
-            step_id: spec.id.clone(),
+            .ok_or_else(|| InvokeError::Failed("no such step".to_string()))?;
+        let outcome = self
+            .verb_task(
+                &graph.steps[i],
+                &graph.fingerprints[i],
+                &graph.resolved_inputs[i],
+                verb,
+                serves,
+            )
+            .await?;
+        Ok((i, outcome))
+    }
+
+    /// [`Runner::invoke_once`] of one step, owning what it needs, so the
+    /// loop can run it beside the steps it runs. An invocation of its own,
+    /// for what `serves` names. The step's `inputs` go with it, as with a
+    /// run: a verb may read what the step reads (the index's `--prepare`
+    /// checks the render stores it read).
+    pub(crate) fn verb_task(
+        &self,
+        spec: &crate::step::StepSpec,
+        fingerprint: &str,
+        inputs: &[crate::ArtifactPath],
+        verb: Verb,
+        serves: Serves,
+    ) -> impl std::future::Future<Output = std::result::Result<StepOutcome, InvokeError>> + Send + 'static
+    {
+        let spec = spec.clone();
+        let inputs = inputs.to_vec();
+        let data_root = self.data_root.clone();
+        let sink = self.sink.clone();
+        let invocation = new_invocation_id();
+        let child_env = invocation_env(&self.steps_env(), &self.models, &invocation, &serves.now);
+        sink.emit(&Event::InvocationStart {
+            step: spec.id.clone(),
+            invocation: invocation.clone(),
             group: spec.group.clone(),
-            group_type: spec.group_type.clone(),
-            function: spec.function.clone(),
-            data_root: self.data_root.clone(),
-            inputs: vec![],
-            changed_inputs: vec![],
+            verb: Some(verb),
+            requests: serves.requests,
+            now: serves.now,
+            fingerprint: fingerprint.to_string(),
             reads: BTreeMap::new(),
-            progress: StepProgress::new(spec.id.clone(), self.sink.clone()),
-            checkpoint: crate::step::CheckpointSink::disconnected(),
-            stop: StopSignal::never(),
-        };
-        let argv: Vec<String> = argv
-            .iter()
-            .cloned()
-            .chain(verb.iter().map(|a| a.to_string()))
-            .collect();
-        self.sink.emit(&Event::StepStart {
-            step: spec.id.clone(),
-            attempt: 1,
-            builtin: argv
-                .first()
-                .is_some_and(|prog| crate::config::is_datalib_step(prog)),
         });
-        let result = crate::subprocess::run_subprocess(
-            &argv,
-            env,
-            None,
-            &self.child_env,
-            1,
-            &ctx,
-            &self.sink,
-        )
-        .await;
-        let error = result.as_ref().err().map(|e| format!("{:#}", e.error));
-        let exit = match &result {
-            Ok(o) => o.exit,
-            Err(e) => e.exit,
-        };
-        self.sink.emit(&Event::StepFinish {
-            step: spec.id.clone(),
-            status: if error.is_none() {
+        async move {
+            let StepRun::Subprocess(Command {
+                argv,
+                env,
+                params,
+                network,
+            }) = &spec.run
+            else {
+                return Err(InvokeError::Failed("not a subprocess step".to_string()));
+            };
+            let ctx = StepCtx {
+                step_id: spec.id.clone(),
+                data_root,
+                inputs,
+                changed_inputs: vec![],
+                failed_inputs: vec![],
+                reads: BTreeMap::new(),
+                progress: StepProgress::new(spec.id.clone(), sink.clone()),
+                checkpoint: crate::step::CheckpointSink::disconnected(),
+                stop: StopSignal::never(),
+            };
+            let argv: Vec<String> = argv.iter().cloned().chain([verb.flag()]).collect();
+            sink.emit(&Event::StepStart {
+                step: spec.id.clone(),
+                attempt: 1,
+            });
+            let result = crate::subprocess::run_subprocess(
+                &argv,
+                env,
+                params.as_deref(),
+                *network,
+                &child_env,
+                1,
+                &ctx,
+                &sink,
+            )
+            .await;
+            let error = result.as_ref().err().map(|e| format!("{:#}", e.error));
+            let exit = match &result {
+                Ok(o) => o.exit,
+                Err(e) => e.exit,
+            };
+            let status = if error.is_none() {
                 RunState::Succeeded
             } else {
                 RunState::Failed
-            },
-            error: error.clone(),
-            exit_code: exit.and_then(|x| x.code),
-            signal: exit.and_then(|x| x.signal),
-        });
-        match result {
-            Ok(o) => Ok((i, o)),
-            Err(_) => Err(error.unwrap_or_default()),
+            };
+            sink.emit(&Event::InvocationEnd {
+                step: spec.id.clone(),
+                invocation,
+                status,
+                error: error.clone(),
+                exit_code: exit.and_then(|x| x.code),
+                signal: exit.and_then(|x| x.signal),
+                attempts: 1,
+            });
+            match result {
+                Ok(o) => Ok(o),
+                Err(e) if e.kind == FailureKind::Incompatible => {
+                    Err(InvokeError::Refused(error.unwrap_or_default()))
+                }
+                // No exit: the process never started (its program is not there).
+                Err(e) if e.exit.is_none() => {
+                    Err(InvokeError::NotStarted(error.unwrap_or_default()))
+                }
+                Err(_) => Err(InvokeError::Failed(error.unwrap_or_default())),
+            }
         }
     }
 }
 
-/// What a step answered a verb with, in the record. A step that reports a
-/// new version is recorded at it, so what reads it is stale; one that
-/// answers `needs_rerun` is marked so, and the tick treats it as due until
-/// it next succeeds. Everything else the record says of the step stands.
-async fn record_answer(
+/// Why a verb's invocation did not succeed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InvokeError {
+    /// The step refused: what it wrote is a newer program's.
+    Refused(String),
+    Failed(String),
+    /// Its process could not be started.
+    NotStarted(String),
+}
+
+impl std::fmt::Display for InvokeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InvokeError::Refused(why) | InvokeError::Failed(why) | InvokeError::NotStarted(why) => {
+                f.write_str(why)
+            }
+        }
+    }
+}
+
+/// Who a step is turned off by when it refused `--prepare`: the start of
+/// its `turned_off_by`, which the next prepare pass looks for to turn it
+/// back on.
+pub const REFUSED_PREPARE: &str = "the runner, because the step refused --prepare";
+
+/// Applies what a step reported when run with a verb appended to the
+/// loop's in-memory copy of `system/supervisor.sqlite`. A step that
+/// reports a new version is recorded at it, so what reads it is stale; one
+/// that reports `needs_rerun` is marked so, and the tick treats it as due
+/// until it next succeeds. Everything else the store says of the step
+/// stands.
+pub(crate) fn apply_verb_outcome(
     graph: &Graph,
     i: usize,
     outcome: &StepOutcome,
-    store: &crate::supervisor::store::Store,
+    state: &mut datalib_supervisor_store::record::LoopState,
 ) -> Result<()> {
     let version = reported_version(&graph.steps[i], &graph.fingerprints[i], &outcome.outputs)?;
-    let saved = store.load_record().await.context("load the record")?;
-    let mut state = saved.clone();
     let entry = state.steps.entry(graph.steps[i].id.clone()).or_default();
     if let Some(version) = version {
         entry.version = Some(version);
     }
     entry.needs_rerun |= outcome.needs_rerun;
-    if state == saved {
-        return Ok(());
-    }
-    store
-        .save_record(&saved, &state)
-        .await
-        .context("save the record")
+    Ok(())
 }
 
-/// How one step answered `--migrate`: whether it needs to run again, or
-/// why it could not answer.
+/// Why a step's `--prepare` did not succeed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Migrated {
-    pub step: StepId,
-    pub answer: std::result::Result<bool, String>,
+pub enum PrepareError {
+    /// What it wrote is a newer program's; the step is turned off until a
+    /// later `--prepare` does not refuse.
+    Refused(String),
+    Failed(String),
 }
 
-/// How one step answered `--compact`, or why it could not.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Compacted {
-    pub step: StepId,
-    pub answer: std::result::Result<(), String>,
-}
-
-/// Terminal state of one step in one run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StepStatus {
-    /// Ran to completion. `changed` = number of outputs whose version
-    /// moved relative to the previous run.
-    Succeeded {
-        changed: usize,
-    },
-    /// Wanted, but up to date: same inputs, same fingerprint as at its
-    /// last success. Checked, and current.
-    SkippedUpToDate,
-    /// An upstream step failed (or was itself blocked); not invoked.
-    Blocked {
-        on: String,
-    },
-    Failed {
-        kind: FailureKind,
-    },
-}
-
-impl StepStatus {
-    /// This status with its payload dropped — the part every reader
-    /// outside the scheduler gets, and the only part that is written
-    /// down. [`RunState`] owns the spelling.
-    pub fn state(&self) -> RunState {
-        match self {
-            StepStatus::Succeeded { .. } => RunState::Succeeded,
-            StepStatus::SkippedUpToDate => RunState::SkippedUpToDate,
-            StepStatus::Blocked { .. } => RunState::Blocked,
-            // A cancel is the one failure kind that is not a failure:
-            // the person asked for it, and the step did as asked.
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled,
-            } => RunState::Stopped,
-            StepStatus::Failed { .. } => RunState::Failed,
-        }
-    }
-    pub fn is_ok(&self) -> bool {
-        self.state().is_ok()
-    }
-}
-
+/// How one invocation's process ended, as the loop records it.
 #[derive(Debug, Clone)]
-pub struct StepReport {
-    pub id: String,
-    pub status: StepStatus,
-    /// Invocations this run (0 when skipped/blocked).
-    pub attempts: u32,
+pub(crate) struct Ended {
+    pub outcome: RunState,
+    pub failure: Option<FailureKind>,
     pub error: Option<String>,
-    /// (artifact path, version now, changed this run)
-    pub outputs: Vec<(String, String, bool)>,
+    pub exit: Option<crate::step::Exit>,
+    pub attempts: u32,
 }
 
-#[derive(Debug, Clone)]
-pub struct RunReport {
-    /// One entry per step a request reached, in topological order.
-    pub steps: Vec<StepReport>,
-}
-
-impl RunReport {
-    pub fn step(&self, id: &str) -> &StepReport {
-        self.steps
-            .iter()
-            .find(|s| s.id == id)
-            .unwrap_or_else(|| panic!("no step {id:?} in report"))
-    }
-    pub fn all_ok(&self) -> bool {
-        self.steps.iter().all(|s| s.status.is_ok())
-    }
-}
-
-impl Runner {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn finish(
-        &self,
-        graph: &Graph,
-        state: &mut Record,
-        status: &mut Option<StepStatus>,
-        i: usize,
-        st: StepStatus,
-        error: Option<String>,
+impl Ended {
+    pub fn failed(
+        kind: FailureKind,
+        error: String,
         exit: Option<crate::step::Exit>,
         attempts: u32,
-    ) {
-        let id = &graph.steps[i].id;
-        self.sink.emit(&Event::StepFinish {
-            step: id.clone(),
-            status: st.state(),
-            error: error.clone(),
-            exit_code: exit.and_then(|e| e.code),
-            signal: exit.and_then(|e| e.signal),
-        });
-        let stamp = now_stamp();
-        if let Some(run) = state.current_run.as_mut() {
-            run.states
-                .insert(id.clone(), st.state().as_str().to_string());
+    ) -> Ended {
+        Ended {
+            // A cancel is the one failure kind that is not a failure: the
+            // person asked for it, and the step did as asked.
+            outcome: match kind {
+                FailureKind::Cancelled => RunState::Stopped,
+                _ => RunState::Failed,
+            },
+            failure: Some(kind),
+            error: Some(error),
+            exit,
+            attempts,
         }
-        {
-            let run_id = state
-                .current_run
-                .as_ref()
-                .map(|r| r.run_id.clone())
-                .unwrap_or_default();
-            let entry = state.steps.entry(id.clone()).or_default();
-            let last = entry.last_run.get_or_insert_with(|| LastRun {
-                run_id: run_id.clone(),
-                started_at: stamp.clone(),
-                ..Default::default()
-            });
-            last.run_id = run_id;
-            last.finished_at = Some(stamp.clone());
-            last.status = st.state().as_str().to_string();
-            last.attempts = attempts;
-            last.error = error;
-            last.failure = match &st {
-                StepStatus::Failed { kind } => Some(*kind),
-                _ => None,
-            };
-            if matches!(st.state(), RunState::Succeeded | RunState::SkippedUpToDate) {
-                entry.last_success_at = Some(stamp);
-            }
-        }
-        *status = Some(st);
     }
 }
 
+/// A step's invocation ended: its record says how, at once, whether or not
+/// it runs again on its producer's next seal.
+pub(crate) fn record_end(state: &mut LoopState, id: &StepId, e: &Ended) {
+    let stamp = now_stamp();
+    let entry = state.steps.entry(id.clone()).or_default();
+    let last = entry.last_invocation.get_or_insert_with(|| LastInvocation {
+        started_at: stamp.clone(),
+        ..Default::default()
+    });
+    last.finished_at = Some(stamp.clone());
+    last.status = e.outcome.as_str().to_string();
+    last.attempts = e.attempts;
+    last.error = e.error.clone();
+    last.failure = e.failure;
+    if e.outcome == RunState::Succeeded {
+        entry.last_success_at = Some(stamp);
+    }
+}
+
+/// A request reached a step and ran nothing of it: it was up to date, or
+/// blocked. Its record keeps its last invocation's id, which is where the
+/// step's log is, and names the requests that reached it.
+pub(crate) fn record_unrun(
+    state: &mut LoopState,
+    id: &StepId,
+    outcome: RunState,
+    requests: Vec<String>,
+) {
+    let stamp = now_stamp();
+    let entry = state.steps.entry(id.clone()).or_default();
+    let last = entry.last_invocation.get_or_insert_with(|| LastInvocation {
+        started_at: stamp.clone(),
+        ..Default::default()
+    });
+    last.requests = requests;
+    last.finished_at = Some(stamp.clone());
+    last.status = outcome.as_str().to_string();
+    last.attempts = 0;
+    last.error = None;
+    last.failure = None;
+    if outcome == RunState::SkippedUpToDate {
+        entry.last_success_at = Some(stamp);
+    }
+}
+
+/// To the microsecond, as a request's stamps are: a reader asks whether a
+/// step started after a request opened, and the two may share a second.
 pub(crate) fn now_stamp() -> String {
-    datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs()
+    datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_micros()
 }
 
-/// Open a step's run record when the scheduler dispatches it, so a
+/// Open a step's record of its invocation as the loop starts it, so a
 /// reader can tell "running" from "not reached yet".
-pub(crate) fn mark_running(state: &mut Record, id: &StepId, stamp: &str) {
-    if let Some(run) = state.current_run.as_mut() {
-        run.states
-            .insert(id.clone(), RunState::Running.as_str().to_string());
-    }
-    let run_id = state
-        .current_run
-        .as_ref()
-        .map(|r| r.run_id.clone())
-        .unwrap_or_default();
-    state.steps.entry(id.clone()).or_default().last_run = Some(LastRun {
-        run_id,
+pub(crate) fn mark_running(
+    state: &mut LoopState,
+    id: &StepId,
+    stamp: &str,
+    invocation: &str,
+    serves: &Serves,
+) {
+    state.steps.entry(id.clone()).or_default().last_invocation = Some(LastInvocation {
+        invocation_id: invocation.to_string(),
+        requests: serves.requests.clone(),
         started_at: stamp.to_string(),
         finished_at: None,
         status: String::new(),
@@ -528,29 +558,6 @@ pub(crate) fn mark_running(state: &mut Record, id: &StepId, stamp: &str) {
         error: None,
         failure: None,
     });
-}
-
-pub(crate) fn step_summary(r: &StepReport) -> crate::events::StepSummary {
-    let failure = match &r.status {
-        StepStatus::Failed { kind } => Some(*kind),
-        _ => None,
-    };
-    crate::events::StepSummary {
-        step: r.id.clone(),
-        status: r.status.state(),
-        failure,
-        attempts: r.attempts,
-        error: r.error.clone(),
-        outputs: r
-            .outputs
-            .iter()
-            .map(|(path, version, changed)| crate::events::OutputSummary {
-                path: path.clone(),
-                version: version.clone(),
-                changed: *changed,
-            })
-            .collect(),
-    }
 }
 
 /// The version a step reported for the tree it writes, with its
@@ -594,32 +601,31 @@ pub(crate) fn fresh_version(fingerprint: &str, invocation: &str) -> String {
 /// consumer's `queued{from=<producer>}` metric — the S of USE, kept by
 /// the runner from what producers say, so no store is opened to measure
 /// it.
-pub(crate) struct QueueLedger {
-    /// Per consumer, per producer index: seals not yet consumed.
-    pending: Vec<BTreeMap<usize, Vec<Seal>>>,
+#[derive(Default)]
+pub(crate) struct ConsumerQueues {
+    /// Per consumer id, per producer id: seals not yet consumed.
+    pending: BTreeMap<String, BTreeMap<String, Vec<Seal>>>,
     /// Per consumer, per producer: the version last put on the queue,
-    /// consumed or not. A producer re-announces a seal until its
-    /// consumer has run (a checkpoint arriving mid-pass is dropped by
-    /// design), and the repeat must not count its rows twice.
-    last_seen: Vec<BTreeMap<usize, String>>,
+    /// consumed or not. A producer reports a seal again until its
+    /// consumer has run (a checkpoint arriving while the consumer runs is
+    /// dropped by design), and the repeat must not count its rows twice.
+    last_seen: BTreeMap<String, BTreeMap<String, String>>,
     /// Per consumer, per producer: the rows taken off the queue so far —
     /// the `dequeued_total{from=<producer>}` running total.
-    taken: Vec<BTreeMap<usize, u64>>,
+    taken: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Per consumer, per producer: the rows the consumer's running process
+    /// says it has read of the seals on the queue (its `read{from=…}`),
+    /// never more than they hold. Already counted in `taken` and left off
+    /// `queued`, so a process that reads one large seal for half an hour
+    /// drains its queue as it goes rather than all at once when it ends.
+    reading: BTreeMap<String, BTreeMap<String, u64>>,
 }
 
-/// One seal as the ledger keeps it: the qualified version, and the rows
+/// One seal as [`ConsumerQueues`] keeps it: the qualified version, and the rows
 /// it added if the producer counted.
 type Seal = (String, Option<u64>);
 
-impl QueueLedger {
-    pub(crate) fn new(n: usize) -> Self {
-        Self {
-            pending: vec![BTreeMap::new(); n],
-            last_seen: vec![BTreeMap::new(); n],
-            taken: vec![BTreeMap::new(); n],
-        }
-    }
-
+impl ConsumerQueues {
     pub(crate) fn sealed(
         &mut self,
         graph: &Graph,
@@ -628,25 +634,30 @@ impl QueueLedger {
         rows: Option<u64>,
         sink: &dyn EventSink,
     ) {
+        let p = &graph.steps[producer].id;
         for &c in &graph.dependents[producer] {
-            if self.last_seen[c].get(&producer).map(String::as_str) == Some(qualified) {
+            let c = &graph.steps[c].id;
+            let seen = self.last_seen.entry(c.clone()).or_default();
+            if seen.get(p).map(String::as_str) == Some(qualified) {
                 continue;
             }
-            self.last_seen[c].insert(producer, qualified.to_string());
-            self.pending[c]
-                .entry(producer)
+            seen.insert(p.clone(), qualified.to_string());
+            self.pending
+                .entry(c.clone())
+                .or_default()
+                .entry(p.clone())
                 .or_default()
                 .push((qualified.to_string(), rows));
-            self.publish(graph, c, producer, sink);
+            self.publish(c, p, sink);
         }
     }
 
-    /// A pass of `consumer` finished having read its inputs as of
+    /// A process of `consumer` finished having read its inputs as of
     /// `consumed`: every seal up to the version it read is off the queue.
-    /// A version not among the seals is one recorded before this ledger
-    /// began (a previous run's), or a producer that finished without a
+    /// A version not among the seals is one recorded before this
+    /// `ConsumerQueues` began (a previous run's), or a producer that finished without a
     /// row count; either way, if the producer is done there is nothing
-    /// more to come.
+    /// more to come. A producer the graph no longer has is left alone.
     pub(crate) fn consumed(
         &mut self,
         graph: &Graph,
@@ -655,63 +666,133 @@ impl QueueLedger {
         producer_done: impl Fn(usize) -> bool,
         sink: &dyn EventSink,
     ) {
-        let producers: Vec<usize> = self.pending[consumer].keys().copied().collect();
+        let c = &graph.steps[consumer].id;
+        let mut credited = self.reading.remove(c).unwrap_or_default();
+        let producers: Vec<String> = self
+            .pending
+            .get(c)
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
         for p in producers {
-            let out = graph.steps[p].output().as_str().to_string();
+            let Some(&pi) = graph.by_id.get(&p) else {
+                continue;
+            };
+            let out = graph.steps[pi].output().as_str().to_string();
             let Some(read) = consumed.get(&out) else {
                 continue;
             };
-            let seals = self.pending[consumer].entry(p).or_default();
+            let seals = self
+                .pending
+                .entry(c.clone())
+                .or_default()
+                .entry(p.clone())
+                .or_default();
             let read_up_to = match seals.iter().position(|(v, _)| v == read) {
                 Some(idx) => idx + 1,
-                None if producer_done(p) => seals.len(),
+                None if producer_done(pi) => seals.len(),
                 None => 0,
             };
             let rows = rows_of(seals.drain(..read_up_to));
-            *self.taken[consumer].entry(p).or_default() += rows;
-            self.publish(graph, consumer, p, sink);
+            let already = credited.remove(&p).unwrap_or(0);
+            self.take_off(c, &p, rows.saturating_sub(already));
+            self.publish(c, &p, sink);
+        }
+        for p in credited.into_keys() {
+            self.publish(c, &p, sink);
         }
     }
 
     /// A consumer found up to date read everything there was.
     pub(crate) fn cleared(&mut self, graph: &Graph, consumer: usize, sink: &dyn EventSink) {
-        let producers: Vec<usize> = self.pending[consumer].keys().copied().collect();
-        for p in producers {
-            let rows =
-                rows_of(std::mem::take(self.pending[consumer].entry(p).or_default()).into_iter());
-            *self.taken[consumer].entry(p).or_default() += rows;
-            self.publish(graph, consumer, p, sink);
+        let c = &graph.steps[consumer].id;
+        let mut credited = self.reading.remove(c).unwrap_or_default();
+        let Some(pending) = self.pending.get_mut(c) else {
+            return;
+        };
+        let emptied: Vec<(String, u64)> = pending
+            .iter_mut()
+            .map(|(p, seals)| (p.clone(), rows_of(std::mem::take(seals).into_iter())))
+            .collect();
+        for (p, rows) in emptied {
+            let already = credited.remove(&p).unwrap_or(0);
+            self.take_off(c, &p, rows.saturating_sub(already));
+            self.publish(c, &p, sink);
         }
     }
 
-    /// The same ledger over a new graph: `from_old[i]` is the index step
-    /// `i` of the new graph had in the old one. What a step the new graph
-    /// lacks had queued, or had queued for it, goes with it.
-    pub(crate) fn remap(&mut self, from_old: &[Option<usize>]) {
-        let to_new: HashMap<usize, usize> = from_old
-            .iter()
-            .enumerate()
-            .filter_map(|(new, old)| Some(((*old)?, new)))
-            .collect();
-        self.pending = remap_by_step(&mut self.pending, from_old, &to_new);
-        self.last_seen = remap_by_step(&mut self.last_seen, from_old, &to_new);
-        self.taken = remap_by_step(&mut self.taken, from_old, &to_new);
+    /// The consumer's running process says it has read `rows` of what
+    /// `producer` sealed. What it reads beyond the seals on the queue is
+    /// not on the queue, and a smaller figure than it said before takes
+    /// nothing back: `dequeued_total` only grows.
+    pub(crate) fn read(&mut self, consumer: &str, producer: &str, rows: u64, sink: &dyn EventSink) {
+        let on_queue = self
+            .pending
+            .get(consumer)
+            .and_then(|m| m.get(producer))
+            .map_or(0, |seals| rows_of(seals.iter().cloned()));
+        let read = self
+            .reading
+            .entry(consumer.to_string())
+            .or_default()
+            .entry(producer.to_string())
+            .or_default();
+        let now = rows.min(on_queue);
+        if now <= *read {
+            return;
+        }
+        let more = now - *read;
+        *read = now;
+        self.take_off(consumer, producer, more);
+        self.publish(consumer, producer, sink);
+    }
+
+    /// A process of `consumer` ended without reading its inputs to the end
+    /// (it failed or was stopped): its seals are still owed, all of them,
+    /// to the next one. What it read stays counted as taken off.
+    pub(crate) fn abandoned(&mut self, graph: &Graph, consumer: usize, sink: &dyn EventSink) {
+        let c = &graph.steps[consumer].id;
+        for p in self.reading.remove(c).unwrap_or_default().into_keys() {
+            self.publish(c, &p, sink);
+        }
+    }
+
+    fn take_off(&mut self, consumer: &str, producer: &str, rows: u64) {
+        *self
+            .taken
+            .entry(consumer.to_string())
+            .or_default()
+            .entry(producer.to_string())
+            .or_default() += rows;
     }
 
     /// Both halves of a queue: what is on it, and what has come off.
-    fn publish(&self, graph: &Graph, consumer: usize, producer: usize, sink: &dyn EventSink) {
-        let queued: u64 = self.pending[consumer]
-            .get(&producer)
+    fn publish(&self, consumer: &str, producer: &str, sink: &dyn EventSink) {
+        let queued: u64 = self
+            .pending
+            .get(consumer)
+            .and_then(|m| m.get(producer))
             .map(|seals| rows_of(seals.iter().cloned()))
+            .unwrap_or(0)
+            .saturating_sub(
+                self.reading
+                    .get(consumer)
+                    .and_then(|m| m.get(producer))
+                    .copied()
+                    .unwrap_or(0),
+            );
+        let taken = self
+            .taken
+            .get(consumer)
+            .and_then(|m| m.get(producer))
+            .copied()
             .unwrap_or(0);
-        let taken = self.taken[consumer].get(&producer).copied().unwrap_or(0);
-        let labels = BTreeMap::from([("from".to_string(), graph.steps[producer].id.clone())]);
+        let labels = BTreeMap::from([("from".to_string(), producer.to_string())]);
         for (name, value) in [
             (datalib_metrics::QUEUED, queued),
             (datalib_metrics::DEQUEUED, taken),
         ] {
             sink.emit(&Event::Metric {
-                step: graph.steps[consumer].id.clone(),
+                step: consumer.to_string(),
                 name: name.to_string(),
                 labels: labels.clone(),
                 value: value as i64,
@@ -726,92 +807,54 @@ fn rows_of(seals: impl Iterator<Item = Seal>) -> u64 {
     seals.map(|(_, n)| n.unwrap_or(0)).sum()
 }
 
-fn remap_by_step<T>(
-    v: &mut [BTreeMap<usize, T>],
-    from_old: &[Option<usize>],
-    to_new: &HashMap<usize, usize>,
-) -> Vec<BTreeMap<usize, T>> {
-    from_old
-        .iter()
-        .map(|old| {
-            let Some(o) = *old else {
-                return BTreeMap::new();
-            };
-            std::mem::take(&mut v[o])
-                .into_iter()
-                .filter_map(|(p, x)| Some((*to_new.get(&p)?, x)))
-                .collect()
-        })
-        .collect()
-}
-
-/// A fresh run id. UUID v7, so ids sort in the order the runs started
-/// while still being unique by construction — two runs pinned to the
-/// same `--now` (the tests do this) get different ids.
-pub fn new_run_id() -> String {
-    uuid::Uuid::now_v7().to_string()
-}
-
-pub(crate) async fn invoke_with_retry(
+/// One attempt at a step: one process, or one call of an in-process step.
+/// Whether it is tried again is the tick's to say. The files the step's
+/// `--prepare` named, `needs`, are put in place first.
+pub(crate) async fn invoke(
     run: &StepRun,
     ctx: StepCtx,
+    attempt: u32,
     retry: &RetryPolicy,
     sink: &Arc<dyn EventSink>,
     child_env: &BTreeMap<String, String>,
-) -> (u32, Result<StepOutcome, StepError>) {
-    let builtin = match run {
-        StepRun::Subprocess { argv, .. } => argv
-            .first()
-            .is_some_and(|prog| crate::config::is_datalib_step(prog)),
-        StepRun::InProcess(_) => false,
-    };
-    let mut attempt = 1u32;
-    loop {
-        sink.emit(&Event::StepStart {
-            step: ctx.step_id.clone(),
-            attempt,
-            builtin,
-        });
-        let res = match run {
-            StepRun::InProcess(f) => f(ctx.clone()).await,
-            StepRun::Subprocess { argv, env, params } => {
-                crate::subprocess::run_subprocess(
-                    argv,
-                    env,
-                    params.as_deref(),
-                    child_env,
-                    attempt,
-                    &ctx,
-                    sink,
-                )
-                .await
-            }
-        };
-        match res {
-            Ok(outcome) => return (attempt, Ok(outcome)),
-            Err(e) => {
-                if attempt >= retry.max_attempts(e.kind) {
-                    return (attempt, Err(e));
-                }
-                // A step interrupted mid-request can come back `transient`;
-                // retrying it would start it again after the stop.
-                let stopped = |mut e: StepError| {
-                    e.kind = FailureKind::Cancelled;
-                    (attempt, Err(e))
-                };
-                if ctx.stop.is_requested() {
-                    return stopped(e);
-                }
-                let backoff = retry.backoff * 2u32.saturating_pow(attempt - 1);
-                let mut stop = ctx.stop.clone();
-                tokio::select! {
-                    _ = tokio::time::sleep(backoff) => {}
-                    _ = stop.requested() => return stopped(e),
-                }
-                attempt += 1;
-            }
-        }
+    needs: Option<(&crate::needed_files::Models, &crate::needed_files::Needs)>,
+) -> Result<StepOutcome, StepError> {
+    sink.emit(&Event::StepStart {
+        step: ctx.step_id.clone(),
+        attempt,
+    });
+    if let Some((models, needs)) = needs {
+        crate::needed_files::put_in_place(&ctx.step_id, models, needs, &ctx.progress).await?;
     }
+    let res = match run {
+        StepRun::InProcess(f) => f(ctx.clone()).await,
+        StepRun::Subprocess(Command {
+            argv,
+            env,
+            params,
+            network,
+        }) => {
+            crate::subprocess::run_subprocess(
+                argv,
+                env,
+                params.as_deref(),
+                *network,
+                child_env,
+                attempt,
+                &ctx,
+                sink,
+            )
+            .await
+        }
+    };
+    // A step interrupted mid-request can come back `transient`; trying it
+    // again would start it after the stop.
+    res.map_err(|mut e| {
+        if ctx.stop.is_requested() && retry.max_attempts(e.kind) > 1 {
+            e.kind = FailureKind::Cancelled;
+        }
+        e
+    })
 }
 
 #[cfg(test)]
@@ -820,16 +863,12 @@ mod tests {
     struct Subset<'a>(Runner, &'a [&'a str]);
 
     impl Subset<'_> {
-        async fn run(&self, graph: &Graph) -> Result<RunReport> {
+        async fn run(&self, graph: &Graph) -> Result<Report> {
             self.0.run_roots(graph, self.1).await
         }
     }
 
-    impl RunReport {
-        fn is_absent(&self, id: &str) -> bool {
-            self.steps.iter().all(|s| s.id != id)
-        }
-    }
+    use crate::supervisor::round::Report;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Mutex;
 
@@ -876,6 +915,9 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, version)],
                         exit: None,
                         needs_rerun: false,
+                        store_bytes: None,
+                        warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -904,11 +946,11 @@ mod tests {
     }
 
     /// The fan-in index step: concatenates every input tree's files
-    /// into `unified_document_index/grid/index.txt`. Its inputs are named, not
+    /// into `unified_grid_and_search_index/grid/index.txt`. Its inputs are named, not
     /// globbed. Counts invocations and remembers `changed_inputs`.
     fn index(runs: Arc<AtomicU32>, seen_changed: Arc<Mutex<Vec<String>>>) -> StepSpec {
         StepSpec::new(
-            "unified_document_index/grid",
+            "unified_grid_and_search_index/grid",
             StepRun::in_process(move |ctx: StepCtx| {
                 let runs = runs.clone();
                 let seen_changed = seen_changed.clone();
@@ -965,7 +1007,7 @@ mod tests {
                     "email/raw",
                     "slack/rendered_md",
                     "email/rendered_md",
-                    "unified_document_index/grid",
+                    "unified_grid_and_search_index/grid",
                 ]
                 .into_iter()
                 .map(|k| (k, Arc::new(AtomicU32::new(0))))
@@ -989,7 +1031,7 @@ mod tests {
                 ),
                 render("email", self.runs["email/rendered_md"].clone()),
                 index(
-                    self.runs["unified_document_index/grid"].clone(),
+                    self.runs["unified_grid_and_search_index/grid"].clone(),
                     self.index_changed_inputs.clone(),
                 ),
             ])
@@ -1004,17 +1046,17 @@ mod tests {
     // ── streaming dispatch ────────────────────────────────────────────
     //
     // Synthetic steps only: a "producer" that checkpoints on demand and a
-    // "consumer" that counts its passes. No store, no provider, no
+    // "consumer" that counts its invocations. No store, no provider, no
     // subprocess — the scheduler's rules are what is under test, and
     // anything real would make a failure ambiguous between the two.
 
-    /// A producer that seals `checkpoints` times, re-announcing each seal
-    /// until a consumer pass has actually observed it.
+    /// A producer that seals `checkpoints` times, sending each checkpoint
+    /// again until an invocation of the consumer has actually observed it.
     ///
-    /// The re-announcing is not test scaffolding — it is what a real
-    /// producer does, and it is required by the design: a checkpoint that
-    /// arrives while the consumer is already running is **dropped**, so a
-    /// producer that announced once and waited would wait forever. Modeling
+    /// The repeating is not test scaffolding — it is what a real producer
+    /// does, and it is required by the design: a checkpoint that arrives
+    /// while the consumer is already running is **dropped**, so a
+    /// producer that sent it once and waited would wait forever. Modeling
     /// that is what makes these assertions deterministic instead of timing
     /// dependent.
     fn streaming_producer(name: &str, batches: u32, passes: Arc<AtomicU32>) -> StepSpec {
@@ -1038,6 +1080,9 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, "final")],
                         exit: None,
                         needs_rerun: false,
+                        store_bytes: None,
+                        warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -1045,7 +1090,8 @@ mod tests {
         .streams_output()
     }
 
-    /// Counts its passes; that count is the only thing the tests assert on.
+    /// Counts its invocations; that count is the only thing the tests
+    /// assert on.
     fn counting_consumer(id: &str, input: &str, passes: Arc<AtomicU32>) -> StepSpec {
         StepSpec::new(
             id.to_string(),
@@ -1064,7 +1110,7 @@ mod tests {
     }
 
     // Reads whatever `slack/raw` has written and reports a version derived
-    // from it, so an early pass over a new batch is new output.
+    // from it, so an early invocation over a new batch is new output.
     fn copying_middle() -> StepSpec {
         StepSpec::new(
             "slack/rendered",
@@ -1080,6 +1126,9 @@ mod tests {
                     outputs: vec![ArtifactState::versioned(&pat, version)],
                     exit: None,
                     needs_rerun: false,
+                    store_bytes: None,
+                    warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         )
@@ -1113,6 +1162,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "c1")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }
@@ -1122,7 +1174,7 @@ mod tests {
         let graph = Graph::build(vec![
             producer,
             counting_consumer(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 "src/rendered_md",
                 passes.clone(),
             ),
@@ -1134,9 +1186,67 @@ mod tests {
         assert_eq!(passes.load(Ordering::SeqCst), 1, "{report:#?}");
     }
 
+    /// What a running consumer says it has read comes off its queue at
+    /// once, and its process's end takes off only the rest. Guards the
+    /// three ways that could miscount: a figure larger than the queue, a
+    /// smaller figure than the one before, and a process that fails.
+    #[test]
+    fn what_a_running_consumer_reads_comes_off_its_queue_once() {
+        let noop = || StepRun::in_process(|_ctx| async { Ok(StepOutcome::default()) });
+        let graph = Graph::build(vec![
+            StepSpec::new("src/rendered_md", noop()),
+            StepSpec::new("unified_grid_and_search_index/grid", noop()).input("src/rendered_md"),
+        ])
+        .unwrap();
+        let (p, c) = (0, 1);
+        let (cid, pid) = ("unified_grid_and_search_index/grid", "src/rendered_md");
+        let rec = Recorder::default();
+        let last = |name: &str| -> Option<i64> {
+            rec.0.lock().unwrap().iter().rev().find_map(|e| match e {
+                Event::Metric {
+                    step,
+                    name: n,
+                    value,
+                    ..
+                } if step == cid && n == name => Some(*value),
+                _ => None,
+            })
+        };
+        let mut q = ConsumerQueues::default();
+        q.sealed(&graph, p, "f:v1", Some(100), &rec);
+        q.read(cid, pid, 30, &rec);
+        assert_eq!(
+            (last("queued"), last("dequeued_total")),
+            (Some(70), Some(30))
+        );
+        q.read(cid, pid, 20, &rec);
+        assert_eq!(
+            last("dequeued_total"),
+            Some(30),
+            "a smaller figure took some back"
+        );
+        q.read(cid, pid, 500, &rec);
+        assert_eq!(
+            (last("queued"), last("dequeued_total")),
+            (Some(0), Some(100))
+        );
+
+        // A failed process leaves the seal for the next, whose end takes
+        // off what it did not say it read.
+        q.abandoned(&graph, c, &rec);
+        assert_eq!(last("queued"), Some(100));
+        q.read(cid, pid, 10, &rec);
+        let consumed = HashMap::from([(pid.to_string(), "f:v1".to_string())]);
+        q.consumed(&graph, c, &consumed, |_| false, &rec);
+        assert_eq!(
+            (last("queued"), last("dequeued_total")),
+            (Some(0), Some(200))
+        );
+    }
+
     /// The S of USE, from what the producer says: each seal's rows go on
-    /// the consumer's queue, and each pass the consumer completes takes
-    /// off everything up to the version it read. The sequence is the
+    /// the consumer's queue, and each invocation the consumer completes
+    /// takes off everything up to the version it read. The sequence is the
     /// assertion — it has to rise on a seal and fall to zero once the
     /// consumer has caught up, and end at zero when the run does.
     #[tokio::test]
@@ -1167,6 +1277,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final").with_rows(5)],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1175,7 +1288,11 @@ mod tests {
         };
         let graph = Graph::build(vec![
             producer,
-            counting_consumer("unified_document_index/grid", "slack/raw", passes.clone()),
+            counting_consumer(
+                "unified_grid_and_search_index/grid",
+                "slack/raw",
+                passes.clone(),
+            ),
         ])
         .unwrap();
 
@@ -1183,7 +1300,7 @@ mod tests {
         let mut r = runner(root.path());
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
 
         let queued: Vec<i64> = rec
             .0
@@ -1196,7 +1313,7 @@ mod tests {
                     name,
                     labels,
                     value,
-                } if step == "unified_document_index/grid"
+                } if step == "unified_grid_and_search_index/grid"
                     && name == "queued"
                     && labels.get("from").map(String::as_str) == Some("slack/raw") =>
                 {
@@ -1205,8 +1322,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        // A seal re-announced while the consumer is mid-pass adds the
-        // same version again only as a metric refresh, so the exact
+        // A checkpoint sent again while the consumer runs adds the same
+        // version again only as a metric refresh, so the exact
         // sequence has repeats; what must hold is the shape.
         assert!(!queued.is_empty(), "no queued metric was published");
         assert!(
@@ -1229,14 +1346,18 @@ mod tests {
     }
 
     /// The point of the whole feature: a consumer runs *before* its
-    /// producer has finished, once per checkpoint, plus a final pass.
+    /// producer has finished, once per checkpoint, plus a last invocation.
     #[tokio::test]
     async fn a_checkpoint_dispatches_the_consumer_before_the_producer_finishes() {
         let root = tempfile::tempdir().unwrap();
         let passes = Arc::new(AtomicU32::new(0));
         let graph = Graph::build(vec![
             streaming_producer("slack", 3, passes.clone()),
-            counting_consumer("unified_document_index/grid", "slack/raw", passes.clone()),
+            counting_consumer(
+                "unified_grid_and_search_index/grid",
+                "slack/raw",
+                passes.clone(),
+            ),
         ])
         .unwrap();
 
@@ -1245,9 +1366,9 @@ mod tests {
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
-        // Three checkpoints each dispatched a pass. The fourth is the
-        // final one, which runs because the producer's real output
+        assert!(report.all_ok(), "{report:#?}");
+        // Three checkpoints each dispatched an invocation. The fourth is
+        // the last one, which runs because the producer's real output
         // version ("final") differs from the last checkpoint's.
         assert_eq!(
             passes.load(Ordering::SeqCst),
@@ -1264,16 +1385,17 @@ mod tests {
         assert_eq!(checkpoints, 3, "every checkpoint reaches the event stream");
     }
 
-    /// A chain of three. The middle step's early pass writes new output,
-    /// and that output has to reach the last step while the first is
-    /// still running: an early pass that completes is a seal for the next
-    /// hop, exactly as a checkpoint is. Without that a chain streams one
-    /// hop only -- the first consumer runs early, but nothing downstream of
-    /// it moves until it goes terminal, which is after the producer has
-    /// finished. For `ingest -> render -> grid_index` that meant no row
-    /// reached the grid until the download was over.
+    /// A chain of three. The middle step's early invocation writes new
+    /// output, and that output has to reach the last step while the first
+    /// is still running: an early invocation that completes is a seal for
+    /// the next hop, exactly as a checkpoint is. Without that a chain
+    /// streams one hop only -- the first consumer runs early, but nothing
+    /// downstream of it moves until it goes terminal, which is after the
+    /// producer has finished. For `ingest -> render ->
+    /// unified_grid_and_search_index` that means no row reaches the grid
+    /// until the download is over.
     #[tokio::test]
-    async fn an_early_pass_that_produced_output_dispatches_its_own_consumers() {
+    async fn an_early_invocation_that_produced_output_dispatches_its_own_consumers() {
         let root = tempfile::tempdir().unwrap();
         let sink_passes = Arc::new(AtomicU32::new(0));
         // How many times the sink had run by the time the producer
@@ -1282,8 +1404,8 @@ mod tests {
 
         // Two batches. After sealing each, wait (bounded, so a regression
         // fails rather than hangs) for the sink to have caught up with it.
-        // Each re-announcement is a burst, so a seal is waiting however
-        // quick the loop is: a loop that serves seals before joins starves
+        // Each repeated checkpoint is a burst, so a seal is waiting
+        // however quick the loop is: a loop that serves seals before joins starves
         // here on every machine, not only on a slow disk.
         let producer = {
             let sink_passes = sink_passes.clone();
@@ -1315,6 +1437,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1326,7 +1451,7 @@ mod tests {
             producer,
             middle,
             counting_consumer(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 "slack/rendered",
                 sink_passes.clone(),
             ),
@@ -1334,7 +1459,7 @@ mod tests {
         .unwrap();
 
         let report = runner(root.path()).run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             sink_passes_at_producer_end.load(Ordering::SeqCst) >= 2,
             "the last step ran {} time(s) before the first finished; \
@@ -1344,20 +1469,21 @@ mod tests {
     }
 
     /// A chain of three, the last step two hops from a producer still
-    /// running. Its early pass must end as a pass, not a finish: the middle
-    /// step is waiting on the next seal, so nothing the last one reads has
-    /// settled. Finishing it showed the index Succeeded under a render and
-    /// a download that both still read Running.
+    /// running. Once its early invocation ends, its row must read waiting:
+    /// the middle step is waiting on the next seal, so a step upstream of
+    /// the last one is still running or waiting. Reading it done would
+    /// show the index up to date under a render and a download that both
+    /// still read Running.
     #[tokio::test]
     async fn the_end_of_a_chain_stays_running_while_its_first_step_runs() {
         let root = tempfile::tempdir().unwrap();
         let rec = Arc::new(Recorder::default());
         let sink_passes = Arc::new(AtomicU32::new(0));
-        let finished_early = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished_early = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let ended = |events: &[Event]| {
             events.iter().any(|e| {
-                matches!(e, Event::PassEnd { step, .. } | Event::StepFinish { step, .. }
-                    if step == "unified_document_index/grid")
+                matches!(e, Event::InvocationEnd { step, .. }
+                    if step == "unified_grid_and_search_index/grid")
             })
         };
 
@@ -1374,7 +1500,7 @@ mod tests {
                         std::fs::create_dir_all(&dir).unwrap();
                         std::fs::write(dir.join("data.txt"), "batch0").unwrap();
                         // Bounded, so a regression fails rather than hangs.
-                        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                        let deadline = std::time::Instant::now() + Duration::from_secs(10);
                         let sink_ran = || {
                             let events = rec.0.lock().unwrap();
                             sink_passes.load(Ordering::SeqCst) >= 1 && ended(events.as_slice())
@@ -1383,20 +1509,30 @@ mod tests {
                             ctx.checkpoint("v0");
                             tokio::time::sleep(Duration::from_millis(2)).await;
                         }
-                        let finished = {
-                            let events = rec.0.lock().unwrap();
-                            events.iter().any(|e| {
-                                matches!(e, Event::StepFinish { step, .. }
-                                    if step == "unified_document_index/grid")
-                            })
+                        let waits = || async {
+                            let record =
+                                crate::supervisor::recorded::saved_state(&ctx.data_root).await;
+                            record
+                                .steps
+                                .get("unified_grid_and_search_index/grid")
+                                .is_some_and(|s| {
+                                    s.state
+                                        == Some(datalib_supervisor_store::state::StateKind::Waiting)
+                                })
                         };
-                        finished_early.store(finished, Ordering::SeqCst);
+                        while !waits().await && std::time::Instant::now() < deadline {
+                            tokio::time::sleep(Duration::from_millis(2)).await;
+                        }
+                        finished_early.store(!waits().await, Ordering::SeqCst);
                         std::fs::write(dir.join("data.txt"), "final").unwrap();
                         let pat = crate::ArtifactPath::parse(&ctx.step_id).unwrap();
                         Ok(StepOutcome {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1408,7 +1544,7 @@ mod tests {
             producer,
             middle,
             counting_consumer(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 "slack/rendered",
                 sink_passes.clone(),
             ),
@@ -1418,7 +1554,7 @@ mod tests {
         let mut r = runner(root.path());
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             ended(rec.0.lock().unwrap().as_slice()),
             "the last step never ran while the first was running"
@@ -1437,8 +1573,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let passes = Arc::new(AtomicU32::new(0));
         // Same producer, capability removed. One batch only: with no early
-        // dispatch its re-announce loop would never see a pass, so the
-        // producer must not depend on one.
+        // dispatch its loop that sends each checkpoint again would never
+        // see an invocation, so the producer must not depend on one.
         let mut producer = StepSpec::new(
             "slack/raw",
             StepRun::in_process(move |ctx: StepCtx| async move {
@@ -1454,13 +1590,20 @@ mod tests {
                     outputs: vec![ArtifactState::versioned(&pat, "final")],
                     exit: None,
                     needs_rerun: false,
+                    store_bytes: None,
+                    warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         );
         producer.streams_output = false;
         let graph = Graph::build(vec![
             producer,
-            counting_consumer("unified_document_index/grid", "slack/raw", passes.clone()),
+            counting_consumer(
+                "unified_grid_and_search_index/grid",
+                "slack/raw",
+                passes.clone(),
+            ),
         ])
         .unwrap();
 
@@ -1469,7 +1612,7 @@ mod tests {
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             passes.load(Ordering::SeqCst),
             1,
@@ -1486,9 +1629,10 @@ mod tests {
         );
     }
 
-    /// At most one instance of a step in flight. `grid_index` is a fan-in
-    /// that every source pokes, so two producers checkpointing at once is
-    /// the ordinary case — and a second dispatch would put two writers on
+    /// At most one instance of a step in flight.
+    /// `unified_grid_and_search_index` is a fan-in that every source's
+    /// seals start, so two producers checkpointing at once is the ordinary
+    /// case — and a second dispatch would put two writers on
     /// one tree, which single-writer-per-file forbids everywhere here.
     #[tokio::test]
     async fn two_producers_checkpointing_never_run_the_consumer_twice_at_once() {
@@ -1502,7 +1646,7 @@ mod tests {
             let max_seen = max_seen.clone();
             let passes = passes.clone();
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(move |ctx: StepCtx| {
                     let (concurrent, max_seen, passes) =
                         (concurrent.clone(), max_seen.clone(), passes.clone());
@@ -1542,6 +1686,9 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, "final")],
                         exit: None,
                         needs_rerun: false,
+                        store_bytes: None,
+                        warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )
@@ -1551,14 +1698,14 @@ mod tests {
         let graph = Graph::build(vec![chatty("slack"), chatty("email"), consumer]).unwrap();
         let report = runner(root.path()).run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             max_seen.load(Ordering::SeqCst),
             1,
             "two instances of one step ran at once; single-writer-per-file forbids it"
         );
         // Checkpoints arriving while it runs are dropped, not queued, so
-        // the pass count stays far below the 50 checkpoints emitted.
+        // the invocation count stays far below the 50 checkpoints emitted.
         let n = passes.load(Ordering::SeqCst);
         assert!(
             n < 50,
@@ -1566,20 +1713,22 @@ mod tests {
         );
     }
 
-    /// A seal that lands while the fan-in is mid-pass is not queued -- a
-    /// second instance would be a second writer on one tree -- but it is
-    /// not forgotten either: one more pass follows as soon as the current
-    /// one lands, and reads what the seal announced. Without that, rows
-    /// sealed by one source while the index was busy with another sat
-    /// there until the next seal from anyone, or the end of the run.
+    /// A seal that arrives while the fan-in runs does not start a second
+    /// instance -- that would be a second writer on one tree -- but it is
+    /// not dropped either: one more invocation starts as soon as the
+    /// current one ends, and reads what the seal reported. Without that,
+    /// rows sealed by one source while the index was busy with another
+    /// would sit there until the next seal from anyone, or the end of the
+    /// run.
     ///
     /// Two producers, forced to interleave: `email` seals only once the
-    /// fan-in is inside its pass over `slack`, and the pass holds until
-    /// that seal has been sent. Both producers then stay alive until the
-    /// fan-in has run again -- bounded, so a regression fails rather than
-    /// hangs -- and record how many passes it had made when they finished.
+    /// fan-in is inside its invocation over `slack`, and that invocation
+    /// waits until the seal has been sent. Both producers then stay alive
+    /// until the fan-in has run again -- bounded, so a regression fails
+    /// rather than hangs -- and record how many invocations it had made
+    /// when they finished.
     #[tokio::test]
-    async fn a_seal_arriving_mid_pass_gets_one_more_pass_after_it() {
+    async fn a_seal_arriving_mid_invocation_gets_one_more_invocation_after_it() {
         use std::sync::atomic::AtomicBool;
         let root = tempfile::tempdir().unwrap();
         let passes = Arc::new(AtomicU32::new(0));
@@ -1587,10 +1736,11 @@ mod tests {
         let max_seen = Arc::new(AtomicU32::new(0));
         let in_pass = Arc::new(AtomicBool::new(false));
         let email_sealed = Arc::new(AtomicBool::new(false));
-        // The fewest passes any producer had seen when it finished. The
-        // minimum, because a producer giving up its wait and finishing is
-        // itself a seal that starts a pass -- the *other* producer would
-        // then see two, and the maximum would pass for the wrong reason.
+        // The fewest invocations any producer had seen when it finished.
+        // The minimum, because a producer giving up its wait and finishing
+        // is itself a seal that starts an invocation -- the *other*
+        // producer would then see two, and the maximum would pass for the
+        // wrong reason.
         let passes_at_producers_end = Arc::new(AtomicU32::new(u32::MAX));
 
         async fn until(flag: impl Fn() -> bool) {
@@ -1626,6 +1776,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1636,7 +1789,7 @@ mod tests {
         let slack = producer("slack", always, Arc::new(AtomicBool::new(false)));
         let email = producer("email", in_pass.clone(), email_sealed.clone());
 
-        let grid_index = {
+        let index_step = {
             let (passes, concurrent, max_seen, in_pass, email_sealed) = (
                 passes.clone(),
                 concurrent.clone(),
@@ -1645,7 +1798,7 @@ mod tests {
                 email_sealed.clone(),
             );
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(move |ctx: StepCtx| {
                     let (passes, concurrent, max_seen, in_pass, email_sealed) = (
                         passes.clone(),
@@ -1657,14 +1810,15 @@ mod tests {
                     async move {
                         let now = concurrent.fetch_add(1, Ordering::SeqCst) + 1;
                         max_seen.fetch_max(now, Ordering::SeqCst);
-                        // The first pass holds until email has sealed into
-                        // it, so that seal is guaranteed to land mid-pass.
+                        // The first invocation waits until email has
+                        // sealed, so that seal is guaranteed to arrive while
+                        // it runs.
                         if passes.load(Ordering::SeqCst) == 0 {
                             in_pass.store(true, Ordering::SeqCst);
                             until(|| email_sealed.load(Ordering::SeqCst)).await;
                             // The scheduler reads the seal off a channel;
                             // give it a moment to have done so before this
-                            // pass lands.
+                            // invocation ends.
                             tokio::time::sleep(Duration::from_millis(20)).await;
                         }
                         let dir = ctx.path_str(&ctx.step_id);
@@ -1680,7 +1834,7 @@ mod tests {
             .input("email/rendered_md")
         };
 
-        let graph = Graph::build(vec![slack, email, grid_index]).unwrap();
+        let graph = Graph::build(vec![slack, email, index_step]).unwrap();
         let rec = Arc::new(Recorder::default());
         let mut r = runner(root.path());
         r.sink = rec.clone();
@@ -1688,7 +1842,7 @@ mod tests {
             .await
             .expect("the run must terminate")
             .unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         let trace: Vec<String> = rec
             .0
             .lock()
@@ -1696,7 +1850,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 Event::StepStart { step, .. } => Some(format!("start {step}")),
-                Event::StepFinish { step, .. } => Some(format!("finish {step}")),
+                Event::InvocationEnd { step, .. } => Some(format!("end {step}")),
                 Event::Checkpoint { step, version, .. } => Some(format!("seal {step} {version}")),
                 _ => None,
             })
@@ -1715,15 +1869,16 @@ mod tests {
         );
     }
 
-    /// Many seals landing while the fan-in is mid-pass collapse into
-    /// *one* follow-up pass, and that pass reads all of them. Each
-    /// producer seals once to get the fan-in started, then five more
-    /// times while it holds that first pass; when it lands, exactly one
-    /// more pass runs before the producers finish -- not one per seal,
+    /// Many seals arriving while the fan-in runs collapse into *one*
+    /// follow-up invocation, and that invocation reads all of them. Each
+    /// producer seals once to get the fan-in started, then five more times
+    /// while that first invocation waits; when it ends, exactly one more
+    /// invocation runs before the producers finish -- not one per seal,
     /// and not zero -- and the queue the runner keeps per producer goes
-    /// from everything sealed mid-pass straight to empty.
+    /// from everything sealed during the first invocation straight to
+    /// empty.
     #[tokio::test]
-    async fn seals_landing_mid_pass_collapse_into_one_follow_up_pass() {
+    async fn seals_arriving_mid_invocation_collapse_into_one_follow_up_invocation() {
         use std::sync::atomic::AtomicBool;
         const SEALS_EACH: u32 = 5;
         const ROWS_EACH: u64 = 10;
@@ -1733,13 +1888,13 @@ mod tests {
         let max_seen = Arc::new(AtomicU32::new(0));
         let in_pass = Arc::new(AtomicBool::new(false));
         let sealed = Arc::new(AtomicU32::new(0));
-        // Each producer's reading of the pass count as it finished, after
-        // giving a wrongly-owed third pass time to show up.
+        // Each producer's reading of the invocation count as it finished,
+        // after giving a wrongly started third invocation time to show up.
         let slack_saw = Arc::new(AtomicU32::new(0));
         let email_saw = Arc::new(AtomicU32::new(0));
         // Neither producer finishes until both have read the count: a
         // finishing producer publishes a new version, which rightly earns
-        // a third pass, and a sibling still reading would count it.
+        // a third invocation, and a sibling still reading would count it.
         let read = Arc::new(AtomicU32::new(0));
 
         async fn until(flag: impl Fn() -> bool) {
@@ -1770,8 +1925,8 @@ mod tests {
                         let dir = ctx.path_str(&ctx.step_id);
                         std::fs::create_dir_all(&dir).unwrap();
                         std::fs::write(dir.join("data.md"), "rows").unwrap();
-                        // One seal to start the fan-in; every other lands
-                        // while it is busy.
+                        // One seal to start the fan-in; every other
+                        // arrives while it is busy.
                         ctx.checkpoint_rows("v0", ROWS_EACH);
                         until(|| in_pass.load(Ordering::SeqCst)).await;
                         for k in 1..=SEALS_EACH {
@@ -1779,8 +1934,9 @@ mod tests {
                             sealed.fetch_add(1, Ordering::SeqCst);
                         }
                         until(|| passes.load(Ordering::SeqCst) >= 2).await;
-                        // A pass wrongly owed per seal would be dispatched
-                        // the moment the follow-up lands; give it room.
+                        // An invocation wrongly started per seal would be
+                        // dispatched the moment the follow-up ends; give it
+                        // room.
                         tokio::time::sleep(Duration::from_millis(200)).await;
                         saw.store(passes.load(Ordering::SeqCst), Ordering::SeqCst);
                         read.fetch_add(1, Ordering::SeqCst);
@@ -1790,6 +1946,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1797,7 +1956,7 @@ mod tests {
             .streams_output()
         };
 
-        let grid_index = {
+        let index_step = {
             let (passes, concurrent, max_seen, in_pass, sealed) = (
                 passes.clone(),
                 concurrent.clone(),
@@ -1806,7 +1965,7 @@ mod tests {
                 sealed.clone(),
             );
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(move |ctx: StepCtx| {
                     let (passes, concurrent, max_seen, in_pass, sealed) = (
                         passes.clone(),
@@ -1822,7 +1981,7 @@ mod tests {
                             in_pass.store(true, Ordering::SeqCst);
                             until(|| sealed.load(Ordering::SeqCst) >= 2 * SEALS_EACH).await;
                             // The seals cross a channel; let the scheduler
-                            // read every one before this pass lands.
+                            // read every one before this invocation ends.
                             tokio::time::sleep(Duration::from_millis(20)).await;
                         }
                         let dir = ctx.path_str(&ctx.step_id);
@@ -1841,7 +2000,7 @@ mod tests {
         let graph = Graph::build(vec![
             producer("slack", slack_saw.clone()),
             producer("email", email_saw.clone()),
-            grid_index,
+            index_step,
         ])
         .unwrap();
         let rec = Arc::new(Recorder::default());
@@ -1851,7 +2010,7 @@ mod tests {
             .await
             .expect("the run must terminate")
             .unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             max_seen.load(Ordering::SeqCst),
             1,
@@ -1867,11 +2026,11 @@ mod tests {
         }
 
         // The queue the runner keeps per producer: every seal piles on
-        // while the fan-in is busy, and the one follow-up pass takes the
-        // whole pile off in a single step. (The first pass landing may
-        // take its own starting seal off first, for the producer whose
-        // seal dispatched it -- so the pile just before the drain is
-        // at least the mid-pass seals, not exactly all of them.)
+        // while the fan-in is busy, and the one follow-up invocation takes
+        // the whole pile off in a single step. (The first invocation, as it
+        // ends, may take its own starting seal off first, for the producer
+        // whose seal dispatched it -- so the pile just before the drain is
+        // at least the seals sent while it ran, not exactly all of them.)
         let events = rec.0.lock().unwrap();
         for producer in ["slack/rendered_md", "email/rendered_md"] {
             let mut queued: Vec<i64> = events
@@ -1882,7 +2041,7 @@ mod tests {
                         name,
                         labels,
                         value,
-                    } if step == "unified_document_index/grid"
+                    } if step == "unified_grid_and_search_index/grid"
                         && name == "queued"
                         && labels.get("from").map(String::as_str) == Some(producer) =>
                     {
@@ -1913,7 +2072,7 @@ mod tests {
                         name,
                         labels,
                         value,
-                    } if step == "unified_document_index/grid"
+                    } if step == "unified_grid_and_search_index/grid"
                         && name == datalib_metrics::DEQUEUED
                         && labels.get("from").map(String::as_str) == Some(producer) =>
                     {
@@ -1940,12 +2099,13 @@ mod tests {
         }
     }
 
-    /// A streaming pass must not wait behind `parallelism`. With every
+    /// A streaming consumer's invocation must not wait behind
+    /// `parallelism`. With every
     /// ordinary slot occupied by producers, a consumer that competed for
     /// those slots would never run — losing the whole point of the
     /// feature in exactly the case it exists for.
     #[tokio::test]
-    async fn a_streaming_pass_runs_even_when_every_ordinary_slot_is_busy() {
+    async fn a_streaming_consumer_runs_even_when_every_ordinary_slot_is_busy() {
         let root = tempfile::tempdir().unwrap();
         let passes = Arc::new(AtomicU32::new(0));
 
@@ -1965,8 +2125,8 @@ mod tests {
                         let dir = ctx.path_str(&ctx.step_id);
                         std::fs::create_dir_all(&dir).unwrap();
                         std::fs::write(dir.join("data.txt"), "x").unwrap();
-                        // Hold the ordinary slot until the streaming pass
-                        // has actually run. If streaming competed for these
+                        // Hold the ordinary slot until the streaming
+                        // consumer has actually run. If streaming competed for these
                         // slots, this would never return.
                         while ran.load(Ordering::SeqCst) == 0 {
                             tokio::time::sleep(Duration::from_millis(2)).await;
@@ -1977,7 +2137,7 @@ mod tests {
             ));
         }
         specs.push(counting_consumer(
-            "unified_document_index/grid",
+            "unified_grid_and_search_index/grid",
             "slack/raw",
             passes.clone(),
         ));
@@ -1990,14 +2150,14 @@ mod tests {
             .expect("a streaming pass competing for ordinary slots would deadlock here")
             .unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             passes.load(Ordering::SeqCst) >= 2,
             "the consumer must have run early, while all four slots were held"
         );
     }
 
-    /// The `render -> grid_index` shape specifically: several producers
+    /// The `render -> unified_grid_and_search_index` shape specifically: several producers
     /// that both checkpoint *and* finish at about the same moment.
     ///
     /// Two different code paths can make the fan-in ready — a checkpoint
@@ -2036,6 +2196,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2043,11 +2206,11 @@ mod tests {
             .streams_output()
         };
 
-        let grid_index = {
+        let index_step = {
             let (concurrent, max_seen, passes) =
                 (concurrent.clone(), max_seen.clone(), passes.clone());
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(move |ctx: StepCtx| {
                     let (concurrent, max_seen, passes) =
                         (concurrent.clone(), max_seen.clone(), passes.clone());
@@ -2072,7 +2235,7 @@ mod tests {
         let graph = Graph::build(vec![
             render("slack", barrier.clone()),
             render("email", barrier),
-            grid_index,
+            index_step,
         ])
         .unwrap();
         let report = tokio::time::timeout(Duration::from_secs(10), runner(root.path()).run(&graph))
@@ -2080,14 +2243,14 @@ mod tests {
             .expect("the fan-in must not deadlock when both producers finish together")
             .unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             max_seen.load(Ordering::SeqCst),
             1,
             "two instances of the fan-in ran at once; it writes one store, \
              and single-writer-per-file forbids that"
         );
-        // It has to actually run: the final pass sees "final", which no
+        // It has to actually run: the last invocation sees "final", which no
         // checkpoint reported, so the index is never left stale.
         assert!(
             passes.load(Ordering::SeqCst) >= 1,
@@ -2096,14 +2259,15 @@ mod tests {
         let idx = report
             .steps
             .iter()
-            .find(|s| s.id == "unified_document_index/grid")
+            .find(|s| s.step == "unified_grid_and_search_index/grid")
             .unwrap();
-        assert!(idx.status.is_ok(), "{:?}", idx.status);
-        // And the pass that followed the first one read *both* finals:
+        assert!(idx.outcome.is_ok(), "{:?}", idx.outcome);
+        // And the invocation that followed the first one read *both* finals:
         // the second producer's finish arrived while the fan-in was busy
-        // with the first's, and held-back is not the same as dropped.
-        let st = crate::supervisor::record::recorded(root.path()).await;
-        let read = &st.steps["unified_document_index/grid"].reads;
+        // with the first's, and not starting at once is not the same as
+        // dropping it.
+        let st = crate::supervisor::recorded::saved_state(root.path()).await;
+        let read = &st.steps["unified_grid_and_search_index/grid"].reads;
         for producer in ["slack/rendered_md", "email/rendered_md"] {
             assert!(
                 read.get(producer).is_some_and(|v| v.ends_with(":final")),
@@ -2115,7 +2279,7 @@ mod tests {
     /// A producer *finishing* should start the fan-in, not just a
     /// checkpoint from one.
     ///
-    /// With several renders feeding `grid_index`, the fast ones are done
+    /// With several renders feeding `unified_grid_and_search_index`, the fast ones are done
     /// long before the slow one. Waiting for `remaining_deps` to reach zero
     /// means none of their documents reach the grid until the slowest
     /// source finishes — which for a mirror with one big source is nearly
@@ -2144,6 +2308,9 @@ mod tests {
                     outputs: vec![ArtifactState::versioned(&pat, "fast-v1")],
                     exit: None,
                     needs_rerun: false,
+                    store_bytes: None,
+                    warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         )
@@ -2160,8 +2327,9 @@ mod tests {
                         let dir = ctx.path_str(&ctx.step_id);
                         std::fs::create_dir_all(&dir).unwrap();
                         std::fs::write(dir.join("data.md"), "rows").unwrap();
-                        // Stay running until the fan-in has had a pass, so
-                        // the assertion does not depend on sleep lengths.
+                        // Stay running until the fan-in has had an
+                        // invocation, so the assertion does not depend on
+                        // sleep lengths.
                         for _ in 0..400 {
                             if passes.load(Ordering::SeqCst) > 0 {
                                 break;
@@ -2174,6 +2342,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "slow-v1")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2181,11 +2352,11 @@ mod tests {
             .streams_output()
         };
 
-        let grid_index = {
+        let index_step = {
             let (slow_done, ran_early, passes) =
                 (slow_done.clone(), ran_early.clone(), passes.clone());
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(move |ctx: StepCtx| {
                     let (slow_done, ran_early, passes) =
                         (slow_done.clone(), ran_early.clone(), passes.clone());
@@ -2206,13 +2377,13 @@ mod tests {
             .input("slow/rendered_md")
         };
 
-        let graph = Graph::build(vec![fast, slow, grid_index]).unwrap();
+        let graph = Graph::build(vec![fast, slow, index_step]).unwrap();
         let report = tokio::time::timeout(Duration::from_secs(15), runner(root.path()).run(&graph))
             .await
             .expect("the fan-in never ran, so the slow producer never returned")
             .unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             ran_early.load(std::sync::atomic::Ordering::SeqCst),
             "the fan-in waited for every producer: a source that finished early \
@@ -2236,6 +2407,9 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, version)],
                         exit: None,
                         needs_rerun: false,
+                        store_bytes: None,
+                        warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -2246,38 +2420,43 @@ mod tests {
         spec
     }
 
-    /// A source's own steps finish while another source is still running,
-    /// and the fan-in that reads them all finishes last. The qmd steps had
+    /// Whether the loop's saved record says `step` is done for now: up to
+    /// date, its last outcome `outcome`, and serving no request.
+    async fn recorded_done(root: &std::path::Path, step: &str, outcome: &str) -> bool {
+        let record = crate::supervisor::recorded::saved_state(root).await;
+        record.steps.get(step).is_some_and(|s| {
+            s.state == Some(datalib_supervisor_store::state::StateKind::Fresh)
+                && s.requests.is_empty()
+                && s.last_invocation
+                    .as_ref()
+                    .is_some_and(|l| l.status == outcome)
+        })
+    }
+
+    /// A source's own steps are done while another source is still running,
+    /// and the fan-in that reads them all runs last. The search steps had
     /// a fan-in upstream of them, and every source's search steps read
     /// Running until the slowest source in the sync was done.
     #[tokio::test]
     async fn a_sources_steps_finish_before_a_slower_source_and_the_fan_in_after() {
         let root = tempfile::tempdir().unwrap();
         let rec = Arc::new(Recorder::default());
-        let finished = |rec: &Recorder, id: &str| {
-            rec.0
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|e| matches!(e, Event::StepFinish { step, .. } if step == id))
-        };
         let saw_fast_finish = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let slow = {
-            let (rec, saw) = (rec.clone(), saw_fast_finish.clone());
+            let saw = saw_fast_finish.clone();
             StepSpec::new(
                 "slow/render",
                 StepRun::in_process(move |ctx: StepCtx| {
-                    let (rec, saw) = (rec.clone(), saw.clone());
+                    let saw = saw.clone();
                     async move {
                         // Bounded, so a regression fails rather than hangs.
-                        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-                        while !finished(&rec, "fast/keyword")
-                            && std::time::Instant::now() < deadline
-                        {
+                        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                        let done = || recorded_done(&ctx.data_root, "fast/keyword", "succeeded");
+                        while !done().await && std::time::Instant::now() < deadline {
                             tokio::time::sleep(Duration::from_millis(2)).await;
                         }
-                        saw.store(finished(&rec, "fast/keyword"), Ordering::SeqCst);
+                        saw.store(done().await, Ordering::SeqCst);
                         let dir = ctx.path_str(&ctx.step_id);
                         std::fs::create_dir_all(&dir).unwrap();
                         let pat = crate::ArtifactPath::parse(&ctx.step_id).unwrap();
@@ -2285,6 +2464,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "slow-v1")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2296,7 +2478,7 @@ mod tests {
             slow,
             quick("slow/keyword", &["slow/render"]),
             quick(
-                "unified_document_index/qmd",
+                "unified_grid_and_search_index/index",
                 &["fast/keyword", "slow/keyword"],
             ),
         ])
@@ -2305,7 +2487,7 @@ mod tests {
         let mut r = runner(root.path());
         r.sink = rec.clone();
         let report = r.run(&graph).await.unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert!(
             saw_fast_finish.load(Ordering::SeqCst),
             "fast/keyword had not finished when the slow source did: a source's own \
@@ -2317,50 +2499,44 @@ mod tests {
             .unwrap()
             .iter()
             .filter_map(|e| match e {
-                Event::StepFinish { step, .. } => Some(step.clone()),
+                Event::InvocationEnd { step, .. } => Some(step.clone()),
                 _ => None,
             })
             .collect();
         assert_eq!(
             finishes.last().map(String::as_str),
-            Some("unified_document_index/qmd"),
+            Some("unified_grid_and_search_index/index"),
             "{finishes:?}"
         );
     }
 
     /// A step with nothing to do says so once nothing above it can still
-    /// change, not when the sync ends. A skipped step's row settled only
-    /// when the request closed, so it read Running behind the slowest
-    /// source in the sync.
+    /// change, not when the sync ends. Guards against a skipped step's row
+    /// getting its final state only when the request closed, so it read
+    /// Running behind the slowest source in the sync.
     #[tokio::test]
     async fn a_skipped_step_reports_before_a_slower_source_finishes() {
         let root = tempfile::tempdir().unwrap();
-        let rec = Arc::new(Recorder::default());
-        let skipped = |rec: &Recorder, id: &str| {
-            rec.0.lock().unwrap().iter().any(|e| {
-                matches!(e, Event::StepFinish { step, status, .. }
-                    if step == id && *status == RunState::SkippedUpToDate)
-            })
-        };
         let saw_skip = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let second_run = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
         let slow = {
-            let (rec, saw, second) = (rec.clone(), saw_skip.clone(), second_run.clone());
+            let (saw, second) = (saw_skip.clone(), second_run.clone());
             StepSpec::new(
                 "slow/render",
                 StepRun::in_process(move |ctx: StepCtx| {
-                    let (rec, saw, second) = (rec.clone(), saw.clone(), second.clone());
+                    let (saw, second) = (saw.clone(), second.clone());
                     async move {
                         if second.load(Ordering::SeqCst) {
                             // Bounded, so a regression fails rather than hangs.
-                            let deadline = std::time::Instant::now() + Duration::from_secs(2);
-                            while !skipped(&rec, "fast/keyword")
-                                && std::time::Instant::now() < deadline
-                            {
+                            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                            let skipped = || {
+                                recorded_done(&ctx.data_root, "fast/keyword", "skipped_up_to_date")
+                            };
+                            while !skipped().await && std::time::Instant::now() < deadline {
                                 tokio::time::sleep(Duration::from_millis(2)).await;
                             }
-                            saw.store(skipped(&rec, "fast/keyword"), Ordering::SeqCst);
+                            saw.store(skipped().await, Ordering::SeqCst);
                         }
                         let dir = ctx.path_str(&ctx.step_id);
                         std::fs::create_dir_all(&dir).unwrap();
@@ -2369,6 +2545,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "slow-v1")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2382,16 +2561,15 @@ mod tests {
         .unwrap();
 
         let first = runner(root.path()).run(&graph).await.unwrap();
-        assert!(first.steps.iter().all(|s| s.status.is_ok()), "{first:#?}");
+        assert!(first.all_ok(), "{first:#?}");
 
         second_run.store(true, Ordering::SeqCst);
-        let mut r = runner(root.path());
-        r.sink = rec.clone();
+        let r = runner(root.path());
         let report = r.run(&graph).await.unwrap();
         assert!(
             matches!(
-                report.step("fast/keyword").status,
-                StepStatus::SkippedUpToDate
+                report.step("fast/keyword").outcome,
+                RunState::SkippedUpToDate
             ),
             "{report:#?}"
         );
@@ -2404,10 +2582,10 @@ mod tests {
     /// A second run where nothing moved must not run the fan-in at all.
     ///
     /// This is the steady-state case, and it is the one streaming can
-    /// quietly ruin: if an early pass leaves the consumer's recorded
+    /// quietly ruin: if an early invocation leaves the consumer's recorded
     /// `reads` incomplete, the next run sees the missing entries as
     /// movement and re-runs the consumer once per producer — every run,
-    /// forever, each pass reading nothing.
+    /// forever, each invocation reading nothing.
     #[tokio::test]
     async fn a_second_run_with_nothing_moved_does_not_run_the_fan_in() {
         let root = tempfile::tempdir().unwrap();
@@ -2426,6 +2604,9 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, "stable")],
                         exit: None,
                         needs_rerun: false,
+                        store_bytes: None,
+                        warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )
@@ -2437,7 +2618,7 @@ mod tests {
                 producer("b"),
                 producer("c"),
                 counting_consumer(
-                    "unified_document_index/grid",
+                    "unified_grid_and_search_index/grid",
                     "a/rendered_md",
                     passes.clone(),
                 )
@@ -2448,12 +2629,12 @@ mod tests {
         };
 
         let r1 = runner(root.path()).run(&build()).await.unwrap();
-        assert!(r1.steps.iter().all(|s| s.status.is_ok()), "{r1:#?}");
+        assert!(r1.all_ok(), "{r1:#?}");
         let after_first = passes.load(Ordering::SeqCst);
         assert!(after_first >= 1, "the fan-in never ran on the first run");
 
         let r2 = runner(root.path()).run(&build()).await.unwrap();
-        assert!(r2.steps.iter().all(|s| s.status.is_ok()), "{r2:#?}");
+        assert!(r2.all_ok(), "{r2:#?}");
         assert_eq!(
             passes.load(Ordering::SeqCst),
             after_first,
@@ -2463,35 +2644,36 @@ mod tests {
         let idx = r2
             .steps
             .iter()
-            .find(|s| s.id == "unified_document_index/grid")
+            .find(|s| s.step == "unified_grid_and_search_index/grid")
             .unwrap();
         assert!(
-            matches!(idx.status, StepStatus::SkippedUpToDate),
+            matches!(idx.outcome, RunState::SkippedUpToDate),
             "expected the fan-in to be skipped up-to-date, got {:?}",
-            idx.status
+            idx.outcome
         );
     }
 
     /// A step may only claim to have consumed what it could actually see.
     ///
-    /// This is the shape that lost a whole source. An early pass of the
-    /// consumer starts, and a producer it has not read yet *finishes while
-    /// that pass is running*. If the pass records its `reads` from
-    /// whatever is current when it lands, it claims that producer's final
-    /// version — a version it never read. The final pass then finds nothing
-    /// changed, is skipped up-to-date, and that producer's documents are
-    /// simply absent from the index.
+    /// This is the shape that lost a whole source. An early invocation of
+    /// the consumer starts, and a producer it has not read yet *finishes
+    /// while that invocation is running*. If the invocation records its
+    /// `reads` from whatever is current when it ends, it claims that
+    /// producer's final version — a version it never read. The last
+    /// invocation then finds nothing changed, is skipped up-to-date, and
+    /// that producer's documents are simply absent from the index.
     ///
     /// The fixture pipeline caught it two runs in six. This one is
     /// deterministic: the interleaving is forced, not raced.
     #[tokio::test]
-    async fn a_pass_may_not_claim_a_producer_that_finished_after_it_started() {
+    async fn an_invocation_may_not_claim_a_producer_that_finished_after_it_started() {
         let root = tempfile::tempdir().unwrap();
-        // Set when the consumer's first pass begins; `late` waits for it, so
-        // the consumer is guaranteed to be mid-pass when `late` finishes.
+        // Set when the consumer's first invocation begins; `late` waits for
+        // it, so the consumer is guaranteed to be running when `late`
+        // finishes.
         let consumer_running = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let late_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        // Did `late`'s output exist on each pass? The last entry is what
+        // Did `late`'s output exist on each invocation? The last entry is what
         // matters: by the end, the consumer must have seen it.
         let saw_late = Arc::new(Mutex::new(Vec::<bool>::new()));
 
@@ -2515,6 +2697,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "early-final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2522,8 +2707,9 @@ mod tests {
             .streams_output()
         };
 
-        // Writes nothing until the consumer is already mid-pass, then
-        // finishes. Its output therefore cannot have been read by that pass.
+        // Writes nothing until the consumer is already running, then
+        // finishes. Its output therefore cannot have been read by that
+        // invocation.
         let late = {
             let (consumer_running, late_done) = (consumer_running.clone(), late_done.clone());
             StepSpec::new(
@@ -2544,6 +2730,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "late-final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2558,7 +2747,7 @@ mod tests {
                 saw_late.clone(),
             );
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(move |ctx: StepCtx| {
                     let (consumer_running, late_done, saw_late) = (
                         consumer_running.clone(),
@@ -2567,13 +2756,14 @@ mod tests {
                     );
                     async move {
                         // Read *first*, before `late` is unblocked: that is
-                        // the whole point. On the first pass this sees
-                        // nothing from `late`, which is the truth the pass
-                        // must not then contradict.
+                        // the whole point. On the first invocation this
+                        // sees nothing from `late`, which is the truth the
+                        // invocation must not then contradict.
                         let seen = ctx.path_str("late/rendered_md").join("data.md").is_file();
                         saw_late.lock().unwrap().push(seen);
                         // Now let `late` run, and stay alive until it has
-                        // finished, so this pass spans its completion. That
+                        // finished, so this invocation spans its
+                        // completion. That
                         // is what creates the false claim.
                         consumer_running.store(true, std::sync::atomic::Ordering::SeqCst);
                         for _ in 0..500 {
@@ -2598,7 +2788,7 @@ mod tests {
             .await
             .expect("deadlock")
             .unwrap();
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
 
         let passes = saw_late.lock().unwrap().clone();
         assert!(
@@ -2610,12 +2800,11 @@ mod tests {
         );
     }
 
-    /// The pleasing half of the design: an early pass records its
-    /// `reads` the ordinary way, so the final pass meets the
-    /// existing staleness predicate and is *skipped* when nothing moved
-    /// after the last checkpoint. Streaming is the same rules, earlier.
+    /// An early invocation records its `reads` the ordinary way, so the
+    /// last invocation meets the existing staleness predicate and is
+    /// *skipped* when nothing moved after the last checkpoint. Streaming is the same rules, earlier.
     #[tokio::test]
-    async fn the_final_pass_is_skipped_when_the_last_checkpoint_saw_everything() {
+    async fn the_final_invocation_is_skipped_when_the_last_checkpoint_saw_everything() {
         let root = tempfile::tempdir().unwrap();
         let passes = Arc::new(AtomicU32::new(0));
 
@@ -2640,6 +2829,9 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "v-final")],
                             exit: None,
                             needs_rerun: false,
+                            store_bytes: None,
+                            warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }
@@ -2649,12 +2841,16 @@ mod tests {
 
         let graph = Graph::build(vec![
             producer,
-            counting_consumer("unified_document_index/grid", "slack/raw", passes.clone()),
+            counting_consumer(
+                "unified_grid_and_search_index/grid",
+                "slack/raw",
+                passes.clone(),
+            ),
         ])
         .unwrap();
         let report = runner(root.path()).run(&graph).await.unwrap();
 
-        assert!(report.steps.iter().all(|s| s.status.is_ok()), "{report:#?}");
+        assert!(report.all_ok(), "{report:#?}");
         assert_eq!(
             passes.load(Ordering::SeqCst),
             1,
@@ -2663,12 +2859,12 @@ mod tests {
         let consumer = report
             .steps
             .iter()
-            .find(|s| s.id == "unified_document_index/grid")
+            .find(|s| s.step == "unified_grid_and_search_index/grid")
             .unwrap();
         assert!(
-            matches!(consumer.status, StepStatus::Succeeded { .. }),
+            matches!(consumer.outcome, RunState::Succeeded),
             "its one pass is its outcome, got {:?}",
-            consumer.status
+            consumer.outcome
         );
     }
 
@@ -2685,16 +2881,19 @@ mod tests {
             "slack/rendered_md",
             "email/raw",
             "email/rendered_md",
-            "unified_document_index/grid",
+            "unified_grid_and_search_index/grid",
         ] {
             assert_eq!(fx.run_count(id), 1, "{id} should have run once");
             assert!(
-                matches!(rep1.step(id).status, StepStatus::Succeeded { .. }),
+                matches!(rep1.step(id).outcome, RunState::Succeeded),
                 "{id}: {:?}",
-                rep1.step(id).status
+                rep1.step(id).outcome
             );
         }
-        let idx = fx.root.path().join("unified_document_index/grid/index.txt");
+        let idx = fx
+            .root
+            .path()
+            .join("unified_grid_and_search_index/grid/index.txt");
         assert_eq!(
             std::fs::read_to_string(&idx).unwrap(),
             "EMAIL V1\nSLACK V1\n"
@@ -2710,64 +2909,79 @@ mod tests {
         assert_eq!(fx.run_count("slack/rendered_md"), 1, "render must skip");
         assert_eq!(fx.run_count("email/rendered_md"), 1, "render must skip");
         assert_eq!(
-            fx.run_count("unified_document_index/grid"),
+            fx.run_count("unified_grid_and_search_index/grid"),
             1,
             "index must skip"
         );
         assert_eq!(
-            rep2.step("slack/rendered_md").status,
-            StepStatus::SkippedUpToDate
+            rep2.step("slack/rendered_md").outcome,
+            RunState::SkippedUpToDate
         );
         assert_eq!(
-            rep2.step("unified_document_index/grid").status,
-            StepStatus::SkippedUpToDate
+            rep2.step("unified_grid_and_search_index/grid").outcome,
+            RunState::SkippedUpToDate
         );
     }
 
-    /// The run record is the only thing that makes a run visible to
-    /// anyone who did not spawn it — a terminal `datalib-dag` and the
-    /// UI's worker write the same file, so the UI can show either. Its
-    /// id is the one the caller chose, so the run store (keyed by the
-    /// same id) and the record describe the same run.
+    /// The record names each step's last invocation by the id the event
+    /// stream (and so the run store) announced it under, so the Manage
+    /// screen's log link finds its lines; and a pinned "now" is the one
+    /// every invocation is handed.
     #[tokio::test]
-    async fn the_run_id_is_the_one_handed_to_the_steps() {
+    async fn the_invocation_the_record_names_is_the_one_the_stream_announced() {
         let fx = Fixture::new();
         let g = fx.graph();
         let pinned = "2026-08-31T12:34:56+02:00";
-        let r = runner(fx.root.path()).child_env(BTreeMap::from([
-            (crate::subprocess::ENV_NOW.to_string(), pinned.to_string()),
-            (
-                crate::subprocess::ENV_RUN_ID.to_string(),
-                "run-abc".to_string(),
-            ),
-        ]));
+        let seen = Arc::new(Recorder::default());
+        let r = runner(fx.root.path())
+            .pin_now(Some(pinned.to_string()))
+            .sink(seen.clone());
         assert!(r.run(&g).await.unwrap().all_ok());
 
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
-        let run = st.current_run.expect("a run leaves a record");
-        assert_eq!(run.run_id, "run-abc");
-        assert_eq!(run.started_at, pinned);
+        let started: Vec<(String, String, String)> = seen
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::InvocationStart {
+                    step,
+                    invocation,
+                    now,
+                    ..
+                } => Some((step.clone(), invocation.clone(), now.clone())),
+                _ => None,
+            })
+            .collect();
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
+        for (step, invocation, now) in &started {
+            assert_eq!(now, pinned, "{step}: a pinned now is every invocation's");
+            let last = st.steps[step].last_invocation.as_ref().unwrap();
+            assert_eq!(&last.invocation_id, invocation, "{step}");
+            assert_eq!(last.requests.len(), 1, "{step}: the one request it served");
+        }
+        assert_eq!(started.len(), g.steps.len());
     }
 
-    /// Without a caller-chosen id the runner mints one, and two runs
-    /// pinned to the same clock still get different ids.
+    /// Two runs pinned to the same clock still give every invocation an
+    /// id of its own.
     #[tokio::test]
-    async fn a_run_without_a_given_id_mints_a_unique_one() {
+    async fn every_invocation_gets_an_id_of_its_own() {
         let fx = Fixture::new();
         let g = fx.graph();
         let mut ids = Vec::new();
-        for _ in 0..2 {
-            let r = runner(fx.root.path()).child_env(BTreeMap::from([(
-                crate::subprocess::ENV_NOW.to_string(),
-                "2026-08-31T12:34:56+02:00".to_string(),
-            )]));
+        for content in ["slack v1", "slack v2"] {
+            *fx.slack_content.lock().unwrap() = content.to_string();
+            let r = runner(fx.root.path()).pin_now(Some("2026-08-31T12:34:56+02:00".to_string()));
             assert!(r.run(&g).await.unwrap().all_ok());
             ids.push(
-                crate::supervisor::record::recorded(fx.root.path())
+                crate::supervisor::recorded::saved_state(fx.root.path())
                     .await
-                    .current_run
+                    .steps["slack/raw"]
+                    .last_invocation
+                    .clone()
                     .unwrap()
-                    .run_id,
+                    .invocation_id,
             );
         }
         assert_ne!(ids[0], ids[1]);
@@ -2781,38 +2995,26 @@ mod tests {
         let r = runner(fx.root.path());
         assert!(r.run(&g).await.unwrap().all_ok());
 
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
-        let run = st.current_run.expect("a run leaves a record");
-        assert!(run.finished_at.is_some(), "a completed run is closed");
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let every: Vec<&str> = g.steps.iter().map(|s| s.id.as_str()).collect();
         for id in &every {
-            assert_eq!(
-                run.states.get(*id).map(String::as_str),
-                Some("succeeded"),
-                "{id} has no state in the run record"
-            );
-        }
-
-        for id in &every {
-            let last = st.steps[*id].last_run.as_ref().expect("{id}: no last_run");
+            let last = st.steps[*id]
+                .last_invocation
+                .as_ref()
+                .expect("{id}: no last_invocation");
             assert_eq!(last.status, "succeeded");
             assert!(last.finished_at.is_some());
             assert!(!last.started_at.is_empty());
         }
 
         // Second run: everything downstream is up to date, and a skip is
-        // a terminal state like any other — the record says so rather
-        // than leaving last run's answer in place.
+        // a terminal state like any other — the loop's store says so
+        // rather than leaving last run's state in place.
         assert!(r.run(&g).await.unwrap().all_ok());
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
-        let run = st.current_run.expect("second run recorded");
-        assert_eq!(
-            run.states["slack/rendered_md"], "skipped_up_to_date",
-            "a skipped step is recorded as skipped, not left as succeeded"
-        );
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         assert_eq!(
             st.steps["slack/rendered_md"]
-                .last_run
+                .last_invocation
                 .as_ref()
                 .unwrap()
                 .status,
@@ -2820,8 +3022,8 @@ mod tests {
         );
     }
 
-    /// A failure has to be legible without reading the log: the record
-    /// carries the status, the attempt count and the message.
+    /// A failure has to be legible without reading the log: the step's
+    /// `last_run` carries the status, the attempt count and the message.
     #[tokio::test]
     async fn a_failed_step_records_its_error_and_blocks_its_dependent() {
         let fx = Fixture::new();
@@ -2843,7 +3045,7 @@ mod tests {
             ),
             failing,
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(|_ctx| async { Ok(StepOutcome::default()) }),
             )
             .input("email/rendered_md"),
@@ -2851,27 +3053,26 @@ mod tests {
         .unwrap();
         let _ = runner(fx.root.path()).run(&g).await.unwrap();
 
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
-        let run = st.current_run.unwrap();
-        assert_eq!(run.states["email/rendered_md"], "failed");
-        assert_eq!(run.states["unified_document_index/grid"], "blocked");
-
-        let failed = st.steps["email/rendered_md"].last_run.as_ref().unwrap();
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
+        let failed = st.steps["email/rendered_md"]
+            .last_invocation
+            .as_ref()
+            .unwrap();
         assert_eq!(failed.status, "failed");
         assert!(failed.error.as_deref().unwrap().contains("bad json"));
         assert_eq!(failed.attempts, 1, "a Data failure is not retried");
 
-        // A step that never ran still gets a record — "blocked, and on
-        // what" is the answer the table needs.
-        let blocked = st.steps["unified_document_index/grid"]
-            .last_run
+        // A step that never ran still gets a `last_run` — "blocked, and on
+        // what" is what the table needs.
+        let blocked = st.steps["unified_grid_and_search_index/grid"]
+            .last_invocation
             .as_ref()
             .unwrap();
         assert_eq!(blocked.status, "blocked");
         assert!(blocked.finished_at.is_some());
     }
 
-    /// A step that answers a cancel is recorded as stopped, not failed:
+    /// A step that reports `cancelled` is recorded as stopped, not failed:
     /// the person asked for it. Its dependents still wait, and the next
     /// run takes the step again — a stop is not "done".
     #[tokio::test]
@@ -2904,7 +3105,7 @@ mod tests {
             ),
             stopping,
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(|_ctx| async { Ok(StepOutcome::default()) }),
             )
             .input("email/rendered_md"),
@@ -2914,11 +3115,11 @@ mod tests {
         let rep = r.run(&g).await.unwrap();
         assert!(!rep.all_ok(), "a stopped run is not a clean one");
 
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
-        let run = st.current_run.unwrap();
-        assert_eq!(run.states["email/rendered_md"], "stopped");
-        assert_eq!(run.states["unified_document_index/grid"], "blocked");
-        let stopped = st.steps["email/rendered_md"].last_run.as_ref().unwrap();
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
+        let stopped = st.steps["email/rendered_md"]
+            .last_invocation
+            .as_ref()
+            .unwrap();
         assert_eq!(stopped.status, "stopped");
         assert_eq!(stopped.attempts, 1, "a cancel is not retried");
 
@@ -2926,10 +3127,10 @@ mod tests {
         // completes.
         let rep = r.run(&g).await.unwrap();
         assert!(rep.all_ok(), "{rep:#?}");
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         assert_eq!(
             st.steps["email/rendered_md"]
-                .last_run
+                .last_invocation
                 .as_ref()
                 .unwrap()
                 .status,
@@ -2937,7 +3138,7 @@ mod tests {
         );
     }
 
-    /// A failure moves `last_run` and leaves `last_success_at` where the
+    /// A failure moves `last_invocation` and leaves `last_success_at` where the
     /// last good run put it — the Manage screen's "last success" (#646).
     #[tokio::test]
     async fn a_failure_keeps_the_last_success_it_follows() {
@@ -2972,25 +3173,25 @@ mod tests {
         .unwrap();
         let r = runner(fx.root.path());
         r.run(&g).await.unwrap();
-        let mut st = crate::supervisor::record::recorded(fx.root.path()).await;
+        let mut st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let good = st.steps.get_mut("email/rendered_md").unwrap();
-        let succeeded_at = good.last_run.as_ref().unwrap().finished_at.clone();
+        let succeeded_at = good.last_invocation.as_ref().unwrap().finished_at.clone();
         assert!(succeeded_at.is_some());
         assert_eq!(good.last_success_at, succeeded_at);
         // Both runs finish within the same second, so a stamp the
         // failure wrongly wrote would equal the real one. Back-date it.
         let succeeded_at = Some("2026-01-01T00:00:00+00:00".to_string());
         good.last_success_at = succeeded_at.clone();
-        crate::supervisor::record::record(fx.root.path(), &st).await;
+        crate::supervisor::recorded::record(fx.root.path(), &st).await;
 
         fails.store(true, std::sync::atomic::Ordering::SeqCst);
         // Moving the input is what makes the step run again rather than
         // skip as up to date.
         *fx.email_content.lock().unwrap() = "email v2".to_string();
         r.run(&g).await.unwrap();
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let after = &st.steps["email/rendered_md"];
-        assert_eq!(after.last_run.as_ref().unwrap().status, "failed");
+        assert_eq!(after.last_invocation.as_ref().unwrap().status, "failed");
         assert_eq!(after.last_success_at, succeeded_at);
     }
 
@@ -3008,7 +3209,7 @@ mod tests {
         assert_eq!(fx.run_count("slack/rendered_md"), 2, "slack chain reruns");
         assert_eq!(fx.run_count("email/rendered_md"), 1, "email chain skips");
         assert_eq!(
-            fx.run_count("unified_document_index/grid"),
+            fx.run_count("unified_grid_and_search_index/grid"),
             2,
             "fan-in reruns"
         );
@@ -3017,7 +3218,10 @@ mod tests {
             *fx.index_changed_inputs.lock().unwrap(),
             vec!["slack/rendered_md".to_string()]
         );
-        let idx = fx.root.path().join("unified_document_index/grid/index.txt");
+        let idx = fx
+            .root
+            .path()
+            .join("unified_grid_and_search_index/grid/index.txt");
         assert_eq!(
             std::fs::read_to_string(&idx).unwrap(),
             "EMAIL V1\nSLACK V2\n"
@@ -3049,14 +3253,17 @@ mod tests {
             "email/rendered_md is in no request"
         );
         assert_eq!(fx.run_count("slack/rendered_md"), 2);
-        assert_eq!(fx.run_count("unified_document_index/grid"), 2);
+        assert_eq!(fx.run_count("unified_grid_and_search_index/grid"), 2);
         // The index saw only the synced chain as changed, and the
         // output still carries email's OLD content.
         assert_eq!(
             *fx.index_changed_inputs.lock().unwrap(),
             vec!["slack/rendered_md".to_string()]
         );
-        let idx = fx.root.path().join("unified_document_index/grid/index.txt");
+        let idx = fx
+            .root
+            .path()
+            .join("unified_grid_and_search_index/grid/index.txt");
         assert_eq!(
             std::fs::read_to_string(&idx).unwrap(),
             "EMAIL V1\nSLACK V2\n"
@@ -3100,20 +3307,15 @@ mod tests {
         let run = tokio::spawn(async move { r.run(&g).await });
 
         started.notified().await;
-        // The step is parked inside its body. Whatever the file says
+        // The step is waiting inside its body. Whatever the file says
         // now is what a poller would see for as long as the step runs.
         let seen = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
-                let st = crate::supervisor::record::recorded(root.path()).await;
-                if let Some(cur) = st
-                    .current_run
-                    .as_ref()
-                    .and_then(|c| c.states.get("gate/raw"))
-                {
-                    return (
-                        cur.clone(),
-                        st.steps.get("gate/raw").and_then(|s| s.last_run.clone()),
-                    );
+                let st = crate::supervisor::recorded::saved_state(root.path()).await;
+                if let Some(step) = st.steps.get("gate/raw") {
+                    if step.state == Some(datalib_supervisor_store::state::StateKind::Running) {
+                        return (step.state, step.last_invocation.clone());
+                    }
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
@@ -3121,8 +3323,13 @@ mod tests {
         .await
         .expect("a step in flight must be readable as running from the record");
 
-        assert_eq!(seen.0, "running");
-        let last = seen.1.expect("a dispatched step has an open last_run");
+        assert_eq!(
+            seen.0,
+            Some(datalib_supervisor_store::state::StateKind::Running)
+        );
+        let last = seen
+            .1
+            .expect("a dispatched step has an open last_invocation");
         assert!(
             last.finished_at.is_none(),
             "an in-flight step has no finish time yet: {last:?}"
@@ -3145,10 +3352,10 @@ mod tests {
         let r = runner(fx.root.path());
         assert!(r.run(&g).await.unwrap().all_ok());
 
-        let before = crate::supervisor::record::recorded(fx.root.path())
+        let before = crate::supervisor::recorded::saved_state(fx.root.path())
             .await
             .steps["email/raw"]
-            .last_run
+            .last_invocation
             .clone()
             .expect("the first run recorded email/raw");
         assert_eq!(before.status, "succeeded");
@@ -3158,9 +3365,9 @@ mod tests {
         let rep = r2.run(&g).await.unwrap();
         assert!(rep.is_absent("email/raw"), "email/raw is in no request");
 
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         let after = st.steps["email/raw"]
-            .last_run
+            .last_invocation
             .as_ref()
             .expect("email/raw keeps its record");
         assert_eq!(
@@ -3172,30 +3379,23 @@ mod tests {
             "nor when it did it — this is the timestamp the grid shows as \
              'last synced', and it moved on every unrelated sync"
         );
-
-        // And the run has no state for it: no request reached it.
-        assert!(!st
-            .current_run
-            .expect("a run leaves a record")
-            .states
-            .contains_key("email/raw"));
     }
 
     /// A step no request has ever reached has no history to keep, and
     /// must not acquire a fake one: it stays "never run" rather than
     /// becoming a row stamped with a run that skipped it.
     #[tokio::test]
-    async fn a_never_selected_step_has_no_last_run_at_all() {
+    async fn a_never_selected_step_has_no_last_invocation_at_all() {
         let fx = Fixture::new();
         let g = fx.graph();
         let r = Subset(runner(fx.root.path()), &["slack/raw"]);
         assert!(r.run(&g).await.unwrap().all_ok());
 
-        let st = crate::supervisor::record::recorded(fx.root.path()).await;
+        let st = crate::supervisor::recorded::saved_state(fx.root.path()).await;
         assert!(
             st.steps
                 .get("email/raw")
-                .and_then(|s| s.last_run.as_ref())
+                .and_then(|s| s.last_invocation.as_ref())
                 .is_none(),
             "a step this run never selected has not run, and must not \
              claim to have: {:#?}",
@@ -3205,11 +3405,11 @@ mod tests {
 
     /// Regression: subset-sync on a *fresh* data root. Out-of-scope
     /// steps must stay untouched even when nothing has ever run here.
-    /// A step with no recorded successful run counts as dirty, and that
-    /// check used to run ahead of the subset-sync skip, so an unselected
-    /// chain's render was invoked with no raw store underneath it — it
-    /// failed with `Data`, and the failure poisoned the fan-in, so the
-    /// chain the user *did* select never reached the index.
+    /// A step with no recorded successful run counts as dirty; if that
+    /// check runs ahead of the subset-sync skip, an unselected chain's
+    /// render is invoked with no raw store underneath it — it fails with
+    /// `Data`, and the failure poisons the fan-in, so the chain the user
+    /// *did* select never reaches the index.
     #[tokio::test]
     async fn subset_sync_on_a_first_run_skips_unselected_chains() {
         let fx = Fixture::new();
@@ -3239,10 +3439,14 @@ mod tests {
         // ...so nothing is poisoned, and the fan-in still indexes the
         // chain the user asked to sync.
         assert!(rep.all_ok(), "{rep:#?}");
-        assert_eq!(fx.run_count("unified_document_index/grid"), 1);
+        assert_eq!(fx.run_count("unified_grid_and_search_index/grid"), 1);
         assert_eq!(
-            std::fs::read_to_string(fx.root.path().join("unified_document_index/grid/index.txt"))
-                .unwrap(),
+            std::fs::read_to_string(
+                fx.root
+                    .path()
+                    .join("unified_grid_and_search_index/grid/index.txt")
+            )
+            .unwrap(),
             "SLACK V1\n"
         );
     }
@@ -3279,7 +3483,7 @@ mod tests {
             ),
             failing_email_render,
             index(
-                fx.runs["unified_document_index/grid"].clone(),
+                fx.runs["unified_grid_and_search_index/grid"].clone(),
                 fx.index_changed_inputs.clone(),
             ),
         ])
@@ -3290,8 +3494,8 @@ mod tests {
         let rep1 = runner(fx.root.path()).run(&broken).await.unwrap();
         assert!(!rep1.all_ok());
         assert!(matches!(
-            rep1.step("email/rendered_md").status,
-            StepStatus::Failed { .. }
+            rep1.step("email/rendered_md").outcome,
+            RunState::Failed
         ));
 
         // Run 2: sync slack only. The email chain is untouched — no
@@ -3308,15 +3512,19 @@ mod tests {
         );
         // The index was blocked in run 1 (email.render failed), so this
         // is its first run: slack reaches it, email contributes nothing.
-        assert_eq!(fx.run_count("unified_document_index/grid"), 1);
+        assert_eq!(fx.run_count("unified_grid_and_search_index/grid"), 1);
 
         // Run 3 (full): the pending render is picked back up.
         let rep3 = runner(fx.root.path()).run(&g).await.unwrap();
         assert!(rep3.all_ok(), "{rep3:#?}");
         assert_eq!(fx.run_count("email/rendered_md"), 1, "full run recovers it");
         assert_eq!(
-            std::fs::read_to_string(fx.root.path().join("unified_document_index/grid/index.txt"))
-                .unwrap(),
+            std::fs::read_to_string(
+                fx.root
+                    .path()
+                    .join("unified_grid_and_search_index/grid/index.txt")
+            )
+            .unwrap(),
             "EMAIL V1\nSLACK V1\n"
         );
     }
@@ -3349,7 +3557,7 @@ mod tests {
             aborted_email_download,
             render("email", fx.runs["email/rendered_md"].clone()),
             index(
-                fx.runs["unified_document_index/grid"].clone(),
+                fx.runs["unified_grid_and_search_index/grid"].clone(),
                 fx.index_changed_inputs.clone(),
             ),
         ])
@@ -3357,10 +3565,7 @@ mod tests {
 
         // Run 1 (full): email's download writes and then fails.
         let rep1 = runner(fx.root.path()).run(&broken).await.unwrap();
-        assert!(matches!(
-            rep1.step("email/raw").status,
-            StepStatus::Failed { .. }
-        ));
+        assert!(matches!(rep1.step("email/raw").outcome, RunState::Failed));
         let store = fx.root.path().join("email/raw/data.txt");
         assert!(
             store.exists(),
@@ -3376,7 +3581,7 @@ mod tests {
         assert!(rep2.all_ok(), "{rep2:#?}");
         assert!(rep2.is_absent("email/raw"), "email/raw is in no request");
         // The chain that was asked for still reaches the index.
-        assert_eq!(fx.run_count("unified_document_index/grid"), 1);
+        assert_eq!(fx.run_count("unified_grid_and_search_index/grid"), 1);
 
         // Run 3, identical: "we don't know" compares equal to itself,
         // so the fan-in is not dirtied every single run. This is the
@@ -3388,7 +3593,7 @@ mod tests {
             .unwrap();
         assert!(rep3.all_ok(), "{rep3:#?}");
         assert_eq!(
-            fx.run_count("unified_document_index/grid"),
+            fx.run_count("unified_grid_and_search_index/grid"),
             1,
             "an unversioned unselected input must not re-dirty the fan-in"
         );
@@ -3449,8 +3654,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            rep2.step("slack/rendered_md").status,
-            StepStatus::SkippedUpToDate
+            rep2.step("slack/rendered_md").outcome,
+            RunState::SkippedUpToDate
         );
         assert_eq!(runs.load(Ordering::SeqCst), 1, "idempotent re-run");
 
@@ -3462,12 +3667,9 @@ mod tests {
             .unwrap();
         assert!(rep3.all_ok(), "{rep3:#?}");
         assert!(
-            matches!(
-                rep3.step("slack/rendered_md").status,
-                StepStatus::Succeeded { .. }
-            ),
+            matches!(rep3.step("slack/rendered_md").outcome, RunState::Succeeded),
             "a config change must re-run the step: {:?}",
-            rep3.step("slack/rendered_md").status
+            rep3.step("slack/rendered_md").outcome
         );
         assert_eq!(runs.load(Ordering::SeqCst), 2);
         assert_eq!(
@@ -3524,18 +3726,16 @@ mod tests {
         let rep = runner(fx.root.path()).run(&g2).await.unwrap();
         assert!(rep.all_ok(), "{rep:#?}");
         // The download re-polled and found nothing new...
-        assert!(
-            matches!(
-                rep.step("slack/raw").status,
-                StepStatus::Succeeded { changed: 0 }
-            ),
-            "{:?}",
-            rep.step("slack/raw").status
+        let raw = rep.step("slack/raw");
+        assert_eq!(
+            (raw.outcome, raw.changed),
+            (RunState::Succeeded, false),
+            "{raw:?}"
         );
         // ...the existing render is up to date...
         assert_eq!(
-            rep.step("slack/rendered_md").status,
-            StepStatus::SkippedUpToDate
+            rep.step("slack/rendered_md").outcome,
+            RunState::SkippedUpToDate
         );
         // ...and the new step still runs.
         assert_eq!(audit_runs.load(Ordering::SeqCst), 1);
@@ -3563,6 +3763,9 @@ mod tests {
                             .collect(),
                         exit: None,
                         needs_rerun: false,
+                        store_bytes: None,
+                        warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )
@@ -3620,7 +3823,7 @@ mod tests {
             ),
             render("email", fx.runs["email/rendered_md"].clone()),
             index(
-                fx.runs["unified_document_index/grid"].clone(),
+                fx.runs["unified_grid_and_search_index/grid"].clone(),
                 fx.index_changed_inputs.clone(),
             ),
         ])
@@ -3628,28 +3831,27 @@ mod tests {
 
         let rep = runner(fx.root.path()).run(&g).await.unwrap();
         assert!(!rep.all_ok());
+        let md = rep.step("slack/rendered_md");
         assert_eq!(
-            rep.step("slack/rendered_md").status,
-            StepStatus::Failed {
-                kind: FailureKind::Data
-            }
+            (md.outcome, md.failure),
+            (RunState::Failed, Some(FailureKind::Data))
         );
         // Data errors don't retry.
         assert_eq!(rep.step("slack/rendered_md").attempts, 1);
         // The sibling chain still ran to completion...
         assert!(matches!(
-            rep.step("email/rendered_md").status,
-            StepStatus::Succeeded { .. }
+            rep.step("email/rendered_md").outcome,
+            RunState::Succeeded
         ));
         // ...and so did the fan-in, over what email committed.
         assert!(
             matches!(
-                rep.step("unified_document_index/grid").status,
-                StepStatus::Succeeded { .. }
+                rep.step("unified_grid_and_search_index/grid").outcome,
+                RunState::Succeeded
             ),
             "{rep:#?}"
         );
-        assert_eq!(fx.run_count("unified_document_index/grid"), 1);
+        assert_eq!(fx.run_count("unified_grid_and_search_index/grid"), 1);
     }
 
     /// A step stopped mid-request can come back `transient`. Retrying it
@@ -3688,14 +3890,14 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         stop.send(true).unwrap();
-        let rep = round.await.unwrap().unwrap();
+        round.await.unwrap().unwrap();
 
-        assert_eq!(runs.load(Ordering::SeqCst), 1, "{rep:#?}");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
+        let last = record.steps["src/raw"].last_invocation.clone().unwrap();
         assert_eq!(
-            rep.step("src/raw").status,
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled
-            }
+            (last.status.as_str(), last.failure),
+            ("stopped", Some(FailureKind::Cancelled))
         );
     }
 
@@ -3727,6 +3929,11 @@ mod tests {
         let rep = runner(root.path()).run(&g).await.unwrap();
         assert!(rep.all_ok(), "{rep:#?}");
         assert_eq!(rep.step("flaky/raw").attempts, 3);
+        assert_eq!(
+            rep.step("flaky/raw").failed_before,
+            0,
+            "a retried failure is an attempt of the same run, not one a later run hid"
+        );
     }
 
     #[tokio::test]
@@ -3766,21 +3973,17 @@ mod tests {
 
         let r = runner(root.path());
         let rep1 = r.run(&g).await.unwrap();
+        let raw = rep1.step("src/raw");
         assert_eq!(
-            rep1.step("src/raw").status,
-            StepStatus::Failed {
-                kind: FailureKind::Auth
-            }
+            (raw.outcome, raw.failure),
+            (RunState::Failed, Some(FailureKind::Auth))
         );
         // Auth doesn't retry.
         assert_eq!(rep1.step("src/raw").attempts, 1);
-        // What the failed download committed, it vouched for, so the
-        // render reads it (plans/supervisor.md §2.5).
+        // What the failed download committed, it reported, so the
+        // render reads it (dag/README.md §"Versions: reported by the step").
         assert!(
-            matches!(
-                rep1.step("src/rendered_md").status,
-                StepStatus::Succeeded { .. }
-            ),
+            matches!(rep1.step("src/rendered_md").outcome, RunState::Succeeded),
             "{rep1:#?}"
         );
         assert_eq!(
@@ -3821,10 +4024,18 @@ mod tests {
             e,
             Event::ProgressInc { step, .. } if step == "slack/raw"
         )));
-        let finishes = events
+        let ends = events
             .iter()
-            .filter(|e| matches!(e, Event::StepFinish { .. }))
+            .filter(|e| matches!(e, Event::InvocationEnd { .. }))
             .count();
-        assert_eq!(finishes, 5);
+        assert_eq!(ends, 5);
+        let closed: Vec<usize> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::RequestEnd { steps, .. } => Some(steps.len()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, [5], "one request, with a row for every step");
     }
 }

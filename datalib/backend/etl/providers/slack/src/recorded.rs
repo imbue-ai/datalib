@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 /// `datetime_to_slack_ts` of UTC midnight on
 /// [`DEFAULT_SINCE`](crate::ingest::DEFAULT_SINCE): the `oldest` a cold
 /// start's history walk sends.
-pub const DEFAULT_SINCE_TS: &str = "1704067200.000000";
+pub const DEFAULT_SINCE_TS: &str = "0";
 
 /// What a download lists when DMs are off.
 pub const CHANNEL_TYPES: &str = "public_channel,private_channel";
@@ -32,13 +32,26 @@ pub fn record_call(api_dir: &Path, method: &str, params: Value, response: Value)
         .with_context(|| format!("append to {}", path.display()))
 }
 
-/// `auth.test` for user `U1` on team `T1`, "Enterprise".
+/// `auth.test` for user `U1` on team `T1`, "Enterprise", a workspace
+/// with no custom emoji until [`record_emoji`] lists some.
 pub fn record_auth(api_dir: &Path) -> Result<()> {
     record_call(
         api_dir,
         "auth.test",
         json!({}),
         json!({"ok": true, "user_id": "U1", "team": "Enterprise", "team_id": "T1"}),
+    )?;
+    record_emoji(api_dir, json!({}))
+}
+
+/// `emoji.list` answering `emoji`, each name's image address or
+/// `alias:<name>`. The last one recorded is the one played back.
+pub fn record_emoji(api_dir: &Path, emoji: Value) -> Result<()> {
+    record_call(
+        api_dir,
+        crate::ingest::shapes::M_EMOJI,
+        json!({}),
+        json!({"ok": true, "emoji": emoji}),
     )
 }
 
@@ -65,12 +78,23 @@ pub fn record_user_info(api_dir: &Path, user: Value) -> Result<()> {
     )
 }
 
+/// `bots.info` answering for `bot`, keyed by its `id`.
+pub fn record_bot_info(api_dir: &Path, bot: Value) -> Result<()> {
+    let id = bot["id"].as_str().context("a bot with an id")?.to_string();
+    record_call(
+        api_dir,
+        "bots.info",
+        json!({"bot": id}),
+        json!({"ok": true, "bot": bot}),
+    )
+}
+
 /// One `conversations.list` page listing `channels`, asked for `types`.
 pub fn record_conversations(api_dir: &Path, types: &str, channels: Value) -> Result<()> {
     record_call(
         api_dir,
         "conversations.list",
-        json!({"exclude_archived": "true", "limit": "1000", "types": types}),
+        json!({"exclude_archived": "false", "limit": "1000", "types": types}),
         json!({"ok": true, "channels": channels, "has_more": false}),
     )
 }
@@ -109,7 +133,7 @@ impl<'a> History<'a> {
             "channel": self.channel,
             "include_all_metadata": "true",
             "inclusive": if self.inclusive { "true" } else { "false" },
-            "limit": "200",
+            "limit": crate::ingest::MESSAGES_PER_PAGE,
             "oldest": self.oldest,
         });
         if let Some(latest) = self.latest {

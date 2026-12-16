@@ -32,7 +32,11 @@
      "canReadRevisions": true
     },
     "webViewLink": "https://docs.google.com/document/d/1PicardLog41153/edit",
-    "trashed": false
+    "trashed": false,
+    "parents": [
+     "1FolderLogs41000",
+     "1FolderReadyRoom"
+    ]
    },
    "native": {
     "documentId": "1PicardLog41153",
@@ -65,6 +69,7 @@
             }
            ],
            "paragraphStyle": {
+            "headingId": "h.captainslog",
             "namedStyleType": "TITLE"
            }
           }
@@ -125,6 +130,7 @@
             }
            ],
            "paragraphStyle": {
+            "headingId": "h.awayteam",
             "namedStyleType": "HEADING_2"
            }
           }
@@ -686,7 +692,10 @@
      "canReadRevisions": false
     },
     "webViewLink": "https://docs.google.com/document/d/1LaForgeEngRoster/edit",
-    "trashed": false
+    "trashed": false,
+    "parents": [
+     "1FolderGeordiShared"
+    ]
    },
    "native": {
     "documentId": "1LaForgeEngRoster",
@@ -765,6 +774,1590 @@
       }
      }
     ]
+   }
+  },
+  {
+   "entry": {
+    "kind": "drive#file",
+    "id": "1WarpCoreMaintenance",
+    "name": "Warp core maintenance schedule",
+    "mimeType": "application/vnd.google-apps.document",
+    "version": "3",
+    "createdTime": "2369-04-10T08:00:00.000Z",
+    "modifiedTime": "2369-04-11T08:00:00.000Z",
+    "driveId": "0AEngineeringDrive",
+    "parents": [
+     "1FolderWarpCore"
+    ],
+    "lastModifyingUser": {
+     "kind": "drive#user",
+     "displayName": "Geordi La Forge",
+     "me": false,
+     "permissionId": "laforge",
+     "emailAddress": "laforge@enterprise.starfleet"
+    },
+    "capabilities": {
+     "canEdit": true,
+     "canComment": true,
+     "canReadRevisions": false
+    },
+    "webViewLink": "https://docs.google.com/document/d/1WarpCoreMaintenance/edit",
+    "trashed": false
+   },
+   "native": {
+    "documentId": "1WarpCoreMaintenance",
+    "title": "Warp core maintenance schedule",
+    "revisionId": "ALm37-warp-1",
+    "suggestionsViewMode": "SUGGESTIONS_INLINE",
+    "tabs": [
+     {
+      "tabProperties": {
+       "tabId": "t.0",
+       "title": "Tab 1",
+       "index": 0
+      },
+      "documentTab": {
+       "body": {
+        "content": [
+         {
+          "paragraph": {
+           "elements": [
+            {
+             "textRun": {
+              "content": "Antimatter injectors: inspect every third shift.\n",
+              "textStyle": {}
+             }
+            }
+           ],
+           "paragraphStyle": {
+            "namedStyleType": "NORMAL_TEXT"
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "entry": {
+    "kind": "drive#file",
+    "id": "1RikerDutyRoster",
+    "name": "Duty roster",
+    "mimeType": "application/vnd.google-apps.document",
+    "version": "3",
+    "createdTime": "2369-04-07T08:00:00.000Z",
+    "modifiedTime": "2369-04-11T08:00:00.000Z",
+    "ownedByMe": false,
+    "owners": [
+     {
+      "kind": "drive#user",
+      "displayName": "William Riker",
+      "me": false,
+      "permissionId": "riker",
+      "emailAddress": "riker@enterprise.starfleet"
+     }
+    ],
+    "lastModifyingUser": {
+     "kind": "drive#user",
+     "displayName": "William Riker",
+     "me": false,
+     "permissionId": "riker",
+     "emailAddress": "riker@enterprise.starfleet"
+    },
+    "capabilities": {
+     "canEdit": false,
+     "canComment": true,
+     "canReadRevisions": false
+    },
+    "webViewLink": "https://docs.google.com/document/d/1RikerDutyRoster/edit",
+    "trashed": false
+   },
+   "native": {
+    "documentId": "1RikerDutyRoster",
+    "title": "Duty roster",
+    "revisionId": "ALm37-roster-1",
+    "suggestionsViewMode": "SUGGESTIONS_INLINE",
+    "tabs": [
+     {
+      "tabProperties": {
+       "tabId": "t.0",
+       "title": "Tab 1",
+       "index": 0
+      },
+      "documentTab": {
+       "body": {
+        "content": [
+         {
+          "paragraph": {
+           "elements": [
+            {
+             "textRun": {
+              "content": "Alpha shift: Data at ops, Worf at tactical.\n",
+              "textStyle": {}
+             }
+            }
+           ],
+           "paragraphStyle": {
+            "namedStyleType": "NORMAL_TEXT"
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "entry": {
+    "kind": "drive#file",
+    "id": "1GuinanTenForwardStores",
+    "name": "Ten Forward stores",
+    "mimeType": "application/vnd.google-apps.spreadsheet",
+    "version": "7",
+    "createdTime": "2369-04-05T08:00:00.000Z",
+    "modifiedTime": "2369-04-14T08:00:00.000Z",
+    "ownedByMe": false,
+    "owners": [
+     {
+      "kind": "drive#user",
+      "displayName": "Guinan",
+      "me": false,
+      "permissionId": "guinan",
+      "emailAddress": "guinan@enterprise.starfleet"
+     }
+    ],
+    "lastModifyingUser": {
+     "kind": "drive#user",
+     "displayName": "Guinan",
+     "me": false,
+     "permissionId": "guinan",
+     "emailAddress": "guinan@enterprise.starfleet"
+    },
+    "capabilities": {
+     "canEdit": true,
+     "canComment": true,
+     "canReadRevisions": false
+    },
+    "webViewLink": "https://docs.google.com/spreadsheets/d/1GuinanTenForwardStores/edit",
+    "trashed": false,
+    "parents": [
+     "1FolderSeniorStaff"
+    ]
+   },
+   "native": {
+    "spreadsheetId": "1GuinanTenForwardStores",
+    "properties": {
+     "title": "Ten Forward stores",
+     "locale": "en_US",
+     "timeZone": "America/Los_Angeles"
+    },
+    "sheets": [
+     {
+      "properties": {
+       "sheetId": 0,
+       "title": "Stores",
+       "index": 0,
+       "sheetType": "GRID",
+       "gridProperties": {
+        "rowCount": 1000,
+        "columnCount": 26,
+        "frozenRowCount": 1
+       }
+      },
+      "data": [
+       {
+        "rowData": [
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Item"
+            },
+            "effectiveValue": {
+             "stringValue": "Item"
+            },
+            "formattedValue": "Item",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Quantity"
+            },
+            "effectiveValue": {
+             "stringValue": "Quantity"
+            },
+            "formattedValue": "Quantity",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Unit cost"
+            },
+            "effectiveValue": {
+             "stringValue": "Unit cost"
+            },
+            "formattedValue": "Unit cost",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Line total"
+            },
+            "effectiveValue": {
+             "stringValue": "Line total"
+            },
+            "formattedValue": "Line total",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredFormat": {
+             "backgroundColor": {
+              "red": 1,
+              "green": 0.95,
+              "blue": 0.8
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Synthehol (case)"
+            },
+            "effectiveValue": {
+             "stringValue": "Synthehol (case)"
+            },
+            "formattedValue": "Synthehol (case)"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 40
+            },
+            "effectiveValue": {
+             "numberValue": 40
+            },
+            "formattedValue": "40"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 12.5
+            },
+            "effectiveValue": {
+             "numberValue": 12.5
+            },
+            "formattedValue": "12.50 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "formulaValue": "=B2*C2"
+            },
+            "effectiveValue": {
+             "numberValue": 500
+            },
+            "formattedValue": "500.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Earl Grey tea (tin)"
+            },
+            "effectiveValue": {
+             "stringValue": "Earl Grey tea (tin)"
+            },
+            "formattedValue": "Earl Grey tea (tin)"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 12
+            },
+            "effectiveValue": {
+             "numberValue": 12
+            },
+            "formattedValue": "12"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 3.75
+            },
+            "effectiveValue": {
+             "numberValue": 3.75
+            },
+            "formattedValue": "3.75 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "formulaValue": "=B3*C3"
+            },
+            "effectiveValue": {
+             "numberValue": 45
+            },
+            "formattedValue": "45.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Aldebaran whiskey"
+            },
+            "effectiveValue": {
+             "stringValue": "Aldebaran whiskey"
+            },
+            "formattedValue": "Aldebaran whiskey"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 1
+            },
+            "effectiveValue": {
+             "numberValue": 1
+            },
+            "formattedValue": "1"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 250
+            },
+            "effectiveValue": {
+             "numberValue": 250
+            },
+            "formattedValue": "250.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "formulaValue": "=B4*C4"
+            },
+            "effectiveValue": {
+             "numberValue": 250
+            },
+            "formattedValue": "250.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Total"
+            },
+            "effectiveValue": {
+             "stringValue": "Total"
+            },
+            "formattedValue": "Total",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {},
+           {},
+           {
+            "userEnteredValue": {
+             "formulaValue": "=SUM(D2:D4)"
+            },
+            "effectiveValue": {
+             "numberValue": 795
+            },
+            "formattedValue": "795.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredFormat": {
+             "backgroundColor": {
+              "red": 1,
+              "green": 0.95,
+              "blue": 0.8
+             }
+            }
+           },
+           {
+            "userEnteredFormat": {
+             "backgroundColor": {
+              "red": 1,
+              "green": 0.95,
+              "blue": 0.8
+             }
+            }
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "properties": {
+       "sheetId": 1,
+       "title": "Orders",
+       "index": 1,
+       "sheetType": "GRID",
+       "gridProperties": {
+        "rowCount": 1000,
+        "columnCount": 26
+       }
+      },
+      "data": [
+       {
+        "rowData": [
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Stardate"
+            },
+            "effectiveValue": {
+             "stringValue": "Stardate"
+            },
+            "formattedValue": "Stardate",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Supplier"
+            },
+            "effectiveValue": {
+             "stringValue": "Supplier"
+            },
+            "formattedValue": "Supplier",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Status"
+            },
+            "effectiveValue": {
+             "stringValue": "Status"
+            },
+            "formattedValue": "Status",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "numberValue": 41153.7
+            },
+            "effectiveValue": {
+             "numberValue": 41153.7
+            },
+            "formattedValue": "41153.7"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Starbase 74"
+            },
+            "effectiveValue": {
+             "stringValue": "Starbase 74"
+            },
+            "formattedValue": "Starbase 74"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Delivered"
+            },
+            "effectiveValue": {
+             "stringValue": "Delivered"
+            },
+            "formattedValue": "Delivered"
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "numberValue": 41209.2
+            },
+            "effectiveValue": {
+             "numberValue": 41209.2
+            },
+            "formattedValue": "41209.2"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Ferengi trader"
+            },
+            "effectiveValue": {
+             "stringValue": "Ferengi trader"
+            },
+            "formattedValue": "Ferengi trader"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Disputed"
+            },
+            "effectiveValue": {
+             "stringValue": "Disputed"
+            },
+            "formattedValue": "Disputed",
+            "hyperlink": "https://memory-alpha.fandom.com/wiki/Rules_of_Acquisition"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1GuinanTenForwardStores/edit"
+   },
+   "comments": [
+    {
+     "kind": "drive#comment",
+     "id": "AAAAwhiskey",
+     "content": "The last bottle. Ask the captain before it is opened.",
+     "author": {
+      "kind": "drive#user",
+      "displayName": "Guinan",
+      "me": false
+     },
+     "createdTime": "2369-04-14T09:00:00.000Z",
+     "modifiedTime": "2369-04-14T09:00:00.000Z",
+     "resolved": false,
+     "deleted": false,
+     "anchor": "{\"type\":\"workbook-range\",\"uid\":0,\"range\":\"A4\"}",
+     "quotedFileContent": {
+      "mimeType": "text/html",
+      "value": "Aldebaran whiskey"
+     },
+     "replies": []
+    }
+   ]
+  },
+  {
+   "entry": {
+    "kind": "drive#file",
+    "id": "1RikerAwayTeamBriefing",
+    "name": "Away team briefing",
+    "mimeType": "application/vnd.google-apps.presentation",
+    "version": "5",
+    "createdTime": "2369-04-08T08:00:00.000Z",
+    "modifiedTime": "2369-04-09T07:30:00.000Z",
+    "ownedByMe": false,
+    "owners": [
+     {
+      "kind": "drive#user",
+      "displayName": "William Riker",
+      "me": false,
+      "permissionId": "riker",
+      "emailAddress": "riker@enterprise.starfleet"
+     }
+    ],
+    "lastModifyingUser": {
+     "kind": "drive#user",
+     "displayName": "William Riker",
+     "me": false,
+     "permissionId": "riker",
+     "emailAddress": "riker@enterprise.starfleet"
+    },
+    "capabilities": {
+     "canEdit": true,
+     "canComment": true,
+     "canReadRevisions": false
+    },
+    "webViewLink": "https://docs.google.com/presentation/d/1RikerAwayTeamBriefing/edit",
+    "trashed": false,
+    "parents": [
+     "1FolderSeniorStaff"
+    ]
+   },
+   "native": {
+    "presentationId": "1RikerAwayTeamBriefing",
+    "title": "Away team briefing",
+    "revisionId": "ALm37-deck-1",
+    "locale": "en",
+    "pageSize": {
+     "width": {
+      "magnitude": 9144000,
+      "unit": "EMU"
+     },
+     "height": {
+      "magnitude": 5143500,
+      "unit": "EMU"
+     }
+    },
+    "slides": [
+     {
+      "objectId": "p1",
+      "pageType": "SLIDE",
+      "pageElements": [
+       {
+        "objectId": "p1_sub",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 2500000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Farpoint Station, stardate 41153.7\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "SUBTITLE",
+          "parentObjectId": "layout_subtitle"
+         }
+        }
+       },
+       {
+        "objectId": "p1_title",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 1000000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Away team briefing\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "CENTERED_TITLE",
+          "parentObjectId": "layout_centered_title"
+         }
+        }
+       },
+       {
+        "objectId": "p1_num",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 4800000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "autoText": {
+             "type": "SLIDE_NUMBER",
+             "content": "1",
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "SLIDE_NUMBER",
+          "parentObjectId": "layout_slide_number"
+         }
+        }
+       }
+      ],
+      "slideProperties": {
+       "notesPage": {
+        "objectId": "p1_notes",
+        "pageType": "NOTES",
+        "notesProperties": {
+         "speakerNotesObjectId": "p1_speaker"
+        },
+        "pageElements": [
+         {
+          "objectId": "p1_thumb",
+          "shape": {
+           "shapeType": "RECTANGLE",
+           "placeholder": {
+            "type": "SLIDE_IMAGE"
+           }
+          }
+         },
+         {
+          "objectId": "p1_speaker",
+          "size": {
+           "width": {
+            "magnitude": 8000000,
+            "unit": "EMU"
+           },
+           "height": {
+            "magnitude": 1000000,
+            "unit": "EMU"
+           }
+          },
+          "transform": {
+           "scaleX": 1,
+           "scaleY": 1,
+           "translateX": 0,
+           "translateY": 4000000,
+           "unit": "EMU"
+          },
+          "shape": {
+           "shapeType": "TEXT_BOX",
+           "text": {
+            "textElements": [
+             {
+              "paragraphMarker": {
+               "style": {}
+              }
+             },
+             {
+              "textRun": {
+               "content": "Keep it short; the captain wants us down by 0900.\n",
+               "style": {}
+              }
+             }
+            ]
+           },
+           "placeholder": {
+            "type": "BODY",
+            "parentObjectId": "layout_body"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "objectId": "p2",
+      "pageType": "SLIDE",
+      "pageElements": [
+       {
+        "objectId": "p2_photo",
+        "title": "Farpoint Station from orbit",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 5000000,
+         "translateY": 1200000,
+         "unit": "EMU"
+        },
+        "image": {
+         "contentUrl": "https://docs.google.com/slides-images-rt/tng-farpoint",
+         "imageProperties": {}
+        }
+       },
+       {
+        "objectId": "p2_bandi",
+        "title": "The Bandi city, simulated",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 1000000,
+         "translateY": 3200000,
+         "unit": "EMU"
+        },
+        "image": {
+         "contentUrl": "https://holodeck.example/p2_bandi.png",
+         "imageProperties": {}
+        }
+       },
+       {
+        "objectId": "p2_tunnels",
+        "title": "The tunnels below it, simulated",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 3000000,
+         "translateY": 3200000,
+         "unit": "EMU"
+        },
+        "image": {
+         "contentUrl": "https://holodeck.example/p2_tunnels.png",
+         "imageProperties": {}
+        }
+       },
+       {
+        "objectId": "p2_body",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 1200000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Away team:\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 0,
+              "glyph": "●"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Commander Riker\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 0,
+              "glyph": "●"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Lieutenant Commander Data\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 1,
+              "glyph": "○"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Tricorder sweeps of the lower levels\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {},
+             "bullet": {
+              "listId": "list_crew",
+              "nestingLevel": 0,
+              "glyph": "●"
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": "Lieutenant Yar\n",
+             "style": {}
+            }
+           },
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Report to ",
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Transporter Room 3",
+             "style": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "textRun": {
+             "content": " at 0845.\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "BODY",
+          "parentObjectId": "layout_body"
+         }
+        }
+       },
+       {
+        "objectId": "p2_title",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 300000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Who goes\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "TITLE",
+          "parentObjectId": "layout_title"
+         }
+        }
+       }
+      ],
+      "slideProperties": {
+       "notesPage": {
+        "objectId": "p2_notes",
+        "pageType": "NOTES",
+        "notesProperties": {
+         "speakerNotesObjectId": "p2_speaker"
+        },
+        "pageElements": [
+         {
+          "objectId": "p2_thumb",
+          "shape": {
+           "shapeType": "RECTANGLE",
+           "placeholder": {
+            "type": "SLIDE_IMAGE"
+           }
+          }
+         },
+         {
+          "objectId": "p2_speaker",
+          "size": {
+           "width": {
+            "magnitude": 8000000,
+            "unit": "EMU"
+           },
+           "height": {
+            "magnitude": 1000000,
+            "unit": "EMU"
+           }
+          },
+          "transform": {
+           "scaleX": 1,
+           "scaleY": 1,
+           "translateX": 0,
+           "translateY": 4000000,
+           "unit": "EMU"
+          },
+          "shape": {
+           "shapeType": "TEXT_BOX",
+           "text": {
+            "textElements": [
+             {
+              "paragraphMarker": {
+               "style": {}
+              }
+             },
+             {
+              "textRun": {
+               "content": "Data has asked to study the station's power grid.\n",
+               "style": {}
+              }
+             }
+            ]
+           },
+           "placeholder": {
+            "type": "BODY",
+            "parentObjectId": "layout_body"
+           }
+          }
+         }
+        ]
+       }
+      }
+     },
+     {
+      "objectId": "p3",
+      "pageType": "SLIDE",
+      "pageElements": [
+       {
+        "objectId": "p3_title",
+        "size": {
+         "width": {
+          "magnitude": 8000000,
+          "unit": "EMU"
+         },
+         "height": {
+          "magnitude": 1000000,
+          "unit": "EMU"
+         }
+        },
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 300000,
+         "unit": "EMU"
+        },
+        "shape": {
+         "shapeType": "TEXT_BOX",
+         "text": {
+          "textElements": [
+           {
+            "paragraphMarker": {
+             "style": {}
+            }
+           },
+           {
+            "textRun": {
+             "content": "Schedule\n",
+             "style": {}
+            }
+           }
+          ]
+         },
+         "placeholder": {
+          "type": "TITLE",
+          "parentObjectId": "layout_title"
+         }
+        }
+       },
+       {
+        "objectId": "p3_table",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 1200000,
+         "unit": "EMU"
+        },
+        "table": {
+         "rows": 3,
+         "columns": 2,
+         "tableRows": [
+          {
+           "rowHeight": {
+            "magnitude": 300000,
+            "unit": "EMU"
+           },
+           "tableCells": [
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Time\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            },
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Task\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            }
+           ]
+          },
+          {
+           "rowHeight": {
+            "magnitude": 300000,
+            "unit": "EMU"
+           },
+           "tableCells": [
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "0900\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            },
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Beam down to the mall\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            }
+           ]
+          },
+          {
+           "rowHeight": {
+            "magnitude": 300000,
+            "unit": "EMU"
+           },
+           "tableCells": [
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "1100\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            },
+            {
+             "location": {},
+             "text": {
+              "textElements": [
+               {
+                "paragraphMarker": {
+                 "style": {}
+                }
+               },
+               {
+                "textRun": {
+                 "content": "Meet Groppler Zorn\n",
+                 "style": {}
+                }
+               }
+              ]
+             }
+            }
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "objectId": "p3_rule",
+        "transform": {
+         "scaleX": 1,
+         "scaleY": 1,
+         "translateX": 0,
+         "translateY": 4500000,
+         "unit": "EMU"
+        },
+        "line": {
+         "lineType": "STRAIGHT_CONNECTOR_1",
+         "lineCategory": "STRAIGHT"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "comments": [
+    {
+     "kind": "drive#comment",
+     "id": "AAAAgrid",
+     "content": "I would like twenty minutes with the power grid.",
+     "author": {
+      "kind": "drive#user",
+      "displayName": "Data",
+      "me": false
+     },
+     "createdTime": "2369-04-09T08:10:00.000Z",
+     "modifiedTime": "2369-04-09T08:10:00.000Z",
+     "resolved": false,
+     "deleted": false,
+     "anchor": "{\"type\":\"slides-element\",\"page\":\"p2\",\"element\":\"p2_body\"}",
+     "quotedFileContent": {
+      "mimeType": "text/html",
+      "value": "Tricorder sweeps of the lower levels"
+     },
+     "replies": [
+      {
+       "kind": "drive#reply",
+       "id": "AAAAgrid-r1",
+       "content": "Granted. Take Yar with you.",
+       "author": {
+        "kind": "drive#user",
+        "displayName": "William Riker",
+        "me": false
+       },
+       "createdTime": "2369-04-09T08:20:00.000Z",
+       "modifiedTime": "2369-04-09T08:20:00.000Z",
+       "deleted": false
+      }
+     ]
+    }
+   ],
+   "revisions": [],
+   "images": {
+    "https://docs.google.com/slides-images-rt/tng-farpoint": "enterprise.png"
+   }
+  }
+ ],
+ "root": {
+  "id": "0AEnterpriseMyDrive",
+  "name": "My Drive"
+ },
+ "folders": [
+  {
+   "id": "1FolderCaptainsLogs",
+   "name": "Captain's logs",
+   "parents": [
+    "0AEnterpriseMyDrive"
+   ]
+  },
+  {
+   "id": "1FolderLogs41000",
+   "name": "Stardate 41000s",
+   "parents": [
+    "1FolderCaptainsLogs"
+   ]
+  },
+  {
+   "id": "1FolderLogs42000",
+   "name": "Stardate 42000s",
+   "parents": [
+    "1FolderCaptainsLogs"
+   ]
+  },
+  {
+   "id": "1FolderReadyRoom",
+   "name": "Ready room",
+   "parents": [
+    "0AEnterpriseMyDrive"
+   ]
+  },
+  {
+   "id": "1FolderGeordiShared",
+   "name": "Geordi's notes"
+  },
+  {
+   "id": "1FolderEngineering",
+   "name": "Engineering",
+   "parents": [
+    "0AEngineeringDrive"
+   ],
+   "driveId": "0AEngineeringDrive"
+  },
+  {
+   "id": "1FolderWarpCore",
+   "name": "Warp core",
+   "parents": [
+    "1FolderEngineering"
+   ],
+   "driveId": "0AEngineeringDrive"
+  },
+  {
+   "id": "1FolderSeniorStaff",
+   "name": "Senior staff",
+   "parents": [
+    "0AEnterpriseMyDrive"
+   ]
+  }
+ ],
+ "drives": [
+  {
+   "id": "0AEngineeringDrive",
+   "name": "Enterprise-D Engineering"
+  }
+ ],
+ "shortcuts": [
+  {
+   "id": "1ShortcutEngNotes",
+   "parents": [
+    "1FolderReadyRoom"
+   ],
+   "shortcutDetails": {
+    "targetId": "1LaForgeEngRoster"
+   }
+  },
+  {
+   "id": "1ShortcutLog41153",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1PicardLog41153"
+   }
+  },
+  {
+   "id": "1ShortcutWarpSchedule",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1WarpCoreMaintenance"
+   }
+  },
+  {
+   "id": "1ShortcutCaptainsLogs",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1FolderCaptainsLogs"
+   }
+  },
+  {
+   "id": "1ShortcutDutyRoster",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1RikerDutyRoster"
    }
   }
  ]

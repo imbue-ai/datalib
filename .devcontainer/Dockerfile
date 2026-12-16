@@ -1,35 +1,44 @@
 # The image `bazel test //...` runs in on CI, and the devcontainer a
-# contributor opens the repo in. Built from `ubuntu:24.04` directly — it
+# contributor opens the repo in. Built from `ubuntu:26.04` directly — it
 # used to inherit the prod runtime image, which bought it a Node it only
 # needs at build time and cost it a publish that could only run after
 # a release's prod-image job, so the CI image went unpublished for four
 # releases while that job failed on an unrelated doc check (#469).
 #
 # What the build needs from the host is short, because Bazel brings its
-# own Node, Python, Rust, qmd, doltlite and models: a C/C++ toolchain
+# own Node, Python, Rust, doltlite and models: a C/C++ toolchain
 # and the libraries two build scripts link, `python3` for the fixture
 # scripts, `rsync` for the e2e wrapper, the stock `sqlite3` CLI for the
 # beeper extract, and Playwright's browsers with their OS libraries.
-# Node, latchkey and bun are here for the person, not the build: the
-# app falls back to `npx -y latchkey@<pin>` for auth, and qmd's own dev
-# loop is `bun`.
+# Node and latchkey are here for the person, not the build: a checkout
+# build runs latchkey from a staged runtime (docs/dev/first_time_dev.md),
+# never from the host.
 #
 # Published by `.github/workflows/devcontainer.yml` — on every `v*`
 # tag, and on demand — as
 # `ghcr.io/imbue-ai/datalib_devcontainer:sha-<commit>`, `:X.Y.Z` and
 # `:latest`. It does not wait on any other release job.
 #
-# Node and bun come out of their official images rather than from
+# Node comes out of its official image rather than from
 # `curl | bash` installers: a digest-pinned image is verified by Docker
 # on pull, the way the uv binary below already arrives. The tag is
 # documentation; the digest is what is fetched. A bump moves both, and
 # the version check after each COPY fails the build if only one moved.
-ARG NODE_VERSION=22.23.1
-ARG NODE_IMAGE_DIGEST=sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3
-ARG BUN_VERSION=1.4.0
-ARG BUN_IMAGE_DIGEST=sha256:e0ee68d16ccb9927bf02aa7dd8fd4bf3369ee6d46da04faa72b05ce8bfd135f6
+ARG NODE_VERSION=22.23.4
+ARG NODE_IMAGE_DIGEST=sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
 FROM node:${NODE_VERSION}-bookworm-slim@${NODE_IMAGE_DIGEST} AS node_dist
-FROM oven/bun:${BUN_VERSION}-slim@${BUN_IMAGE_DIGEST} AS bun_dist
+
+# The Playwright version the UI's lockfile resolves, read out in a stage
+# of its own. The lockfile names it twice, under `packages:` and
+# `snapshots:`, so it is deduplicated before checking there is one. This stage reruns on every lockfile change, but it writes
+# only the version, and BuildKit keys a COPY by the content it copies: the
+# browser install below reruns only when that version moves.
+FROM ubuntu:26.04 AS playwright_version
+COPY datalib/ui/pnpm-lock.yaml /pnpm-lock.yaml
+RUN sed -n "s/^  '@playwright\/test@\([^']*\)':$/\1/p" /pnpm-lock.yaml | sort -u > /playwright-version \
+    && [ "$(wc -l < /playwright-version)" -eq 1 ] \
+    && grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' /playwright-version \
+    || { echo "expected one '@playwright/test@X.Y.Z' entry in datalib/ui/pnpm-lock.yaml, found: $(cat /playwright-version)" >&2; exit 1; }
 
 FROM ubuntu:26.04
 
@@ -40,7 +49,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 #                   linker and warns; lld present means we can opt in.
 # git               workspace_status.sh, crate fetches that vendor from git.
 # gdb               a `datalib-step` whose exit stalls prints every thread's
-#                   stack through it (datalib_step/src/exit_watchdog.rs).
+#                   stack through it (datalib_step/lib/src/exit_watchdog.rs).
 # rsync             `//datalib/ui:e2e_test`'s wrapper stages the spec
 #                   tree with `rsync -aL`.
 # sqlite3           the beeper extract shells out to the *stock* CLI
@@ -82,15 +91,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && test "$(node --version)" = "v${NODE_VERSION}" \
     || { echo "node is $(node --version), not v${NODE_VERSION}: NODE_IMAGE_DIGEST and NODE_VERSION moved apart" >&2; exit 1; } \
     && npm --version
-ARG LATCHKEY_VERSION=3.19.3
+ARG LATCHKEY_VERSION=3.33.0
 RUN npm install -g "latchkey@${LATCHKEY_VERSION}" && npm cache clean --force
-
-# bun — qmd's own dev workflow (`bun install`, `bun src/cli/qmd.ts`).
-ARG BUN_VERSION
-COPY --from=bun_dist /usr/local/bin/bun /usr/local/bin/bun
-RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx \
-    && test "$(bun --version)" = "${BUN_VERSION}" \
-    || { echo "bun is $(bun --version), not ${BUN_VERSION}: BUN_IMAGE_DIGEST and BUN_VERSION moved apart" >&2; exit 1; }
 
 # Playwright's browsers + their OS libraries, for `//datalib/ui:e2e_test`.
 # Both engines the suite drives: Chromium runs the bulk of it, WebKit the
@@ -100,19 +102,20 @@ RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx \
 # `--with-deps` needs root and a package index, which a test action has
 # neither of — so both engines are baked here and that call is a no-op.
 #
-# PLAYWRIGHT_VERSION MUST match the resolved `playwright` version in
-# `datalib/ui/pnpm-lock.yaml` (`//tools:version_pins_test`); a mismatch
-# means Bazel's Playwright looks for a browser revision that isn't here.
+# The version is the one `datalib/ui/pnpm-lock.yaml` resolves, read by the
+# `playwright_version` stage above, so it has no pin of its own to drift:
+# a different version would leave Bazel's Playwright looking for a
+# browser revision that isn't here.
 #
 # The cache lands at /root/.cache/ms-playwright. GitHub forces
 # HOME=/github/home for container steps, so `test.yml` points the suite
 # at it with `--test_env=PLAYWRIGHT_BROWSERS_PATH`.
-ARG PLAYWRIGHT_VERSION=1.64.1
-RUN npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium webkit \
+COPY --from=playwright_version /playwright-version /opt/playwright-version
+RUN npx -y "playwright@$(cat /opt/playwright-version)" install --with-deps chromium webkit \
     && rm -rf /var/lib/apt/lists/* /root/.npm
 
 # uv — `//:lint` drives ruff / pyright through it. The static binary from
-# astral's image, the same way Node and bun arrive above.
+# astral's image, the same way Node arrives above.
 COPY --from=ghcr.io/astral-sh/uv:0.11.20 /uv /uvx /bin/
 
 # bazelisk reads `.bazelversion` and downloads the matching bazel. Its
@@ -124,9 +127,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.20 /uv /uvx /bin/
 # release assets come from the same place as the assets, so they only
 # catch a bad download, not a substituted one. A bump moves the version
 # and both digests together, or the build fails on the mismatch.
-ARG BAZELISK_VERSION=1.29.0
-ARG BAZELISK_SHA256_AMD64=5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
-ARG BAZELISK_SHA256_ARM64=e20e8b0f4f240091b7a55bf17b9398bd4f40ee70ae0208dff95dd4c445fb4010
+ARG BAZELISK_VERSION=1.30.0
+ARG BAZELISK_SHA256_AMD64=a248ae2b2b62b5baebb748f6fba7203bff1a27e5d01b55399a8406744cb539e8
+ARG BAZELISK_SHA256_ARM64=b2bcc040c213b44586b121bda6d983c35df121b917c3a7a66fb16f2fa0df1a4f
 ARG TARGETARCH
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
     && case "$ARCH" in \
@@ -182,6 +185,11 @@ WORKDIR /workspaces/datalib
 # base under /root/.cache/bazel, which `devcontainer.json` puts on a
 # named volume; only the CI publish passes `PREFETCH_OUTPUT_BASE=true`.
 ARG PREFETCH_OUTPUT_BASE=false
+# rules_python keeps its interpreter's bytecode in this directory, or, when
+# it is unset, in one under $HOME. Bazel fetches a repository again when a
+# variable its rule read has changed, and a CI runner's HOME is not this
+# one, so unset it costs every run a download of Python.
+ENV RULES_PYTHON_PYCACHE_DIR=/opt/bazel/python-pycache
 RUN --mount=type=bind,source=.,target=/workspaces/datalib,rw \
     if [ "${PREFETCH_OUTPUT_BASE}" = "true" ]; then \
         bazelisk --batch --host_jvm_args=-Xmx2048m \

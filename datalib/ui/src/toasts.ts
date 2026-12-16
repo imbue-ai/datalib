@@ -14,11 +14,53 @@ export type Toast = {
   // must click ×). Errors default to sticky so a one-shot blip isn't
   // missed; info/warn auto-dismiss.
   timeoutMs: number | null;
+  // The server's "not now" (`isNotNow`): the upgrade has yet to rebuild
+  // what was asked for.
+  notNow: boolean;
 };
 
 // Exported so <ToastStack/> can iterate. Don't mutate from outside —
 // use `pushToast` / `dismissToast`.
 export const toasts = reactive<Toast[]>([]);
+
+// While an upgrade rebuilds a store, every read of it is refused, and
+// each refusal would be a toast (AGENTS.md §"While an upgrade runs, the
+// app may show less"). So while the line under the toolbar says the
+// library is being updated, a refusal is only logged, the line having said
+// it, and any other error is kept here, one per message, for that line to
+// turn red and list.
+export const heldErrors = reactive<string[]>([]);
+const HELD_MAX = 50;
+// `null` until the page knows whether this launch has an upgrade to run.
+let holding: boolean | null = false;
+const refusals = new Set<string>();
+
+/// Errors raised while `on` go to `heldErrors`, and so do the error
+/// toasts already showing; turning it off forgets them. A refusal raised
+/// while it is `null` is toasted if it turns out no upgrade explains it.
+export function holdErrors(on: boolean | null): void {
+  const unexplained = holding === null && on === false ? [...refusals] : [];
+  holding = on;
+  if (on === null) return;
+  if (!on) {
+    heldErrors.splice(0);
+    refusals.clear();
+    for (const m of unexplained) pushToast(m, "error", null, true);
+    return;
+  }
+  for (const t of toasts.filter((t) => t.level === "error")) {
+    if (!t.notNow) hold(t.message);
+    dismissToast(t.id);
+  }
+}
+
+/// `false` when the message is held already.
+function hold(message: string): boolean {
+  if (heldErrors.includes(message)) return false;
+  heldErrors.push(message);
+  if (heldErrors.length > HELD_MAX) heldErrors.splice(0, heldErrors.length - HELD_MAX);
+  return true;
+}
 
 let nextId = 1;
 // De-dupe identical-message toasts within this window. The search box
@@ -27,12 +69,25 @@ let nextId = 1;
 const DEDUPE_WINDOW_MS = 5_000;
 const recent = new Map<string, number>();
 
+/// A `notNow` toast is logged at `info`: the server is as it should be.
 export function pushToast(
   message: string,
   level: ToastLevel = "error",
   timeoutMs: number | null = level === "error" ? null : 4_000,
+  notNow = false,
 ): number | null {
   if (sessionEnded()) return null;
+  const logged = notNow ? "info" : level;
+  if (notNow && holding !== false) {
+    if (!refusals.has(message))
+      track("toast", undefined, { level: logged, msg: `held: ${message}` });
+    refusals.add(message);
+    return null;
+  }
+  if (holding && level === "error") {
+    if (hold(message)) track("toast", undefined, { level: logged, msg: `held: ${message}` });
+    return null;
+  }
   const now = Date.now();
   const key = `${level}|${message}`;
   const last = recent.get(key);
@@ -40,9 +95,9 @@ export function pushToast(
   recent.set(key, now);
 
   const id = nextId++;
-  toasts.push({ id, level, message, timeoutMs });
+  toasts.push({ id, level, message, timeoutMs, notNow });
   // Gone from the screen in seconds; the log is where it can be read again.
-  track("toast", undefined, { level, msg: message });
+  track("toast", undefined, { level: logged, msg: message });
   if (timeoutMs !== null) {
     window.setTimeout(() => dismissToast(id), timeoutMs);
   }
@@ -64,5 +119,6 @@ onSessionEnded(() => {
     message:
       "Datalib was restarted, so this tab can no longer reach it. Open the address it printed when it started, or reopen the app.",
     timeoutMs: null,
+    notNow: false,
   });
 });

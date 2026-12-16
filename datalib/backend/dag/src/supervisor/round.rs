@@ -1,6 +1,7 @@
-//! The supervisor's loop: every open request ticked until it closes. The
-//! facts come from the record in `system/supervisor.sqlite` and go back to
-//! it, and the events are the ones the run store and the server read.
+//! The supervisor's loop: every open request ticked until it closes, and
+//! the `steps` table kept true while none is open. The facts come from
+//! the loop's tables in `system/supervisor.sqlite` and go back to them, and
+//! the events are the ones the run store and the server read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -8,52 +9,42 @@ use anyhow::{Context, Result};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use super::announce::{Listener, CONFIG_CHANGED};
-use super::record::{InvocationEnd, InvocationRow};
-use super::store::{RequestOutcome, Store, WipeKind, WipeRow};
+use super::inputs;
+use super::loop_host::LoopHost;
 use super::tick::{
-    tick, Attempt, Consumed, Facts, Intent, LockShape, Outcome, Request, Running, Seq, Shape,
-    StepFacts, StepShape, StepState as Row, Tick, Wait,
+    tick, Attempt, Consumed, Facts, Intent, LockShape, Outcome, Request, RetryPolicy, Running, Seq,
+    Shape, StepFacts, StepShape, StepState as Row, Tick, Wait,
 };
 use super::wipe;
-use crate::artifact::ArtifactPath;
-use crate::disk_space::{self, DiskFloor, LowDisk};
+use crate::ArtifactPath;
+use datalib_config::disk_floor::DiskFloor;
+
 use crate::events::{Event, PlannedStep, StepProgress};
-use crate::graph::Graph;
 use crate::scheduler::{
-    fresh_version, invoke_with_retry, mark_running, new_run_id, now_stamp, reported_version,
-    step_summary, QueueLedger, RunReport, Runner, StepReport, StepStatus,
+    apply_verb_outcome, fresh_version, invocation_env, invoke, mark_running, new_invocation_id,
+    now_stamp, record_end, record_unrun, reported_version, ConsumerQueues, Ended, InvokeError,
+    PrepareError, Runner, Serves, REFUSED_PREPARE,
 };
-use crate::step::{Exit, FailureKind, StepCtx, StepError, StepId, StepOutcome, StopSignal};
-use crate::supervisor::record::{CurrentRun, Record};
+use crate::step::{FailureKind, StepCtx, StepError, StepOutcome, StopSignal};
+use crate::subprocess::Shrink;
 use crate::version::UNKNOWN;
+use crate::Graph;
+use datalib_disk_space::{self as disk_space, LowDisk};
+use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
+use datalib_supervisor_store::pass::PassState;
+use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState, RequestStep};
+use datalib_supervisor_store::run_state::RunState;
+use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, RequestRow, Store};
 
 /// How often an open round looks at the disk while the config sets a
 /// floor. Nothing announces a disk filling or being freed.
 const DISK_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// How an invocation ended, held until the step runs again (it was a
-/// pass) or everything it reads has settled (it is done for now). While a
-/// step it reads is still running or waiting, its row keeps reading
-/// Running: the step is not finished, it is waiting for the next seal.
-struct Ended {
-    status: StepStatus,
-    error: Option<String>,
-    exit: Option<Exit>,
-    attempts: u32,
-    /// Whether its process has been closed with a `PassEnd` already.
-    pass_ended: bool,
-}
-
 impl Ended {
     fn as_end(&self) -> InvocationEnd {
-        let failure_kind = match &self.status {
-            StepStatus::Failed { kind } => Some(<&str>::from(*kind).to_string()),
-            _ => None,
-        };
         InvocationEnd {
-            outcome: self.status.state().as_str().to_string(),
-            failure_kind,
+            outcome: self.outcome.as_str().to_string(),
+            failure_kind: self.failure.map(|k| k.as_str().to_string()),
             error: self.error.clone(),
             attempts: self.attempts,
             exit_code: self.exit.and_then(|x| x.code),
@@ -62,221 +53,562 @@ impl Ended {
     }
 }
 
-/// What the loop holds for one step through a round. A config swap
-/// carries it to the step's place in the new graph.
+/// What the loop keeps for one step, by its id: a config swap leaves it
+/// where it is. Besides the round's bookkeeping, the facts the `LoopState`
+/// does not have, which [`facts_of`] lays over the `LoopState`'s.
 #[derive(Default)]
 struct Slot {
-    /// Whether an open request has wanted it this round.
-    ever_in_scope: bool,
-    last_wanted: LastWanted,
+    running: Option<Running>,
+    /// The latest invocation to finish, whatever its outcome.
+    last_attempt: Option<Tried>,
+    /// What the step said of its output at its last start, over what its
+    /// config entry says.
+    streams_output: Option<bool>,
     live: Option<Live>,
-    ended: Option<Ended>,
+    /// Its last invocation ended while a producer it reads may still seal
+    /// more, so it is not done: its row reads `waiting` on that producer
+    /// until it runs again or the producer is done.
+    between_invocations: bool,
     warned_not_streaming: bool,
     said_waiting_for_disk: bool,
-    /// What the round's report says of it.
-    status: Option<StepStatus>,
-    attempts: u32,
-    error: Option<String>,
 }
 
-impl Slot {
-    fn remapped(mut self, to_new: &HashMap<usize, usize>) -> Slot {
-        self.live = self.live.map(|l| Live {
-            consumed: remap_consumed(l.consumed, to_new),
-            ..l
-        });
-        self
-    }
+type Slots = BTreeMap<String, Slot>;
+
+/// Step `i` of `graph`'s slot, made if it has none.
+fn slot_of<'a>(slots: &'a mut Slots, graph: &Graph, i: usize) -> &'a mut Slot {
+    slots.entry(graph.steps[i].id.clone()).or_default()
 }
 
-/// A step's state the last time a request wanted it, as far as what its
-/// row settles on once none does. A step it was blocked on is named, so
-/// no index goes stale when the config is swapped.
-#[derive(Default)]
-enum LastWanted {
-    #[default]
-    Unwanted,
-    Off,
-    Waiting,
-    Blocked(String),
-    Other,
+fn slot_at<'a>(slots: &'a Slots, graph: &Graph, i: usize) -> Option<&'a Slot> {
+    slots.get(&graph.steps[i].id)
 }
 
-impl LastWanted {
-    fn of(graph: &Graph, state: Row) -> LastWanted {
-        match state {
-            Row::Idle | Row::Stale => LastWanted::Unwanted,
-            Row::Off => LastWanted::Off,
-            Row::Waiting(_) => LastWanted::Waiting,
-            Row::Blocked(on) => LastWanted::Blocked(graph.steps[on].id.clone()),
-            _ => LastWanted::Other,
+/// What an invocation read, by producer id. The tick's [`Consumed`] is by
+/// index in one graph; this means the same under the next config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Read {
+    fingerprint: String,
+    reads: BTreeMap<String, Option<String>>,
+}
+
+impl Read {
+    fn of(graph: &Graph, consumed: &Consumed) -> Read {
+        Read {
+            fingerprint: consumed.fingerprint.clone(),
+            reads: consumed
+                .reads
+                .iter()
+                .map(|(&p, v)| (graph.steps[p].id.clone(), v.clone()))
+                .collect(),
         }
     }
 
-    /// A step turned off took no part: none.
-    fn settles(&self, cancelled: bool) -> Option<StepStatus> {
-        Some(match self {
-            LastWanted::Off => return None,
-            LastWanted::Waiting if cancelled => StepStatus::Failed {
-                kind: FailureKind::Cancelled,
-            },
-            LastWanted::Blocked(on) => StepStatus::Blocked { on: on.clone() },
-            _ => StepStatus::SkippedUpToDate,
-        })
+    /// In `graph`'s indices: a producer it lacks is no longer read.
+    fn in_graph(&self, graph: &Graph) -> Consumed {
+        Consumed {
+            fingerprint: self.fingerprint.clone(),
+            reads: self
+                .reads
+                .iter()
+                .filter_map(|(id, v)| Some((*graph.by_id.get(id)?, v.clone())))
+                .collect(),
+        }
     }
+}
+
+/// [`Attempt`], by producer id.
+#[derive(Debug, Clone)]
+struct Tried {
+    started: Seq,
+    failed: bool,
+    stopped: bool,
+    read: Read,
+    number: u32,
+    failure: Option<(FailureKind, std::time::Instant)>,
 }
 
 /// An invocation in flight.
 struct Live {
     invocation: String,
-    consumed: Consumed,
-    /// Taken when the loop tells it to stop: what ends then was asked to.
+    consumed: Read,
+    /// Taken when the loop sends it SIGINT: what ends then was told to stop.
     stop: Option<watch::Sender<bool>>,
+    /// The version of what it writes as it started: whether it moved it,
+    /// by a seal or as it ended.
+    version_at_start: Option<String>,
 }
 
-type Done = (String, u32, Result<StepOutcome, StepError>);
+/// Who opens the jobs the loop opens for itself.
+pub const LOOP_OPENER: &str = "the loop";
 
-/// The record as the loop holds it, beside the one it last saved: a save
-/// writes the difference.
-struct Recorded<'a> {
-    store: &'a Store,
-    saved: Record,
+/// What a task the loop spawned ended with.
+enum Done {
+    /// A step's invocation: its id, its attempts, and how it ended.
+    Step(String, u32, Result<StepOutcome, StepError>),
+    /// A step's `--prepare`.
+    PrepareExited(String, Result<StepOutcome, InvokeError>),
 }
 
-impl<'a> Recorded<'a> {
-    async fn load(store: &'a Store) -> Result<Recorded<'a>> {
-        let saved = store.load_record().await.context("load the record")?;
-        Ok(Recorded { store, saved })
+/// How many `--prepare` processes the pass runs at once. Most exit at once
+/// with nothing to do, but after an upgrade that moved many raw stores each
+/// one rewrites its store, and all of them at once would crowd the disk the
+/// loop's other steps are using.
+const PREPARES_AT_ONCE: usize = 4;
+
+/// The prepare pass at the start of [`Runner::run_forever`]: every step
+/// whose program takes the verb is run once with `--prepare` appended. A
+/// step's `--prepare` starts once that of every step upstream of it has
+/// exited, up to [`PREPARES_AT_ONCE`] at a time, while the rest of the loop
+/// goes on. A step whose `--prepare` has not exited, and every step
+/// downstream of one, does not start a normal run.
+struct PreparePass {
+    /// Its row in the store's `jobs`, whose `job_steps` say how it stands
+    /// with each step, in `order`.
+    job: String,
+    /// When the job was opened: its invocations' `DATALIB_DAG_NOW`.
+    opened_at: Option<String>,
+    order: Vec<String>,
+    /// In graph order.
+    not_started: Vec<String>,
+    running: BTreeSet<String>,
+    /// Who had each step turned off as the pass began: one the runner
+    /// turned off for refusing is turned back on once its `--prepare`
+    /// exits without refusing.
+    turned_off_before: BTreeMap<String, String>,
+}
+
+impl PreparePass {
+    fn ord(&self, step: &str) -> usize {
+        self.order
+            .iter()
+            .position(|s| s == step)
+            .expect("the pass runs --prepare only for the steps it planned")
     }
 
-    async fn save(&mut self, state: &Record) -> Result<()> {
+    /// The steps that may not start a normal run yet: each whose
+    /// `--prepare` has not exited, and every step downstream of one.
+    fn waiting_on_prepare(&self, graph: &Graph) -> Vec<bool> {
+        graph.downstream_of(&self.not_finished(graph))
+    }
+
+    fn not_finished(&self, graph: &Graph) -> Vec<usize> {
+        self.not_started
+            .iter()
+            .chain(&self.running)
+            .filter_map(|id| graph.by_id.get(id).copied())
+            .collect()
+    }
+
+    /// The steps whose `--prepare` may start now, in graph order: no step
+    /// upstream of one, however far back, has a `--prepare` still to
+    /// start or still running.
+    fn startable(&self, graph: &Graph) -> Vec<String> {
+        let after: Vec<usize> = self
+            .not_finished(graph)
+            .into_iter()
+            .flat_map(|i| graph.dependents[i].iter().copied())
+            .collect();
+        let behind = graph.downstream_of(&after);
+        let room = PREPARES_AT_ONCE.saturating_sub(self.running.len());
+        self.not_started
+            .iter()
+            .filter(|id| graph.by_id.get(*id).is_some_and(|&i| !behind[i]))
+            .take(room)
+            .cloned()
+            .collect()
+    }
+
+    fn is_over(&self) -> bool {
+        self.running.is_empty() && self.not_started.is_empty()
+    }
+}
+
+/// The loop's tables as the last save left them, beside the store: a save
+/// writes the difference between this and the loop's `LoopState` now.
+struct Saver<'a> {
+    store: &'a Store,
+    last: LoopState,
+}
+
+impl<'a> Saver<'a> {
+    async fn load(store: &'a Store) -> Result<Saver<'a>> {
+        let last = store.load_state().await.context("load the record")?;
+        Ok(Saver { store, last })
+    }
+
+    async fn save(&mut self, state: &LoopState) -> Result<()> {
         self.store
-            .save_record(&self.saved, state)
+            .save_state(&self.last, state)
             .await
             .context("save the record")?;
-        self.saved = state.clone();
+        self.last = state.clone();
         Ok(())
     }
 }
 
 /// Where the loop's requests and switches come from: the store, read again
 /// whenever another process writes to it.
-struct Mailbox<'a> {
+struct IntentReader<'a> {
     store: &'a Store,
     seen: Option<i64>,
     /// Whether the store has been read once: a request open before that
     /// was open before the loop loaded its graph.
     started: bool,
     /// Requests naming a step this loop's graph lacks, set aside until a
-    /// config that has it is taken on, by this loop or the next. Each with
+    /// config that has it is in use, by this loop or the next. Each with
     /// the roots this graph lacks.
     deferred: BTreeMap<String, Vec<String>>,
     /// Requests asked to stop, closed only once a save has let go of them.
-    stopped: Vec<String>,
+    stopped: Vec<Open>,
+    /// The config file's graph, read when a request or a job first showed,
+    /// if it is not the loop's: what was asked for means the config as it
+    /// was then, and the server's watch can say late, or never, that the
+    /// file moved. The loop puts it in use before it starts anything.
+    ahead: Option<Graph>,
 }
 
-/// An open request as the loop holds it: its row's id and the tick's
-/// view of it.
+/// An open request as the loop holds it: its row's id, its roots by id,
+/// who opened it, when the loop took it on, when it was opened, and how
+/// each step it reached has ended for it so far.
 struct Open {
     id: String,
-    request: Request,
+    roots: Vec<String>,
+    opened_by: String,
+    opened: Seq,
+    opened_at: String,
+    parts: BTreeMap<String, RequestStep>,
+}
+
+impl Open {
+    /// The tick's view of it. A swap waits until every root is in the
+    /// graph, so none is dropped here.
+    fn request(&self, graph: &Graph, upgrading: bool) -> Request {
+        Request {
+            roots: self
+                .roots
+                .iter()
+                .filter_map(|r| graph.by_id.get(r).copied())
+                .collect(),
+            opened: self.opened,
+            held: upgrading && !self.is_upgrade(),
+            ends_at_roots: self.is_upgrade(),
+        }
+    }
+
+    fn is_upgrade(&self) -> bool {
+        self.opened_by == super::serve::UPGRADE_REQUESTER
+    }
+
+    /// Whether step `i` is in its scope: a root, or downstream of one.
+    fn reaches(&self, graph: &Graph, i: usize) -> bool {
+        graph.downstream_of(&self.request(graph, false).roots)[i]
+    }
+
+    /// Its part in step `i`'s invocation that just ended, whatever served
+    /// the invocation when it started: a request opened while the step ran
+    /// waited for that run's output.
+    fn ended(&mut self, step: &str, e: &Ended, moved: bool) {
+        let before = self.parts.get(step);
+        // A failure this invocation retries is one attempt of the same
+        // run, not one that a later run hid.
+        let failed_before = before.map_or(0, |p| {
+            p.failed_before + u32::from(p.outcome == RunState::Failed && e.attempts == 1)
+        });
+        let changed = moved || before.is_some_and(|p| p.changed);
+        self.parts.insert(
+            step.to_string(),
+            RequestStep {
+                step: step.to_string(),
+                outcome: e.outcome,
+                failure: e.failure,
+                error: e.error.clone(),
+                attempts: e.attempts,
+                failed_before,
+                changed,
+            },
+        );
+    }
+
+    /// Its rows as it closes, in graph order: each step it reached with a
+    /// part of its own, and each with none as `state` says it is now. A
+    /// step turned off took no part.
+    fn closing_rows(
+        &mut self,
+        graph: &Graph,
+        states: &[Row],
+        state: &mut LoopState,
+        queue: &mut ConsumerQueues,
+        sink: &dyn crate::events::EventSink,
+    ) -> Vec<RequestStep> {
+        let scope = graph.downstream_of(&self.request(graph, false).roots);
+        let mut rows = Vec::new();
+        for &i in &graph.topo {
+            let id = &graph.steps[i].id;
+            if let Some(part) = self.parts.remove(id) {
+                rows.push(part);
+                continue;
+            }
+            if !scope[i] {
+                continue;
+            }
+            let outcome = match states[i] {
+                Row::Off => continue,
+                Row::Fresh | Row::Idle => RunState::SkippedUpToDate,
+                Row::Blocked(_) => RunState::Blocked,
+                Row::Failed => RunState::Failed,
+                Row::Running | Row::Waiting(_) | Row::Stale => RunState::Stopped,
+            };
+            // A step stopped before it ran keeps the outcome it had; one
+            // that failed already said how.
+            match outcome {
+                RunState::SkippedUpToDate => {
+                    queue.cleared(graph, i, sink);
+                    record_unrun(state, id, outcome, vec![self.id.clone()]);
+                }
+                RunState::Blocked => record_unrun(state, id, outcome, vec![self.id.clone()]),
+                _ => {}
+            }
+            let mut row = RequestStep::unrun(id, outcome);
+            if let Some(last) = state
+                .steps
+                .get(id)
+                .and_then(|s| s.last_invocation.as_ref())
+                .filter(|_| outcome == RunState::Failed)
+            {
+                row.failure = last.failure;
+                row.error = last.error.clone();
+                row.attempts = last.attempts;
+            }
+            rows.push(row);
+        }
+        // A step the graph no longer has, which ran for it.
+        rows.extend(std::mem::take(&mut self.parts).into_values());
+        rows
+    }
+}
+
+/// What the upgrade's request covers, by step: its roots and the steps
+/// between them (`tick::Request::ends_at_roots`).
+fn rerun_span(graph: &Graph, closed: &Open) -> Vec<bool> {
+    let roots: Vec<usize> = closed
+        .roots
+        .iter()
+        .filter_map(|r| graph.by_id.get(r).copied())
+        .collect();
+    let below = graph.downstream_of(&roots);
+    let mut above = vec![false; graph.steps.len()];
+    let mut stack = roots;
+    while let Some(i) = stack.pop() {
+        if !std::mem::replace(&mut above[i], true) {
+            stack.extend(graph.deps[i].iter().copied());
+        }
+    }
+    below.iter().zip(above).map(|(&b, a)| b && a).collect()
+}
+
+/// What the loop opens once the upgrade's request `closed` has finished.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AfterUpgrade {
+    /// The roots of a sync of what reads the re-runs (an `embed`, say),
+    /// which the upgrade did not wait for.
+    sync: Vec<String>,
+    /// The re-runs that take `--compact`. A full rewrite leaves a render
+    /// store's old version beside the new: one library's held 12.5 GB of
+    /// them, which slowed every later read until a person freed the space.
+    /// A grid index filled anew has little to give back, but its tables'
+    /// pages are interleaved through the file, and a sort over 1.3 million
+    /// rows read it five times slower than once rewritten in order. The
+    /// compaction keeps the steps in `sync` from starting until it is done,
+    /// a minute or two.
+    compact: Vec<String>,
+}
+
+fn after_upgrade(graph: &Graph, closed: &Open, outcome: RequestOutcome) -> AfterUpgrade {
+    if !(closed.is_upgrade() && outcome == RequestOutcome::Done) {
+        return AfterUpgrade::default();
+    }
+    let span = rerun_span(graph, closed);
+    let outside = |i: usize| !span[i];
+    let sync = graph
+        .topo
+        .iter()
+        .copied()
+        .filter(|&i| outside(i) && graph.deps[i].iter().any(|&d| span[d]))
+        .map(|i| graph.steps[i].id.to_string())
+        .collect();
+    let compact = match crate::subprocess::Shrink::for_job(JobKind::Compact) {
+        None => Vec::new(),
+        Some(how) => graph
+            .topo
+            .iter()
+            .copied()
+            .filter(|&i| span[i] && graph.steps[i].takes(how.verb()))
+            .map(|i| graph.steps[i].id.to_string())
+            .collect(),
+    };
+    AfterUpgrade { sync, compact }
+}
+
+/// Whether an upgrade is under way: the launch's prepare pass, or the
+/// request it opened to re-run what the pass could not bring up to date.
+/// Every other request waits for it (`dag/README.md` §"Upgrading a root").
+fn upgrading(preparing: bool, open: &[Open]) -> bool {
+    preparing
+        || open
+            .iter()
+            .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER)
 }
 
 /// A request for every source, served until it closes: what a test that
-/// is not about requests wants of the loop.
+/// is not about requests wants of the loop, and how each step ended for
+/// that request.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct Report {
+    pub steps: Vec<RequestStep>,
+}
+
+#[cfg(test)]
+impl Report {
+    pub fn step(&self, id: &str) -> &RequestStep {
+        self.steps
+            .iter()
+            .find(|s| s.step == id)
+            .unwrap_or_else(|| panic!("no step {id:?} in {:#?}", self.steps))
+    }
+    pub fn all_ok(&self) -> bool {
+        self.steps.iter().all(|s| s.outcome.is_ok())
+    }
+    pub fn is_absent(&self, id: &str) -> bool {
+        self.steps.iter().all(|s| s.step != id)
+    }
+}
+
 #[cfg(test)]
 impl Runner {
-    pub(crate) async fn run(&self, graph: &Graph) -> Result<RunReport> {
-        let sources: Vec<&str> = graph.fringe_ids();
+    pub(crate) async fn run(&self, graph: &Graph) -> Result<Report> {
+        let sources: Vec<&str> = graph.ids_without_inputs();
         self.run_roots(graph, &sources).await
     }
 
-    pub(crate) async fn run_roots(&self, graph: &Graph, roots: &[&str]) -> Result<RunReport> {
+    pub(crate) async fn run_roots(&self, graph: &Graph, roots: &[&str]) -> Result<Report> {
         let store = Store::open(&self.data_root).await?;
         let roots: Vec<String> = roots.iter().map(|r| r.to_string()).collect();
-        store.open_request(&roots, "test").await?;
-        let report = self.serve(graph, &store).await;
+        let id = store.open_request(&roots, "test").await?;
+        let served = self.serve(graph, &store).await;
+        let steps = store.request_steps(&id).await;
         store.close().await;
-        report
+        served?;
+        Ok(Report { steps: steps? })
     }
 }
 
 impl Runner {
     /// Every request open in the store, and any opened while this runs,
-    /// until none is left. The caller holds `runner-lock`.
-    pub async fn serve(&self, graph: &Graph, store: &Store) -> Result<RunReport> {
-        let mut mailbox = Mailbox {
+    /// until none is left, its steps given the runner's own environment
+    /// and its events its own sink. The caller holds `runner-lock`.
+    pub async fn serve(&self, graph: &Graph, store: &Store) -> Result<()> {
+        self.drive(graph, store, None, true).await
+    }
+
+    /// The loop for a host holding `runner-lock` until `stop`: every
+    /// request and job served as it comes, and the `steps` table brought
+    /// to the switches and the config while nothing runs. `host` is told
+    /// when the loop takes work on and when it has none left.
+    pub async fn run_forever(
+        &self,
+        graph: &Graph,
+        store: &Store,
+        host: &dyn LoopHost,
+    ) -> Result<()> {
+        self.drive(graph, store, Some(host), false).await
+    }
+
+    /// [`Runner::run_forever`] until nothing is open and nothing runs: what
+    /// a `datalib-pipeline` verb runs when no other process holds the lock.
+    pub async fn run_until_idle(
+        &self,
+        graph: &Graph,
+        store: &Store,
+        host: &dyn LoopHost,
+    ) -> Result<()> {
+        self.drive(graph, store, Some(host), true).await
+    }
+
+    /// `host` is `None` for [`Runner::serve`], which takes work on at once.
+    /// `until_idle` returns once nothing is open and nothing runs.
+    async fn drive(
+        &self,
+        graph: &Graph,
+        store: &Store,
+        host: Option<&dyn LoopHost>,
+        until_idle: bool,
+    ) -> Result<()> {
+        let mut intent_reader = IntentReader {
             store,
             seen: None,
             started: false,
             deferred: BTreeMap::new(),
             stopped: Vec::new(),
+            ahead: None,
         };
-        let plan: Vec<PlannedStep> = graph
-            .topo
-            .iter()
-            .map(|&i| PlannedStep::of(&graph.steps[i]))
-            .collect();
-        self.sink.emit(&Event::RunPlan { steps: plan });
-        let mut record = Recorded::load(store).await?;
-        let mut state = record.saved.clone();
+        let mut saver = Saver::load(store).await?;
+        let mut state = saver.last.clone();
+        // From taking work on with none open, to having none left and
+        // nothing running.
+        let mut busy = match host {
+            None => {
+                self.take_work_on(graph, &mut saver, &state).await?;
+                true
+            }
+            Some(_) => false,
+        };
 
-        // One clock and one id for the round: the same values the steps get
-        // in `DATALIB_DAG_NOW` and `DATALIB_DAG_RUN_ID`.
-        let started_at = self
-            .child_env
-            .get(crate::subprocess::ENV_NOW)
-            .cloned()
-            .unwrap_or_else(|| datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs());
-        let run_id = self
-            .child_env
-            .get(crate::subprocess::ENV_RUN_ID)
-            .cloned()
-            .unwrap_or_else(new_run_id);
-        state.current_run = Some(CurrentRun {
-            run_id,
-            started_at,
-            finished_at: None,
-            states: Default::default(),
-        });
-        record.save(&state).await?;
-
-        // Made before the first look at the mailbox, so a row written
-        // after that look is heard.
+        // Made before the store's requests, switches and jobs are first
+        // read, so a row written after that read is heard.
         let mut listener = Listener::new(store, "the loop").backstop(self.backstop);
         let mut current = graph.clone();
-        // The host loaded the config before this period began, and it may
+        // The host loaded the config before this run began, and it may
         // have moved since; after that, only when it is said to have.
         let mut config_moved = true;
         let mut next_graph: Option<Graph> = None;
         let mut said_waiting_to_swap = false;
-        let mut shape = shape_of(graph, &self.lock_slots);
-        let mut facts = facts_of(graph, &state);
+        let mut shape = shape_of(graph, &self.lock_slots, &self.retry);
+        let mut slots: Slots = BTreeMap::new();
         let mut open: Vec<Open> = Vec::new();
-        let mut turned_off: BTreeMap<usize, String> = BTreeMap::new();
-        let mut wipes: Vec<WipeRow> = Vec::new();
+        // Step id → who turned it off, whether or not the graph has it.
+        let mut turned_off: BTreeMap<String, String> = BTreeMap::new();
+        let mut wipes: Vec<JobRow> = Vec::new();
         let mut seq = 0u64;
-        let mut slots: Vec<Slot> = graph.steps.iter().map(|_| Slot::default()).collect();
-        // A step may seal and end several passes in one round; the summary
-        // says whether the round as a whole moved its output.
-        let at_start: HashMap<String, Option<String>> = state
-            .steps
-            .iter()
-            .map(|(id, s)| (id.clone(), s.version.clone()))
-            .collect();
-        let mut queue = QueueLedger::new(graph.steps.len());
+        let mut queue = ConsumerQueues::default();
         let mut cancelled = false;
+        // Whether the loop starts serving new requests and jobs from the
+        // store: not once it is told to stop, nor, for `serve`, once its
+        // one run is over.
+        let mut taking = true;
         let mut stop_rx = self.stop.clone();
         let mut disk = DiskWatch::default();
+        // Step id → the files its `--prepare` named this launch, which
+        // each of its runs finds in place.
+        let mut needs: BTreeMap<String, crate::needed_files::Needs> = BTreeMap::new();
+        let mut prepare = match host {
+            Some(_) => self.plan_prepare(graph, store).await?,
+            None => None,
+        };
+        // The prepare job once its pass is over, while a step it marked
+        // `needs_rerun` has not run again: the upgrade is not over until
+        // then.
+        let mut upgrade: Option<String> = None;
 
         self.refresh(
             graph,
-            &mut mailbox,
+            &mut intent_reader,
+            busy,
             &mut open,
             &mut turned_off,
             &mut wipes,
             &mut seq,
-            &mut slots,
         )
         .await?;
 
@@ -285,27 +617,30 @@ impl Runner {
         let mut set: JoinSet<Done> = JoinSet::new();
 
         loop {
-            if !cancelled && std::mem::take(&mut config_moved) {
+            // Before the read below, which is later than this one was.
+            if let Some(next) = intent_reader.ahead.take() {
+                next_graph = Some(next);
+            }
+            if taking && std::mem::take(&mut config_moved) {
                 // One that does not load is waited out on the graph the
                 // loop has; the Manage screen already says it is broken.
                 if let Some(Ok(next)) = self.reload.as_ref().map(|s| s.load()) {
                     next_graph = Some(next);
                 }
             }
-            if let Some(next) = next_graph.take().filter(|_| !cancelled) {
-                let roots: BTreeSet<usize> = open
+            if let Some(next) = next_graph.take().filter(|_| taking) {
+                let roots: BTreeSet<&str> = open
                     .iter()
-                    .flat_map(|o| o.request.roots.iter().copied())
+                    .flat_map(|o| o.roots.iter().map(String::as_str))
                     .collect();
                 let still_needed: Vec<&str> = current
                     .steps
                     .iter()
-                    .enumerate()
-                    .filter(|&(i, s)| {
-                        (facts.steps[i].running.is_some() || roots.contains(&i))
-                            && !next.by_id.contains_key(&s.id)
+                    .map(|s| s.id.as_str())
+                    .filter(|&id| {
+                        let running = slots.get(id).is_some_and(|s| s.running.is_some());
+                        (running || roots.contains(id)) && !next.by_id.contains_key(id)
                     })
-                    .map(|(_, s)| s.id.as_str())
                     .collect();
                 if !still_needed.is_empty() {
                     // Not interrupted: a step dropped by a config saved
@@ -325,79 +660,28 @@ impl Runner {
                     said_waiting_to_swap = false;
                     let old = std::mem::replace(&mut current, next);
                     let graph = &current;
-                    let from_old: Vec<Option<usize>> = graph
-                        .steps
-                        .iter()
-                        .map(|s| old.by_id.get(&s.id).copied())
-                        .collect();
-                    let to_new: HashMap<usize, usize> = from_old
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(new, o)| Some(((*o)?, new)))
-                        .collect();
-                    // A step the new graph lacks, done but for what it
-                    // reads settling, is done now, under the graph it ran in.
-                    for (i, s) in slots.iter_mut().enumerate() {
-                        if to_new.contains_key(&i) {
+                    // A step the new graph lacks waits on no producer.
+                    for spec in &old.steps {
+                        if graph.by_id.contains_key(&spec.id) {
                             continue;
                         }
-                        if let Some(e) = s.ended.take() {
-                            self.finish(
-                                &old,
-                                &mut state,
-                                &mut s.status,
-                                i,
-                                e.status,
-                                e.error,
-                                e.exit,
-                                e.attempts,
-                            );
+                        if let Some(s) = slots.get_mut(&spec.id) {
+                            s.between_invocations = false;
                         }
                     }
-                    shape = shape_of(graph, &self.lock_slots);
-                    slots = carry(&mut slots, &from_old)
-                        .into_iter()
-                        .map(|s| s.remapped(&to_new))
-                        .collect();
-                    queue.remap(&from_old);
-                    // The record holds everything the facts are made of
-                    // but what is in flight, which carries over.
-                    let before = std::mem::replace(&mut facts, facts_of(graph, &state));
-                    for (f, o) in facts.steps.iter_mut().zip(&from_old) {
-                        let Some(was) = o.map(|o| &before.steps[o]) else {
-                            continue;
-                        };
-                        f.running = was.running.clone();
-                        f.streams_output = was.streams_output;
-                        f.last_attempt = was.last_attempt.clone().map(|a| Attempt {
-                            consumed: remap_consumed(a.consumed, &to_new),
-                            ..a
-                        });
-                    }
-                    // Every root is in the new graph: a swap waits until it is.
-                    for o in open.iter_mut() {
-                        for r in o.request.roots.iter_mut() {
-                            *r = to_new[r];
-                        }
-                        let reached = downstream_of(graph, &o.request.roots);
-                        for (slot, s) in slots.iter_mut().zip(reached) {
-                            slot.ever_in_scope |= s;
-                        }
-                    }
-                    turned_off = turned_off_in(graph, store).await?;
-                    // Read the requests again: one left for want of a step
-                    // this graph has is taken on now.
-                    mailbox.seen = None;
+                    shape = shape_of(graph, &self.lock_slots, &self.retry);
+                    // Read the requests again: one set aside for want of a
+                    // step this graph has is served now.
+                    intent_reader.seen = None;
                     let mut added = Vec::new();
-                    for (i, o) in from_old.iter().enumerate() {
-                        let id = &graph.steps[i].id;
-                        match o {
+                    for (i, spec) in graph.steps.iter().enumerate().filter(|_| busy) {
+                        match old.by_id.get(&spec.id) {
                             None => {
-                                added.push(PlannedStep::of(&graph.steps[i]));
-                                self.note(id, "added to the config during this sync".into());
+                                added.push(PlannedStep::of(spec));
+                                self.note(&spec.id, "added to the config during this sync".into());
                             }
-                            Some(o) if old.fingerprints[*o] != graph.fingerprints[i] => {
-                                self.note(id, "changed in the config during this sync".into())
+                            Some(&o) if old.fingerprints[o] != graph.fingerprints[i] => {
+                                self.note(&spec.id, "changed in the config during this sync".into())
                             }
                             Some(_) => {}
                         }
@@ -408,43 +692,97 @@ impl Runner {
                 }
             }
             let graph = &current;
-            if !cancelled {
+            if taking {
                 self.refresh(
                     graph,
-                    &mut mailbox,
+                    &mut intent_reader,
+                    busy,
                     &mut open,
                     &mut turned_off,
                     &mut wipes,
                     &mut seq,
-                    &mut slots,
                 )
                 .await?;
+                if intent_reader.ahead.is_some() {
+                    continue;
+                }
+                if let Some(host) = host.filter(|_| !busy) {
+                    if !open.is_empty() || !wipes.is_empty() || prepare.is_some() {
+                        match host.step_env() {
+                            Ok(env) => {
+                                self.set_steps_env(env.into());
+                                host.busy(true);
+                                self.take_work_on(graph, &mut saver, &state).await?;
+                                busy = true;
+                                // What it starts serving was read with
+                                // nothing open, as strictly as a first read
+                                // after taking work on.
+                                intent_reader.started = true;
+                                queue = ConsumerQueues::default();
+                            }
+                            Err(why) => {
+                                tracing::warn!("supervisor: cannot sync: {why}");
+                                for o in open.drain(..) {
+                                    store
+                                        .close_request(&o.id, RequestOutcome::Failed, None)
+                                        .await?;
+                                }
+                                // Read again when the store next moves.
+                                wipes.clear();
+                            }
+                        }
+                    }
+                }
                 let opened = self
                     .carry_out_wipes(
                         graph,
                         next_graph.as_ref(),
                         store,
-                        &mut record,
+                        &mut saver,
                         &mut state,
                         &mut wipes,
-                        &mut facts,
                         &mut slots,
+                        host,
                     )
                     .await?;
                 if opened {
                     // The loop's own write does not move what `refresh`
                     // watches.
-                    mailbox.seen = None;
-                    self.refresh(
-                        graph,
-                        &mut mailbox,
-                        &mut open,
-                        &mut turned_off,
-                        &mut wipes,
-                        &mut seq,
-                        &mut slots,
-                    )
-                    .await?;
+                    intent_reader.seen = None;
+                    continue;
+                }
+            }
+            if busy {
+                if let Some(pass) = prepare.as_mut() {
+                    self.env_from(host);
+                    for task in self.start_what_it_can(graph, store, pass).await? {
+                        set.spawn(task);
+                    }
+                }
+                if let Some(pass) = prepare.take_if(|p| p.is_over()) {
+                    let reruns = state.rerun_offer(graph.ids());
+                    if reruns.is_empty() {
+                        store.close_job(&pass.job, None).await?;
+                    } else {
+                        upgrade = Some(pass.job.clone());
+                    }
+                    // The app's loop runs what the pass marked
+                    // `needs_rerun` without waiting for a person to ask:
+                    // nothing reads a store in another shape, and none of
+                    // those steps downloads. A verb run from the command
+                    // line does what it was told and says how to finish.
+                    let by = super::serve::UPGRADE_REQUESTER;
+                    if !reruns.is_empty() && !until_idle {
+                        if let Some(id) = store.open_reruns(&pass.job, &reruns, by).await? {
+                            tracing::info!(
+                                request = %id,
+                                steps = %reruns.join(", "),
+                                "supervisor: running the steps the prepare pass could not bring up to date"
+                            );
+                            intent_reader.seen = None;
+                            continue;
+                        }
+                    }
                 }
             }
             let wiping = wiping(graph, &wipes);
@@ -452,129 +790,124 @@ impl Runner {
             // does not refill a download, and the config that drops a
             // purged group is not waited on. A request left with nothing is
             // stopped.
-            open.retain_mut(|o| {
-                o.request.roots.retain(|r| !wiping.contains_key(r));
-                if o.request.roots.is_empty() {
-                    mailbox.stopped.push(o.id.clone());
-                }
-                !o.request.roots.is_empty()
-            });
+            for o in &mut open {
+                o.roots
+                    .retain(|r| graph.by_id.get(r).is_none_or(|i| !wiping.contains_key(i)));
+            }
+            let (kept, emptied) = std::mem::take(&mut open)
+                .into_iter()
+                .partition(|o| !o.roots.is_empty());
+            open = kept;
+            intent_reader.stopped.extend(emptied);
+            let off = turned_off_of(graph, &turned_off);
             let intent = Intent {
-                requests: open.iter().map(|o| o.request.clone()).collect(),
-                turned_off: turned_off.keys().chain(wiping.keys()).copied().collect(),
+                requests: {
+                    let upgrading = upgrading(prepare.is_some(), &open);
+                    open.iter().map(|o| o.request(graph, upgrading)).collect()
+                },
+                turned_off: off.keys().chain(wiping.keys()).copied().collect(),
             };
             let low = disk.look(&self.data_root, graph.disk_floor);
+            let mut facts = facts_of(graph, &state, &slots);
             facts.low_disk = low.is_some();
+            if let Some(pass) = &prepare {
+                for (f, waits) in facts.steps.iter_mut().zip(pass.waiting_on_prepare(graph)) {
+                    f.preparing = waits;
+                }
+            }
             let t = tick(&shape, &intent, &facts);
-            for scope in &t.scopes {
-                for (slot, &wanted) in slots.iter_mut().zip(scope) {
-                    slot.ever_in_scope |= wanted;
-                }
-            }
-            for (slot, &st) in slots.iter_mut().zip(&t.states) {
-                match LastWanted::of(graph, st) {
-                    LastWanted::Unwanted => {}
-                    wanted => slot.last_wanted = wanted,
-                }
-            }
             let starting: BTreeSet<usize> = t.starts.iter().map(|s| s.step).collect();
+            let n = graph.steps.len();
+            let between_processes = |slots: &Slots, i: usize| {
+                slot_at(slots, graph, i).is_some_and(|s| s.between_invocations)
+            };
 
-            // A step between passes has not settled either, so the index
-            // behind a render that is waiting on its download's next seal
-            // keeps reading Running too, not just the render.
-            let mut unsettled = vec![false; slots.len()];
+            // A step between processes whose own producer is still running
+            // or waiting counts as moving too, so the index behind a render
+            // that is waiting on its download's next seal keeps waiting
+            // too, not just the render.
+            let mut moving = vec![false; n];
             for &i in &graph.topo {
-                let upstream = graph.deps_in_order(i).any(|p| unsettled[p]);
-                unsettled[i] = matches!(t.states[i], Row::Running | Row::Waiting(_))
-                    || (slots[i].ended.is_some() && upstream);
+                let upstream = graph.deps_in_order(i).any(|p| moving[p]);
+                moving[i] =
+                    super::tick::moving(t.states[i]) || (between_processes(&slots, i) && upstream);
             }
 
-            for (i, s) in slots.iter_mut().enumerate() {
-                let Some(e) = s.ended.as_mut() else { continue };
-                let again = starting.contains(&i);
-                let upstream_busy = graph.deps_in_order(i).any(|p| unsettled[p]);
-                if (again || upstream_busy) && !e.pass_ended {
-                    e.pass_ended = true;
-                    self.sink.emit(&Event::PassEnd {
-                        step: graph.steps[i].id.clone(),
-                        exit_code: e.exit.and_then(|x| x.code),
-                        signal: e.exit.and_then(|x| x.signal),
-                    });
-                }
-                if again {
-                    s.ended = None;
-                } else if !upstream_busy {
-                    let e = s.ended.take().expect("checked above");
-                    self.finish(
-                        graph,
-                        &mut state,
-                        &mut s.status,
-                        i,
-                        e.status,
-                        e.error,
-                        e.exit,
-                        e.attempts,
-                    );
-                }
-            }
-
-            // A step with nothing of its own left to finish says so now
-            // rather than when the loop ends, which may be a long sync of
-            // some other source away: one no open request wants any more,
-            // and one up to date with nothing above it that could still
-            // change what it reads.
-            let mut above_unsettled = vec![false; slots.len()];
-            for &i in &graph.topo {
-                above_unsettled[i] = graph
-                    .deps_in_order(i)
-                    .any(|p| unsettled[p] || above_unsettled[p]);
-            }
-            for (i, s) in slots.iter_mut().enumerate() {
-                let done = match t.states[i] {
-                    Row::Idle | Row::Stale => true,
-                    Row::Fresh => !above_unsettled[i],
-                    _ => false,
+            for i in 0..n {
+                let Some(s) = slots.get_mut(&graph.steps[i].id) else {
+                    continue;
                 };
-                if s.ended.is_none() && done {
-                    self.settle_row(graph, &mut state, &mut queue, s, i, cancelled);
+                let upstream_busy = graph.deps_in_order(i).any(|p| moving[p]);
+                if starting.contains(&i) || !upstream_busy {
+                    s.between_invocations = false;
+                }
+            }
+
+            // A step a request finds up to date, with nothing above it that
+            // could still change what it reads, says so now rather than when
+            // the request closes, which may be a long sync of some other
+            // source away.
+            let mut moving_above = vec![false; n];
+            for &i in &graph.topo {
+                moving_above[i] = graph.deps_in_order(i).any(|p| moving[p] || moving_above[p]);
+            }
+            for (i, &above) in moving_above.iter().enumerate() {
+                if t.states[i] != Row::Fresh || above || between_processes(&slots, i) {
+                    continue;
+                }
+                let id = &graph.steps[i].id;
+                let unreported: Vec<usize> = (0..open.len())
+                    .filter(|&r| t.scopes[r][i] && !open[r].parts.contains_key(id))
+                    .collect();
+                if unreported.is_empty() {
+                    continue;
+                }
+                queue.cleared(graph, i, &*self.sink);
+                let requests = unreported.iter().map(|&r| open[r].id.clone()).collect();
+                record_unrun(&mut state, id, RunState::SkippedUpToDate, requests);
+                for r in unreported {
+                    open[r].parts.insert(
+                        id.clone(),
+                        RequestStep::unrun(id, RunState::SkippedUpToDate),
+                    );
                 }
             }
 
             // A request closing now, or stopped, is closed after the save
             // below: a reader that sees it closed finds no step serving it.
             let closing: BTreeSet<usize> = t.closed.iter().map(|&(r, _)| r).collect();
-            // A step between passes waits on the first producer it reads
-            // that has not settled.
-            let held: Vec<Option<usize>> = slots
-                .iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    s.ended
-                        .as_ref()
-                        .and_then(|_| graph.deps_in_order(i).find(|&p| unsettled[p]))
+            // A step between processes waits on the first producer it
+            // reads that is still moving.
+            let waiting_on: Vec<Option<usize>> = (0..n)
+                .map(|i| {
+                    between_processes(&slots, i)
+                        .then(|| graph.deps_in_order(i).find(|&p| moving[p]))
+                        .flatten()
                 })
                 .collect();
             // A step serves a request only while it has work left in it,
             // so a source whose part is done offers Sync again while the
             // index its request also reaches is still running.
-            let working: Vec<bool> = (0..slots.len())
+            let working: Vec<bool> = (0..n)
                 .map(|i| {
-                    held[i].is_some()
+                    waiting_on[i].is_some()
                         || match t.states[i] {
                             Row::Running | Row::Waiting(_) => true,
-                            Row::Fresh => above_unsettled[i],
+                            Row::Fresh => moving_above[i],
                             _ => false,
                         }
                 })
                 .collect();
+            let retrying = retries_of(graph, &shape, &slots, &t, facts.now);
             record_states(
                 graph,
                 &shape,
                 &mut state,
                 &t,
-                &held,
-                &turned_off,
+                &waiting_on,
+                &off,
                 low,
+                &retrying,
                 |i| {
                     if !working[i] {
                         return Vec::new();
@@ -587,93 +920,199 @@ impl Runner {
                 },
             );
             say_wiping(graph, &mut state, &t, &wiping);
-            record_deferred(graph, &mut state, &mailbox.deferred);
+            record_deferred(graph, &mut state, &intent_reader.deferred);
 
+            if !t.starts.is_empty() {
+                self.env_from(host);
+            }
             for start in t.starts {
                 let i = start.step;
                 seq += 1;
+                slot_of(&mut slots, graph, i).running = Some(Running { started: Seq(seq) });
                 facts.steps[i].running = Some(Running { started: Seq(seq) });
                 let (stop, rx) = watch::channel(false);
-                let ctx = self.ctx_for(graph, &facts, i, &start.consumed, &checkpoint, rx);
+                let ctx = self.ctx_for(graph, &facts, &state, i, &start.consumed, &checkpoint, rx);
                 let started_at = now_stamp();
-                mark_running(&mut state, &graph.steps[i].id, &started_at);
-                let invocation = InvocationRow {
-                    id: uuid::Uuid::now_v7().to_string(),
-                    step: graph.steps[i].id.clone(),
-                    run_id: state
-                        .current_run
-                        .as_ref()
-                        .map(|r| r.run_id.clone())
-                        .unwrap_or_default(),
-                    started_at_utc: started_at,
+                // Every open request whose scope wants it; its "now" is the
+                // oldest one's.
+                let served: Vec<&Open> = open
+                    .iter()
+                    .enumerate()
+                    .filter(|(r, _)| t.scopes[*r][i])
+                    .map(|(_, o)| o)
+                    .collect();
+                let serves = Serves {
+                    requests: served.iter().map(|o| o.id.clone()).collect(),
+                    now: self.now_for(served.iter().map(|o| o.opened_at.as_str()).min()),
                 };
+                let invocation = InvocationRow {
+                    id: new_invocation_id(),
+                    step: graph.steps[i].id.clone(),
+                    started_at_utc: started_at.clone(),
+                };
+                mark_running(
+                    &mut state,
+                    &graph.steps[i].id,
+                    &started_at,
+                    &invocation.id,
+                    &serves,
+                );
                 store.open_invocation(&invocation).await?;
-                slots[i].live = Some(Live {
+                self.sink.emit(&Event::InvocationStart {
+                    step: graph.steps[i].id.clone(),
+                    invocation: invocation.id.clone(),
+                    group: graph.steps[i].group.clone(),
+                    verb: None,
+                    requests: serves.requests.clone(),
+                    now: serves.now.clone(),
+                    fingerprint: graph.fingerprints[i].clone(),
+                    reads: ctx.reads.clone(),
+                });
+                let child_env =
+                    invocation_env(&self.steps_env(), &self.models, &invocation.id, &serves.now);
+                slot_of(&mut slots, graph, i).live = Some(Live {
                     invocation: invocation.id,
-                    consumed: start.consumed,
+                    consumed: Read::of(graph, &start.consumed),
                     stop: Some(stop),
+                    version_at_start: state
+                        .steps
+                        .get(&graph.steps[i].id)
+                        .and_then(|s| s.version.clone()),
                 });
                 let run = graph.steps[i].run.clone();
                 let retry = self.retry.clone();
                 let sink = self.sink.clone();
-                let child_env = self.child_env.clone();
                 let id = graph.steps[i].id.clone();
+                let attempt = start.attempt;
+                let needed = needs.get(&id).cloned().map(|n| (self.models.clone(), n));
                 set.spawn(async move {
-                    let (attempts, res) =
-                        invoke_with_retry(&run, ctx, &retry, &sink, &child_env).await;
-                    (id, attempts, res)
+                    let needed = needed.as_ref().map(|(models, n)| (&**models, n));
+                    let res = invoke(&run, ctx, attempt, &retry, &sink, &child_env, needed).await;
+                    Done::Step(id, attempt, res)
                 });
             }
             for &i in &t.stops {
-                if let Some(stop) = slots[i].live.as_mut().and_then(|l| l.stop.take()) {
-                    if let Some(low) = low.filter(|_| !turned_off.contains_key(&i)) {
-                        self.note(&graph.steps[i].id, format!("stopped: {}", low.describe()));
+                let id = &graph.steps[i].id;
+                let Some(live) = slots.get_mut(id).and_then(|s| s.live.as_mut()) else {
+                    continue;
+                };
+                if let Some(stop) = live.stop.take() {
+                    if let Some(low) = low.filter(|_| !turned_off.contains_key(id)) {
+                        self.note(id, format!("stopped: {}", low.describe()));
                     }
                     let _ = stop.send(true);
                 }
             }
             // The step's log, not only its row, says so: a one-shot
-            // `datalib-dag` prints the log and nothing of the row, and
+            // `datalib-pipeline` prints the log and nothing of the row, and
             // would otherwise sit with no word on its stream of why.
-            for (i, slot) in slots.iter_mut().enumerate() {
+            for i in 0..n {
                 let waiting = t.states[i] == Row::Waiting(Wait::DiskSpace);
-                if let Some(low) = low.filter(|_| waiting && !slot.said_waiting_for_disk) {
+                let said = slot_at(&slots, graph, i).is_some_and(|s| s.said_waiting_for_disk);
+                if waiting == said {
+                    continue;
+                }
+                if let Some(low) = low.filter(|_| waiting) {
                     self.note(
                         &graph.steps[i].id,
                         format!("waiting for disk space: {}", low.describe()),
                     );
                 }
-                slot.said_waiting_for_disk = waiting;
+                slot_of(&mut slots, graph, i).said_waiting_for_disk = waiting;
             }
-            record.save(&state).await?;
-
-            for id in std::mem::take(&mut mailbox.stopped) {
-                store
-                    .close_request(&id, RequestOutcome::Stopped, None)
-                    .await?;
+            // What the requests closing now leave in the record is saved with
+            // the rest, before they close.
+            let mut closing = Vec::new();
+            for mut o in std::mem::take(&mut intent_reader.stopped) {
+                let rows = o.closing_rows(graph, &t.states, &mut state, &mut queue, &*self.sink);
+                closing.push((
+                    o.id,
+                    RequestOutcome::Stopped,
+                    None,
+                    rows,
+                    AfterUpgrade::default(),
+                ));
             }
             for &(r, outcome) in t.closed.iter().rev() {
-                let closed = open.remove(r);
+                let mut o = open.remove(r);
                 let (outcome, step) = match outcome {
                     Outcome::Done => (RequestOutcome::Done, None),
                     Outcome::Failed { step } => {
-                        (RequestOutcome::Failed, Some(graph.steps[step].id.as_str()))
+                        (RequestOutcome::Failed, Some(graph.steps[step].id.clone()))
                     }
                 };
-                store.close_request(&closed.id, outcome, step).await?;
+                let rows = o.closing_rows(graph, &t.states, &mut state, &mut queue, &*self.sink);
+                let after = after_upgrade(graph, &o, outcome);
+                closing.push((o.id, outcome, step, rows, after));
+            }
+            saver.save(&state).await?;
+            for (id, outcome, step, rows, after) in closing {
+                store
+                    .close_request_with_steps(&id, outcome, step.as_deref(), &rows)
+                    .await?;
+                self.sink.emit(&Event::RequestEnd {
+                    request: id,
+                    outcome,
+                    failed_step: step,
+                    steps: rows,
+                });
+                // The job first: the loop then sees it no later than the
+                // sync, and carries it out before the sync starts a reader
+                // it would otherwise wait for.
+                if !after.compact.is_empty() {
+                    let by = super::serve::UPGRADE_REQUESTER;
+                    store.open_job(JobKind::Compact, &after.compact, by).await?;
+                }
+                if !after.sync.is_empty() {
+                    store.open_request(&after.sync, LOOP_OPENER).await?;
+                }
+                if after != AfterUpgrade::default() {
+                    // This loop's own write moves no data_version it sees.
+                    intent_reader.seen = None;
+                }
+            }
+            // A re-run that failed or was stopped leaves the upgrade open
+            // until a later sync runs the step, or it is turned off. A stop
+            // of the loop leaves it to the next loop's pass.
+            let rerunning = open
+                .iter()
+                .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER);
+            if let Some(job) = upgrade
+                .take_if(|_| !cancelled && !rerunning && state.rerun_offer(graph.ids()).is_empty())
+            {
+                store.close_job(&job, None).await?;
             }
             if open.is_empty() && set.is_empty() {
                 // A config waiting on what just ended may bring requests
-                // of its own, which this loop takes on rather than the next;
+                // of its own, which this loop serves rather than the next;
                 // and a purge waits for the config that lets its groups go.
                 if next_graph.is_some() {
                     continue;
                 }
-                if wipes.is_empty() {
-                    break;
+                if wipes.is_empty() && prepare.is_none() {
+                    if std::mem::take(&mut busy) {
+                        // Nothing runs: what the slots keep of the facts the
+                        // `LoopState` does not, a step's last attempt among
+                        // them, ends here.
+                        slots.clear();
+                        if let Some(host) = host {
+                            host.busy(false);
+                        }
+                        intent_reader.started = false;
+                        // Read again: a request set aside is settled now,
+                        // since nothing may announce its step's config.
+                        intent_reader.seen = None;
+                        taking &= !until_idle;
+                        // The next tick, with nothing open, writes the
+                        // `steps` rows at rest.
+                        continue;
+                    }
+                    if !taking || until_idle {
+                        break;
+                    }
                 }
             }
-            let listening = !cancelled;
+            let listening = taking;
             anyhow::ensure!(
                 !set.is_empty() || listening,
                 "the round is open with nothing running and nothing to start: {:?}",
@@ -688,8 +1127,7 @@ impl Runner {
                 Some(signal) = checkpoints.recv() => {
                     // Every one queued in one turn, so repeats cost one tick.
                     for signal in std::iter::once(signal).chain(queued(&mut checkpoints)) {
-                        self.on_signal(graph, signal, &mut facts, &mut state, &mut queue,
-                            &mut slots).await;
+                        self.on_signal(graph, signal, &mut state, &mut queue, &mut slots);
                     }
                 }
                 Some(()) = wait_for_stop(&mut stop_rx), if !cancelled => {
@@ -697,160 +1135,370 @@ impl Runner {
                     // new. The store's requests and wipes stay open, for
                     // whoever runs the loop next.
                     cancelled = true;
+                    taking = false;
                     open.clear();
                     wipes.clear();
+                    // The next host to take the lock runs it again.
+                    prepare = None;
                 }
                 heard = listener.next(), if listening => {
                     config_moved |= heard.iter().any(|line| line == CONFIG_CHANGED);
                 }
                 _ = tokio::time::sleep(DISK_LOOK_EVERY),
-                    if listening && graph.disk_floor.is_some() => {}
-                // Empty while the disk holds every step back.
+                    if listening && busy && graph.disk_floor.is_some() => {}
+                // A backoff ran out: the next tick retries the step.
+                _ = tokio::time::sleep_until(tokio::time::Instant::from_std(
+                        t.wake_at.unwrap_or_else(std::time::Instant::now))),
+                    if t.wake_at.is_some() => {}
+                // Empty while the disk is under the floor and no step runs.
                 joined = set.join_next(), if !set.is_empty() => {
                     // Seals before joins: a step sends its seal before its
                     // task can finish, so every seal this join follows is
                     // queued by now.
                     for signal in queued(&mut checkpoints) {
-                        self.on_signal(graph, signal, &mut facts, &mut state, &mut queue,
-                            &mut slots).await;
+                        self.on_signal(graph, signal, &mut state, &mut queue, &mut slots);
                     }
-                    let (id, attempts, res) = joined
+                    let joined = joined
                         .expect("a live task implies a joinable one")
                         .context("step task panicked")?;
+                    let (id, attempts, res) = match joined {
+                        Done::Step(id, attempts, res) => (id, attempts, res),
+                        Done::PrepareExited(step, result) => {
+                            // A stop drops the pass, not the outcome of a
+                            // `--prepare` that has already exited.
+                            let at = prepare.as_mut().map(|pass| {
+                                pass.running.remove(&step);
+                                (pass.job.clone(), pass.ord(&step),
+                                    pass.turned_off_before.get(&step).cloned())
+                            });
+                            let named = result.as_ref().ok().and_then(|o| {
+                                crate::needed_files::Needs::of(&o.needs_files)
+                            });
+                            match named {
+                                Some(named) => {
+                                    if let Some(why) = named.refusal() {
+                                        tracing::error!(step, "supervisor: {why}");
+                                    }
+                                    needs.insert(step.clone(), named);
+                                }
+                                None => {
+                                    needs.remove(&step);
+                                }
+                            }
+                            self.apply_prepare_exit(graph, store, &mut state, &step, at, result).await?;
+                            intent_reader.seen = None;
+                            saver.save(&state).await?;
+                            continue;
+                        }
+                    };
                     // A graph that drops a running step waits for it.
                     let i = graph.by_id[&id];
-                    let live = slots[i].live.take().expect("a joined step was started");
-                    let started = facts.steps[i].running.take().map(|r| r.started).unwrap_or(Seq(0));
-                    let e = self.on_ended(graph, i, attempts, res, &live, &mut facts,
-                        &mut state, &mut queue).await;
-                    facts.steps[i].last_attempt = Some(Attempt {
+                    let s = slots.get_mut(&id).expect("a joined step was started");
+                    let live = s.live.take().expect("a joined step was started");
+                    let started = s.running.take().map(|r| r.started).unwrap_or(Seq(0));
+                    let e = self.on_ended(graph, i, attempts, res, &live, &slots,
+                        &mut state, &mut queue);
+                    let moved = state.steps.get(&id).and_then(|s| s.version.clone()) != live.version_at_start;
+                    let s = slots.get_mut(&id).expect("a joined step was started");
+                    s.last_attempt = Some(Tried {
                         started,
-                        failed: !matches!(e.status, StepStatus::Succeeded { .. }),
-                        // Asked to stop, and it did: one that says it
-                        // failed has failed, whatever it was asked.
-                        stopped: live.stop.is_none()
-                            && e.status.state() == crate::run_state::RunState::Stopped,
-                        consumed: live.consumed,
+                        failed: e.outcome != RunState::Succeeded,
+                        // Sent SIGINT, and it stopped: one that says it
+                        // failed has failed, whatever it was sent.
+                        stopped: live.stop.is_none() && e.outcome == RunState::Stopped,
+                        read: live.consumed,
+                        number: attempts,
+                        failure: e.failure
+                            .filter(|_| e.outcome == RunState::Failed)
+                            .map(|k| (k, std::time::Instant::now())),
+                    });
+                    s.between_invocations = true;
+                    self.sink.emit(&Event::InvocationEnd {
+                        step: id.clone(),
+                        invocation: live.invocation.clone(),
+                        status: e.outcome,
+                        error: e.error.clone(),
+                        exit_code: e.exit.and_then(|x| x.code),
+                        signal: e.exit.and_then(|x| x.signal),
+                        attempts: e.attempts,
                     });
                     store.close_invocation(&live.invocation, &e.as_end()).await?;
-                    slots[i].attempts = e.attempts;
-                    slots[i].error = e.error.clone();
-                    slots[i].ended = Some(e);
-                    record.save(&state).await?;
+                    record_end(&mut state, &id, &e);
+                    let mut failed_before = 0;
+                    for o in open.iter_mut().filter(|o| o.reaches(graph, i)) {
+                        o.ended(&id, &e, moved);
+                        failed_before = failed_before.max(o.parts[&id].failed_before);
+                    }
+                    // Zero included, so each invocation's replaces the last's:
+                    // what the Manage row counts beside the step's warnings.
+                    self.sink.emit(&Event::Metric {
+                        step: id.clone(),
+                        name: datalib_metrics::FAILED_PROCESSES.to_string(),
+                        labels: BTreeMap::new(),
+                        value: i64::from(failed_before),
+                    });
+                    saver.save(&state).await?;
                 }
             }
         }
 
-        let graph = &current;
-        for (i, s) in slots.iter_mut().enumerate() {
-            if let Some(e) = s.ended.take() {
-                self.finish(
-                    graph,
-                    &mut state,
-                    &mut s.status,
-                    i,
-                    e.status,
-                    e.error,
-                    e.exit,
-                    e.attempts,
-                );
-            }
-            self.settle_row(graph, &mut state, &mut queue, s, i, cancelled);
-        }
-        let at_rest = Intent {
-            requests: Vec::new(),
-            turned_off: turned_off.keys().copied().collect(),
-        };
-        let t = tick(&shape, &at_rest, &facts);
-        record_states(
-            graph,
-            &shape,
-            &mut state,
-            &t,
-            &vec![None; slots.len()],
-            &turned_off,
-            None,
-            |_| Vec::new(),
-        );
-        record_deferred(graph, &mut state, &mailbox.deferred);
-        if let Some(run) = state.current_run.as_mut() {
-            run.finished_at = Some(now_stamp());
-        }
-        record.save(&state).await?;
-
-        // A step no request reached took no part, and has no line.
-        let steps = graph
-            .topo
-            .iter()
-            .filter_map(|&i| {
-                let path = graph.steps[i].output().as_str().to_string();
-                let now = facts.sinks[i]
-                    .clone()
-                    .unwrap_or_else(|| UNKNOWN.to_string());
-                let before = at_start.get(&graph.steps[i].id).cloned().flatten();
-                let changed = facts.sinks[i].is_some() && facts.sinks[i] != before;
-                Some(StepReport {
-                    id: graph.steps[i].id.clone(),
-                    status: slots[i].status.clone()?,
-                    attempts: slots[i].attempts,
-                    error: slots[i].error.clone(),
-                    outputs: vec![(path, now, changed)],
-                })
-            })
-            .collect();
-        let report = RunReport { steps };
-        self.sink.emit(&Event::RunSummary {
-            steps: report.steps.iter().map(step_summary).collect(),
-        });
-        Ok(report)
+        Ok(())
     }
 
-    /// Bring `open`, `turned_off` and `wipes` up to what the mailbox says.
+    /// The pass a host's loop runs as it starts: every step whose program
+    /// takes `--prepare`, in graph order, as a job in the store with a row
+    /// per step. One a loop before this one left open is closed first.
+    /// `None` when no step's program takes the verb, its job closed at
+    /// once so a reader sees the pass is over.
+    async fn plan_prepare(&self, graph: &Graph, store: &Store) -> Result<Option<PreparePass>> {
+        for left in store.open_jobs().await? {
+            if left.kind == Some(JobKind::Prepare) {
+                store
+                    .close_job(
+                        &left.id,
+                        Some("the loop running it ended; the next asks again"),
+                    )
+                    .await?;
+            }
+        }
+        let to_prepare = super::upgrade::steps_to_prepare(graph);
+        let job = store.open_job(JobKind::Prepare, &[], LOOP_OPENER).await?;
+        if to_prepare.is_empty() {
+            store.close_job(&job, None).await?;
+            return Ok(None);
+        }
+        let opened_at = store.job(&job).await?.map(|j| j.opened_at);
+        tracing::info!(
+            steps = to_prepare.len(),
+            "supervisor: running each step's command with --prepare"
+        );
+        let ids: Vec<&str> = to_prepare.iter().map(String::as_str).collect();
+        store.begin_job_steps(&job, &ids).await?;
+        Ok(Some(PreparePass {
+            job,
+            opened_at,
+            order: to_prepare.clone(),
+            not_started: to_prepare,
+            running: BTreeSet::new(),
+            turned_off_before: store.turned_off().await?,
+        }))
+    }
+
+    /// A `--prepare` task for each step [`PreparePass::startable`] names,
+    /// each marked running in the job. A step this graph no longer has is
+    /// dropped from the pass, marked failed.
+    async fn start_what_it_can(
+        &self,
+        graph: &Graph,
+        store: &Store,
+        pass: &mut PreparePass,
+    ) -> Result<Vec<impl std::future::Future<Output = Done> + Send + 'static>> {
+        let (kept, gone): (Vec<String>, Vec<String>) = std::mem::take(&mut pass.not_started)
+            .into_iter()
+            .partition(|id| graph.by_id.contains_key(id));
+        pass.not_started = kept;
+        for step in gone {
+            let why = "the config no longer has this step";
+            store
+                .set_job_step(
+                    &pass.job,
+                    pass.ord(&step),
+                    PassState::Failed,
+                    Some(why),
+                    None,
+                )
+                .await?;
+        }
+        let startable = pass.startable(graph);
+        pass.not_started.retain(|id| !startable.contains(id));
+        let mut tasks = Vec::new();
+        for step in startable {
+            store
+                .set_job_step(&pass.job, pass.ord(&step), PassState::Running, None, None)
+                .await?;
+            let i = graph.by_id[&step];
+            let serves = Serves {
+                requests: vec![pass.job.clone()],
+                now: self.now_for(pass.opened_at.as_deref()),
+            };
+            let task = self.verb_task(
+                &graph.steps[i],
+                &graph.fingerprints[i],
+                &graph.resolved_inputs[i],
+                datalib_config::Verb::Prepare,
+                serves,
+            );
+            pass.running.insert(step.clone());
+            tasks.push(async move { Done::PrepareExited(step, task.await) });
+        }
+        Ok(tasks)
+    }
+
+    /// What one step's `--prepare` process reported, written into the
+    /// loop's `LoopState`: a new version or `needs_rerun` recorded; a refusal
+    /// turns it off by [`REFUSED_PREPARE`] until a later pass's
+    /// `--prepare` does not refuse; anything else is logged and the pass
+    /// goes on.
+    #[allow(clippy::too_many_arguments)]
+    /// `at` is the pass's job, the step's place in it, and who had it
+    /// turned off as the pass began; `None` once a stop dropped the pass.
+    async fn apply_prepare_exit(
+        &self,
+        graph: &Graph,
+        store: &Store,
+        state: &mut LoopState,
+        step: &str,
+        at: Option<(String, usize, Option<String>)>,
+        result: std::result::Result<StepOutcome, InvokeError>,
+    ) -> Result<()> {
+        let turned_off_before = at.as_ref().and_then(|(_, _, by)| by.clone());
+        let result = match result {
+            Ok(outcome) => match graph.by_id.get(step) {
+                Some(&i) => apply_verb_outcome(graph, i, &outcome, state)
+                    .map(|()| outcome.needs_rerun)
+                    .map_err(|e| PrepareError::Failed(format!("{e:#}"))),
+                None => Ok(false),
+            },
+            Err(InvokeError::Refused(why)) => {
+                store
+                    .turn_off(step, &format!("{REFUSED_PREPARE}: {why}"))
+                    .await?;
+                Err(PrepareError::Refused(why))
+            }
+            Err(InvokeError::Failed(e) | InvokeError::NotStarted(e)) => {
+                Err(PrepareError::Failed(e))
+            }
+        };
+        let refused_before = turned_off_before.is_some_and(|by| by.starts_with(REFUSED_PREPARE));
+        if refused_before && !matches!(result, Err(PrepareError::Refused(_))) {
+            store.turn_on(step).await?;
+        }
+        let (state, error) = match result {
+            Ok(false) => (PassState::Done, None),
+            Ok(true) => {
+                tracing::info!(step, "supervisor: needs to run again before it is current");
+                (PassState::Done, None)
+            }
+            Err(PrepareError::Refused(why)) => {
+                let why = format!("refused, and is turned off until it no longer refuses: {why}");
+                tracing::error!(step, "supervisor: could not prepare: {why}");
+                (PassState::Failed, Some(why))
+            }
+            Err(PrepareError::Failed(why)) => {
+                tracing::error!(step, "supervisor: could not prepare: {why}");
+                (PassState::Failed, Some(why))
+            }
+        };
+        if let Some((job, ord, _)) = at {
+            store
+                .set_job_step(&job, ord, state, error.as_deref(), None)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The loop takes work on with none open: every step, in the order it
+    /// would run them, on the event stream.
+    async fn take_work_on(
+        &self,
+        graph: &Graph,
+        saver: &mut Saver<'_>,
+        state: &LoopState,
+    ) -> Result<()> {
+        let plan: Vec<PlannedStep> = graph
+            .topo
+            .iter()
+            .map(|&i| PlannedStep::of(&graph.steps[i]))
+            .collect();
+        self.sink.emit(&Event::RunPlan { steps: plan });
+        saver.save(state).await
+    }
+
+    /// The environment the host builds from the config as it is now, for
+    /// what starts next; the last one it built while the config cannot be
+    /// read, as the loop keeps its graph then.
+    fn env_from(&self, host: Option<&dyn LoopHost>) {
+        let Some(host) = host else { return };
+        match host.step_env() {
+            Ok(env) => self.set_steps_env(env.into()),
+            Err(why) => {
+                tracing::warn!("supervisor: the steps' environment stays as it was, since {why}")
+            }
+        }
+    }
+
+    /// Bring `open`, `turned_off` and `wipes` up to what the store's
+    /// `requests`, `turned_off` and `jobs` tables say.
     /// A request the loop has not seen before is opened now, so only an
     /// invocation started after this counts as serving it.
     #[allow(clippy::too_many_arguments)]
     async fn refresh(
         &self,
         graph: &Graph,
-        mailbox: &mut Mailbox<'_>,
+        intent_reader: &mut IntentReader<'_>,
+        in_run: bool,
         open: &mut Vec<Open>,
-        turned_off: &mut BTreeMap<usize, String>,
-        wipes: &mut Vec<WipeRow>,
+        turned_off: &mut BTreeMap<String, String>,
+        wipes: &mut Vec<JobRow>,
         seq: &mut u64,
-        slots: &mut [Slot],
     ) -> Result<()> {
-        let mut admit = |id: String, roots: Vec<usize>, open: &mut Vec<Open>| {
-            for (slot, reached) in slots.iter_mut().zip(downstream_of(graph, &roots)) {
-                slot.ever_in_scope |= reached;
-            }
+        let mut admit = |id: String,
+                         roots: Vec<String>,
+                         opened_by: String,
+                         opened_at: String,
+                         open: &mut Vec<Open>| {
             *seq += 1;
             open.push(Open {
                 id,
-                request: Request {
-                    roots,
-                    opened: Seq(*seq),
-                },
+                roots,
+                opened_by,
+                opened: Seq(*seq),
+                opened_at,
+                parts: BTreeMap::new(),
             });
         };
-        let Mailbox {
+        let IntentReader {
             store,
             seen,
             started,
             deferred,
             stopped,
-        } = mailbox;
+            ahead,
+        } = intent_reader;
         {
             {
                 let version = store.data_version().await?;
                 if *seen == Some(version) {
                     return Ok(());
                 }
-                // Open before this loop loaded its graph, or so near it
-                // that the config it names cannot be newer than the one
-                // loaded.
-                let first = !std::mem::replace(started, true);
+                // Read with no run open, or the first read of one: nothing
+                // is going that the request could wait behind, so a step
+                // the config file lacks too does not exist.
+                let first = !*started;
+                *started |= in_run;
                 *seen = Some(version);
-                let (rows, all_turned_off) = store.mailbox().await?;
+                let (rows, all_turned_off) = store.requests_and_turned_off().await?;
+                // The loop's own prepare pass is not a wipe it carries out.
+                let jobs: Vec<JobRow> = store
+                    .open_jobs()
+                    .await?
+                    .into_iter()
+                    .filter(|j| j.kind != Some(JobKind::Prepare))
+                    .collect();
+                let settled = |r: &RequestRow| {
+                    r.stop_requested_by.is_some()
+                        || open.iter().any(|o| o.id == r.id)
+                        || (!first && deferred.contains_key(&r.id))
+                };
+                let new_work = rows.iter().any(|r| !settled(r))
+                    || jobs.iter().any(|j| wipes.iter().all(|w| w.id != j.id));
+                if new_work {
+                    *ahead = self
+                        .reload
+                        .as_ref()
+                        .and_then(|s| s.load().ok())
+                        .filter(|file| !same_graph(graph, file));
+                }
                 deferred.retain(|id, _| {
                     rows.iter()
                         .any(|r| &r.id == id && r.stop_requested_by.is_none())
@@ -860,11 +1508,17 @@ impl Runner {
                 for row in rows {
                     let known = open.iter().position(|o| o.id == row.id);
                     if row.stop_requested_by.is_some() {
-                        if let Some(k) = known {
-                            open.remove(k);
-                        }
-                        if !stopped.contains(&row.id) {
-                            stopped.push(row.id);
+                        let was_open = known.map(|k| open.remove(k));
+                        if !stopped.iter().any(|o| o.id == row.id) {
+                            // One the loop never took on reached no step.
+                            stopped.push(was_open.unwrap_or(Open {
+                                id: row.id,
+                                roots: Vec::new(),
+                                opened_by: row.opened_by,
+                                opened: Seq(0),
+                                opened_at: row.opened_at,
+                                parts: BTreeMap::new(),
+                            }));
                         }
                         continue;
                     }
@@ -873,7 +1527,10 @@ impl Runner {
                     }
                     let unknown = row.roots.iter().find(|r| !graph.by_id.contains_key(*r));
                     if let Some(unknown) = unknown {
-                        if !first {
+                        let in_file = ahead
+                            .as_ref()
+                            .is_some_and(|g| row.roots.iter().all(|r| g.by_id.contains_key(r)));
+                        if !first || in_file {
                             let lacked = row
                                 .roots
                                 .iter()
@@ -914,21 +1571,22 @@ impl Runner {
                         store
                             .close_request(&row.id, RequestOutcome::Failed, Some(unknown))
                             .await?;
+                        deferred.remove(&row.id);
                         continue;
                     }
                     deferred.remove(&row.id);
-                    let roots = row.roots.iter().map(|r| graph.by_id[r]).collect();
-                    admit(row.id, roots, open);
+                    admit(row.id, row.roots, row.opened_by, row.opened_at, open);
                 }
-                *turned_off = turned_off_of(graph, &all_turned_off);
-                *wipes = store.open_wipes().await?;
+                *turned_off = all_turned_off;
+                *wipes = jobs;
             }
         }
         Ok(())
     }
 
     /// Each wipe whose steps have stopped, done; each that cannot be done,
-    /// closed with why. The rest wait, their steps held. Whether a reset
+    /// closed with why. The rest wait, their steps kept from running.
+    /// Whether a reset
     /// opened a request for what reads what it emptied.
     #[allow(clippy::too_many_arguments)]
     async fn carry_out_wipes(
@@ -936,11 +1594,11 @@ impl Runner {
         graph: &Graph,
         next_graph: Option<&Graph>,
         store: &Store,
-        record: &mut Recorded<'_>,
-        state: &mut Record,
-        wipes: &mut Vec<WipeRow>,
-        facts: &mut Facts,
-        slots: &mut [Slot],
+        saver: &mut Saver<'_>,
+        state: &mut LoopState,
+        wipes: &mut Vec<JobRow>,
+        slots: &mut Slots,
+        host: Option<&dyn LoopHost>,
     ) -> Result<bool> {
         if wipes.is_empty() {
             return Ok(false);
@@ -953,69 +1611,78 @@ impl Runner {
         for w in std::mem::take(wipes) {
             let Some(kind) = w.kind else {
                 store
-                    .close_wipe(&w.id, Some("a kind of wipe this build does not know"))
+                    .close_job(&w.id, Some("a kind of wipe this build does not know"))
                     .await?;
                 continue;
             };
             if let Some(why) = wipe::refusal(latest, kind, &w.targets) {
-                store.close_wipe(&w.id, Some(&why)).await?;
+                store.close_job(&w.id, Some(&why)).await?;
                 continue;
             }
-            let held = wipe::held(graph, kind, &w.targets);
-            let stopped = held
-                .iter()
-                .all(|&i| facts.steps[i].running.is_none() && slots[i].live.is_none());
+            let kept = wipe::kept_from_running(graph, kind, &w.targets);
+            let stopped = kept.iter().all(|&i| {
+                slot_at(slots, graph, i).is_none_or(|s| s.running.is_none() && s.live.is_none())
+            });
             // A purge waits for the config swap too: a step the graph
-            // still has would be written back into the record.
+            // still has would be written back into the `steps` table.
             let ready = match kind {
-                WipeKind::Reset | WipeKind::Compact => stopped,
-                WipeKind::Purge => held.is_empty(),
+                JobKind::Reset | JobKind::Compact | JobKind::Collect => stopped,
+                JobKind::Purge | JobKind::Prepare => kept.is_empty(),
             };
             if !ready {
                 wipes.push(w);
                 continue;
             }
-            for &i in &held {
-                if let Some(e) = slots[i].ended.take() {
-                    let s = &mut slots[i];
-                    self.finish(
-                        graph,
-                        state,
-                        &mut s.status,
-                        i,
-                        e.status,
-                        e.error,
-                        e.exit,
-                        e.attempts,
-                    );
+            for &i in &kept {
+                if let Some(s) = slots.get_mut(&graph.steps[i].id) {
+                    s.between_invocations = false;
                 }
             }
+            self.env_from(host);
             let done = match kind {
-                WipeKind::Reset => self.reset_in_loop(graph, &w.targets, state, facts).await,
-                WipeKind::Purge => delete_trees(&self.data_root, &w.targets)
+                JobKind::Reset => self.reset_in_loop(graph, &w, state, slots).await,
+                JobKind::Purge => delete_trees(&self.data_root, &w.targets)
                     .await
-                    .map(|()| wipe::forget_groups(state, &w.targets)),
-                WipeKind::Compact => self.compact_in_loop(graph, &w.targets, state, facts).await,
+                    .map(|()| wipe::remove_group_steps(state, &w.targets)),
+                JobKind::Compact => {
+                    self.shrink_in_loop(graph, &w, Shrink::Compact, state, store)
+                        .await
+                }
+                JobKind::Collect => {
+                    self.shrink_in_loop(graph, &w, Shrink::Collect, state, store)
+                        .await
+                }
+                JobKind::Prepare => unreachable!("`wipe::refusal` refuses a prepare job"),
             };
-            record.save(state).await?;
+            saver.save(state).await?;
             match done {
                 Ok(()) => {
                     let roots = match kind {
-                        WipeKind::Reset => wipe::after_reset(graph, &w.targets),
-                        // The fold kept every store's content, so nothing
-                        // downstream has anything new to read.
-                        WipeKind::Purge | WipeKind::Compact => Vec::new(),
+                        JobKind::Reset => wipe::after_reset(graph, &w.targets),
+                        // A fold or a collection kept every store's content,
+                        // so nothing downstream has anything new to read.
+                        JobKind::Purge | JobKind::Compact | JobKind::Collect | JobKind::Prepare => {
+                            Vec::new()
+                        }
                     };
                     if !roots.is_empty() {
                         store.open_request(&roots, &w.opened_by).await?;
                         opened = true;
                     }
-                    store.close_wipe(&w.id, None).await?;
+                    store.close_job(&w.id, None).await?;
                 }
-                Err(e) => store.close_wipe(&w.id, Some(&format!("{e:#}"))).await?,
+                Err(e) => store.close_job(&w.id, Some(&format!("{e:#}"))).await?,
             }
         }
         Ok(opened)
+    }
+
+    /// The job's own invocations: each its id, and its "now" the job's.
+    fn serves_job(&self, w: &JobRow) -> Serves {
+        Serves {
+            requests: vec![w.id.clone()],
+            now: self.now_for(Some(&w.opened_at)),
+        }
     }
 
     /// Each target invoked with `--reset store` and recorded emptied, so
@@ -1023,84 +1690,69 @@ impl Runner {
     async fn reset_in_loop(
         &self,
         graph: &Graph,
-        targets: &[String],
-        state: &mut Record,
-        facts: &mut Facts,
+        w: &JobRow,
+        state: &mut LoopState,
+        slots: &mut Slots,
     ) -> Result<()> {
-        for step in targets {
-            let (i, version) = self.reset_one(graph, step).await?;
+        for step in &w.targets {
+            let (_, version) = self.reset_one(graph, step, self.serves_job(w)).await?;
             state.steps.insert(
                 step.clone(),
                 wipe::emptied(state.steps.get(step), version.clone()),
             );
-            facts.sinks[i] = Some(version);
-            facts.steps[i] = StepFacts {
-                streams_output: graph.steps[i].streams_output,
-                ..Default::default()
-            };
+            // What it said and how it last ended were of the store it
+            // emptied.
+            slots.remove(step);
         }
         Ok(())
     }
 
-    /// Each step the compaction asks invoked with `--compact`, and the
-    /// version it reports recorded. One that fails is named and the rest
-    /// go on.
-    async fn compact_in_loop(
+    /// Each step the compaction or collection runs invoked with `how`'s
+    /// flag, and the version it reports recorded. One that fails is named
+    /// and the rest go on.
+    async fn shrink_in_loop(
         &self,
         graph: &Graph,
-        targets: &[String],
-        state: &mut Record,
-        facts: &mut Facts,
+        w: &JobRow,
+        how: Shrink,
+        state: &mut LoopState,
+        store: &Store,
     ) -> Result<()> {
+        let to_shrink = wipe::compact_targets(graph, &w.targets, how);
+        let ids: Vec<&str> = to_shrink
+            .iter()
+            .map(|&i| graph.steps[i].id.as_str())
+            .collect();
+        store.begin_job_steps(&w.id, &ids).await?;
         let mut failed: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for i in wipe::compact_targets(graph, targets) {
+        for (ord, &i) in to_shrink.iter().enumerate() {
             let step = &graph.steps[i].id;
-            match self.compact_one(graph, step).await {
-                Ok(Some(version)) => {
-                    state.steps.entry(step.clone()).or_default().version = Some(version.clone());
-                    facts.sinks[i] = Some(version);
+            store
+                .set_job_step(&w.id, ord, PassState::Running, None, None)
+                .await?;
+            match self.shrink_one(graph, step, how, self.serves_job(w)).await {
+                Ok((version, bytes)) => {
+                    if let Some(version) = version {
+                        state.steps.entry(step.clone()).or_default().version = Some(version);
+                    }
+                    store
+                        .set_job_step(&w.id, ord, PassState::Done, None, bytes)
+                        .await?;
                 }
-                Ok(None) => {}
-                Err(e) => failed.entry(e).or_default().push(step),
+                Err(e) => {
+                    store
+                        .set_job_step(&w.id, ord, PassState::Failed, Some(&e), None)
+                        .await?;
+                    failed.entry(e).or_default().push(step);
+                }
             }
         }
         anyhow::ensure!(
             failed.is_empty(),
-            "could not compact {}",
+            "could not free up disk in {}",
             wipe::by_cause(&failed)
         );
         Ok(())
-    }
-
-    /// One tick with no request open, its states saved: for a host whose
-    /// loop is idle when a step is turned off or on, or that has just taken
-    /// the lock from a loop that died with steps running.
-    /// The switches it recorded, as the store held them: a host compares
-    /// the switches it finds later with these, not with any it read before.
-    pub async fn settle(&self, graph: &Graph, store: &Store) -> Result<BTreeMap<String, String>> {
-        let mut record = Recorded::load(store).await?;
-        let mut state = record.saved.clone();
-        let all = store.turned_off().await?;
-        let turned_off = turned_off_of(graph, &all);
-        let intent = Intent {
-            requests: Vec::new(),
-            turned_off: turned_off.keys().copied().collect(),
-        };
-        let shape = shape_of(graph, &self.lock_slots);
-        let t = tick(&shape, &intent, &facts_of(graph, &state));
-        let held = vec![None; graph.steps.len()];
-        record_states(
-            graph,
-            &shape,
-            &mut state,
-            &t,
-            &held,
-            &turned_off,
-            None,
-            |_| Vec::new(),
-        );
-        record.save(&state).await?;
-        Ok(all)
     }
 
     fn note(&self, step: &str, msg: String) {
@@ -1116,62 +1768,53 @@ impl Runner {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ctx_for(
         &self,
         graph: &Graph,
         facts: &Facts,
+        state: &LoopState,
         i: usize,
         consumed: &Consumed,
         checkpoint: &crate::step::CheckpointSink,
         stop: watch::Receiver<bool>,
     ) -> StepCtx {
         let spec = &graph.steps[i];
-        // "What moved" only means something against a success under the same
-        // definition; otherwise the step redoes all of its work.
-        let changed_inputs: Vec<ArtifactPath> = match &facts.steps[i].last_success {
-            Some(last) if last.fingerprint == consumed.fingerprint => graph
-                .deps_in_order(i)
-                .filter(|p| last.reads.get(p) != consumed.reads.get(p))
-                .map(|p| graph.steps[p].output())
-                .collect(),
-            _ => vec![],
+        let producers: Vec<usize> = graph.deps_in_order(i).collect();
+        let paths = |ps: Vec<usize>| -> Vec<ArtifactPath> {
+            ps.into_iter().map(|p| graph.steps[p].output()).collect()
         };
+        let changed_inputs = paths(inputs::changed(
+            &producers,
+            facts.steps[i].last_success.as_ref(),
+            consumed,
+        ));
+        let recorded = |p: usize| {
+            let last = state
+                .steps
+                .get(&graph.steps[p].id)?
+                .last_invocation
+                .as_ref()?;
+            RunState::parse(&last.status)
+        };
+        let failed_inputs = paths(
+            producers
+                .iter()
+                .copied()
+                .filter(|&p| inputs::ended_short(&facts.steps[p], recorded(p)))
+                .collect(),
+        );
         StepCtx {
             step_id: spec.id.clone(),
-            group: spec.group.clone(),
-            group_type: spec.group_type.clone(),
-            function: spec.function.clone(),
             data_root: self.data_root.clone(),
             inputs: graph.resolved_inputs[i].clone(),
             changed_inputs,
+            failed_inputs,
             reads: paths_of(graph, consumed).into_iter().collect(),
             checkpoint: checkpoint.clone(),
             progress: StepProgress::new(spec.id.clone(), self.sink.clone()),
             stop: StopSignal::new(stop).with_grace(self.stop_grace),
         }
-    }
-
-    /// A step a request wanted, with no row of its own yet and nothing
-    /// left to finish, takes the one its last state settles on.
-    fn settle_row(
-        &self,
-        graph: &Graph,
-        state: &mut Record,
-        queue: &mut QueueLedger,
-        s: &mut Slot,
-        i: usize,
-        cancelled: bool,
-    ) {
-        if !s.ever_in_scope || s.status.is_some() {
-            return;
-        }
-        let Some(st) = s.last_wanted.settles(cancelled) else {
-            return;
-        };
-        if st == StepStatus::SkippedUpToDate {
-            queue.cleared(graph, i, &*self.sink);
-        }
-        self.finish(graph, state, &mut s.status, i, st, None, None, 0);
     }
 
     /// Once per invocation that reported no version: what that costs its
@@ -1193,15 +1836,13 @@ impl Runner {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn on_signal(
+    fn on_signal(
         &self,
         graph: &Graph,
         signal: crate::step::StepSignal,
-        facts: &mut Facts,
-        state: &mut Record,
-        queue: &mut QueueLedger,
-        slots: &mut [Slot],
+        state: &mut LoopState,
+        queue: &mut ConsumerQueues,
+        slots: &mut Slots,
     ) {
         use crate::step::StepSignal;
         let (step, version, rows) = match signal {
@@ -1209,8 +1850,8 @@ impl Runner {
                 step,
                 streams_output,
             } => {
-                if let Some(&p) = graph.by_id.get(&step) {
-                    facts.steps[p].streams_output = streams_output;
+                if graph.by_id.contains_key(&step) {
+                    slots.entry(step).or_default().streams_output = Some(streams_output);
                 }
                 return;
             }
@@ -1219,23 +1860,29 @@ impl Runner {
                 version,
                 rows,
             } => (step, version, rows),
+            StepSignal::Read { step, from, rows } => {
+                if slots.get(&step).is_some_and(|s| s.running.is_some()) {
+                    queue.read(&step, &from, rows, &*self.sink);
+                }
+                return;
+            }
         };
         let Some(&p) = graph.by_id.get(&step) else {
             return;
         };
         // A seal read off a step's stdout after its outcome landed would
         // rewind its sink to before that outcome.
-        if facts.steps[p].running.is_none() {
+        let Some(s) = slots.get_mut(&step).filter(|s| s.running.is_some()) else {
             return;
-        }
-        let fingerprint = slots[p]
+        };
+        let fingerprint = s
             .live
             .as_ref()
             .map_or(&graph.fingerprints[p], |l| &l.consumed.fingerprint);
         let qualified = format!("{fingerprint}:{version}");
-        let moved = facts.sinks[p].as_deref() != Some(qualified.as_str());
-        facts.sinks[p] = Some(qualified.clone());
-        state.steps.entry(step.clone()).or_default().version = Some(qualified.clone());
+        let entry = state.steps.entry(step.clone()).or_default();
+        let moved = entry.version.as_deref() != Some(qualified.as_str());
+        entry.version = Some(qualified.clone());
         queue.sealed(graph, p, &qualified, rows, &*self.sink);
         if moved {
             self.sink.emit(&Event::Checkpoint {
@@ -1244,8 +1891,9 @@ impl Runner {
                 rows,
             });
         }
-        if !facts.steps[p].streams_output && !slots[p].warned_not_streaming {
-            slots[p].warned_not_streaming = true;
+        let streams = s.streams_output.unwrap_or(graph.steps[p].streams_output);
+        if !streams && !s.warned_not_streaming {
+            s.warned_not_streaming = true;
             self.sink.emit(&Event::Log {
                 step,
                 level: crate::events::LogLevel::Warn,
@@ -1262,32 +1910,25 @@ impl Runner {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn on_ended(
+    fn on_ended(
         &self,
         graph: &Graph,
         i: usize,
         attempts: u32,
         res: Result<StepOutcome, StepError>,
         live: &Live,
-        facts: &mut Facts,
-        state: &mut Record,
-        queue: &mut QueueLedger,
+        slots: &Slots,
+        state: &mut LoopState,
+        queue: &mut ConsumerQueues,
     ) -> Ended {
         let spec = &graph.steps[i];
-        let consumed = &live.consumed;
+        let consumed = &live.consumed.in_graph(graph);
         let fingerprint = &consumed.fingerprint;
-        let prior = state.steps.get(&spec.id).and_then(|s| s.version.clone());
         let exit = match &res {
             Ok(o) => o.exit,
             Err(e) => e.exit,
         };
-        let failed = |kind, error: String| Ended {
-            status: StepStatus::Failed { kind },
-            error: Some(error),
-            exit,
-            attempts,
-            pass_ended: false,
-        };
+        let failed = |kind, error: String| Ended::failed(kind, error, exit, attempts);
         match res {
             Ok(outcome) => {
                 let v = match reported_version(spec, fingerprint, &outcome.outputs) {
@@ -1298,8 +1939,6 @@ impl Runner {
                     }
                     Err(e) => return failed(FailureKind::Data, format!("{e:#}")),
                 };
-                let moved = prior.as_ref() != Some(&v);
-                facts.sinks[i] = Some(v.clone());
                 let rows = outcome.outputs.first().and_then(|o| o.rows);
                 queue.sealed(graph, i, &v, rows, &*self.sink);
                 let consumed_paths = paths_of(graph, consumed);
@@ -1307,7 +1946,7 @@ impl Runner {
                     graph,
                     i,
                     &consumed_paths,
-                    |p| facts.steps[p].running.is_none(),
+                    |p| slot_at(slots, graph, p).is_none_or(|s| s.running.is_none()),
                     &*self.sink,
                 );
                 let entry = state.steps.entry(spec.id.clone()).or_default();
@@ -1316,24 +1955,20 @@ impl Runner {
                 entry.succeeded = true;
                 entry.fingerprint = fingerprint.clone();
                 entry.needs_rerun = false;
-                facts.steps[i].last_success = Some(consumed.clone());
-                facts.steps[i].needs_rerun = false;
                 Ended {
-                    status: StepStatus::Succeeded {
-                        changed: moved as usize,
-                    },
+                    outcome: RunState::Succeeded,
+                    failure: None,
                     error: None,
                     exit,
                     attempts,
-                    pass_ended: false,
                 }
             }
             Err(step_err) => {
+                queue.abandoned(graph, i, &*self.sink);
                 // What a failed or stopped step reports it committed, its
-                // consumers read (plans/supervisor.md §2.5). One that reports
+                // consumers read (dag/README.md §"Versions: reported by the step"). One that reports
                 // nothing moves nothing: its tree may be mid-write.
                 if let Ok(Some(v)) = reported_version(spec, fingerprint, &step_err.outputs) {
-                    facts.sinks[i] = Some(v.clone());
                     state.steps.entry(spec.id.clone()).or_default().version = Some(v);
                 }
                 failed(step_err.kind, format!("{:#}", step_err.error))
@@ -1343,25 +1978,28 @@ impl Runner {
 }
 
 /// Step index → the wipe holding it, for the steps this graph has.
-fn wiping(graph: &Graph, wipes: &[WipeRow]) -> BTreeMap<usize, WipeKind> {
+fn wiping(graph: &Graph, wipes: &[JobRow]) -> BTreeMap<usize, JobKind> {
     wipes
         .iter()
         .filter_map(|w| Some((w.kind?, w)))
         .flat_map(|(kind, w)| {
-            wipe::held(graph, kind, &w.targets)
+            wipe::kept_from_running(graph, kind, &w.targets)
                 .into_iter()
                 .map(move |i| (i, kind))
         })
         .collect()
 }
 
-/// A held step reads as off, which is not what a person did: say why.
-fn say_wiping(graph: &Graph, state: &mut Record, t: &Tick, wiping: &BTreeMap<usize, WipeKind>) {
+/// A step a wipe keeps from running reads as off, which is not what a
+/// person did: say why.
+fn say_wiping(graph: &Graph, state: &mut LoopState, t: &Tick, wiping: &BTreeMap<usize, JobKind>) {
     for (&i, kind) in wiping {
         let why = match kind {
-            WipeKind::Reset => "being reset",
-            WipeKind::Purge => "being deleted",
-            WipeKind::Compact => "being compacted",
+            JobKind::Reset => "being reset",
+            JobKind::Purge => "being deleted",
+            JobKind::Compact => "being compacted",
+            JobKind::Collect => "collecting unused space",
+            JobKind::Prepare => "waiting for the upgrade",
         };
         if let Some(entry) = state.steps.get_mut(&graph.steps[i].id) {
             entry.state_detail = Some(match t.states[i] {
@@ -1373,8 +2011,23 @@ fn say_wiping(graph: &Graph, state: &mut Record, t: &Tick, wiping: &BTreeMap<usi
 }
 
 /// The trees of `groups` under the data root. One already gone is not an
-/// error: the record still needs forgetting.
+/// error: the group's `steps` rows still need deleting. A folder is deleted only by
+/// its own name: on a Mac's disk, which ignores letter case, `Gone` would
+/// otherwise delete `gone`.
 async fn delete_trees(root: &std::path::Path, groups: &[String]) -> Result<()> {
+    let folders: Vec<String> = std::fs::read_dir(root)
+        .with_context(|| format!("list {}", root.display()))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    if let Some((group, folder)) = groups.iter().find_map(|g| {
+        folders
+            .iter()
+            .find(|f| f.eq_ignore_ascii_case(g) && *f != g)
+            .map(|f| (g, f))
+    }) {
+        anyhow::bail!("not deleting {folder:?}: it was asked for as {group:?}");
+    }
     for group in groups {
         let tree = root.join(group);
         let removed = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(tree))
@@ -1390,34 +2043,62 @@ async fn delete_trees(root: &std::path::Path, groups: &[String]) -> Result<()> {
 }
 
 /// Step index → who turned it off, for the steps this graph has.
-async fn turned_off_in(graph: &Graph, store: &Store) -> Result<BTreeMap<usize, String>> {
-    Ok(turned_off_of(graph, &store.turned_off().await?))
-}
-
 fn turned_off_of(graph: &Graph, all: &BTreeMap<String, String>) -> BTreeMap<usize, String> {
     all.iter()
         .filter_map(|(id, by)| Some((*graph.by_id.get(id)?, by.clone())))
         .collect()
 }
 
-/// Write what the tick made of each step into its record. A step between
-/// passes (`held`: its invocation ended, and what it reads has not
-/// settled) waits for the producer named there. `serving` names the open requests a step
+/// Write what the tick made of each step into its `steps` entry. A step
+/// between processes (`waiting_on`: its invocation ended, and a producer it
+/// reads is still running or waiting) waits for the producer named there. `serving` names the open requests a step
 /// has work left in, oldest first.
+/// What a step waiting out a backoff says on its row: why, which attempt
+/// is next, and when it starts, on the wall clock.
+fn retries_of(
+    graph: &Graph,
+    shape: &Shape,
+    slots: &Slots,
+    t: &Tick,
+    now: std::time::Instant,
+) -> BTreeMap<usize, String> {
+    (0..t.states.len())
+        .filter(|&i| t.states[i] == Row::Waiting(Wait::Backoff))
+        .filter_map(|i| {
+            let a = slot_at(slots, graph, i)?.last_attempt.as_ref()?;
+            let (kind, ended) = a.failure?;
+            let at = shape.retry.retry_at(a.number, kind, ended)?;
+            let wait = i64::try_from(at.saturating_duration_since(now).as_micros()).ok()?;
+            let when = datalib_time::IsoOffsetTimestamp::now_local().bump_micros(wait);
+            Some((
+                i,
+                format!(
+                    "waiting to retry after a {} failure: attempt {} of {} starts at {}",
+                    kind.as_str(),
+                    a.number + 1,
+                    shape.retry.max_attempts(kind),
+                    when.to_rfc3339()
+                ),
+            ))
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn record_states(
     graph: &Graph,
     shape: &Shape,
-    state: &mut Record,
+    state: &mut LoopState,
     t: &Tick,
-    held: &[Option<usize>],
+    waiting_on: &[Option<usize>],
     turned_off: &BTreeMap<usize, String>,
     low: Option<LowDisk>,
+    retrying: &BTreeMap<usize, String>,
     serving: impl Fn(usize) -> Vec<String>,
 ) {
     let id = |j: usize| graph.steps[j].id.as_str();
     for (i, &st) in t.states.iter().enumerate() {
-        let st = match held[i] {
+        let st = match waiting_on[i] {
             Some(p) => Row::Waiting(Wait::Upstream(p)),
             None => st,
         };
@@ -1440,6 +2121,17 @@ fn record_states(
                 "waiting for {}, which reads what this writes",
                 id(r)
             )),
+            Row::Waiting(Wait::Backoff) => retrying.get(&i).cloned(),
+            Row::Waiting(Wait::Prepare) => Some(
+                "waiting for the upgrade: this build has not yet run its command, or that of a step \
+                 it reads, with --prepare to bring what it stored to this build's shape"
+                    .to_string(),
+            ),
+            Row::Waiting(Wait::Upgrade) => Some(
+                "waiting for the upgrade: this sync starts once the steps this build must re-run, \
+                 and the index below them, are done"
+                    .to_string(),
+            ),
             Row::Waiting(Wait::DiskSpace) => Some(match low {
                 Some(low) => format!("waiting for disk space: {}", low.describe()),
                 None => "waiting for disk space".to_string(),
@@ -1461,12 +2153,17 @@ fn record_states(
         let entry = state.steps.entry(id(i).to_string()).or_default();
         entry.state = Some(st.into());
         entry.state_detail = detail;
+        entry.waiting_for = match st {
+            Row::Waiting(w) => Some(w.into()),
+            _ => None,
+        };
         entry.turned_off_by = turned_off_by;
         entry.requests = serving(i);
     }
 }
 
-/// Whether the disk holds the steps back, as of the loop's last look:
+/// Whether the disk is under the floor, so no step runs, as of the loop's
+/// last look:
 /// the floor has two lines, so the answer depends on the one before. A
 /// crossing is logged once each way rather than on every look.
 #[derive(Default)]
@@ -1476,14 +2173,14 @@ struct DiskWatch {
 }
 
 impl DiskWatch {
-    /// The disk holding the steps back, if it does. A disk that cannot be
-    /// measured holds nothing back: that is logged once, at ERROR.
+    /// How low the disk is, if it is under the floor. A disk that cannot
+    /// be measured stops nothing: that is logged once, at ERROR.
     fn look(&mut self, root: &std::path::Path, floor: Option<DiskFloor>) -> Option<LowDisk> {
         let low = match floor.map(|f| (f, disk_space::space(root))) {
             None => None,
             Some((floor, Ok(s))) => {
                 self.unmeasured = false;
-                floor.holds(self.low, s.available).then_some(LowDisk {
+                floor.pauses(self.low, s.available).then_some(LowDisk {
                     available: s.available,
                     floor,
                 })
@@ -1520,7 +2217,7 @@ impl DiskWatch {
 
 /// A step this loop's graph lacks reads as waiting while a request the
 /// loop has set aside names it, and as nothing once none does.
-fn record_deferred(graph: &Graph, state: &mut Record, deferred: &BTreeMap<String, Vec<String>>) {
+fn record_deferred(graph: &Graph, state: &mut LoopState, deferred: &BTreeMap<String, Vec<String>>) {
     for root in deferred.values().flatten() {
         state.steps.entry(root.clone()).or_default();
     }
@@ -1534,7 +2231,8 @@ fn record_deferred(graph: &Graph, state: &mut Record, deferred: &BTreeMap<String
             .map(|(r, _)| r.clone())
             .collect();
         let waiting = !requests.is_empty();
-        st.state = waiting.then_some(super::tick::StateKind::Waiting);
+        st.state = waiting.then_some(datalib_supervisor_store::state::StateKind::Waiting);
+        st.waiting_for = waiting.then_some(datalib_supervisor_store::state::WaitKind::Config);
         st.state_detail = waiting.then(|| {
             "waiting for the sync in progress to take on a config that has this step".to_string()
         });
@@ -1559,28 +2257,8 @@ fn queued<T>(rx: &mut tokio::sync::mpsc::UnboundedReceiver<T>) -> Vec<T> {
     std::iter::from_fn(|| rx.try_recv().ok()).collect()
 }
 
-/// `v` over a new graph: `from_old[i]` is where step `i` of the new graph
-/// was in the old one. A step new to the graph starts from nothing.
-fn carry<T: Default>(v: &mut [T], from_old: &[Option<usize>]) -> Vec<T> {
-    from_old
-        .iter()
-        .map(|o| o.map(|o| std::mem::take(&mut v[o])).unwrap_or_default())
-        .collect()
-}
-
-fn remap_consumed(c: Consumed, to_new: &HashMap<usize, usize>) -> Consumed {
-    Consumed {
-        fingerprint: c.fingerprint,
-        reads: c
-            .reads
-            .into_iter()
-            .filter_map(|(p, v)| Some((*to_new.get(&p)?, v)))
-            .collect(),
-    }
-}
-
 /// The same steps in the same places, each with the same definition and
-/// held apart the same way: nothing a swap would move. When a step may
+/// kept apart by the same locks: nothing a swap would move. When a step may
 /// run is not in its fingerprint, so it is compared here.
 fn same_graph(a: &Graph, b: &Graph) -> bool {
     let when = |g: &Graph| -> Vec<_> {
@@ -1591,6 +2269,7 @@ fn same_graph(a: &Graph, b: &Graph) -> bool {
                     s.id.clone(),
                     s.streams_output,
                     s.reads_pinned,
+                    s.waits_for_settled_inputs,
                     s.locks.clone(),
                 )
             })
@@ -1606,7 +2285,7 @@ fn same_graph(a: &Graph, b: &Graph) -> bool {
 /// index names, reads the sinks of the steps it names as inputs, and holds
 /// its named locks, sized as the config declares them unless `slots` (the
 /// host's `--parallelism`) says otherwise.
-fn shape_of(graph: &Graph, slots: &BTreeMap<String, usize>) -> Shape {
+fn shape_of(graph: &Graph, slots: &BTreeMap<String, usize>, retry: &RetryPolicy) -> Shape {
     let locks: Vec<LockShape> = graph
         .locks
         .iter()
@@ -1627,9 +2306,11 @@ fn shape_of(graph: &Graph, slots: &BTreeMap<String, usize>) -> Shape {
         .enumerate()
         .map(|(i, spec)| StepShape {
             reads: graph.deps_in_order(i).collect(),
+            source: spec.is_source(),
             fingerprint: graph.fingerprints[i].clone(),
             pins_reads: spec.reads_pinned,
-            locks: super::locks::held_by(spec)
+            waits_for_settled_inputs: spec.waits_for_settled_inputs,
+            locks: datalib_step_graph::locks::held_by(spec)
                 .iter()
                 .map(|(name, hold)| (lock_ix(name), *hold))
                 .collect(),
@@ -1639,10 +2320,13 @@ fn shape_of(graph: &Graph, slots: &BTreeMap<String, usize>) -> Shape {
         steps,
         topo: graph.topo.clone(),
         locks,
+        retry: retry.clone(),
     }
 }
 
-fn facts_of(graph: &Graph, state: &Record) -> Facts {
+/// The `LoopState`'s facts, with what only the loop's slots have laid over
+/// them.
+fn facts_of(graph: &Graph, state: &LoopState, slots: &Slots) -> Facts {
     let recorded = |i: usize| state.steps.get(&graph.steps[i].id);
     let sinks: Vec<Option<String>> = (0..graph.steps.len())
         .map(|i| {
@@ -1667,61 +2351,40 @@ fn facts_of(graph: &Graph, state: &Record) -> Facts {
                     })
                     .collect(),
             }),
-            last_attempt: None,
-            running: None,
-            streams_output: graph.steps[i].streams_output,
+            last_attempt: slot_at(slots, graph, i)
+                .and_then(|s| s.last_attempt.as_ref())
+                .map(|a| Attempt {
+                    started: a.started,
+                    failed: a.failed,
+                    stopped: a.stopped,
+                    consumed: a.read.in_graph(graph),
+                    number: a.number,
+                    failure: a.failure,
+                }),
+            running: slot_at(slots, graph, i).and_then(|s| s.running.clone()),
+            streams_output: slot_at(slots, graph, i)
+                .and_then(|s| s.streams_output)
+                .unwrap_or(graph.steps[i].streams_output),
             needs_rerun: recorded(i).is_some_and(|s| s.needs_rerun),
+            preparing: false,
         })
         .collect();
     Facts {
         sinks,
         steps,
         low_disk: false,
+        now: std::time::Instant::now(),
     }
 }
 
-/// The steps that answered a launch's `--migrate` with `needs_rerun` and
-/// have not succeeded since, turned-off ones aside: what the app offers to
-/// run after an upgrade.
-pub fn rerun_offer(graph: &Graph, state: &Record) -> Vec<StepId> {
-    graph
-        .steps
-        .iter()
-        .filter_map(|spec| state.steps.get(&spec.id).map(|st| (spec, st)))
-        .filter(|(_, st)| st.needs_rerun && st.turned_off_by.is_none())
-        .map(|(spec, _)| spec.id.clone())
-        .collect()
-}
-
 /// The versions an invocation was started against, keyed the way the
-/// record keys them: by the producer's output path.
+/// `steps` table's `reads` keys them: by the producer's output path.
 fn paths_of(graph: &Graph, consumed: &Consumed) -> HashMap<String, String> {
     consumed
         .reads
         .iter()
         .filter_map(|(&p, v)| Some((graph.steps[p].output().as_str().to_string(), v.clone()?)))
         .collect()
-}
-
-fn downstream_of(graph: &Graph, roots: &[usize]) -> Vec<bool> {
-    let mut seen = vec![false; graph.steps.len()];
-    let mut stack = roots.to_vec();
-    while let Some(i) = stack.pop() {
-        if std::mem::replace(&mut seen[i], true) {
-            continue;
-        }
-        stack.extend(graph.dependents[i].iter().copied());
-    }
-    seen
-}
-
-impl Graph {
-    /// The producers step `i` reads, in the order its `inputs` name them.
-    fn deps_in_order(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
-        self.resolved_inputs[i]
-            .iter()
-            .map(|a| self.by_id[a.as_str()])
-    }
 }
 
 #[cfg(test)]
@@ -1732,10 +2395,109 @@ mod tests {
 
     use super::*;
     use crate::step::{StepRun, StepSpec};
-    use crate::supervisor::record::StepRecord;
     use crate::supervisor::reload::GraphSource;
-    use crate::supervisor::tick::StateKind;
     use crate::EventSink;
+    use datalib_sql::test_sql;
+    use datalib_supervisor_store::record::StepRow;
+    use datalib_supervisor_store::state::{StateKind, WaitKind};
+
+    /// A purge's last stop before `remove_dir_all`. A Mac's disk ignores
+    /// letter case, so `Gone` there is the folder `gone`; it is never
+    /// deleted under a name that is not its own.
+    #[tokio::test]
+    async fn a_purge_deletes_no_folder_by_another_case() {
+        let td = tempfile::tempdir().unwrap();
+        std::fs::create_dir(td.path().join("gone")).unwrap();
+        let err = delete_trees(td.path(), &["Gone".to_string()])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("\"gone\""), "{err}");
+        assert!(td.path().join("gone").is_dir(), "the folder was deleted");
+        delete_trees(td.path(), &["gone".to_string(), "never".to_string()])
+            .await
+            .unwrap();
+        assert!(!td.path().join("gone").exists());
+    }
+
+    /// The prepare pass runs several `--prepare` processes at once, and
+    /// starts a step's only after every upstream step's has exited, even
+    /// through a step that does not take the verb. It once ran one at a
+    /// time, so a step waited for every `--prepare` ahead of it in graph
+    /// order.
+    #[test]
+    fn the_prepare_pass_runs_a_few_at_once_and_each_after_its_upstream() {
+        let step = |id: &str, input: Option<&str>, prepares: bool| {
+            let mut spec = StepSpec::new(
+                id,
+                StepRun::in_process(|_| async { Ok(crate::step::StepOutcome::default()) }),
+            );
+            if let Some(i) = input {
+                spec = spec.input(i);
+            }
+            if prepares {
+                spec.verbs.insert(datalib_config::Verb::Prepare);
+            }
+            spec
+        };
+        let mut steps = vec![
+            step("a/ingest", None, true),
+            step("x/mid", Some("a/ingest"), false),
+            step("a/render", Some("x/mid"), true),
+        ];
+        let others = ["b/ingest", "c/ingest", "d/ingest", "e/ingest"];
+        steps.extend(others.iter().map(|id| step(id, None, true)));
+        let graph = Graph::build(steps).unwrap();
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut to_prepare = super::super::upgrade::steps_to_prepare(&graph);
+        to_prepare.sort();
+        assert_eq!(
+            to_prepare,
+            ids(&["a/ingest", "a/render", "b/ingest", "c/ingest", "d/ingest", "e/ingest"])
+        );
+        // One graph order of the six, fixed so the test does not depend on
+        // which one `Graph::build` picks.
+        let mut pass = PreparePass {
+            job: "job".into(),
+            opened_at: None,
+            order: Vec::new(),
+            not_started: ids(&[
+                "b/ingest", "c/ingest", "d/ingest", "e/ingest", "a/ingest", "a/render",
+            ]),
+            running: BTreeSet::new(),
+            turned_off_before: BTreeMap::new(),
+        };
+        let start = |pass: &mut PreparePass| {
+            let now = pass.startable(&graph);
+            pass.not_started.retain(|id| !now.contains(id));
+            pass.running.extend(now.iter().cloned());
+            now
+        };
+
+        assert_eq!(
+            start(&mut pass),
+            ids(&["b/ingest", "c/ingest", "d/ingest", "e/ingest"]),
+            "four at once"
+        );
+        assert_eq!(start(&mut pass), ids(&[]), "no room for a fifth");
+        pass.running.remove("b/ingest");
+        assert_eq!(
+            start(&mut pass),
+            ids(&["a/ingest"]),
+            "one `--prepare` exited"
+        );
+        pass.running.clear();
+        pass.running.insert("a/ingest".into());
+        assert_eq!(
+            start(&mut pass),
+            ids(&[]),
+            "a/render is downstream of a/ingest through x/mid, and a/ingest's `--prepare` is running"
+        );
+        pass.running.clear();
+        assert_eq!(start(&mut pass), ids(&["a/render"]));
+        pass.running.clear();
+        assert!(pass.is_over());
+    }
 
     /// Wait for what the next assertion is about, with a deadline that
     /// names what never came.
@@ -1750,9 +2512,9 @@ mod tests {
         }
     }
 
-    /// A source that counts its runs, and holds each run until `go` is set
-    /// — or until it is asked to stop, when it sets `stopped` and reports a
-    /// cancel.
+    /// A source that counts its runs, and keeps each run going until `go`
+    /// is set — or until it is told to stop, when it sets `stopped` and
+    /// reports a cancel.
     fn source(
         id: &str,
         runs: Arc<AtomicU32>,
@@ -1819,7 +2581,7 @@ mod tests {
         }
     }
 
-    fn serve(f: &Fixture) -> tokio::task::JoinHandle<Result<RunReport>> {
+    fn serve(f: &Fixture) -> tokio::task::JoinHandle<Result<()>> {
         let (root, graph) = (f.root.path().to_path_buf(), f.graph.clone());
         tokio::spawn(async move {
             let store = Store::open(&root).await?;
@@ -1833,8 +2595,24 @@ mod tests {
         store.request(id).await.unwrap().unwrap().closed
     }
 
-    /// The mailbox: a request another process writes while the loop runs is
-    /// served by that loop, beside the one it was already running.
+    /// How request `id` closed, once it has; past the deadline, a failure
+    /// naming `what`.
+    async fn until_closed(store: &Store, id: &str, what: &str) -> Option<RequestOutcome> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(closed) = outcome(store, id).await {
+                return closed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what} to close"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// A request another process writes to the store while the loop runs
+    /// is served by that loop, beside the one it was already running.
     #[tokio::test]
     async fn a_request_written_while_the_loop_runs_is_served_beside_the_first() {
         let f = fixture();
@@ -1875,22 +2653,23 @@ mod tests {
         .await;
         f.go.store(true, Ordering::SeqCst);
 
-        let report = running.await.unwrap().unwrap();
+        running.await.unwrap().unwrap();
         assert_eq!(
             outcome(&other, &a).await,
             Some(Some(RequestOutcome::Stopped))
         );
         assert_eq!(outcome(&other, &b).await, Some(Some(RequestOutcome::Done)));
+        let outcomes = |rows: Vec<RequestStep>| -> Vec<(String, RunState)> {
+            rows.into_iter().map(|s| (s.step, s.outcome)).collect()
+        };
         assert_eq!(
-            report.step("a/raw").status,
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled
-            }
+            outcomes(other.request_steps(&a).await.unwrap()),
+            [("a/raw".to_string(), RunState::Stopped)]
         );
-        assert!(matches!(
-            report.step("b/raw").status,
-            StepStatus::Succeeded { .. }
-        ));
+        assert_eq!(
+            outcomes(other.request_steps(&b).await.unwrap()),
+            [("b/raw".to_string(), RunState::Succeeded)]
+        );
     }
 
     #[tokio::test]
@@ -1907,14 +2686,68 @@ mod tests {
         assert_eq!(f.runs[0].load(Ordering::SeqCst), 0);
         assert_eq!(f.runs[1].load(Ordering::SeqCst), 1);
         assert_eq!(outcome(&other, &id).await, Some(Some(RequestOutcome::Done)));
-        let a = crate::supervisor::record::recorded(f.root.path())
+        let a = crate::supervisor::recorded::saved_state(f.root.path())
             .await
             .steps["a/raw"]
             .clone();
         assert_eq!(a.state, Some(StateKind::Off));
         assert_eq!(a.turned_off_by.as_deref(), Some("claude"));
-        assert_eq!(a.last_run, None, "a step it skipped took no part");
+        assert_eq!(a.last_invocation, None, "a step it skipped took no part");
         assert_eq!(a.last_success_at, None);
+    }
+
+    /// Once the upgrade's re-runs are done, what reads them is a sync of
+    /// its own, and every re-run is compacted, the grid index included
+    /// though an `embed` reads it: an index filled anew is left with its
+    /// tables' pages interleaved, and every later scan reads it slower.
+    #[test]
+    fn a_finished_upgrade_syncs_what_reads_its_re_runs_and_compacts_them_all() {
+        let spec = |id: &str, inputs: &[&str]| {
+            let s = StepSpec::new(
+                id,
+                StepRun::in_process(|_| async { Ok(Default::default()) }),
+            );
+            inputs.iter().fold(s, |s, i| s.input(i))
+        };
+        let mut graph = Graph::build(vec![
+            spec("a/ingest", &[]),
+            spec("a/render", &["a/ingest"]),
+            spec("idx/grid", &["a/render"]),
+            spec("a/embed", &["idx/grid"]),
+            spec("map/plot", &["a/embed"]),
+        ])
+        .unwrap();
+        for id in ["a/ingest", "a/render", "idx/grid"] {
+            let i = graph.by_id[id];
+            graph.steps[i].verbs.insert(datalib_config::Verb::Compact);
+        }
+        let upgrade = Open {
+            id: "u".into(),
+            roots: vec!["a/render".into(), "idx/grid".into()],
+            opened_by: super::super::serve::UPGRADE_REQUESTER.into(),
+            opened: Seq(1),
+            opened_at: String::new(),
+            parts: Default::default(),
+        };
+        assert_eq!(
+            after_upgrade(&graph, &upgrade, RequestOutcome::Done),
+            AfterUpgrade {
+                sync: vec!["a/embed".into()],
+                compact: vec!["a/render".into(), "idx/grid".into()],
+            }
+        );
+        assert_eq!(
+            after_upgrade(&graph, &upgrade, RequestOutcome::Failed),
+            AfterUpgrade::default()
+        );
+        let sync = Open {
+            opened_by: "ui".into(),
+            ..upgrade
+        };
+        assert_eq!(
+            after_upgrade(&graph, &sync, RequestOutcome::Done),
+            AfterUpgrade::default()
+        );
     }
 
     #[tokio::test]
@@ -1952,7 +2785,9 @@ mod tests {
 
     /// What the server does when its watch sees `config.toml` move.
     fn announce_config(root: &std::path::Path) {
-        use crate::supervisor::announce::{announce, listeners_dir, CONFIG_CHANGED, FROM_SERVER};
+        use datalib_supervisor_store::announce::{
+            announce, listeners_dir, CONFIG_CHANGED, FROM_SERVER,
+        };
         announce(&listeners_dir(root), FROM_SERVER, CONFIG_CHANGED);
     }
 
@@ -2004,7 +2839,7 @@ mod tests {
             &self,
             graph: Graph,
             config: Arc<Swappable>,
-        ) -> tokio::task::JoinHandle<Result<RunReport>> {
+        ) -> tokio::task::JoinHandle<Result<()>> {
             let root = self.root.path().to_path_buf();
             let events = self.events.clone();
             tokio::spawn(async move {
@@ -2017,6 +2852,27 @@ mod tests {
                 store.close().await;
                 report
             })
+        }
+
+        /// A host's loop, on its own task, stopped by the sender it returns.
+        fn forever(
+            &self,
+            graph: Graph,
+            config: Arc<Swappable>,
+        ) -> (watch::Sender<bool>, tokio::task::JoinHandle<Result<()>>) {
+            let (stop, rx) = watch::channel(false);
+            let root = self.root.path().to_path_buf();
+            let runner = Runner::new(&root)
+                .sink(self.events.clone())
+                .reload_from(config)
+                .stop_on(rx);
+            let task = tokio::spawn(async move {
+                let store = Store::open(&root).await?;
+                let ran = runner.run_forever(&graph, &store, &Told::default()).await;
+                store.close().await;
+                ran
+            });
+            (stop, task)
         }
     }
 
@@ -2047,11 +2903,176 @@ mod tests {
         assert_eq!((t.runs(0), t.runs(1)), (1, 0));
     }
 
+    /// The sync driver's `syncs_under_a_floor_of_zero` on 2026-11-27: the
+    /// server saved a config that adds a source and opened a request for it
+    /// at once, and the request reached the idle loop before the server's
+    /// watch said the config moved. It was closed failed for naming a step
+    /// the loop did not have; it waits for the file's config instead.
+    #[tokio::test]
+    async fn a_request_for_a_step_the_config_file_has_but_the_loop_has_not_heard_of_runs() {
+        let t = Three::new();
+        let graph = Graph::build(vec![t.step(0)]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        // The loop is up and idle before the config moves.
+        let warm = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        t.go.store(true, Ordering::SeqCst);
+        until_closed(&other, &warm, "the request for a/raw").await;
+
+        config.set(vec![t.step(0), t.step(1)]);
+        let id = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        assert_eq!(
+            until_closed(&other, &id, "the request for b/raw").await,
+            Some(RequestOutcome::Done)
+        );
+        assert_eq!(t.runs(1), 1);
+
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// The TNG fixture's sync on 2026-12-15: the last source was saved just
+    /// before 29 syncs were asked for, the loop took on the first of them
+    /// with the config from before that save, and never heard the config
+    /// had moved. The last source's request, read while the loop was busy,
+    /// waited for good. Nothing here announces the config, so the request
+    /// is all the loop has to go by.
+    #[tokio::test]
+    async fn a_request_for_a_source_the_busy_loop_never_heard_was_added_starts_at_once() {
+        let t = Three::new();
+        let graph = Graph::build(vec![t.step(0)]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        let first = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        until("a to start", || t.runs(0) == 1).await;
+
+        config.set(vec![t.step(0), t.step(1)]);
+        let later = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        until("b to start while a runs", || t.runs(1) == 1).await;
+        assert_eq!(outcome(&other, &first).await, None, "a is still going");
+
+        t.go.store(true, Ordering::SeqCst);
+        for id in [&first, &later] {
+            assert_eq!(
+                until_closed(&other, id, "each request").await,
+                Some(RequestOutcome::Done)
+            );
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// The same save unheard, with the request naming a step the loop
+    /// does have: the step the save added below it was left out, and the
+    /// request closed `done` without it, which cost the TNG fixture its
+    /// diff groups.
+    #[tokio::test]
+    async fn a_request_runs_what_the_config_file_added_below_the_step_it_names() {
+        let t = Three::new();
+        let graph = Graph::build(vec![t.step(0)]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        t.go.store(true, Ordering::SeqCst);
+        let warm = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        until_closed(&other, &warm, "the first request").await;
+
+        let reads_a = Arc::new(AtomicU32::new(0));
+        config.set(vec![
+            t.step(0),
+            counted("a/index", &["a/raw"], reads_a.clone()),
+        ]);
+        let id = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        assert_eq!(
+            until_closed(&other, &id, "the second request").await,
+            Some(RequestOutcome::Done)
+        );
+        assert_eq!(reads_a.load(Ordering::SeqCst), 1);
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// A purge is asked for just after the config that drops its group is
+    /// saved, and is carried out once the loop uses that config: it waited
+    /// for good when nothing said the file had changed.
+    #[tokio::test]
+    async fn a_purge_needs_no_word_that_the_config_dropped_its_group() {
+        let t = Three::new();
+        let grouped = |k: usize, group: &str| {
+            let mut step = t.step(k);
+            step.group = Some(group.into());
+            step
+        };
+        let graph = Graph::build(vec![grouped(0, "a"), grouped(1, "b")]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        t.go.store(true, Ordering::SeqCst);
+        let warm = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        until_closed(&other, &warm, "the first request").await;
+        assert!(t.root.path().join("b/raw/f").exists());
+
+        config.set(vec![grouped(0, "a")]);
+        other
+            .open_job(JobKind::Purge, &["b".into()], "ui")
+            .await
+            .unwrap();
+        until("b's folder to be deleted", || {
+            !t.root.path().join("b").exists()
+        })
+        .await;
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// A request set aside for a step the config file did not have is
+    /// looked at again once the loop has nothing else to do, against the
+    /// file as it is then. It read `waiting` for good when nothing more was
+    /// announced.
+    #[tokio::test]
+    async fn a_request_set_aside_is_settled_once_the_loop_has_nothing_else_to_do() {
+        let t = Three::new();
+        let graph = Graph::build(vec![t.step(0)]).unwrap();
+        let config = Swappable::new(&graph);
+        let (stop, task) = t.forever(graph, config.clone());
+        let other = Store::open(t.root.path()).await.unwrap();
+        other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        until("a to start", || t.runs(0) == 1).await;
+
+        let added = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        let never = other.open_request(&["c/raw".into()], "ui").await.unwrap();
+        for step in ["b/raw", "c/raw"] {
+            until_recorded(t.root.path(), step, "waiting", |st| {
+                st.state == Some(StateKind::Waiting)
+            })
+            .await;
+        }
+        config.set(vec![t.step(0), t.step(1)]);
+        t.go.store(true, Ordering::SeqCst);
+
+        assert_eq!(
+            until_closed(&other, &added, "the request for b/raw").await,
+            Some(RequestOutcome::Done)
+        );
+        assert_eq!(
+            until_closed(&other, &never, "the request for c/raw").await,
+            Some(RequestOutcome::Failed)
+        );
+        until_recorded(t.root.path(), "c/raw", "waiting no more", |st| {
+            st.state != Some(StateKind::Waiting)
+        })
+        .await;
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
     /// A config saved mid-edit can drop a step that is downloading. It is
     /// not interrupted: the loop keeps its graph until the step ends, and
     /// what the new config adds waits with it.
     #[tokio::test]
-    async fn a_config_that_drops_a_running_step_is_taken_on_once_it_ends() {
+    async fn a_config_that_drops_a_running_step_is_used_once_it_ends() {
         let t = Three::new();
         let graph = Graph::build(vec![t.step(0), t.step(1)]).unwrap();
         let config = Swappable::new(&graph);
@@ -2068,6 +3089,7 @@ mod tests {
         })
         .await;
         assert_eq!(c.requests, [later.as_str()]);
+        assert_eq!(c.waiting_for, Some(WaitKind::Config));
         assert_eq!(t.runs(2), 0, "c waits for the step the config dropped");
 
         t.go.store(true, Ordering::SeqCst);
@@ -2107,6 +3129,7 @@ mod tests {
             st.state == Some(StateKind::Waiting)
         })
         .await;
+        assert_eq!(a.waiting_for, Some(WaitKind::DiskSpace), "{a:?}");
         assert!(
             a.state_detail
                 .as_deref()
@@ -2125,10 +3148,15 @@ mod tests {
         running.await.unwrap().unwrap();
         assert_eq!(outcome(&other, &id).await, Some(Some(RequestOutcome::Done)));
         assert_eq!(t.runs(0), 2, "stopped once, then run to the end");
+        let a = crate::supervisor::recorded::saved_state(t.root.path()).await;
+        assert_eq!(
+            a.steps["a/raw"].waiting_for, None,
+            "a step no longer waiting says it waits for nothing"
+        );
     }
 
     /// A floor no disk can meet from the start: the step never starts,
-    /// and its log says why. A one-shot `datalib-dag` prints only the
+    /// and its log says why. A one-shot `datalib-pipeline` prints only the
     /// log, so without the line a run on a small disk sat silent until
     /// killed (the v0.45.0 docker doc test).
     #[tokio::test]
@@ -2143,10 +3171,11 @@ mod tests {
         let other = Store::open(t.root.path()).await.unwrap();
         let id = other.open_request(&["a/raw".into()], "ui").await.unwrap();
         let running = t.serve(graph.clone(), config.clone());
-        until_recorded(t.root.path(), "a/raw", "waiting for disk", |st| {
+        let a = until_recorded(t.root.path(), "a/raw", "waiting for disk", |st| {
             st.state == Some(StateKind::Waiting)
         })
         .await;
+        assert_eq!(a.waiting_for, Some(WaitKind::DiskSpace), "{a:?}");
         assert!(
             t.events.logged("a/raw", "waiting for disk space: "),
             "the step's log says why"
@@ -2162,8 +3191,8 @@ mod tests {
     }
 
     /// A step edited while it runs finishes on the definition it started
-    /// with, and its record says so: the next busy period reads that
-    /// record, and the new definition must read as out of date there too.
+    /// with, and its `steps` row says so: the next run reads that row,
+    /// and the new definition must read as out of date there too.
     /// The request that still wants it then runs it again under the new one.
     #[tokio::test]
     async fn a_step_edited_while_it_runs_records_what_it_ran_and_runs_again() {
@@ -2225,7 +3254,7 @@ mod tests {
         .await;
         gates[0].store(true, Ordering::SeqCst);
         until("a to run again", || runs.load(Ordering::SeqCst) == 2).await;
-        let record = crate::supervisor::record::recorded(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         assert_eq!(record.steps["a/raw"].fingerprint, ran_with);
 
         gates[1].store(true, Ordering::SeqCst);
@@ -2234,7 +3263,7 @@ mod tests {
             outcome(&other, &first).await,
             Some(Some(RequestOutcome::Done))
         );
-        let record = crate::supervisor::record::recorded(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         assert_eq!(record.steps["a/raw"].fingerprint, edited);
     }
 
@@ -2259,7 +3288,7 @@ mod tests {
         spec
     }
 
-    /// After an upgrade `b`'s render answered `--migrate` with
+    /// After an upgrade `b`'s render's `--prepare` reported
     /// `needs_rerun`. A sync of `a` leaves it alone; the offer names it; a
     /// request rooted at the offer runs it without `b`'s download, and its
     /// success takes it off the offer.
@@ -2282,10 +3311,10 @@ mod tests {
             .unwrap();
         assert_eq!(b_render.load(Ordering::SeqCst), 1);
         let store = Store::open(root.path()).await.unwrap();
-        let saved = store.load_record().await.unwrap();
+        let saved = store.load_state().await.unwrap();
         let mut marked = saved.clone();
         marked.steps.get_mut("b/render").unwrap().needs_rerun = true;
-        store.save_record(&saved, &marked).await.unwrap();
+        store.save_state(&saved, &marked).await.unwrap();
         store.close().await;
 
         Runner::new(root.path())
@@ -2297,8 +3326,8 @@ mod tests {
             1,
             "not pulled into a's sync"
         );
-        let record = crate::supervisor::record::recorded(root.path()).await;
-        let offer = rerun_offer(&graph, &record);
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
+        let offer = record.rerun_offer(graph.ids());
         assert_eq!(offer, ["b/render"]);
 
         let roots: Vec<&str> = offer.iter().map(String::as_str).collect();
@@ -2308,8 +3337,8 @@ mod tests {
             .unwrap();
         assert_eq!(b_render.load(Ordering::SeqCst), 2);
         assert_eq!(b_raw.load(Ordering::SeqCst), 1, "its download did not run");
-        let record = crate::supervisor::record::recorded(root.path()).await;
-        assert!(rerun_offer(&graph, &record).is_empty());
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
+        assert!(record.rerun_offer(graph.ids()).is_empty());
         assert_eq!(
             record.steps["index/grid"].reads.get("b/render"),
             record.steps["b/render"].version.as_ref(),
@@ -2317,16 +3346,16 @@ mod tests {
         );
     }
 
-    /// A step's record as the loop last saved it, once `ready` holds.
+    /// A step's `steps` entry as the loop last saved it, once `ready` holds.
     async fn until_recorded(
         root: &std::path::Path,
         step: &str,
         what: &str,
-        ready: impl Fn(&StepRecord) -> bool,
-    ) -> StepRecord {
+        ready: impl Fn(&StepRow) -> bool,
+    ) -> StepRow {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
-            let record = crate::supervisor::record::recorded(root).await;
+            let record = crate::supervisor::recorded::saved_state(root).await;
             if let Some(st) = record.steps.get(step).filter(|st| ready(st)) {
                 return st.clone();
             }
@@ -2339,7 +3368,7 @@ mod tests {
         }
     }
 
-    /// A Manage row is the record's `state`, with no inference behind it:
+    /// A Manage row is the `steps` row's `state`, with no inference behind it:
     /// the step a request wants reads running and names that request, and
     /// one no request wants names none.
     #[tokio::test]
@@ -2353,7 +3382,7 @@ mod tests {
         })
         .await;
         assert_eq!(a.requests, [id.as_str()]);
-        let b = crate::supervisor::record::recorded(f.root.path())
+        let b = crate::supervisor::recorded::saved_state(f.root.path())
             .await
             .steps["b/raw"]
             .clone();
@@ -2362,7 +3391,7 @@ mod tests {
 
         f.go.store(true, Ordering::SeqCst);
         running.await.unwrap().unwrap();
-        let a = crate::supervisor::record::recorded(f.root.path())
+        let a = crate::supervisor::recorded::saved_state(f.root.path())
             .await
             .steps["a/raw"]
             .clone();
@@ -2410,7 +3439,7 @@ mod tests {
         })
         .await;
         assert!(a.requests.is_empty(), "{:?}", a.requests);
-        let record = crate::supervisor::record::recorded(root.path()).await;
+        let record = crate::supervisor::recorded::saved_state(root.path()).await;
         assert_eq!(record.steps["b/raw"].requests, [rb.as_str()]);
         assert_eq!(
             record.steps["index/all"].requests,
@@ -2493,41 +3522,188 @@ mod tests {
 
         let_go.store(true, Ordering::SeqCst);
         running.await.unwrap().unwrap();
-        let a = crate::supervisor::record::recorded(root.path()).await.steps["a/raw"].clone();
-        assert_ne!(a.state, Some(StateKind::Running));
-        assert_eq!(a.last_run.unwrap().status, "stopped");
-    }
-
-    /// A turn-off landing while no loop runs reaches the rows only through a
-    /// tick; `settle` is that tick, with no request open.
-    #[tokio::test]
-    async fn a_turn_off_while_the_loop_is_idle_reads_once_settled() {
-        let f = fixture();
-        let store = Store::open(f.root.path()).await.unwrap();
-        let runner = Runner::new(f.root.path());
-        store.turn_off("a/raw", "claude").await.unwrap();
-        runner.settle(&f.graph, &store).await.unwrap();
-        let a = crate::supervisor::record::recorded(f.root.path())
+        let a = crate::supervisor::recorded::saved_state(root.path())
             .await
             .steps["a/raw"]
             .clone();
-        assert_eq!(a.state, Some(StateKind::Off));
+        assert_ne!(a.state, Some(StateKind::Running));
+        assert_eq!(a.last_invocation.unwrap().status, "stopped");
+    }
+
+    /// What a host's loop told its host, in order.
+    #[derive(Default)]
+    struct Told(std::sync::Mutex<Vec<String>>);
+
+    impl LoopHost for Told {
+        fn step_env(&self) -> std::result::Result<BTreeMap<String, String>, String> {
+            Ok(BTreeMap::new())
+        }
+        fn busy(&self, busy: bool) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(if busy { "busy" } else { "idle" }.into());
+        }
+    }
+
+    impl Told {
+        fn said(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    /// A host's loop, on its own task, stopped by the sender it returns.
+    fn forever(
+        f: &Fixture,
+        told: Arc<Told>,
+    ) -> (watch::Sender<bool>, tokio::task::JoinHandle<Result<()>>) {
+        let (stop, rx) = watch::channel(false);
+        let runner = Runner::new(f.root.path()).stop_on(rx);
+        let graph = f.graph.clone();
+        let root = f.root.path().to_path_buf();
+        let task = tokio::spawn(async move {
+            let store = Store::open(&root).await?;
+            let ran = runner.run_forever(&graph, &store, &*told).await;
+            store.close().await;
+            ran
+        });
+        (stop, task)
+    }
+
+    async fn state_of(root: &std::path::Path, step: &str) -> StepRow {
+        let recorded = crate::supervisor::recorded::saved_state(root).await;
+        recorded.steps.get(step).cloned().unwrap_or_default()
+    }
+
+    /// The loop does not end when nothing is open. A turn-off or turn-on
+    /// while it is idle reaches the `steps` table with no request and no
+    /// run; a request opens a run, which closes once the request is done.
+    #[tokio::test]
+    async fn the_loop_keeps_the_steps_table_while_idle_and_opens_a_run_per_stretch_of_work() {
+        let f = fixture();
+        let other = Store::open(f.root.path()).await.unwrap();
+        let told = Arc::new(Told::default());
+        let (stop, task) = forever(&f, told.clone());
+
+        other.turn_off("a/raw", "claude").await.unwrap();
+        let root = f.root.path();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while state_of(root, "a/raw").await.state != Some(StateKind::Off) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the turn-off never reached the record"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let a = state_of(root, "a/raw").await;
         assert_eq!(a.turned_off_by.as_deref(), Some("claude"));
         assert_eq!(a.state_detail.as_deref(), Some("turned off by claude"));
-
-        store.turn_on("a/raw").await.unwrap();
-        runner.settle(&f.graph, &store).await.unwrap();
-        let a = crate::supervisor::record::recorded(f.root.path())
-            .await
-            .steps["a/raw"]
-            .clone();
-        assert_eq!(
-            (a.state, a.turned_off_by, a.state_detail),
-            (Some(StateKind::Stale), None, None)
+        other.turn_on("a/raw").await.unwrap();
+        while state_of(root, "a/raw").await.state != Some(StateKind::Stale) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the turn-on never reached the record"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(
+            told.said().is_empty(),
+            "a switch opened a period: {:?}",
+            told.said()
         );
+
+        f.go.store(true, Ordering::SeqCst);
+        let id = other.open_request(&["b/raw".into()], "ui").await.unwrap();
+        while other.request(&id).await.unwrap().unwrap().closed.is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the request never closed"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        until("the period to close", || told.said().len() == 2).await;
+        assert_eq!(
+            told.said(),
+            ["busy", "idle"],
+            "one period for the one request"
+        );
+        assert!(!task.is_finished(), "the loop ended with nothing open");
+
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        assert_eq!(f.runs[1].load(Ordering::SeqCst), 1);
     }
 
-    /// A loop with nowhere to re-read its graph cannot take on a source
+    /// A request asked to stop before the loop started serving it is
+    /// closed where it stands, and opens no run.
+    #[tokio::test]
+    async fn a_request_stopped_before_the_loop_served_it_opens_no_run() {
+        let f = fixture();
+        let other = Store::open(f.root.path()).await.unwrap();
+        let id = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        other.request_stop(&id, "ui").await.unwrap();
+        let told = Arc::new(Told::default());
+        let (stop, task) = forever(&f, told.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while other.request(&id).await.unwrap().unwrap().closed.is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the request never closed"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            other.request(&id).await.unwrap().unwrap().closed,
+            Some(Some(RequestOutcome::Stopped))
+        );
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        assert!(told.said().is_empty(), "{:?}", told.said());
+        assert_eq!(f.runs[0].load(Ordering::SeqCst), 0);
+    }
+
+    /// A host that cannot open a run fails the requests that wanted
+    /// one, and the loop goes on.
+    #[tokio::test]
+    async fn a_run_that_cannot_open_fails_its_requests() {
+        struct Broken;
+        impl LoopHost for Broken {
+            fn step_env(&self) -> std::result::Result<BTreeMap<String, String>, String> {
+                Err("no config".into())
+            }
+            fn busy(&self, _: bool) {
+                unreachable!("no period opened")
+            }
+        }
+        let f = fixture();
+        let other = Store::open(f.root.path()).await.unwrap();
+        let (stop, rx) = watch::channel(false);
+        let runner = Runner::new(f.root.path()).stop_on(rx);
+        let graph = f.graph.clone();
+        let root = f.root.path().to_path_buf();
+        let task = tokio::spawn(async move {
+            let store = Store::open(&root).await.unwrap();
+            runner.run_forever(&graph, &store, &Broken).await
+        });
+        let id = other.open_request(&["a/raw".into()], "ui").await.unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while other.request(&id).await.unwrap().unwrap().closed.is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the request never closed"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            other.request(&id).await.unwrap().unwrap().closed,
+            Some(Some(RequestOutcome::Failed))
+        );
+        assert!(!task.is_finished());
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    /// A loop with nowhere to re-read its graph cannot serve a source
     /// added to the config while it runs. Its request waits for the next
     /// loop, which loads the config again, rather than failing as a step
     /// that does not exist.
@@ -2540,7 +3716,7 @@ mod tests {
         until("a to start", || f.runs[0].load(Ordering::SeqCst) == 1).await;
 
         let later = other.open_request(&["c/raw".into()], "ui").await.unwrap();
-        // Written after the new request, so seeing it taken on means the
+        // Written after the new request, so seeing it served means the
         // loop has read past the new one too.
         let marker = other.open_request(&["b/raw".into()], "ui").await.unwrap();
         until("the loop to read past the new request", || {
@@ -2562,11 +3738,11 @@ mod tests {
         }
     }
 
-    /// A step a stopped request wanted, and nothing else does, reads as
-    /// settled while the loop goes on with another source's sync. It used
-    /// to keep its last record until the whole loop ended.
+    /// A step a stopped request wanted, and nothing else does, gets its
+    /// row in that request (`stopped`, as it never ran) while the loop goes
+    /// on with another source's sync, not once the whole loop has ended.
     #[tokio::test]
-    async fn a_step_no_request_wants_any_more_settles_while_the_loop_goes_on() {
+    async fn a_step_no_request_wants_any_more_gets_its_status_while_the_loop_goes_on() {
         let f = fixture();
         let render = StepSpec::new(
             "a/rendered",
@@ -2603,24 +3779,40 @@ mod tests {
 
         other.request_stop(&a, "ui").await.unwrap();
         let root = f.root.path().to_path_buf();
-        let state_of = |step: &'static str| {
+        let step_of = |step: &'static str| {
             let root = root.clone();
             async move {
-                crate::supervisor::record::recorded(&root)
+                crate::supervisor::recorded::saved_state(&root)
                     .await
-                    .current_run
-                    .and_then(|r| r.states.get(step).cloned())
+                    .steps
+                    .get(step)
+                    .cloned()
+                    .unwrap_or_default()
             }
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while state_of("a/rendered").await.as_deref() != Some("skipped_up_to_date") {
+        let render_of_a = || async {
+            other
+                .request_steps(&a)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|s| s.step == "a/rendered")
+                .map(|s| s.outcome)
+        };
+        while render_of_a().await != Some(RunState::Stopped) {
             assert!(
                 std::time::Instant::now() < deadline,
                 "timed out waiting for a's render to settle while b still runs"
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert_eq!(state_of("b/raw").await.as_deref(), Some("running"));
+        assert_eq!(step_of("b/raw").await.state, Some(StateKind::Running));
+        assert_eq!(
+            step_of("a/rendered").await.last_invocation,
+            None,
+            "a render that never ran keeps no outcome"
+        );
 
         f.go.store(true, Ordering::SeqCst);
         running.await.unwrap().unwrap();
@@ -2655,12 +3847,12 @@ mod tests {
         f.go.store(true, Ordering::SeqCst);
         running.await.unwrap().unwrap();
         assert!(other.running_invocations().await.unwrap().is_empty());
-        let outcome: String = sqlx::query_scalar("SELECT outcome FROM invocations WHERE id = ?")
-            .bind(&open[0].id)
-            .fetch_one(other.pool())
-            .await
-            .unwrap();
-        assert_eq!(outcome, "succeeded");
+        let invocations = other.invocations().await.unwrap();
+        let (_, end) = invocations
+            .iter()
+            .find(|(row, _)| row.id == open[0].id)
+            .expect("a's invocation");
+        assert_eq!(end.as_ref().unwrap().outcome, "succeeded");
     }
 
     /// With nothing asked of it the loop returns rather than waiting for a
@@ -2677,5 +3869,107 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(f.runs[0].load(Ordering::SeqCst), 0);
+    }
+
+    /// What each invocation the loop started was for, and the "now" it
+    /// was handed, by step.
+    #[derive(Default)]
+    struct Started(std::sync::Mutex<Vec<(String, Vec<String>, String)>>);
+
+    impl crate::events::EventSink for Started {
+        fn emit(&self, event: &Event) {
+            if let Event::InvocationStart {
+                step,
+                requests,
+                now,
+                ..
+            } = event
+            {
+                let mut requests = requests.clone();
+                requests.sort();
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((step.clone(), requests, now.clone()));
+            }
+        }
+    }
+
+    /// A request open beside another is a sync of its own: the steps
+    /// started for it are handed the time it was opened, not the time the
+    /// loop took on its first request, and a step serving two requests
+    /// gets the older one's. Before invocations, every step of a busy
+    /// period got the period's start, so a sync that joined a long one
+    /// stamped its output hours early.
+    #[tokio::test]
+    async fn each_invocation_is_handed_the_time_its_oldest_request_was_opened() {
+        let f = fixture();
+        f.go.store(true, Ordering::SeqCst);
+        let store = Store::open(f.root.path()).await.unwrap();
+        let mut ids = Vec::new();
+        for (roots, opened) in [
+            ("a/raw", "2026-01-01T00:00:00+00:00"),
+            ("b/raw", "2026-01-01T01:00:00+00:00"),
+            ("a/raw", "2026-01-01T02:00:00+00:00"),
+        ] {
+            let id = store.open_request(&[roots.into()], "ui").await.unwrap();
+            test_sql!("UPDATE requests SET opened_at_utc = ?, tz_offset = '+00:00' WHERE id = ?")
+                .query()
+                .bind(opened)
+                .bind(&id)
+                .execute(store.pool())
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        let started = Arc::new(Started::default());
+        Runner::new(f.root.path())
+            .sink(started.clone())
+            .serve(&f.graph, &store)
+            .await
+            .unwrap();
+        store.close().await;
+
+        let mut a = vec![ids[0].clone(), ids[2].clone()];
+        a.sort();
+        let mut seen = started.0.lock().unwrap().clone();
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "a/raw".to_string(),
+                    a,
+                    "2026-01-01T00:00:00+00:00".to_string()
+                ),
+                (
+                    "b/raw".to_string(),
+                    vec![ids[1].clone()],
+                    "2026-01-01T01:00:00+00:00".to_string()
+                ),
+            ]
+        );
+    }
+
+    /// A round pinned with `--now` hands every invocation that clock,
+    /// whenever its request was opened.
+    #[tokio::test]
+    async fn a_pinned_round_hands_every_invocation_its_pin() {
+        let f = fixture();
+        f.go.store(true, Ordering::SeqCst);
+        let store = Store::open(f.root.path()).await.unwrap();
+        store.open_request(&["a/raw".into()], "ui").await.unwrap();
+        let pinned = "2369-04-15T00:00:00+00:00";
+        let started = Arc::new(Started::default());
+        Runner::new(f.root.path())
+            .pin_now(Some(pinned.into()))
+            .sink(started.clone())
+            .serve(&f.graph, &store)
+            .await
+            .unwrap();
+        store.close().await;
+        let seen = started.0.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].2, pinned);
     }
 }

@@ -1,6 +1,6 @@
 //! The one place datalib mints an entity id.
 //!
-//! Every `grid_rows.uuid`, `markdown_uuid` and `data-section-uuid` anchor is
+//! Every `datalib_nodes.uuid`, `document_uuid` and `data-section-uuid` anchor is
 //! minted here from one recipe under one root namespace, so "could these
 //! two ids collide?" has one answer read off one file: the configured
 //! source is a component of every id, so two sources never can. What
@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 /// Root namespace for every datalib-minted id. Frozen forever —
 /// changing these bytes re-keys every row in every data root that has
-/// ever existed, and orphans every `feedback.target_uuids` entry
-/// pointing into the old keyspace.
+/// ever existed, and orphans every link handed out into the old
+/// keyspace.
 pub const DATALIB_ID_NS: Uuid = Uuid::from_bytes([
     0x64, 0x61, 0x74, 0x61, 0x6c, 0x69, 0x62, 0x2d, 0x69, 0x64, 0x2d, 0x6e, 0x73, 0x2d, 0x76, 0x31,
 ]);
@@ -32,15 +32,16 @@ pub const DATALIB_ID_NS: Uuid = Uuid::from_bytes([
 ///
 /// **These values are frozen.** Each one is hashed into every id that
 /// provider has ever minted, so changing one re-keys every
-/// `grid_rows.uuid`, `markdown_uuid` and `data-section-uuid` it
-/// produced, and orphans every `feedback.target_uuids` pointing at
-/// them. The only supported way to change one is to bump that
-/// provider's `RENDER_VERSION` in the same commit, which makes the
-/// next run discard its rendered tree and re-render from the raw
-/// store — see `datalib_step::render`.
+/// `datalib_nodes.uuid`, `document_uuid` and `data-section-uuid` it
+/// produced, and orphans every link handed out naming them. The only
+/// supported way to change one is to bump that provider's
+/// `RENDER_VERSION` in the same commit: the next render of each of that
+/// provider's sources then renders every document again from the raw
+/// store and deletes the ones it did not produce, so the old ids go out
+/// of the index as deletions (`datalib_step::render`, `RenderPlan`).
 ///
 /// One entry per provider that renders anything, spelled as its
-/// `grid_rows.provider` tag; [`IdNamespace::Datalib`] is the one entry
+/// `datalib_nodes.provider` tag; [`IdNamespace::Datalib`] is the one entry
 /// that is not a provider at all.
 #[derive(
     Debug,
@@ -62,6 +63,11 @@ pub enum IdNamespace {
     /// Apple's Messages app: chats and messages by the guids Messages
     /// mints for them.
     AppleMessages,
+    /// An Apple Photos library: assets, albums, keywords and people by the
+    /// `ZUUID` Photos mints for each.
+    ApplePhotos,
+    /// Baby Connect's own ids: a child, and every entry logged for one.
+    BabyConnect,
     Beeper,
     /// Every calendar method — Google, CalDAV, `.ics` — one keyspace:
     /// events keyed by their calendar and their own id.
@@ -78,6 +84,8 @@ pub enum IdNamespace {
     Codex,
     Chatgpt,
     Contacts,
+    /// Discord's snowflakes: servers, channels, messages.
+    Discord,
     /// Every email method — JMAP, the Gmail API, an mbox — one keyspace
     /// per account id.
     Email,
@@ -85,10 +93,19 @@ pub enum IdNamespace {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat's resource names: a space's id, and a message's id
+    /// within it.
+    GoogleChat,
     /// Drive's file ids, and the comment ids each file mints.
     GoogleDrive,
+    /// Granola's meeting ids (UUIDs it mints for each note).
+    Granola,
     GoogleTakeout,
+    /// A Lightroom catalog's images, by the `id_global` it mints for each.
+    Lightroom,
     Linkedin,
+    /// A folder of markdown files, each note by its path under it.
+    Markdown,
     Notion,
     Pdf,
     Perseus,
@@ -99,10 +116,9 @@ pub enum IdNamespace {
     Todoist,
     Whatsapp,
     Yolink,
-    /// Not a provider: datalib's own measurements of a source's mirror,
-    /// which are minted by this recipe like anything else. Kept in its
-    /// own namespace so a storage row can never collide with a row from
-    /// the source it measures. See `datalib_step::introspect`.
+    /// Not a provider: what Datalib makes itself, such as the Library
+    /// tree's own areas (`datalib_uri::library::Area`), kept apart so it
+    /// can never collide with a source's rows.
     Datalib,
 }
 
@@ -119,14 +135,14 @@ pub const MAX_STAMP_MS: i64 = (1 << 48) - 1;
 
 /// An entity's identity: the id we mint, and what it was minted from.
 ///
-/// Paired so `grid_rows.uuid` and its backpointer columns cannot drift —
+/// Paired so `datalib_nodes.uuid` and its backpointer columns cannot drift —
 /// build the key once, use it twice. `account` is the upstream account
 /// the record belongs to, when the record names one: a Slack `team_id`,
 /// a JMAP `account_id` — a value that is on every row the provider
 /// writes, never one that is sometimes there, and never a secret, since
-/// it is stored in `grid_rows.upstream_account` in the clear. `at` is the stamp in the id's
-/// leading bits, and the one rule about it is that **it is the row's
-/// `created_at` or nothing**: the fixture's round-trip check reads the
+/// it is stored in `datalib_nodes.upstream_account` in the clear. `at` is
+/// the stamp in the id's leading bits, and the one rule about it is
+/// that **it is the row's `created_at` or nothing**: the fixture's round-trip check reads the
 /// stamp back out of the uuid and compares it to `created_at_utc`, so
 /// a stamp that is not the row's own fails there. A record with no
 /// stamp, and a document whose stamp is derived from its items (a
@@ -238,14 +254,13 @@ impl Minter {
 /// The configured source's id is the second component, so rows rendered
 /// by two sources cannot share an id whatever they hold: each source
 /// has its own name, and that is the whole collision story. Which
-/// source a row came from is `markdowns.source_id`; finding the same
+/// source a row came from is its `source_id`; finding the same
 /// upstream thing across two sources is a query over the backpointer
 /// columns, not something the id does.
 ///
 /// Components are joined with `\x1f` (ASCII unit separator), which cannot
-/// appear in any upstream id we ingest. Joining with `:` or `-` — as most of
-/// the recipes this replaced did — makes `("a:b", "c")` and `("a", "b:c")`
-/// hash identically.
+/// appear in any upstream id we ingest. Joining with `:` or `-` would make
+/// `("a:b", "c")` and `("a", "b:c")` hash identically.
 ///
 /// `at` is the record's own `created_at` in unix milliseconds, at the
 /// precision the row stores it, or `None` — see [`Identity`] for the rule.
@@ -253,7 +268,7 @@ impl Minter {
 /// only in `at` share every hash bit, which is what lets the round-trip
 /// check regenerate the hash from the backpointer alone.
 ///
-/// **Feed the same `natural_key` string to `grid_rows.upstream_id`.** Using
+/// **Feed the same `natural_key` string to `datalib_nodes.upstream_id`.** Using
 /// one spelling to derive the id and storing another produces a backpointer
 /// that looks plausible and regenerates nothing.
 pub fn entity_id(
@@ -303,7 +318,7 @@ pub fn stamp_of(id: &str) -> Option<i64> {
 /// contact's `(addressbook, uid)`.
 ///
 /// Uses `#`, not the `\x1f` that separates recipe *components*, because
-/// this exact string is also what `grid_rows.upstream_id` stores and
+/// this exact string is also what `datalib_nodes.upstream_id` stores and
 /// what the grid's "Copy source ID(s)" action puts on a clipboard.
 ///
 /// **Any string may be a part.** A part's `%` and `#` are
@@ -388,24 +403,38 @@ pub fn entity_id_str(
 /// source end's (the anchor's, else the document's), so the edges a
 /// render writes beside a message land in the leaf its row does.
 pub fn edge_id(
-    src_markdown_uuid: &str,
+    src_document_uuid: &str,
     src_anchor_uuid: Option<&str>,
-    dst_markdown_uuid: &str,
+    dst_document_uuid: &str,
     dst_anchor_uuid: Option<&str>,
     label: Option<&str>,
 ) -> String {
     let recipe = format!(
-        "edge\u{1f}{src_markdown_uuid}\u{1f}{}\u{1f}{dst_markdown_uuid}\u{1f}{}\u{1f}{}",
+        "edge\u{1f}{src_document_uuid}\u{1f}{}\u{1f}{dst_document_uuid}\u{1f}{}\u{1f}{}",
         src_anchor_uuid.unwrap_or(""),
         dst_anchor_uuid.unwrap_or(""),
         label.unwrap_or(""),
     );
     let at = src_anchor_uuid
         .and_then(stamp_of)
-        .or_else(|| stamp_of(src_markdown_uuid));
+        .or_else(|| stamp_of(src_document_uuid));
     time_prefixed(Uuid::new_v5(&DATALIB_ID_NS, recipe.as_bytes()), at)
         .as_hyphenated()
         .to_string()
+}
+
+/// Id for a problem's node, from the problem's own ([`problem_id`]), which
+/// alone decides what makes two problems two. With no stamp: a problem's
+/// `created_at` is when it was first seen, which the recipe cannot know.
+pub fn problem_node_id(problem_uuid: &str) -> String {
+    entity_id_str(
+        IdNamespace::Datalib,
+        "datalib",
+        None,
+        "problem",
+        problem_uuid,
+        None,
+    )
 }
 
 /// Id for one `problems` row — one thing a step could not do to one
@@ -417,6 +446,10 @@ pub fn edge_id(
 /// than a different one, so anything that can vary between two runs of
 /// the same code stays out. `"problem"` as the leading component keeps
 /// it out of every entity id's space.
+///
+/// `thing` is the upstream id of the one thing in the record this is
+/// about, where a record can hold several like it: an image in a deck. It
+/// joins the recipe only when given, so every other problem keeps its id.
 #[allow(clippy::too_many_arguments)]
 pub fn problem_id(
     source_id: &str,
@@ -427,13 +460,18 @@ pub fn problem_id(
     field: Option<&str>,
     reason: &str,
     rule: Option<&str>,
+    thing: Option<&str>,
 ) -> String {
-    let recipe = format!(
+    let mut recipe = format!(
         "problem\u{1f}{source_id}\u{1f}{stage}\u{1f}{scope_kind}\u{1f}{scope_key}\u{1f}{}\u{1f}{}\u{1f}{reason}\u{1f}{}",
         item_uuid.unwrap_or(""),
         field.unwrap_or(""),
         rule.unwrap_or(""),
     );
+    if let Some(thing) = thing {
+        recipe.push('\u{1f}');
+        recipe.push_str(thing);
+    }
     Uuid::new_v5(&DATALIB_ID_NS, recipe.as_bytes())
         .as_hyphenated()
         .to_string()
@@ -459,40 +497,69 @@ mod tests {
     fn problem_ids_follow_the_recipe_and_nothing_else() {
         let a = problem_id(
             "slack",
-            "grid_row",
+            "datalib_node",
             "markdown",
             "md-1",
             Some("u-1"),
             Some("created_at"),
             "coercion_failed",
+            None,
             None,
         );
         let again = problem_id(
             "slack",
-            "grid_row",
+            "datalib_node",
             "markdown",
             "md-1",
             Some("u-1"),
             Some("created_at"),
             "coercion_failed",
             None,
+            None,
         );
         let other_field = problem_id(
             "slack",
-            "grid_row",
+            "datalib_node",
             "markdown",
             "md-1",
             Some("u-1"),
             Some("modified_at"),
             "coercion_failed",
             None,
+            None,
         );
         assert_eq!(a, again);
         assert_ne!(a, other_field);
+        // A stored problem about no one thing keeps the id it was stored
+        // under.
+        assert_eq!(a, "d16b60b1-3a1e-54aa-84c2-91d5bed8bdea");
+        let image = |id| {
+            problem_id(
+                "drive",
+                "render",
+                "markdown",
+                "deck",
+                Some("slide"),
+                Some("image"),
+                "blob_missing",
+                None,
+                id,
+            )
+        };
+        assert_ne!(image(Some("i1")), image(Some("i2")));
+        assert_ne!(image(Some("i1")), image(None));
         assert_ne!(
             a,
             entity_id_str(IdNamespace::Slack, SRC, None, "problem", "md-1", None)
         );
+    }
+
+    #[test]
+    fn a_problems_node_has_an_id_per_problem() {
+        let id = problem_node_id("p1");
+        assert_eq!(id, problem_node_id("p1"));
+        assert_ne!(id, problem_node_id("p2"));
+        assert!(id.starts_with("00000000-0000-8"), "{id}");
     }
 
     #[test]
@@ -772,9 +839,8 @@ mod tests {
             fwd,
             edge_id("md-b", Some("d1"), "md-a", Some("s1"), Some("x"))
         );
-        // An absent anchor is distinct from an empty one only insofar
-        // as they render the same; document that they intentionally do
-        // NOT differ, so nobody relies on the difference.
+        // An absent anchor or label and an empty one mint the same id,
+        // on purpose: nothing may rely on telling them apart.
         assert_eq!(
             edge_id("md-a", None, "md-b", None, None),
             edge_id("md-a", Some(""), "md-b", Some(""), Some("")),

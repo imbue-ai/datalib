@@ -1,4 +1,4 @@
-//! Program-A `DataProcessor` for the `whatsapp` source: decrypt the
+//! The `DataProcessor` for the `whatsapp` source: decrypt the
 //! on-disk `msgstore.db.crypt15`, mirror it through the shared SQLite
 //! mirror engine, register `Media/` in the CAS. Present when `backup` is
 //! configured; the render processor lives in `datalib_etl_whatsapp_render`.
@@ -61,12 +61,12 @@ impl DataProcessor for WhatsappIngest {
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         // Before the store: opening it seals a commit, and a store that
-        // exists reads as published to the render and the migrate pass.
+        // exists reads as published to the render and to the prepare pass.
         let env_var = self
             .sync
             .key_env_var
             .as_deref()
-            .unwrap_or("WHATSAPP_BACKUP_DECRYPTION_KEY");
+            .unwrap_or(datalib_env::WHATSAPP_BACKUP_DECRYPTION_KEY);
         let key_hex = std::env::var(env_var)
             .with_context(|| format!("read WhatsApp root key from env var `{env_var}`"))?;
         let root_key = datalib_whatsapp_backup::decode_hex_key(&key_hex)?;
@@ -83,6 +83,7 @@ impl DataProcessor for WhatsappIngest {
                 &cache,
                 &self.knobs,
                 ctx.progress,
+                &ctx.run_now()?,
             )
             .await?;
             Ok(summary.summary())
@@ -97,11 +98,10 @@ mod tests {
     use datalib_etl::control::DownloadControl;
     use datalib_etl::download_metrics::DownloadMetrics;
     use datalib_etl::progress::Progress;
-    use datalib_obs::diagnostics::Diagnostics;
 
     /// A download with no key fails and leaves no store: a store, even an
     /// empty one, reads as published, so the render ran on it and the
-    /// launch's migrate pass reported the step succeeded (#1251).
+    /// prepare pass reported the step succeeded (#1251).
     #[tokio::test]
     async fn no_key_leaves_no_store() {
         let td = tempfile::tempdir().unwrap();
@@ -122,7 +122,6 @@ mod tests {
             &progress,
             &control,
             DownloadMetrics::new(),
-            Diagnostics::new(),
         );
 
         let err = ingest.run(&ctx).await.unwrap_err();

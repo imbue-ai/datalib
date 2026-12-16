@@ -1,5 +1,5 @@
 //! The column-type vocabulary. A table's producer — `GET /api/manage/rows`,
-//! the `unified_document_index` applet's search — declares a [`ColumnSpec`] per
+//! the `unified_grid_and_search_index` applet's search — declares a [`ColumnSpec`] per
 //! column, and the one typed viewer in the UI draws each cell by its
 //! type rather than by comparing field names. The value shapes below
 //! are what a cell of each type holds on the wire. Add a member when a
@@ -69,8 +69,10 @@ pub enum ColumnType {
     /// A row of [`Action`]s, drawn as buttons; the viewer maps a known
     /// id to code it already holds and draws nothing for one it doesn't.
     Actions,
-    /// A `markdowns.uuid`, shown as its title; opens the document on click.
-    MarkdownUuid,
+    /// A picture, by its name (`datalib:photo/<id>`): drawn small, by
+    /// whichever applet says it serves that kind of name; empty where none
+    /// does.
+    Image,
     /// A [`Membership`]: whether the row is in the set the column names,
     /// out of it, or not known, drawn as a three-way toggle the viewer
     /// hands to its host to change.
@@ -113,6 +115,21 @@ pub struct ColumnSpec {
     /// them reaches the viewer as a double-click on that field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badges: Option<String>,
+    /// Pixels the column starts at, where its type's usual width is
+    /// wrong for what it holds: one short chip, or the column a person
+    /// reads. Absent, the viewer sizes it by its type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u16>,
+    /// The viewer hides the column while every row it holds has the same
+    /// value in it, and shows it again when they differ: a column that
+    /// would repeat one word down the page, such as the source of a
+    /// source's own problems.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_when_uniform: bool,
+    /// The producer cannot order its rows by this column, so the viewer
+    /// offers no sort on it: a value kept beside the table, not in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unsorted: bool,
 }
 
 /// The key a term on this column starts with (`author:`), and the row
@@ -181,32 +198,37 @@ pub enum KeyValues {
     /// A person: a handle, drawn as the person's chip, or text that
     /// matches part of a handle or a name.
     Person,
+    /// A node of the library's tree, by its uuid or the link to it.
+    Node,
     /// A date or a moment, `before:` and `after:`.
     Stamp,
+    /// A box of longitude and latitude, `west,south,east,north`: `bbox:`.
+    Box,
 }
 
-/// The document a row opens: the `datalib:doc` name in its `link` field
-/// where it has one, else the first of `fields` the row has a value in,
-/// at the section `anchor` names.
+/// The document a row opens: the first of `fields` the row has a value
+/// in, at the section `anchor` names.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DocumentLink {
     pub fields: &'static [&'static str],
     pub anchor: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FreeTextMatch {
-    /// qmd ranks the rows: they come in its order, best first.
-    Qmd,
+    /// The search index ranks the rows: they come in its order, best first.
+    Ranked,
     /// A substring of some of the columns; the rows keep their order.
     Like,
 }
 
 fn yes() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl ColumnSpec {
@@ -220,6 +242,9 @@ impl ColumnSpec {
             editable: false,
             search: None,
             badges: None,
+            width: None,
+            hide_when_uniform: false,
+            unsorted: false,
         }
     }
     pub fn describe(mut self, description: &str) -> Self {
@@ -238,6 +263,18 @@ impl ColumnSpec {
         self.badges = Some(field.into());
         self
     }
+    pub fn width(mut self, px: u16) -> Self {
+        self.width = Some(px);
+        self
+    }
+    pub fn hide_when_uniform(mut self) -> Self {
+        self.hide_when_uniform = true;
+        self
+    }
+    pub fn unsorted(mut self) -> Self {
+        self.unsorted = true;
+        self
+    }
 }
 
 /// Something resolved before it was sent: the id the producer joins on,
@@ -253,46 +290,21 @@ pub struct Identity {
     /// What the icon stands for, for its hover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// The entity this names, as the URI a chip link would carry
-    /// (`datalib:group/slack`), when the viewer should draw it as a chip
-    /// it can resolve, open and copy (docs/dev/chips.md). Beside
+    /// The entity this names, as the URI a chip link would carry (a
+    /// group's node or a document's, `datalib:node/<uuid>`), when the
+    /// viewer should draw it as a chip it can resolve, open and copy
+    /// (docs/dev/chips.md). Beside
     /// `id` rather than in it: other code keys on the bare id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity: Option<String>,
-}
-
-/// Something datalib itself names that a chip can resolve: a group of
-/// the config, or one of its steps. `ui/src/cards/chipLinks.js` reads
-/// and writes the same URIs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Entity<'a> {
-    /// A group id: the directory under the data root.
-    Group(&'a str),
-    /// A step id, `<group>/<function>`.
-    Step(&'a str),
-}
-
-impl<'a> Entity<'a> {
-    pub fn uri(self) -> String {
-        match self {
-            Entity::Group(id) => format!("datalib:group/{id}"),
-            Entity::Step(id) => format!("datalib:step/{id}"),
-        }
-    }
-
-    /// `None` for a URI that names neither, or names one with an empty id.
-    pub fn parse(uri: &'a str) -> Option<Self> {
-        let rest = uri.strip_prefix("datalib:")?;
-        let (kind, id) = rest.split_once('/')?;
-        if id.is_empty() {
-            return None;
-        }
-        match kind {
-            "group" => Some(Entity::Group(id)),
-            "step" => Some(Entity::Step(id)),
-            _ => None,
-        }
-    }
+    /// The `[[groups]]` entry `entity` is the node of, by its id, when it
+    /// is one: the viewer draws it as that group's chip rather than a
+    /// document's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The `[[steps]]` entry `entity` is the node of, likewise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -448,23 +460,5 @@ mod tests {
         assert_eq!(json["default_visible"], false);
         assert_eq!(json["editable"], false);
         assert!(json.get("description").is_none());
-    }
-
-    /// The URIs a chip link carries for a group and a step; the TS
-    /// mirror in `chipLinks.js` is tested over the same cases.
-    #[test]
-    fn an_entity_round_trips_through_its_uri() {
-        for e in [Entity::Group("slack"), Entity::Step("slack/ingest")] {
-            let uri = e.uri();
-            assert_eq!(Entity::parse(&uri), Some(e));
-        }
-        assert_eq!(Entity::Group("slack").uri(), "datalib:group/slack");
-        assert_eq!(
-            Entity::Step("slack/ingest").uri(),
-            "datalib:step/slack/ingest"
-        );
-        assert_eq!(Entity::parse("datalib:group/"), None);
-        assert_eq!(Entity::parse("datalib:handle/tel/+15550123456"), None);
-        assert_eq!(Entity::parse("mailto:riker@enterprise.org"), None);
     }
 }

@@ -154,9 +154,23 @@ pub fn split_vcards(body: &str) -> Vec<String> {
     out
 }
 
+/// The cards a stored row's vCard text holds, in order. A `.vcf` file is
+/// stored one card per row; a server's object is stored as served, which
+/// may hold several cards or, from some servers, one card with no
+/// `BEGIN:VCARD` line, which is then the whole text.
+pub fn cards_of(vcard_text: &str) -> Vec<String> {
+    let cards = split_vcards(vcard_text);
+    if cards.is_empty() {
+        vec![vcard_text.to_string()]
+    } else {
+        cards
+    }
+}
+
 /// Pull the `UID` line out of a vCard. RFC 6350 §6.7.6 mandates it,
-/// but we tolerate its absence and return `None` so the caller can
-/// synthesize a stable id from `(addressbook_id, href)` instead.
+/// but we tolerate its absence and return `None`: a server's card with
+/// none is not stored, and a `.vcf` file's card gets an id made from its
+/// name (`schema_raw::synthesized_name_uid`).
 pub fn vcard_uid(vcard: &str) -> Option<String> {
     extract_property(vcard, "UID")
 }
@@ -351,9 +365,9 @@ mod tests {
         Some((r.props.etag.as_deref(), r.props.vcard.as_deref()?))
     }
 
-    /// A grouped property (`item1.EMAIL`) is the same property. Every
-    /// email-only card in a real Google export was rendering with no
-    /// fields at all because the matcher compared the whole `item1.EMAIL`.
+    /// A grouped property (`item1.EMAIL`) is the same property. A matcher
+    /// that compares the whole `item1.EMAIL` renders every email-only
+    /// card of a real Google export with no fields at all.
     #[test]
     fn grouped_properties_match_by_their_name() {
         let card = "BEGIN:VCARD\nitem1.EMAIL;TYPE=INTERNET:a@x.test\nitem1.X-ABLabel:\nEMAIL;TYPE=WORK:b@x.test\nitem2.TEL:+1-555\nEND:VCARD";
@@ -471,8 +485,8 @@ END:VCARD&#13;
     }
 
     /// The card's CRs arrive as `&#13;` references between text runs.
-    /// When the reader trimmed each run, the card lost its line feeds,
-    /// so no UID was found and every contact was skipped.
+    /// A reader that trims each run loses the card's line feeds, so no
+    /// UID is found and every contact is skipped.
     #[test]
     fn sync_collection_yields_changes_and_deletes_and_token() {
         let ms = parse(SYNC_COLLECTION);
@@ -596,9 +610,9 @@ END:VCARD&#13;
   <sync-token>data:,1780602923-240</sync-token>
 </multistatus>";
 
-    /// Fastmail wraps every value in CDATA. Before the reader took CDATA
-    /// as text, the addressbook had no name (so an `addressbooks` filter
-    /// matched nothing) and every vCard was dropped as having no data.
+    /// Fastmail wraps every value in CDATA. A reader that does not take
+    /// CDATA as text gives the addressbook no name (so an `addressbooks`
+    /// filter matches nothing) and drops every vCard as having no data.
     #[test]
     fn reads_fastmail_cdata_values() {
         let ms = parse(ADDRESSBOOK_LIST_FASTMAIL);

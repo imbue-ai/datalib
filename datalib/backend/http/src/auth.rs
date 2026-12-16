@@ -28,7 +28,10 @@
 //!
 //! A cookie is a credential the browser attaches by itself, so a page on
 //! the same *site* — another port of `127.0.0.1`, another app of a Studio
-//! workspace — could make it send one. [`fetch_policy`] refuses those.
+//! workspace — could make it send one, and any page at all can send it by
+//! navigating. [`fetch_policy`] refuses what another page sends from where
+//! it sits, and [`only_from_this_site`] keeps its links off the API, the
+//! applets and the modules.
 //!
 //! Who may frame the app is `embed::FrameAncestors`; nothing here trusts a
 //! proxy's word in place of the token.
@@ -38,7 +41,6 @@ use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -58,9 +60,9 @@ pub const TOKEN_QUERY_KEY: &str = "token";
 /// `Authorization` is already spoken for.
 pub const TOKEN_HEADER: &str = "x-datalib-token";
 
-/// The env var that used to name a proxy whose identity header stood in
-/// for the token. Setting it is now an error rather than ignored, so an
-/// operator who relied on it learns that requests need the token.
+/// The env var an older build read to name a proxy whose identity header
+/// stood in for the token. Setting it is an error rather than ignored, so
+/// an operator who relied on it learns that requests need the token.
 pub const RETIRED_TRUSTED_PROXY_ENV: &str = "DATALIB_TRUSTED_PROXY";
 
 pub fn refuse_retired_env() -> anyhow::Result<()> {
@@ -88,21 +90,48 @@ pub(crate) enum FetchVerdict {
 /// credential check.
 ///
 /// 1. A navigation — `GET` or `HEAD` with `Sec-Fetch-Mode: navigate`,
-///    top-level or into a frame — is allowed from anywhere, so a link, or
-///    Studio's frame, opens the app. That rests on no `GET` route having a
-///    side effect, and on every document served as data carrying its
-///    `sandbox` policy.
+///    top-level or into a frame — is let on from anywhere, so a link, or
+///    Studio's frame, opens the app. Whether it may reach what it names is
+///    [`only_from_this_site`]'s to say.
 /// 2. Anything else marked `cross-site` or `same-site` is refused.
 ///    `same-origin` and `none` (typed in the address bar) are not.
 pub(crate) fn fetch_policy(method: &Method, headers: &HeaderMap) -> FetchVerdict {
-    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let navigation = (*method == Method::GET || *method == Method::HEAD)
-        && header("sec-fetch-mode") == Some("navigate");
-    match header("sec-fetch-site") {
-        _ if navigation => FetchVerdict::Allow,
-        None | Some("same-origin") | Some("none") => FetchVerdict::Allow,
-        Some(_) => FetchVerdict::FromAnotherSite,
+        && fetch_header(headers, "sec-fetch-mode") == Some("navigate");
+    if navigation || !from_another_site(headers) {
+        FetchVerdict::Allow
+    } else {
+        FetchVerdict::FromAnotherSite
     }
+}
+
+fn fetch_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+fn from_another_site(headers: &HeaderMap) -> bool {
+    !matches!(
+        fetch_header(headers, "sec-fetch-site"),
+        None | Some("same-origin") | Some("none")
+    )
+}
+
+/// In front of the routes `lib.rs` names above it: `/api/*`, `/metrics`,
+/// `/modules/*` and `/applet/*`. Not in front of the agent guides, `/data/*`
+/// or the fallback that serves the app's pages, which only read: a link
+/// from another site may open those, and nothing more. Some `GET`s it
+/// guards do more than read (`/api/packages` starts downloads), an
+/// applet's `GET` is whatever its author made it, and a route added above
+/// it later is covered without anyone remembering to.
+pub async fn only_from_this_site(req: Request<Body>, next: Next) -> Response {
+    if from_another_site(req.headers()) {
+        return forbidden(
+            req.uri().path(),
+            "a link on another site or port led here. Open it from the app, \
+             or paste the address into the address bar",
+        );
+    }
+    next.run(req).await
 }
 
 fn is_url_safe(s: &str) -> bool {
@@ -160,7 +189,8 @@ impl ApiToken {
         // token gives every process its own slot. Truncated to 8 hex
         // chars: enough to not collide, and a preimage of the full
         // token it is not.
-        let digest = Sha256::digest(value.as_bytes());
+        let digest = blake3::hash(value.as_bytes());
+        let digest = digest.as_bytes();
         let cookie_name = format!(
             "datalib_token_{:02x}{:02x}{:02x}{:02x}",
             digest[0], digest[1], digest[2], digest[3]
@@ -185,13 +215,8 @@ impl ApiToken {
         let dir = path.parent().expect("token file always has a parent");
         std::fs::create_dir_all(dir)
             .map_err(|e| anyhow::anyhow!("create {}: {e}", dir.display()))?;
-        // Truncate-then-tighten would leave a window where the old
-        // file's mode applies to new bytes, so remove and recreate.
-        let _ = std::fs::remove_file(path);
-        std::fs::write(path, &self.0.value)
-            .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))?;
-        restrict_to_owner(path)?;
-        Ok(())
+        datalib_runtime::atomic::write_owner_only(path, self.0.value.as_bytes())
+            .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))
     }
 
     fn partitioned_cookie_name(&self) -> String {
@@ -223,6 +248,10 @@ impl ApiToken {
         for cookie in self.cookie_headers() {
             resp.headers_mut().append(header::SET_COOKIE, cookie);
         }
+    }
+
+    pub(crate) fn is_carried_by(&self, req: &Request<Body>) -> bool {
+        self.credential(req).is_some()
     }
 
     fn credential(&self, req: &Request<Body>) -> Option<Credential> {
@@ -307,18 +336,6 @@ pub fn token_file_path(root: &Path) -> PathBuf {
     datalib_core::layout::system_dir(root).join(TOKEN_FILE)
 }
 
-pub fn restrict_to_owner(path: &Path) -> anyhow::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| anyhow::anyhow!("chmod 0600 {}: {e}", path.display()))?;
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
-}
-
 /// The raw value of the `token` key in a query string, if present.
 /// Compared verbatim — see [`is_url_safe`] for why no decoding step.
 fn query_token(query: &str) -> Option<&str> {
@@ -344,11 +361,7 @@ pub(crate) fn query_without_token(query: &str) -> Option<String> {
 /// scripts — static files that run sandboxed (`embed.rs`), so a session
 /// would be neither needed nor usable.
 fn is_public(path: &str) -> bool {
-    path == "/agent.md"
-        || path.starts_with("/agent/")
-        || path
-            .strip_prefix('/')
-            .is_some_and(|p| p.starts_with(crate::embed::PUBLIC_PREFIX))
+    path == "/agent.md" || path.starts_with("/agent/") || crate::embed::is_dactal_file(path)
 }
 
 fn is_api(path: &str) -> bool {
@@ -582,7 +595,8 @@ mod tests {
             (Method::PUT, Some("none"), Some("navigate"), Allow),
             // `curl`, an agent: no fetch metadata at all.
             (Method::POST, None, None, Allow),
-            // A link from anywhere, and Studio's frame, open the app.
+            // A link from anywhere, and Studio's frame, get past this
+            // check; `only_from_this_site` guards the API and the applets.
             (Method::GET, Some("cross-site"), Some("navigate"), Allow),
             (Method::GET, Some("same-site"), Some("navigate"), Allow),
             (Method::HEAD, Some("cross-site"), Some("navigate"), Allow),

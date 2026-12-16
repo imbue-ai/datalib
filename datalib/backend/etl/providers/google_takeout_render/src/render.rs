@@ -1,7 +1,7 @@
 //! Render the Takeout feeds into markdown via the shared chat renderer:
-//! Google Chat spaces and Google Voice conversations a document per
-//! month, the activity feeds (Gemini, YouTube, Google Maps — see
-//! [`crate::feeds`]) a document per year.
+//! a document per Google Chat space, Google Voice conversation and
+//! activity feed (Gemini, YouTube, Google Maps — see [`crate::feeds`]),
+//! and per Saved list, My Maps map and Play Books book ([`crate::pages`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -10,17 +10,17 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::changed_chats;
-use datalib_etl_chat_common::render::{Buckets, ChatRenderer, RenderProfile};
+use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile, RenderUnits};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, Recipient, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched, ChatBlobs};
-use datalib_etl_render::grid_index::RenderedMarkdown;
-use datalib_etl_render::html::escape_md_block;
+use datalib_etl_render::blocks::{self, strong, text, Block};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::problems::Problem;
 use serde_json::Value;
 
@@ -30,48 +30,24 @@ use crate::{chat, gemini, ids, maps, pages, youtube};
 use datalib_etl_google_takeout::ingest::google_voice::schema_raw::VoiceAttachmentRow;
 use datalib_etl_google_takeout::ingest::{db_path_for, RawDb};
 use datalib_schema::providers::Provider;
+use datalib_sql::{sql_id, Sql};
 
-/// v2: a `created_date` / `when` we cannot parse gets a null `created_at`
-///     instead of a real-looking `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v3: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved, `chat_uuid`
-///     among them.
-/// v5: the author span carries the author's handle as `data-handle`.
-/// v6: a `+1` number without ten digits after the 1 has no handle.
-/// v7: Gemini, YouTube and Google Maps render, a document per year.
-/// v9: Maps reviews draw their follow-up answers, and Google's
-///     no-location sentence is a note; Saved lists, My Maps maps and
-///     Play Books books render, a page each.
-/// v8: a Chat message draws its attachments, earlier versions, quote,
-///     thread, previews, reactions and labels, and a space its name; a
-///     problem row for every field render leaves unread.
-/// v10: a Chat message's "Edited" is a `<time>` stamp.
-/// v11: Chat marks the account's address as its own, so search reads it
-///     as `me`; a Voice text someone else sent, and a voicemail, is to the
-///     account (`to:me`).
-pub const RENDER_VERSION: u32 = 11;
-
-/// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
-/// `ref_name` (attachment filename) is the bundle key; `content_type`
-/// falls back to `cas_objects` (we don't store it on the edge).
-const VOICE_BLOB_PROJECTION: &str = "SELECT ref_name AS ref_id, blake3, \
-            NULL AS content_type, NULL AS upstream_name \
-     FROM voice_attachments \
-     WHERE ref_name IN ({placeholders}) AND blake3 IS NOT NULL";
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 18;
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::GoogleTakeout,
         source_label: "Google Chat".to_string(),
-        chat_kind: "Google Chat".to_string(),
-        message_kind: "Google Chat Message".to_string(),
-        reaction_kind: "Google Chat Reaction".to_string(),
+        chat_kind: crate::kinds::GOOGLE_CHAT,
+        message_kind: crate::kinds::GOOGLE_CHAT_MESSAGE,
+        reaction_kind: crate::kinds::GOOGLE_CHAT_REACTION,
         chat_entity_kind: ids::KIND_SPACE,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
@@ -80,32 +56,37 @@ fn voice_profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::GoogleTakeout,
         source_label: "Google Voice".to_string(),
-        chat_kind: "Google Voice Conversation".to_string(),
-        message_kind: "Google Voice Message".to_string(),
-        reaction_kind: "Google Voice Reaction".to_string(),
+        chat_kind: crate::kinds::GOOGLE_VOICE_CONVERSATION,
+        message_kind: crate::kinds::GOOGLE_VOICE_MESSAGE,
+        reaction_kind: crate::kinds::GOOGLE_VOICE_REACTION,
         chat_entity_kind: ids::KIND_VOICE_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
-/// A Chat attachment edge's row id is the bundle key.
+/// A Chat attachment edge's row id is the bundle key; its name is its
+/// name less the message it is under.
 const CHAT_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, export_name AS upstream_name \
+            NULL AS content_type, \
+            substr(name, length(owner_id) + 2) AS upstream_name \
      FROM chat_attachments \
-     WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
-/// The Gemini attachment edge's row id is the bundle key.
+/// The Gemini attachment edge's row id is the bundle key; its name is
+/// its name less the activity it is under.
 const GEMINI_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, filename AS upstream_name \
+            NULL AS content_type, \
+            substr(name, length(owner_id) + 2) AS upstream_name \
      FROM gemini_attachments \
-     WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
-/// A Maps photo row holds its own bytes' key; its id is the bundle key.
-const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, id AS upstream_name \
-     FROM maps_photos \
-     WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
+/// A Maps photo's media is its edge's; the photo's id is the bundle key.
+const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT owner_id AS ref_id, blake3, \
+            NULL AS content_type, name AS upstream_name \
+     FROM maps_photo_files INDEXED BY maps_photo_files_by_owner_id \
+     WHERE owner_id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
 /// Every row one pass reads off the store. Attachment bytes are not
 /// among them: render reads those a batch of chats at a time.
@@ -126,23 +107,54 @@ struct Loaded {
     scan: datalib_etl::doltlite_raw::DiffScan,
 }
 
-/// What one render pass did: the buckets to declare and the commit read.
+/// What one render pass did: the render units to declare and the commit read.
 #[derive(Debug, Default)]
 pub struct RenderOutcome {
     /// Every conversation this run looked at, named first with nothing
     /// and then, for the rendered ones, with what they read.
-    pub buckets: Buckets,
+    pub render_units: RenderUnits,
     pub new_head: Option<String>,
+    /// Every product a stored conversation or feed is in, once.
+    pub products: Vec<DataNodeRow>,
+}
+
+/// What a product's own row is labelled with in the grid.
+pub const SOURCE_LABEL: &str = "Google Takeout";
+
+/// The render unit the products are emitted under, and every table a
+/// conversation or a feed is read from.
+pub const PRODUCTS_RENDER_UNIT: &str = "products";
+pub const PRODUCTS_READ: &[&str] = &[
+    "chat_messages",
+    "voice_messages",
+    "gemini_activity",
+    "youtube_watch_history",
+    "youtube_subscriptions",
+    "maps_reviews",
+    "maps_saved_places",
+    "maps_photos",
+    "maps_saved_lists",
+    "my_maps_placemarks",
+    "play_books_annotations",
+];
+
+/// One of Google's products, as the export's folders are: a place a
+/// person opens, emitted once ([`RenderOutcome::products`]).
+pub fn product_node(source_id: &str, name: &str) -> DataNodeRow {
+    let id = ids::product(source_id, name);
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::GOOGLE_PRODUCT)
+        .named(Some(name.to_string()))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
 }
 
 /// Renders the store under `raw_dir`, its attachment bytes read a batch
 /// of at most `blob_bytes` at a time.
 pub fn render(
     raw_dir: &Path,
-    out_root: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     range: RawRange<'_>,
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
@@ -156,10 +168,11 @@ pub fn render(
     let Some(db) = block_on(RawDb::open_reader(&db_path, range.pin))? else {
         return Ok(RenderOutcome::default());
     };
+    let blob_step = datalib_etl::blob_cas::step_of_store(&db_path);
     let rendered = render_open(
         &db,
-        out_root,
         source_id,
+        &blob_step,
         progress,
         on_doc_complete,
         range,
@@ -171,12 +184,13 @@ pub fn render(
     rendered
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_open(
     db: &RawDb,
-    out_root: &Path,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     range: RawRange<'_>,
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
@@ -194,12 +208,17 @@ fn render_open(
         all_chats.extend(pages::play_books(source_id, &l.book_entries));
         (all_chats, l.scan)
     };
-    let changed = changed_chats(all_chats, range, scan.render.as_ref(), |id| {
-        chat_uuid_for(source_id, id)
-    });
+    let mut products: Vec<DataNodeRow> = all_chats
+        .iter()
+        .flat_map(|c| c.containers.iter().cloned())
+        .collect();
+    products.sort_by(|a, b| a.uuid.cmp(&b.uuid));
+    products.dedup_by(|a, b| a.uuid == b.uuid);
+    let changed = changed_chats(all_chats, range, scan.render.as_ref());
     let mut outcome = RenderOutcome {
-        buckets: changed.buckets,
+        render_units: changed.render_units,
         new_head: scan.new_head,
+        products,
     };
     let (feed_chats, chats): (Vec<NormalizedChat>, Vec<NormalizedChat>) = changed
         .chats
@@ -215,14 +234,14 @@ fn render_open(
         }
         let mut renderer = ChatRenderer::new(
             profile,
-            out_root,
             source_id,
-            chats.iter().map(|c| c.buckets.len()).sum(),
+            blob_step,
+            chats.iter().map(|c| c.render_units.len()).sum(),
             progress,
             &mut *on_doc_complete,
         );
         render_batched(&mut renderer, chats, &blobs, blob_bytes)?;
-        outcome.buckets.extend(renderer.finish().buckets);
+        outcome.render_units.extend(renderer.finish().render_units);
         Ok(())
     };
     render_as(&profile(), &chats)?;
@@ -238,7 +257,7 @@ fn blob_projection(chat: &NormalizedChat) -> &'static str {
     match chat.id.as_str() {
         feeds::GEMINI => GEMINI_BLOB_PROJECTION,
         feeds::MAPS => MAPS_PHOTO_BLOB_PROJECTION,
-        id if is_voice(id) => VOICE_BLOB_PROJECTION,
+        id if is_voice(id) => VoiceAttachmentRow::BLOB_PROJECTION,
         _ => CHAT_BLOB_PROJECTION,
     }
 }
@@ -275,16 +294,19 @@ enum Dated {
 
 async fn load_rows(db: &RawDb, table: &'static str, dated: Dated) -> Result<Vec<Row>> {
     let when = match dated {
-        Dated::Yes => "when_ts",
+        Dated::Yes => "occurred_at",
         Dated::No => "NULL",
     };
     // Audited: `table` is a literal at every call, `when` one of two.
-    let sql = format!("SELECT id, json(payload), {when} FROM {table} ORDER BY id");
-    let rows: Vec<(String, Option<String>, Option<String>)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .fetch_all(db.pool())
-            .await
-            .with_context(|| format!("select {table}"))?;
+    let sql = Sql::dynamic(
+        sql_id!("google_takeout_render.list_rows"),
+        format!("SELECT id, json(payload), {when} FROM {table} ORDER BY id"),
+    );
+    let rows: Vec<(String, Option<String>, Option<String>)> = sql
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .with_context(|| format!("select {table}"))?;
     rows.into_iter()
         .map(|(id, payload, when)| {
             let payload = match payload {
@@ -303,16 +325,19 @@ async fn load_file_rows(
     dated: Dated,
 ) -> Result<Vec<pages::FileRow>> {
     let when = match dated {
-        Dated::Yes => "when_ts",
+        Dated::Yes => "occurred_at",
         Dated::No => "NULL",
     };
     // Audited: `table` is a literal at every call, `when` one of two.
-    let sql = format!("SELECT id, json(payload), {when}, file FROM {table} ORDER BY id");
-    let rows: Vec<(String, Option<String>, Option<String>, String)> =
-        sqlx::query_as(sqlx::AssertSqlSafe(sql))
-            .fetch_all(db.pool())
-            .await
-            .with_context(|| format!("select {table}"))?;
+    let sql = Sql::dynamic(
+        sql_id!("google_takeout_render.list_file_rows"),
+        format!("SELECT id, json(payload), {when}, file FROM {table} ORDER BY id"),
+    );
+    let rows: Vec<(String, Option<String>, Option<String>, String)> = sql
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .with_context(|| format!("select {table}"))?;
     rows.into_iter()
         .map(|(id, payload, when, file)| {
             let payload = match payload {
@@ -325,20 +350,6 @@ async fn load_file_rows(
             })
         })
         .collect()
-}
-
-/// The chat uuid a conversation id mints to, for a conversation the diff
-/// named that no longer has a message: a Google Chat space, a Google
-/// Voice conversation carrying its `voice:` prefix, or an activity feed
-/// carrying its `feed:` one.
-fn chat_uuid_for(source_id: &str, id: &str) -> String {
-    if feeds::is_feed(id) {
-        ids::feed(source_id, id).uuid
-    } else if is_voice(id) {
-        ids::voice_conversation(source_id, id).uuid
-    } else {
-        ids::space(source_id, id).uuid
-    }
 }
 
 fn is_voice(chat_id: &str) -> bool {
@@ -356,17 +367,17 @@ async fn scan_diff(
     cursor: Option<&str>,
     pin: &datalib_etl::pin::Pin,
 ) -> Result<datalib_etl::doltlite_raw::DiffScan> {
-    datalib_etl::doltlite_raw::scan_buckets(
+    datalib_etl::doltlite_raw::scan_render_units(
         pool,
         cursor,
         pin,
         &datalib_etl::doltlite_raw::DiffScanSpec {
-            global_fanout_tables: &[],
-            bucket_query: "
-                SELECT DISTINCT bucket FROM (
+            fanout_query: None,
+            render_unit_query: "
+                SELECT DISTINCT render_unit FROM (
                     SELECT CASE WHEN instr(m.id, '/') > 0
                                 THEN substr(m.id, 1, instr(m.id, '/') - 1)
-                                ELSE m.id END AS bucket
+                                ELSE m.id END AS render_unit
                       FROM (SELECT coalesce(to_id, from_id) AS id
                               FROM dolt_diff_chat_messages
                              WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged') m
@@ -382,7 +393,7 @@ async fn scan_diff(
                                 THEN substr(m.id, 1, instr(m.id, '/') - 1)
                                 ELSE m.id END
                       FROM dolt_diff_chat_attachments a
-                      JOIN chat_messages m ON m.id = coalesce(a.to_message_id, a.from_message_id)
+                      JOIN chat_messages m ON m.id = coalesce(a.to_owner_id, a.from_owner_id)
                      WHERE a.from_ref = ?1 AND a.to_ref = ?2 AND a.diff_type != 'unchanged'
                     UNION
                     SELECT CASE WHEN instr(m.id, '/') > 0
@@ -398,7 +409,7 @@ async fn scan_diff(
                     UNION
                     SELECT 'voice:' || m.conversation_key
                       FROM dolt_diff_voice_attachments d
-                      JOIN voice_messages m ON m.id = coalesce(d.to_message_id, d.from_message_id)
+                      JOIN voice_messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id)
                      WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'
                     UNION
                     SELECT 'feed:gemini' FROM dolt_diff_gemini_activity
@@ -422,6 +433,9 @@ async fn scan_diff(
                     SELECT 'feed:maps' FROM dolt_diff_maps_photos
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
+                    SELECT 'feed:maps' FROM dolt_diff_maps_photo_files
+                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                    UNION
                     SELECT 'feed:saved_list:' || coalesce(to_file, from_file)
                       FROM dolt_diff_maps_saved_lists
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
@@ -434,7 +448,7 @@ async fn scan_diff(
                       FROM dolt_diff_play_books_annotations
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                 )
-                WHERE bucket IS NOT NULL AND bucket != '' AND bucket != 'voice:'
+                WHERE render_unit IS NOT NULL AND render_unit != '' AND render_unit != 'voice:'
             ",
         },
     )
@@ -463,7 +477,7 @@ fn voice_attachment_refs(m: &Value) -> Vec<String> {
 }
 
 /// One [`NormalizedChat`] per conversation (contact or participant set),
-/// each periodized into month buckets. Conversations are keyed on the
+/// in one document. Conversations are keyed on the
 /// phone number so name-labeled and number-labeled exports of the same
 /// contact merge (see `google_voice::derive_channel`).
 fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<NormalizedChat> {
@@ -498,44 +512,29 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
             msgs.iter().map(|m| voice_item(source_id, m)).collect();
         items.sort_by_key(|i| i.date_ms);
 
-        // Month buckets (`YYYY-MM`), oldest first.
-        let mut by_month: BTreeMap<String, Vec<NormalizedChatItem>> = BTreeMap::new();
-        for it in items {
-            by_month.entry(month_of(it.date_ms)).or_default().push(it);
-        }
-        let buckets: Vec<NormalizedDoc> = by_month
-            .into_iter()
-            .map(|(period_key, items)| {
-                let month = ids::voice_month(source_id, &chat_id, &period_key);
-                NormalizedDoc {
-                    orphan_reactions: Vec::new(),
-                    markdown_uuid: month.uuid,
-                    source_ref: Some(UpstreamRef::new(month.entity_kind, month.natural_key)),
-                    period_key,
-                    items,
-                }
-            })
-            .collect();
-
         let named_after = voice_named_after(&chat_id, &display, &msgs);
         let conversation = ids::voice_conversation(source_id, &chat_id);
         chats.push(NormalizedChat {
             named_after,
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: inputs.declared(),
             id: chat_id.clone(),
-            chat_uuid: conversation.uuid,
+            containers: vec![product_node(source_id, "Google Voice")],
+            filed_under: Vec::new(),
+            kind: None,
+            chat_uuid: conversation.uuid.clone(),
             display,
             author: None,
-            account: None,
-            project: Some("Google Voice".to_string()),
             external_id: Some(conversation.natural_key),
             source_url: None,
             upstream_account: None,
             title: None,
-            org_uuid: None,
-            org_name: None,
-            buckets,
+            render_units: vec![NormalizedDoc {
+                orphan_reactions: Vec::new(),
+                document_uuid: conversation.uuid,
+                source_ref: None,
+                items,
+            }],
         });
     }
     chats
@@ -561,6 +560,9 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             href: None,
             byte_len: None,
             source_url: None,
+            key: Some(datalib_etl_chat_common::FileKey::of::<VoiceAttachmentRow>(
+                &ref_name,
+            )),
             ref_id: Some(ref_name),
         })
         .collect();
@@ -578,17 +580,16 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 .and_then(|s| s.get("tel").and_then(Value::as_str))
                 .filter(|_| !is_me)
                 .and_then(Handle::tel);
-            let body = m
-                .get("body")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(escape_md_block);
+            let body = crate::feeds::words(m.get("body").and_then(Value::as_str));
             NormalizedChatItem {
+                place: None,
+                reply_to: None,
                 message_uuid,
                 author_handle,
                 author_kind,
                 author_display,
                 date_ms,
+                date_offset_secs: None,
                 text: body,
                 kind: if attachments.is_empty() {
                     ItemKind::Text
@@ -603,8 +604,10 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 kind_label: None,
                 source_ref: source_ref.clone(),
                 is_aside: false,
+                message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                replies: None,
                 recipients: (!is_me).then(Recipient::the_account).into_iter().collect(),
                 mentions: Vec::new(),
                 problems: problems.clone(),
@@ -620,16 +623,23 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 "Recorded call"
             };
             let caption = match transcript {
-                Some(t) if !t.is_empty() => format!("**{label}:** {}", escape_md_block(t)),
-                _ => format!("**{label}**"),
+                Some(t) if !t.trim().is_empty() => {
+                    let mut said = vec![strong(format!("{label}:")), text(" ")];
+                    said.extend(blocks::lines(t));
+                    said
+                }
+                _ => vec![strong(label)],
             };
             NormalizedChatItem {
+                place: None,
+                reply_to: None,
                 message_uuid,
                 author_handle: party_handle(party),
                 author_kind,
                 author_display,
                 date_ms,
-                text: Some(caption),
+                date_offset_secs: None,
+                text: vec![Block::Para(caption)],
                 // Attachment so the audio blob renders an inline player.
                 kind: ItemKind::Attachment,
                 attachments,
@@ -640,8 +650,10 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 kind_label: None,
                 source_ref: source_ref.clone(),
                 is_aside: false,
+                message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                replies: None,
                 recipients: (kind == "voicemail")
                     .then(Recipient::the_account)
                     .into_iter()
@@ -662,12 +674,15 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             let (author_display, author_kind) = shown(party);
             let system_note = Some(format!("{note} — {author_display}"));
             NormalizedChatItem {
+                place: None,
+                reply_to: None,
                 message_uuid,
                 author_handle: party_handle(party),
                 author_kind,
                 author_display,
                 date_ms,
-                text: None,
+                date_offset_secs: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -677,8 +692,10 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 kind_label: None,
                 source_ref: source_ref.clone(),
                 is_aside: false,
+                message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                replies: None,
                 recipients: Vec::new(),
                 mentions: Vec::new(),
                 problems: problems.clone(),
@@ -763,15 +780,6 @@ fn voice_date_ms(m: &Value, problems: &mut Vec<Problem>) -> Option<i64> {
     )
 }
 
-pub(crate) fn month_of(ms: Option<i64>) -> String {
-    use chrono::TimeZone;
-    chrono::Utc
-        .timestamp_millis_opt(ms.unwrap_or(0))
-        .single()
-        .map(|d| d.format("%Y-%m").to_string())
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 pub(crate) fn mime_of(name: &str) -> Option<String> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
     let ct = match ext.as_str() {
@@ -830,32 +838,38 @@ mod tests {
         assert_eq!(chats.len(), 1, "two messages in one space => one chat");
         assert_eq!(chats[0].id, "AAA");
         assert_eq!(chats[0].display, "Jean-Luc Picard, William Riker");
-        // Both messages are the same month => one bucket, sorted oldest-first.
-        assert_eq!(chats[0].buckets.len(), 1);
-        assert_eq!(chats[0].buckets[0].period_key, "2025-02");
+        // Sorted oldest-first.
+        assert_eq!(chats[0].render_units.len(), 1);
         assert_eq!(
-            chats[0].buckets[0].items[0].text.as_deref(),
-            Some("Set a course.")
+            datalib_etl_render::blocks::draw(&chats[0].render_units[0].items[0].text).trim_end(),
+            "Set a course."
         );
     }
 
+    /// A space was a document per month, each under a uuid minted from
+    /// the month; it is one document under the space's own uuid.
     #[test]
-    fn periodizes_into_month_buckets() {
-        // Same space, two different months => two buckets (not one
-        // monolithic "all" doc), like Signal/WhatsApp/Voice.
+    fn a_space_spanning_two_months_is_one_document() {
         let messages = vec![
             json!({"message_id":"BBB/T1/M1","created_date":"Tuesday, February 11, 2025 at 11:33:35\u{202f}AM UTC","creator":{"name":"Picard","email":"p@e"},"text":"Feb."}),
             json!({"message_id":"BBB/T2/M2","created_date":"Wednesday, March 5, 2025 at 9:34:00\u{202f}PM UTC","creator":{"name":"Riker","email":"r@e"},"text":"March."}),
         ];
         let groups: Vec<(String, Value)> = vec![];
         let chats = chat::build("gt", &with_ids(&messages, "message_id"), &groups, &[]);
-        assert_eq!(chats.len(), 1);
-        let keys: Vec<&str> = chats[0]
-            .buckets
+        let [chat] = chats.as_slice() else {
+            panic!("one chat: {chats:?}")
+        };
+        let [doc] = chat.render_units.as_slice() else {
+            panic!("one document: {:?}", chat.render_units)
+        };
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
+        assert!(doc.source_ref.is_none());
+        let texts: Vec<_> = doc
+            .items
             .iter()
-            .map(|b| b.period_key.as_str())
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
             .collect();
-        assert_eq!(keys, vec!["2025-02", "2025-03"]);
+        assert_eq!(texts, ["Feb.", "March."]);
         // Falls back to the bare space id when no group dir provided members.
         assert_eq!(chats[0].display, "BBB");
     }
@@ -877,7 +891,7 @@ mod tests {
             feb.is_some_and(|ms| ms > 0),
             "narrow no-break space must still parse"
         );
-        assert_eq!(month_of(feb), "2025-02");
+        assert_eq!(feb, Some(1_739_273_615_000));
     }
 
     /// A Chat message dated in a zone outside North America got its time
@@ -894,8 +908,7 @@ mod tests {
     }
 
     /// A shape we don't recognize must produce no timestamp, never the
-    /// epoch — the doc comment on `parse_date_ms` used to promise `0`,
-    /// and those rows sorted into the grid as real 1970 records.
+    /// epoch: a row dated `0` sorts into the grid as a real 1970 record.
     #[test]
     fn unparseable_dates_yield_none_not_the_epoch() {
         for bad in [
@@ -912,8 +925,6 @@ mod tests {
                 "chat::parse_date_ms({bad:?}) fabricated a stamp"
             );
         }
-        // …and an undated item still files, under the epoch bucket.
-        assert_eq!(month_of(None), "1970-01");
     }
 
     #[test]
@@ -934,7 +945,7 @@ mod tests {
     }
 
     #[test]
-    fn voice_groups_by_contact_and_buckets_by_month() {
+    fn voice_groups_by_contact_into_one_document() {
         let messages = vec![
             json!({"id":"u1","kind":"text","conversation_key":"+12025550102","conversation_display":"William Riker","when":"2364-03-01T09:00:00.742-08:00","sender":{"tel":"+12025550102","name":"William Riker"},"is_me":false,"body":"Hello","attachments":[]}),
             json!({"id":"u2","kind":"text","conversation_key":"+12025550102","conversation_display":"+12025550102","when":"2364-04-02T10:00:00.000-08:00","sender":{"tel":"+12025550100","name":null},"is_me":true,"body":"Hi back","attachments":[]}),
@@ -944,18 +955,17 @@ mod tests {
         // Human name wins over the bare-number display.
         assert_eq!(chats[0].display, "William Riker");
         assert_eq!(chats[0].id, "voice:+12025550102");
-        // Two distinct months → two buckets.
-        assert_eq!(chats[0].buckets.len(), 2);
-        assert_eq!(chats[0].buckets[0].period_key, "2364-03");
-        assert_eq!(chats[0].buckets[1].period_key, "2364-04");
+        // Two months, one document under the conversation's own uuid.
+        let [doc] = chats[0].render_units.as_slice() else {
+            panic!("one document: {:?}", chats[0].render_units)
+        };
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
+        assert_eq!(doc.items.len(), 2);
         // is_me → "Me".
-        assert_eq!(chats[0].buckets[1].items[0].author_display, "Me");
-        assert_eq!(
-            chats[0].buckets[1].items[0].author_kind,
-            AuthorKind::Account
-        );
-        // Named after the person it is with, by their number: the search
-        // list titled it by a bare number before.
+        assert_eq!(doc.items[1].author_display, "Me");
+        assert_eq!(doc.items[1].author_kind, AuthorKind::Account);
+        // Named after the person it is with, by their number, so the
+        // search list titles it by their name, not a bare number.
         assert_eq!(
             chats[0].named_after,
             vec![NamedPerson {
@@ -1040,14 +1050,14 @@ mod tests {
             }),
         ];
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("&lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "&lt;script&gt;x&lt;/script&gt; &amp; co"
         );
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co"
         );
     }
 
@@ -1059,9 +1069,12 @@ mod tests {
             "transcript":"Make it so.","duration":"PT13S","audio":"vm.mp3"
         })];
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let item = &chats[0].buckets[0].items[0];
+        let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::Attachment);
-        assert_eq!(item.text.as_deref(), Some("**Voicemail:** Make it so."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "**Voicemail:** Make it so."
+        );
         assert_eq!(item.attachments.len(), 1);
         assert_eq!(item.attachments[0].ref_id.as_deref(), Some("vm.mp3"));
         assert_eq!(item.attachments[0].mime_type.as_deref(), Some("audio/mpeg"));
@@ -1074,7 +1087,7 @@ mod tests {
             "when":"2364-03-06T09:50:34.000-08:00","party":{"tel":"+1999","name":"Spammer"}
         })];
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let item = &chats[0].buckets[0].items[0];
+        let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::System);
         assert_eq!(item.system_note.as_deref(), Some("Missed call — Spammer"));
     }
@@ -1087,7 +1100,7 @@ mod tests {
             "body":"pic","attachments":["+1202 - Text - x-1-1.jpg"]
         })];
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let item = &chats[0].buckets[0].items[0];
+        let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::Attachment);
         assert_eq!(item.attachments[0].mime_type.as_deref(), Some("image/jpeg"));
     }

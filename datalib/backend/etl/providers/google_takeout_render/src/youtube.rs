@@ -1,10 +1,10 @@
-//! YouTube: the videos the account watched, a document per year, and
-//! the channels it subscribes to, which carry no date, in one.
+//! YouTube: the videos the account watched, in one document, and the
+//! channels it subscribes to, which carry no date, in another.
 
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl_chat_common::types::NormalizedChat;
 use datalib_etl_google_takeout::ingest::schema_raw::{YoutubeSubscriptionRow, YoutubeWatchRow};
-use datalib_etl_render::html::{escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, text, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
 use serde_json::Value;
 
@@ -25,21 +25,23 @@ pub fn build_history(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             let mut item = feeds::own_item(
                 ids::feed_item(source_id, ids::KIND_YOUTUBE_WATCH, &row.id, date_ms),
                 date_ms,
-                "YouTube Watch",
+                crate::kinds::YOUTUBE_WATCH,
                 problems,
             );
             let video = link(&row.payload, "/videoTitle", "/videoUrl");
             let channel = link(&row.payload, "/channelTitle", "/channelUrl");
             item.text = match (video, channel) {
-                (Some(v), Some(c)) => Some(format!("Watched {v} · {c}")),
-                (Some(v), None) => Some(format!("Watched {v}")),
-                (None, _) => None,
+                (Some(v), Some(c)) => {
+                    vec![Block::Para(vec![text("Watched "), v, text(" · "), c])]
+                }
+                (Some(v), None) => vec![Block::Para(vec![text("Watched "), v])],
+                (None, _) => Vec::new(),
             };
             item.source_url = feeds::str_at(&row.payload, "/videoUrl").map(str::to_string);
             item
         })
         .collect();
-    vec![feeds::yearly(
+    vec![feeds::timeline(
         source_id,
         feeds::YOUTUBE_HISTORY,
         "YouTube history",
@@ -60,16 +62,18 @@ pub fn build_subscriptions(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat>
             let mut item = feeds::own_item(
                 ids::feed_item(source_id, ids::KIND_YOUTUBE_SUBSCRIPTION, &row.id, None),
                 None,
-                "YouTube Subscription",
+                crate::kinds::YOUTUBE_SUBSCRIPTION,
                 Vec::new(),
             );
-            item.text = link(&row.payload, "/channelTitle", "/channelUrl");
+            item.text = link(&row.payload, "/channelTitle", "/channelUrl")
+                .map(|c| vec![Block::Para(vec![c])])
+                .unwrap_or_default();
             item.source_url = feeds::str_at(&row.payload, "/channelUrl").map(str::to_string);
             item
         })
         .collect();
-    items.sort_by(|a, b| a.text.cmp(&b.text));
-    vec![feeds::whole(
+    items.sort_by_cached_key(|i| blocks::words(&i.text).text);
+    vec![feeds::feed_chat(
         source_id,
         feeds::YOUTUBE_SUBSCRIPTIONS,
         "YouTube subscriptions",
@@ -78,11 +82,11 @@ pub fn build_subscriptions(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat>
     )]
 }
 
-/// `[title](url)`, or the bare title when there is no URL.
-fn link(payload: &Value, title: &str, url: &str) -> Option<String> {
-    let title = escape_md_inline(feeds::str_at(payload, title)?);
+/// The title, linked where there is a URL.
+fn link(payload: &Value, title: &str, url: &str) -> Option<Inline> {
+    let title = text(feeds::str_at(payload, title)?);
     Some(match feeds::str_at(payload, url) {
-        Some(url) => format!("[{title}]({})", md_link_dest(url)),
+        Some(url) => blocks::link(url, vec![title]),
         None => title,
     })
 }
@@ -105,14 +109,11 @@ mod tests {
             when: Some("2364-06-04T11:48:37-07:00".to_string()),
         }];
         let chats = build_history("gt", &rows);
-        let item = &chats[0].buckets[0].items[0];
-        assert_eq!(chats[0].buckets[0].period_key, "2364");
+        let item = &chats[0].render_units[0].items[0];
+        assert_eq!(chats[0].render_units[0].document_uuid, chats[0].chat_uuid);
         assert_eq!(
-            item.text.as_deref(),
-            Some(
-                "Watched [Captain's Log \\[Stardate 41153.7\\]](https://www.youtube.com/watch?v=trekS01E01) \
+            datalib_etl_render::blocks::draw(&item.text).trim_end(), "Watched [Captain's Log \\[Stardate 41153.7\\]](https://www.youtube.com/watch?v=trekS01E01) \
                  · [Starfleet Archives](https://www.youtube.com/channel/UCpicard001)"
-            )
         );
     }
 
@@ -124,11 +125,15 @@ mod tests {
             when: None,
         };
         let chats = build_subscriptions("gt", &[sub("b", "Riker"), sub("a", "Data")]);
-        let [doc] = chats[0].buckets.as_slice() else {
+        let [doc] = chats[0].render_units.as_slice() else {
             panic!("one document")
         };
-        assert_eq!(doc.period_key, "all");
-        let titles: Vec<_> = doc.items.iter().map(|i| i.text.as_deref()).collect();
-        assert_eq!(titles, [Some("Data"), Some("Riker")]);
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
+        let titles: Vec<_> = doc
+            .items
+            .iter()
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
+            .collect();
+        assert_eq!(titles, ["Data", "Riker"]);
     }
 }

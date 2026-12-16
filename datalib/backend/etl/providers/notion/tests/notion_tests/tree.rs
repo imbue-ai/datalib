@@ -77,7 +77,11 @@ async fn search_places_a_row_under_its_database_and_the_pages_above() {
     assert_eq!(
         tree(&store).await,
         [
-            (BRIDGE.into(), Some(TreeKind::Block), Some("Bridge".into())),
+            (
+                BRIDGE.into(),
+                Some(TreeKind::UnmirroredPage),
+                Some("Bridge".into())
+            ),
             (SICKBAY.into(), Some(TreeKind::Page), None),
             (COLUMN.into(), Some(TreeKind::Block), None),
             (
@@ -87,6 +91,50 @@ async fn search_places_a_row_under_its_database_and_the_pages_above() {
             ),
         ]
     );
+
+    // The page above, which this credential cannot list, is a document
+    // that says its content is not here; the database is a node; and the
+    // row's own document sits under both.
+    use datalib_etl_notion_render::render::render::{
+        render_notion, unmirrored_pages, NOT_MIRRORED,
+    };
+    use datalib_etl_notion_render::render::tree::containers;
+    let parsed = datalib_etl_notion_render::render::parse_api_dir(
+        &store,
+        datalib_etl_render::inputs::RawRange::cold(),
+    )
+    .unwrap();
+    let [bridge] = &unmirrored_pages("notion", &parsed.tree)[..] else {
+        panic!("one document, the page above")
+    };
+    let [database] = &containers("notion", &parsed.tree)[..] else {
+        panic!("one node, the database")
+    };
+    let text: String = bridge.sections.iter().map(|s| s.md()).collect();
+    assert!(
+        text.contains("Bridge") && text.contains(NOT_MIRRORED),
+        "{text}"
+    );
+    let own = bridge.own_node().expect("the page's own row");
+    assert_eq!(
+        bridge.rows[0].document_uuid.as_deref(),
+        Some(own.uuid.as_str())
+    );
+    assert_eq!(database.parent_uuid.as_deref(), Some(own.uuid.as_str()));
+    let mut docs = Vec::new();
+    render_notion(
+        &parsed,
+        "notion",
+        "notion/ingest",
+        &datalib_etl::progress::Progress::noop(),
+        &mut |d| {
+            docs.push(d);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let sickbay = docs[0].own_node().expect("the row's own row");
+    assert_eq!(sickbay.parent_uuid.as_deref(), Some(database.uuid.as_str()));
 }
 
 /// Outside search, a database is asked for by id; a parent Notion will
@@ -97,11 +145,7 @@ async fn a_database_is_fetched_once_and_a_hidden_parent_is_asked_once() {
     let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
     // The search lists the row, not its database's data source.
     serve_search(&tape, None, json!([crew_row(SICKBAY, EDITED)]), None);
-    serve(
-        &tape,
-        &format!("{BASE}/pages/{SICKBAY}"),
-        crew_row(SICKBAY, EDITED),
-    );
+    serve_page_object(&tape, crew_row(SICKBAY, EDITED));
     serve_body(&tape, SICKBAY, "", false);
     serve_comments(&tape, SICKBAY);
     serve(
@@ -150,7 +194,13 @@ async fn pages_are_owed_bodies_before_database_rows() {
     .iter()
     .map(|p| datalib_etl_notion::ingest::db::PageUpsert::from_object(p).unwrap())
     .collect();
-    db.store_pages(&mut tx, &rows).await.unwrap();
+    db.store_pages(
+        &mut tx,
+        &rows,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let order: Vec<String> = db
         .pages_listed()

@@ -78,7 +78,7 @@ export function aliasView(): CardRender {
 
         const source = gallerySource(ns, name, meta.component_args);
         row.title = `open ${source}`;
-        row.addEventListener("click", () => ctx.host.openCards(source));
+        row.addEventListener("click", () => ctx.host.open(source));
         if (meta.title) {
           const tl = document.createElement("span");
           tl.className = "av-title";

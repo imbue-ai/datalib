@@ -1,0 +1,29 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+# Writes the C file that compiles only if a Rust file's C declarations
+# match a header; `defs.bzl`'s `header_check_test` compiles it (README.md).
+rust_library(
+    name = "datalib_header_check",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_header_check",
+    edition = "2021",
+    deps = ["@datalib_crates//:syn"],
+)
+
+rust_binary(
+    name = "header_check",
+    srcs = ["src/main.rs"],
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":datalib_header_check",
+        "@datalib_crates//:syn",
+    ],
+)
+
+rust_test(
+    name = "header_check_unittests",
+    size = "small",
+    crate = ":datalib_header_check",
+    edition = "2021",
+)

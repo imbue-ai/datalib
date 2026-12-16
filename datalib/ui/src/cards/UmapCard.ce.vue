@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The embedding map as a card: every embedded document as a point,
-// placed by the `embedding_map` step so documents qmd embeds alike sit
+// placed by the `embedding_map` step so documents embedded alike sit
 // together. A search bar with the grid's grammar lights up what it
 // matches, a legend colours and isolates by one field, hovering shows
 // a preview, and a click opens the document beside the card. What the
@@ -18,14 +18,12 @@ import {
   OTHER_COLOR,
   PointGrid,
   SLOTS,
-  QMD_AGGREGATOR_STEP,
   stepStanza,
   categoryOf,
   decodeState,
   encodeState,
   fitView,
   legendFor,
-  previewText,
   slotOf,
   toData,
   toScreen,
@@ -33,6 +31,7 @@ import {
   type ColorBy,
   type View,
 } from "./embeddingMap";
+import { withDeclarations } from "@/config/sourceSteps";
 import { TOPIC_CONFIG_WRITTEN, type CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx; opts: { q?: string; by?: string } }>();
@@ -54,7 +53,6 @@ const loadError = ref<string | null>(null);
 const loading = ref(false);
 const step = shallowRef<DagStep | null>(null);
 const configured = ref<boolean | null>(null);
-const hasAggregator = ref(false);
 const busy = ref<string | null>(null);
 
 const hidden = ref(new Set<string>());
@@ -93,15 +91,15 @@ function retitle() {
 }
 retitle();
 props.ctx.setHelp(`
-<p>Every document qmd has embedded, placed so that documents with
-similar content sit near each other. The layout is UMAP over qmd's
-embeddings, computed by the <code>unified_document_index/embedding_map</code>
+<p>Every document the search has embedded, placed so that documents with
+similar content sit near each other. The layout is UMAP over the search's
+embeddings, computed by the <code>unified_grid_and_search_index/embedding_map</code>
 step. Each sync starts from the last layout, so documents already on
 the map stay where they were as new ones arrive; <b>Lay out afresh</b>
 throws the old layout away.</p>
 <p>The search bar takes the grid's grammar (<code>source:slack</code>,
 <code>after:2025-01-01</code>, free text): what it matches stays in
-colour, the rest greys out. Free text asks qmd, so it lights up the
+colour, the rest greys out. Free text asks the search index, so it lights up the
 best few hundred matches rather than every mention. <b>Open in grid</b>
 lists the same search as a table.</p>
 <p>Colour by a field with the picker; hover a legend entry to isolate
@@ -164,7 +162,7 @@ async function loadMatches() {
 }
 
 function lit(p: MapPoint): boolean {
-  return matches.value === null || matches.value.has(p.markdown_uuid);
+  return matches.value === null || matches.value.has(p.document_uuid);
 }
 
 let lastFinished: string | null | undefined;
@@ -174,7 +172,6 @@ async function loadStep() {
     const s = dag.steps.find((x) => x.id === EMBEDDING_MAP_STEP) ?? null;
     step.value = s;
     configured.value = dag.ok ? s !== null : configured.value;
-    hasAggregator.value = dag.steps.some((x) => x.id === QMD_AGGREGATOR_STEP);
     const finished = s?.last_run?.status === "succeeded" ? s.last_run.finished_at : null;
     // A run that finished since we last looked wrote a new map.
     if (lastFinished !== undefined && finished && finished !== lastFinished) void load();
@@ -212,7 +209,7 @@ const stepMessage = computed(() => {
   if (!s) return null;
   if (s.current_state === "running") return s.progress?.msg ?? "laying out…";
   if (s.current_state === "blocked") {
-    return "waiting for the qmd index, which this data root has not built yet — sync a source";
+    return "waiting for the search index, which this data root has not built yet — sync a source";
   }
   if (s.last_run?.status === "failed") return `the last layout failed: ${s.last_run.error ?? ""}`;
   return null;
@@ -252,7 +249,7 @@ async function layOutAfresh() {
 function addStep() {
   return act("adding the step", async () => {
     const cfg = await api.fetchConfig();
-    const res = await api.saveConfig(`${cfg.text.trimEnd()}\n${stepStanza(hasAggregator.value)}`);
+    const res = await api.saveConfig(withDeclarations(`${cfg.text.trimEnd()}\n${stepStanza()}`));
     if (!res.ok) throw new Error(res.error ?? "config.toml refused the step");
     props.ctx.bus.publish(TOPIC_CONFIG_WRITTEN, null);
     await api.openRequest([EMBEDDING_MAP_STEP]);
@@ -261,7 +258,7 @@ function addStep() {
 }
 
 function openInGrid() {
-  props.ctx.host.openCards(`searchView(${JSON.stringify({ q: applied.value })})`);
+  props.ctx.host.open(`searchView(${JSON.stringify({ q: applied.value })})`);
 }
 
 // --- drawing -------------------------------------------------------------
@@ -339,7 +336,7 @@ function draw() {
     g.strokeStyle = color;
     g.stroke();
   };
-  const sel = selected.value ? pts.findIndex((p) => p.markdown_uuid === selected.value) : -1;
+  const sel = selected.value ? pts.findIndex((p) => p.document_uuid === selected.value) : -1;
   if (sel >= 0) ring(sel, css("--datalib-accent", "#2563eb"), 2);
   if (hovered.value >= 0) ring(hovered.value, css("--datalib-fg", "#1a1a1a"), 1.5);
 }
@@ -445,7 +442,7 @@ function hover(x: number, y: number) {
   if (i !== hovered.value) {
     hovered.value = i;
     schedule();
-    if (i >= 0) void loadPreview(points.value[i].markdown_uuid);
+    if (i >= 0) void loadPreview(points.value[i].document_uuid);
   }
   tip.value = i >= 0 ? { x, y } : null;
 }
@@ -457,22 +454,23 @@ function loadPreview(uuid: string) {
   if (preview.value !== null) return;
   previewTimer = setTimeout(async () => {
     try {
-      const chat = await api.fetchChat(uuid);
-      previews.set(uuid, previewText(chat.body));
+      // An id typed as a word finds its record; its row has its opening words.
+      const found = await api.fetchSearch(`is:document ${uuid}`, 5, undefined, { toast: false });
+      previews.set(uuid, found.rows.find((r) => r.uuid === uuid)?.snippet ?? "");
     } catch {
       previews.set(uuid, "");
     }
     const at = hovered.value >= 0 ? points.value[hovered.value] : null;
-    if (at?.markdown_uuid === uuid) preview.value = previews.get(uuid) ?? "";
+    if (at?.document_uuid === uuid) preview.value = previews.get(uuid) ?? "";
   }, 150);
 }
 
 function docSource(p: MapPoint): string {
-  return `documentView(${JSON.stringify(p.markdown_uuid)})`;
+  return `documentView(${JSON.stringify(p.document_uuid)})`;
 }
 
 function select(p: MapPoint) {
-  selected.value = p.markdown_uuid;
+  selected.value = p.document_uuid;
   saveState();
   schedule();
 }
@@ -483,7 +481,7 @@ function open(p: MapPoint, ev: MouseEvent) {
     return;
   }
   select(p);
-  props.ctx.host.openCards(docSource(p));
+  props.ctx.host.open(docSource(p));
 }
 
 // --- the legend ----------------------------------------------------------
@@ -647,10 +645,10 @@ onBeforeUnmount(() => {
           <template v-if="configured === false">
             <p>
               There is no map yet, and <code>config.toml</code> has no step to make one. The step
-              reads qmd's embeddings, so it runs after the qmd aggregator, which runs after every
-              source's <code>embed</code> step.
+              reads the search's embeddings, so it runs after every source's
+              <code>embed</code> step.
             </p>
-            <pre>{{ stepStanza(hasAggregator).trim() }}</pre>
+            <pre>{{ stepStanza().trim() }}</pre>
             <button type="button" :disabled="!!busy" @click="addStep">
               {{ busy ?? "Add the step and lay out the map" }}
             </button>

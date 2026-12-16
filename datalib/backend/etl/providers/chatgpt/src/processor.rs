@@ -1,4 +1,4 @@
-//! Program-A `DataProcessor`s for the `chatgpt` source: the live API
+//! The `DataProcessor`s of the `chatgpt` source: the live API
 //! walk and the export ingest, writing one raw store.
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
-use datalib_etl_chatgpt_config::{ChatgptApiSync, ChatgptConfig};
+use datalib_etl_chatgpt_config::{ChatgptApiSync, ChatgptConfig, WhenDeletedUpstream};
 use datalib_etl_files::fingerprint_cache::{self, FingerprintCache};
 use datalib_etl_web::http::LatchkeySettings;
 
@@ -19,13 +19,15 @@ pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Ingest wave, in order: the export, then the API walk. Alone, the
-/// export is the account, pruned to; beside `api` it fills in only what
-/// the store has never held, and the API run decides the rest.
+/// The ingest step's processors, in order: the export, then the API
+/// walk. Alone, the export is the account, pruned to; beside `api` it
+/// fills in only what the store has never held, and the API run decides
+/// the rest.
 pub fn plan_ingest(ctx: PlanContext, config: ChatgptConfig) -> Result<Vec<Box<dyn DataProcessor>>> {
     let name = ctx.name;
     let raw_path = config.common.raw_path().to_path_buf();
     let export = config.export.map(|e| e.path());
+    let when_deleted_upstream = config.when_deleted_upstream;
     let mut procs: Vec<Box<dyn DataProcessor>> = Vec::new();
     if let Some(input_path) = &export {
         procs.push(Box::new(ChatgptExportIngest {
@@ -37,6 +39,7 @@ pub fn plan_ingest(ctx: PlanContext, config: ChatgptConfig) -> Result<Vec<Box<dy
             } else {
                 ingest::export::Reading::Snapshot
             },
+            when_deleted_upstream,
         }));
     }
     if let Some(sync) = config.api {
@@ -46,6 +49,7 @@ pub fn plan_ingest(ctx: PlanContext, config: ChatgptConfig) -> Result<Vec<Box<dy
             sync,
             latchkey: config.latchkey_settings,
             export,
+            when_deleted_upstream,
         }));
     }
     Ok(procs)
@@ -59,6 +63,7 @@ struct ChatgptIngest {
     /// the source's `latchkey_settings:` block.
     latchkey: LatchkeySettings,
     export: Option<PathBuf>,
+    when_deleted_upstream: WhenDeletedUpstream,
 }
 
 #[async_trait]
@@ -71,7 +76,7 @@ impl DataProcessor for ChatgptIngest {
     /// enumeration it just walked. Between checkpoints the store is therefore the previous
     /// snapshot plus whatever this run has fetched — a superset, never a
     /// gap — so a consumer reading one sees stale rows at worst, and the
-    /// prune's deletions reach it through the same diff on the next pass.
+    /// prune's deletions reach it through the same diff on its next run.
     /// The one shape that would break that, a truncate before the refill,
     /// never happens inside a run: a reset is its own committed step.
     fn streams_output(&self) -> bool {
@@ -89,34 +94,54 @@ impl DataProcessor for ChatgptIngest {
             )?),
             None => None,
         };
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             let s = ingest::fetch(ingest::FetchOptions {
-                db,
+                db: db.clone(),
                 latchkey: self.latchkey.clone(),
-                max_pages: self.sync.max_pages.map(|v| v as usize),
-                limit: self.sync.limit.map(|v| v as usize),
-                sleep_between: self.sync.sleep_between(),
+                max_listing_pages: self.sync.max_listing_pages.map(|v| v as usize),
+                max_conversations_per_run: self.sync.max_conversations_per_run.map(|v| v as usize),
+                refetch_newest_conversations: self
+                    .sync
+                    .refetch_newest_conversations
+                    .map(|v| v as usize),
+                wait_between_requests: self.sync.wait_between_requests(),
                 since,
                 conv_uuids: self.sync.conv_uuids.clone(),
                 now: Some(ctx.now.to_string()),
                 export: self.export.clone(),
+                when_deleted_upstream: self.when_deleted_upstream,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
-                sealer: Some(sealer),
+                sealer: Some(sealer.clone()),
             })
             .await?;
-            Ok(format!(
+            let line = format!(
                 "fetched={} skipped={} out_of_scope={} errors={} listing={} pruned={} \
-                 blobs_from_export={} requests={}",
+                 kept_deleted_upstream={} blobs_from_export={} requests={}",
                 s.fetched,
                 s.skipped,
                 s.out_of_scope,
                 s.errors,
                 s.listing,
                 s.pruned,
+                s.kept_deleted_upstream,
                 s.blobs_from_export,
                 s.requests,
-            ))
+            );
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::ChatgptRemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    Some(&sealer),
+                )?,
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
+            .await?;
+            Ok(format!("{line} {}", media.line()))
         })
         .await
     }
@@ -129,6 +154,7 @@ struct ChatgptExportIngest {
     raw_path: PathBuf,
     input_path: PathBuf,
     reading: ingest::export::Reading,
+    when_deleted_upstream: WhenDeletedUpstream,
 }
 
 #[async_trait]
@@ -150,9 +176,10 @@ impl DataProcessor for ChatgptExportIngest {
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         ctx.run_store(pool, Some(cas_pool), |_| async {
             let s = ingest::export::ingest(ingest::export::IngestOptions {
-                db,
+                db: db.clone(),
                 input_path: self.input_path.clone(),
                 reading: self.reading,
+                when_deleted_upstream: self.when_deleted_upstream,
                 cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
                 now: ctx.now.to_string(),
                 progress: ctx.progress.clone(),
@@ -162,16 +189,31 @@ impl DataProcessor for ChatgptExportIngest {
             if s.export_unchanged {
                 return Ok("export unchanged since it was last read".to_string());
             }
-            Ok(format!(
-                "conversations={} unchanged={} pruned={} new_blobs={} skipped_blobs={} \
-                 not_in_export={}",
+            let line = format!(
+                "conversations={} unchanged={} pruned={} kept_deleted_upstream={} new_blobs={} \
+                 skipped_blobs={} not_in_export={}",
                 s.conversations,
                 s.unchanged,
                 s.pruned,
+                s.kept_deleted_upstream,
                 s.new_blobs,
                 s.skipped_blobs,
                 s.not_in_export,
-            ))
+            );
+            let media = datalib_etl_web::remote_media::fetch_allowed::<
+                ingest::schema_raw::ChatgptRemoteMediaRow,
+            >(
+                datalib_etl_web::remote_media::Options::of_run(
+                    db.pool(),
+                    db.cas(),
+                    ctx,
+                    &ctx.allows(),
+                    None,
+                )?,
+                |id| Some(crate::ids::conversation(ctx.name, id).uuid),
+            )
+            .await?;
+            Ok(format!("{line} {}", media.line()))
         })
         .await
     }

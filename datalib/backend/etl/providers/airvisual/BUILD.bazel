@@ -3,7 +3,7 @@ load("//tools:insta.bzl", "insta_update")
 
 # Two TNG-themed Pros' data folders, in the share's own layout: an
 # archive per clock change, a pre-clock file, a corrupt/restored pair,
-# a live month ending in NULs. Used by :airvisual_fixture_e2e and the
+# a live month ending in NULs. Used by :airvisual_tests (fixture_e2e) and the
 # central fixture pipeline at //tests/fixtures:ingested_tng.
 filegroup(
     name = "tng_fixture",
@@ -26,7 +26,10 @@ rust_library(
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/providers/airvisual_config:datalib_etl_airvisual_config",
         "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
@@ -78,9 +81,12 @@ rust_test(
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",
         ":datalib_etl_airvisual",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 

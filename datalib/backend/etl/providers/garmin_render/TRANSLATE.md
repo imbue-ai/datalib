@@ -1,18 +1,16 @@
 # Garmin render
 
 The render step of a `garmin` group turns the raw store into these
-markdown documents, each filed by its id under
-`<data_root>/<group>/render_markdown/` ([`grid_rows.md`](../../../../../docs/dev/grid_rows.md) §"`qmd_path` and `source_id`"). A
-chart on a page is a `data-time-series` element naming time series from
-§"Time series", which the document view draws
+markdown documents. A chart on a page is a `data-time-series` element
+naming time series from §"Time series"
 (`docs/dev/time_series.md` §"Charts in documents"):
 
-| document | what it shows | grid rows |
+| document | what it shows | nodes |
 |---|---|---|
-| the overview | **Weight**: the latest weigh-in, a chart of every weigh-in (kilograms, with body fat on a second axis when the scale reports it) and a table of the newest thirty. **Devices**: one section per registered device. **Store**: counts, and a per-metric table of days walked against days with data. | `Garmin Weight` for the page (`author` the account's full name); `Garmin Device` per device, the device name in `channel` |
+| the overview | **Weight**: the latest weigh-in, a chart of every weigh-in (kilograms, with body fat on a second axis when the scale reports it) and a table of the newest thirty. **Devices**: one section per registered device. **Store**: counts, and a per-metric table of days walked against days with data. | `Garmin Weight` for the page (`author` the account's full name); `Garmin Device` per device, its text the device's name and id |
 | one per family | one family of per-day metrics: the latest day, a chart per quantity among its number fields, and a table of the newest 90 days | `Garmin Metrics`, one per page |
 | the daily log | one section per day with any value, newest first, every family's values on its own line | `Garmin Daily Log` for the page; `Garmin Day` per day, its preview leading with sleep, resting HR, HRV, steps, stress, Body Battery and readiness |
-| one per activity | one activity: when its FIT file is held, a chart of its heart rate and speed; then type, start, distance, time, pace, heart rate, calories, training effect and load, the device, whether its FIT file is held | `Garmin Activity`, the type in `channel` |
+| one per activity | one activity: when its FIT file is held, a chart of its heart rate and speed; then type, start, distance, time, pace, heart rate, calories, training effect and load, the device, whether its FIT file is held | `Garmin Activity`, its text the activity's name, then its type and figures |
 | records | personal records, badges, gear, workouts and goals, a section each | `Garmin Records` for the page; `Garmin Record`, `Garmin Badge`, `Garmin Gear`, `Garmin Workout`, `Garmin Goal` per entry |
 
 A family page is written only when some day has a value for it. The
@@ -29,9 +27,11 @@ one. A personal record whose `typeId` is not in the table in
 `src/render/records.rs` is shown as `Record type N` with its raw value
 rather than guessed at.
 
+Each document is a node at the top of the source, and every other node
+it holds (a device, a day, a listing) is a child of it.
+
 The minute-by-minute series (heart rate, stress, Body Battery,
-respiration, steps) are mirrored but not drawn. The activities' FIT
-files are read into time series (§"Time series"), not into the pages.
+respiration, steps) and the wellness bundles are in the raw store only.
 
 ## Time series
 
@@ -44,8 +44,10 @@ The `render_time_series` step writes the same data as time series into
   named by its key. Values keep Garmin's unit, written in UCUM by
   `unit_of`: sleep in `s`, HRV in `ms`, intensity minutes in `min`,
   distance in `m`, heart rate as `{beats}/min`, respiration as
-  `{breaths}/min`, steps as `{steps}`, floors as `{floors}`, and the
-  scores (sleep, stress, Body Battery, readiness) as `{score}`. A number
+  `{breaths}/min`, steps as `{steps}`, floors as `{floors}`, calories
+  in `kcal`, SpO₂ in `%`, VO₂ max in `mL/kg/min`, fitness age in `a`
+  (years), the scores (sleep, stress, Body Battery, readiness) as
+  `{score}`, and a text field as `1`. A number
   field is a `float` time series. A text field (HRV status, readiness
   level) is a `text` time series; a value of the other kind than its
   field's is left out.
@@ -61,8 +63,8 @@ The `render_time_series` step writes the same data as time series into
   keeps its decimals. `speed` and `altitude` are left out when the
   file has `enhanced_speed` and `enhanced_altitude`, which carry the
   same readings. A file that is held but cannot be read costs that
-  activity's time series and counts as a warning on the step's Manage
-  row.
+  activity's time series and is a warning, stage `time_series`, in
+  the `problems` table of the step's own store.
 
 A time series with no points is not written. Its id is minted from the
 source id, the word `account` and the field's key, or for an
@@ -71,7 +73,7 @@ so it is the same on every render.
 
 ## Incrementality
 
-Every document is in one bucket, keyed by the overview's uuid, which
+Every document is in one render unit, keyed by the overview's uuid, which
 declares the eight `garmin_*` tables the render reads as whole-table
 inputs (`src/render/parse.rs::inputs`). When none of their rows moved
 since the last render, the run is skipped for the cost of one

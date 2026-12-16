@@ -2,15 +2,7 @@
 
 use datalib_etl::doltlite_raw::{WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
-
-/// Entity (wire-payload) tables — each gets a `_bookkeeping` sidecar via
-/// the crate's `full_ddl()` loop.
-pub const VOICE_DATA_TABLES: &[&str] = &["voice_messages", "voice_bills", "voice_greetings"];
-
-/// CAS edge tables (image / audio / recording / greeting blobs).
-pub const VOICE_EDGE_TABLES: &[&str] = &["voice_attachments"];
 
 fn voice_ns() -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_DNS, b"google-voice.datalib")
@@ -22,17 +14,10 @@ pub fn ns_id(recipe: &str) -> String {
         .to_string()
 }
 
-pub fn sha8(s: &str) -> String {
-    let digest = Sha256::digest(s.as_bytes());
-    hex8(&digest)
-}
-
-fn hex8(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(8);
-    for b in bytes.iter().take(4) {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
+/// The first 8 hex characters of the blake3 of `s`: what tells apart two
+/// records a recipe's other parts leave alike.
+pub fn hash8(s: &str) -> String {
+    blake3::hash(s.as_bytes()).to_hex()[..8].to_string()
 }
 
 /// `voice_messages` — one row per text message OR call/voicemail event.
@@ -42,10 +27,12 @@ fn hex8(bytes: &[u8]) -> String {
 #[wire_payload_row(table = "voice_messages")]
 pub struct VoiceMessageRow {
     pub id_and_payload: WirePayload,
-    /// Channel key — the other party (E.164 or contact label).
+    /// Channel key, from `derive_channel`: the other party's number,
+    /// `label:<name>` when the file names no number, `group:<hash>` for
+    /// several numbers, or `unknown`.
     pub conversation_key: Option<String>,
-    /// RFC3339 (millis) event time, for sorting + month bucketing.
-    pub when_ts: Option<String>,
+    /// RFC3339 (millis) event time, for sorting.
+    pub occurred_at: Option<String>,
     /// `text|voicemail|missed|placed|received|recorded`.
     pub kind: Option<String>,
     /// `calls|spam` — which folder it came from.
@@ -69,14 +56,14 @@ pub struct VoiceGreetingRow {
 }
 
 /// `voice_attachments` — per-provider CAS edge for blobs referenced by
-/// voice messages (MMS images, voicemail/recording audio). Owning
-/// entity: the message id. Ref: the attachment's filename.
+/// voice messages (MMS images, voicemail/recording audio). `owner_id` is
+/// the message's id and `name` the attachment's filename.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "voice_attachments")]
 pub struct VoiceAttachmentRow {
     pub id: String,
-    pub message_id: String,
-    pub ref_name: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -110,9 +97,7 @@ mod tests {
     }
 
     #[test]
-    fn sha8_is_8_hex() {
-        let h = sha8("hello");
-        assert_eq!(h.len(), 8);
-        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+    fn hash8_is_the_first_8_hex_of_blake3() {
+        assert_eq!(hash8(""), "af1349b9");
     }
 }

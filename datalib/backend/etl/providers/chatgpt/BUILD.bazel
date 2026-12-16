@@ -37,14 +37,16 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/web:datalib_etl_web",
         "//datalib/backend/etl/providers/chatgpt_config:datalib_etl_chatgpt_config",
         "//datalib/backend/probe:datalib_probe",
         "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
@@ -52,21 +54,6 @@ rust_library(
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
         "@datalib_crates//:zip",
-    ],
-)
-
-rust_binary(
-    name = "chatgpt_ingest",
-    srcs = ["src/bin/chatgpt_ingest.rs"],
-    edition = "2021",
-    visibility = ["//datalib:__subpackages__"],
-    deps = [
-        ":datalib_etl_chatgpt",
-        "//datalib/backend/obs:datalib_obs",
-        "@datalib_crates//:anyhow",
-        "@datalib_crates//:clap",
-        "@datalib_crates//:tokio",
-        "@datalib_crates//:tracing",
     ],
 )
 
@@ -96,15 +83,18 @@ rust_test(
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/web:datalib_etl_web",
         ":datalib_etl_chatgpt",
+        "//datalib/backend/etl/providers/chatgpt_config:datalib_etl_chatgpt_config",
         "//datalib/backend/problems:datalib_problems",
-        "@datalib_crates//:chrono",
+        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:insta",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:zip",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 
@@ -129,14 +119,6 @@ insta_update(
     name = "chatgpt_tests.update",
     test = ":chatgpt_tests",
     test_args = ["--skip", "live::"],
-    extra_data = [
-        ":tng_export_fixture",
-        ":tng_fixture",
-    ],
-    extra_env = {
-        "CHATGPT_EXPORT_FIXTURE_DIR": "datalib/backend/etl/providers/chatgpt/tests/fixtures/chatgpt_export",
-        "CHATGPT_FIXTURE_DIR": "datalib/backend/etl/providers/chatgpt/tests/fixtures/chatgpt_api",
-    },
 )
 
 insta_update(

@@ -4,8 +4,9 @@
 //! kind of work it has: a search of two pages, a body with an
 //! attachment, a truncated body with a follow-up, a body that answers
 //! 404, comments on the page and on a block, a user Notion has and one
-//! it has not, and a page inside a block, which roots mode places by
-//! asking for the block. Run from an empty store and from the store an earlier
+//! it has not, a page inside a toggle, which roots mode finds by
+//! walking down from the root through the toggle's children, and pages
+//! going into the trash and leaving it. Run from an empty store and from the store an earlier
 //! run left, against a workspace that has moved since; in search mode
 //! and from a root.
 
@@ -26,6 +27,7 @@ use datalib_etl_web::synthesize::write_fixture;
 use serde_json::json;
 
 use crate::support::*;
+use datalib_sql::{test_sql_id, Sql};
 
 /// Every table the download fills. The `_bookkeeping` sidecars and
 /// `problems` are left out: a run that was cut off has more attempts
@@ -34,7 +36,7 @@ use crate::support::*;
 const TABLES: &[&str] = &[
     "pages",
     "page_markdown",
-    "page_comments",
+    "page_comments_listings",
     "comments",
     "comment_anchors",
     "users",
@@ -47,7 +49,7 @@ const TABLES: &[&str] = &[
 const HELD: &[&str] = &[
     "pages",
     "page_markdown",
-    "page_comments",
+    "page_comments_listings",
     "comment_anchors",
     "users",
     "notion_attachments",
@@ -59,13 +61,16 @@ async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {
     for table in HELD {
         out.push_str(&format!("== {table} held\n"));
         // Audited: `table` is a literal of HELD.
-        let rows: Vec<(String, bool, Option<String>)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let rows: Vec<(String, bool, Option<String>)> = Sql::dynamic(
+            test_sql_id!(),
+            format!(
                 "SELECT id, fetched_at_utc IS NOT NULL, held_version \
                  FROM {table}_bookkeeping ORDER BY id"
-            )))
-            .fetch_all(pool)
-            .await?;
+            ),
+        )
+        .query_as()
+        .fetch_all(pool)
+        .await?;
         for (id, fetched, held) in rows {
             out.push_str(&format!("{id} fetched={fetched} @ {held:?}\n"));
         }
@@ -85,6 +90,7 @@ const BLOCK: &str = "1701d000-0000-4000-8000-00000000bb01";
 const HOLE: &str = "1701d000-0000-4000-8000-00000000cc01";
 const TOGGLE: &str = "1701d000-0000-4000-8000-00000000dd01";
 const READY_ROOM: &str = "1701d000-0000-4000-8000-00000000dd02";
+const BRIG: &str = "1701d000-0000-4000-8000-00000000ee01";
 const SLOT: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/warp.png";
 
 fn link(id: &str) -> String {
@@ -120,11 +126,7 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
     let signed = format!("{SLOT}?X-Amz-Signature=abc");
     // The bridge: an attachment, links to the other two pages, a comment
     // on the page and one on a block, two users.
-    serve(
-        &t,
-        &format!("{BASE}/pages/{BRIDGE}"),
-        authored(BRIDGE, bridge_edited, PICARD),
-    );
+    serve_page_object(&t, authored(BRIDGE, bridge_edited, PICARD));
     let mut bridge_body = format!(
         "Captain's log.\n![warp]({signed})\n{}\n{}\n",
         link(SICKBAY),
@@ -175,11 +177,7 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
 
     // Sickbay: a truncated body whose subtree is fetched as a follow-up,
     // and comments Notion answers 404 for.
-    serve(
-        &t,
-        &format!("{BASE}/pages/{SICKBAY}"),
-        authored(SICKBAY, T2, RIKER),
-    );
+    serve_page_object(&t, authored(SICKBAY, T2, RIKER));
     let marker = format!(
         "<unknown url=\"https://www.notion.so/x#{}\"/>",
         HOLE.replace('-', "")
@@ -197,19 +195,15 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
     // body does not link.
     let mut ready_room = page(READY_ROOM, T2);
     ready_room["parent"] = json!({"type": "block_id", "block_id": TOGGLE});
-    serve(
-        &t,
-        &format!("{BASE}/pages/{READY_ROOM}"),
-        ready_room.clone(),
-    );
+    serve_page_object(&t, ready_room.clone());
     serve_body(&t, READY_ROOM, "Tea, Earl Grey, hot.\n", false);
     serve_comments(&t, READY_ROOM);
-    serve(
-        &t,
-        &format!("{BASE}/blocks/{TOGGLE}"),
-        json!({"object": "block", "id": TOGGLE, "type": "toggle",
-               "parent": {"type": "page_id", "page_id": BRIDGE}}),
-    );
+    let toggle = json!({"object": "block", "id": TOGGLE, "type": "toggle", "has_children": true,
+                        "toggle": {"rich_text": []},
+                        "parent": {"type": "page_id", "page_id": BRIDGE}});
+    serve(&t, &format!("{BASE}/blocks/{TOGGLE}"), toggle.clone());
+    serve_children(&t, BRIDGE, json!([toggle]));
+    serve_children(&t, TOGGLE, json!([as_block(&ready_room)]));
 
     match edition {
         Edition::Before => {
@@ -235,7 +229,27 @@ fn tape(dir: &Path, edition: Edition) -> PathBuf {
             );
         }
     }
-    serve_search(&t, Some("p2"), json!([page(HOLODECK, T1)]), None);
+    serve_search(
+        &t,
+        Some("p2"),
+        json!([page(HOLODECK, T1), page(BRIG, T1)]),
+        None,
+    );
+    // The trash: the brig and the holodeck go in before the upgrade, and
+    // the next edition has the brig restored, the holodeck deleted for
+    // good and sickbay gone in instead.
+    serve_page(&t, BRIG, T1, "Under guard.\n");
+    match edition {
+        Edition::Before => {
+            serve_page_object(&t, trashed(HOLODECK, T1));
+            serve_trash(&t, None, json!([trashed(BRIG, T1)]), Some("t2"));
+            serve_trash(&t, Some("t2"), json!([trashed(HOLODECK, T1)]), None);
+        }
+        Edition::After => {
+            serve_trash(&t, None, json!([trashed(SICKBAY, T2)]), None);
+            serve_status(&t, &format!("{BASE}/pages/{HOLODECK}"), 404);
+        }
+    }
     t
 }
 

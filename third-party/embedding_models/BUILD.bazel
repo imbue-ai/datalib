@@ -1,0 +1,93 @@
+# The pinned GGUF models, fetched by a build action rather than at
+# repository fetch time.
+#
+# As `http_file` repositories they were downloaded whenever anything under
+# `//...` was analysed — 1.8 GB on every CI run, whether or not a single
+# action needed them, because loading a repository's BUILD file is what
+# fetches it. As action outputs they are fetched once per pin, cached in
+# the remote cache, and under `--remote_download_minimal` moved only to
+# a machine that runs an action taking them as an input — which is the
+# e2e test, run on the CI runner itself, so its fixture carries the
+# embedding model alone.
+#
+# Two pins:
+#
+#   embeddinggemma        EmbeddingGemma 2's text model: every embed and
+#                         every search by meaning
+#                         (`//datalib/backend/embedder`): the `embed`
+#                         step, the fixture's vectors, the applet
+#                         embedding a query.
+#   embeddinggemma_vision its image projector: what turns an image into
+#                         input the text model reads, so an image's
+#                         vector is in the same space as a text's
+#                         (`//datalib/backend/embedder:parity_test`).
+#
+# Pinned to repo REVISIONS rather than `main`: HuggingFace serves
+# `resolve/main/...` as a moving pointer, so a re-quantized re-upload
+# would otherwise change what we embed with. With the revision pinned,
+# such a change is a `git` edit here.
+#
+# Each output is at `models/<repo>/<revision>/<file>`, where the binaries
+# keep it in their models folder (`PinnedModel::relative_path`), so a
+# test can lay this package's `models/` out as that folder.
+#
+# The sha256s are HuggingFace's own LFS oids for each blob, which are
+# sha256 of the content, cross-checked against `shasum -a 256` of a
+# downloaded copy before being written down here.
+#
+# The same table lives in `datalib/backend/runtime/src/models.rs`
+# (`PINNED_MODELS`), where the shipped binaries provision and verify the
+# files at run time; `//tools:model_pins_test` holds the two equal.
+#
+# `requires-network` is what lets the sandbox reach the origin on a cache
+# miss; `no-remote-exec` keeps the fetch off the remote executors, which
+# have no business talking to HuggingFace. A miss is rare — the action's
+# key is the URL and the digest — and the script retries a 429 with
+# backoff, which is the failure that made these bazel inputs in the first
+# place.
+exports_files([
+    "BUILD.bazel",  # read by //tools:model_pins_test
+    # EmbeddingGemma 2's Apache 2.0 notice: the docker image puts it
+    # beside the model, and //third-party:bundled_licenses into every
+    # `licenses/`.
+    "NOTICE",
+])
+
+MODELS = [
+    (
+        "embeddinggemma",
+        "ggml-org/embeddinggemma-2-GGUF",
+        "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        "embeddinggemma-2-Q8_0.gguf",
+        "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
+    ),
+    (
+        "embeddinggemma_vision",
+        "ggml-org/embeddinggemma-2-GGUF",
+        "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        "mmproj-embeddinggemma-2-Q8_0.gguf",
+        "0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8",
+    ),
+]
+
+[
+    genrule(
+        name = short,
+        outs = ["models/%s/%s/%s" % (repo, rev, basename)],
+        cmd = "$(execpath //tools:fetch_pinned) " +
+              "'https://huggingface.co/%s/resolve/%s/%s' %s $@" % (repo, rev, basename, sha),
+        tags = [
+            "no-remote-exec",
+            "requires-network",
+        ],
+        tools = ["//tools:fetch_pinned"],
+        visibility = ["//visibility:public"],
+    )
+    for short, repo, rev, basename, sha in MODELS
+]
+
+filegroup(
+    name = "all",
+    srcs = [":" + short for short, _, _, _, _ in MODELS],
+    visibility = ["//visibility:public"],
+)

@@ -9,6 +9,8 @@ import { expect, pickTile, subcommand, test, TILE, wizard } from "./world";
 const LOGIN = { timeout: 90_000 };
 const SERVICES = ["google-drive", "google-docs", "google-sheets", "google-slides"];
 const PICARD = "picard@enterprise.test";
+// Every one of the four is asked for Drive read-only alone.
+const READ_ONLY = ["--scopes", "https://www.googleapis.com/auth/drive.readonly"];
 const CLIENT = JSON.stringify({
   clientId: TNG.googleClientId,
   clientSecret: TNG.googleClientSecret,
@@ -52,9 +54,21 @@ test("a pasted client is stored for all four services, and the sign-in starts at
     SERVICES.map((s) => [s, CLIENT]),
   );
   // Drive's consent turned it down, so the three after it never ran.
-  expect(runsSince(runs, from, "auth browser").map((r) => r.args.at(-1))).toEqual(["google-drive"]);
-  const consent = internet.to("accounts.google.com", "/o/oauth2/v2/auth");
-  expect(new URLSearchParams(consent.at(-1)?.query).get("client_id")).toBe(TNG.googleClientId);
+  expect(runsSince(runs, from, "auth browser").map((r) => r.args.slice(-3))).toEqual([
+    ["google-drive", ...READ_ONLY],
+  ]);
+  const consent = new URLSearchParams(
+    internet.to("accounts.google.com", "/o/oauth2/v2/auth").at(-1)?.query,
+  );
+  expect(consent.get("client_id")).toBe(TNG.googleClientId);
+  // latchkey adds the two it reads the signed-in account's name from.
+  expect(consent.get("scope")?.split(" ").sort()).toEqual(
+    [
+      READ_ONLY[1],
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+    ].sort(),
+  );
   await expect(panel).toBeHidden();
 });
 
@@ -88,6 +102,6 @@ test("a half-done sign-in goes on from the first service that lacks the account"
     .click();
   await expect(wizard(page).locator(".wiz-connect-failed")).toContainText("access_denied", LOGIN);
   const browser = runsSince(world.latchkeyRuns(), from, "auth browser");
-  expect(browser.map((r) => r.args.at(-1))).toEqual(["google-docs"]);
+  expect(browser.map((r) => r.args.slice(-3))).toEqual([["google-docs", ...READ_ONLY]]);
   expect(browser[0].args).not.toContain("--account");
 });

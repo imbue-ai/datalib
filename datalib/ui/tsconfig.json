@@ -5,6 +5,14 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
+    // tsc's equivalent of -Wall -Werror: `typecheck_test` fails on each.
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "noImplicitOverride": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
     "jsx": "preserve",
     "resolveJsonModule": true,
     // `src/cards/chatSections.js` is plain JS so the chat-preview tool can

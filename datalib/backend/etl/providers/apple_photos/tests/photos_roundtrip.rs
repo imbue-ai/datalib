@@ -16,6 +16,7 @@ use datalib_etl_apple_photos::processor::mirror_options;
 use datalib_etl_apple_photos_config::{ApplePhotosConfig, DATABASE_IN_BUNDLE};
 use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
 use datalib_source_common::LocalPath;
+use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// A library bundle + mirror pair in a tempdir, with the fixture copied
 /// in so tests can edit it the way Photos would.
@@ -79,7 +80,8 @@ impl Fixture {
         let pool = mirror::open_sqlite(&self.db(), false).await?;
         for s in stmts {
             // Test: `stmts` are literal library edits written by the test itself.
-            sqlx::query(sqlx::AssertSqlSafe(*s))
+            Sql::dynamic(test_sql_id!(), *s)
+                .query()
                 .execute(&pool)
                 .await
                 .map_err(|e| anyhow::anyhow!("{s}: {e}"))?;
@@ -102,7 +104,8 @@ fn fixture_db() -> PathBuf {
 }
 
 async fn scalar_i64(pool: &SqlitePool, sql: &str) -> i64 {
-    sqlx::query(sqlx::AssertSqlSafe(sql))
+    Sql::dynamic(test_sql_id!(), sql)
+        .query()
         .fetch_one(pool)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -112,10 +115,11 @@ async fn scalar_i64(pool: &SqlitePool, sql: &str) -> i64 {
 /// The mirrored tables: everything but SQLite's own and datalib's
 /// shared ones (`doltlite_raw::SHARED_TABLES`).
 async fn table_names(pool: &SqlitePool) -> Vec<String> {
-    let rows = sqlx::query(
+    let rows = test_sql!(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
-         ORDER BY name",
+         ORDER BY name"
     )
+    .query()
     .fetch_all(pool)
     .await
     .expect("list mirror tables");
@@ -126,22 +130,20 @@ async fn table_names(pool: &SqlitePool) -> Vec<String> {
 }
 
 async fn columns(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "PRAGMA table_xinfo(\"{table}\")"
-    )))
-    .fetch_all(pool)
-    .await
-    .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
+    let rows = Sql::dynamic(test_sql_id!(), format!("PRAGMA table_xinfo(\"{table}\")"))
+        .query()
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
     rows.iter().map(|r| r.get::<String, _>("name")).collect()
 }
 
 async fn primary_key(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "PRAGMA table_xinfo(\"{table}\")"
-    )))
-    .fetch_all(pool)
-    .await
-    .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
+    let rows = Sql::dynamic(test_sql_id!(), format!("PRAGMA table_xinfo(\"{table}\")"))
+        .query()
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
     let mut keyed: Vec<(i64, String)> = rows
         .iter()
         .map(|r| (r.get::<i64, _>("pk"), r.get::<String, _>("name")))
@@ -153,7 +155,8 @@ async fn primary_key(pool: &SqlitePool, table: &str) -> Vec<String> {
 
 async fn diff_types(pool: &SqlitePool, table: &str, commit: &str) -> Vec<String> {
     let sql = format!("SELECT diff_type FROM dolt_diff_{table} WHERE to_commit = ?");
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+    let rows = Sql::dynamic(test_sql_id!(), sql.as_str())
+        .query()
         .bind(commit)
         .fetch_all(pool)
         .await
@@ -171,8 +174,13 @@ async fn diff_types(pool: &SqlitePool, table: &str, commit: &str) -> Vec<String>
 const MIRRORED_TABLES: &[&str] = &[
     "ZADDITIONALASSETATTRIBUTES",
     "ZASSET",
+    "ZASSETDESCRIPTION",
     "ZDETECTEDFACE",
+    "ZEXTENDEDATTRIBUTES",
     "ZGENERICALBUM",
+    "ZKEYWORD",
+    "ZPERSON",
+    "Z_1KEYWORDS",
     "Z_33ASSETS",
     "Z_RT_Asset_boundedByRect",
 ];
@@ -201,36 +209,37 @@ async fn default_run_keeps_the_photos_and_drops_the_bookkeeping() -> Result<()> 
     assert_eq!(stats.tables, MIRRORED_TABLES.len());
     assert_eq!(stats.shadow_tables_skipped, 3);
     assert_eq!(stats.virtual_tables_skipped, 0);
-    // Z_OPT on each of the four entity tables that survive the table filter.
-    assert_eq!(stats.columns_dropped, 4);
+    // Z_OPT on each of the eight entity tables that survive the table filter.
+    assert_eq!(stats.columns_dropped, 8);
 
     let pool = f.mirror_pool().await?;
     assert_eq!(table_names(&pool).await, MIRRORED_TABLES);
     assert!(!columns(&pool, "ZASSET")
         .await
         .contains(&"Z_OPT".to_string()));
-    assert_eq!(scalar_i64(&pool, "SELECT COUNT(*) FROM ZASSET").await, 4);
+    assert_eq!(scalar_i64(&pool, "SELECT COUNT(*) FROM ZASSET").await, 8);
     assert_eq!(
         scalar_i64(&pool, "SELECT COUNT(*) FROM Z_RT_Asset_boundedByRect").await,
-        2,
+        4,
         "the R-tree's rows come through the virtual table"
     );
     pool.close().await;
     Ok(())
 }
 
-/// `ZUUID` is never declared UNIQUE, so the run vouches for it table by
-/// table: the two tables where every row has one are keyed on it, and
+/// `ZUUID` is never declared UNIQUE, so the run checks it table by
+/// table: the three tables where every row has one are keyed on it, and
 /// the one with a NULL keeps `Z_PK` rather than failing the run.
 #[tokio::test]
 async fn zuuid_is_the_key_wherever_it_holds() -> Result<()> {
     let f = Fixture::new();
     let (stats, _) = f.ingest().await?;
-    assert_eq!(stats.tables_restably_keyed, 2);
+    assert_eq!(stats.tables_restably_keyed, 3);
 
     let pool = f.mirror_pool().await?;
     assert_eq!(primary_key(&pool, "ZASSET").await, vec!["ZUUID"]);
     assert_eq!(primary_key(&pool, "ZGENERICALBUM").await, vec!["ZUUID"]);
+    assert_eq!(primary_key(&pool, "ZKEYWORD").await, vec!["ZUUID"]);
     assert_eq!(primary_key(&pool, "ZDETECTEDFACE").await, vec!["Z_PK"]);
     assert_eq!(
         primary_key(&pool, "Z_33ASSETS").await,
@@ -241,8 +250,8 @@ async fn zuuid_is_the_key_wherever_it_holds() -> Result<()> {
 }
 
 /// The reason for keying on `ZUUID`: Photos renumbering `Z_PK` on a
-/// library repair reads as four modified rows, not four removed and
-/// four added.
+/// library repair reads as six modified rows, not six removed and six
+/// added.
 #[tokio::test]
 async fn a_z_pk_renumbering_is_a_modification_not_a_churn() -> Result<()> {
     let f = Fixture::new();
@@ -255,7 +264,7 @@ async fn a_z_pk_renumbering_is_a_modification_not_a_churn() -> Result<()> {
     let pool = f.mirror_pool().await?;
     assert_eq!(
         diff_types(&pool, "ZASSET", &commit).await,
-        vec!["modified"; 4]
+        vec!["modified"; 8]
     );
     pool.close().await;
     Ok(())
@@ -289,10 +298,11 @@ async fn a_favorite_toggle_is_one_modified_row_and_daemon_churn_is_nothing() -> 
     let commit = commit.expect("a favourite is a change");
     let pool = f.mirror_pool().await?;
     assert_eq!(diff_types(&pool, "ZASSET", &commit).await, vec!["modified"]);
-    let row = sqlx::query(
+    let row = test_sql!(
         "SELECT from_ZFAVORITE, to_ZFAVORITE, to_ZUUID FROM dolt_diff_ZASSET \
-         WHERE to_commit = ?",
+         WHERE to_commit = ?"
     )
+    .query()
     .bind(&commit)
     .fetch_one(&pool)
     .await?;
@@ -316,7 +326,7 @@ async fn keep_history_mirrors_everything_but_the_shadow_tables() -> Result<()> {
         ..f.config()
     };
     let (stats, _) = f.ingest_with(mirror_options(&cfg)?).await?;
-    assert_eq!(stats.tables, 12);
+    assert_eq!(stats.tables, 17);
     assert_eq!(stats.columns_dropped, 0);
     assert_eq!(stats.shadow_tables_skipped, 3);
 

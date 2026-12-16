@@ -14,7 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from check_ingested import declared_sources, time_series_sources
 
-SERIES_INDEX = "qmd/unified_time_series_index/time_series_index/time_series.doltlite_db"
+SERIES_INDEX = (
+    "root/unified_time_series_index/time_series_index/time_series.doltlite_db"
+)
 
 
 class CheckIngestedTest(unittest.TestCase):
@@ -67,19 +69,21 @@ class CheckIngestedTest(unittest.TestCase):
         """2026-10-19: a build exited 0 with `tng_calendar` absent from
         the index, and four tests downstream failed on the cached fixture."""
         store = self.without(
-            "DELETE FROM grid_rows WHERE source_id = 'tng_calendar';"
+            "DELETE FROM datalib_nodes WHERE source_id = 'tng_calendar';"
             "DELETE FROM source_cursors WHERE source_id = 'tng_calendar';"
         )
         done = self.check(store)
         self.assertEqual(done.returncode, 1, done.stderr)
-        self.assertIn("tng_calendar: no grid_rows, no source_cursors row", done.stderr)
+        self.assertIn(
+            "tng_calendar: no datalib_nodes, no source_cursors row", done.stderr
+        )
 
     def test_a_source_without_its_cursor_fails_the_build(self):
         store = self.without("DELETE FROM source_cursors WHERE source_id = 'codex';")
         done = self.check(store)
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("codex: no source_cursors row", done.stderr)
-        self.assertNotIn("codex: no grid_rows", done.stderr)
+        self.assertNotIn("codex: no datalib_nodes", done.stderr)
 
     def test_a_time_series_source_missing_from_its_index_fails_the_build(self):
         series = self.without(
@@ -99,7 +103,7 @@ class CheckIngestedTest(unittest.TestCase):
         sources = declared_sources(self.config_body.read_text())
         self.assertIn("tng_calendar", sources)
         self.assertIn("slack-diff", sources)
-        self.assertNotIn("unified_document_index", sources)
+        self.assertNotIn("unified_grid_and_search_index", sources)
 
 
 if __name__ == "__main__":

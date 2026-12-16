@@ -1,10 +1,13 @@
+@import "./tones.css";
+
 /* A chip: a link the app resolves, drawn as the person it names
    (docs/dev/chips.md). Shared by the document frame and the
    grid's cells, so both draw the same chip; each includes this file
    in its own root, since neither sees the page's styles. */
-/* A handle the contacts app can name: a chip. One it cannot yet: the
-   source's own text, marked as clickable to link it. */
 .handle-chip {
+  /* A click on one selects its row or does nothing; it is not a link to
+     follow. */
+  cursor: default;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -31,16 +34,12 @@
   direction: ltr;
   unicode-bidi: isolate;
 }
-.handle-resolved,
-.handle-linkable {
-  cursor: pointer;
-}
-/* A person chip says at a glance whether it is linked to one of your
-   contacts: pale blue when it is, grey while it is not (theme.css's
+/* A person chip says at a glance whether they are in your contacts:
+   pale blue when they are, grey when they are not (theme.css's
    `--datalib-chip-*`). A chip link not yet drawn (the render preview, or
    before the answer lands) is the grey; `:where` keeps that rule from
    outranking the blue. */
-:where(a.chip[data-handle]),
+:where(a.chip[data-handle], a.chip[data-contact-page]),
 .handle-unresolved,
 .handle-resolved {
   border-radius: 999px;
@@ -51,6 +50,17 @@ a.chip.handle-resolved,
 .handle-resolved {
   background: var(--datalib-chip-linked-bg, #d3e3fd);
   color: var(--datalib-chip-linked-fg, #0b2a5e);
+}
+/* `ChipLook.me`: the contact is you. Decoration, like the disc: a copy
+   carries the name and identifier. */
+.chip-me {
+  user-select: none;
+  flex-shrink: 0;
+  padding: 0 0.35em;
+  border-radius: 999px;
+  font-size: 0.75em;
+  background: var(--datalib-accent, #4f46e5);
+  color: #fff;
 }
 .handle-stale {
   opacity: 0.7;
@@ -90,11 +100,6 @@ a.chip.handle-resolved,
   flex-shrink: 0;
   opacity: 0.6;
 }
-.handle-linkable::after {
-  content: "+";
-  font-weight: 400;
-  color: var(--datalib-muted, #94a3b8);
-}
 .handle-chip:hover {
   outline: 1px solid var(--datalib-border, #d8d8d8);
 }
@@ -110,6 +115,13 @@ time.date-chip {
   padding: 0 0.3em;
   cursor: default;
 }
+/* A place (placeChip.ts): led by a pin, no fill, like a date: nothing
+   resolves it. */
+a.chip.place-chip {
+  padding: 0 0.3em 0 0.1em;
+  cursor: default;
+}
+
 /* A table's date cell (`fittingDateCell`): the whole date where the
    column has room, `2369-04-14 12:05` where it has less, the day alone
    where it has less still. */
@@ -138,33 +150,57 @@ time.date-chip {
 time.date-from-t0 {
   font-variant-numeric: tabular-nums;
 }
-/* A group or step chip: its pipeline glyph sits like a brand mark, and a
-   status worth noticing is a dot after the name (the words are on hover). */
+/* A group or step chip: its pipeline glyph sits like a brand mark, then
+   after the name its status, as the Status column draws it, in its tone
+   (tones.css), and its problem counts, as the Sources card's pills. The
+   words are on hover. */
 .handle-glyph {
   display: inline-flex;
   color: var(--datalib-muted, #94a3b8);
 }
-.entity-running::after,
-.entity-waiting::after,
-.entity-queued::after,
-.entity-failed::after,
-.entity-blocked::after,
-.entity-interrupted::after {
-  content: "";
-  width: 0.45em;
-  height: 0.45em;
+.chip-status {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  user-select: none;
+}
+.chip-status > svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+.chip-spinner {
+  width: 0.7em;
+  height: 0.7em;
   border-radius: 50%;
-  background: var(--datalib-muted, #94a3b8);
+  border: 0.15em solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: chip-spin 1s linear infinite;
 }
-.entity-running::after,
-.entity-waiting::after,
-.entity-queued::after {
-  background: var(--datalib-accent, #4f46e5);
+@keyframes chip-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
-.entity-failed::after,
-.entity-blocked::after,
-.entity-interrupted::after {
-  background: var(--datalib-log-error, #dc2626);
+@media (prefers-reduced-motion: reduce) {
+  .chip-spinner {
+    animation: none;
+  }
+}
+.chip-count {
+  flex-shrink: 0;
+  user-select: none;
+  padding: 0 0.35em;
+  border-radius: var(--datalib-radius, 4px);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+.chip-count-error {
+  color: var(--datalib-error-fg);
+  background: var(--datalib-error-bg);
+}
+.chip-count-warning {
+  color: var(--datalib-warn-fg);
+  background: var(--datalib-warn-bg);
 }
 
 /* A conversation titled by several people (`peopleTitle`): one pill, their
@@ -202,8 +238,4 @@ time.date-from-t0 {
 .chip-group > a.chip.chip-bare {
   padding: 0;
   background: none;
-}
-/* Between names a "+" reads as part of the list; a click still links. */
-.chip-group > .handle-linkable::after {
-  content: none;
 }

@@ -1,12 +1,10 @@
 //! Gemini's activity: each entry is the prompt, by the account, then
-//! Gemini's response. The files a prompt attached ride on the prompt,
-//! the images Gemini drew on the response.
+//! Gemini's response. The files a prompt attached are the prompt
+//! item's attachments, the images Gemini drew the response item's.
 
-use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::types::{NormalizedAttachment, NormalizedChat};
+use datalib_etl_chat_common::types::{FileKey, NormalizedAttachment, NormalizedChat};
 use datalib_etl_google_takeout::ingest::schema_raw::{GeminiActivityRow, GeminiAttachmentRow};
-use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::Inputs;
 use serde_json::Value;
 
@@ -33,10 +31,10 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
         let prompt = feeds::own_item(
             ids::feed_item(source_id, ids::KIND_GEMINI_PROMPT, &row.id, date_ms),
             date_ms,
-            "Gemini Prompt",
+            crate::kinds::GEMINI_PROMPT,
             problems,
         );
-        let prompt_text = feeds::str_at(&row.payload, "/promptText").map(escape_md_block);
+        let prompt_text = feeds::words(feeds::str_at(&row.payload, "/promptText"));
         let attached = files(&row.payload, "attachedFiles")
             .map(|(file, name)| attachment(&row.id, file, name))
             .collect();
@@ -49,16 +47,16 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             .map(|file| attachment(&row.id, file, file))
             .collect();
         let response_text = feeds::str_at(&row.payload, "/responseHtml")
-            .map(response_markdown)
-            .filter(|md| !md.trim().is_empty());
-        if response_text.is_none() && drawn.is_empty() {
+            .map(feeds::html)
+            .unwrap_or_default();
+        if response_text.is_empty() && drawn.is_empty() {
             continue;
         }
         let response = feeds::item(
             ids::feed_item(source_id, ids::KIND_GEMINI_RESPONSE, &row.id, date_ms),
             GEMINI,
             date_ms,
-            "Gemini Response",
+            crate::kinds::GEMINI_RESPONSE,
             Vec::new(),
         );
         items.push(feeds::with_attachments(
@@ -66,7 +64,7 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             drawn,
         ));
     }
-    vec![feeds::yearly(
+    vec![feeds::timeline(
         source_id,
         feeds::GEMINI,
         "Gemini",
@@ -81,7 +79,7 @@ pub fn attachment_ids(row: &Row) -> Vec<String> {
     files(&row.payload, "attachedFiles")
         .map(|(file, _)| file)
         .chain(generated_images(&row.payload))
-        .map(|file| GeminiAttachmentRow::pk_recipe(&row.id, file))
+        .map(|file| GeminiAttachmentRow::edge_id(&row.id, file))
         .collect()
 }
 
@@ -109,16 +107,11 @@ fn generated_images(payload: &Value) -> impl Iterator<Item = &str> {
 
 fn attachment(activity_id: &str, file: &str, name: &str) -> NormalizedAttachment {
     feeds::attachment(
-        GeminiAttachmentRow::pk_recipe(activity_id, file),
+        GeminiAttachmentRow::edge_id(activity_id, file),
         name,
         file,
+        FileKey::of::<GeminiAttachmentRow>(GeminiAttachmentRow::attachment(activity_id, file)),
     )
-}
-
-/// The response's HTML as markdown. Its `<img>`s are the drawn images,
-/// which render as the response's attachments instead.
-fn response_markdown(html: &str) -> String {
-    feeds::html_markdown(html)
 }
 
 #[cfg(test)]
@@ -163,35 +156,42 @@ mod tests {
         let [chat] = chats.as_slice() else {
             panic!("one feed: {chats:?}")
         };
-        let years: Vec<&str> = chat.buckets.iter().map(|b| b.period_key.as_str()).collect();
-        assert_eq!(years, ["2364", "2365"]);
-
-        let [prompt, response] = chat.buckets[0].items.as_slice() else {
-            panic!("{:?}", chat.buckets[0].items)
+        // Two years, one document.
+        let [doc] = chat.render_units.as_slice() else {
+            panic!("one document: {:?}", chat.render_units)
+        };
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
+        let [prompt, response, _, drawn] = doc.items.as_slice() else {
+            panic!("{:?}", doc.items)
         };
         assert_eq!(prompt.author_display, "Me");
         assert_eq!(prompt.author_kind, AuthorKind::Account);
-        assert_eq!(prompt.kind_label.as_deref(), Some("Gemini Prompt"));
+        assert_eq!(
+            prompt.kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Gemini Prompt")
+        );
         assert_eq!(
             prompt.attachments[0].file_name.as_deref(),
             Some("Prime Directive.txt")
         );
         assert_eq!(
             prompt.attachments[0].ref_id,
-            Some(GeminiAttachmentRow::pk_recipe(
-                "a1",
-                "Prime Directive-17.txt"
-            ))
+            Some(GeminiAttachmentRow::edge_id("a1", "Prime Directive-17.txt"))
+        );
+        assert_eq!(
+            prompt.attachments[0].key,
+            Some(FileKey {
+                edge: "gemini_attachments",
+                file: "a1/Prime Directive-17.txt".to_string()
+            }),
+            "linked by its key, its activity and its name"
         );
         assert_eq!(response.author_display, "Gemini");
-        let md = response.text.as_deref().unwrap();
+        let md = datalib_etl_render::blocks::draw(&response.text);
         assert!(md.starts_with("It is **General Order 1**."), "{md}");
         assert!(md.contains("No interference."), "{md}");
 
-        let [_, drawn] = chat.buckets[1].items.as_slice() else {
-            panic!("{:?}", chat.buckets[1].items)
-        };
-        assert_eq!(drawn.text, None, "the image is the response");
+        assert_eq!(drawn.text, Vec::new(), "the image is the response");
         assert_eq!(drawn.kind, ItemKind::Attachment);
         assert_eq!(
             drawn.attachments[0].mime_type.as_deref(),
@@ -211,9 +211,9 @@ mod tests {
             json!({"promptText": "<script>x</script> [link](javascript:x)", "responseHtml": ""}),
         )];
         let chats = build("gt", &rows);
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(items.len(), 1, "no response, no response item");
-        let text = items[0].text.as_deref().unwrap();
+        let text = datalib_etl_render::blocks::draw(&items[0].text);
         assert!(!text.contains("<script>"), "{text}");
         assert!(text.contains(r"\[link\](javascript"), "not a link: {text}");
     }

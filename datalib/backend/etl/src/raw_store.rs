@@ -1,6 +1,6 @@
-//! Shared helpers for doltlite-backed data sources — the "easy button" that
-//! lets every such source follow one storage-ownership pattern under the
-//! [`crate::processor`] model.
+//! Shared helpers for doltlite-backed data sources, through which every
+//! such source follows one rule for who opens, seals and closes its stores
+//! under the [`crate::processor`] model.
 
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::processor::RunCtx;
 use crate::store_handle::RawStoreHandle;
+use datalib_sql::sql;
 
 static SEALED_A_CHECKPOINT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -45,15 +46,24 @@ struct SealState {
     /// closes it: it is plain SQLite, and each `put_many` commits itself
     /// before the edge rows naming its blobs are written.
     cas_pool: Option<SqlitePool>,
+    /// The edge tables whose keys each seal fills in `cas_pool`'s `refs`.
+    edges: Vec<crate::blob_cas::Edge>,
+    /// The store's head when the session opened: the run's last seal fills
+    /// the keys of everything since, whoever committed it. A download that
+    /// commits its store itself never calls a seal.
+    opened_at: Option<String>,
     checkpointer: std::sync::Mutex<crate::checkpointer::Checkpointer>,
-    /// Where a seal is announced. `Progress` is the channel that already
-    /// crosses from `etl` out to whatever is driving the step, so a
-    /// checkpoint rides it rather than growing a second one.
+    /// Where a seal's commit is reported. `Progress` is the channel that
+    /// already crosses from `etl` out to whatever is driving the step, so
+    /// a checkpoint is reported on it rather than on a second one.
     progress: crate::progress::Progress,
     stop: crate::stop::StopFlag,
     /// The running download's problems, written ahead of each seal so a
     /// checkpoint carries them.
     problems: std::sync::Mutex<Option<crate::run_problems::RunProblems>>,
+    /// Keys the download no longer needs, deleted from `cas_pool` by the
+    /// next seal, once a reader can no longer see a row naming them.
+    unneeded: std::sync::Mutex<Vec<crate::blob_cas::Unneeded>>,
 }
 
 /// A cheap, cloneable handle a fetch loop holds so it can seal at its own
@@ -99,6 +109,14 @@ impl Sealer {
         self.stopping() || self.state.checkpointer.lock().unwrap().due()
     }
 
+    /// Delete `keys` from the blob store, with the bytes no other key
+    /// holds, at the next seal. Hand over only keys whose edge rows are
+    /// already gone in a committed transaction, and whose bytes the store
+    /// can make again: nothing else deletes from the blob store.
+    pub fn forget_once_sealed(&self, keys: Vec<crate::blob_cas::Unneeded>) {
+        self.state.unneeded.lock().unwrap().extend(keys);
+    }
+
     pub(crate) fn carry(&self, problems: Option<crate::run_problems::RunProblems>) {
         *self.state.problems.lock().unwrap() = problems;
     }
@@ -120,11 +138,23 @@ impl Sealer {
 /// through [`tx`](Self::tx); one made through the pool waits for good.
 /// [`finish`](Self::finish) commits what is left, and must be awaited
 /// before the pool is used again; dropping a `Batch` rolls it back.
+///
+/// An open transaction holds its writes in memory, at about twice their
+/// size, and the seals grow further apart the longer a run goes. A
+/// download that can write more between two seals than it should hold
+/// sets a [`byte_limit`](Self::byte_limit) and says what each write
+/// weighs ([`wrote_bytes`](Self::wrote_bytes)): past it, the transaction
+/// commits without a seal.
 pub struct Batch<'a> {
     pool: &'a SqlitePool,
     sealer: Option<&'a Sealer>,
     open: Option<sqlx::Transaction<'static, sqlx::Sqlite>>,
     unsealed: u64,
+    /// Bytes written into the open transaction, as its writers weighed
+    /// them.
+    holding: usize,
+    /// `0` for no limit.
+    byte_limit: usize,
 }
 
 impl<'a> Batch<'a> {
@@ -136,7 +166,16 @@ impl<'a> Batch<'a> {
             sealer,
             open: None,
             unsealed: 0,
+            holding: 0,
+            byte_limit: 0,
         }
+    }
+
+    /// Commit, sealing only if a seal is due, once the writes in the
+    /// open transaction weigh `bytes`.
+    pub fn byte_limit(mut self, bytes: usize) -> Self {
+        self.byte_limit = bytes;
+        self
     }
 
     /// The open transaction, begun if there is none.
@@ -150,9 +189,18 @@ impl<'a> Batch<'a> {
     /// `rows` landed in the open transaction: if a seal is due, commit it
     /// and seal.
     pub async fn wrote(&mut self, rows: u64) -> Result<()> {
+        self.wrote_bytes(rows, 0).await
+    }
+
+    /// [`wrote`](Self::wrote) for rows weighing `bytes`: past the
+    /// [`byte_limit`](Self::byte_limit), the transaction commits even when
+    /// no seal is due.
+    pub async fn wrote_bytes(&mut self, rows: u64, bytes: usize) -> Result<()> {
         self.unsealed += rows;
+        self.holding += bytes;
         match self.sealer {
             Some(sealer) if sealer.due() => self.hand_over(sealer).await,
+            _ if self.byte_limit > 0 && self.holding >= self.byte_limit => self.commit().await,
             _ => Ok(()),
         }
     }
@@ -166,6 +214,20 @@ impl<'a> Batch<'a> {
         }
     }
 
+    /// [`finish`](Self::finish) when the run's work came out well. When it
+    /// did not, what is open is rolled back: the failure may have struck
+    /// between two writes that belong together. Either way the store's
+    /// one connection is free after.
+    pub async fn finish_or_roll_back(self, result: Result<()>) -> Result<()> {
+        match result {
+            Ok(()) => self.finish().await,
+            Err(e) => {
+                drop(self);
+                Err(e)
+            }
+        }
+    }
+
     async fn hand_over(&mut self, sealer: &Sealer) -> Result<()> {
         self.commit().await?;
         sealer.wrote(std::mem::take(&mut self.unsealed)).await;
@@ -176,31 +238,56 @@ impl<'a> Batch<'a> {
         if let Some(tx) = self.open.take() {
             tx.commit().await.context("commit a batch")?;
         }
+        self.holding = 0;
         Ok(())
     }
 }
 
 impl RawStoreSession {
     /// `cas_pool` is the source's sibling blob CAS, when it keeps one,
-    /// which the session closes with the entities.
+    /// which the session closes with the entities, and whose keys each seal
+    /// fills from the store's edge tables.
     pub(crate) async fn open(
         pool: SqlitePool,
         cas_pool: Option<SqlitePool>,
         ctx: &RunCtx<'_>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        let found = async {
+            match &cas_pool {
+                Some(_) => Ok((
+                    crate::blob_cas::edges_of(&pool).await?,
+                    crate::doltlite_raw::head_commit(&pool).await?,
+                )),
+                None => anyhow::Ok((Vec::new(), None)),
+            }
+        }
+        .await;
+        let (edges, opened_at) = match found {
+            Ok(found) => found,
+            Err(e) => {
+                pool.close().await;
+                if let Some(cas) = &cas_pool {
+                    cas.close().await;
+                }
+                return Err(e);
+            }
+        };
+        Ok(Self {
             state: Arc::new(SealState {
                 pool,
                 source_id: ctx.name.to_string(),
                 cas_pool,
+                edges,
+                opened_at,
                 checkpointer: std::sync::Mutex::new(crate::checkpointer::Checkpointer::new(
                     ctx.checkpoint_cadence(),
                 )),
                 progress: ctx.progress.clone(),
                 stop: ctx.control.stop.clone(),
                 problems: std::sync::Mutex::new(None),
+                unneeded: std::sync::Mutex::new(Vec::new()),
             }),
-        }
+        })
     }
 
     fn sealer(&self) -> Sealer {
@@ -224,6 +311,15 @@ impl RawStoreSession {
     where
         Fut: std::future::Future<Output = Result<String>>,
     {
+        if let Err(e) = crate::doltlite_raw::adopt_sourceless_problems(
+            &self.state.pool,
+            datalib_problems::step_source(),
+        )
+        .await
+        {
+            self.state.close_all().await;
+            return Err(e.context("name the source on the store's older problems"));
+        }
         let result = body(self.sealer()).await;
         // Counted before the stores close, and on the error path too: a
         // failed run's sealed checkpoints hold rows the Manage screen
@@ -244,7 +340,7 @@ impl RawStoreSession {
     ///
     /// A commit that fails fails the step: the rows are on disk, but the
     /// next writer's `open` discards whatever was never committed, so a
-    /// pass that logged its commit failure and returned `Ok` would have
+    /// run that logged its commit failure and returned `Ok` would have
     /// done its work for nothing and said it succeeded. The step is
     /// idempotent; the retry refetches.
     async fn finish(self, summary: String) -> Result<String> {
@@ -260,6 +356,11 @@ impl SealState {
         let hash = crate::doltlite_raw::commit_run(&self.pool, &msg)
             .await
             .with_context(|| format!("commit {}'s entity store", self.source_id))?;
+        let head = crate::doltlite_raw::head_commit(&self.pool).await?;
+        if let Some(to) = head.filter(|h| Some(h) != self.opened_at.as_ref()) {
+            self.sync_refs(self.opened_at.as_deref(), &to).await?;
+        }
+        self.forget_unneeded().await?;
         Ok(match hash {
             Some(h) => format!("{summary} commit={h}"),
             None => summary,
@@ -269,7 +370,7 @@ impl SealState {
     fn wrote(&self, rows: u64) -> impl std::future::Future<Output = ()> + '_ {
         // A stop makes every consistent point a seal: the caller is telling
         // us its store is consistent right now, and there may not be a next
-        // time. The cadence is a latency dial, not a correctness one.
+        // time. The cadence trades latency, never correctness.
         let due = {
             let mut c = self.checkpointer.lock().unwrap();
             c.wrote(rows);
@@ -311,14 +412,56 @@ impl SealState {
                 .await;
         }
         let msg = format!("checkpoint {}: entities", self.source_id);
+        let before = crate::doltlite_raw::content_commit(&self.pool).await?;
+        let from = crate::doltlite_raw::head_commit(&self.pool).await?;
         let sealed = crate::doltlite_raw::commit_run(&self.pool, &msg).await?;
-        // `None` means there was nothing dirty after all; no version moved,
-        // so there is nothing to announce.
-        if let Some(hash) = sealed {
-            self.publish_problem_counts().await;
-            self.progress.checkpoint_rows(&hash, rows);
-            record_seal();
+        // `None` means there was nothing dirty after all.
+        let Some(to) = sealed else {
+            return Ok(());
+        };
+        self.sync_refs(from.as_deref(), &to).await?;
+        self.forget_unneeded().await?;
+        self.publish_problem_counts().await;
+        record_seal();
+        // A seal of the sync's own bookkeeping moves no version, so no
+        // consumer is woken for it.
+        let version = crate::doltlite_raw::content_commit(&self.pool).await?;
+        if let Some(version) = version.filter(|v| Some(v) != before.as_ref()) {
+            self.progress.checkpoint_rows(&version, rows);
         }
+        Ok(())
+    }
+
+    /// The keys of the edges a commit from `from` to `to` changed, so a
+    /// document naming one finds its bytes as soon as a reader sees the
+    /// edge. A store's first commit has nothing to diff from. A seal whose
+    /// keys did not land is healed by the next `--prepare`, which reads
+    /// every edge.
+    async fn sync_refs(&self, from: Option<&str>, to: &str) -> Result<()> {
+        let Some(cas) = &self.cas_pool else {
+            return Ok(());
+        };
+        let since = match from {
+            Some(from) => crate::blob_cas::Since::Between { from, to },
+            None => crate::blob_cas::Since::Everything,
+        };
+        crate::blob_cas::sync_refs(&self.pool, cas, &self.edges, since)
+            .await
+            .with_context(|| format!("fill {}'s keys", self.source_id))?;
+        Ok(())
+    }
+
+    /// What the download handed [`Sealer::forget_once_sealed`] before this
+    /// seal, out of the blob store.
+    async fn forget_unneeded(&self) -> Result<()> {
+        let unneeded = std::mem::take(&mut *self.unneeded.lock().unwrap());
+        let Some(cas) = self.cas_pool.as_ref().filter(|_| !unneeded.is_empty()) else {
+            return Ok(());
+        };
+        let gone = crate::blob_cas::forget(cas, &unneeded)
+            .await
+            .with_context(|| format!("delete {}'s unneeded blobs", self.source_id))?;
+        tracing::debug!(source = %self.source_id, keys = unneeded.len(), blobs = gone, "forgot unneeded blobs");
         Ok(())
     }
 
@@ -326,11 +469,14 @@ impl SealState {
     /// zero included, so the Manage row counts what a checkpoint holds
     /// while the download is still running. Never a reason to fail.
     async fn publish_problem_counts(&self) {
-        use datalib_problems::{Severity, METRIC};
-        let counted: Result<Vec<(String, i64)>, _> =
-            sqlx::query_as("SELECT severity, COUNT(*) FROM problems GROUP BY severity")
-                .fetch_all(&self.pool)
-                .await;
+        use datalib_problems::{metric_label, Severity, METRIC};
+        let counted: Result<Vec<(String, i64)>, _> = sql!(
+            "etl.raw_store.count_problems_by_severity",
+            "SELECT severity, COUNT(*) FROM problems GROUP BY severity"
+        )
+        .query_as()
+        .fetch_all(&self.pool)
+        .await;
         match counted {
             Ok(rows) => {
                 for severity in [Severity::Error, Severity::Warning] {
@@ -338,7 +484,7 @@ impl SealState {
                         .iter()
                         .find(|(word, _)| word == severity.as_str())
                         .map_or(0, |(_, n)| *n);
-                    self.progress.metric(METRIC, &[severity.metric_label()], n);
+                    self.progress.metric(METRIC, &[metric_label(severity)], n);
                 }
             }
             Err(e) => tracing::warn!(
@@ -354,6 +500,7 @@ impl SealState {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
     async fn store(path: &std::path::Path) -> SqlitePool {
         crate::doltlite_raw::open(
             path,
@@ -364,7 +511,8 @@ mod tests {
     }
 
     async fn commits(pool: &SqlitePool) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM dolt_log()")
+        test_sql!("SELECT count(*) FROM dolt_log()")
+            .query_scalar()
             .fetch_one(pool)
             .await
             .unwrap()
@@ -391,10 +539,13 @@ mod tests {
             pool,
             source_id: "t".into(),
             cas_pool: cas,
+            edges: Vec::new(),
+            opened_at: None,
             checkpointer: std::sync::Mutex::new(crate::checkpointer::Checkpointer::new(cadence)),
             progress: p,
             stop: crate::stop::StopFlag::default(),
             problems: std::sync::Mutex::new(None),
+            unneeded: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -406,9 +557,10 @@ mod tests {
     async fn a_stop_seals_at_the_next_consistent_point_whatever_the_cadence() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let state = state_with_cadence(
             entities.clone(),
             None,
@@ -418,7 +570,8 @@ mod tests {
             },
         );
         let before = commits(&entities).await;
-        sqlx::query("INSERT INTO rows_t VALUES ('a')")
+        test_sql!("INSERT INTO rows_t VALUES ('a')")
+            .query()
             .execute(&entities)
             .await
             .unwrap();
@@ -446,13 +599,15 @@ mod tests {
     async fn a_batch_commits_when_a_seal_is_due_and_at_its_finish() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let rows = |pool: &SqlitePool| {
             let pool = pool.clone();
             async move {
-                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM rows_t")
+                test_sql!("SELECT count(*) FROM rows_t")
+                    .query_scalar::<i64>()
                     .fetch_one(&pool)
                     .await
                     .unwrap()
@@ -472,7 +627,8 @@ mod tests {
         let before = commits(&entities).await;
         let mut writes = Batch::new(&entities, Some(&sealer));
         for id in ["a", "b"] {
-            sqlx::query("INSERT INTO rows_t VALUES (?)")
+            test_sql!("INSERT INTO rows_t VALUES (?)")
+                .query()
                 .bind(id)
                 .execute(&mut **writes.tx().await.unwrap())
                 .await
@@ -495,7 +651,8 @@ mod tests {
             )),
         };
         let mut writes = Batch::new(&entities, Some(&every_write));
-        sqlx::query("INSERT INTO rows_t VALUES ('c')")
+        test_sql!("INSERT INTO rows_t VALUES ('c')")
+            .query()
             .execute(&mut **writes.tx().await.unwrap())
             .await
             .unwrap();
@@ -508,16 +665,65 @@ mod tests {
         writes.finish().await.unwrap();
     }
 
-    /// The version announced has to be the commit the seal just made —
-    /// that string is what a consumer pins to.
+    /// The seals of a long run come hours apart, and an open transaction
+    /// holds what it wrote in memory, so a batch with a byte limit
+    /// commits once its writes weigh that much, and seals no sooner.
     #[tokio::test]
-    async fn a_seal_announces_the_commit_it_made() {
+    async fn a_batch_past_its_byte_limit_commits_without_sealing() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
+        let sealer = Sealer {
+            state: Arc::new(state_with_cadence(
+                entities.clone(),
+                None,
+                crate::progress::Progress::noop(),
+                crate::checkpointer::Cadence {
+                    at_most_every: std::time::Duration::from_secs(3600),
+                },
+            )),
+        };
+        let before = commits(&entities).await;
+        let mut writes = Batch::new(&entities, Some(&sealer)).byte_limit(10);
+        let mut committed = Vec::new();
+        for id in ["a", "b", "c"] {
+            test_sql!("INSERT INTO rows_t VALUES (?)")
+                .query()
+                .bind(id)
+                .execute(&mut **writes.tx().await.unwrap())
+                .await
+                .unwrap();
+            writes.wrote_bytes(1, 6).await.unwrap();
+            committed.push(writes.open.is_none());
         }
-        sqlx::query("INSERT INTO rows_t VALUES ('e')")
+        assert_eq!(
+            committed,
+            [false, true, false],
+            "the second write takes the batch past 10 bytes"
+        );
+        writes.finish().await.unwrap();
+        assert_eq!(
+            commits(&entities).await,
+            before,
+            "an hour's cadence has not come round, whatever the batch weighed"
+        );
+    }
+
+    /// The version reported has to be the commit the seal just made —
+    /// that string is what a consumer pins to.
+    #[tokio::test]
+    async fn a_seal_reports_the_commit_it_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let entities = store(&dir.path().join("entities.doltlite_db")).await;
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
+        test_sql!("INSERT INTO rows_t VALUES ('e')")
+            .query()
             .execute(&entities)
             .await
             .unwrap();
@@ -545,6 +751,92 @@ mod tests {
         );
     }
 
+    /// A document names a key before its bytes land; the seal that
+    /// publishes the edge holding them is what makes the key answer.
+    #[tokio::test]
+    async fn a_seal_fills_the_keys_of_what_it_publishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let entities = crate::doltlite_raw::open(
+            &dir.path().join("entities.doltlite_db"),
+            &[
+                "CREATE TABLE IF NOT EXISTS file_edges \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
+            ],
+        )
+        .await
+        .unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = crate::blob_cas::BlobCas::open(&cas_path).await.unwrap();
+        let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
+        test_sql!("INSERT INTO file_edges VALUES ('m1#F1', 'm1', 'F1', ?)")
+            .query()
+            .bind(&tea)
+            .execute(&entities)
+            .await
+            .unwrap();
+        let read = || datalib_blob_store::read_ref(&cas_path, "file_edges", "F1", None);
+        assert_eq!(read().await.unwrap(), None, "not before the seal");
+
+        let mut sealing = state(
+            entities.clone(),
+            Some(cas.pool().clone()),
+            crate::progress::Progress::noop(),
+        );
+        sealing.edges = crate::blob_cas::edges_of(&entities).await.unwrap();
+        sealing.seal().await.unwrap();
+        assert_eq!(
+            read().await.unwrap().map(|s| s.bytes),
+            Some(b"tea".to_vec())
+        );
+    }
+
+    /// A download that commits its store itself, and never seals (Signal),
+    /// still has its keys filled: the run's last commit fills everything
+    /// since the session opened, whoever committed it.
+    #[tokio::test]
+    async fn the_last_commit_fills_the_keys_of_what_the_download_committed_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let entities = crate::doltlite_raw::open(
+            &dir.path().join("entities.doltlite_db"),
+            &[
+                "CREATE TABLE IF NOT EXISTS file_edges \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
+            ],
+        )
+        .await
+        .unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = crate::blob_cas::BlobCas::open(&cas_path).await.unwrap();
+        let mut session = state(
+            entities.clone(),
+            Some(cas.pool().clone()),
+            crate::progress::Progress::noop(),
+        );
+        session.edges = crate::blob_cas::edges_of(&entities).await.unwrap();
+        session.opened_at = crate::doltlite_raw::head_commit(&entities).await.unwrap();
+
+        let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
+        test_sql!("INSERT INTO file_edges VALUES ('m1#F1', 'm1', 'F1', ?)")
+            .query()
+            .bind(&tea)
+            .execute(&entities)
+            .await
+            .unwrap();
+        crate::doltlite_raw::commit_run(&entities, "the download's own commit")
+            .await
+            .unwrap();
+        session.commit_final("done".into()).await.unwrap();
+
+        let held = datalib_blob_store::read_ref(&cas_path, "file_edges", "F1", None)
+            .await
+            .unwrap();
+        assert_eq!(held.map(|s| s.bytes), Some(b"tea".to_vec()));
+    }
+
     /// A consumer reading a checkpoint has to see what the download could
     /// not do for the rows that checkpoint publishes, not learn of it when
     /// the run ends.
@@ -553,9 +845,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("entities.doltlite_db");
         let entities = store(&path).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let counts = Arc::new(std::sync::Mutex::new(Vec::<(String, i64)>::new()));
         struct Counts(Arc<std::sync::Mutex<Vec<(String, i64)>>>);
         impl crate::progress::ProgressSink for Counts {
@@ -577,6 +870,7 @@ mod tests {
             &entities,
             &crate::stop::StopFlag::new(),
             Some(&sealer),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
             |problems| async {
                 let problems = problems;
                 problems.listing("workouts", "HTTP 500");
@@ -585,7 +879,8 @@ mod tests {
                 let reader = crate::doltlite_raw::open_reader(&path, Some(head.commit()))
                     .await?
                     .unwrap();
-                let keys: Vec<String> = sqlx::query_scalar("SELECT scope_key FROM problems")
+                let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems")
+                    .query_scalar()
                     .fetch_all(reader.pool())
                     .await?;
                 reader.pool().close().await;
@@ -622,11 +917,11 @@ mod tests {
             &progress,
             &control,
             crate::download_metrics::DownloadMetrics::new(),
-            datalib_obs::diagnostics::Diagnostics::new(),
         );
         let failed = ctx
             .run_store(entities.clone(), None, |_| async {
-                sqlx::query("INSERT INTO rows_t VALUES ('picard')")
+                test_sql!("INSERT INTO rows_t VALUES ('picard')")
+                    .query()
                     .execute(&entities)
                     .await?;
                 anyhow::bail!("HTTP 401")
@@ -636,7 +931,8 @@ mod tests {
         // What the next writer finds once its open has discarded
         // whatever was never committed.
         let reopened = store(&path).await;
-        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM rows_t")
+        let kept: i64 = test_sql!("SELECT count(*) FROM rows_t")
+            .query_scalar()
             .fetch_one(&reopened)
             .await
             .unwrap();
@@ -679,9 +975,10 @@ mod tests {
     async fn a_failed_seal_waits_for_the_next_cadence_rather_than_every_row() {
         let dir = tempfile::tempdir().unwrap();
         let entities = store(&dir.path().join("entities.doltlite_db")).await;
-        if !crate::doltlite_raw::has_dolt_extensions(&entities).await {
-            return;
-        }
+        assert!(
+            crate::doltlite_raw::has_dolt_extensions(&entities).await,
+            "this build links doltlite"
+        );
         let st = state(entities.clone(), None, crate::progress::Progress::noop());
         // A seal that finds nothing dirty still counts as done.
         st.seal().await.unwrap();

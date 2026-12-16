@@ -1,14 +1,17 @@
-//! The render wave for the claude source: its planner and the
+//! The render step for the claude source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_claude_config::ClaudeRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
-/// Render wave: always present (renders whatever is in the raw store).
+/// The render step: always present (renders whatever is in the raw store).
 pub fn plan_render(
     ctx: PlanContext,
     config: ClaudeRenderConfig,
@@ -41,30 +44,42 @@ impl SourceRender for ClaudeRender {
         }))
     }
 
-    /// A conversation is its own row; an attachment is its conversation's.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
         use datalib_etl::blob_cas::CasEdgeRow;
-        use datalib_etl::bulk::BulkUpsertable;
-        use datalib_etl_claude::ingest::schema_raw::{ConversationAttachmentRow, ConversationRow};
-        let conversation = if table == ConversationRow::TABLE {
-            id
-        } else if table == ConversationAttachmentRow::TABLE {
-            ConversationAttachmentRow::owning_id_of(id)?
-        } else {
-            return None;
+        use datalib_etl_claude::ids;
+        use datalib_etl_claude::ingest::schema_raw::{
+            ConversationAttachmentRow, ATTACHMENTS, CONVERSATIONS, COWORK_SESSIONS, PROJECTS,
+            PROJECT_DOCS_LISTINGS, REMOTE_MEDIA,
         };
-        Some(crate::render::ids::conversation(source_id, conversation).uuid)
+        let node = match table {
+            CONVERSATIONS | COWORK_SESSIONS => Some(ids::conversation(source_id, id)),
+            ATTACHMENTS | REMOTE_MEDIA => ConversationAttachmentRow::owner_id_of(id)
+                .map(|owner| ids::conversation(source_id, owner)),
+            PROJECTS | PROJECT_DOCS_LISTINGS => Some(ids::project(source_id, id)),
+            _ => None,
+        };
+        node.map(NodeName::from).into_iter().collect()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::{parse::parse, render::render_all};
-        let parsed = parse(raw_path, ctx.name, ctx.raw_range())
+        let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("claude parse {}", raw_path.display()))?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: crate::render::render::CONTAINERS_RENDER_UNIT,
+                reads: crate::render::render::CONTAINERS_READ,
+                provider: Provider::Claude,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || Ok(crate::render::render::containers(&parsed, ctx.name)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let buckets = render_all(
+        let render_units = render_all(
             &parsed,
-            ctx.root,
             ctx.name,
+            &datalib_etl::blob_cas::step_of_tree(raw_path),
             crate::render::render::RenderOptions {
                 max_project_doc_bytes: self.max_project_doc_bytes,
             },
@@ -76,23 +91,15 @@ impl SourceRender for ClaudeRender {
         // A conversation that would not build keeps its page, and the
         // problem says why.
         for (id, why) in &parsed.failed {
-            let uuid = crate::render::ids::conversation(ctx.name, id).uuid;
+            let uuid = datalib_etl_claude::ids::conversation(ctx.name, id).uuid;
             ctx.report_document_failed(&uuid, why, Some(self.render_version()))?;
-            ctx.fail_bucket(&uuid, why)?;
+            ctx.fail_render_unit(id, why)?;
         }
-        // A bucket this run looked at is a conversation or a project;
-        // both uuids are declared with nothing, so whichever page it had
-        // that this run did not produce goes. The rendered ones follow
+        // Each render unit this run looked at is declared with nothing, so
+        // one whose row is gone loses its page. The rendered ones follow
         // and replace that.
-        for bucket in parsed.scan.render.iter().flatten() {
-            ctx.declare_bucket(
-                &crate::render::ids::conversation(ctx.name, bucket).uuid,
-                &[],
-            )?;
-            ctx.declare_bucket(&crate::render::ids::project(ctx.name, bucket).uuid, &[])?;
-        }
-        ctx.declare_empty(parsed.scan.gone.iter().map(String::as_str))?;
-        ctx.finish(&buckets, parsed.scan.new_head.as_deref())?;
+        ctx.declare_empty(parsed.scan.render.iter().flatten().map(String::as_str))?;
+        ctx.finish(&render_units, parsed.scan.new_head.as_deref())?;
         Ok("rendered".into())
     }
 }
@@ -104,21 +111,25 @@ mod tests {
     use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
 
     /// A download's problem about a conversation or one of its
-    /// attachments reaches the conversation's grid row: the key the
+    /// attachments reaches the conversation's node: the key the
     /// download wrote mints the id the render gives that conversation.
     #[test]
     fn an_attachment_is_its_conversations_row() {
         let attachment = ConversationAttachmentRow::pk_recipe("c1", "f1");
-        let conversation = crate::render::ids::conversation("src", "c1").uuid;
+        let conversation = NodeName::from(datalib_etl_claude::ids::conversation("src", "c1"));
         let render = ClaudeRender {
             max_project_doc_bytes: None,
         };
-        let item = |table, id| render.item_of_entity("src", table, id);
+        let item = |table, id| render.nodes_of_record("src", table, id).pop();
         assert_eq!(
             item("claude_attachments", &attachment),
             Some(conversation.clone())
         );
         assert_eq!(item("conversations", "c1"), Some(conversation));
+        assert_eq!(
+            item("cowork_sessions", "cse_1"),
+            Some(datalib_etl_claude::ids::conversation("src", "cse_1").into())
+        );
         assert_eq!(item("project_docs", "d1"), None);
         assert_eq!(item("claude_attachments", "no-separator"), None);
     }

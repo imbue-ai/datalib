@@ -1,7 +1,7 @@
 """The provider contract, checked against every render provider's TNG store.
 
-`docs/dev/plans/one_mode.md` §"Layer 2: the provider contract". The one
-clause worth a machine check is the hard one: *the changed set is
+`docs/dev/data_architecture_parse_and_render.md` §"Incremental equals
+cold". The clause worth a machine check is the hard one: *the changed set is
 complete* — for any change to the raw store, every document whose output
 differs is one the provider's diff scan names. A miss is silent (the run
 succeeds, the document is simply old), which is why it gets a test and
@@ -32,7 +32,6 @@ exactly the shipped code.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -218,8 +217,8 @@ KNOWN_GAPS: dict[str, str] = {
     # A chat's uuid is minted from its jid's string, which the edit
     # changes in place, and the chat also looks up `wa_db_contacts` by
     # that string. The re-keyed chat therefore reads different lookup
-    # keys from the old one, so not every row the old bucket was built
-    # from is read by a bucket this run built, no row was removed, and
+    # keys from the old one, so not every row the old render unit was built
+    # from is read by a render unit this run built, no row was removed, and
     # the driver keeps the old chat's documents with a `no_document`
     # warning beside the new ones. Upstream never rewrites a jid row's
     # string; it is the chat's identity.
@@ -258,6 +257,12 @@ class RenderContractTest(unittest.TestCase):
         # Inherited by the driver, every step it spawns, and the doltlite
         # shell: see `_POOL_ACQUIRE_SECS`.
         os.environ["DATALIB_POOL_ACQUIRE_SECS"] = str(_POOL_ACQUIRE_SECS)
+        os.environ["DATALIB_CHILD_ENV"] = ",".join(
+            filter(
+                None,
+                [os.environ.get("DATALIB_CHILD_ENV"), "DATALIB_POOL_ACQUIRE_SECS"],
+            )
+        )
         cls.workspace = cls.tmp / "sync_workspace"
         cls.workspace.mkdir(parents=True, exist_ok=True)
         # Bazel fails a sharded test whose runner never touched this.
@@ -327,35 +332,31 @@ class RenderContractTest(unittest.TestCase):
 
     def _render_step(self, data_root: Path, group: str) -> str | None:
         """One `datalib-step render_markdown` for `group`, as the runner
-        would invoke it: the group's type and the step's params from the
-        generated config, its ingest tree as the one input. `None` on
-        success, else the step's error line — a provider may refuse a
-        raw state on purpose (an enum value it does not know), and the
-        contract then only asks that cold refuse it the same way."""
+        would invoke it, in its data root: the group's type and the
+        step's params from the generated config, its ingest tree as the
+        one input. `None` on success, else the step's error line — a
+        provider may refuse a raw state on purpose (an enum value it does
+        not know), and the contract then only asks that cold refuse it
+        the same way."""
         gtype = next(g["type"] for g in self.config["groups"] if g["id"] == group)
         step = next(
-            s
-            for s in self.config["steps"]
-            if s["group"] == group and s["function"] == "render_markdown"
+            s for s in self.config["steps"] if s["id"] == f"{group}/render_markdown"
         )
         env = {
             **os.environ,
             "DATALIB_POOL_ACQUIRE_SECS": str(_POOL_ACQUIRE_SECS),
             "DATALIB_DAG_DATA_ROOT": str(data_root),
             "DATALIB_DAG_STEP": f"{group}/render_markdown",
-            "DATALIB_DAG_GROUP": group,
-            "DATALIB_DAG_GROUP_TYPE": gtype,
-            "DATALIB_DAG_FUNCTION": "render_markdown",
             "DATALIB_DAG_INPUTS": f"{group}/ingest",
             "DATALIB_DAG_NOW": self.now,
         }
-        argv = [str(self.cwd / self.step_bin)]
         if step.get("params"):
-            params_file = data_root / f"{group}.render.params.json"
-            params_file.write_text(json.dumps(step["params"]))
-            argv += ["--params-file", str(params_file)]
+            env["DATALIB_DAG_PARAMS"] = json.dumps(step["params"])
+        argv = [str(self.cwd / self.step_bin), "run", "render_markdown", gtype]
         try:
-            result = _run(argv, cwd=str(self.cwd), env=env, timeout=_SPAWN_TIMEOUT_SECS)
+            result = _run(
+                argv, cwd=str(data_root), env=env, timeout=_SPAWN_TIMEOUT_SECS
+            )
         except subprocess.TimeoutExpired as hung:
             self.fail(
                 f"datalib-step render_markdown for {group} hung for "
@@ -647,8 +648,8 @@ class RenderContractTest(unittest.TestCase):
     # ── the render store, logically ─────────────────────────────────
 
     _DUMPED_TABLES = (
-        "markdowns",
-        "grid_rows",
+        "node_renders",
+        "datalib_nodes",
         "edges",
         "problems",
         "render_cursor",
@@ -686,41 +687,24 @@ class RenderContractTest(unittest.TestCase):
 
     def _logical_dump(self, source_dir: Path) -> dict[str, list[str]]:
         """Every row the provider wrote to the render store, minus the
-        volatile stamps, plus the `.md` tree as (path, digest) — the
-        content two renders of one raw store must agree on. Datalib's own
-        storage report is left out: it carries a byte-count history, so
-        it is a function of the run, not of the raw store. One doltlite
+        volatile stamps — its documents among them, as `sections`,
+        `folds` and `node_renders` — the content two renders of one raw
+        store must agree on. One doltlite
         invocation for all the tables: spawning the shell is what this
         test's runtime is made of."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
         out: dict[str, list[str]] = {}
-        storage: set[str] = set()
         if db.is_file():
-            storage = set(
-                self._rows(db, "SELECT md_path FROM markdowns WHERE kind = 'storage';")
-            )
             selects = []
             for t, cols in self._render_columns(db).items():
                 keep = [c for c in cols if c not in _VOLATILE.get(t, ())]
                 if not keep:
                     continue
-                where = " WHERE provider <> 'datalib'" if "provider" in cols else ""
                 selects.append(
-                    f"SELECT '#{t}'; SELECT {', '.join(keep)} FROM {t}{where} "
+                    f"SELECT '#{t}'; SELECT {', '.join(keep)} FROM {t} "
                     f"ORDER BY {', '.join(keep)};"
                 )
             out = self._split_by_sentinel(self._rows(db, " ".join(selects)))
-        files = []
-        root = source_dir / "render_markdown"
-        for p in sorted(root.rglob("*")):
-            if (
-                p.is_file()
-                and p.suffix == ".md"
-                and str(p.relative_to(source_dir.parent)) not in storage
-            ):
-                digest = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
-                files.append(f"{p.relative_to(root)} {digest}")
-        out["files"] = files
         return out
 
     def _diff(self, want: dict[str, list[str]], got: dict[str, list[str]]) -> str:
@@ -738,9 +722,9 @@ class RenderContractTest(unittest.TestCase):
     def _sources(self) -> list[str]:
         """Groups with a render step and a doltlite raw store."""
         rendered = {
-            s["group"]
+            s["id"].split("/")[0]
             for s in self.config["steps"]
-            if s["function"] == "render_markdown"
+            if s["id"].split("/", 1)[1:] == ["render_markdown"]
         }
         return sorted(
             g
@@ -769,12 +753,14 @@ class RenderContractTest(unittest.TestCase):
         self, tag: str, source: str, ingest_from: Path, *, with_render_store: bool
     ) -> Path:
         """A data root holding one source: its ingest tree copied from
-        `ingest_from`, and its render store from the pipeline's workspace
-        or none at all."""
+        `ingest_from`, its render store from the pipeline's workspace or
+        none at all, and the workspace's `inputs/`, where the config names
+        the files a source reads (a PDF's render reads them again)."""
         root = self.tmp / "contract" / tag
         if root.exists():
             shutil.rmtree(root)
         (root / source).mkdir(parents=True)
+        (root / "inputs").symlink_to(self.workspace / "inputs")
         shutil.copytree(ingest_from, root / source / "ingest")
         if with_render_store:
             shutil.copytree(
@@ -784,22 +770,22 @@ class RenderContractTest(unittest.TestCase):
         return root
 
     class Readers(NamedTuple):
-        """What the render store declares about one raw row: the buckets
+        """What the render store declares about one raw row: the render units
         that read it (`None` when the provider has declared nothing for
         the table — its scan is on its own then), how many documents
-        those buckets hold, and how many documents the last render
+        those render units hold, and how many documents the last render
         wrote, off its commit message — the only trace, since an
         unchanged rewrite leaves no diff."""
 
-        buckets: list[str] | None
+        render_units: list[str] | None
         documents: int
         rendered: int | None
 
     def _readers_of(self, source_dir: Path, table: str, row_id: str) -> Readers:
         """One spawn for all three: this runs twice per one-row mutation."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
-        buckets_sql = (
-            "SELECT DISTINCT bucket_key FROM render_inputs "
+        render_units_sql = (
+            "SELECT DISTINCT render_unit_key FROM render_inputs "
             f"WHERE input_table = '{table}' AND input_id IN ('{row_id}', '*')"
         )
         got = self._split_by_sentinel(
@@ -807,16 +793,17 @@ class RenderContractTest(unittest.TestCase):
                 db,
                 f"SELECT '#declared'; SELECT COUNT(*) FROM render_inputs "
                 f"WHERE input_table = '{table}'; "
-                f"SELECT '#buckets'; {buckets_sql}; "
-                f"SELECT '#documents'; SELECT COUNT(*) FROM markdowns "
-                f"WHERE bucket_key IN ({buckets_sql}); "
+                f"SELECT '#render_units'; {render_units_sql}; "
+                f"SELECT '#documents'; SELECT COUNT(*) FROM node_renders r "
+                "JOIN datalib_nodes g ON g.uuid = r.uuid AND g.is_document = 1 "
+                f"WHERE r.render_unit_key IN ({render_units_sql}); "
                 "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1;",
             )
         )
         log = got["log"]
         m = re.match(r"render \S+: (\d+) document\(s\)", log[0]) if log else None
         return self.Readers(
-            buckets=None if got["declared"][0] == "0" else got["buckets"],
+            render_units=None if got["declared"][0] == "0" else got["render_units"],
             documents=int(got["documents"][0]),
             rendered=int(m.group(1)) if m else None,
         )
@@ -865,16 +852,16 @@ class RenderContractTest(unittest.TestCase):
             shutil.rmtree(inc)
             return False
         self._rows(db, f"SELECT dolt_commit('-Am', 'contract: {kind} {table}');")
-        # The buckets declared for the row and the documents under them
+        # The render units declared for the row and the documents under them
         # before the run; the edit may move a message into another
         # period, and an inserted row has readers only afterwards, so
-        # the count after the run — under whichever buckets declare the
+        # the count after the run — under whichever render units declare the
         # row then — is the other bound.
         readers = before = None
         if one_row is not None:
             declared = self._readers_of(inc / source, table, one_row)
-            if declared.buckets is not None:
-                readers, before = declared.buckets, declared.documents
+            if declared.render_units is not None:
+                readers, before = declared.render_units, declared.documents
         # What the store held before this run, for the insert: a copied
         # row that changes nothing in the output — an attachment edge no
         # payload points at, a reaction with no emoji row — was read by
@@ -908,13 +895,13 @@ class RenderContractTest(unittest.TestCase):
                     no_effect.append(f"{source}: {table}")
             elif readers is not None and before is not None and one_row is not None:
                 declared = self._readers_of(inc / source, table, one_row)
-                readers_after = declared.buckets or []
+                readers_after = declared.render_units or []
                 after, rendered = declared.documents, declared.rendered
                 lo, hi = min(before, after), max(before, after)
                 if rendered is None or not lo <= rendered <= hi:
                     failures.append(
                         f"{source}: {kind} {table}\n  one row changed; the store declared "
-                        f"{len(readers)} bucket(s) reading it, holding {before} document(s), "
+                        f"{len(readers)} render unit(s) reading it, holding {before} document(s), "
                         f"before the run and {len(readers_after)} holding {after} after; "
                         f"the run rendered {rendered}"
                     )

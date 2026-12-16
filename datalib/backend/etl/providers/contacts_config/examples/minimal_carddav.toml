@@ -1,21 +1,21 @@
-# Any other CardDAV server (iCloud, Nextcloud, Radicale, …). Register a
-# latchkey service for the server's host (`latchkey services register`),
-# then give it an app password with `latchkey auth set`.
+# Any other CardDAV server (iCloud, Nextcloud, Radicale, …), signed in through
+# a latchkey service registered for the server's host, with an app password.
 [[groups]]
 id = "contacts"
 name = "CardDAV Contacts"
 type = "contacts"
 
 [[steps]]
-group = "contacts"
-function = "ingest"
-command = "datalib-step"
+id = "contacts/ingest"
+command = "datalib-step run ingest contacts"
+network = "any"
 
 [steps.params.carddav]
 server_url = "https://cloud.example.com/remote.php/dav/"
 
 [[steps]]
-group = "contacts"
-function = "render_markdown"
-command = "datalib-step"
+id = "contacts/render_markdown"
+command = "datalib-step run render_markdown contacts"
+network = "any"
 inputs = ["contacts/ingest"]
+reads = "pinned"

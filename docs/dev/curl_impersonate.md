@@ -1,6 +1,6 @@
 # The impersonating curl
 
-Some of the hosts datalib mirrors — `claude.ai` and `chatgpt.com`
+Some of the hosts Datalib mirrors — `claude.ai` and `chatgpt.com`
 among them — sit behind Cloudflare's bot wall, which rejects any client
 whose TLS handshake does not look like a browser's. A stock `curl` gets
 a `403` with `cf-mitigated: challenge`, whatever cookies it carries. So
@@ -17,25 +17,38 @@ The two binaries involved are built and released by
 [`imbue-ai/latchkey-curl-shims`](https://github.com/imbue-ai/latchkey-curl-shims);
 its README is the reference for what each does, how the impersonator is
 built from source, and how its upstream pin is bumped. This page is
-about how datalib consumes that release and what in this tree depends
+about how Datalib consumes that release and what in this tree depends
 on the two names.
 
 ## The three pieces
 
 | | |
 |---|---|
-| `latchkey-curl-router` | The `curl` that `LATCHKEY_CURL` points at. An invocation carrying the private `X-Imbue-Impersonate` header is rewritten — that header and the caller's browser-identity headers (`User-Agent`, `Accept-Encoding`, `Accept-Language`, client hints, `Sec-Fetch-*`) dropped, `--noproxy '*' --impersonate <profile>` put in front — and handed to the impersonating curl; anything else goes to the system curl untouched. The reply is handed on as the server sent it, compressed the way Chrome asked for, so the caller passes `--compressed` to decode it; datalib does. It can also send a request out through the latchkey gateway on the user's own computer, chosen by URL from the file `LATCHKEY_DESKTOP_PROXY_CONFIG` names; datalib plays no part in that decision. |
+| `latchkey-curl-router` | The `curl` that `LATCHKEY_CURL` points at. An invocation carrying the private `X-Imbue-Impersonate` header is rewritten — that header and the caller's browser-identity headers dropped (`User-Agent`, `Accept-Encoding`, `Accept-Language`, the `sec-ch-ua*` client hints, `Sec-Fetch-*`, `Upgrade-Insecure-Requests`, `Priority`), `--impersonate <profile>` put in front — and handed to the impersonating curl; anything else goes to the system curl untouched. latchkey hands it its arguments in a config file, `[-q] --config /dev/fd/3` ([`latchkey.md`](latchkey.md) §"Credentials stay off command lines"), and the router reads that file back, routes by it, and hands the curl it picks a config file of its own the same way. It honours `HTTP(S)_PROXY` on an impersonated request as on any other. It can also send a request out through the latchkey gateway on the user's own computer, chosen by service from the file `LATCHKEY_DESKTOP_PROXY_CONFIG` names; Datalib plays no part in that decision. |
 | `curl-impersonate` | Upstream `curl-impersonate`, unmodified. It ships next to the router in every release tarball and in the app bundle, and the router finds it only as a sibling of that exact name. **On its own it does not impersonate**: without `--impersonate` it is a plain curl 8.x and gets the same `403` as one. |
-| `DATALIB_IMPERSONATE_PROFILE` | The `--impersonate` target when the marker's value does not name one, default `chrome150`. datalib sends the value `1`, which means this default; `X-Imbue-Impersonate: chrome131` would select that profile. Either is passed through as-is; a name curl-impersonate does not know fails the request with exit 43 and a message naming a valid one. |
+| `DATALIB_IMPERSONATE_PROFILE` | The `--impersonate` target, default `chrome150`. A profile named in the marker (`X-Imbue-Impersonate: chrome131`) wins over it; Datalib sends `1`, which means the default. Passed through as-is; a name curl-impersonate does not know fails the request with exit 43 and a message naming a valid one. The router reads it from the environment it is started with, which under a sync holds it only when the config's `[env]` or the step's own `env` sets it, or `DATALIB_CHILD_ENV` names it. |
+
+This table describes the router this tree pins (`LATCHKEY_CURL_SHIMS_RELEASE`,
+below), which is the one the desktop app and a local run use. A request
+sent through a latchkey gateway (`LATCHKEY_GATEWAY` set) meets the router
+on the gateway's machine instead, which this tree does not pin. The router
+hands the reply on as the server sent it and leaves the decoding to its
+caller, so Datalib passes `--compressed` beside the marker on every
+impersonated request.
+
+A router older than v0.8.0 reads only the command line. Behind latchkey
+3.28 or later it finds no marker there, so a marked request goes to the
+system curl with the marker still on it, and Cloudflare answers `403`.
 
 Only the router understands the marker header, so **point
 `LATCHKEY_CURL` at the router, never at the impersonator directly.**
 Pointing it at the impersonator gives you a plain curl that forwards
 the marker header to the third party. Leaving `LATCHKEY_CURL` unset is
-usually right: `datalib_etl_web::latchkey::ensure_curl_router` takes
+usually right: `datalib_etl_web::latchkey::curl_router` takes
 `DATALIB_CURL_ROUTER` if set, else finds the router in bazel's
-runfiles, next to the running binary, or on `PATH`, and points
-`LATCHKEY_CURL` at it (not in `LATCHKEY_GATEWAY` mode).
+runfiles, next to the running binary, or on `PATH`, and
+`latchkey_command` sets `LATCHKEY_CURL` to it on each `latchkey` it
+starts (not in `LATCHKEY_GATEWAY` mode).
 
 To make one hand-run request impersonate, pass the marker yourself:
 
@@ -58,8 +71,15 @@ signed through Sigstore and stored with that repo) tying its bytes to
 the workflow, commit and run that produced it:
 
 ```sh
-gh attestation verify latchkey-curl-shims-<triple>.tar.gz -R imbue-ai/latchkey-curl-shims
+gh attestation verify latchkey-curl-shims-<triple>.tar.gz -R imbue-ai/latchkey-curl-shims \
+    --signer-workflow imbue-ai/latchkey-curl-shims/.github/workflows/release.yml \
+    --source-ref refs/tags/<tag>
 ```
+
+Pass `--source-ref` with the tag you are pinning. Without it the
+command also accepts an attestation that a `workflow_dispatch` run of
+any branch made, and that branch's `release.yml` need not be the one
+on `main`.
 
 In this tree:
 
@@ -72,10 +92,17 @@ In this tree:
    consumer names: the runfiles of `datalib_etl_web` (so every web
    source's tests have both), `//datalib/backend:dist`, release
    staging, the Tauri sidecar list and the Docker image.
+3. `.github/workflows/curl-shims.yml` runs `tools/check_curl_shims.py`
+   every day and on every PR that touches `MODULE.bazel`. It downloads
+   the pinned release's `x86_64-unknown-linux-gnu` tarball, checks it
+   against the sha256 here, reads from its `SOURCE` file which upstream
+   curl-impersonate commit it was built from, and runs that repo's
+   `scripts/check_upstream.py` on that commit: every library it bundles
+   is looked up in curl's `vuln.json`, NVD and OSV. A vulnerability the
+   shims repo's `curl-impersonate/accepted-vulnerabilities.txt` does not
+   accept turns it red, and a red daily run opens an issue here.
 
-Nothing here is compiled. The repo's old `curl-impersonate-v*` tags
-are ignored by `tools/workspace_status.sh` when it derives datalib's
-own version.
+Nothing here is compiled.
 
 ## Bumping the pin
 
@@ -83,15 +110,25 @@ When `latchkey-curl-shims` publishes a new release — a newer Chrome
 profile, a router change:
 
 1. Download the six tarballs and `SHA256SUMS` from the release, check
-   the sums, and run `gh attestation verify` on each tarball (above).
-   The sha256s in `MODULE.bazel` are what every later build trusts, so
-   this is the moment to be sure they name attested bytes.
+   the sums, and run `gh attestation verify` on each tarball with
+   `--source-ref refs/tags/<tag>` (above). The sha256s in `MODULE.bazel`
+   are what every later build trusts, so this is the moment to be sure
+   they name attested bytes.
 2. Set `LATCHKEY_CURL_SHIMS_RELEASE` in `MODULE.bazel` to the new tag
    and copy the six sha256s in.
 3. `bazelisk build //third-party/latchkey-curl-shims` and run one
    impersonating request (above) to see it work.
 4. If the release changed the default profile, nothing here needs to
-   follow: `DATALIB_IMPERSONATE_PROFILE` is only an override.
+   follow: `DATALIB_IMPERSONATE_PROFILE` is only an override, and one a
+   sync passes on only from the config's `[env]` or `DATALIB_CHILD_ENV`.
+5. Read the router's source at the new tag against §"The three pieces"
+   and correct that section, which says what the pinned release does.
+
+**The impersonator resolves names with c-ares**, not the system resolver
+(upstream v2.3.0 and later). A host only the system resolver can find
+(mDNS, a VPN's per-domain resolver on macOS) may not resolve for an
+impersonated request. Most sources that impersonate are public hosts, but
+a self-hosted GitLab behind a VPN is not.
 
 The names are the contract. If a release ever renames a binary, the
 sibling lookups in `datalib/backend/etl/web/src/latchkey.rs` and the copy

@@ -6,60 +6,21 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use datalib_etl::processor::{DataProcessor, PlanContext};
-use datalib_etl_render::processor::RenderProcessor;
-use datalib_source_common::{Defaults, DownloadParams, Reach};
+use datalib_etl::processor::PlanContext;
 
+use crate::planned_source::{Phase, PlannedSource, Processors};
 use crate::source_type::SourceType;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    Ingest,
-    Render,
-}
-
-/// A normalized, planned source: the per-wave processors plus the
-/// resolved envelope facts the step driver needs.
-pub struct PlannedSource {
-    pub name: String,
-    pub source_type: SourceType,
-    /// The raw store: the ingest step's own tree, or for a render the
-    /// tree its input names.
-    pub raw_path: PathBuf,
-    /// Whether the method the ingest step's params hold reaches a live
-    /// origin or reads files on disk. `None` for a render.
-    pub reach: Option<Reach>,
-    /// Resolved rate-limit give-up bounds for the ingest wave.
-    pub download_params: DownloadParams,
-    pub processors: Wave,
-}
-
-/// A planned source's processors, which are of a different type per
-/// phase: download and render no longer share a trait, because they no
-/// longer share a run context.
-pub enum Wave {
-    Ingest(Vec<Box<dyn DataProcessor>>),
-    Render(Vec<Box<dyn RenderProcessor>>),
-}
-
-impl Wave {
-    pub fn len(&self) -> usize {
-        match self {
-            Wave::Ingest(p) => p.len(),
-            Wave::Render(p) => p.len(),
-        }
-    }
-}
-
-impl std::fmt::Debug for PlannedSource {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PlannedSource")
-            .field("name", &self.name)
-            .field("source_type", &self.source_type)
-            .field("raw_path", &self.raw_path)
-            .field("processors", &self.processors.len())
-            .finish_non_exhaustive()
-    }
+/// What a download that no longer runs plans (`Processors::Kept`), or why
+/// `source_type` cannot keep what it has without its inputs.
+fn kept(source_type: SourceType) -> Result<Processors> {
+    anyhow::ensure!(
+        !source_type.renders_files_where_they_lie(),
+        "a {source_type} source keeps a fingerprint of each file, not its bytes, and reads \
+         the file itself when it renders, so `common.download = false` cannot keep it without \
+         its folder; leave the download on and keep the folder"
+    );
+    Ok(Processors::Kept)
 }
 
 /// `raw_dir` is the raw store this plan is about: for [`Phase::Ingest`]
@@ -92,6 +53,7 @@ pub fn plan(
     for path in crate::methods::drop_inert_params(&mut source) {
         tracing::warn!(source = %name, "`{path}` has no effect; delete it from the config");
     }
+    let params = source.clone();
     // Read before `source` is handed to serde: which of the provider's
     // declared methods these params hold. Judged after `validate`, so a
     // misspelled table is reported as the unknown field it is.
@@ -99,9 +61,9 @@ pub fn plan(
 
     // Each arm names two crates, because a provider is two crates: the
     // download half and the `_render` half that links `datalib_schema`.
-    // A provider's two waves are its `plan_ingest` / `plan_render`
-    // pair; which *method* runs is the provider's own reading of its
-    // params.
+    // A provider's two steps' processors come from its `plan_ingest` /
+    // `plan_render` pair; which *method* runs is the provider's own
+    // reading of its params.
     macro_rules! arm {
         ($cfgty:ty, $rcfgty:ty, $dlp:ident, $rnp:ident) => {{
             let ctx = PlanContext {
@@ -112,9 +74,6 @@ pub fn plan(
                     let mut cfg: $cfgty = serde_json::from_value(source).with_context(|| {
                         format!("parse the params as a {source_type} download config")
                     })?;
-                    // No global `defaults:` stanza in DAG mode (each step
-                    // is self-contained): fold the built-in defaults only.
-                    cfg.common.fold_defaults(&Defaults::default());
                     cfg.common.resolve_paths(raw_dir.clone());
                     cfg.validate()
                         .with_context(|| format!("source {name:?} (type={source_type})"))?;
@@ -127,7 +86,12 @@ pub fn plan(
                         raw_path,
                         reach: Some(reach),
                         download_params,
-                        processors: Wave::Ingest($dlp::processor::plan_ingest(ctx, cfg)?),
+                        params,
+                        processors: if cfg.common.download {
+                            Processors::Ingest($dlp::processor::plan_ingest(ctx, cfg)?)
+                        } else {
+                            kept(source_type)?
+                        },
                     }
                 }
                 Phase::Render => {
@@ -147,15 +111,16 @@ pub fn plan(
                         reach: None,
                         // Rate-limit bounds are download-only machinery.
                         download_params: Default::default(),
-                        processors: Wave::Render($rnp::processor::plan_render(ctx, cfg)?),
+                        params,
+                        processors: Processors::Render($rnp::processor::plan_render(ctx, cfg)?),
                     }
                 }
             }
         }};
     }
 
-    // A source that renders nothing: it plans an ingest wave and an
-    // empty render one. The render config is still parsed, so a typo in
+    // A source that renders nothing: it plans ingest processors and no
+    // render processors. The render config is still parsed, so a typo in
     // a render step's params is still rejected rather than ignored.
     macro_rules! ingest_only {
         ($cfgty:ty, $rcfgty:ty, $dlp:ident) => {{
@@ -167,7 +132,6 @@ pub fn plan(
                     let mut cfg: $cfgty = serde_json::from_value(source).with_context(|| {
                         format!("parse the params as a {source_type} download config")
                     })?;
-                    cfg.common.fold_defaults(&Defaults::default());
                     cfg.common.resolve_paths(raw_dir.clone());
                     cfg.validate()
                         .with_context(|| format!("source {name:?} (type={source_type})"))?;
@@ -177,7 +141,12 @@ pub fn plan(
                         raw_path: cfg.common.raw_path().to_path_buf(),
                         reach: Some(crate::methods::reach_or_refuse(source_type, &held)?),
                         download_params: cfg.common.download_params.clone(),
-                        processors: Wave::Ingest($dlp::processor::plan_ingest(ctx, cfg)?),
+                        params,
+                        processors: if cfg.common.download {
+                            Processors::Ingest($dlp::processor::plan_ingest(ctx, cfg)?)
+                        } else {
+                            kept(source_type)?
+                        },
                     }
                 }
                 Phase::Render => {
@@ -191,7 +160,8 @@ pub fn plan(
                         raw_path: cfg.common.raw_path().to_path_buf(),
                         reach: None,
                         download_params: Default::default(),
-                        processors: Wave::Render(Vec::new()),
+                        params,
+                        processors: Processors::Render(Vec::new()),
                     }
                 }
             }
@@ -218,6 +188,18 @@ pub fn plan(
             datalib_etl_slack_config::SlackRenderConfig,
             datalib_etl_slack,
             datalib_etl_slack_render
+        ),
+        SourceType::Discord => arm!(
+            datalib_etl_discord_config::DiscordConfig,
+            datalib_etl_discord_config::DiscordRenderConfig,
+            datalib_etl_discord,
+            datalib_etl_discord_render
+        ),
+        SourceType::GoogleChat => arm!(
+            datalib_etl_google_chat_config::GoogleChatConfig,
+            datalib_etl_google_chat_config::GoogleChatRenderConfig,
+            datalib_etl_google_chat,
+            datalib_etl_google_chat_render
         ),
         SourceType::Github => arm!(
             datalib_etl_github_config::GithubConfig,
@@ -279,6 +261,12 @@ pub fn plan(
             datalib_etl_google_takeout,
             datalib_etl_google_takeout_render
         ),
+        SourceType::BabyConnect => arm!(
+            datalib_etl_baby_connect_config::BabyConnectConfig,
+            datalib_etl_baby_connect_config::BabyConnectRenderConfig,
+            datalib_etl_baby_connect,
+            datalib_etl_baby_connect_render
+        ),
         SourceType::Airvisual => arm!(
             datalib_etl_airvisual_config::AirvisualConfig,
             datalib_etl_airvisual_config::AirvisualRenderConfig,
@@ -289,6 +277,12 @@ pub fn plan(
             datalib_etl_media_config::MediaConfig,
             datalib_etl_media_config::MediaRenderConfig,
             datalib_etl_media
+        ),
+        SourceType::Markdown => arm!(
+            datalib_etl_markdown_config::MarkdownConfig,
+            datalib_etl_markdown_config::MarkdownRenderConfig,
+            datalib_etl_markdown,
+            datalib_etl_markdown_render
         ),
         SourceType::Pdf => arm!(
             datalib_etl_pdf_config::PdfConfig,
@@ -344,16 +338,23 @@ pub fn plan(
             datalib_etl_sms_backup_restore,
             datalib_etl_sms_backup_restore_render
         ),
+        SourceType::Granola => arm!(
+            datalib_etl_granola_config::GranolaConfig,
+            datalib_etl_granola_config::GranolaRenderConfig,
+            datalib_etl_granola,
+            datalib_etl_granola_render
+        ),
         SourceType::Todoist => arm!(
             datalib_etl_todoist_config::TodoistConfig,
             datalib_etl_todoist_config::TodoistRenderConfig,
             datalib_etl_todoist,
             datalib_etl_todoist_render
         ),
-        SourceType::Lightroom => ingest_only!(
+        SourceType::Lightroom => arm!(
             datalib_etl_lightroom_config::LightroomConfig,
             datalib_etl_lightroom_config::LightroomRenderConfig,
-            datalib_etl_lightroom
+            datalib_etl_lightroom,
+            datalib_etl_lightroom_render
         ),
         SourceType::Linear => ingest_only!(
             datalib_etl_linear_config::LinearConfig,
@@ -366,10 +367,11 @@ pub fn plan(
             datalib_etl_apple_messages,
             datalib_etl_apple_messages_render
         ),
-        SourceType::ApplePhotos => ingest_only!(
+        SourceType::ApplePhotos => arm!(
             datalib_etl_apple_photos_config::ApplePhotosConfig,
             datalib_etl_apple_photos_config::ApplePhotosRenderConfig,
-            datalib_etl_apple_photos
+            datalib_etl_apple_photos,
+            datalib_etl_apple_photos_render
         ),
         SourceType::GoogleDrive => arm!(
             datalib_etl_google_drive_config::GoogleDriveConfig,
@@ -377,10 +379,10 @@ pub fn plan(
             datalib_etl_google_drive,
             datalib_etl_google_drive_render
         ),
-        SourceType::Fsindex => ingest_only!(
-            datalib_etl_fsindex_config::FsindexConfig,
-            datalib_etl_fsindex_config::FsindexRenderConfig,
-            datalib_etl_fsindex
+        SourceType::FileInventory => ingest_only!(
+            datalib_etl_file_inventory_config::FileInventoryConfig,
+            datalib_etl_file_inventory_config::FileInventoryRenderConfig,
+            datalib_etl_file_inventory
         ),
     })
 }
@@ -395,6 +397,8 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::Claude => datalib_etl_claude::processor::migrate(raw_dir).await,
         SourceType::Chatgpt => datalib_etl_chatgpt::processor::migrate(raw_dir).await,
         SourceType::Slack => datalib_etl_slack::processor::migrate(raw_dir).await,
+        SourceType::Discord => datalib_etl_discord::processor::migrate(raw_dir).await,
+        SourceType::GoogleChat => datalib_etl_google_chat::processor::migrate(raw_dir).await,
         SourceType::Github => datalib_etl_github::processor::migrate(raw_dir).await,
         SourceType::Gitlab => datalib_etl_gitlab::processor::migrate(raw_dir).await,
         SourceType::Notion => datalib_etl_notion::processor::migrate(raw_dir).await,
@@ -406,7 +410,9 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::Facebook => datalib_etl_facebook::processor::migrate(raw_dir).await,
         SourceType::GoogleTakeout => datalib_etl_google_takeout::processor::migrate(raw_dir).await,
         SourceType::Airvisual => datalib_etl_airvisual::processor::migrate(raw_dir).await,
+        SourceType::BabyConnect => datalib_etl_baby_connect::processor::migrate(raw_dir).await,
         SourceType::Media => datalib_etl_media::processor::migrate(raw_dir).await,
+        SourceType::Markdown => datalib_etl_markdown::processor::migrate(raw_dir).await,
         SourceType::Pdf => datalib_etl_pdf::processor::migrate(raw_dir).await,
         SourceType::Perseus => datalib_etl_perseus::processor::migrate(raw_dir).await,
         SourceType::Garmin => datalib_etl_garmin::processor::migrate(raw_dir).await,
@@ -418,19 +424,21 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::SmsBackupRestore => {
             datalib_etl_sms_backup_restore::processor::migrate(raw_dir).await
         }
+        SourceType::Granola => datalib_etl_granola::processor::migrate(raw_dir).await,
         SourceType::Todoist => datalib_etl_todoist::processor::migrate(raw_dir).await,
         SourceType::Lightroom => datalib_etl_lightroom::processor::migrate(raw_dir).await,
         SourceType::Linear => datalib_etl_linear::processor::migrate(raw_dir).await,
         SourceType::AppleMessages => datalib_etl_apple_messages::processor::migrate(raw_dir).await,
         SourceType::ApplePhotos => datalib_etl_apple_photos::processor::migrate(raw_dir).await,
         SourceType::GoogleDrive => datalib_etl_google_drive::processor::migrate(raw_dir).await,
-        SourceType::Fsindex => datalib_etl_fsindex::processor::migrate(raw_dir).await,
+        SourceType::FileInventory => datalib_etl_file_inventory::processor::migrate(raw_dir).await,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_source_common::Reach;
     use std::path::Path;
     use strum::VariantArray;
 
@@ -598,31 +606,28 @@ mod tests {
         .expect("dms = true with an allowlist is the supported shape");
     }
 
+    /// `period`, which cut a chat into months, does nothing now: a config
+    /// that sets it on either step it ever lived on still plans.
     #[test]
-    fn render_knobs_are_rejected_on_download_and_read_on_render() {
+    fn a_retired_period_is_dropped_on_either_step() {
         let td = tempfile::tempdir().unwrap();
-        // `period` used to live in the ingest table; the download
-        // planner points at its new home on the render step.
-        let err = plan(
-            "signal",
-            Phase::Ingest,
-            "signal",
-            raw_dir(td.path(), "signal", Phase::Ingest),
-            serde_json::json!({"backup": {"path": "/backups", "period": "day"}}),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("render step's params"), "{err}");
-
-        let rn = plan(
-            "signal",
-            Phase::Render,
-            "signal",
-            raw_dir(td.path(), "signal", Phase::Render),
-            serde_json::json!({"period": "day"}),
-        )
-        .unwrap();
-        assert_eq!(rn.processors.len(), 1);
+        for (phase, params) in [
+            (
+                Phase::Ingest,
+                serde_json::json!({"backup": {"path": "/backups", "period": "day"}}),
+            ),
+            (Phase::Render, serde_json::json!({"period": "day"})),
+        ] {
+            let planned = plan(
+                "signal",
+                phase,
+                "signal",
+                raw_dir(td.path(), "signal", phase),
+                params,
+            )
+            .unwrap();
+            assert_eq!(planned.processors.len(), 1);
+        }
     }
 
     /// The keys a source type's render config takes, `common` aside,
@@ -662,30 +667,38 @@ mod tests {
             params,
         )
         .unwrap();
-        let Wave::Render(processors) = planned.processors else {
+        let Processors::Render(processors) = planned.processors else {
             panic!("{source_type}: a render plan holds render processors");
         };
         crate::render::declared_render_params(&processors)
     }
 
     /// Every knob of every render config is a render param, so changing
-    /// it renders every document again. Beeper's `period` and claude's
-    /// `max_project_doc_bytes` were not, and changing one re-rendered only
+    /// it renders every document again. Claude's `max_project_doc_bytes`
+    /// was not, and changing it re-rendered only
     /// the documents whose raw rows moved (#1087). A knob added to a
     /// render config fails here until it has a row.
     #[test]
     fn every_render_knob_is_a_render_param() {
         use serde_json::json;
         let changed = [
-            ("beeper", json!({"period": "day"})),
+            (
+                "apple_photos",
+                json!({"library_path": "~/Pictures/Photos Library.photoslibrary"}),
+            ),
+            ("baby_connect", json!({"time_zone": "America/Los_Angeles"})),
             ("beeper", json!({"networks": ["signal"]})),
             ("claude", json!({"max_project_doc_bytes": 1000})),
             ("claude_code", json!({"max_tool_result_bytes": 1})),
             ("codex", json!({"max_tool_result_bytes": 1})),
             ("email", json!({"outlink_format": "gmail"})),
             ("email", json!({"only_render_labels": ["Inbox"]})),
+            ("lightroom", json!({"capture_time_zone": "Europe/Berlin"})),
+            (
+                "lightroom",
+                json!({"catalog_path": "/Pictures/Lightroom/Catalog.lrcat"}),
+            ),
             ("perseus", json!({"alignment_pairs": [["grc2", "eng2"]]})),
-            ("signal", json!({"period": "day"})),
         ];
         let mut knobs_seen = 0;
         for source_type in SourceType::VARIANTS.iter().map(|t| t.as_str()) {
@@ -709,8 +722,8 @@ mod tests {
     }
 
     /// An `ingest` step whose params hold none of its provider's methods
-    /// is refused at plan time, where `datalib-dag --check` sees it. A
-    /// step with no method used to plan an empty ingest wave and
+    /// is refused at plan time, where `datalib-pipeline check` sees it. A
+    /// step with no method used to plan no ingest processors and
     /// succeed, which read exactly like a working sync that found nothing.
     #[test]
     fn an_ingest_step_with_no_method_is_refused() {
@@ -742,6 +755,52 @@ mod tests {
         let err = format!("{err:#}");
         assert!(err.contains("unknown field"), "{err}");
         assert!(!err.contains("where the pdf data comes from"), "{err}");
+    }
+
+    /// `common.download = false` plans a download with nothing to run,
+    /// whatever its method names; left out, the download runs. A PDF
+    /// source, whose render reads its files where they lie, is refused.
+    #[test]
+    fn a_download_turned_off_in_its_params_plans_nothing_to_run() {
+        let td = tempfile::tempdir().unwrap();
+        let processors = |ty: &str, params| {
+            plan(
+                ty,
+                Phase::Ingest,
+                "s",
+                raw_dir(td.path(), "s", Phase::Ingest),
+                params,
+            )
+            .map(|p| p.processors)
+        };
+        let export = serde_json::json!({"path": "/gone"});
+        assert!(matches!(
+            processors("linkedin", serde_json::json!({"export": export})).unwrap(),
+            Processors::Ingest(_)
+        ));
+        assert!(matches!(
+            processors(
+                "linkedin",
+                serde_json::json!({"export": export, "common": {"download": true}})
+            )
+            .unwrap(),
+            Processors::Ingest(_)
+        ));
+        assert!(matches!(
+            processors(
+                "linkedin",
+                serde_json::json!({"export": export, "common": {"download": false}})
+            )
+            .unwrap(),
+            Processors::Kept
+        ));
+        let Err(err) = processors(
+            "pdf",
+            serde_json::json!({"fswalk": export, "common": {"download": false}}),
+        ) else {
+            panic!("a pdf source that does not download was planned");
+        };
+        assert!(format!("{err:#}").contains("keep the folder"), "{err:#}");
     }
 
     /// A config in the shape written before method tables — `sync`, or
@@ -822,7 +881,7 @@ mod tests {
 
     /// One `claude` type, two methods: `export` is file-backed, not
     /// render-only. It ingests the export at its `path` into the same
-    /// raw store `api` writes, so it plans a ingest wave like every
+    /// raw store `api` writes, so it plans ingest processors like every
     /// other file-backed source (issue #207).
     #[test]
     fn claude_export_plans_an_ingest_from_its_path() {
@@ -841,7 +900,7 @@ mod tests {
         assert_eq!(dl.reach, Some(Reach::Local));
         assert_eq!(dl.raw_path, td.path().join("claude-export/ingest"));
 
-        // …and its render wave reads that store, same as the API's.
+        // …and its render step reads that store, same as the API's.
         let rn = plan(
             "claude",
             Phase::Render,
@@ -875,7 +934,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         for (ty, params) in [
             ("media", serde_json::json!({"playlists": false})),
-            ("fsindex", serde_json::json!({})),
+            ("file_inventory", serde_json::json!({})),
         ] {
             let dl = plan(
                 ty,
@@ -975,8 +1034,8 @@ mod tests {
                 assert!(ty.item_table().is_none(), "{ty}: no render plan to check");
                 continue;
             };
-            let Wave::Render(processors) = planned.processors else {
-                panic!("{ty}: a render phase planned another wave");
+            let Processors::Render(processors) = planned.processors else {
+                panic!("{ty}: a render phase planned other than render processors");
             };
             assert_eq!(
                 processors.is_empty(),

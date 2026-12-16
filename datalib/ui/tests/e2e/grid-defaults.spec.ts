@@ -3,11 +3,11 @@
 // the app opens on tabs, so the defaults are checked there too.
 
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
-import { GRID, gridSettled, SEARCH_ROWS, type GridApi } from "./grid-helpers";
+import { GRID, shownTabName, untilGridLoaded, SEARCH_ROWS, type GridApi } from "./grid-helpers";
 
 async function total(request: APIRequestContext, q: string): Promise<number> {
   const r = await request.get(
-    `/applet/unified_document_index/search?q=${encodeURIComponent(q)}&limit=1`,
+    `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=1`,
   );
   expect(r.ok()).toBe(true);
   return ((await r.json()) as { total: number }).total;
@@ -28,23 +28,24 @@ async function expectDefaults(page: Page, request: APIRequestContext) {
   await expect(page.getByTestId("search-input")).toHaveAttribute("data-query", "is:document");
   await expect(page.locator(".grid-column .status")).toContainText(`(of ${documents})`);
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 15_000 });
-  await gridSettled(page);
+  await untilGridLoaded(page);
   const notDocuments = await page.evaluate(() =>
     (window as unknown as { __fwGridApi: GridApi }).__fwGridApi
       .rows()
       .filter((r) => r.is_document !== true),
   );
   expect(notDocuments).toEqual([]);
-  expect((await shownColumns(page)).slice(0, 2)).toEqual(["source_ref", "snippet"]);
+  // The TNG library has photos, so their Picture shows first.
+  expect((await shownColumns(page)).slice(0, 3)).toEqual(["image", "source_ref", "snippet"]);
 }
 
 /// Every message and tool call used to be a row of its own, with the
 /// text past the middle of the screen.
-test("the grid opens one row per document, Contents second", async ({ page, request }) => {
+test("the grid opens one row per document, Contents after Source", async ({ page, request }) => {
   await page.goto(GRID);
   await expectDefaults(page, request);
   // Named after what it is, not after the term it opens with.
-  await expect(page.locator(".ct-main .ct-card-title").first()).toHaveText("Search");
+  await expect(shownTabName(page)).toHaveText("Search");
 });
 
 /// The default is a term in the search bar, and deleting it shows every

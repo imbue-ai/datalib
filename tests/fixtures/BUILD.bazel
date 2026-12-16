@@ -1,26 +1,88 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("@py_pip//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load(":tng_source.bzl", "tng_source")
 
-# Surface this BUILD file as a data target so //tools:version_pins_test
-# can read the QMD_VERSION constant out of it at test time.
-# The two `make_*.py` generators are exported so the SQLite-mirror
-# fixture genrules (`//datalib/backend/etl/sqlite_mirror:tng_catalog`,
-# `//datalib/backend/etl/providers/apple_photos:tng_library`) can reach
-# them across the package boundary. They live here rather than beside
-# those crates because `tests/fixtures` is one of the three
-# PYTHON_LINT_ROOTS (see scripts/lint_repo.py) — and because AGENTS.md
-# scopes Python in this repo to exactly this: fixture / test-pipeline
-# tooling.
+# The vectors files beside the fixture's inference cache, named for the
+# model key each holds (`vector_file::name_of`).
+TEXT_VECTORS = "vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16"
+
+PICTURE_VECTORS = "vectors.embeddinggemma-2-Q8_0.49656034.1.f16"
+
+# The fixture's own clock (README.md §"Conventions"), which a sync of the
+# TNG library runs at.
+TNG_NOW = "2369-04-15T00:00:00+00:00"
+
+# `lay_tng_root.sh` and `quiet.sh` are exported for the genrule that
+# makes the curated stores, `//tests/fixtures/curated:tng`;
+# `library_sync_test.py` for the example libraries' tests under //examples.
 exports_files([
-    "BUILD.bazel",
-    "make_apple_messages_db.py",
-    "make_apple_photos_library.py",
-    "make_beeper_texts.py",
-    "make_lightroom_catalog.py",
+    "lay_tng_root.sh",
+    "library_sync_test.py",
+    "quiet.sh",
 ])
+
+# Every Python script a genrule runs is a py_binary, so it runs under the
+# interpreter MODULE.bazel pins, never the host's `python3`. The `make_*`
+# generators are reached from the packages whose fixtures they make
+# (`//datalib/backend/etl/sqlite_mirror:tng_catalog`, …). They live here
+# rather than beside those crates because `tests/fixtures` is one of the
+# three PYTHON_LINT_ROOTS (see scripts/lint_repo.py), and because
+# AGENTS.md scopes Python in this repo to exactly this: fixture and
+# test-pipeline tooling. The second element lists the scripts each one
+# imports.
+[
+    py_binary(
+        name = script,
+        srcs = [script + ".py"] + imported,
+        main = script + ".py",
+        visibility = ["//visibility:public"],
+    )
+    for script, imported in [
+        ("build_search_index", ["library_builder.py"]),
+        ("check_build_paths", []),
+        ("check_ingested", []),
+        ("check_store_shapes", []),
+        ("fixture_pictures", []),
+        ("grid_alone", []),
+        ("make_apple_mail_folder", []),
+        ("make_apple_messages_db", []),
+        ("make_beeper_texts", []),
+        ("make_lightroom_catalog", []),
+        ("make_sample_library", ["library_builder.py"]),
+        ("run_sync_pipeline", [
+            "library_builder.py",
+            "make_beeper_texts.py",
+            "sync_drivers.py",
+        ]),
+        ("sql_scans", []),
+        ("sync_one_source", ["sync_drivers.py"]),
+        ("tar_rendered", []),
+    ]
+]
+
+# What every made-up library shares on its way from fixture files to a
+# library a person opens (library_builder.py): the TNG corpus's tools and
+# the example libraries under //examples take it.
+py_library(
+    name = "library_builder",
+    srcs = ["library_builder.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["//tests/fixtures/curated:curated_client"],
+)
+
+# The Photos library's generator copies the Library of Congress pictures
+# beside it in as the JPEGs Photos draws (loc_photos/README.md).
+py_binary(
+    name = "make_apple_photos_library",
+    srcs = ["make_apple_photos_library.py"],
+    data = glob(["loc_photos/*.jpg"]),
+    main = "make_apple_photos_library.py",
+    visibility = ["//visibility:public"],
+)
 
 # This package's contribution to `//:python_sources` — glob can't cross a
 # package boundary, so the root filegroup can't reach these itself. See
@@ -31,80 +93,51 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-# qmd's three GGUF models, fetched by bazel (//third-party/qmd_models)
-# rather than downloaded by qmd at run time. Only `:materialize_tng_root`
-# takes all three: `:ingested_tng_qmd` embeds and nothing else, so it
-# names the embedding model alone rather than dragging 1.8 GB of inputs
-# it never opens through every action key.
-filegroup(
-    name = "qmd_models",
-    srcs = ["//third-party/qmd_models:all"],
+# Materialize a datalib data root from :ingested_tng and its search index
+# into a caller-provided directory. One script for `//datalib:dev_tng`
+# (interactive eyeballing) and the UI e2e suite (fixture setup), so the
+# two can't drift apart. It carries no model: each of the two lays the
+# embedding model out in a models folder of its own.
+sh_binary(
+    name = "materialize_tng_root",
+    srcs = ["materialize_tng_root.sh"],
+    data = [
+        "lay_tng_root.sh",
+        ":ingested_tng",
+        ":ingested_tng_search_index",
+        ":ingested_tng_pictures",
+        # TNG-themed scan tree dropped into the root as `file_inventory_scan/` — a
+        # directory the `file_inventory` (Unison-style) scanner can index. It's not
+        # rendered (file_inventory is extract-only), so it just sits in the root.
+        "//datalib/backend/etl/providers/file_inventory:tng_fixture",
+        # The generated config declares the `unified_grid_and_search_index` applet, and
+        # the gateway spawns it by the command written there. Naming the
+        # binary's runfiles path keeps that resolvable without a
+        # `binary_dir` or a PATH assumption.
+        "//datalib/backend/applets:datalib_applet",
+    ],
     visibility = ["//visibility:public"],
+    use_bash_launcher = True,
 )
-
-# Materialize a datalib data root from :ingested_tng + :ingested_tng_qmd
-# into a caller-provided directory. One script, two targets that differ
-# only in which models ride in the runfiles, so `//datalib:dev_tng`
-# (interactive eyeballing) and the UI e2e test (fixture setup) can't
-# drift apart:
-#
-#   materialize_tng_root             all three models — a root that
-#                                    holds what a real one does.
-#   materialize_tng_root_embed_only  the embedding model alone, for the
-#                                    e2e suite. The suite runs on the CI
-#                                    runner itself, so every runfile is
-#                                    downloaded from the remote cache
-#                                    before it starts, serially, after
-#                                    every other test has finished; the
-#                                    two models it never loads were
-#                                    1.8 GB of that. The suite sets
-#                                    DATALIB_QMD_MODELS_NO_FETCH so the
-#                                    applet reports them absent rather
-#                                    than fetching them.
-[
-    sh_binary(
-        name = name,
-        srcs = ["materialize_tng_root.sh"],
-        data = [
-            ":ingested_tng",
-            ":ingested_tng_qmd",
-            # TNG-themed scan tree dropped into the root as `fsindex_scan/` — a
-            # directory the `fsindex` (Unison-style) scanner can index. It's not
-            # rendered (fsindex is extract-only), so it just sits in the root.
-            "//datalib/backend/etl/providers/fsindex:tng_fixture",
-            # The generated config declares the `unified_document_index` applet, and
-            # the gateway spawns it by the command written there. Naming the
-            # binary's runfiles path keeps that resolvable without a
-            # `binary_dir` or a PATH assumption.
-            "//datalib/backend/applets:datalib_applet",
-        ] + models,
-        visibility = ["//visibility:public"],
-        deps = ["@bazel_tools//tools/bash/runfiles"],
-    )
-    for name, models in [
-        ("materialize_tng_root", [":qmd_models"]),
-        ("materialize_tng_root_embed_only", ["//third-party/qmd_models:embeddinggemma"]),
-    ]
-]
 
 # Cacheable, ingested-fixture artifact.
 #
 # `bazelisk build //tests/fixtures:ingested_tng` runs the full
 # pipeline (ingest -> render) against the checked-in TNG-themed source
-# JSON and emits five outputs:
+# JSON and emits these outputs:
 #
-#   * backend_index.doltlite_db -- the doltlite store the backend reads.
-#   * backend_search_terms.sqlite -- the terms file the grid_index step writes
-#                   beside it.
-#   * qmd.tar    -- the rendered conversation tree (markdown, each
-#                   source's indexed_markdown.doltlite_db, render
-#                   cursors, attachment blobs).
-#   * qmd_md.tar -- markdown alone, the sole input to :ingested_tng_qmd.
-#                   See tar_qmd.py for why the embedder gets its own
-#                   narrower archive.
-#   * config_body.toml -- every source as a render-only group plus the
-#                   two fan-ins, for materialize_tng_root.sh to declare
-#                   in the root it builds from the tars.
+#   * backend_index.sqlite -- the grid index the backend reads (plain SQLite),
+#                   its search terms included.
+#   * rendered.tar -- each source's render store
+#                   (indexed_markdown.doltlite_db, its render cursor
+#                   inside) and blob store.
+#   * rendered_md.tar -- every document's markdown as `datalib-step
+#                   markdown` exports it, for the UI's render preview.
+#   * config_body.toml -- the TNG library's config: every source, the
+#                   fan-ins and the embeds, for materialize_tng_root.sh to
+#                   finish with where the library's inputs are.
+#   * library.tar -- every source's raw stores, and the copies of the
+#                   files the file-reading sources read.
 
 filegroup(
     name = "source_json",
@@ -134,6 +167,11 @@ filegroup(
         "//datalib/backend/etl/providers/codex:tng_fixture",
         "//datalib/backend/etl/providers/calendar:tng_fixture",
         "//datalib/backend/etl/providers/google_drive:tng_fixture",
+        "//datalib/backend/etl/providers/discord:tng_fixture",
+        "//datalib/backend/etl/providers/google_chat:tng_fixture",
+        "//datalib/backend/etl/providers/granola:tng_fixture",
+        "//datalib/backend/etl/providers/markdown:tng_fixture",
+        "//datalib/backend/etl/providers/apple_photos:tng_library",
     ],
     visibility = ["//visibility:public"],
 )
@@ -142,16 +180,15 @@ filegroup(
 # the server the way the web client drives it: `datalib-http` on the
 # workspace, the config built with the Setup tab's endpoints and every
 # sync a `POST /api/requests` (sync_drivers.py). `:ingested_tng_test`
-# runs the same script through `datalib-dag`, so both doors are covered
+# runs the same script through `datalib-pipeline`, so both doors are covered
 # over the same fixture. The pipeline runs
 # every source's download+render step pair over the checked-in
 # fixtures and the index fan-in stacks the resulting render stores into
-# `backend_index.doltlite_db` (the doltlite chunk store is linked
-# statically via `//third-party/doltlite:sqlite3`, so no host `dolt`
-# install is required). This rule then tars the render_markdown tree into
-# qmd.tar.
+# `backend_index.sqlite` (doltlite is linked statically via
+# `//third-party/doltlite:sqlite3`, so no host `dolt` install is required). This rule then tars the render_markdown tree into
+# rendered.tar.
 # Tar packaging is *not* the pipeline binary's concern — it operates
-# at the layer of DB + qmd files.
+# at the layer of DB + rendered files.
 #
 # The pipeline binaries are `srcs`, not `tools`, on purpose. `tools` are
 # configured for the exec platform, which would build `datalib_step` — and
@@ -163,7 +200,8 @@ genrule(
     name = "ingested_tng",
     srcs = [
         ":source_json",
-        "//datalib/backend/dag:datalib_dag_bin",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
+        "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/http:datalib_http_bin",
         # CLI that converts the signal TNG JSON spec into an encrypted
@@ -179,32 +217,43 @@ genrule(
         # emits no download step and renders over the store this binary
         # writes.
         "//datalib/backend/etl/providers/yolink:yolink_make_fixture",
-        # Reads the index back for check_ingested.py.
+        # Reads the stores back for check_ingested.py and
+        # check_build_paths.py.
         "//third-party/doltlite:doltlite",
+        # No embedding model: the sync runs no `embed`, and with fetching
+        # off, a step that reached for the model would fail the build.
     ],
     outs = [
-        "ingested/backend_index.doltlite_db",
-        "ingested/backend_search_terms.sqlite",
-        "ingested/qmd.tar",
-        "ingested/qmd_md.tar",
+        "ingested/backend_index.sqlite",
+        "ingested/rendered.tar",
+        "ingested/rendered_md.tar",
         "ingested/time_series.tar",
         "ingested/config_body.toml",
+        "ingested/library.tar",
+        "ingested/sql_scans.jsonl",
+        "ingested/store_indexes.jsonl",
     ],
     tools = [
-        "check_ingested.py",
-        "make_beeper_texts.py",
+        ":check_build_paths",
+        ":check_ingested",
+        ":check_store_shapes",
+        ":grid_alone",
+        ":run_sync_pipeline",
+        ":sql_scans",
+        ":tar_rendered",
         "quiet.sh",
-        "run_sync_pipeline.py",
-        "sync_drivers.py",
-        "tar_qmd.py",
     ],
     cmd = " && ".join([
         " ".join([
+            # The runner runs inside Bazel's sandbox here, and macOS
+            # cannot start a step's sandbox inside it (docs/dev/testing.md
+            # §"Tests run with no network").
+            "DATALIB_OUTER_SANDBOX=1",
             # The sync's event stream goes to a log, printed only on
             # failure; see quiet.sh.
             "$(execpath quiet.sh) $(RULEDIR)/sync.log",
-            "python3 $(execpath run_sync_pipeline.py)",
-            "$(execpath //datalib/backend/dag:datalib_dag_bin)",
+            "$(execpath :run_sync_pipeline)",
+            "$(execpath //datalib/backend/dag:datalib_pipeline_bin)",
             "$(execpath //datalib/backend/datalib_step:datalib_step)",
             "$(execpath //datalib/backend/signal-backup:signal_make_fixture)",
             "$(execpath //datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture)",
@@ -240,7 +289,7 @@ genrule(
             # in the raw store.
             "datalib/backend/etl/providers/google_takeout/tests/fixtures/Takeout",
             # LinkedIn export dir (Connections + messages + Skills). The
-            # message feeds + connections render.
+            # message feeds, posts, connections and skills render.
             "datalib/backend/etl/providers/linkedin/tests/fixtures/linkedin_tng",
             # "SMS Backup & Restore" export dir (sms + calls XML with
             # inline base64 image/audio attachments). Texts + calls
@@ -263,47 +312,95 @@ genrule(
             "datalib/backend/etl/providers/claude_code/tests/fixtures/claude_code_tng",
             # Codex: a `~/.codex` home (arg 28, appended likewise).
             "datalib/backend/etl/providers/codex/tests/fixtures/codex_tng",
-            # Calendar: two `.ics` calendars (arg 29, appended likewise).
+            # Calendar: two `.ics` calendars (arg 29, appended likewise);
+            # its sibling `google_calendar_tng/` is the Google source.
             "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng",
             # Google Drive: the JSON spec the synthesizer expands (arg 30,
             # appended likewise).
             "datalib/backend/etl/providers/google_drive/tests/fixtures/google_drive_tng/tng.json",
-            # The server every sync goes through (arg 31).
+            # Discord: the account's `world.json` and its files (arg 31,
+            # appended likewise).
+            "datalib/backend/etl/providers/discord/tests/fixtures/discord_tng",
+            # Granola: what its MCP server answers the account (arg 32,
+            # appended likewise).
+            "datalib/backend/etl/providers/granola/tests/fixtures/granola_tng",
+            # Markdown: a notes folder, whose links the driver makes (arg 33).
+            "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
+            # Apple Photos: a library's database, its bundle two folders
+            # up with the pictures Photos draws (arg 34).
+            "$(execpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
+            # Google Chat: the account's `world.json` and its file (arg 35,
+            # appended likewise).
+            "datalib/backend/etl/providers/google_chat/tests/fixtures/google_chat_tng",
+            # The server every sync goes through (arg 36).
             "$(execpath //datalib/backend/http:datalib_http_bin)",
         ]),
         # Copy the grid index store out of the workspace.
-        # It lives under the `unified_document_index/` tree the index steps own
+        # It lives under the `unified_grid_and_search_index/` tree the index steps own
         # (see core::layout).
-        "cp $(RULEDIR)/sync_workspace/unified_document_index/grid_index/db.doltlite_db $(execpath ingested/backend_index.doltlite_db)",
-        # And the terms file the same step writes beside it.
-        "cp $(RULEDIR)/sync_workspace/unified_document_index/grid_index/search_terms.sqlite $(execpath ingested/backend_search_terms.sqlite)",
-        # The sources as render-only groups, for materialize_tng_root.sh
-        # to splice into the root's config.toml.
+        "cp $(RULEDIR)/sync_workspace/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite $(execpath ingested/backend_index.sqlite)",
+        # The grid alone: the sync's `unified_grid_and_search_index` step wrote the search index's
+        # tables beside it, which `:ingested_tng_search_index` makes again.
+        "$(execpath :grid_alone) $(execpath ingested/backend_index.sqlite)",
+        # The library's config, for materialize_tng_root.sh to finish.
         "cp $(RULEDIR)/sync_workspace/config_body.toml $(execpath ingested/config_body.toml)",
+        "$(execpath :sql_scans) $(execpath //third-party/doltlite:doltlite) $(RULEDIR)/sync_workspace/sql_census $(RULEDIR)/sync_workspace $(execpath ingested/sql_scans.jsonl) $(execpath ingested/store_indexes.jsonl)",
         # A sync can end without error and leave a source out of the
         # index; such a fixture must not build, or it is cached.
         " ".join([
-            "python3 $(execpath check_ingested.py)",
+            "$(execpath :check_ingested)",
             "$(execpath //third-party/doltlite:doltlite)",
-            "$(execpath ingested/backend_index.doltlite_db)",
+            "$(execpath ingested/backend_index.sqlite)",
             "$(execpath ingested/config_body.toml)",
             "$(RULEDIR)/sync_workspace/unified_time_series_index/time_series_index/time_series.doltlite_db",
         ]),
-        # Tar the render_markdown tree hermetically: the whole tree into
-        # qmd.tar, and markdown alone into qmd_md.tar. See tar_qmd.py for
-        # why the embedding action gets its own narrower archive.
+        # Every store keeps the rules about its bytes at rest: the four
+        # declared types, JSONB payloads, one shape per listing, the names
+        # a size or a time goes by.
         " ".join([
-            "python3 $(execpath tar_qmd.py)",
+            "$(execpath :check_store_shapes)",
+            "$(execpath //third-party/doltlite:doltlite)",
             "$(RULEDIR)/sync_workspace",
-            "$(execpath ingested/qmd.tar)",
-            "$(execpath ingested/qmd_md.tar)",
+            "$(execpath ingested/config_body.toml)",
+        ]),
+        # Every document's markdown, spelled from its render store the
+        # way a person exports it.
+        "rm -rf $(RULEDIR)/exported_md",
+        " ".join([
+            "$(execpath //datalib/backend/datalib_step:datalib_step) markdown",
+            "$(RULEDIR)/sync_workspace",
+            "--out $(RULEDIR)/exported_md",
+            "> /dev/null",
+        ]),
+        # Tar the render_markdown tree hermetically into rendered.tar, and
+        # the exported markdown into rendered_md.tar. See tar_rendered.py
+        # for why markdown alone gets its own archive.
+        " ".join([
+            "$(execpath :tar_rendered)",
+            "$(RULEDIR)/sync_workspace",
+            "$(execpath ingested/rendered.tar)",
+            "$(execpath ingested/rendered_md.tar)",
             "$(execpath ingested/time_series.tar)",
+            "$(RULEDIR)/exported_md",
+            "$(execpath ingested/library.tar)",
+        ]),
+        # What ships holds no path under the folder the build ran in
+        # (`$$PWD`): it would change with the sandbox, and carry the
+        # builder's home directory into the sample library.
+        " ".join([
+            "$(execpath :check_build_paths)",
+            "$(execpath //third-party/doltlite:doltlite)",
+            "\"$$PWD\"",
+            "$(execpath ingested/backend_index.sqlite)",
+            "$(execpath ingested/rendered.tar)",
+            "$(execpath ingested/time_series.tar)",
+            "$(execpath ingested/library.tar)",
         ]),
     ]),
     visibility = ["//visibility:public"],
 )
 
-# `run_sync_pipeline.py`'s arguments 7–30, as a test passes them: the
+# `run_sync_pipeline.py`'s arguments 7–35, as a test passes them: the
 # fixture trees, and the YoLink maker among them (see its docstring for
 # why the numbering runs as it does).
 _TNG_FIXTURE_ARGS = [
@@ -336,11 +433,78 @@ _TNG_FIXTURE_ARGS = [
     "datalib/backend/etl/providers/claude_code/tests/fixtures/claude_code_tng",
     # Codex (arg 28, appended likewise).
     "datalib/backend/etl/providers/codex/tests/fixtures/codex_tng",
-    # Calendar (arg 29, appended likewise).
+    # Calendar (arg 29, appended likewise), and its sibling
+    # `google_calendar_tng/`.
     "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng",
     # Google Drive: the JSON spec the synthesizer expands (arg 30).
     "datalib/backend/etl/providers/google_drive/tests/fixtures/google_drive_tng/tng.json",
+    # Discord: the account's `world.json` and its files (arg 31).
+    "datalib/backend/etl/providers/discord/tests/fixtures/discord_tng",
+    # Granola: what its MCP server answers the account (arg 32).
+    "datalib/backend/etl/providers/granola/tests/fixtures/granola_tng",
+    # Markdown: a notes folder, whose links the driver makes (arg 33).
+    "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
+    # Apple Photos: a library's database, its bundle two folders up (arg 34).
+    "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
+    # Google Chat: the account's `world.json` and its file (arg 35).
+    "datalib/backend/etl/providers/google_chat/tests/fixtures/google_chat_tng",
 ]
+
+# Sources synced on their own rather than in `:ingested_tng`
+# (tng_source.bzl): each one's index is checked by the tests that name it,
+# and a change to one rebuilds that one alone.
+tng_source(
+    name = "ingested_lightroom",
+    ingest_params = "{ catalog = { path = @catalog@ } }",
+    inputs = {"catalog": "//datalib/backend/etl/sqlite_mirror:tng_catalog"},
+    source_id = "tng_lightroom",
+    type = "lightroom",
+    visibility = ["//visibility:public"],
+)
+
+# The statements the fixture sync runs: their scans, names, indexes and
+# writes of `problems`, against sql_scans_allowed.toml (docs/dev/testing.md).
+py_test(
+    name = "sql_scans_test",
+    size = "small",
+    srcs = ["sql_scans_test.py"],
+    args = [
+        "$(rootpath ingested/sql_scans.jsonl)",
+        "$(rootpath ingested/store_indexes.jsonl)",
+        "$(rootpath sql_scans_allowed.toml)",
+    ],
+    data = [
+        "ingested/sql_scans.jsonl",
+        "ingested/store_indexes.jsonl",
+        "sql_scans_allowed.toml",
+    ],
+)
+
+# The allowlist check refuses an unlisted scan and an entry that no longer scans.
+py_test(
+    name = "sql_scans_check_test",
+    size = "small",
+    srcs = [
+        "sql_scans_check_test.py",
+        "sql_scans_test.py",
+    ],
+    imports = ["."],
+    main = "sql_scans_check_test.py",
+)
+
+# sql_scans.py reads a statement's plan, not the rows it walked.
+py_test(
+    name = "sql_scans_plan_test",
+    size = "small",
+    srcs = [
+        "sql_scans.py",
+        "sql_scans_plan_test.py",
+    ],
+    args = ["$(rootpath //third-party/doltlite:doltlite)"],
+    data = ["//third-party/doltlite:doltlite"],
+    imports = ["."],
+    main = "sql_scans_plan_test.py",
+)
 
 # The check `:ingested_tng` makes before it succeeds, against the fixture
 # it built and against copies of it with a source taken out.
@@ -350,18 +514,55 @@ py_test(
     srcs = ["check_ingested_test.py"],
     args = [
         "$(rootpath //third-party/doltlite:doltlite)",
-        "$(rootpath ingested/backend_index.doltlite_db)",
+        "$(rootpath ingested/backend_index.sqlite)",
         "$(rootpath ingested/config_body.toml)",
         "$(rootpath ingested/time_series.tar)",
     ],
     data = [
         "check_ingested.py",
-        "ingested/backend_index.doltlite_db",
+        "ingested/backend_index.sqlite",
         "ingested/config_body.toml",
         "ingested/time_series.tar",
         "//third-party/doltlite:doltlite",
     ],
 )
+
+# The rules `:ingested_tng` holds every store to, against the stores it
+# built and against small stores each made to break one.
+py_test(
+    name = "check_store_shapes_test",
+    size = "small",
+    srcs = ["check_store_shapes_test.py"],
+    args = [
+        "$(rootpath //third-party/doltlite:doltlite)",
+        "$(rootpath ingested/library.tar)",
+        "$(rootpath ingested/config_body.toml)",
+    ],
+    data = [
+        "check_store_shapes.py",
+        "ingested/config_body.toml",
+        "ingested/library.tar",
+        "//third-party/doltlite:doltlite",
+    ],
+)
+
+py_test(
+    name = "check_build_paths_test",
+    size = "small",
+    srcs = ["check_build_paths_test.py"],
+    args = ["$(rootpath //third-party/doltlite:doltlite)"],
+    data = [
+        "check_build_paths.py",
+        "//third-party/doltlite:doltlite",
+    ],
+)
+
+# Where run_sync_pipeline.py finds the embedding model, for a run whose
+# servers' syncs embed (`tng_fuzz_test`). The fixture's own sync embeds
+# nothing and is given none.
+_TNG_EMBED_MODEL_ENV = {
+    "INGESTED_TNG_EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)",
+}
 
 # py_test that drives the same `run_sync_pipeline.py` invocation as
 # :ingested_tng. Three reasons it exists:
@@ -374,7 +575,7 @@ py_test(
 #      rules_rust's coverage transition propagates through `data`,
 #      not just `deps`. See //docs/dev/coverage.md for the full workflow.
 #   3. The test runs the pipeline THREE times against one data root
-#      (fresh / steady-state / `--reset` then sync) to exercise
+#      (fresh / steady-state / `reset` then sync) to exercise
 #      signal's `ingested_backups` Blake3 resume cursor and the
 #      reset-clears-cursor path.
 py_test(
@@ -382,7 +583,7 @@ py_test(
     srcs = ["ingested_tng_test.py"],
     args = [
         "$(rootpath run_sync_pipeline.py)",
-        "$(rootpath //datalib/backend/dag:datalib_dag_bin)",
+        "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
         "$(rootpath //datalib/backend/datalib_step:datalib_step)",
         "$(rootpath //datalib/backend/signal-backup:signal_make_fixture)",
         "$(rootpath //datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture)",
@@ -394,11 +595,13 @@ py_test(
         "2369-04-15T00:00:00+00:00",
     ] + _TNG_FIXTURE_ARGS,
     data = [
+        "library_builder.py",
         "make_beeper_texts.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
-        "//datalib/backend/dag:datalib_dag_bin",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
+        "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/signal-backup:signal_make_fixture",
         "//datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture",
@@ -407,7 +610,8 @@ py_test(
     ],
 )
 
-# The provider contract (one_mode.md, "Layer 2"): for every render
+# The provider contract (data_architecture_parse_and_render.md,
+# "Incremental equals cold"): for every render
 # provider and every table of its raw store, mutate the table, render
 # incrementally and cold, and compare. Same pipeline, same args and
 # data as `ingested_tng_test`; a separate target so its runtime — two
@@ -420,7 +624,7 @@ py_test(
     srcs = ["render_contract_test.py"],
     args = [
         "$(rootpath run_sync_pipeline.py)",
-        "$(rootpath //datalib/backend/dag:datalib_dag_bin)",
+        "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
         "$(rootpath //datalib/backend/datalib_step:datalib_step)",
         "$(rootpath //datalib/backend/signal-backup:signal_make_fixture)",
         "$(rootpath //datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture)",
@@ -432,11 +636,13 @@ py_test(
         "2369-04-15T00:00:00+00:00",
     ] + _TNG_FIXTURE_ARGS,
     data = [
+        "library_builder.py",
         "make_beeper_texts.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
-        "//datalib/backend/dag:datalib_dag_bin",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
+        "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/signal-backup:signal_make_fixture",
         "//datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture",
@@ -446,118 +652,250 @@ py_test(
     size = "large",
 )
 
-# Build a QMD (BM25 + embeddings) index over the rendered TNG markdown
-# tree (`:ingested_tng`'s qmd_md.tar) with `datalib_qmd_indexer`, the
-# library a sync's qmd steps call, and emit it as an overlay tar that
-# layers onto `:ingested_tng`'s qmd.tar.
-#
-# Output `qmd-index.tar` mirrors qmd.tar's layout: paths rooted at `qmd/`,
-# so extracting both archives into the same directory (e.g. with
-# `tar -x --strip-components=1`) yields a complete root data directory —
-# markdown tree plus `unified_document_index/qmd_aggregator/qmd/index.sqlite`.
-#
-# Caveats:
-#   * Needs NO host `node`, no npm registry access, and no network at
-#     all. Node and the qmd package tree are Bazel inputs (see
-#     //third-party/qmd/runtime), handed to the library as paths. The
-#     embedding model is a Bazel input too
-#     (`//third-party/qmd_models:embeddinggemma`), staged into
-#     a models dir inside the sandbox — so this action no longer reads
-#     the host's `~/.cache/qmd/models`, and no longer downloads it on a
-#     machine where that cache is cold (which is every CI run).
-#   * Embeds only. Nothing runs `qmd pull` any more (it re-downloads on
-#     any etag difference against HuggingFace `main`); an embed needs
-#     the embedding model already in its models dir, which is what the
-#     Bazel input above supplies.
-#   * SQLite output is NOT byte-stable across runs (timestamps, packing).
-#     This rule is correctness-only. That does not stop it from being
-#     CACHEABLE, though — bazel keys an action on its inputs, never on
-#     whether its outputs are reproducible, so serving a previously
-#     computed index for identical inputs is sound. See the `tags` note.
-QMD_VERSION = "2.8.3"
-
-# The fixture's qmd index, built with the library a sync uses; see
-# build_qmd_index.rs.
-rust_binary(
-    name = "build_qmd_index_bin",
-    srcs = ["build_qmd_index.rs"],
-    edition = "2021",
-    deps = [
-        "//datalib/backend/qmd_indexer:datalib_qmd_indexer",
-        "@datalib_crates//:anyhow",
+# The search index over the TNG fixture, built as a sync builds it:
+# `unified_grid_and_search_index`'s keyword pass (the real `datalib-step`) over `:ingested_tng`'s
+# stores, every document cut into chunks as `embed` cuts them, then
+# every chunk embedded into an inference cache. Three actions, because the
+# first's inputs change on every run (wall-clock stamps in the render
+# stores, tar_rendered.py) and the second is the slow one: it reads only
+# the prompts and links only the embedder, so Bazel embeds again only when
+# a prompt, the embedder or the model changes. The third writes the
+# vectors beside the chunks the first filed.
+genrule(
+    name = "ingested_tng_search_index",
+    srcs = [
+        "ingested/rendered.tar",
+        "ingested/time_series.tar",
+        "ingested/library.tar",
+        "ingested/backend_index.sqlite",
+        "ingested/config_body.toml",
+        "//datalib/backend/datalib_step:datalib_step",
+        "//datalib/backend/search_index:search_prompts",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    outs = [
+        "ingested/search_index.sqlite",
+        "ingested/search_prompts.tsv",
+        "ingested/search_chunks.sqlite",
+    ],
+    tools = [
+        ":build_search_index",
+        "quiet.sh",
+    ],
+    cmd = " ".join([
+        "$(execpath quiet.sh) $(RULEDIR)/search_index.log",
+        "$(execpath :build_search_index)",
+        "$(execpath //datalib/backend/datalib_step:datalib_step)",
+        "$(execpath //datalib/backend/search_index:search_prompts)",
+        "$(execpath //third-party/embedding_models:embeddinggemma)",
+        "$(execpath ingested/rendered.tar)",
+        "$(execpath ingested/time_series.tar)",
+        "$(execpath ingested/library.tar)",
+        "$(execpath ingested/backend_index.sqlite)",
+        "$(execpath ingested/config_body.toml)",
+        "$(execpath ingested/search_index.sqlite)",
+        "$(execpath ingested/search_prompts.tsv)",
+        "$(execpath ingested/search_chunks.sqlite)",
+    ]),
+    visibility = ["//visibility:public"],
 )
 
 genrule(
-    name = "ingested_tng_qmd",
+    name = "ingested_tng_vectors",
     srcs = [
-        # Markdown ONLY (`:ingested_tng`'s narrow archive), never the full
-        # `qmd.tar`. Bazel keys this action on the content of its inputs,
-        # so every byte in here that the embedder does not read is a byte
-        # that can invalidate a ~90s CPU-only embed for no reason — and
-        # `qmd.tar` carries two kinds that change on every single run
-        # (wall-clock render cursors, and a `source_url` holding the
-        # absolute bazel sandbox path). tar_qmd.py has the measurements.
-        "ingested/qmd_md.tar",
-        # The embedding model `qmd embed` loads. See MODULE.bazel for why
-        # it is fetched by bazel rather than by qmd, and why its filename
-        # has to stay `hf_ggml-org_embeddinggemma-300M-Q8_0.gguf`.
-        "//third-party/qmd_models:embeddinggemma",
-        # Drives `datalib_qmd_indexer`, the library a sync's qmd steps
-        # call, and links little else, so only a change to it re-runs
-        # this embed.
-        ":build_qmd_index_bin",
+        "ingested/search_prompts.tsv",
+        "//datalib/backend/embedder:embed_prompts",
+        "//third-party/embedding_models:embeddinggemma",
     ],
-    outs = ["ingested/qmd-index.tar"],
-    tools = [
-        "build_qmd_index.py",
-        "quiet.sh",
-        # Node itself plus the Bazel-managed qmd package tree, which the
-        # library is handed as paths: no `npx`, no host Node.
-        "@nodejs_host//:node_bin",
-        "//third-party/qmd/runtime:qmd_tree",
-        "//third-party/qmd/runtime:qmd_package_dir",
-    ],
+    outs = ["ingested/vectors.tsv"],
+    tools = ["quiet.sh"],
     cmd = " ".join([
-        "$(execpath quiet.sh) $(RULEDIR)/qmd_index.log",
-        "python3 $(execpath build_qmd_index.py)",
-        "$(execpath :build_qmd_index_bin)",
-        "$(execpath ingested/qmd_md.tar)",
-        "$(execpath ingested/qmd-index.tar)",
-        "$(execpath @nodejs_host//:node_bin)",
-        "$(execpath //third-party/qmd/runtime:qmd_package_dir)",
-        "$(execpath //third-party/qmd_models:embeddinggemma)",
+        "$(execpath quiet.sh) $(RULEDIR)/vectors.log",
+        "$(execpath //datalib/backend/embedder:embed_prompts)",
+        "$(execpath ingested/search_prompts.tsv)",
+        "$(execpath //third-party/embedding_models:embeddinggemma)",
+        "$(execpath ingested/vectors.tsv)",
     ]),
-    tags = [
-        # No `requires-network`, deliberately. It was here for the model
-        # download, which is now `//third-party/qmd_models:embeddinggemma` — a
-        # input, fetched by the repository rule outside the action and
-        # kept in the repository cache. The other thing this tag used to
-        # cover, fetching qmd ITSELF, went away earlier: the package tree
-        # is Bazel-managed and integrity-pinned (see
-        # //third-party/qmd/runtime), so no npm registry traffic and no
-        # install scripts happen here either.
-        #
-        # `no-remote-exec`, NOT `no-remote`. `no-remote` is shorthand for
-        # no-remote-exec PLUS no-remote-cache, and that second half meant
-        # every CI run recomputed the index from scratch: CPU-only
-        # embedding of 80 chunks, 61-611s depending on how much else was
-        # competing for the runner's 4 vCPUs. With the cache half
-        # restored, a run whose rendered markdown is unchanged downloads
-        # a ~3MB tar instead. Measured: 91s -> 0s on the CI critical
-        # path.
-        #
-        # The exec half stays, and now for a measurable reason rather
-        # than the absence of an executor. `.bazelrc`'s `remote` config
-        # does configure RBE, so this rule *could* be sent there — but
-        # the free tier's binding limit is 100 GB/month of cache
-        # transfer, and this action's inputs are ~300 MB. A handful of
-        # cold runs a day would spend the monthly budget on one action,
-        # to parallelize work that is already a cache hit whenever the
-        # rendered markdown has not moved. Revisit it against the
-        # BuildBuddy usage graph, not against a hunch.
-        "no-remote-exec",
+    # Cached remotely, never run there: its inputs are ~300 MB, and
+    # remote execution's transfer budget is better spent elsewhere.
+    tags = ["no-remote-exec"],
+    visibility = ["//visibility:public"],
+)
+
+# The vectors as the search index reads them. Its own action, and a cheap
+# one, because it links the search index, which changes far more often
+# than the embedder.
+genrule(
+    name = "ingested_tng_inference_cache",
+    srcs = [
+        "ingested/vectors.tsv",
+        "ingested/search_chunks.sqlite",
+        "//datalib/backend/search_index:cache_vectors",
     ],
+    # The cache writes its vectors file beside itself (`vector_file.rs`).
+    # The text's alone; `:ingested_tng_pictures` adds the pictures'.
+    outs = [
+        "ingested/text/inference_cache.sqlite",
+        "ingested/text/" + TEXT_VECTORS,
+    ],
+    tools = ["quiet.sh"],
+    cmd = " ".join([
+        "$(execpath quiet.sh) $(RULEDIR)/inference_cache.log",
+        "$(execpath //datalib/backend/search_index:cache_vectors)",
+        "$(execpath ingested/vectors.tsv)",
+        "$(execpath ingested/search_chunks.sqlite)",
+        "$(execpath ingested/text/inference_cache.sqlite)",
+    ]),
+)
+
+# The pictures' vectors, filed in the cache beside the text's. Embedding a
+# picture takes seconds on a CPU, and this action's inputs change on every
+# sync of the fixture, so it does not embed: the vectors are checked in,
+# in picture_vectors.tsv, and this files them through the
+# `embed_images` step's own code, failing on a picture the file does not
+# hold. `bazelisk run :picture_vectors.update` embeds them again with the
+# real model; `:picture_vectors_test` (manual) checks the file against it.
+PICTURES = [
+    "ingested/rendered.tar",
+    "ingested/library.tar",
+    "ingested/search_index.sqlite",
+    "ingested/text/inference_cache.sqlite",
+    "ingested/text/" + TEXT_VECTORS,
+    "//datalib/backend/datalib_step/lib:fixture_pictures",
+]
+
+PICTURES_ARGS = [
+    "$(location //datalib/backend/datalib_step/lib:fixture_pictures)",
+    "$(location ingested/rendered.tar)",
+    "$(location ingested/library.tar)",
+    "$(location ingested/search_index.sqlite)",
+    "$(location ingested/text/inference_cache.sqlite)",
+]
+
+genrule(
+    name = "ingested_tng_pictures",
+    srcs = PICTURES + ["picture_vectors.tsv"],
+    outs = [
+        "ingested/inference_cache.sqlite",
+        "ingested/" + TEXT_VECTORS,
+        "ingested/" + PICTURE_VECTORS,
+    ],
+    tools = [
+        ":fixture_pictures",
+        "quiet.sh",
+    ],
+    cmd = " ".join(
+        [
+            "$(execpath quiet.sh) $(RULEDIR)/pictures.log",
+            "$(execpath :fixture_pictures)",
+        ] + PICTURES_ARGS + [
+            "$(RULEDIR)/ingested",
+            "replay $(execpath picture_vectors.tsv)",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "picture_vectors.update",
+    srcs = ["fixture_pictures.py"],
+    args = PICTURES_ARGS + [
+        "-",
+        "update",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "tests/fixtures/picture_vectors.tsv",
+    ],
+    data = PICTURES + [
+        "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
+    ],
+    main = "fixture_pictures.py",
+)
+
+py_test(
+    name = "picture_vectors_test",
+    srcs = ["fixture_pictures.py"],
+    args = PICTURES_ARGS + [
+        "-",
+        "check",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "$(location picture_vectors.tsv)",
+    ],
+    data = PICTURES + [
+        "picture_vectors.tsv",
+        "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
+    ],
+    main = "fixture_pictures.py",
+    # Embeds every picture on the CPU, about 80 seconds on four cores.
+    # Not `no-remote-exec`: that tag reaches the action compiling
+    # fixture_pictures.py, which `:fixture_pictures` also compiles.
+    tags = ["manual"],
+)
+
+# The inference cache and every vectors file it names, for a test that
+# copies the cache (`vector_file::copy_cache` finds them beside it).
+filegroup(
+    name = "ingested_tng_inference_cache_files",
+    srcs = [
+        "ingested/inference_cache.sqlite",
+        "ingested/" + TEXT_VECTORS,
+        "ingested/" + PICTURE_VECTORS,
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# The sample library a release publishes (make_sample_library.py,
+# docs/user/sample_library.md): the TNG library laid down by
+# lay_tng_root.sh, with Picard's curated stores and a config that names
+# nothing outside its folder, synced once to ship the record of that
+# sync. The binaries and the fixture are `srcs`, not `tools`, for the
+# reason `:ingested_tng` gives; `:bin_unstamped`, so a commit alone does
+# not rebuild the library.
+genrule(
+    name = "sample_library",
+    srcs = [
+        "//datalib/backend:bin_unstamped",
+        "//third-party/embedding_models:embeddinggemma",
+        "ingested/config_body.toml",
+        "ingested/inference_cache.sqlite",
+        ":ingested_tng_inference_cache_files",
+        "ingested/library.tar",
+        "ingested/rendered.tar",
+        "ingested/search_index.sqlite",
+        "ingested/time_series.tar",
+        "lay_tng_root.sh",
+        "//datalib/backend/applets:datalib_applet",
+        "//datalib/backend/etl/providers/file_inventory:tng_fixture",
+        "//datalib/docker:demo/applets.toml",
+        "//tests/fixtures/curated:tng",
+    ],
+    outs = ["sample/star_trek_tng_demo_library.zip"],
+    tools = [":make_sample_library"],
+    cmd = " ".join([
+        # The runner runs inside Bazel's sandbox here (docs/dev/testing.md
+        # §"Tests run with no network").
+        "DATALIB_OUTER_SANDBOX=1",
+        "$(execpath :make_sample_library)",
+        "$@",
+        "$(execpath //datalib/backend:bin_unstamped)",
+        TNG_NOW,
+        "$(execpath //third-party/embedding_models:embeddinggemma)",
+        "$(execpath //tests/fixtures/curated:tng)",
+        "$(execpath //datalib/docker:demo/applets.toml)",
+        "$(execpath lay_tng_root.sh)",
+        "$(execpath //datalib/backend/applets:datalib_applet)",
+        "$(execpath ingested/search_index.sqlite)",
+        "$(execpath ingested/inference_cache.sqlite)",
+        "$(execpath ingested/rendered.tar)",
+        "$(execpath ingested/time_series.tar)",
+        "$(execpath ingested/config_body.toml)",
+        "$(execpath ingested/library.tar)",
+        # The one file of the file_inventory fixture its tree is found by.
+        "$$(printf '%s\\n' $(execpaths //datalib/backend/etl/providers/file_inventory:tng_fixture) | grep '/[.]file_inventory[.]toml$$')",
+    ]),
     visibility = ["//visibility:public"],
 )
 
@@ -572,12 +910,12 @@ py_test(
     name = "runs_store_e2e_test",
     size = "small",
     srcs = ["runs_store_e2e_test.py"],
-    args = ["$(rootpath //datalib/backend/dag:datalib_dag_bin)"],
-    data = ["//datalib/backend/dag:datalib_dag_bin"],
+    args = ["$(rootpath //datalib/backend/dag:datalib_pipeline_bin)"],
+    data = ["//datalib/backend/dag:datalib_pipeline_bin"],
 )
 
 # `GET /metrics` read by Prometheus's own parser: a step run by the real
-# `datalib-dag`, the root served by the real `datalib-http`, the scrape
+# `datalib-pipeline`, the root served by the real `datalib-http`, the scrape
 # parsed by `prometheus_client`. The one Python dependency any test here
 # takes, and only because the parser is the claim.
 py_test(
@@ -585,14 +923,32 @@ py_test(
     size = "small",
     srcs = ["metrics_export_e2e_test.py"],
     args = [
-        "$(rootpath //datalib/backend/dag:datalib_dag_bin)",
+        "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
         "$(rootpath //datalib/backend/http:datalib_http_bin)",
     ],
     data = [
-        "//datalib/backend/dag:datalib_dag_bin",
+        "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/http:datalib_http_bin",
     ],
     deps = [requirement("prometheus-client")],
+)
+
+# Both sync drivers fail at once, naming the `[disk_space]` floor, when
+# the loop holds their steps for disk space, rather than polling a
+# request that will never close.
+py_test(
+    name = "sync_drivers_test",
+    size = "medium",
+    srcs = ["sync_drivers_test.py"],
+    args = [
+        "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
+        "$(rootpath //datalib/backend/http:datalib_http_bin)",
+    ],
+    data = [
+        "sync_drivers.py",
+        "//datalib/backend/dag:datalib_pipeline_bin",
+        "//datalib/backend/http:datalib_http_bin",
+    ],
 )
 
 # The sync state machine under a storm (docs/dev/plans/http_driven_e2e.md
@@ -608,7 +964,7 @@ py_test(
     srcs = ["tng_fuzz_test.py"],
     args = [
         "$(rootpath //third-party/doltlite:doltlite)",
-        "$(rootpath //datalib/backend/dag:datalib_dag_bin)",
+        "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
         "$(rootpath //datalib/backend/datalib_step:datalib_step)",
         "$(rootpath //datalib/backend/signal-backup:signal_make_fixture)",
         "$(rootpath //datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture)",
@@ -619,18 +975,22 @@ py_test(
         "$(rootpath //datalib/backend/http:datalib_http_bin)",
     ],
     data = [
+        "library_builder.py",
         "make_beeper_texts.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
-        "//datalib/backend/dag:datalib_dag_bin",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
+        "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/http:datalib_http_bin",
         "//datalib/backend/signal-backup:signal_make_fixture",
         "//datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture",
         "//datalib/backend/etl/providers/yolink:yolink_make_fixture",
         "//third-party/doltlite:doltlite",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    env = _TNG_EMBED_MODEL_ENV,
     shard_count = 4,
 )
 
@@ -638,5 +998,55 @@ py_test(
 # it built there, so it cannot rot unnoticed (scripts/lint_repo.py).
 build_test(
     name = "manual_targets_build",
-    targets = [":tng_fuzz_test"],
+    targets = [
+        ":picture_vectors_test",
+        ":tng_fuzz_test",
+    ],
+)
+
+# The TNG library `materialize_tng_root` lays down syncs: twice, with
+# the shipped binaries, every source either finding its copied inputs
+# unchanged or keeping its raw store, and the second sync redoing
+# nothing.
+py_test(
+    name = "tng_library_test",
+    size = "medium",
+    srcs = ["library_sync_test.py"],
+    args = [
+        "$(rootpath :materialize_tng_root)",
+        "$(rootpath //datalib/backend:bin)",
+        TNG_NOW,
+        "no_record",
+    ],
+    data = [
+        ":materialize_tng_root",
+        "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    env = _TNG_EMBED_MODEL_ENV,
+    main = "library_sync_test.py",
+    deps = [":library_builder"],
+)
+
+# The same, over the sample library a release publishes, unpacked as a
+# person unpacks it: it opens with the record of its sync, and its first
+# sync redoes nothing.
+py_test(
+    name = "sample_library_test",
+    size = "medium",
+    srcs = ["library_sync_test.py"],
+    args = [
+        "$(rootpath :sample_library)",
+        "$(rootpath //datalib/backend:bin)",
+        TNG_NOW,
+        "ships_record",
+    ],
+    data = [
+        ":sample_library",
+        "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    env = _TNG_EMBED_MODEL_ENV,
+    main = "library_sync_test.py",
+    deps = [":library_builder"],
 )

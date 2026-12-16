@@ -3,12 +3,16 @@
 //! (`listed`), then the `.eml` of every email that has none.
 
 pub mod api;
+pub mod apple_mail;
 pub mod db;
 pub mod envelope;
 pub mod gmail_api;
+pub mod ids;
 pub mod labels;
 pub mod listed;
 pub mod mbox;
+mod preview;
+pub mod remote_images;
 pub mod schema_raw;
 pub mod session;
 
@@ -21,7 +25,6 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{CasEdgeRow as _, CasInsert};
 use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_web::http::LatchkeySettings;
@@ -38,7 +41,9 @@ use api::call;
 use datalib_etl::doltlite_raw as dr;
 use db::{refresh_email_joins, write_eml_edges_in_tx};
 use listed::{Keeps, Named, WHOLE_ACCOUNT};
-use schema_raw::{AccountRow, EmailRow, EmlBlobRow, MailboxRow, MAILBOX_VOLATILE_PATHS};
+use schema_raw::{
+    AccountRow, EmailRow, EmlBlobRow, FetchedEmail, MailboxRow, MAILBOX_VOLATILE_PATHS,
+};
 
 async fn upsert_account(
     db: &RawDb,
@@ -85,7 +90,8 @@ async fn upsert_mailboxes(
 /// Move every email filed under each `from` mailbox to its `to`, or off
 /// it when `to` is `None`, then drop the `from` row. Payload and join rows
 /// move together, so the `emails` diff and the `email_mailboxes` diff tell
-/// the same story. Returns how many emails moved.
+/// the same story; the read marks stay as they are. Returns how many
+/// emails moved.
 ///
 /// For a label that went away upstream (`None`), and for a row whose id
 /// changed recipe while the label stayed (`Some`).
@@ -99,14 +105,16 @@ pub(crate) async fn refile_mailboxes(
         let mut after = String::new();
         loop {
             let batch = db.emails_filed_under(from, &after, REFILE_BATCH).await?;
-            let Some((last, _, _)) = batch.last() else {
+            let Some((last, ..)) = batch.last() else {
                 break;
             };
             after = last.clone();
             let rows: Vec<EmailRow> = batch
                 .into_iter()
-                .filter_map(|(_, account, payload)| {
-                    EmailRow::from_jmap_envelope(&account, &refiled(payload, from, to.as_deref()))
+                .filter_map(|(_, account, payload, preview)| {
+                    let refiled = refiled(payload, from, to.as_deref());
+                    let row = EmailRow::from_jmap_envelope(&account, &refiled)?;
+                    Some(EmailRow { preview, ..row })
                 })
                 .collect();
             upsert_emails(db, now, &rows).await?;
@@ -165,10 +173,19 @@ async fn upsert_emails(db: &RawDb, now: &IsoOffsetTimestamp, rows: &[EmailRow]) 
 }
 use session::Session;
 
-/// Batch size for `Email/get` detail fetches. JMAP servers typically
-/// cap a single `Email/get` at ~500 ids; we stay well below to keep
-/// per-call latency bounded.
-const EMAIL_GET_BATCH: usize = 50;
+/// Ids per `Email/get` of whole envelopes, at most: the least RFC 8620
+/// suggests a server allow (`maxObjectsInGet`). A request's time is mostly
+/// the server's wait, not its bytes (INGEST.md §"Incrementality").
+const EMAIL_GET_MAX: usize = 500;
+/// Ids per `Email/get` for a server that states no `maxObjectsInGet`,
+/// which RFC 8620 requires it to.
+const EMAIL_GET_UNSTATED: usize = 50;
+
+/// Ids per `Email/get`: what the server allows, up to [`EMAIL_GET_MAX`].
+fn email_get_batch(max_objects_in_get: Option<usize>) -> usize {
+    max_objects_in_get.map_or(EMAIL_GET_UNSTATED, |n| n.clamp(1, EMAIL_GET_MAX))
+}
+
 /// Ids asked of `Email/query` per page of an enumeration.
 const EMAIL_QUERY_PAGE: usize = 500;
 /// `Email/changes` `maxChanges` ceiling — large enough to drain a
@@ -181,15 +198,15 @@ const BLOB_TIMEOUT: Duration = Duration::from_secs(180);
 /// phase when the config leaves `blob_download_concurrency` unset. JMAP
 /// has no bulk-download method, so concurrency is the only lever for a
 /// large initial backfill; this value is a polite-but-useful fan-out
-/// against the download endpoint. Override per-source in the `sync:`
-/// block; set `1` to restore strictly-serial fetching.
+/// against the download endpoint. Override per-source with the `jmap`
+/// table's `blob_download_concurrency`; `1` fetches one at a time.
 const DEFAULT_BLOB_CONCURRENCY: usize = 8;
 
-/// Envelope-only `Email/get` properties. Body parts (`bodyValues`,
-/// `textBody`, `htmlBody`, `preview`) are deliberately omitted: the
-/// canonical body source is the `.eml` blob in the shared CAS, and
-/// render `mail-parse`s it on demand so the JMAP and mbox sources
-/// feed identical inputs into the renderer.
+/// Envelope-only `Email/get` properties, and the server's `preview` for
+/// the row's column. Body parts (`bodyValues`, `textBody`, `htmlBody`) are
+/// deliberately omitted: the canonical body source is the `.eml` blob in
+/// the shared CAS, and render `mail-parse`s it on demand so the JMAP and
+/// mbox sources feed identical inputs into the renderer.
 const EMAIL_GET_PROPERTIES: &[&str] = &[
     "id",
     "blobId",
@@ -204,6 +221,7 @@ const EMAIL_GET_PROPERTIES: &[&str] = &[
     "messageId",
     "hasAttachment",
     "attachments",
+    "preview",
 ];
 
 #[derive(Debug, Clone)]
@@ -217,7 +235,8 @@ pub struct FetchOptions {
     /// construction").
     pub db: RawDb,
     /// Seals a flushed batch, so render can start on the mail already
-    /// mirrored while the walk continues. `None` commits once at the end.
+    /// mirrored while the walk continues. `None` seals nothing mid-run:
+    /// the caller's commit at the end is the only one.
     pub sealer: Option<datalib_etl::raw_store::Sealer>,
     pub hostname: String,
     pub account_id: Option<String>,
@@ -247,6 +266,8 @@ pub struct FetchOptions {
     pub progress: Progress,
     /// Cross-provider knobs (the checkpoint cadence, the stop flag).
     pub control: datalib_etl::control::DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -267,6 +288,7 @@ impl FetchOptions {
             blob_flush_bytes: None,
             progress: Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -295,7 +317,7 @@ pub struct FetchSummary {
 
 /// The config key a [`datalib_etl::download_problems::DownloadProblem`]
 /// about the label filter names.
-pub(crate) const K_ONLY_EXTRACT_LABELS: &str = "only_extract_labels";
+pub const K_ONLY_EXTRACT_LABELS: &str = "only_extract_labels";
 
 /// Session, mailboxes, emails, blobs: the four ticks the outer bar
 /// makes whatever the run turns out to hold.
@@ -327,7 +349,8 @@ const BLOB_FLUSH_BYTES: usize = 32 * 1024 * 1024;
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         sync_account(opts, found)
     })
     .await
@@ -357,18 +380,6 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         "opened the JMAP session"
     );
 
-    // Stamp the run + a record of the account itself.
-    let run = DownloadRun::start(
-        db.pool(),
-        &json!({
-            "hostname": opts.hostname,
-            "account_id": account_id,
-            "only_mailbox_labels": opts.only_mailbox_labels,
-            "whole_threads": opts.whole_threads,
-        }),
-    )
-    .await?;
-
     let result = run_sync(&db, &session, &account_id, &opts, &bar, &found).await;
     bar.finish();
     // On error we still serialize a partial-summary stub so the row
@@ -376,7 +387,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     // type is the same on both paths; on error its fields will simply
     // be the defaults populated up to the failure point.
     let summary_for_bookkeeping = result.as_ref().cloned().unwrap_or_default();
-    run.finish(&result, &summary_for_bookkeeping).await;
+    found.summarize_run(&summary_for_bookkeeping);
     result
 }
 
@@ -393,13 +404,7 @@ async fn run_sync(
         ..Default::default()
     };
 
-    // One timestamp per fetch run, threaded into every
-    // `bulk_upsert_in_tx` call below. Goes into the bookkeeping
-    // sidecars' `fetched_at_utc` / `last_attempt_at_utc` columns; the value
-    // means "the sync that wrote this row," not "the millisecond the
-    // UPSERT query ran" — so consistency across tables matters more
-    // than sub-second freshness.
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now().clone();
 
     // Persist the account row.
     let account_payload = session
@@ -434,13 +439,13 @@ async fn run_sync(
     let mailbox_filter: Option<BTreeSet<String>> = if opts.only_mailbox_labels.is_empty() {
         None
     } else {
-        let nodes: Vec<crate::mailbox_labels::MailboxNode> = db
+        let data_nodes: Vec<crate::mailbox_labels::MailboxNode> = db
             .load_mailboxes()
             .await?
             .iter()
             .filter_map(crate::mailbox_labels::MailboxNode::from_payload)
             .collect();
-        let resolved = crate::mailbox_labels::resolve(&nodes, &opts.only_mailbox_labels);
+        let resolved = crate::mailbox_labels::resolve(&data_nodes, &opts.only_mailbox_labels);
         for spec in &resolved.unmatched {
             summary
                 .problems
@@ -533,6 +538,9 @@ async fn run_sync(
     let blobs = sync_blobs(db, session, account_id, opts, bar, found, &mut summary).await;
     bar.did(1);
     blobs?;
+    if !opts.control.stop.requested() {
+        preview::fill_from_held_bytes(db, opts.sealer.as_ref(), &opts.control.stop).await?;
+    }
 
     info!(
         event = "jmap_download_complete",
@@ -751,7 +759,8 @@ impl EmailListing<'_> {
             let mut tx = self.db.pool().begin().await.context("begin changes tx")?;
             listed::list_in_tx(&mut tx, &named, Some(&new_state), Named::Changed).await?;
             summary.emails_destroyed +=
-                listed::forget_in_tx(&mut tx, self.now, &destroyed, listed::same_id).await?;
+                listed::delete_gone_messages_in_tx(&mut tx, self.now, &destroyed, listed::same_id)
+                    .await?;
             if self.indexing {
                 listed::unmember_in_tx(&mut tx, &destroyed).await?;
             }
@@ -784,12 +793,12 @@ impl EmailListing<'_> {
     }
 
     /// Enumerate, with `Email/query`, the admitted mailboxes (or the
-    /// account) no enumeration has listed whole: a first run, a start
-    /// over, a mailbox the label filter newly admits. Each page lists its
-    /// ids; an email already listed is left as it is. The walk starts
-    /// again every run until one reaches its end, and only that one
-    /// records its scopes as listed whole and, when it covered the whole
-    /// account, deletes what it did not name.
+    /// account) no enumeration has listed whole: a first run, a run after
+    /// `listed::start_over`, a mailbox the label filter newly admits.
+    /// Each page lists its ids; an email already listed is left as it is.
+    /// The walk starts again every run until one reaches its end, and only
+    /// that one records its scopes as listed whole and, when it covered
+    /// the whole account, deletes what it did not name.
     async fn enumerate_unlisted_scopes(
         &self,
         mailbox_filter: Option<&BTreeSet<String>>,
@@ -981,9 +990,10 @@ impl EmailListing<'_> {
     }
 
     /// Fetch, with `Email/get`, every listed email the store does not
-    /// hold at its listed stamp: `owed::drain`, fifty to a batch. An
-    /// email the server no longer has, or that a label filter keeps out,
-    /// is gone: its listing, its row and whatever was held for it go.
+    /// hold at its listed stamp: `owed::drain`, [`email_get_batch`] to a
+    /// batch. An email the server no longer has, or that a label filter
+    /// keeps out, is gone: its listing, its row and whatever was held for
+    /// it go.
     /// Under `whole_threads` the filter keeps every email of a thread
     /// one it admits is in.
     async fn fetch_owed(
@@ -1001,6 +1011,15 @@ impl EmailListing<'_> {
         }
         bar.expect(owed.len() as u64);
         bar.doing("fetching emails");
+        let stated = self.session.core_limit("maxObjectsInGet");
+        if stated.is_none() {
+            warn!(
+                event = "jmap_no_max_objects_in_get",
+                batch = EMAIL_GET_UNSTATED,
+                "the JMAP server states no maxObjectsInGet; asking for a few emails at a time"
+            );
+        }
+        let batch = email_get_batch(stated);
         let kept_threads = match whole_threads {
             Some(keeps) => Some(Mutex::new(
                 listed::kept_threads(pool, self.account_id, Keeps::Mailboxes(keeps)).await?,
@@ -1026,9 +1045,9 @@ impl EmailListing<'_> {
             stop: &self.opts.control.stop,
             found,
             sealer: self.opts.sealer.as_ref(),
-            batch: EMAIL_GET_BATCH,
+            batch,
             concurrency: 1,
-            flush: EMAIL_GET_BATCH,
+            flush: batch,
             flush_bytes: 0,
             failures_in_a_row: GET_FAILURE_BUDGET,
         };
@@ -1058,11 +1077,11 @@ struct EmailGet<'a> {
 }
 
 #[async_trait]
-impl Fetcher<EmailRow> for EmailGet<'_> {
+impl Fetcher<FetchedEmail> for EmailGet<'_> {
     async fn fetch(
         &self,
         batch: Vec<Listed>,
-    ) -> std::result::Result<Vec<Fetched<EmailRow>>, BatchError> {
+    ) -> std::result::Result<Vec<Fetched<FetchedEmail>>, BatchError> {
         let ids: Vec<String> = batch.iter().map(|l| l.key.clone()).collect();
         let resp = email_get(self.session, self.account_id, &ids).await;
         self.bar.did(ids.len() as u64);
@@ -1089,7 +1108,7 @@ impl Fetcher<EmailRow> for EmailGet<'_> {
     async fn store(
         &self,
         tx: &mut Transaction<'static, Sqlite>,
-        batch: &[Fetched<EmailRow>],
+        batch: &[Fetched<FetchedEmail>],
     ) -> Result<()> {
         let (got, gone) = got_and_gone(batch);
         let n = listed::write_batch_in_tx(tx, self.now, got, &gone, listed::same_id).await?;
@@ -1133,12 +1152,12 @@ fn answered(
     keep: &Keep<'_>,
     asked: Vec<Listed>,
     resp: &Value,
-) -> Vec<Fetched<EmailRow>> {
+) -> Vec<Fetched<FetchedEmail>> {
     let not_found = string_array(resp, "notFound");
-    let mut rows: BTreeMap<String, EmailRow> = jmap_list(resp)
+    let mut rows: BTreeMap<String, FetchedEmail> = jmap_list(resp)
         .iter()
-        .filter_map(|envelope| EmailRow::from_jmap_envelope(account_id, envelope))
-        .map(|row| (row.id().to_string(), row))
+        .filter_map(|envelope| FetchedEmail::from_jmap_envelope(account_id, envelope))
+        .map(|email| (email.row.id().to_string(), email))
         .collect();
     let mut kept_threads = keep
         .kept_threads
@@ -1146,6 +1165,7 @@ fn answered(
     if let Some(kept) = kept_threads.as_mut() {
         kept.extend(
             rows.values()
+                .map(|email| &email.row)
                 .filter(|row| keep.admits(row))
                 .map(|row| row.thread_id.clone()),
         );
@@ -1160,7 +1180,7 @@ fn answered(
         .into_iter()
         .filter_map(|listed| {
             let outcome = match rows.remove(&listed.key) {
-                Some(row) if kept(&row) => Outcome::Got(row),
+                Some(email) if kept(&email.row) => Outcome::Got(email),
                 Some(_) => Outcome::Gone,
                 None if not_found.contains(&listed.key) => Outcome::Gone,
                 None => return None,
@@ -1172,7 +1192,7 @@ fn answered(
 
 /// A batch's answers split for [`listed::write_batch_in_tx`]: the rows
 /// that came, and the ids of the messages that are gone.
-fn got_and_gone(fetched: &[Fetched<EmailRow>]) -> (Vec<EmailRow>, Vec<String>) {
+fn got_and_gone(fetched: &[Fetched<FetchedEmail>]) -> (Vec<FetchedEmail>, Vec<String>) {
     let mut got = Vec::new();
     let mut gone = Vec::new();
     for f in fetched {
@@ -1207,9 +1227,10 @@ async fn email_get(session: &Session, account_id: &str, ids: &[String]) -> Resul
 /// Download the `.eml` of every email that has no stored bytes:
 /// `owed::drain` over the edges, `blob_download_concurrency` at once,
 /// each body into the CAS as it lands and its edge row written a flush
-/// at a time. The email rows are already stored, so a download the
-/// phase could not do leaves something to keep, and the next run
-/// downloads whatever still has no bytes.
+/// at a time. The email rows are already stored, so when the loop gives
+/// up it records a `phase:eml_download` row rather than failing the run:
+/// what the run stored is still written, and the next run downloads
+/// whatever still has no bytes.
 async fn sync_blobs(
     db: &RawDb,
     session: &Session,
@@ -1237,7 +1258,7 @@ async fn sync_blobs(
             EmlJob {
                 email_id: em.id,
                 blob_id: em.blob_id,
-                advertised_size: em.size,
+                advertised_size: em.size_bytes,
             },
         );
     }
@@ -1311,10 +1332,11 @@ struct EmlJob {
     advertised_size: Option<i64>,
 }
 
-/// A downloaded `.eml`: its bytes and the content type the server said.
+/// A downloaded `.eml`. It is stored as `message/rfc822` whatever type
+/// the server answered with: Fastmail sends `text/plain; charset=utf-8`,
+/// and a blob store reads a part only from a row typed as a message.
 struct Eml {
     bytes: Vec<u8>,
-    content_type: Option<String>,
 }
 
 #[async_trait]
@@ -1345,10 +1367,7 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                     "message/rfc822",
                 );
                 match api::download_bytes(&url, BLOB_TIMEOUT, self.latchkey).await {
-                    Ok((bytes, content_type)) => Outcome::Got(Eml {
-                        bytes,
-                        content_type,
-                    }),
+                    Ok(bytes) => Outcome::Got(Eml { bytes }),
                     Err(e) if self.stop.requested() => return Err(BatchError::Batch(e)),
                     Err(e) if api::is_terminal(&e) => return Err(BatchError::Terminal(e)),
                     Err(e) => Outcome::Failed(format!("{e:#}")),
@@ -1371,7 +1390,7 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                 Outcome::Got(eml) | Outcome::Unusable(eml, ..) => Some(CasInsert {
                     id: f.listed.key.as_str(),
                     bytes: &eml.bytes,
-                    content_type: Some(eml.content_type.as_deref().unwrap_or("message/rfc822")),
+                    content_type: Some("message/rfc822"),
                 }),
                 Outcome::Gone | Outcome::Failed(_) | Outcome::Skipped(..) => None,
             })
@@ -1383,8 +1402,8 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                 let job = self.jobs.get(&f.listed.key)?;
                 Some(EmlBlobRow {
                     id: f.listed.key.clone(),
-                    email_id: job.email_id.clone(),
-                    blob_id: job.blob_id.clone(),
+                    owner_id: job.email_id.clone(),
+                    name: job.blob_id.clone(),
                     blake3: stored.get(f.listed.key.as_str()).cloned(),
                 })
             })
@@ -1422,6 +1441,18 @@ fn string_array(v: &Value, key: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
+    /// Guards the batch that made re-listing a 277k-email Fastmail
+    /// account an hour of 50-id requests: the server's stated limit is
+    /// used, up to 500.
+    #[test]
+    fn email_get_batch_takes_the_servers_limit_up_to_500() {
+        assert_eq!(email_get_batch(Some(4096)), 500);
+        assert_eq!(email_get_batch(Some(200)), 200);
+        assert_eq!(email_get_batch(Some(0)), 1);
+        assert_eq!(email_get_batch(None), 50);
+    }
+
     async fn tmp_db() -> (tempfile::TempDir, RawDb) {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("j.doltlite_db")).await.unwrap();
@@ -1445,7 +1476,8 @@ mod tests {
     }
 
     async fn payload_mailboxes(db: &RawDb, id: &str) -> Vec<String> {
-        let p: String = sqlx::query_scalar("SELECT json(payload) FROM emails WHERE id = ?")
+        let p: String = test_sql!("SELECT json(payload) FROM emails WHERE id = ?")
+            .query_scalar()
             .bind(id)
             .fetch_one(db.pool())
             .await
@@ -1489,24 +1521,23 @@ mod tests {
             .unwrap();
         dr::commit_run(db.pool(), "two").await.unwrap();
 
-        let content: String = sqlx::query_scalar("SELECT json(payload) FROM mailboxes")
+        let content: String = test_sql!("SELECT json(payload) FROM mailboxes")
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .unwrap();
         assert!(!content.contains("totalEmails"), "{content}");
-        let counts: String = sqlx::query_scalar(
-            "SELECT json(volatile_payload) FROM mailboxes_bookkeeping WHERE id = 'M1'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+        let counts: String =
+            test_sql!("SELECT json(volatile_payload) FROM mailboxes_bookkeeping WHERE id = 'M1'")
+                .query_scalar()
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&counts).unwrap(),
             json!({"totalEmails": 2, "unreadEmails": 2})
         );
-        let changed: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM dolt_diff_mailboxes WHERE from_ref = 'HEAD~1' AND to_ref = 'HEAD'",
-        )
+        let changed: i64 = test_sql!("SELECT count(*) FROM dolt_diff_mailboxes WHERE from_ref = 'HEAD~1' AND to_ref = 'HEAD'").query_scalar()
         .fetch_one(db.pool())
         .await
         .unwrap();
@@ -1553,6 +1584,34 @@ mod tests {
     }
 
     /// A row re-keyed onto a new id carries its emails with it.
+    /// A refile rebuilds the row from its payload, which leaves the preview
+    /// out, and the row has to keep it.
+    #[tokio::test]
+    async fn refiling_keeps_the_preview() {
+        let (_d, db) = tmp_db().await;
+        let row = EmailRow::from_jmap_envelope(
+            "A",
+            &json!({
+                "id": "E1", "blobId": "B1", "threadId": "T1",
+                "mailboxIds": {"M1": true}, "preview": "Make it so.",
+            }),
+        )
+        .unwrap();
+        let now = IsoOffsetTimestamp::now_local();
+        upsert_emails(&db, &now, &[row]).await.unwrap();
+        refile_mailboxes(&db, &now, &[("M1".to_string(), Some("M2".to_string()))])
+            .await
+            .unwrap();
+        let preview: Option<String> = test_sql!("SELECT preview FROM emails")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(preview.as_deref(), Some("Make it so."));
+        assert_eq!(joined_mailboxes(&db, "E1").await, ["M2"]);
+        db.close().await;
+    }
+
     #[tokio::test]
     async fn refiling_onto_a_new_id_moves_every_email() {
         let (_d, db) = tmp_db().await;

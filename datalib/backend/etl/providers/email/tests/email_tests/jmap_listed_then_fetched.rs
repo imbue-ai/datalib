@@ -5,10 +5,13 @@
 //! until an enumeration of it finishes, and a thread row is written
 //! with its emails.
 
+use datalib_etl::doltlite_raw as dr;
+use datalib_etl::read_marks::{self, ReadMark};
 use datalib_etl_email::ingest::{FetchOptions, FetchSummary, RawDb};
 
 use crate::jmap_tape::{changes_args, email_get_args, query_args, Account, Tape, HOST};
 use crate::support::Mirror;
+use datalib_sql::{test_sql, Sql};
 
 /// Any failure of the delta once sent the run down a full `Email/query`
 /// enumeration and an `Email/get` of the whole account. Only a server
@@ -38,14 +41,110 @@ async fn a_failed_fetch_leaves_its_emails_owed_and_enumerates_nothing() {
         "email-2",
         "the state waited on the fetch"
     );
-    assert_eq!(keywords(&m, "M1").await, ["$seen"]);
+    assert!(keywords(&m, "M1").await.is_empty());
 
     // Nothing names `M1` again: it is fetched because it is owed.
     tape.gets(&a, &["M1"]);
     let third = run(&m, &[]).await.expect("third run");
     assert_eq!(third.emails_upserted, 1, "{third:?}");
-    assert_eq!(keywords(&m, "M1").await, ["$flagged", "$seen"]);
+    assert_eq!(keywords(&m, "M1").await, ["$flagged"]);
     assert!(problems(&m).await.is_empty(), "{:?}", problems(&m).await);
+}
+
+/// Whether an email was read is its read mark and nothing else: `$seen`
+/// is in no keyword row and no payload, and an email marked unread
+/// upstream moves its mark and the store's version while its row stays
+/// as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn marking_an_email_unread_upstream_moves_only_its_read_mark() {
+    let m = Mirror::new();
+    let tape = Tape::new(&m.playback);
+    let mut a = Account::new(&[("MB1", "Inbox")], &[("M1", &["MB1"]), ("M2", &["MB1"])]);
+    tape.serve(&a);
+    run(&m, &[]).await.expect("first run");
+    assert_eq!(marks(&m).await, [("M1", true), ("M2", true)]);
+    assert!(strings(&m, test_sql!("SELECT keyword FROM email_keywords"))
+        .await
+        .is_empty());
+    let rows = email_rows(&m).await;
+    assert!(rows.iter().all(|r| !r.contains("$seen")), "{rows:?}");
+    let version = content_commit(&m).await;
+
+    a.email_state = "email-2".into();
+    a.emails.get_mut("M1").unwrap().seen = false;
+    tape.serve(&a);
+    tape.email_changes("email-1", &[], &["M1"], &[], "email-2", false);
+    tape.gets(&a, &["M1"]);
+    run(&m, &[]).await.expect("second run");
+
+    assert_eq!(marks(&m).await, [("M1", false), ("M2", true)]);
+    assert_eq!(email_rows(&m).await, rows);
+    assert_ne!(content_commit(&m).await, version);
+}
+
+/// `$muted` is a mark, as `$seen` is: muting moves the mark and leaves the
+/// row and its keywords as they were.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn muting_upstream_moves_only_the_read_mark() {
+    let m = Mirror::new();
+    let tape = Tape::new(&m.playback);
+    let mut a = Account::new(&[("MB1", "Inbox")], &[("M1", &["MB1"]), ("M2", &["MB1"])]);
+    tape.serve(&a);
+    run(&m, &[]).await.expect("first run");
+    let rows = email_rows(&m).await;
+    assert_eq!(muted(&m).await, [0, 0]);
+
+    a.email_state = "email-2".into();
+    a.emails.get_mut("M1").unwrap().muted = true;
+    tape.serve(&a);
+    tape.email_changes("email-1", &[], &["M1"], &[], "email-2", false);
+    tape.gets(&a, &["M1"]);
+    run(&m, &[]).await.expect("second run");
+
+    assert_eq!(muted(&m).await, [1, 0]);
+    assert_eq!(email_rows(&m).await, rows);
+    assert!(strings(&m, test_sql!("SELECT keyword FROM email_keywords"))
+        .await
+        .is_empty());
+}
+
+/// The server's preview is the row's, empty or not, and stays out of the
+/// envelope. A row from before the column gets one from its `.eml`, with no
+/// `Email/get` for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_servers_preview_is_kept_and_an_old_row_gets_one_from_its_bytes() {
+    let m = Mirror::new();
+    let tape = Tape::new(&m.playback);
+    let mut a = Account::new(&[("MB1", "Inbox")], &[("M1", &["MB1"]), ("M2", &["MB1"])]);
+    a.emails.get_mut("M2").unwrap().preview = String::new();
+    tape.serve(&a);
+    run(&m, &[]).await.expect("first run");
+    assert_eq!(
+        strings(&m, test_sql!("SELECT preview FROM emails ORDER BY id")).await,
+        ["Preview of log M1", ""]
+    );
+    assert!(strings(
+        &m,
+        test_sql!("SELECT id FROM emails WHERE payload -> '$.preview' NOT NULL")
+    )
+    .await
+    .is_empty());
+
+    m.read(|db: RawDb| async move {
+        test_sql!("UPDATE emails SET preview = NULL WHERE id = 'M1'")
+            .query()
+            .execute(db.pool())
+            .await
+            .unwrap();
+    })
+    .await;
+    tape.refuse("Email/get", email_get_args(&["M1"]), 400);
+    let second = run(&m, &[]).await.expect("second run");
+    assert_eq!(second.emails_upserted, 0, "{second:?}");
+    assert_eq!(
+        strings(&m, test_sql!("SELECT preview FROM emails ORDER BY id")).await,
+        ["body of M1", ""]
+    );
 }
 
 /// An `Email/changes` that fails is a row, and what is stored stands;
@@ -78,7 +177,7 @@ async fn only_a_state_the_server_cannot_replay_enumerates_the_account() {
     let third = run(&m, &[]).await.expect("third run");
     assert_eq!(third.emails_destroyed, 1, "{third:?}");
     assert_eq!(emails(&m).await, ["M1"]);
-    assert_eq!(keywords(&m, "M1").await, ["$flagged", "$seen"]);
+    assert_eq!(keywords(&m, "M1").await, ["$flagged"]);
     assert_eq!(email_state(&m).await, "email-9");
     assert!(problems(&m).await.is_empty(), "{:?}", problems(&m).await);
 }
@@ -102,19 +201,19 @@ async fn a_newly_admitted_mailbox_is_enumerated_until_an_enumeration_finishes() 
     tape.gets(&a, &["M2"]);
     run(&m, &["Inbox"]).await.expect("first run");
     assert_eq!(emails(&m).await, ["M1"]);
-    assert_eq!(listed_whole(&m).await, ["#threads", "MB1"]);
+    assert_eq!(messages_listings(&m).await, ["#threads", "MB1"]);
 
     tape.refuse("Email/query", query_args(0, &["MB2"]), 400);
     run(&m, &["Inbox", "Work"])
         .await
         .expect("an enumeration that fails does not fail the run");
     assert_eq!(problems(&m).await, ["listing:Email/query"]);
-    assert_eq!(listed_whole(&m).await, ["#threads", "MB1"]);
+    assert_eq!(messages_listings(&m).await, ["#threads", "MB1"]);
 
     tape.query(&a, &["MB2"]);
     run(&m, &["Inbox", "Work"]).await.expect("third run");
     assert_eq!(emails(&m).await, ["M1", "M2"]);
-    assert_eq!(listed_whole(&m).await, ["#threads", "MB1", "MB2"]);
+    assert_eq!(messages_listings(&m).await, ["#threads", "MB1", "MB2"]);
     assert!(problems(&m).await.is_empty(), "{:?}", problems(&m).await);
 }
 
@@ -140,13 +239,13 @@ async fn an_enumeration_cut_short_keeps_what_it_listed() {
         .expect("a walk that stops after listing something does not fail the run");
     assert_eq!(first.emails_upserted, 2, "{first:?}");
     assert_eq!(problems(&m).await, ["listing:Email/query"]);
-    assert!(listed_whole(&m).await.is_empty());
+    assert!(messages_listings(&m).await.is_empty());
 
     tape.query(&a, &[]);
     let second = run(&m, &[]).await.expect("second run");
     assert_eq!(second.emails_upserted, 1, "{second:?}");
     assert_eq!(emails(&m).await, ["M1", "M2", "M3"]);
-    assert_eq!(listed_whole(&m).await, ["*"]);
+    assert_eq!(messages_listings(&m).await, ["*"]);
     assert!(problems(&m).await.is_empty(), "{:?}", problems(&m).await);
 }
 
@@ -216,21 +315,56 @@ async fn run(m: &Mirror, labels: &[&str]) -> anyhow::Result<FetchSummary> {
     .await
 }
 
-async fn strings(m: &Mirror, sql: &'static str) -> Vec<String> {
-    m.read(|db: RawDb| async move { sqlx::query_scalar(sql).fetch_all(db.pool()).await.unwrap() })
+async fn strings(m: &Mirror, sql: Sql) -> Vec<String> {
+    m.read(|db: RawDb| async move { sql.query_scalar().fetch_all(db.pool()).await.unwrap() })
         .await
 }
 
 async fn problems(m: &Mirror) -> Vec<String> {
-    strings(m, "SELECT scope_key FROM problems ORDER BY scope_key").await
+    strings(
+        m,
+        test_sql!("SELECT scope_key FROM problems ORDER BY scope_key"),
+    )
+    .await
+}
+
+/// Each email's read mark, by id.
+async fn marks(m: &Mirror) -> Vec<(&'static str, bool)> {
+    let marks = m
+        .read(|db: RawDb| async move { read_marks::load(db.pool()).await.unwrap() })
+        .await;
+    marks
+        .into_iter()
+        .map(|(id, mark)| {
+            let id: &'static str = id.leak();
+            match mark {
+                ReadMark::Read(read) => (id, read),
+                ReadMark::Through(_) => panic!("{id}: an email's mark is Read"),
+            }
+        })
+        .collect()
+}
+
+/// Every email row as the store holds it, payload and label ids included.
+async fn email_rows(m: &Mirror) -> Vec<String> {
+    strings(
+        m,
+        test_sql!("SELECT id || ' ' || json(payload) || ' ' || coalesce(label_ids, '-') FROM emails ORDER BY id"),
+    )
+    .await
+}
+
+async fn content_commit(m: &Mirror) -> Option<String> {
+    m.read(|db: RawDb| async move { dr::content_commit(db.pool()).await.unwrap() })
+        .await
 }
 
 async fn emails(m: &Mirror) -> Vec<String> {
-    strings(m, "SELECT id FROM emails ORDER BY id").await
+    strings(m, test_sql!("SELECT id FROM emails ORDER BY id")).await
 }
 
-async fn listed_whole(m: &Mirror) -> Vec<String> {
-    strings(m, "SELECT scope FROM listed_whole ORDER BY scope").await
+async fn messages_listings(m: &Mirror) -> Vec<String> {
+    strings(m, test_sql!("SELECT id FROM messages_listings ORDER BY id")).await
 }
 
 async fn email_state(m: &Mirror) -> String {
@@ -240,7 +374,8 @@ async fn email_state(m: &Mirror) -> String {
 
 async fn keywords(m: &Mirror, email_id: &'static str) -> Vec<String> {
     m.read(|db: RawDb| async move {
-        sqlx::query_scalar("SELECT keyword FROM email_keywords WHERE email_id = ? ORDER BY keyword")
+        test_sql!("SELECT keyword FROM email_keywords WHERE email_id = ? ORDER BY keyword")
+            .query_scalar()
             .bind(email_id)
             .fetch_all(db.pool())
             .await
@@ -252,7 +387,19 @@ async fn keywords(m: &Mirror, email_id: &'static str) -> Vec<String> {
 /// Each thread row and how many emails it lists.
 async fn threads(m: &Mirror) -> Vec<(String, i64)> {
     m.read(|db: RawDb| async move {
-        sqlx::query_as("SELECT id, email_count FROM threads ORDER BY id")
+        test_sql!("SELECT id, email_count FROM threads ORDER BY id")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+    })
+    .await
+}
+
+async fn muted(m: &Mirror) -> Vec<i64> {
+    m.read(|db: RawDb| async move {
+        test_sql!("SELECT muted FROM read_marks ORDER BY id")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap()

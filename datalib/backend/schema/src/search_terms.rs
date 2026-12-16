@@ -1,9 +1,7 @@
-// What a grid row answers to beyond its own columns' search keys: its ids,
-// the people it names, its title, its names. One row of the search terms
-// file per term, so a pasted id or address is one lookup, whatever column
-// holds it. The file, and why it is plain SQLite beside the grid index
-// rather than a table in it: `docs/dev/plans/search_tabs.md` §
-// "The search terms".
+// What a node answers to beyond its own columns' search keys: its ids,
+// the people it names, its title, its names. One row of the grid index's
+// `terms` table per term, so a pasted id or address is one lookup, whatever
+// column holds it.
 
 /// What a term is to its row. Stored as its [`code`](SearchTermKind::code).
 #[derive(
@@ -20,17 +18,18 @@
 #[strum(serialize_all = "snake_case")]
 #[repr(u8)]
 pub enum SearchTermKind {
-    /// The row's own uuid.
-    Id = 1,
-    /// The uuid of something the row is in: its conversation, its
-    /// document, its Notion page.
+    // 1 was the row's own uuid, which search now finds in `rows` by its
+    // unique index; a code is never given again.
+    /// The uuid of something the row is in other than its document, which
+    /// its render supplies: a Notion comment's page.
     Container = 2,
     /// The handle of the row's author.
     From = 3,
-    /// The title of the row's conversation or document.
+    /// The title of a document, on its own row; the rows inside it answer
+    /// to it through the document's row.
     Title = 4,
-    /// A name the row shows: its channel, its account.
-    Name = 5,
+    // 5 was a name the row showed (its channel, its account), which the
+    // nodes above it now hold; a code is never given again.
     /// The handle of someone the row was addressed to: an email's To.
     To = 6,
     /// The handle of someone copied on the row: an email's Cc.
@@ -61,10 +60,47 @@ pub enum SearchTermKind {
     /// shown. What the grid's Subject cell draws as chips, and what `with:`
     /// finds a direct message by when its other party wrote nothing in it.
     Subject = 14,
-    /// The row's own id as its source spells it, where that is a uuid (a
-    /// Notion page's, for one): what an id or a link copied from the
-    /// source finds the row by.
+    /// The row's own id as its source gave it, where that is a uuid (a
+    /// Notion page's, for one), written lowercase with dashes however the
+    /// source spelled it: what an id or a link copied from the source
+    /// finds the row by.
     UpstreamId = 15,
+    /// Where the row was: a place's name (a city, a landmark) or an H3
+    /// cell it falls in. What `place:` finds a photo by.
+    Place = 16,
+    // 17 was a photo's caption, which its document now holds for free
+    // text to find; a code is never given again.
+    /// A keyword the row is tagged with, or one above it in its source's
+    /// keyword tree: a photo's. What `keyword:` finds it by.
+    Keyword = 18,
+    /// The name of someone shown in the row: a person a photo's face or
+    /// keyword tags. What `with:` and `pictured:` find a photo by.
+    Pictured = 19,
+    /// The row's star rating, `1` to `5`, where it has one. What
+    /// `rating:` finds a photo by.
+    Rating = 20,
+    /// A collection the row is in, by its name, the name of each set
+    /// above it, and its whole path: a photo's albums. What
+    /// `collection:` finds it by.
+    Collection = 21,
+    /// The row's thumbs up or down, `up` or `down`, where its source has
+    /// one: a Lightroom photo picked or rejected. What `pick:` finds it by.
+    Pick = 22,
+    /// `unknown` on a row whose time was read as UTC because neither the
+    /// record nor its source's config names a time zone: a Lightroom photo
+    /// whose camera recorded none. What `time_zone:unknown` finds it by.
+    TimeZone = 23,
+    /// The model of camera that took the row, as its source names it: a
+    /// photo's. What `camera:` finds it by; the photo's typed fields keep
+    /// it too.
+    Camera = 24,
+    /// The lens that took the row, as its source names it: a photo's. What
+    /// `lens:` finds it by.
+    Lens = 25,
+    /// The id the row's sender stamped on it: an email's `Message-ID`,
+    /// without its angle brackets. What `id:` finds it by, beside the
+    /// row's own `upstream_id`; free text never matches it.
+    MessageId = 26,
 }
 
 impl SearchTermKind {
@@ -77,7 +113,7 @@ impl SearchTermKind {
         s.parse().ok()
     }
 
-    /// What the search terms file stores. A code, once given, keeps its kind.
+    /// What the search terms store. A code, once given, keeps its kind.
     pub fn code(self) -> u8 {
         self as u8
     }
@@ -91,23 +127,6 @@ impl SearchTermKind {
             .find(|k| i64::from(k.code()) == code)
     }
 
-    /// How strongly a match in this kind says the row is the one meant:
-    /// its own id beats its author or addressee, which beat someone
-    /// copied or named in it and what contains it, then its title and
-    /// labels, and last a name it shows.
-    pub fn affinity(self) -> u8 {
-        match self {
-            SearchTermKind::Id | SearchTermKind::UpstreamId => 5,
-            SearchTermKind::From | SearchTermKind::To | SearchTermKind::About => 4,
-            SearchTermKind::Cc
-            | SearchTermKind::Bcc
-            | SearchTermKind::Mention
-            | SearchTermKind::Container => 3,
-            SearchTermKind::Title | SearchTermKind::Subject | SearchTermKind::Label => 2,
-            SearchTermKind::Author | SearchTermKind::Name | SearchTermKind::Participant => 1,
-        }
-    }
-
     /// Whether the value is a person's handle, in some role on the row.
     pub fn is_person(self) -> bool {
         match self {
@@ -116,42 +135,70 @@ impl SearchTermKind {
             | SearchTermKind::Cc
             | SearchTermKind::Bcc
             | SearchTermKind::Mention => true,
-            SearchTermKind::Id
-            | SearchTermKind::UpstreamId
+            SearchTermKind::UpstreamId
             | SearchTermKind::Container
             | SearchTermKind::Title
-            | SearchTermKind::Name
             | SearchTermKind::Author
             | SearchTermKind::About
             | SearchTermKind::Participant
             | SearchTermKind::Subject
-            | SearchTermKind::Label => false,
+            | SearchTermKind::Label
+            | SearchTermKind::Place
+            | SearchTermKind::Keyword
+            | SearchTermKind::Pictured
+            | SearchTermKind::Rating
+            | SearchTermKind::Pick
+            | SearchTermKind::TimeZone
+            | SearchTermKind::Collection
+            | SearchTermKind::Camera
+            | SearchTermKind::Lens
+            | SearchTermKind::MessageId => false,
         }
     }
 }
 
-/// The columns of a `grid_rows` row its terms come from.
+/// The kinds of term a row inside a document answers to through the
+/// document's own row, where they are stored once: its title. Every other
+/// kind is the row's own.
+pub const FROM_THE_DOCUMENT: &[SearchTermKind] = &[SearchTermKind::Title];
+
+/// The columns of a `datalib_nodes` row its terms come from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
 pub struct SearchTermSource {
+    /// The row's `rowid` in `datalib_nodes`, which its terms name it by.
+    pub row_id: i64,
     pub uuid: String,
-    pub conversation_uuid: String,
-    pub markdown_uuid: Option<String>,
-    pub notion_page_uuid: Option<String>,
+    pub document_uuid: Option<String>,
     pub upstream_id: Option<String>,
     pub author_handle: Option<String>,
-    pub conversation_name: Option<String>,
+    pub name: Option<String>,
     pub author: Option<String>,
-    pub channel: Option<String>,
-    pub account: Option<String>,
-    pub touched_at_utc: Option<String>,
     pub supplied_terms: Option<String>,
+    pub people: Option<String>,
 }
 
 impl SearchTermSource {
-    /// The `SELECT` list that reads one from `grid_rows`.
-    pub const COLUMNS: &'static str = "uuid, conversation_uuid, markdown_uuid, notion_page_uuid, \
-         upstream_id, author_handle, conversation_name, author, channel, account, touched_at_utc, \
-         supplied_terms";
+    /// The `SELECT` list that reads one from `datalib_nodes`.
+    pub const COLUMNS: &'static str = "rowid AS row_id, uuid, document_uuid, \
+         upstream_id, author_handle, name, author, supplied_terms, people";
+
+    /// The document the row is inside, when it is not the document's own
+    /// row.
+    fn inside(&self) -> Option<&str> {
+        self.document_uuid
+            .as_deref()
+            .filter(|document| *document != self.uuid)
+    }
+}
+
+/// `value` as a term of `kind` stores it: an id that is a uuid lowercase
+/// with dashes, so a lookup is one comparison however it was typed or
+/// written; anything else as it is.
+pub fn stored_value(kind: SearchTermKind, value: &str) -> String {
+    let id = matches!(kind, SearchTermKind::UpstreamId | SearchTermKind::Container);
+    id.then(|| datalib_uuid_text::canonical(value))
+        .flatten()
+        .unwrap_or_else(|| value.to_string())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +216,7 @@ impl SearchTerm {
     }
 }
 
-/// A row's supplied terms as `grid_rows.supplied_terms` holds them: a JSON
+/// A row's supplied terms as `datalib_nodes.supplied_terms` holds them: a JSON
 /// array of `[kind, value]` pairs, sorted and each once, so an unchanged
 /// row writes the same bytes. `None` for no terms.
 pub fn encode_supplied(terms: impl IntoIterator<Item = SearchTerm>) -> Option<String> {
@@ -195,77 +242,63 @@ pub fn decode_supplied(json: &str) -> Result<Vec<SearchTerm>, String> {
 }
 
 /// Every term `row` answers to, each `(kind, value)` once and in kind
-/// order. An id is a `Container` only when it is not the row's own, and
-/// an empty value is no term.
+/// order, ids as [`stored_value`] writes them. A row inside a document
+/// has no `Title` ([`FROM_THE_DOCUMENT`]), and an empty value is no term.
 pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
-    let containers = [
-        Some(row.conversation_uuid.as_str()),
-        row.markdown_uuid.as_deref(),
-        row.notion_page_uuid.as_deref(),
-    ];
-    let names = [row.channel.as_deref(), row.account.as_deref()];
-    let upstream_id = row.upstream_id.as_deref().filter(|id| is_dashed_uuid(id));
-    let candidates = std::iter::once((SearchTermKind::Id, Some(row.uuid.as_str())))
-        .chain(std::iter::once((SearchTermKind::UpstreamId, upstream_id)))
-        .chain(
-            containers
-                .into_iter()
-                .filter(|id| *id != Some(row.uuid.as_str()))
-                .map(|id| (SearchTermKind::Container, id)),
-        )
+    let inside = row.inside();
+    // Only an upstream id that is a uuid is a term: a pasted id is read as
+    // a uuid or a handle (`query::identifier`), and `id:` reads the column.
+    let upstream_id = row
+        .upstream_id
+        .as_deref()
+        .filter(|id| datalib_uuid_text::canonical(id).is_some());
+    let title = row.name.as_deref().filter(|_| inside.is_none());
+    let candidates = std::iter::once((SearchTermKind::UpstreamId, upstream_id))
         .chain(std::iter::once((
             SearchTermKind::From,
             row.author_handle.as_deref(),
         )))
-        .chain(std::iter::once((
-            SearchTermKind::Title,
-            row.conversation_name.as_deref(),
-        )))
+        .chain(std::iter::once((SearchTermKind::Title, title)))
         .chain(std::iter::once((
             SearchTermKind::Author,
             row.author.as_deref(),
-        )))
-        .chain(names.into_iter().map(|name| (SearchTermKind::Name, name)));
+        )));
     let mut out: Vec<SearchTerm> = Vec::new();
     for (kind, value) in candidates {
         let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
             continue;
         };
+        let value = stored_value(kind, value);
         if !out.iter().any(|t| t.kind == kind && t.value == value) {
-            out.push(SearchTerm {
-                kind,
-                value: value.to_string(),
-            });
+            out.push(SearchTerm { kind, value });
         }
     }
     out
 }
 
-/// Only an upstream id shaped like a uuid is a term: the rest are often
-/// keys datalib composed (a period, a path), which the Fields tab would
-/// match by their opening words.
-fn is_dashed_uuid(s: &str) -> bool {
-    s.len() == 36
-        && s.bytes().enumerate().all(|(i, c)| match i {
-            8 | 13 | 18 | 23 => c == b'-',
-            _ => c.is_ascii_hexdigit(),
-        })
-}
+/// What [`search_terms_of`] derives and how [`TERMS_DDL`] lays it out. It
+/// is part of the shape of the grid's tables in the grid index, which a
+/// build that moves it fills again, so change it whenever either changes. A kind a render
+/// starts to supply needs no change: it arrives as its rows are written.
+pub const TERMS_SHAPE: &str = "16";
 
-/// What [`search_terms_of`] derives and how the file lays it out. A file
-/// built under another shape is rebuilt whole, so change it whenever
-/// either changes. A kind a render starts to supply needs no change: it
-/// reaches the file through the diff of `grid_rows`, as its rows change.
-pub const TERMS_SHAPE: &str = "7";
-
-/// The search terms file's tables, dictionary-encoded: each grid row once in
+/// The search terms' tables in the grid index, dictionary-encoded: each node once in
 /// `rows`, each distinct value once in `vals`, and a term is three
-/// integers. The FTS5 index covers `vals` alone, linked by rowid, and
-/// keeps `@ . - _ + : /` inside a token so an id or a handle is one
-/// token (`docs/dev/doltlite.md` § "Full-text search (FTS5)").
+/// integers. A row's `row_id` is its `rowid` in `datalib_nodes`, which every
+/// index of `datalib_nodes` ends in, so a filter on a column and one on the
+/// terms both come out as row ids; `doc_row_id` is its document's own
+/// row, through which it answers to [`FROM_THE_DOCUMENT`]. The two FTS5 indexes cover `vals` alone, linked by rowid:
+/// `vals_fts` by word, keeping `@ . - _ + : /` inside a token so an id or
+/// a handle is one token (`docs/dev/doltlite.md` § "Full-text search
+/// (FTS5)"), and `vals_tri` by every run of three characters, so a value
+/// holding a bare word is looked up rather than read from every value.
 pub const TERMS_DDL: &[&str] = &[
+    // The words beside `terms.kind`'s numbers: one row per
+    // [`SearchTermKind`], written from the enum each time the index opens.
+    "CREATE TABLE IF NOT EXISTS term_kinds (kind INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
     "CREATE TABLE IF NOT EXISTS rows (row_id INTEGER PRIMARY KEY, \
-     uuid TEXT NOT NULL UNIQUE, touched_at_utc TEXT)",
+     uuid TEXT NOT NULL UNIQUE, doc_row_id INTEGER, is_document INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS rows_by_doc ON rows (doc_row_id)",
     "CREATE TABLE IF NOT EXISTS vals (val_id INTEGER PRIMARY KEY, value TEXT NOT NULL UNIQUE)",
     "CREATE TABLE IF NOT EXISTS terms (val_id INTEGER NOT NULL, kind INTEGER NOT NULL, \
      row_id INTEGER NOT NULL, PRIMARY KEY (val_id, kind, row_id)) WITHOUT ROWID",
@@ -275,7 +308,8 @@ pub const TERMS_DDL: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS vals_nocase ON vals (value COLLATE NOCASE)",
     "CREATE VIRTUAL TABLE IF NOT EXISTS vals_fts USING fts5(value, content='', \
      contentless_delete=1, tokenize=\"unicode61 tokenchars '@.-_+:/'\")",
-    "CREATE TABLE IF NOT EXISTS terms_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE VIRTUAL TABLE IF NOT EXISTS vals_tri USING fts5(value, content='', \
+     contentless_delete=1, tokenize='trigram')",
     // Each handle with every name it was seen under, so a name finds the
     // handles of whoever went by it (`datalib_etl_render::search_terms`).
     "CREATE TABLE IF NOT EXISTS names (handle TEXT NOT NULL, name TEXT NOT NULL, \
@@ -286,11 +320,6 @@ pub const TERMS_DDL: &[&str] = &[
      source_id TEXT NOT NULL, PRIMARY KEY (handle, source_id)) WITHOUT ROWID",
 ];
 
-/// The `terms_meta` key naming the grid index commit the terms reflect.
-pub const META_GRID_COMMIT: &str = "grid_commit";
-/// The `terms_meta` key naming the [`TERMS_SHAPE`] the file was built under.
-pub const META_SHAPE: &str = "shape";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,12 +327,10 @@ mod tests {
     fn row() -> SearchTermSource {
         SearchTermSource {
             uuid: "m-1".into(),
-            conversation_uuid: "c-1".into(),
-            markdown_uuid: Some("c-1".into()),
+            document_uuid: Some("c-1".into()),
             author_handle: Some("email:ann@example.com".into()),
-            conversation_name: Some("Away team roster".into()),
+            name: Some("Away team roster".into()),
             author: Some("Ann".into()),
-            channel: Some("".into()),
             ..SearchTermSource::default()
         }
     }
@@ -315,18 +342,19 @@ mod tests {
             .collect()
     }
 
+    /// A message's title is its document's, stored once on the document's
+    /// row.
     #[test]
-    fn a_message_answers_to_its_id_its_conversation_its_author_and_its_title() {
+    fn a_message_answers_to_its_author() {
         assert_eq!(
             pairs(&search_terms_of(&row())),
-            [
-                ("id", "m-1"),
-                ("container", "c-1"),
-                ("from", "email:ann@example.com"),
-                ("title", "Away team roster"),
-                ("author", "Ann"),
-            ]
+            [("from", "email:ann@example.com"), ("author", "Ann")]
         );
+        let document = SearchTermSource {
+            uuid: "c-1".into(),
+            ..row()
+        };
+        assert!(pairs(&search_terms_of(&document)).contains(&("title", "Away team roster")));
     }
 
     /// A row's supplied terms are a set: in any order and with repeats they
@@ -358,20 +386,25 @@ mod tests {
     }
 
     /// A Notion page's id as Notion writes it is what a link to the page
-    /// carries; a key datalib composed is no term.
+    /// carries, in one spelling however the source wrote it; a key datalib
+    /// composed is no term.
     #[test]
     fn an_upstream_id_is_a_term_when_it_is_a_uuid() {
-        let page = SearchTermSource {
-            upstream_id: Some("b1d6e000-1701-4d00-8000-000000000001".into()),
-            ..row()
-        };
-        assert_eq!(
-            pairs(&search_terms_of(&page))[..2],
-            [
-                ("id", "m-1"),
-                ("upstream_id", "b1d6e000-1701-4d00-8000-000000000001")
-            ]
-        );
+        for written in [
+            "b1d6e000-1701-4d00-8000-000000000001",
+            "B1D6E000-1701-4D00-8000-000000000001",
+            "b1d6e00017014d008000000000000001",
+        ] {
+            let page = SearchTermSource {
+                upstream_id: Some(written.into()),
+                ..row()
+            };
+            assert_eq!(
+                pairs(&search_terms_of(&page))[..1],
+                [("upstream_id", "b1d6e000-1701-4d00-8000-000000000001")],
+                "{written}"
+            );
+        }
         let period = SearchTermSource {
             upstream_id: Some("2369-04".into()),
             ..row()
@@ -379,21 +412,21 @@ mod tests {
         assert_eq!(search_terms_of(&period), search_terms_of(&row()));
     }
 
-    /// A conversation's own row is its conversation and its document: one
-    /// id, not three.
+    /// Text unique to one row is no term: a row's own uuid and its
+    /// document's are found by the `rows` table's indexes instead.
     #[test]
-    fn a_document_row_is_not_its_own_container() {
-        let doc = SearchTermSource {
+    fn no_term_holds_a_rows_own_uuid_or_its_documents() {
+        let document = SearchTermSource {
             uuid: "c-1".into(),
             ..row()
         };
-        let terms = search_terms_of(&doc);
-        assert_eq!(
-            terms.iter().filter(|t| t.value == "c-1").count(),
-            1,
-            "{terms:?}"
-        );
-        assert_eq!(terms[0].kind, SearchTermKind::Id);
+        for source in [row(), document] {
+            let terms = search_terms_of(&source);
+            assert!(
+                !terms.iter().any(|t| t.value == "m-1" || t.value == "c-1"),
+                "{terms:?}"
+            );
+        }
     }
 
     #[test]
@@ -410,16 +443,14 @@ mod tests {
         assert_eq!(SearchTermKind::from_code(0), None);
     }
 
-    /// A stored code is a promise: a kind keeps its number, or every file
+    /// A stored code is a promise: a kind keeps its number, or every index
     /// written before reads its terms as another kind.
     #[test]
     fn the_codes_are_the_ones_files_hold() {
         let codes: Vec<(SearchTermKind, u8)> = [
-            SearchTermKind::Id,
             SearchTermKind::Container,
             SearchTermKind::From,
             SearchTermKind::Title,
-            SearchTermKind::Name,
             SearchTermKind::To,
             SearchTermKind::Cc,
             SearchTermKind::Label,
@@ -427,6 +458,9 @@ mod tests {
             SearchTermKind::Mention,
             SearchTermKind::Author,
             SearchTermKind::UpstreamId,
+            SearchTermKind::Place,
+            SearchTermKind::Camera,
+            SearchTermKind::Lens,
         ]
         .into_iter()
         .map(|k| (k, k.code()))
@@ -434,11 +468,9 @@ mod tests {
         assert_eq!(
             codes,
             [
-                (SearchTermKind::Id, 1),
                 (SearchTermKind::Container, 2),
                 (SearchTermKind::From, 3),
                 (SearchTermKind::Title, 4),
-                (SearchTermKind::Name, 5),
                 (SearchTermKind::To, 6),
                 (SearchTermKind::Cc, 7),
                 (SearchTermKind::Label, 8),
@@ -446,6 +478,9 @@ mod tests {
                 (SearchTermKind::Mention, 10),
                 (SearchTermKind::Author, 11),
                 (SearchTermKind::UpstreamId, 15),
+                (SearchTermKind::Place, 16),
+                (SearchTermKind::Camera, 24),
+                (SearchTermKind::Lens, 25),
             ]
         );
     }

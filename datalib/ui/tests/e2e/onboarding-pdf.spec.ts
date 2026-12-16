@@ -3,8 +3,8 @@
 // produced is in the grid — then a file lands in the watched folder and
 // the second sync picks it up.
 
-import { test, expect, type Page } from "@playwright/test";
-import { reviewToml } from "./wizard-helpers";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { openAdvanced, reviewToml } from "./wizard-helpers";
 import { copyFileSync } from "node:fs";
 import {
   cardOf,
@@ -16,12 +16,11 @@ import {
   nameCell,
   pipelineRow as row,
   readRow,
-  rowMenuEntry,
   SEARCH_ROWS,
-  searchAndSettle,
+  searchAndAwaitResults,
   searchGrid,
-  settle,
-  settleRows,
+  untilRowFinishesAndSyncIdle,
+  untilRowsFinishAndSyncIdle,
   stampOf,
   stampsBefore,
   statusOf,
@@ -33,6 +32,19 @@ import {
 declare const process: { env: Record<string, string | undefined> };
 
 const BASE = process.env.DATALIB_TEST_E2E_ONBOARDING_URL;
+/// Keeps the source the wizard is adding out of the keyword search. The
+/// `unified_grid_and_search_index` step cuts a searched source's chunks with the embedding model's
+/// tokenizer, and a library made from an empty folder has no model and
+/// may not fetch one here. What this spec checks reads the grid alone.
+async function leaveOutOfSearch(page: Page) {
+  await openAdvanced(page);
+  await page
+    .getByRole("dialog")
+    .locator(".wiz-section .wiz-choice", { hasText: "Keyword-index the markdown" })
+    .locator("input.wiz-bool")
+    .uncheck();
+}
+
 /// The folder the source scans. Seeded by playwright.config.ts with the
 /// two Captain's Log PDFs; the third arrives mid-test.
 const SCAN_DIR = process.env.DATALIB_TEST_E2E_PDF_SCAN_DIR;
@@ -46,7 +58,11 @@ const SIGNAL_BACKUP_DIR = process.env.DATALIB_TEST_E2E_SIGNAL_BACKUP_DIR;
 
 /// The three rows a sync of `pdfs/ingest` drives: the source, its render
 /// sibling, and the fan-in that makes the documents searchable.
-const SYNCED_ROWS = ["pdfs/ingest", "pdfs/render_markdown", "unified_document_index/grid_index"];
+const SYNCED_ROWS = [
+  "pdfs/ingest",
+  "pdfs/render_markdown",
+  "unified_grid_and_search_index/unified_grid_and_search_index",
+];
 
 /// The "Size" column as a number, read back off the label drawn over the
 /// sparkline — the number a person actually sees. `null` for a row with
@@ -61,16 +77,54 @@ async function bytesOf(page: Page, id: string): Promise<number | null> {
   return Number(m![1]) * scale;
 }
 
+/// How many items the render step counted in its store when it last
+/// sealed it: the number the Items cell shows. Not the Size column: a
+/// doltlite store can keep up to 1 MiB of zeros past its end until a
+/// later sync's close gives them back, so its file can shrink while it
+/// gains a document (docs/dev/doltlite.md § Disk space and `dolt_gc`).
+async function itemsOf(request: APIRequestContext, id: string): Promise<number | null> {
+  const res = await request.get(`${BASE}/api/manage/rows`);
+  expect(res.ok(), `reading the rows answered ${res.status()}`).toBe(true);
+  const { rows } = (await res.json()) as {
+    rows: { key: string; items: { value: number | null } }[];
+  };
+  const found = rows.find((r) => r.key === id);
+  expect(found, `no row ${id} in /api/manage/rows`).toBeDefined();
+  return found!.items.value;
+}
+
+/// How many PDFs the raw store holds at its newest commit, read from the
+/// store's own history.
+async function pdfsHeld(request: APIRequestContext): Promise<number> {
+  const res = await request.get(`${BASE}/api/pipeline/history?tree=pdfs/ingest&limit=1`);
+  expect(res.ok(), `reading pdfs/ingest's history answered ${res.status()}`).toBe(true);
+  const { stores } = (await res.json()) as {
+    stores: { commits: { tables: { table: string; rows: number }[] }[] }[];
+  };
+  const held = stores
+    .flatMap((s) => s.commits[0]?.tables ?? [])
+    .find((t) => t.table === "pdf_documents");
+  expect(held, "pdfs/ingest's newest commit should have a pdf_documents table").toBeDefined();
+  return held!.rows;
+}
+
 /// Every row the Explore grid is holding, read through the grid api the
 /// GridCard exposes.
-async function gridRows(
-  page: Page,
-): Promise<{ sender: string; conversation_name: string; source: string; source_id: string }[]> {
+async function gridRows(page: Page): Promise<
+  {
+    sender: string;
+    name: string | null;
+    above: { name: string | null }[];
+    source: string;
+    source_id: string;
+  }[]
+> {
   return await page.evaluate(
     () =>
       (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.rows() as {
         sender: string;
-        conversation_name: string;
+        name: string | null;
+        above: { name: string | null }[];
         source: string;
         source_id: string;
       }[],
@@ -96,7 +150,7 @@ async function openExplore(page: Page) {
 test.use({ video: "on", trace: "on" });
 
 test.describe("onboarding: empty folder → indexed PDFs", () => {
-  // One real `datalib-dag` run per sync, on a cold data root. The first
+  // One real `datalib-pipeline` run per sync, on a cold data root. The first
   // one creates the doltlite stores, which is most of its cost.
   test.setTimeout(120_000);
 
@@ -129,39 +183,26 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
     await expect(cardOf(page, "sourcesView(")).toHaveCount(1);
     // The scaffold's one group, and the System group every root has,
-    // are the table's whole content; the scaffold's four entries are
+    // are the table's whole content; the scaffold's three entries are
     // under it.
-    await expect(nameCell(page, "group:unified_document_index")).toContainText("Document Index");
+    await expect(nameCell(page, "group:unified_grid_and_search_index")).toContainText(
+      "Grid and Search Index",
+    );
     await expect(page.locator(TABLE_ROWS)).toHaveCount(2);
     await expect(nameCell(page, "system")).toContainText("System");
-    await expandGroup(page, "unified_document_index");
+    await expandGroup(page, "unified_grid_and_search_index");
     for (const id of [
-      "unified_document_index/grid_index",
-      "unified_document_index/qmd_aggregator",
-      "unified_document_index",
+      "unified_grid_and_search_index/unified_grid_and_search_index",
+      "unified_grid_and_search_index",
       "datalib_contacts",
     ]) {
       await expect(row(page, id)).toHaveCount(1);
     }
-    // The two index steps are labelled by their function, not by the
-    // generic "Index" the label map falls through to when a key is
-    // stale — which is what happened when the functions were renamed.
-    await expect(nameCell(page, "unified_document_index/grid_index")).toContainText("Grid index");
-    await expect(nameCell(page, "unified_document_index/qmd_aggregator")).toContainText(
-      "QMD aggregator",
-    );
-
-    // The qmd aggregator, removed before the source is added: without it
-    // the wizard writes no qmd steps, whose embedding is real work this
-    // test cannot afford, and the delete action is the honest way to not
-    // run it.
-    const remove = await rowMenuEntry(
-      page,
-      row(page, "unified_document_index/qmd_aggregator"),
-      /^Remove from config$/,
-    ).open();
-    await remove.click();
-    await expect(row(page, "unified_document_index/qmd_aggregator")).toHaveCount(0);
+    // The index step is labelled by its function, not by the generic
+    // "Index" the label map falls back to for a key it does not know.
+    await expect(
+      nameCell(page, "unified_grid_and_search_index/unified_grid_and_search_index"),
+    ).toContainText("Grid and search index");
 
     // ── 4-6. the wizard ──────────────────────────────────────────────
     await page.getByRole("button", { name: "Add source" }).click();
@@ -183,11 +224,12 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     const toml = wizard.locator("pre");
     await expect(toml).toContainText('id = "pdfs"');
     await expect(toml).toContainText('type = "pdf"');
-    await expect(toml).toContainText('function = "ingest"');
+    await expect(toml).toContainText('id = "pdfs/ingest"');
     await expect(toml).toContainText(`path = "${SCAN_DIR}"`);
-    await expect(toml).toContainText('function = "render_markdown"');
+    await expect(toml).toContainText('id = "pdfs/render_markdown"');
     await expect(toml).toContainText('inputs = ["pdfs/ingest"]');
 
+    await leaveOutOfSearch(page);
     await wizard.getByRole("button", { name: "Add source" }).click();
     await expect(wizard).toHaveCount(0);
 
@@ -198,7 +240,7 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     // The group's Name is its chip, which says its type.
     await expect(nameCell(page, "group:pdfs").locator("a.chip")).toHaveAttribute(
       "aria-label",
-      /, Local PDFs source/,
+      /, PDFs \(Local\) source/,
     );
     expect(await statusOf(page, "group:pdfs")).toBe("Never run");
     expect(await bytesOf(page, "group:pdfs")).toBeNull();
@@ -209,23 +251,27 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     expect(await bytesOf(page, "pdfs/ingest")).toBeNull();
     await expect(row(page, "pdfs/ingest").locator(LAST_UPDATE_AT)).toHaveCount(0);
 
-    // The render step was wired into the surviving fan-in, which is
-    // what gets these documents indexed rather than merely converted.
+    // The surviving fan-in reads every render by pattern, which is what
+    // gets these documents indexed rather than merely converted; the
+    // render step needs no edit there.
     const wired = await (await request.get(`${BASE}/api/config`)).json();
     expect(wired.parsed_ok, wired.error ?? "config must load").toBe(true);
-    expect(wired.text).toContain('inputs = ["pdfs/render_markdown"]');
+    expect(wired.text).toContain('"*/render_markdown"');
+    expect(wired.text).not.toMatch(/inputs = \[[^\]]*"pdfs\/render_markdown"/);
 
     // ── 7-8. run it ──────────────────────────────────────────────────
     const firstRun = await stampsBefore(page, SYNCED_ROWS);
     await row(page, "pdfs/ingest").getByRole("button", { name: "Sync now" }).click();
 
-    // Download, render and index all run — syncing a source claims
+    // Download, render and index all run — a sync of a source also runs
     // everything downstream of it, and the index step is the reason the
     // grid below has anything in it.
-    const firstDone = await settleRows(page, SYNCED_ROWS, firstRun);
+    const firstDone = await untilRowsFinishAndSyncIdle(page, SYNCED_ROWS, firstRun);
     expect(firstDone["pdfs/ingest"]).toBe("Succeeded");
     expect(firstDone["pdfs/render_markdown"]).toMatch(/^(Succeeded|Up to date)$/);
-    expect(firstDone["unified_document_index/grid_index"]).toMatch(/^(Succeeded|Up to date)$/);
+    expect(firstDone["unified_grid_and_search_index/unified_grid_and_search_index"]).toMatch(
+      /^(Succeeded|Up to date)$/,
+    );
 
     // ── 9. the two columns that report it ────────────────────────────
     const cell = row(page, "pdfs/ingest").locator(LAST_UPDATE_AT);
@@ -237,10 +283,20 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
       `Status claims ${stamp}, which is not a moment ago`,
     ).toBeLessThan(5 * 60_000);
 
-    const rawBytes = await bytesOf(page, "pdfs/ingest");
-    const renderedBytes = await bytesOf(page, "pdfs/render_markdown");
-    expect(rawBytes, "the raw store should be on disk now").toBeGreaterThan(0);
-    expect(renderedBytes, "so should the markdown").toBeGreaterThan(0);
+    const shownRawBytes = await bytesOf(page, "pdfs/ingest");
+    expect(shownRawBytes, "the raw store should be on disk now").toBeGreaterThan(0);
+    expect(await bytesOf(page, "pdfs/render_markdown"), "so should the markdown").toBeGreaterThan(
+      0,
+    );
+    expect(await pdfsHeld(request), "the raw store should hold the two PDFs").toBe(2);
+    await expect
+      .poll(async () => (await itemsOf(request, "pdfs/render_markdown")) ?? 0, {
+        timeout: 10_000,
+        intervals: [250],
+        message: "the render step should have counted what it holds",
+      })
+      .toBeGreaterThan(0);
+    const renderedItems = await itemsOf(request, "pdfs/render_markdown");
 
     // ── 10-11. the documents, in the grid ────────────────────────────
     await openExplore(page);
@@ -251,12 +307,12 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     // one. `source` is the provider label. `datalib` is not a second
     // source — it is where the storage rows every source emits are
     // filed, so that a measurement never sits in the same bucket as
-    // what it measures. See docs/dev/grid_rows.md.
+    // what it measures. See docs/dev/datalib_nodes.md.
     expect(
       first.every((r) => r.source_id === "pdfs" || r.source_id === "datalib"),
       `every row should come from the one source configured: ${JSON.stringify(first)}`,
     ).toBe(true);
-    expect(first.map((r) => r.conversation_name)).toContain("Captain's Log");
+    expect(first.map((r) => r.name ?? r.above.at(-1)?.name)).toContain("Captain's Log");
     // …and the document held back from the folder is not there, which
     // is what makes its arrival below mean something.
     expect(first.map((r) => r.sender)).not.toContain("Geordi La Forge");
@@ -273,34 +329,33 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
       .poll(() => bytesOf(page, "pdfs/ingest"), {
         message: "the fresh page should show the size the first sync left",
       })
-      .toBe(rawBytes);
+      .toBe(shownRawBytes);
 
     const secondRun = await stampsBefore(page, SYNCED_ROWS);
     await row(page, "pdfs/ingest").getByRole("button", { name: "Sync now" }).click();
-    const secondDone = await settleRows(page, SYNCED_ROWS, secondRun);
+    const secondDone = await untilRowsFinishAndSyncIdle(page, SYNCED_ROWS, secondRun);
     expect(secondDone["pdfs/ingest"]).toBe("Succeeded");
     expect(secondDone["pdfs/render_markdown"]).toMatch(/^(Succeeded|Up to date)$/);
-    expect(secondDone["unified_document_index/grid_index"]).toMatch(/^(Succeeded|Up to date)$/);
+    expect(secondDone["unified_grid_and_search_index/unified_grid_and_search_index"]).toMatch(
+      /^(Succeeded|Up to date)$/,
+    );
 
-    // A document more on disk.
+    // A document more in each store, counted from what each one sealed.
+    expect(await pdfsHeld(request), "the raw store should have gained the new PDF").toBe(3);
     await expect
-      .poll(async () => (await bytesOf(page, "pdfs/render_markdown")) ?? 0, {
+      .poll(async () => (await itemsOf(request, "pdfs/render_markdown")) ?? 0, {
         timeout: 10_000,
         intervals: [250],
-        message: `the rendered markdown never grew past ${renderedBytes}`,
+        message: `the render step never counted more than ${renderedItems} items`,
       })
-      .toBeGreaterThan(renderedBytes!);
-    expect(
-      (await bytesOf(page, "pdfs/ingest"))!,
-      "the raw store should have gained a document, not just per-run churn",
-    ).toBeGreaterThan(rawBytes! + 4_000);
+      .toBeGreaterThan(renderedItems!);
 
     // ── 15. and it is searchable ─────────────────────────────────────
     await openExplore(page);
     const second = await gridRows(page);
     expect(second.length, "the new document should have added rows").toBeGreaterThan(first.length);
     expect(
-      second.map((r) => r.conversation_name),
+      second.map((r) => r.name ?? r.above.at(-1)?.name),
       "the document added to the folder should be in the grid",
     ).toContain("warp_core_manual.pdf");
     expect(second.map((r) => r.sender)).toContain("Geordi La Forge");
@@ -338,6 +393,7 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     // The render step has a `period` option, shown under the Rendering
     // heading of the same form. Its default is what we want.
     await expect(wizard.locator(".wiz-section-head")).toHaveText("Rendering");
+    await leaveOutOfSearch(page);
     await wizard.getByRole("button", { name: "Add source" }).click();
     await expect(wizard).toHaveCount(0);
 
@@ -372,7 +428,7 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     // ── 4. re-running one source leaves the other alone ──────────────
     const pdfBefore = await stampOf(page, "pdfs/ingest");
     await row(page, "pdfs/ingest").getByRole("button", { name: "Sync now" }).click();
-    expect(await settle(page, "pdfs/ingest", pdfBefore)).toBe("Succeeded");
+    expect(await untilRowFinishesAndSyncIdle(page, "pdfs/ingest", pdfBefore)).toBe("Succeeded");
     expect(
       await statusOf(page, "signal/ingest"),
       "a sync of pdfs must not give signal a history it never earned",
@@ -384,7 +440,7 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     const was = await stampsBefore(page, ALL);
 
     await page.getByRole("button", { name: "Sync everything" }).click();
-    const done = await settleRows(page, ALL, was);
+    const done = await untilRowsFinishAndSyncIdle(page, ALL, was);
     for (const id of ALL) {
       expect(done[id], `${id} after Sync everything`).toMatch(/^(Succeeded|Up to date)$/);
     }
@@ -402,12 +458,17 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
 
     // ── 6. and the Signal messages are searchable ────────────────────
     await openExplore(page);
-    await searchAndSettle(page, "source:signal");
+    await searchAndAwaitResults(page, "source:signal");
     const signalRows = await gridRows(page);
-    expect(signalRows.length, "the Signal messages should be indexed").toBeGreaterThan(0);
+    // `source_id`, not `source`: the source's own steps and data node are
+    // rows of it too, and open in Datalib, not in Signal.
     expect(
-      signalRows.every((r) => r.source === "Signal"),
-      `every row should be from Signal: ${JSON.stringify(signalRows.slice(0, 5))}`,
+      signalRows.every((r) => r.source_id === "signal"),
+      `every row should be the Signal source's: ${JSON.stringify(signalRows.slice(0, 5))}`,
+    ).toBe(true);
+    expect(
+      signalRows.some((r) => r.source === "Signal"),
+      "the Signal messages should be indexed",
     ).toBe(true);
   });
 });

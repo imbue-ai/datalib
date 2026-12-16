@@ -2,10 +2,14 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//tools:live.bzl", "live_run")
 
 # TNG calendars as `.ics` files: the `ics` method's parse tests and
-# //tests/fixtures:ingested_tng, which renders them into the grid.
+# //tests/fixtures:ingested_tng, which renders them into the grid beside
+# Picard's Google Calendar, the answers `google_calendar_tng/` records.
 filegroup(
     name = "tng_fixture",
-    srcs = glob(["tests/fixtures/calendar_tng/**/*.ics"]),
+    srcs = glob([
+        "tests/fixtures/calendar_tng/**/*.ics",
+        "tests/fixtures/google_calendar_tng/*.json",
+    ]),
     visibility = ["//visibility:public"],
 )
 
@@ -32,9 +36,11 @@ rust_library(
         "//datalib/backend/etl/providers/calendar_config:datalib_etl_calendar_config",
         "//datalib/backend/probe:datalib_probe",
         "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:quick-xml",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
@@ -47,6 +53,7 @@ rust_library(
 rust_test(
     name = "calendar_unittests",
     size = "small",
+    data = [":tng_fixture"],
     crate = ":datalib_etl_calendar",
     edition = "2021",
     deps = [
@@ -71,9 +78,10 @@ rust_test(
         "//datalib/backend/etl/web:datalib_etl_web",
         "//datalib/backend/etl/providers/calendar_config:datalib_etl_calendar_config",
         "//datalib/backend/probe:datalib_probe",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",

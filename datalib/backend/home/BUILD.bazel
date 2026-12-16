@@ -1,0 +1,36 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# *Home* in the Library tree (`datalib_curated/datalib_home/`): the
+# folders a person made and the links in them. The
+# `unified_grid_and_search_index` applet is its one writer. See README.md.
+rust_library(
+    name = "datalib_home",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_home",
+    edition = "2021",
+    proc_macro_deps = ["//datalib/backend/etl/macros:datalib_etl_macros"],
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/store_meta:datalib_store_meta",
+        # For the `BulkUpsertable` impl `PortableTable` generates.
+        "//datalib/backend/table:datalib_table",
+        "//datalib/backend/uri:datalib_uri",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:uuid",
+    ],
+)
+
+rust_test(
+    name = "home_unittests",
+    size = "small",
+    crate = ":datalib_home",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)

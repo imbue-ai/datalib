@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use datalib_etl::events;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{latchkey_curl, HttpError, HttpRequest, HttpService, LatchkeySettings};
 
@@ -53,6 +52,16 @@ pub fn search_body(start_cursor: Option<&str>, in_trash: bool) -> Value {
     if in_trash {
         body["filter"] = serde_json::json!({ "in_trash": true });
     }
+    if let Some(c) = start_cursor {
+        body["start_cursor"] = Value::String(c.to_string());
+    }
+    body
+}
+
+/// What `POST /v1/data_sources/{id}/query` is sent: a page of
+/// [`PAGE_SIZE`] rows from `start_cursor`.
+pub fn query_body(start_cursor: Option<&str>) -> Value {
+    let mut body = serde_json::json!({ "page_size": PAGE_SIZE });
     if let Some(c) = start_cursor {
         body["start_cursor"] = Value::String(c.to_string());
     }
@@ -162,7 +171,6 @@ impl NotionOfficialClient {
             if let Some(obj) = value.as_object_mut() {
                 obj.remove("request_id");
             }
-            events::item_fetched(&url, resp.body.len() as u64, resp.duration_ms);
             tracing::Span::current().record("total_ms", req_start.elapsed().as_millis() as u64);
             return Ok(value);
         }
@@ -234,11 +242,26 @@ impl NotionOfficialClient {
             .await
     }
 
-    /// One database: its title and its parent, for the path above its
-    /// rows. Its rows come from search, never from here.
+    /// One database: its title, its parent, and the data sources that
+    /// hold its rows.
     pub async fn get_database(&self, database_id: &str) -> Result<Value, NotionOfficialError> {
         self.request("GET", &format!("/databases/{database_id}"), None)
             .await
+    }
+
+    /// One page of a data source's rows, each a complete page object.
+    pub async fn query_data_source(
+        &self,
+        data_source_id: &str,
+        start_cursor: Option<&str>,
+    ) -> Result<Value, NotionOfficialError> {
+        let body = query_body(start_cursor);
+        self.request(
+            "POST",
+            &format!("/data_sources/{data_source_id}/query"),
+            Some(&body),
+        )
+        .await
     }
 
     /// One page of `POST /v1/search`, newest-edited first.

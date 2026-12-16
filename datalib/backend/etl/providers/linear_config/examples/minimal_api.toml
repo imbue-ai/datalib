@@ -1,22 +1,23 @@
-# A Linear workspace over its GraphQL API, signed in through latchkey
-# (`latchkey auth browser linear`). An empty `api` table copies the whole
-# workspace, newest first; later syncs read only what changed.
+# A Linear workspace over its GraphQL API, signed in through latchkey. An
+# empty `api` table copies the whole workspace, newest first; later syncs read
+# only what changed.
 [[groups]]
 id = "linear"
 name = "Linear"
 type = "linear"
 
 [[steps]]
-group = "linear"
-function = "ingest"
-command = "datalib-step"
+id = "linear/ingest"
+command = "datalib-step run ingest linear"
+network = "any"
 
 [steps.params.api]
 
-# Nothing renders as documents; this step writes the storage report that
-# puts the source in the grid and counts its issues.
+# Nothing renders as documents; this step counts its issues for the
+# Manage screen.
 [[steps]]
-group = "linear"
-function = "render_markdown"
-command = "datalib-step"
+id = "linear/render_markdown"
+command = "datalib-step run render_markdown linear"
+network = "any"
 inputs = ["linear/ingest"]
+reads = "pinned"

@@ -1,4 +1,4 @@
-//! The ingest wave for the airvisual source: its planner and the
+//! The ingest step's processor for the airvisual source: its planner and the
 //! `DataProcessor` it plans.
 
 use std::path::PathBuf;
@@ -57,6 +57,7 @@ impl DataProcessor for AirvisualIngest {
                 cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(

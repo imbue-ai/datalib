@@ -96,7 +96,7 @@ impl<'a> ChatBlobs<'a> {
 
 fn refs_of(chat: &NormalizedChat) -> Vec<String> {
     let mut refs: Vec<String> = chat
-        .buckets
+        .render_units
         .iter()
         .flat_map(|doc| &doc.items)
         .flat_map(|item| &item.attachments)
@@ -178,29 +178,28 @@ pub fn render_changed_batched(
     all: Vec<NormalizedChat>,
     scan: DiffScan,
     range: RawRange<'_>,
-    uuid_of: impl Fn(&str) -> String,
     blobs: &ChatBlobs<'_>,
     blob_bytes: u64,
     target: RenderTarget<'_>,
 ) -> Result<RenderOutcome> {
-    let mut changed = changed_chats(all, range, scan.render.as_ref(), uuid_of);
-    let docs_total = changed.chats.iter().map(|c| c.buckets.len()).sum();
+    let mut changed = changed_chats(all, range, scan.render.as_ref());
+    let docs_total = changed.chats.iter().map(|c| c.render_units.len()).sum();
     let mut renderer = ChatRenderer::new(
         profile,
-        target.out_root,
         target.source_id,
+        target.blob_step,
         docs_total,
         target.progress,
         target.on_doc_complete,
     );
     render_batched(&mut renderer, &changed.chats, blobs, blob_bytes)?;
     let summary = renderer.finish();
-    changed.buckets.extend(summary.buckets);
+    changed.render_units.extend(summary.render_units);
     Ok(RenderOutcome {
         rendered: summary.docs_rendered,
         skipped: changed.skipped,
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
-        buckets: changed.buckets,
+        render_units: changed.render_units,
     })
 }

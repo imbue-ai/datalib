@@ -75,6 +75,15 @@ pub fn slot_of(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host}{path}"))
 }
 
+/// Whether `url` is a slot as the stored markdown keeps one: a Notion
+/// file link with no query. A render meets one only where the blob store
+/// does not hold its bytes, since a held one has become its address.
+pub fn is_slot(url: &str) -> bool {
+    split_url(url).is_some_and(|(scheme, host, path)| {
+        !path.contains(['?', '#']) && is_notion_file_link(scheme, host, path)
+    })
+}
+
 /// Rewrite every signed Notion file URL in `markdown` to its slot.
 /// Returns the rewritten text and the distinct slots found, in first
 /// appearance order — the set of attachments this page owns.
@@ -125,6 +134,14 @@ mod tests {
     #[test]
     fn signed_notion_file_reduces_to_its_slot() {
         assert_eq!(slot_of(SIGNED).as_deref(), Some(SLOT));
+    }
+
+    #[test]
+    fn a_slot_is_an_unsigned_notion_file_link() {
+        assert!(is_slot(SLOT));
+        assert!(!is_slot(SIGNED));
+        assert!(!is_slot("https://example.com/image.png"));
+        assert!(!is_slot("/data/notion/ingest/blob/abc"));
     }
 
     /// The regression that matters most: an unchanged page must

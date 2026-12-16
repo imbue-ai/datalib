@@ -1,15 +1,14 @@
 # Garmin Connect over the API the Connect phone app uses, signed in through
-# latchkey's Garmin plugin (`latchkey auth browser garmin`), with every
-# option set, and keyword-searchable.
+# latchkey's Garmin plugin, with every option set, and keyword-searchable.
 [[groups]]
 id = "garmin"
 name = "Garmin Connect"
 type = "garmin"
 
 [[steps]]
-group = "garmin"
-function = "ingest"
-command = "datalib-step"
+id = "garmin/ingest"
+command = "datalib-step run ingest garmin"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -43,23 +42,16 @@ wellness_files = false     # each day's wellness FIT bundle (one zip a day, sens
 # log with a row per day, a page per activity, and the personal records,
 # badges, gear, workouts and goals. No options.
 [[steps]]
-group = "garmin"
-function = "render_markdown"
-command = "datalib-step"
+id = "garmin/render_markdown"
+command = "datalib-step run render_markdown garmin"
+network = "any"
 inputs = ["garmin/ingest"]
+reads = "pinned"
 
-# Its numbers as time series, for charts and the time-series index: add
-# `garmin/render_time_series` to `unified_time_series_index/time_series_index`'s inputs.
+# Its numbers as time series, for charts and the time-series index.
 [[steps]]
-group = "garmin"
-function = "render_time_series"
-command = "datalib-step"
+id = "garmin/render_time_series"
+command = "datalib-step run render_time_series garmin"
+network = "any"
 inputs = ["garmin/ingest"]
-
-# Free-text search by keyword (BM25). Add it to
-# `unified_document_index/qmd_aggregator`'s inputs.
-[[steps]]
-group = "garmin"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["garmin/render_markdown"]
+reads = "pinned"

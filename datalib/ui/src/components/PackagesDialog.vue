@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // The packages this library lists in its config: what each is, which
 // sources and applets use it, an update to review, and a box to add one.
-// The config is the record, so a copy of the library brings its packages
-// along. docs/dev/packages.md.
+// The config is where they are listed, so a copy of the library brings
+// its packages along. docs/dev/packages.md.
 import { computed, onMounted, ref } from "vue";
 import type { PackageLookup, PackageView } from "@/api";
 import PackageReview from "@/components/PackageReview.vue";
@@ -80,7 +80,7 @@ function onKeydown(e: KeyboardEvent) {
       </header>
       <div class="dialog-body pkd-body">
         <p class="pkd-intro">
-          Programs this library runs besides datalib's own. They are listed in its config.toml, so a
+          Programs this library runs besides Datalib's own. They are listed in its config.toml, so a
           copy of the library brings them along.
         </p>
         <ul v-if="packages.length" class="pkd-list">

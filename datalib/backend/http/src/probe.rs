@@ -20,7 +20,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
-use crate::connect::{err, error_chain, latchkey_gateway, scrub, tail, validated_type};
+use crate::connect::{err, latchkey_gateway, tail, validated_type};
 use crate::AppState;
 
 /// A probe that has not answered by now is not going to.
@@ -33,8 +33,8 @@ pub struct ProbeRequest {
     pub source_type: String,
     /// The provider's **download** params, exactly as they would be
     /// written under `[steps.params]`. Download-shaped even when the
-    /// wizard is filling in a render step: a render step's own params
-    /// hold no credentials, and the labels its filter can name are the
+    /// wizard is filling in a render step: the probe signs in as the
+    /// download does, and the labels a render's filter can name are the
     /// ones the account has.
     #[serde(default)]
     pub params: Value,
@@ -81,40 +81,22 @@ pub async fn start_probe(
     Json(req): Json<ProbeRequest>,
 ) -> Result<Json<ProbeStatus>, (StatusCode, Json<Value>)> {
     let source_type = validated_type(&req.source_type)?;
-    let step_bin = crate::binaries::resolve_step_bin().ok_or_else(|| {
-        err(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "no `datalib-step` binary found (set $DATALIB_STEP_BIN or $DATALIB_BINARY_DIR). \
-             Checking a connection runs the provider's own probe, so it needs the step binary \
-             the pipeline uses.",
-        )
-    })?;
-    let params = serde_json::to_string(&req.params).unwrap_or_else(|_| "{}".to_string());
-    // The wizard's typed credentials are in here; an owner-only file
-    // keeps them off argv, where `ps` would show them to every user.
-    let params_file = datalib_dag::subprocess::write_params_file(
-        &s.root,
-        &format!("probe_{source_type}"),
-        &params,
-    )
-    .map_err(|e| {
-        err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("params file: {e:#}"),
-        )
-    })?;
-
-    let mut cmd = Command::new(step_bin);
-    cmd.arg("probe").arg(&source_type);
+    let mut cmd = probe_command(&s.root, &source_type)?;
     if let Some(list) = req.list {
         cmd.arg("--list").arg(list.as_str());
     }
-    cmd.arg(datalib_dag::subprocess::PARAMS_FILE_FLAG)
-        .arg(params_file.path())
+    let params = serde_json::to_string(&req.params).unwrap_or_else(|_| "{}".to_string());
+    // In the environment, as the runner hands a step its params, so the
+    // probe reads them where the step does. They hold no credential:
+    // latchkey keeps those, and a backup's key is named by a variable.
+    cmd.env(datalib_step_protocol::env::DATALIB_DAG_PARAMS, &params)
+        .current_dir(s.root.as_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let named = datalib_step_protocol::env::env_vars_named_in(&params);
+    datalib_env::inherit_only(cmd.as_std_mut(), datalib_env::Child::Step, &named);
     let child = cmd
         .spawn()
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e}")))?;
@@ -133,11 +115,91 @@ pub async fn start_probe(
         .expect("probe jobs mutex")
         .insert(id, slot.clone());
     tokio::spawn(async move {
-        // Held until the step exits: dropping it deletes the file.
-        let _params_file = params_file;
         run(child, &slot, &source_type).await;
     });
     Ok(Json(status))
+}
+
+/// The probe of `source_type`: the `probe` command of the package in the
+/// config that offers the type, when one does, as "Add source" draws a
+/// package's form before a built-in one; else `datalib-step`'s.
+fn probe_command(
+    root: &std::path::Path,
+    source_type: &str,
+) -> Result<Command, (StatusCode, Json<Value>)> {
+    let text = std::fs::read_to_string(datalib_config::root_config_path(root)).unwrap_or_default();
+    let cfg = datalib_step_graph::config_check::check_text(&text).cfg;
+    let mut cmd = program_command(root, &cfg, source_type)?;
+    // The `PATH` a step gets, so a probe finds the programs its steps do.
+    let path =
+        datalib_config::step_path(&cfg, crate::binaries::resolve_binary_dir().as_deref(), root)
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?;
+    cmd.env("PATH", path);
+    Ok(cmd)
+}
+
+fn program_command(
+    root: &std::path::Path,
+    cfg: &datalib_config::DagConfig,
+    source_type: &str,
+) -> Result<Command, (StatusCode, Json<Value>)> {
+    let installed: Vec<(String, datalib_packages::Manifest)> = cfg
+        .packages
+        .iter()
+        .filter_map(|p| Some((p.dir_rel(), datalib_packages::installed(root, &p.sha256)?)))
+        .collect();
+    if let Some(command) = package_probe(&installed, source_type)? {
+        let argv = shlex::split(&command)
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| {
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    &format!("the probe command {command:?} has unbalanced quoting"),
+                )
+            })?;
+        let mut cmd = Command::new(root.join(&argv[0]));
+        cmd.args(&argv[1..]);
+        return Ok(cmd);
+    }
+    let step_bin = crate::binaries::resolve_step_bin().ok_or_else(|| {
+        err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no `datalib-step` binary found (set $DATALIB_STEP_BIN or $DATALIB_BINARY_DIR). \
+             Checking a connection runs the provider's own probe, so it needs the step binary \
+             the pipeline uses.",
+        )
+    })?;
+    let mut cmd = Command::new(step_bin);
+    cmd.arg("probe").arg(source_type);
+    Ok(cmd)
+}
+
+/// The probe command, relative to the data root, of the first package of
+/// `installed` (each with its directory) that offers `source_type`;
+/// `None` when none does. A package that offers the type with no probe is
+/// refused rather than handed to the built-in probe of the same name,
+/// which would ask a service that package's steps may never reach.
+fn package_probe(
+    installed: &[(String, datalib_packages::Manifest)],
+    source_type: &str,
+) -> Result<Option<String>, (StatusCode, Json<Value>)> {
+    let offer = installed.iter().find_map(|(dir, m)| {
+        let source = m.sources.iter().find(|s| s.source_type == source_type)?;
+        Some((dir, m, source))
+    });
+    let Some((dir, m, source)) = offer else {
+        return Ok(None);
+    };
+    match source.probe.as_deref() {
+        Some(probe) => Ok(Some(format!("{dir}/{}", probe.trim_start()))),
+        None => Err(err(
+            StatusCode::NOT_FOUND,
+            &format!(
+                "the package {:?} offers {source_type:?} sources and has no probe for them",
+                m.name
+            ),
+        )),
+    }
 }
 
 /// Wait for the step, keeping the slot's progress current from its
@@ -183,18 +245,17 @@ async fn run(mut child: tokio::process::Child, slot: &Slot, source_type: &str) {
     };
     let succeeded = matches!(exit, Ok(status) if status.success());
     if !succeeded {
-        // The step prints its error chain to stderr; that chain is the
-        // useful message ("Gmail users.getProfile: HTTP 401 …"), so
-        // pass it through rather than replacing it with our own.
+        // The step's error chain is the useful message ("Gmail
+        // users.getProfile: HTTP 401 …"), so pass it through rather than
+        // replacing it with our own.
+        let failure = failure_from(&stdout, &stderr, latchkey_gateway().is_some());
         tracing::error!(
             source_type = %source_type,
+            issue = failure.issue.as_str(),
             "probe failed: {}",
-            scrub(&error_chain(&stderr))
+            failure.detail
         );
-        return fail(
-            slot,
-            failure_from(&stdout, &stderr, latchkey_gateway().is_some()),
-        );
+        return fail(slot, failure);
     }
     match serde_json::from_str::<Value>(&stdout) {
         Ok(report) => {

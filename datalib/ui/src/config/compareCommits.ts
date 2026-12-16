@@ -1,7 +1,7 @@
 // "Compare two versions" in the commit-history card: which two commits
 // a comparison is between, and the config text that adds it. A
 // comparison is a diff group over two commits of its source's raw
-// store (docs/dev/plans/completed/diff_renderer.md), so only commits of
+// store (docs/dev/config_model.md), so only commits of
 // that one store can be paired.
 
 import type { HistoryRow } from "./commitHistory";
@@ -11,7 +11,7 @@ import {
   buildDiffSource,
   listGroups,
   listSteps,
-  setQmdSteps,
+  setSearchSteps,
   slugify,
   suggestId,
   wireIntoFanIns,
@@ -163,9 +163,11 @@ export function addComparison(
     maxDocuments: number;
   },
 ): { text: string; renderId: string } {
-  const built = buildDiffSource(opts);
+  const sourceType = listGroups(text).find((g) => g.id === opts.source)?.type;
+  if (!sourceType) throw new Error(`The config has no source ${opts.source} with a type.`);
+  const built = buildDiffSource({ ...opts, sourceType });
   let next = insertEntries(text, `${built.groupBody}\n\n${built.stepsBody}`);
   next = wireIntoFanIns(next, built.renderId);
-  next = setQmdSteps(next, opts.id, "keyword_and_embed");
+  next = setSearchSteps(next, opts.id, "keyword_and_embed");
   return { text: next, renderId: built.renderId };
 }

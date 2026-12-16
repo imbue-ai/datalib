@@ -1,6 +1,6 @@
 //! Doltlite-backed raw store for the GitHub provider.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -8,27 +8,25 @@ use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 use sqlx::{Row, Sqlite, Transaction};
 
-use datalib_etl::bulk::{bulk_upsert, bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
-use datalib_etl_forge_ingest_common::{load_self_identity, prune_children, row_payload};
+use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
+use datalib_etl_forge_ingest_common::{numeric_id, prune_children, row_payload};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
-    full_ddl, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, SelfIdentityRow,
-    LADDER,
+    full_ddl, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, LADDER,
 };
+use datalib_sql::{sql, sql_id, Sql};
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 impl RawDb {
-    // ── self_identity ───────────────────────────────────────────────
-
-    pub async fn upsert_self_identity(&self, payload: &Value) -> Result<()> {
-        bulk_upsert(self.pool(), &[SelfIdentityRow::from_payload(payload)?]).await
-    }
-
-    pub async fn load_self_identity(&self) -> Result<Option<Value>> {
-        load_self_identity(self.pool()).await
+    /// `GET /user`.
+    pub async fn store_account(&self, payload: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
+        let id = numeric_id(payload, "/user response")?;
+        let mut tx = self.pool().begin().await.context("begin account tx")?;
+        datalib_etl::account::write(&mut tx, &id, payload, None, now).await?;
+        tx.commit().await.context("commit account tx")
     }
 
     // ── pull_requests ───────────────────────────────────────────────
@@ -82,6 +80,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         table: &'static str,
+        by_pr: &'static str,
         repo: &str,
         num: u32,
         keep: &HashSet<String>,
@@ -90,6 +89,7 @@ impl RawDb {
         prune_children(
             tx,
             table,
+            by_pr,
             &[("repo_full_name", repo), ("pr_number", &num)],
             keep,
         )
@@ -112,35 +112,64 @@ impl RawDb {
     pub async fn load_children(&self, table: &str) -> Result<Vec<LoadedChild>> {
         // Audited: `table` is a static identifier supplied by us, not user
         // input; `payload` is read, nothing is interpolated from it.
-        let sql = format!(
-            "SELECT id, repo_full_name, pr_number, json(payload) AS payload
+        let sql = Sql::dynamic(
+            sql_id!("github.load_pull_request_children"),
+            format!(
+                "SELECT id, repo_full_name, pr_number, json(payload) AS payload
              FROM {} WHERE payload IS NOT NULL ORDER BY id",
-            table
+                table
+            ),
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sql
+            .query()
             .fetch_all(self.pool())
             .await
             .with_context(|| format!("select {table}"))?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let Some(payload) = row_payload(&r)? else {
-                continue;
-            };
+            let payload = row_payload(&r)?;
             out.push(LoadedChild {
-                id: r.try_get("id").unwrap_or_default(),
-                repo_full_name: r.try_get("repo_full_name").unwrap_or_default(),
-                pr_number: r.try_get::<i64, _>("pr_number").unwrap_or(0) as u32,
+                id: r.try_get("id")?,
+                repo_full_name: r.try_get("repo_full_name")?,
+                pr_number: r.try_get::<i64, _>("pr_number")? as u32,
                 payload,
             });
         }
         Ok(out)
     }
 
+    /// `pull request → its document's uuid`, for each whose bodies load
+    /// remote media the store does not hold.
+    pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
+        let rows: Vec<(String, Option<i64>, Option<String>)> = sql!(
+            "github.remote_media.list_unheld_pull_requests",
+            "SELECT DISTINCT p.id, json_extract(json(p.payload), '$.id'), \
+                    json_extract(json(p.payload), '$.created_at') \
+               FROM github_remote_media r JOIN pull_requests p ON p.id = r.owner_id \
+              WHERE r.blake3 IS NULL"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("list the pull requests of the remote media not held")?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(row, id, created)| {
+                let uuid = crate::ids::pull_request(source_id, id?, created.as_deref());
+                Some((row, uuid.uuid))
+            })
+            .collect())
+    }
+
     pub async fn any_pull_requests(&self) -> Result<bool> {
-        let row = sqlx::query("SELECT 1 FROM pull_requests WHERE payload IS NOT NULL LIMIT 1")
-            .fetch_optional(self.pool())
-            .await
-            .context("any_pull_requests")?;
+        let row = sql!(
+            "github.has_any_pull_request",
+            "SELECT 1 FROM pull_requests WHERE payload IS NOT NULL LIMIT 1"
+        )
+        .query()
+        .fetch_optional(self.pool())
+        .await
+        .context("any_pull_requests")?;
         Ok(row.is_some())
     }
 }
@@ -166,11 +195,11 @@ pub struct LoadedChild {
     pub payload: Value,
 }
 
-/// Bag returned to the synchronous render path. GitHub doesn't ship
-/// any binary blobs, so there's no blob handle here.
+/// Bag returned to the synchronous render path. A body's images are
+/// named by their keys, so the render reads no blob.
 #[derive(Clone, Default)]
 pub struct LoadedRaw {
-    pub self_identity: Option<Value>,
+    pub account: Option<Value>,
     pub pull_requests: Vec<LoadedPullRequest>,
     pub issue_comments: Vec<LoadedChild>,
     pub pr_reviews: Vec<LoadedChild>,
@@ -186,7 +215,9 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
         tokio::runtime::Handle::current().block_on(async move {
             let db = RawDb::open(&path).await?;
             Ok::<_, anyhow::Error>(LoadedRaw {
-                self_identity: db.load_self_identity().await?,
+                account: datalib_etl::account::load(db.pool())
+                    .await?
+                    .map(|(_, me)| me),
                 pull_requests: db.load_pull_requests().await?,
                 issue_comments: db.load_children("issue_comments").await?,
                 pr_reviews: db.load_children("pr_reviews").await?,
@@ -201,14 +232,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    use datalib_sql::test_sql;
     #[tokio::test]
-    async fn self_identity_round_trips() {
+    async fn the_account_round_trips() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("g.doltlite_db")).await.unwrap();
-        db.upsert_self_identity(&json!({"id": 42, "login": "octocat"}))
+        db.store_account(
+            &json!({"id": 42, "login": "octocat"}),
+            &IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
+        let (id, me) = datalib_etl::account::load(db.pool())
             .await
-            .unwrap();
-        let me = db.load_self_identity().await.unwrap().expect("self");
+            .unwrap()
+            .expect("the account");
+        assert_eq!(id, me["id"].to_string());
         assert_eq!(me["id"], 42);
         assert_eq!(me["login"], "octocat");
     }
@@ -265,12 +304,12 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let row = sqlx::query(
-            "SELECT typeof(payload) AS t FROM pull_requests WHERE id='octocat/hello#7'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+        let row =
+            test_sql!("SELECT typeof(payload) AS t FROM pull_requests WHERE id='octocat/hello#7'")
+                .query()
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
         let t: String = row.try_get("t").unwrap();
         assert_eq!(t, "blob", "payload should be JSONB-encoded BLOB");
     }

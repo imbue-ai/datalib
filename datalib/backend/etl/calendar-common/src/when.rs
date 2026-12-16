@@ -3,21 +3,22 @@
 //! zone, floating) and Google a fifth (an offset beside a zone name);
 //! they are kept apart until something needs the instant.
 
-use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use datalib_time::NamedZone;
+use datalib_time::{IsoOffsetTimestamp, NamedZone};
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::Offset;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventTime {
     /// An all-day event's day. No zone: the 13th is the 13th everywhere.
-    Date(NaiveDate),
+    Date(Date),
     /// A wall-clock time and what it is relative to.
-    At { local: NaiveDateTime, zone: Zone },
+    At { local: DateTime, zone: Zone },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Zone {
     Utc,
-    /// An IANA name from a `TZID`, resolved against the zone database.
+    /// A `TZID`'s name, resolved by `NamedZone::get`.
     Named(String),
     /// A time that came with its offset (Google's `dateTime`), and the
     /// zone name it was written in, if the source said.
@@ -32,17 +33,19 @@ pub enum Zone {
 /// Why a time has no instant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unresolved {
-    /// A `TZID` the zone database does not know (an Outlook name, a
-    /// typo). The wall-clock time is still shown.
+    /// A `TZID` `NamedZone::get` does not know (Outlook's `Customized Time
+    /// Zone`, a typo). The wall-clock time is still shown.
     UnknownZone(String),
     /// The offset is out of range.
     BadOffset(i32),
+    /// The instant is past the years a timestamp holds (-9999 to 9999).
+    OutOfRange,
 }
 
 /// A resolved instant, and whether reading it took a guess.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instant {
-    pub at: DateTime<FixedOffset>,
+    pub at: IsoOffsetTimestamp,
     /// A floating time with no calendar zone to read it in, taken as UTC.
     pub floating_as_utc: bool,
 }
@@ -53,15 +56,13 @@ impl EventTime {
     pub fn from_ical(value: &str, tzid: Option<&str>) -> Option<Self> {
         let v = value.trim();
         if v.len() == 8 {
-            return NaiveDate::parse_from_str(v, "%Y%m%d")
-                .ok()
-                .map(EventTime::Date);
+            return Date::strptime("%Y%m%d", v).ok().map(EventTime::Date);
         }
         let (body, utc) = match v.strip_suffix('Z').or_else(|| v.strip_suffix('z')) {
             Some(b) => (b, true),
             None => (v, false),
         };
-        let local = NaiveDateTime::parse_from_str(body, "%Y%m%dT%H%M%S").ok()?;
+        let local = DateTime::strptime("%Y%m%dT%H%M%S", body).ok()?;
         let zone = match (utc, tzid) {
             (true, _) => Zone::Utc,
             (false, Some(tz)) if !tz.trim().is_empty() => Zone::Named(tz.trim().to_string()),
@@ -85,19 +86,13 @@ impl EventTime {
         zone: Option<&str>,
     ) -> Option<Self> {
         if let Some(dt) = date_time {
-            let at = DateTime::parse_from_rfc3339(dt).ok()?;
+            let at = datalib_time::parse_strict(dt).ok()?;
             let named = zone.and_then(|z| Some((z, NamedZone::get(z)?)));
-            let (local, offset_seconds, name) = match named {
-                Some((name, tz)) => {
-                    let there = tz.at(&at);
-                    (
-                        there.naive_local(),
-                        there.offset().local_minus_utc(),
-                        Some(name.to_string()),
-                    )
-                }
-                None => (at.naive_local(), at.offset().local_minus_utc(), None),
+            let (there, name) = match named {
+                Some((name, tz)) => (tz.at(at.timestamp()), Some(name.to_string())),
+                None => (at, None),
             };
+            let (local, offset_seconds) = (there.wall(), there.offset_secs());
             return Some(EventTime::At {
                 local,
                 zone: Zone::Fixed {
@@ -106,9 +101,7 @@ impl EventTime {
                 },
             });
         }
-        NaiveDate::parse_from_str(date?, "%Y-%m-%d")
-            .ok()
-            .map(EventTime::Date)
+        Date::strptime("%Y-%m-%d", date?).ok().map(EventTime::Date)
     }
 
     pub fn is_all_day(&self) -> bool {
@@ -125,23 +118,19 @@ impl EventTime {
             floating_as_utc: false,
         };
         match self {
-            EventTime::Date(d) => Ok(exact(
-                d.and_hms_opt(0, 0, 0)
-                    .expect("midnight exists")
-                    .and_utc()
-                    .fixed_offset(),
-            )),
+            EventTime::Date(d) => as_utc(d.to_datetime(Time::midnight())).map(exact),
             EventTime::At { local, zone } => match zone {
-                Zone::Utc => Ok(exact(local.and_utc().fixed_offset())),
+                Zone::Utc => as_utc(*local).map(exact),
                 Zone::Named(name) => in_named_zone(local, name).map(exact),
-                Zone::Fixed { offset_seconds, .. } => FixedOffset::east_opt(*offset_seconds)
-                    .and_then(|o| o.from_local_datetime(local).single())
-                    .map(exact)
-                    .ok_or(Unresolved::BadOffset(*offset_seconds)),
+                Zone::Fixed { offset_seconds, .. } => {
+                    let offset = fixed_offset(*offset_seconds)
+                        .ok_or(Unresolved::BadOffset(*offset_seconds))?;
+                    on_clock(*local, offset).map(exact)
+                }
                 Zone::Floating => match floating_zone.and_then(|z| in_named_zone(local, z).ok()) {
                     Some(at) => Ok(exact(at)),
                     None => Ok(Instant {
-                        at: local.and_utc().fixed_offset(),
+                        at: as_utc(*local)?,
                         floating_as_utc: true,
                     }),
                 },
@@ -155,14 +144,13 @@ impl EventTime {
     /// written in different zones for the same occurrence spell the same.
     pub fn key(&self, floating_zone: Option<&str>) -> String {
         match self {
-            EventTime::Date(d) => d.format("%Y%m%d").to_string(),
+            EventTime::Date(d) => d.strftime("%Y%m%d").to_string(),
             EventTime::At { local, .. } => match self.instant(floating_zone) {
-                Ok(i) => {
-                    i.at.with_timezone(&Utc)
-                        .format("%Y%m%dT%H%M%SZ")
-                        .to_string()
-                }
-                Err(_) => local.format("%Y%m%dT%H%M%S").to_string(),
+                Ok(i) => Offset::UTC
+                    .to_datetime(i.at.timestamp())
+                    .strftime("%Y%m%dT%H%M%SZ")
+                    .to_string(),
+                Err(_) => local.strftime("%Y%m%dT%H%M%S").to_string(),
             },
         }
     }
@@ -182,7 +170,7 @@ impl EventTime {
             EventTime::At { local, zone } => format!(
                 "{}, {} ({})",
                 fmt_date(local.date()),
-                local.format("%H:%M"),
+                local.strftime("%H:%M"),
                 zone_label(zone)
             ),
         }
@@ -204,19 +192,41 @@ impl EventTime {
     }
 }
 
-fn in_named_zone(local: &NaiveDateTime, name: &str) -> Result<DateTime<FixedOffset>, Unresolved> {
+fn in_named_zone(local: &DateTime, name: &str) -> Result<IsoOffsetTimestamp, Unresolved> {
     let tz = NamedZone::get(name).ok_or_else(|| Unresolved::UnknownZone(name.to_string()))?;
-    // A time in the spring-forward gap does not exist; RFC 5545 §3.3.5
-    // reads it as the same span after the gap, which one hour covers for
-    // every zone that has one.
-    tz.from_local(local)
-        .earliest()
-        .or_else(|| tz.from_local(&(*local + Duration::hours(1))).earliest())
-        .ok_or_else(|| Unresolved::UnknownZone(name.to_string()))
+    in_zone(&tz, *local).ok_or_else(|| Unresolved::UnknownZone(name.to_string()))
 }
 
-fn fmt_date(d: NaiveDate) -> String {
-    d.format("%a %-d %b %Y").to_string()
+/// The instant `local` is in `tz`. A time the clocks skip does not exist;
+/// RFC 5545 §3.3.5 reads it on the offset before the gap, which moves it
+/// past the gap by the gap's length. A time they pass twice is the first.
+pub(crate) fn in_zone(tz: &NamedZone, local: DateTime) -> Option<IsoOffsetTimestamp> {
+    tz.from_local(local).compatible().ok().map(|at| tz.at(at))
+}
+
+/// A clock `seconds` east of UTC; `None` for a day or more.
+pub(crate) fn fixed_offset(seconds: i32) -> Option<Offset> {
+    if seconds.unsigned_abs() >= 86_400 {
+        return None;
+    }
+    Offset::from_seconds(seconds).ok()
+}
+
+/// `local` on the clock `offset` east of UTC.
+fn on_clock(local: DateTime, offset: Offset) -> Result<IsoOffsetTimestamp, Unresolved> {
+    offset
+        .to_timestamp(local)
+        .ok()
+        .and_then(|at| IsoOffsetTimestamp::new(at, offset))
+        .ok_or(Unresolved::OutOfRange)
+}
+
+fn as_utc(local: DateTime) -> Result<IsoOffsetTimestamp, Unresolved> {
+    on_clock(local, Offset::UTC)
+}
+
+fn fmt_date(d: Date) -> String {
+    d.strftime("%a %-d %b %Y").to_string()
 }
 
 fn zone_label(zone: &Zone) -> String {
@@ -280,6 +290,17 @@ mod tests {
         );
     }
 
+    /// Lord Howe Island's clocks skip half an hour, 02:00 to 02:30: a time
+    /// in it moves half an hour, not the hour most zones skip.
+    #[test]
+    fn a_time_in_a_half_hour_gap_moves_past_it_by_half_an_hour() {
+        let gap = at("20261004T021500", Some("Australia/Lord_Howe"));
+        assert_eq!(
+            gap.instant(None).unwrap().at.to_rfc3339(),
+            "2026-10-04T02:45:00+11:00"
+        );
+    }
+
     #[test]
     fn floating_reads_in_the_calendar_zone_else_as_utc_and_says_so() {
         let t = at("20260115T200000", None);
@@ -293,13 +314,27 @@ mod tests {
 
     #[test]
     fn an_unknown_zone_is_not_guessed() {
-        let t = at("20260115T200000", Some("Pacific Standard Time"));
+        let t = at("20260115T200000", Some("Customized Time Zone"));
         assert_eq!(
             t.instant(None),
-            Err(Unresolved::UnknownZone("Pacific Standard Time".into()))
+            Err(Unresolved::UnknownZone("Customized Time Zone".into()))
         );
         assert_eq!(t.key(None), "20260115T200000");
-        assert!(t.display().contains("Pacific Standard Time"));
+        assert!(t.display().contains("Customized Time Zone"));
+    }
+
+    /// Fastmail held events with `TZID=GMT-0700` and `TZID=Pacific
+    /// Standard Time`; each start was nulled as an unknown zone.
+    #[test]
+    fn an_outlook_or_offset_tzid_has_an_instant() {
+        let outlook = at("20260706T090000", Some("Pacific Standard Time"));
+        assert_eq!(
+            outlook.instant(None).unwrap().at.to_rfc3339(),
+            "2026-07-06T09:00:00-07:00"
+        );
+        let offset = at("20260105T090000", Some("GMT-0700"));
+        assert_eq!(offset.key(None), "20260105T160000Z");
+        assert!(offset.display().ends_with("(GMT-0700)"));
     }
 
     #[test]
@@ -316,10 +351,7 @@ mod tests {
         );
         assert_eq!(t.display(), "Fri 18 Sep 2026, 19:00 (America/Los_Angeles)");
         let d = EventTime::from_google(Some("2026-07-13"), None, None).unwrap();
-        assert_eq!(
-            d,
-            EventTime::Date(NaiveDate::from_ymd_opt(2026, 7, 13).unwrap())
-        );
+        assert_eq!(d, EventTime::Date(jiff::civil::date(2026, 7, 13)));
     }
 
     /// Measured live: Google writes `dateTime` in the calendar's offset and
@@ -331,13 +363,13 @@ mod tests {
             .unwrap();
         assert_eq!(t.display(), "Sun 10 Dec 2023, 16:00 (Asia/Tokyo)");
         assert_eq!(
-            t.instant(None).unwrap().at.with_timezone(&Utc),
-            DateTime::parse_from_rfc3339("2023-12-10T07:00:00Z").unwrap()
+            t.instant(None).unwrap().at.timestamp(),
+            "2023-12-10T07:00:00Z".parse::<jiff::Timestamp>().unwrap()
         );
         let unknown = EventTime::from_google(
             None,
             Some("2023-12-10T02:00:00-05:00"),
-            Some("Tokyo Standard Time"),
+            Some("Customized Time Zone"),
         )
         .unwrap();
         assert_eq!(unknown.display(), "Sun 10 Dec 2023, 02:00 (UTC−05:00)");
@@ -346,9 +378,6 @@ mod tests {
     #[test]
     fn a_google_date_is_a_date() {
         let d = EventTime::from_google(Some("2026-07-13"), None, None).unwrap();
-        assert_eq!(
-            d,
-            EventTime::Date(NaiveDate::from_ymd_opt(2026, 7, 13).unwrap())
-        );
+        assert_eq!(d, EventTime::Date(jiff::civil::date(2026, 7, 13)));
     }
 }

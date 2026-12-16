@@ -14,25 +14,25 @@ use crate::{TimeKind, ValueType};
     index = "time_series_by_id:time_series_id"
 )]
 pub struct TimeSeriesRow {
-    #[col(sql = "VARCHAR(128)")]
+    #[col(sql = "TEXT")]
     pub source_id: String,
     #[col(sql = "INTEGER")]
     pub ts_key: i64,
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub time_series_id: String,
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub about_uuid: Option<String>,
     #[col(sql = "TEXT")]
     pub about_name: Option<String>,
-    #[col(sql = "VARCHAR(128)")]
+    #[col(sql = "TEXT")]
     pub name: String,
     #[col(sql = "TEXT")]
     pub human_name: String,
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub unit: String,
-    #[col(sql = "VARCHAR(16)", enum)]
+    #[col(sql = "TEXT", enum)]
     pub value_type: ValueType,
-    #[col(sql = "VARCHAR(16)", enum)]
+    #[col(sql = "TEXT", enum)]
     pub time_kind: TimeKind,
     #[col(sql = "INTEGER")]
     pub point_count: i64,

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run python
 """Repo-hygiene lints that cannot run as Bazel tests.
 
 These checks need to look at the repo as a whole — every tracked file,
@@ -17,19 +17,23 @@ instead from `bazel run //:precommit` and as a plain step in
      target and one can stop compiling in silence.
   8. A provider that keeps a sync cursor must record the config the
      cursor was taken under, or widening that config is a silent no-op.
-  9. The README's source grid and docs/user/getting_your_data.md name
-     every source type, link to each other, and stay alphabetical (the
-     grid within each tier's table).
+  9. The README's source grid draws every image it names and stays
+     alphabetical within each tier's table, and every source type the
+     config examples or the wizard know has a page in docs/user/sources/.
+     That each cell links to a way into a source, and each way in has a
+     cell, is datalib_step's test, which reads the pages' one parser.
  10. No workflow step initializes an empty bash array: expanding one
      is "unbound variable" on the macOS runners' bash 3.2.
- 11. No doc, config or script tells anyone to run `npx -y latchkey` or
-     `npx -y @tobilu/qmd` without a version: bare `npx -y` resolves
-     `latest` at run time, and those two commands are the ones a
-     person pastes a live session cookie into.
+ 11. No doc, config or script tells anyone to run latchkey through a
+     package runner (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`)
+     without an exact version: a runner resolves anything else at run
+     time, and latchkey is what a person pastes a live session cookie
+     into.
  12. Every sqlx SQLite pool turns off `idle_timeout` and `max_lifetime`,
      and none is built by a shortcut that takes sqlx's defaults: either
-     setting gives the pool a maintenance task, and sqlx 0.9's can spin
-     forever and hang the process at exit.
+     setting gives the pool a maintenance task that can retire a
+     connection under a reader, and sqlx 0.9.0's could spin forever and
+     hang the process at exit.
  13. Every source icon is one file in datalib/ui/src/assets/ that both
      catalogs name alike, that shows on the light and the dark theme,
      and that the README's source grid uses rather than a copy; and
@@ -38,6 +42,32 @@ instead from `bazel run //:precommit` and as a plain step in
      by hand: `datalib_runtime::atomic` is the one write-then-rename.
  15. Every crate datalib/backend/Cargo.toml lists is named by some
      BUILD.bazel, so the list cannot keep a crate nothing links.
+
+ 21. A build cannot reach a write token or the signing key: every
+     `actions/checkout` says what it does with the token, each write
+     grant in release.yml sits on the one job allowed it, none of which
+     runs a build, and what a build made reaches those jobs only outside
+     the checkout, unpacked by the script that checks it.
+ 23. The runner's code outside its tests never names `datalib-step`:
+     it gives datalib's own step program nothing another program could
+     not ask for with the same config keys.
+ 24. The server's code outside its tests names `datalib-step` only in
+     the files `_SERVER_STEP_PROGRAM_FILES` lists, each for one of the
+     four things AGENTS.md §"Three programs, one repo" lets it know; a
+     listed file that no longer names it must leave the list.
+ 25. Every SQL statement's name (`sql!`, `sql_id!`) is written in one
+     place.
+ 26. `Kind::interned` is called only in a file named `kinds.rs`.
+ 27. No first-party Rust declares a SQLite C function or copies a
+     SQLite constant's number: both come from `libsqlite3-sys`, whose
+     bindings `//third-party/doltlite:bindings_match_header` compiles
+     against doltlite's header. Nor does any name a constant that test
+     skips as wrong for doltlite (`BINDINGS_WRONG_FOR_DOLTLITE`).
+ 28. The Cargo.toml of each crate a step outside the repo takes from
+     git (`datalib_step_protocol`, `datalib_parent_watch`) says what its
+     BUILD.bazel says: the same name and edition, the same third-party
+     crates at the versions datalib/backend/Cargo.toml asks for, and no
+     first-party crate.
 
 Checks 4, 5 and 6 — a render read must be pinned, a reader must not
 open writably, a download takes its store rather than opening one —
@@ -106,7 +136,13 @@ ALLOWED_NO_SANDBOX: dict[str, str] = {
     # Wrappers that intentionally run against the source tree, not the
     # sandbox, so they can reuse .venv / node_modules / target / the
     # ms-playwright browser cache.
-    "datalib/ui:e2e_test": (
+    "datalib/ui:e2e_chromium_test": (
+        "shells out to host pnpm + reuses ~/Library/Caches/ms-playwright"
+    ),
+    "datalib/ui:e2e_sandboxes_test": (
+        "shells out to host pnpm + reuses ~/Library/Caches/ms-playwright"
+    ),
+    "datalib/ui:e2e_webkit_test": (
         "shells out to host pnpm + reuses ~/Library/Caches/ms-playwright"
     ),
     "datalib/ui:e2e_auth_test": (
@@ -116,6 +152,10 @@ ALLOWED_NO_SANDBOX: dict[str, str] = {
     # Applet coverage starts real applet processes and proxies to them
     # over loopback. The store semantics they sit on top of are unit
     # tested hermetically in datalib/backend/http/src/frontend.rs.
+    "datalib/backend/step_sandbox:step_sandbox_unittests": (
+        "macOS cannot start sandbox-exec inside darwin-sandbox; the test "
+        "checks the runner's own hold on a step"
+    ),
     "datalib/backend/http:applet_tests": (
         "starts applet subprocesses and binds loopback ports"
     ),
@@ -241,7 +281,16 @@ def _scan(root: Path) -> set[str]:
 # Keep in sync with `//:python_sources` in BUILD.bazel and with
 # `[tool.pyright] include` in pyproject.toml. Adding a root means editing
 # all three; this check is what makes forgetting one an error.
-PYTHON_LINT_ROOTS: tuple[str, ...] = ("scripts", "tests/fixtures", "tools")
+PYTHON_LINT_ROOTS: tuple[str, ...] = (
+    "datalib/backend/doltlite_facts",
+    "datalib/backend/etl/providers/lightroom/tests/capture_time",
+    "datalib/backend/lightroom_retime/tests",
+    "datalib/reader",
+    "examples",
+    "scripts",
+    "tests/fixtures",
+    "tools",
+)
 
 # Vendored subtrees are upstream-owned — excluded from ruff via
 # `[tool.ruff] extend-exclude` and from pyright via `[tool.pyright]
@@ -309,7 +358,7 @@ def _repo_root() -> Path:
     `git ls-files` would find nothing. Bazel sets
     `BUILD_WORKSPACE_DIRECTORY` to the real workspace for exactly this
     case; prefer it, and fall back to the `__file__` walk so a direct
-    `python3 scripts/lint_repo.py` still works.
+    `uv run python scripts/lint_repo.py` still works.
     """
     if ws := os.environ.get("BUILD_WORKSPACE_DIRECTORY"):
         return Path(ws)
@@ -324,15 +373,24 @@ def main() -> int:
     rc |= _check_manual_targets_still_build(root)
     rc |= _check_source_grid(root)
     rc |= _check_workflows_no_empty_arrays(root)
+    rc |= _check_workflow_tokens(root)
     rc |= _check_no_floating_npx(root)
     rc |= _check_pools_never_recycle(root)
     rc |= _check_icons(root)
     rc |= _check_no_hand_rolled_atomic_write(root)
     rc |= _check_cargo_manifest_crates_used(root)
     rc |= _check_bound_lists_are_chunked(root)
-    rc |= _check_try_get_ok_is_flattened(root)
+    rc |= _check_try_get_keeps_its_error(root)
     rc |= _check_no_playback_set_var(root)
     rc |= _check_no_ui_code_sinks(root)
+    rc |= _check_card_children_carry_styles(root)
+    rc |= _check_stores_open_by_literal_path(root)
+    rc |= _check_runner_names_no_step_program(root)
+    rc |= _check_sql_names_are_unique(root)
+    rc |= _check_server_names_step_program_where_listed(root)
+    rc |= _check_kinds_are_composed_in_kinds_rs(root)
+    rc |= _check_sqlite_comes_from_the_bindings(root)
+    rc |= _check_cargo_crates(root)
     return rc
 
 
@@ -367,31 +425,284 @@ def _check_workflows_no_empty_arrays(root: Path) -> int:
     return 1
 
 
-# --- Check 9: the README's source grid matches the docs ---------------
+# --- Check 21: a build cannot reach a write token or the signing key ----
 #
-# The README shows one cell per source, in one table per support tier,
-# each cell linking to its section of docs/user/getting_your_data.md;
-# that doc has one `## ` section per source, opening with its
-# `type = "…"`. Both are hand-kept, and the markdown table the grid
-# replaced had quietly dropped three sources.
-# So: every type all_sources.toml or the wizard's catalog knows has a
-# section, every section has a cell, every cell's anchor and image
-# resolve, and each table and the doc are alphabetical.
+# GitHub grants a token's permissions per job, never per step, and a hosted
+# runner's passwordless sudo lets a job's processes read the runner's
+# memory, so the only boundary is the job. docs/dev/release_steps.md
+# §"Who holds what" has the table this holds the workflow to. A release
+# also reads no cache anything on `main` can write: bazel verifies no entry,
+# so a cache would decide what ships (docs/dev/security_posture.md).
+_CHECKOUTS_THAT_PUSH = {".github/workflows/cargo-update.yml"}
+_RELEASE_WRITE_GRANTS = {
+    "publish-release": {"contents"},
+    "macos-app-sign": {"id-token"},
+    "docker-image": {"packages"},
+    "docker-image-cuda": {"packages"},
+    "docker-publish": {"packages"},
+    "docker-publish-cuda": {"packages"},
+    "attest": {"id-token", "attestations", "packages"},
+}
+# Publishes on a tag, so what holds for a release holds for it.
+_READER_WORKFLOW = ".github/workflows/reader-wheels.yml"
+_READER_WRITE_GRANTS = {"publish": {"id-token"}}
+_CHECKOUT = re.compile(r"^(\s*)- uses: actions/checkout@")
+_PERSIST = re.compile(r"^\s*persist-credentials:\s*(true|false)\b")
+_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(#.*)?$")
+_PERMISSIONS = re.compile(r"^(\s*)permissions:\s*([^\s#]*)")
+_WRITE_GRANT = re.compile(r"^\s*([a-z-]+):\s*write\b")
+_BUILD_COMMAND = re.compile(
+    r"\bbazel\b|setup-bazel|cargo build|tauri build|build-signed-app\.sh compile"
+)
+_CACHE_USE = re.compile(
+    r"build.?buddy|bazelrc\.user|remote_cache|remote_header|actions/cache"
+    r"|--cache-from|--cache-to|type=gha",
+    re.IGNORECASE,
+)
+_DOWNLOAD_ARTIFACT = re.compile(r"^(\s*)- uses: actions/download-artifact@")
+_DOWNLOAD_PATH = re.compile(r"^\s*path:\s*\$\{\{\s*runner\.temp\s*\}\}/")
+_UNPACKS_WITH_TAR = re.compile(r"\btar\b.*(\s-?[a-zA-Z]*x[a-zA-Z]*\b|--extract)")
+_CHECKED_UNPACK = "scripts/release/unpack_compiled_app.py"
+_MIRRORED_IMAGE = re.compile(r"\bimage[:=]\s*[\"']?(mirror\.gcr\.io/[^\s\"']+)")
+_ACTION_CACHE_INPUTS = {
+    "setup-bazel": [
+        "bazelisk-cache",
+        "disk-cache",
+        "repository-cache",
+        "external-cache",
+    ],
+    "setup-qemu-action": ["cache-image"],
+    "setup-buildx-action": ["cache-binary"],
+    "setup-uv": ["enable-cache"],
+}
+
+
+def checkout_token_settings(text: str) -> list[tuple[int, str | None]]:
+    """Each checkout's line number and its `persist-credentials`, if it has one."""
+    lines = text.splitlines()
+    found: list[tuple[int, str | None]] = []
+    for index, line in enumerate(lines):
+        checkout = _CHECKOUT.match(line)
+        if not checkout:
+            continue
+        setting = None
+        for following in lines[index + 1 :]:
+            indent = len(following) - len(following.lstrip())
+            if following.strip() and indent <= len(checkout.group(1)):
+                break
+            persist = _PERSIST.match(following)
+            if persist:
+                setting = persist.group(1)
+        found.append((index + 1, setting))
+    return found
+
+
+def workflow_write_grants(
+    text: str,
+) -> tuple[dict[str | None, set[str]], dict[str, list[str]]]:
+    """What each job is granted (None: the workflow's default), and each job's lines."""
+    grants: dict[str | None, set[str]] = {}
+    bodies: dict[str, list[str]] = {}
+    job: str | None = None
+    in_jobs = False
+    permissions_indent: int | None = None
+    for line in text.splitlines():
+        if line.startswith("jobs:"):
+            in_jobs = True
+            continue
+        job_header = _JOB.match(line) if in_jobs else None
+        if job_header:
+            name: str = job_header.group(1)
+            job = name
+            bodies[name] = []
+            permissions_indent = None
+            continue
+        if job is not None and not line.lstrip().startswith("#"):
+            bodies[job].append(line)
+        indent = len(line) - len(line.lstrip())
+        if permissions_indent is not None:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if indent <= permissions_indent:
+                permissions_indent = None
+            else:
+                write = _WRITE_GRANT.match(line)
+                if write:
+                    grants.setdefault(job, set()).add(write.group(1))
+                continue
+        permissions = _PERMISSIONS.match(line)
+        if permissions:
+            if permissions.group(2) == "write-all":
+                grants.setdefault(job, set()).add("write-all")
+            permissions_indent = len(permissions.group(1))
+    return grants, bodies
+
+
+def artifact_download_problems(text: str) -> list[str]:
+    """An artifact lands on top of the checkout unless it is sent somewhere else.
+
+    A download replaces whatever is at the same path, and a build's scripts can
+    reach the token that uploads artifacts, so one could replace the script a
+    later step runs.
+    """
+    lines = text.splitlines()
+    problems: list[str] = []
+    for index, line in enumerate(lines):
+        download = _DOWNLOAD_ARTIFACT.match(line)
+        if not download:
+            continue
+        step: list[str] = []
+        for following in lines[index + 1 :]:
+            indent = len(following) - len(following.lstrip())
+            if following.strip() and indent <= len(download.group(1)):
+                break
+            step.append(following)
+        if not any(_DOWNLOAD_PATH.match(entry) for entry in step):
+            problems.append(
+                f"line {index + 1}: a download-artifact whose `path:` is not under runner.temp"
+            )
+    return problems
+
+
+def signing_unpack_problems(text: str) -> list[str]:
+    """The signing job runs scripts from its checkout, so tar never unpacks a build's archive there."""
+    _, bodies = workflow_write_grants(text)
+    body = bodies.get("macos-app-sign", [])
+    problems = [
+        f"job macos-app-sign unpacks with tar: {line.strip()}"
+        for line in body
+        if _UNPACKS_WITH_TAR.search(line)
+    ]
+    if not any(_CHECKED_UNPACK in line for line in body):
+        problems.append(f"job macos-app-sign must unpack through {_CHECKED_UNPACK}")
+    return problems
+
+
+def release_grant_problems(text: str) -> list[str]:
+    return signing_unpack_problems(text) + publishing_problems(
+        text, _RELEASE_WRITE_GRANTS
+    )
+
+
+def reader_grant_problems(text: str) -> list[str]:
+    return publishing_problems(text, _READER_WRITE_GRANTS)
+
+
+def publishing_problems(text: str, write_grants: dict[str, set[str]]) -> list[str]:
+    """A workflow that publishes: each write grant on the job meant to hold it, no
+    build in such a job, and no cache anywhere."""
+    grants, bodies = workflow_write_grants(text)
+    problems: list[str] = artifact_download_problems(text)
+    for job, granted in grants.items():
+        allowed = write_grants.get(job, set()) if job else set()
+        for permission in sorted(granted - allowed):
+            where = f"job {job}" if job else "the workflow's default"
+            problems.append(f"{where} grants {permission}: write")
+    for job, allowed in write_grants.items():
+        for permission in sorted(allowed - grants.get(job, set())):
+            problems.append(f"job {job} needs {permission}: write to do its work")
+        for line in bodies.get(job, []):
+            if _BUILD_COMMAND.search(line):
+                problems.append(
+                    f"job {job} holds a write grant and runs a build: {line.strip()}"
+                )
+    code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    for line in code:
+        if _CACHE_USE.search(line):
+            problems.append(f"a release reads no cache, but: {line.strip()}")
+    for action, inputs in _ACTION_CACHE_INPUTS.items():
+        uses = sum(f"/{action}@" in line for line in code)
+        for name in inputs:
+            turned_off = sum(line.strip() == f"{name}: false" for line in code)
+            if turned_off < uses:
+                problems.append(
+                    f"a release reads no cache: {action} needs {name}: false"
+                )
+    return problems
+
+
+_RELEASE_KEY_ENVIRONMENT = (
+    "environment: ${{ github.event_name == 'push' && 'main-ci' || '' }}"
+)
+
+
+def release_key_problems(text: str) -> list[str]:
+    """Jobs naming the release org's key outside the environment only `main` may use."""
+    _, bodies = workflow_write_grants(text)
+    return [
+        f"job {job} names BUILD_BUDDY_RELEASE_API_KEY outside the main-ci environment"
+        for job, lines in bodies.items()
+        if any("BUILD_BUDDY_RELEASE_API_KEY" in line for line in lines)
+        and not any(line.strip() == _RELEASE_KEY_ENVIRONMENT for line in lines)
+    ]
+
+
+def floating_images(text: str) -> list[str]:
+    """Third-party images a workflow names by a tag someone else can move."""
+    return [
+        image.group(1)
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#")
+        and (image := _MIRRORED_IMAGE.search(line))
+        and "@sha256:" not in image.group(1)
+    ]
+
+
+def _check_workflow_tokens(root: Path) -> int:
+    problems: list[str] = []
+    for rel in _git_ls_files(root, ".github/workflows/*.yml"):
+        problems += [
+            f"{rel}: {image} is not pinned by digest"
+            for image in floating_images((root / rel).read_text())
+        ]
+        for lineno, setting in checkout_token_settings((root / rel).read_text()):
+            if setting is None:
+                problems.append(
+                    f"{rel}:{lineno}: a checkout without `persist-credentials: false`"
+                )
+            elif setting == "true" and rel not in _CHECKOUTS_THAT_PUSH:
+                problems.append(
+                    f"{rel}:{lineno}: `persist-credentials: true` in a workflow that does not push"
+                )
+        problems += [
+            f"{rel}: {p}" for p in release_key_problems((root / rel).read_text())
+        ]
+    release = ".github/workflows/release.yml"
+    problems += [
+        f"{release}: {p}" for p in release_grant_problems((root / release).read_text())
+    ]
+    problems += [
+        f"{_READER_WORKFLOW}: {p}"
+        for p in reader_grant_problems((root / _READER_WORKFLOW).read_text())
+    ]
+    if not problems:
+        print(
+            "OK: no build can reach a write token or the signing key, and a release reads no cache."
+        )
+        return 0
+    print(
+        "ERROR: a workflow leaves a token or a grant where a build can reach it:\n\n"
+        + "\n".join(f"  {p}" for p in problems)
+        + '\n\n  See docs/dev/release_steps.md, "Who holds what".',
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 9: the README's source grid and the source pages ----------
+#
+# The README shows one cell per way into a source, in one table per
+# support tier, each linking to that way's section of the source's page,
+# docs/user/sources/<type>.md. Which cells there must be is checked by
+# //datalib/backend/datalib_step:datalib_step_unittests, through the parser
+# that reads the pages; this checks what that test cannot see: the grid's
+# images and order, and a page for every type the wizard offers.
 _GRID_CELL = re.compile(
-    r'<a href="docs/user/getting_your_data\.md#([^"]+)">(.*?)<br><b>(.*?)</b></a>',
+    r'<a href="docs/user/sources/[a-z_]+\.md#[^"]+">(.*?)<br><b>(.*?)</b></a>',
     re.DOTALL,
 )
 _GRID_IMAGE = re.compile(r'(?:src|srcset)="([^"]+)"')
-_DOC_TYPE_LINE = re.compile(r'^`type = "([a-z_]+)"`', re.MULTILINE)
 _CATALOG_TYPE = re.compile(r'\btype: "([a-z_]+)"')
-
-
-def _github_slug(heading: str) -> str:
-    """GitHub's anchor for a heading: lowercase, punctuation dropped,
-    spaces to hyphens. Backticks count as punctuation."""
-    text = heading.strip().lower()
-    text = re.sub(r"[^\w\s-]", "", text)
-    return re.sub(r"\s", "-", text)
 
 
 def _readme_grid(root: Path) -> str:
@@ -399,16 +710,6 @@ def _readme_grid(root: Path) -> str:
     start = text.index("## Supported data sources")
     end = text.index("\n## ", start + 1)
     return text[start:end]
-
-
-def _doc_sections(root: Path) -> list[tuple[str, str, list[str]]]:
-    """(heading, slug, types declared in that section), in file order."""
-    text = (root / "docs/user/getting_your_data.md").read_text(encoding="utf-8")
-    sections: list[tuple[str, str, list[str]]] = []
-    for chunk in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
-        heading, _, body = chunk.partition("\n")
-        sections.append((heading, _github_slug(heading), _DOC_TYPE_LINE.findall(body)))
-    return sections
 
 
 def _known_source_types(root: Path) -> set[str]:
@@ -424,62 +725,37 @@ def _check_source_grid(root: Path) -> int:
     bad: list[str] = []
     grid = _readme_grid(root)
     cells = _GRID_CELL.findall(grid)
-    sections = _doc_sections(root)
-    slugs = {slug for _, slug, _ in sections}
-
-    for anchor, _, label in cells:
-        if anchor not in slugs:
-            bad.append(
-                f'README cell "{label}" links to #{anchor}, which is not a heading'
-            )
     for path in _GRID_IMAGE.findall(grid):
         if not (root / path).is_file():
             bad.append(f"README grid image {path} does not exist")
-
-    linked = {anchor for anchor, _, _ in cells}
-    declared: dict[str, str] = {}
-    for heading, slug, types in sections:
-        if not types:
+    for t in sorted(_known_source_types(root)):
+        if not (root / "docs/user/sources" / f"{t}.md").is_file():
+            bad.append(f"source type `{t}` has no page docs/user/sources/{t}.md")
+    # An INGEST.md says how the download works and leaves the sign-in, the
+    # gaps and the tables to the source's page; the link is what sends a
+    # reader there instead of into a second copy.
+    for ingest in sorted(root.glob("datalib/backend/etl/providers/*/INGEST.md")):
+        linked = re.findall(r"docs/user/sources/([a-z_]+)\.md", ingest.read_text())
+        if not any((root / "docs/user/sources" / f"{t}.md").is_file() for t in linked):
             bad.append(
-                f'getting_your_data.md "## {heading}" opens with no `type = "…"` line'
+                f"{ingest.relative_to(root)} links no page in docs/user/sources/"
             )
-        for t in types:
-            declared[t] = slug
-        if types and slug not in linked:
-            bad.append(
-                f'getting_your_data.md "## {heading}" has no cell in the README grid'
-            )
-    for t in sorted(_known_source_types(root) - set(declared)):
-        bad.append(f"source type `{t}` has no section in getting_your_data.md")
-
     for n, table in enumerate(re.findall(r"<table>.*?</table>", grid, re.DOTALL), 1):
         labels = [
-            re.sub(r"&amp;", "&", label) for _, _, label in _GRID_CELL.findall(table)
+            re.sub(r"&amp;", "&", label) for _, label in _GRID_CELL.findall(table)
         ]
         if labels != sorted(labels, key=str.casefold):
             bad.append(f"README grid table {n}'s cells are not in alphabetical order")
-    headings = [h for h, _, _ in sections]
-    if headings != sorted(headings, key=str.casefold):
-        bad.append("getting_your_data.md sections are not in alphabetical order")
 
     if not bad:
         print(
-            f"OK: README grid has {len(cells)} sources, each with a section in "
-            "getting_your_data.md, and every known type is among them."
+            f"OK: README grid has {len(cells)} cells, in order, every known "
+            "type has a page in docs/user/sources/, and every INGEST.md links one."
         )
         return 0
-    print(
-        "ERROR: the README's source grid and getting_your_data.md disagree:",
-        file=sys.stderr,
-    )
+    print("ERROR: the README's source grid or the source pages:", file=sys.stderr)
     for b in bad:
         print(f"  - {b}", file=sys.stderr)
-    print(
-        "\nA source is a cell in README.md § Supported data sources, linking to\n"
-        "`docs/user/getting_your_data.md#<slug>`, and a `## <Name>` section there\n"
-        'opening with a `type = "<type>"` line. Add both, in alphabetical order.',
-        file=sys.stderr,
-    )
     return 1
 
 
@@ -679,20 +955,81 @@ def _check_manual_targets_still_build(root: Path) -> int:
     return 1
 
 
-# --- Check 11: no floating `npx -y latchkey` / `npx -y @tobilu/qmd` ----
+# --- Check 11: no floating `npx -y latchkey` --------------------------
 #
-# The code pins both (`LATCHKEY_VERSION`, `DEFAULT_QMD_VERSION` in
-# datalib/backend/runtime), the installer puts a `latchkey` launcher on
+# The code pins it (`LATCHKEY_VERSION` in
+# datalib/backend/runtime/src/node_runtime.rs), the installer puts a `latchkey` launcher on
 # the PATH, and the app renders the pinned form in every hint it shows.
 # The docs were the one place the version floated (#140): `npx -y
 # latchkey auth set … $(pbpaste)` hands a session cookie to whatever npm
-# served as `latest` that minute. So the only spellings allowed in prose
-# are the bare launcher (`latchkey …`) or a pinned `npx -y latchkey@<v>`.
+# served as `latest` that minute. So the only spellings allowed are the
+# bare launcher (`latchkey …`), or a runner given the package at an exact
+# version: `npx -y latchkey@3.21.0`, or the pin as a placeholder
+# (`@<LATCHKEY_VERSION>`, `@{LATCHKEY_VERSION}`, `@${LATCHKEY_VERSION}`).
+# `@latest`, `@3` and no version at all are refused.
 #
-# The name must be followed by whitespace to count: a mention in
-# backticks (`npx -y latchkey` in a sentence about the rule) is prose
-# about the command, not the command.
-_FLOATING_NPX = re.compile(r"npx\s+(?:-y\s+)?(?:latchkey|@tobilu/qmd)(?=\s)")
+# Every package a runner is handed counts, `-p`/`--package` included;
+# after one of those, the next word is the command, not a package. A
+# package named last in a backtick span (`npx -y latchkey` in a sentence
+# about the rule) is prose about the command, not the command.
+_PACKAGE_RUNNER = re.compile(
+    r"(?<![\w-])(?:npx|bunx|bun\s+x|npm\s+exec|npm\s+x|pnpm\s+dlx|yarn\s+dlx)\b"
+)
+_PINNED_PACKAGES = ("latchkey",)
+_EXACT_VERSION = re.compile(
+    r"\d+\.\d+\.\d+|<[A-Za-z_]+>|\{[A-Za-z_]+\}|\$\{?[A-Za-z_]+\}?"
+)
+_COMMAND_ENDS = re.compile(r"[;|&)`]")
+
+
+def _runner_packages(command: str) -> list[str]:
+    """The packages a runner invocation names, from the words after it."""
+    words = command.split()
+    packages: list[str] = []
+    named_by_flag = False
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word in ("-p", "--package"):
+            packages.append(words[i + 1] if i + 1 < len(words) else "")
+            named_by_flag = True
+            i += 2
+        elif word.startswith("--package="):
+            packages.append(word.split("=", 1)[1])
+            named_by_flag = True
+            i += 1
+        elif word.startswith("-"):
+            i += 1
+        else:
+            if not named_by_flag:
+                packages.append(word)
+            break
+    return [p.strip("\"'") for p in packages]
+
+
+def _unpinned(package: str) -> bool:
+    for name in _PINNED_PACKAGES:
+        if package == name:
+            return True
+        if package.startswith(name + "@"):
+            return _EXACT_VERSION.fullmatch(package[len(name) + 1 :]) is None
+    return False
+
+
+def floating_npx(line: str) -> bool:
+    """Whether `line` runs latchkey through a runner at no exact version."""
+    for runner in _PACKAGE_RUNNER.finditer(line):
+        rest = line[runner.end() :]
+        end = _COMMAND_ENDS.search(rest)
+        command = rest[: end.start()] if end else rest
+        packages = _runner_packages(command)
+        last_word_is_a_package = command.split()[-1:] == packages[-1:]
+        prose = end is not None and end.group() == "`" and last_word_is_a_package
+        if any(_unpinned(p) for p in packages) and not prose:
+            return True
+    return False
+
+
 _NPX_LINT_SUFFIXES = (
     ".md",
     ".toml",
@@ -711,22 +1048,24 @@ def _check_no_floating_npx(root: Path) -> int:
     for rel in _git_ls_files(root, "."):
         if rel.startswith("third-party/") or not rel.endswith(_NPX_LINT_SUFFIXES):
             continue
+        if rel == "scripts/lint_repo_test.py":  # the refused spellings, as fixtures
+            continue
         try:
             text = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
-            if _FLOATING_NPX.search(line):
+            if floating_npx(line):
                 hits.append(f"  {rel}:{lineno}: {line.strip()}")
     if not hits:
-        print("OK: no floating `npx -y latchkey` / `npx -y @tobilu/qmd`.")
+        print("OK: no floating `npx -y latchkey`.")
         return 0
     print(
         "ERROR: a command that resolves `latest` from npm at run time:\n\n"
         + "\n".join(hits)
         + "\n\n  Write `latchkey …` (the launcher the installer puts on the PATH)\n"
-        "  or pin it: `npx -y latchkey@<LATCHKEY_VERSION>`. The pins live in\n"
-        "  datalib/backend/runtime/src/node_runtime.rs and runtime/src/qmd.rs.",
+        "  or pin it exactly: `npx -y latchkey@<LATCHKEY_VERSION>`. The pin lives in\n"
+        "  datalib/backend/runtime/src/node_runtime.rs.",
         file=sys.stderr,
     )
     return 1
@@ -741,9 +1080,11 @@ def _check_no_floating_npx(root: Path) -> int:
 # `acquire` can decrement it first and wrap it to `usize::MAX`. A
 # maintenance task that reads it then never leaves its poll, and the
 # runtime's drop waits on that worker forever: the `render_contract_test`
-# exit stall (Sep 2026, datalib/backend/etl/README.md "Connection
-# pools"). With both settings off, and no `min_connections`, sqlx spawns
-# no task at all. A doltlite pool needs them off for its own reason too.
+# exit stall (datalib/backend/etl/README.md "Connection pools"). sqlx
+# 0.9.1, which the tree locks, fixed the counter (launchbadge/sqlx#3645).
+# The rule stays: with both settings off, and no `min_connections`, sqlx
+# spawns no task at all, and a doltlite pool needs them off for its own
+# reason, since the task would retire a connection pinned to a commit.
 #
 # The builder is read from `SqlitePoolOptions::new()` to the statement's
 # `;`, which covers the one-chain form and the `let mut options = …;`
@@ -1011,7 +1352,8 @@ def _check_no_hand_rolled_atomic_write(root: Path) -> int:
 
 # --- Check 15: every crate the Cargo manifest lists is used -------------
 #
-# The first-party crates have no Cargo.toml; datalib/backend/Cargo.toml is
+# The first-party crates have no Cargo.toml of their own for Bazel (check 28
+# has the two cargo-only ones); datalib/backend/Cargo.toml is
 # one list of the third-party crates, which crate_universe turns into
 # `@datalib_crates//:<name>`. Bazel already fails on a target that names a
 # crate the list lacks. This is the other direction: a crate nothing names
@@ -1059,18 +1401,21 @@ def _check_cargo_manifest_crates_used(root: Path) -> int:
 # Where a `?` run is built; the size expression follows.
 _PLACEHOLDER_RUN = re.compile(
     r"""repeat_n\(\s*"\?"\s*,|vec!\[\s*"\?"\s*;|"\?,?\s*"\.repeat\("""
-    r"""|push_placeholder_list\(\s*&mut\s+\w+\s*,|push_placeholders\(\s*&mut\s+\w+\s*,"""
+    r"""|push_placeholders\(\s*&mut\s+\w+\s*,"""
     r"""|(?<!fn )\bplaceholders\("""
 )
 
 # `?` runs sized by something that is not data, with the reason.
 _RUN_ALLOWED: dict[tuple[str, str], str] = {
     (
-        "datalib/backend/applets/src/unified_document_index/problems.rs",
+        "datalib/backend/applets/src/unified_grid_and_search_index/problems.rs",
         "columns.len()",
     ): ("one row's VALUES, one `?` per column of a table the code declares"),
     ("datalib/backend/etl/render/src/search_terms.rs", "per_row"): (
         "the helper's own `(?, ?)` tuple; its callers are checked"
+    ),
+    ("datalib/backend/sql/src/values.rs", "columns"): (
+        "one row's tuple, a `?` per column the caller writes; the rows are chunked"
     ),
 }
 
@@ -1117,18 +1462,20 @@ def _check_bound_lists_are_chunked(root: Path) -> int:
     return 1
 
 
-# --- Check 17: a `try_get(...).ok()` reads `Option<T>` -------------------
+# --- Check 17: a `try_get(...)` keeps its error -------------------------
 #
-# sqlx's `Row::try_get` skips its type check for a NULL, and its SQLite
-# decoders read a NULL as `""` or `0` (doltlite_facts'
-# `a_null_read_as_a_bare_type_is_its_default_not_an_error`). So
-# `let x: Option<String> = r.try_get("c").ok()` is `Some("")` for a NULL:
-# the type is inferred as a bare `String`, and the read succeeds (#13).
-# Reading `Option<T>` and flattening is the one spelling of "maybe absent"
-# that is right; a column that cannot be NULL is read with `?` instead,
-# so a missing column fails rather than reading as nothing.
+# `try_get` fails when the statement has no such column or the value is
+# not the type asked for, and `.ok()`, `.ok().flatten()` and
+# `.unwrap_or(..)` turn that failure into an empty value, and
+# `let Ok(..) = ..try_get(..) else` into a row skipped: a column a
+# query lost reads as nothing, and nobody hears of it. sqlx skips its
+# type check for a NULL, and its SQLite decoders read a NULL as `""` or
+# `0` (doltlite_facts' `a_null_read_as_a_bare_type_is_its_default_not_an_error`),
+# so a column that may be NULL is read as `Option<T>`, with `?` like
+# every other.
 _TRY_GET_OK = re.compile(
-    r"\btry_get(?:::<[^()]*>)?\((?:[^()]|\([^()]*\))*\)\s*\.ok\(\)(?!\s*\.flatten\(\))"
+    r"\btry_get(?:::<(?:[^<>]|<[^<>]*>)*>)?\((?:[^()]|\([^()]*\))*\)\s*\.(?:ok\(\)|unwrap_or)"
+    r"|\blet\s+Ok\([^)]*\)\s*=\s*[\w.]*\btry_get\b"
 )
 
 # Files that spell the trap on purpose, with the reason.
@@ -1139,7 +1486,7 @@ _TRY_GET_OK_ALLOWED: dict[str, str] = {
 }
 
 
-def _check_try_get_ok_is_flattened(root: Path) -> int:
+def _check_try_get_keeps_its_error(root: Path) -> int:
     hits: list[str] = []
     for rel in _git_ls_files(root, "datalib/*.rs"):
         if rel in _TRY_GET_OK_ALLOWED:
@@ -1152,14 +1499,14 @@ def _check_try_get_ok_is_flattened(root: Path) -> int:
             lineno = text.count("\n", 0, m.start()) + 1
             hits.append(f"  {rel}:{lineno}: {' '.join(m.group(0).split())}")
     if not hits:
-        print("OK: every `try_get(...).ok()` reads an `Option` and flattens it.")
+        print("OK: every `try_get(...)` keeps its error.")
         return 0
     print(
-        'ERROR: a `try_get(...).ok()` that reads a NULL as `Some("")` or `Some(0)`:\n\n'
+        "ERROR: a `try_get(...)` whose error becomes an empty value:\n\n"
         + "\n".join(hits)
         + "\n\n  Read the column with `?` (or `.context(..)?`), as `Option<T>` if it\n"
-        "  can be NULL; where a missing column really is no answer, spell it\n"
-        "  `try_get::<Option<T>, _>(..).ok().flatten()`. See lint_repo.py check 17.",
+        "  can be NULL: a missing column or a value of another type is a bug to\n"
+        "  hear about, not nothing. See lint_repo.py check 17.",
         file=sys.stderr,
     )
     return 1
@@ -1207,26 +1554,107 @@ def _check_no_playback_set_var(root: Path) -> int:
 # Card source is parsed as a call and never evaluated, and the app
 # page's CSP has no 'unsafe-eval' (docs/dev/cards.md § "Card source").
 # An evaluator anywhere in datalib/ui/src would need the CSP widened
-# again and would undo that, so none is allowed. A string drawn as HTML,
-# or a module imported from a computed URL, is allowed only where the
-# entry below says why the string is not data someone else wrote.
-_UI_EVAL = re.compile(r"\bnew\s+Function\b|\beval\s*\(")
+# again and would undo that, so none is allowed: `Function`, with or
+# without `new`, reached through the global object or not, `eval`, and a
+# timer handed a string. A string drawn as HTML — set as markup however
+# the property is named, inserted by the editing commands, parsed into a
+# document or a fragment, or made a frame's document — or a module
+# imported from a computed URL, is allowed only on a line the entry below
+# names, with why the string is not data someone else wrote. And every
+# SlickGrid spreads `TEXT_ONLY_GRID` (datalib/ui/src/grid/textOnly.ts),
+# or a cell's formatter output is drawn as HTML; nothing else turns HTML
+# rendering on or swaps the grid's sanitizer.
+_UI_EVAL = re.compile(
+    r"(?<![\w$.])Function\s*\(|\bnew\s+Function\b|\beval\s*\("
+    r"|\b(?:globalThis|window|self|top|parent|frames)\s*"
+    r"(?:\.\s*Function\b|\[\s*[\"'`]Function[\"'`]\s*\])"
+    r"|\bset(?:Timeout|Interval)\s*\(\s*[\"'`]"
+)
 _UI_HTML_OR_IMPORT = re.compile(
     r"\.(?:inner|outer)HTML\s*\+?=(?!=)|\bv-html\b|\binsertAdjacentHTML\b"
+    r"|[\"'`](?:inner|outer)HTML[\"'`]|[\"'`]insertHTML[\"'`]"
     r"|\bdocument\.write(?:ln)?\s*\(|\bimport\s*\(\s*(?![\"'])"
+    r"|\bsetHTMLUnsafe\b|\bcreateContextualFragment\b|\bparseFromString\b"
+    r"|\b(?:inner|outer)HTML\s*:|:(?:inner|outer)-?html\s*=|v-bind:(?:inner|outer)-?html\b"
+    r"|\.srcdoc\s*=(?!=)|\bsrcdoc\s*:|:srcdoc\s*=|v-bind:srcdoc\b"
+    r"|setAttribute(?:NS)?\s*\([^)]*[\"'`]srcdoc[\"'`]",
+    re.IGNORECASE,
 )
+_UI_SLICKGRID = re.compile(r"\bnew\s+SlickVanillaGridBundle\b")
+_UI_SLICKGRID_TEXT_ONLY = re.compile(r"\.\.\.TEXT_ONLY_GRID\b")
+_UI_SLICKGRID_TEXT_ONLY_HOME = "datalib/ui/src/grid/textOnly.ts"
+_UI_SLICKGRID_HTML_OPTION = re.compile(r"\benableHtmlRendering\s*:|\bsanitizer\s*:")
+_UI_DOCUMENT_BODY = (
+    "a document body, through the sanitizer, into the document frame, "
+    "whose CSP has script-src 'none'"
+)
+# (file, the line as written, stripped) -> why it is not someone else's data.
 _UI_SINK_ALLOWED = {
-    "datalib/ui/src/cards/ChatBody.ce.vue": "a document body, through the "
-    "sanitizer, into the document frame, whose CSP has script-src 'none'",
-    "datalib/ui/src/components/CardControls.vue": "a card's help, which only "
-    "the card's own code sets (cards/help.ts)",
-    "datalib/ui/src/cards/frontendRegistry.ts": "a component from "
-    "/modules/<hash>, which only the token holder or a configured applet writes",
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        "el.innerHTML = s.html;",
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        'el.insertAdjacentHTML("beforeend", below.html);',
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        'el.insertAdjacentHTML("afterbegin", above.html);',
+    ): _UI_DOCUMENT_BODY,
+    (
+        "datalib/ui/src/cards/ChatBody.ce.vue",
+        ':srcdoc="DOC_FRAME_SRCDOC"',
+    ): "the frame's own fixed document (cards/docFrame.ts)",
+    (
+        "datalib/ui/src/cards/sanitize.ts",
+        "t.innerHTML = clean;",
+    ): "DOMPurify's own output, parsed again in an inert template to draw "
+    "the file keys that are not held",
+    (
+        "datalib/ui/src/components/CardControls.vue",
+        '<div class="card-help-body" v-html="help" />',
+    ): "a card's help, which only the card's own code sets (cards/help.ts)",
+    (
+        "datalib/ui/src/cards/frontendRegistry.ts",
+        "const mod = await import(/* @vite-ignore */ `/modules/${meta.component_hash}`);",
+    ): "a component from /modules/<hash>, which only the token holder or a "
+    "configured applet writes",
 }
+
+
+def ui_code_sinks(rel: str, text: str) -> tuple[list[str], set[tuple[str, str]]]:
+    hits: list[str] = []
+    allowed_seen: set[tuple[str, str]] = set()
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped.startswith(("//", "*", "/*")):
+            continue
+        html = _UI_HTML_OR_IMPORT.search(line)
+        if html and (rel, stripped) in _UI_SINK_ALLOWED:
+            allowed_seen.add((rel, stripped))
+            html = None
+        sink = (
+            _UI_EVAL.search(line)
+            or html
+            or (
+                rel != _UI_SLICKGRID_TEXT_ONLY_HOME
+                and _UI_SLICKGRID_HTML_OPTION.search(line)
+            )
+        )
+        if sink:
+            hits.append(f"  {rel}:{lineno}: {stripped}")
+    grids = len(_UI_SLICKGRID.findall(text))
+    if grids > len(_UI_SLICKGRID_TEXT_ONLY.findall(text)):
+        hits.append(
+            f"  {rel}: {grids} SlickGrid(s), not each spreading `TEXT_ONLY_GRID`"
+        )
+    return hits, allowed_seen
 
 
 def _check_no_ui_code_sinks(root: Path) -> int:
     hits: list[str] = []
+    seen: set[tuple[str, str]] = set()
     for rel in _git_ls_files(root, "datalib/ui/src"):
         if not rel.endswith((".ts", ".js", ".mjs", ".vue")) or ".test." in rel:
             continue
@@ -1234,14 +1662,11 @@ def _check_no_ui_code_sinks(root: Path) -> int:
             text = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if line.strip().startswith(("//", "*", "/*")):
-                continue
-            sink = _UI_EVAL.search(line) or (
-                rel not in _UI_SINK_ALLOWED and _UI_HTML_OR_IMPORT.search(line)
-            )
-            if sink:
-                hits.append(f"  {rel}:{lineno}: {line.strip()}")
+        found, allowed = ui_code_sinks(rel, text)
+        hits += found
+        seen |= allowed
+    for rel, line in sorted(_UI_SINK_ALLOWED.keys() - seen):
+        hits.append(f"  _UI_SINK_ALLOWED names a line {rel} no longer has: {line}")
     if not hits:
         print(
             "OK: no evaluator in datalib/ui/src, and HTML from strings only where allowed."
@@ -1251,9 +1676,507 @@ def _check_no_ui_code_sinks(root: Path) -> int:
         "ERROR: a string turned into code or markup in the UI:\n\n"
         + "\n".join(hits)
         + "\n\n  `new Function` and `eval` are never allowed: the page's CSP has no\n"
-        "  'unsafe-eval'. For HTML, set `textContent` instead; if the string\n"
-        "  really is the app's own markup, add the file to _UI_SINK_ALLOWED in\n"
+        "  'unsafe-eval', and neither are `Function(...)` or a timer given a string.\n"
+        "  For HTML, set `textContent` instead; if the string\n"
+        "  really is the app's own markup, add the line to _UI_SINK_ALLOWED in\n"
         "  scripts/lint_repo.py with the reason it is not someone else's data.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 20: a store opens by its literal path ------------------------
+#
+# sqlx's `SqliteConnectOptions::from_str` reads a URL: it percent-decodes
+# the path and cuts it at the first `?`. A data root under `x%41y` wrote
+# its stores under a sibling `xAy` if there was one, and one holding a `?`
+# could not open anything. `datalib_sqlite_open` is the one way to name a
+# file, and `plain_sqlite::uri` the one URI, for the one thing that needs
+# it: a new plain SQLite file. Tests may spell an open by hand.
+_SQLITE_URL = re.compile(r'"sqlite:(?!:memory:")')
+_FILENAME_NOT_URI = re.compile(r"\.filename\((?!\s*(?:\w+::)*plain_sqlite::uri\()")
+_SQLITE_OPEN_HOME = "datalib/backend/sqlite_open/src/lib.rs"
+_RUST_TEST_FILE = re.compile(r"(?:^|/)tests/|_tests?\.rs$|/doltlite_facts/")
+
+
+def unliteral_opens(text: str) -> list[int]:
+    """The 1-based lines of `text` that open a store by anything but its path."""
+    hits = [*_SQLITE_URL.finditer(text), *_FILENAME_NOT_URI.finditer(text)]
+    return sorted(text.count("\n", 0, m.start()) + 1 for m in hits)
+
+
+def _check_stores_open_by_literal_path(root: Path) -> int:
+    hits: list[str] = []
+    for rel in _git_ls_files(root, "datalib/*.rs"):
+        if _RUST_TEST_FILE.search(rel) or rel == _SQLITE_OPEN_HOME:
+            continue
+        text = _without_test_module((root / rel).read_text(encoding="utf-8"))
+        lines = text.splitlines()
+        for lineno in unliteral_opens(text):
+            hits.append(f"  {rel}:{lineno}: {lines[lineno - 1].strip()}")
+    if not hits:
+        print("OK: every store opens by its literal path.")
+        return 0
+    print(
+        "ERROR: a store opened by something other than its path:\n\n"
+        + "\n".join(hits)
+        + "\n\n  Use `datalib_sqlite_open::file(path)`, or `::revision(path, rev)`.\n"
+        "  A `sqlite://` URL is percent-decoded and cut at the first `?`.\n"
+        "  See lint_repo.py check 20.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 22: a card's child component brings its styles into the card --
+#
+# A card is drawn in its own shadow root, which document-head styles do
+# not reach. A plain `.vue` file's `<style>` block goes to the document
+# head, so under `cards/` it styles nothing: the time-window box shipped
+# as a bare list that way. A child with styles is `.ce.vue` and listed
+# in its card's `styleSources`, or keeps them in a `.css` file the card
+# includes (docs/dev/cards.md § "CardRender: the rendering contract").
+def _check_card_children_carry_styles(root: Path) -> int:
+    hits = [
+        f"  {rel}"
+        for rel in _git_ls_files(root, "datalib/ui/src/cards")
+        if rel.endswith(".vue")
+        and not rel.endswith(".ce.vue")
+        and (root / rel).is_file()
+        and re.search(
+            r"^<style\b", (root / rel).read_text(encoding="utf-8"), re.MULTILINE
+        )
+    ]
+    if not hits:
+        print("OK: no plain .vue file under datalib/ui/src/cards has a <style> block.")
+        return 0
+    print(
+        "ERROR: a plain .vue file under datalib/ui/src/cards has a <style> block:\n\n"
+        + "\n".join(hits)
+        + "\n\n  A card is drawn in a shadow root, and a plain .vue file's styles go to\n"
+        "  the document head, which does not reach it. Rename the file to .ce.vue\n"
+        "  and add it to its card's `styleSources`, or move the styles to a .css\n"
+        "  file the card includes (docs/dev/cards.md)."
+    )
+    return 1
+
+
+# --- Check 23: the runner never names datalib's own step program ---------
+#
+# `datalib-pipeline` is a general supervisor: everything it does with a step
+# comes from the step's config entry, never from which program the step
+# runs (datalib/backend/dag/README.md). A `datalib-step` in its
+# code, or in the step graph's it runs, is how a special case for one
+# program starts. Its tests may name it; a `#[cfg(test)] mod` block is
+# cut out, its lines kept as blank so a hit's line number is the file's.
+_RUNNER_SRCS = ("datalib/backend/dag/src/", "datalib/backend/step_graph/src/")
+_STEP_PROGRAM = "datalib-step"
+_TEST_MODULE_START = re.compile(r"^#\[cfg\(test\)\]\s*\nmod\s+\w+\s*\{", re.MULTILINE)
+
+
+def outside_test_modules(text: str) -> str:
+    """`text` with every top-level `#[cfg(test)] mod … { … }` blanked."""
+    out = text
+    for m in reversed(list(_TEST_MODULE_START.finditer(text))):
+        end = text.find("\n}", m.end())
+        end = len(text) if end == -1 else end + 2
+        out = out[: m.start()] + re.sub(r"[^\n]", "", text[m.start() : end]) + out[end:]
+    return out
+
+
+def step_program_mentions(text: str) -> list[int]:
+    """The 1-based lines outside test modules that name `datalib-step`."""
+    return [
+        i
+        for i, line in enumerate(outside_test_modules(text).splitlines(), 1)
+        if _STEP_PROGRAM in line
+    ]
+
+
+def _check_runner_names_no_step_program(root: Path) -> int:
+    hits: list[str] = []
+    rels = [rel for src in _RUNNER_SRCS for rel in _git_ls_files(root, f"{src}*.rs")]
+    for rel in rels:
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for lineno in step_program_mentions(text):
+            hits.append(f"  {rel}:{lineno}: {lines[lineno - 1].strip()}")
+    if not hits:
+        print(
+            f"OK: {', '.join(_RUNNER_SRCS)} name {_STEP_PROGRAM} only in their tests."
+        )
+        return 0
+    print(
+        f"ERROR: the runner's code names {_STEP_PROGRAM} outside its tests:\n\n"
+        + "\n".join(hits)
+        + "\n\n  The runner treats every step program alike. Give the behaviour a\n"
+        "  config key, a verb, an event or an environment variable any program\n"
+        "  may use, and leave the program's name out. See lint_repo.py check 23.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 24: the server names datalib's own step program where listed --
+#
+# `datalib-http` gives `datalib-step` nothing a package's program could
+# not get the same way, but for what AGENTS.md §"Three programs, one
+# repo" allows: knowing the sources it offers and how to write and probe
+# them, finding it by name, and the starter config. This lists the files
+# where the server does that. A file not on it may not name the program,
+# and a listed file that no longer does has to leave the list.
+_SERVER_SRC = "datalib/backend/http/src/"
+_SERVER_STEP_PROGRAM_FILES = {
+    # Finding `datalib-step` by name, to run `datalib-step probe <type>`
+    # for "Check connection".
+    "datalib/backend/http/src/binaries.rs": "finding it by name",
+    "datalib/backend/http/src/probe.rs": "probing its sources",
+    # The starter config names it in its `[[programs]]` entry and steps.
+    "datalib/backend/http/src/starter.rs": "the starter config",
+    # How a command that runs it is recognized, and the group types and
+    # ids its configs give meaning to.
+    "datalib/backend/http/src/step_program.rs": "writing its steps",
+}
+
+
+def server_step_program_problems(mentions: dict[str, list[int]]) -> list[str]:
+    """What check 24 refuses, given the lines each server file names
+    `datalib-step` on: a file off the list that names it, and a listed
+    file that no longer does."""
+    problems = [
+        f"  {rel}:{line}: names {_STEP_PROGRAM}, and is not in _SERVER_STEP_PROGRAM_FILES"
+        for rel, lines in sorted(mentions.items())
+        if rel not in _SERVER_STEP_PROGRAM_FILES
+        for line in lines
+    ]
+    problems += [
+        f"  {rel}: no longer names {_STEP_PROGRAM} (listed for {why}); take it off "
+        "_SERVER_STEP_PROGRAM_FILES"
+        for rel, why in sorted(_SERVER_STEP_PROGRAM_FILES.items())
+        if not mentions.get(rel)
+    ]
+    return problems
+
+
+def _check_server_names_step_program_where_listed(root: Path) -> int:
+    mentions: dict[str, list[int]] = {}
+    for rel in _git_ls_files(root, f"{_SERVER_SRC}*.rs"):
+        path = root / rel
+        if path.is_file():
+            mentions[rel] = step_program_mentions(path.read_text(encoding="utf-8"))
+    problems = server_step_program_problems(mentions)
+    if not problems:
+        print(f"OK: {_SERVER_SRC} names {_STEP_PROGRAM} only where check 24 lists.")
+        return 0
+    print(
+        f"ERROR: the server's code names {_STEP_PROGRAM} where check 24 does not list:\n\n"
+        + "\n".join(problems)
+        + "\n\n  The server should give datalib-step nothing a package's program could\n"
+        "  not get the same way. See lint_repo.py check 24.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 25: every statement's name is written once -------------------
+#
+# A statement is named where it is written, `sql!("runs.count_tables",
+# "…")` or `Sql::dynamic(sql_id!("…"), …)` (datalib/backend/sql), and its
+# work is counted under that name. Clippy refuses a statement without one;
+# this refuses two places that share one, which would add two statements'
+# work together under a name that is true of neither. A test's statements
+# are named for their place (`test_sql!`) and need no check.
+_SQL_NAME = re.compile(r'(?<![\w:])(?:sql|sql_id)!\(\s*"([^"]*)"')
+
+
+def sql_names(text: str) -> list[tuple[int, str]]:
+    """Each statement name `text` writes, with its 1-based line. A line
+    comment's examples are not names."""
+    kept = "\n".join(
+        "" if line.lstrip().startswith("//") else line for line in text.splitlines()
+    )
+    return [
+        (kept.count("\n", 0, m.start(1)) + 1, m.group(1))
+        for m in _SQL_NAME.finditer(kept)
+    ]
+
+
+def duplicate_sql_names(files: dict[str, str]) -> dict[str, list[str]]:
+    """Every name written in more than one place, with each place."""
+    places: dict[str, list[str]] = {}
+    for rel, text in files.items():
+        for line, name in sql_names(text):
+            places.setdefault(name, []).append(f"{rel}:{line}")
+    return {n: p for n, p in sorted(places.items()) if len(p) > 1}
+
+
+def _check_sql_names_are_unique(root: Path) -> int:
+    files = {}
+    for rel in _git_ls_files(root, "datalib/*.rs"):
+        path = root / rel
+        if path.is_file():
+            files[rel] = path.read_text(encoding="utf-8")
+    dups = duplicate_sql_names(files)
+    if not dups:
+        print("OK: every SQL statement's name is written once.")
+        return 0
+    lines = [f"  {name}: {', '.join(places)}" for name, places in dups.items()]
+    print(
+        "ERROR: two statements share a name:\n\n"
+        + "\n".join(lines)
+        + "\n\n  A statement's name says what that one statement does, and its work\n"
+        "  is counted under it. Give each its own. See lint_repo.py check 25.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 26: a kind is composed only in a crate's `kinds.rs` -----------
+#
+# A row's or a data node's kind is a `datalib_schema::kinds::Kind`,
+# defined once by the crate that knows it (AGENTS.md §"Name a closed set
+# of strings"). `Kind::new` takes a `&'static str`, so a constant is the
+# easy way; `Kind::interned` takes a `String`, for a kind composed from
+# what upstream names (Beeper's network and event type). Called anywhere
+# else, it would let a label be spelled again away from its crate's list,
+# which is what the type is there to stop. So it is called only in a
+# file named `kinds.rs`.
+_INTERNED = re.compile(r"\bKind::interned\s*\(")
+
+
+def interned_outside_kinds_rs(files: dict[str, str]) -> list[str]:
+    """Each `Kind::interned(` call outside a `kinds.rs`, as `path:line`.
+    A comment's mention is not a call."""
+    hits = []
+    for rel, text in sorted(files.items()):
+        if Path(rel).name == "kinds.rs":
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            if _INTERNED.search(line):
+                hits.append(f"{rel}:{lineno}")
+    return hits
+
+
+def _check_kinds_are_composed_in_kinds_rs(root: Path) -> int:
+    files = {}
+    for rel in _git_ls_files(root, "datalib/*.rs"):
+        path = root / rel
+        if path.is_file():
+            files[rel] = path.read_text(encoding="utf-8")
+    hits = interned_outside_kinds_rs(files)
+    if not hits:
+        print("OK: every composed kind is composed in a kinds.rs.")
+        return 0
+    print(
+        "ERROR: Kind::interned called outside a kinds.rs:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  A kind is defined by the crate that knows it, in its kinds.rs:\n"
+        "  a `pub const` for a fixed label, or a function there that composes\n"
+        "  one. Call that instead. See lint_repo.py check 26.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 27: SQLite's C API comes from the bindings ------------------
+#
+# A hand-written `extern "C"` declaration is taken on trust by rustc: a
+# wrong argument type or a copied number that drifted builds fine and is
+# undefined behaviour or a wrong answer at run time. `libsqlite3-sys`'s
+# bindings are compiled against doltlite's own header by
+# //third-party/doltlite:bindings_match_header, so they are the one
+# source. The header check's own tests spell declarations as data.
+_SQLITE_DECL = re.compile(
+    r"\b(?:fn|static(?:\s+mut)?)\s+(sqlite3\w*)\s*[(:][^{;]*;", re.DOTALL
+)
+_SQLITE_NUMBER = re.compile(
+    r"\bconst\s+(SQLITE_\w+)\s*:\s*[\w:]+\s*=\s*-?\s*(?:0x)?[0-9][0-9a-fA-F_]*\s*;"
+)
+_WRONG_FOR_DOLTLITE = re.compile(
+    r"BINDINGS_WRONG_FOR_DOLTLITE\s*=\s*\{(.*?)\n\}", re.DOTALL
+)
+_SQLITE_CHECK_EXEMPT = ("datalib/backend/header_check/",)
+
+
+def wrong_for_doltlite(build_text: str) -> list[str]:
+    """The names `BINDINGS_WRONG_FOR_DOLTLITE` lists in doltlite's BUILD."""
+    found = _WRONG_FOR_DOLTLITE.search(build_text)
+    if not found:
+        return []
+    return re.findall(r'^\s*"(\w+)"\s*:', found.group(1), re.MULTILINE)
+
+
+def sqlite_bypasses(files: dict[str, str], wrong: list[str]) -> list[str]:
+    """Each hand-written SQLite declaration or number, and each use of a
+    name in `wrong`, as `path:line: what`. Comments are not code."""
+    uses = [re.compile(rf"\b{re.escape(name)}\b") for name in wrong]
+    hits = []
+    for rel, text in sorted(files.items()):
+        if rel.startswith(_SQLITE_CHECK_EXEMPT):
+            continue
+        code = "\n".join(
+            "" if line.lstrip().startswith("//") else line for line in text.splitlines()
+        )
+        for match in _SQLITE_DECL.finditer(code):
+            line = code.count("\n", 0, match.start()) + 1
+            hits.append(f"{rel}:{line}: declares {match.group(1)}")
+        for match in _SQLITE_NUMBER.finditer(code):
+            line = code.count("\n", 0, match.start()) + 1
+            hits.append(f"{rel}:{line}: copies the number of {match.group(1)}")
+        for name, use in zip(wrong, uses):
+            for match in use.finditer(code):
+                line = code.count("\n", 0, match.start()) + 1
+                hits.append(
+                    f"{rel}:{line}: names {name}, which the bindings have wrong"
+                )
+    return hits
+
+
+def _check_sqlite_comes_from_the_bindings(root: Path) -> int:
+    files = {}
+    for rel in _git_ls_files(root, "datalib/*.rs"):
+        path = root / rel
+        if path.is_file():
+            files[rel] = path.read_text(encoding="utf-8")
+    build = (root / "third-party/doltlite/BUILD.bazel").read_text(encoding="utf-8")
+    wrong = wrong_for_doltlite(build)
+    if not wrong:
+        print(
+            "ERROR: found no BINDINGS_WRONG_FOR_DOLTLITE in third-party/doltlite/BUILD.bazel;\n"
+            "  check 27 reads the names it must refuse from there.",
+            file=sys.stderr,
+        )
+        return 1
+    hits = sqlite_bypasses(files, wrong)
+    if not hits:
+        print("OK: SQLite's C API is reached only through the checked bindings.")
+        return 0
+    print(
+        "ERROR: SQLite's C API reached around the checked bindings:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  Use `libsqlite3_sys::<name>` (or rusqlite), whose declarations\n"
+        "  //third-party/doltlite:bindings_match_header compiles against\n"
+        "  doltlite's header. A constant the bindings have wrong is asked of\n"
+        "  the library instead. See lint_repo.py check 27.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 28: a git-dependency crate's Cargo.toml says what Bazel builds -
+#
+# A step written in Rust outside the repo takes these crates from git, and
+# cargo builds each from its Cargo.toml; Bazel builds it here from its
+# BUILD.bazel. Nothing in the Bazel build reads the Cargo.toml, so a crate
+# added to the BUILD deps, or a version bumped in the backend's manifest,
+# would leave it building for us and failing for them.
+_CARGO_CRATES = ("datalib/backend/step_protocol", "datalib/backend/parent_watch")
+_RUST_LIBRARY = re.compile(r"^rust_library\((.*?)^\)", re.DOTALL | re.MULTILINE)
+_LABEL = re.compile(r'"([^"]+)"')
+
+
+def _attr(block: str, name: str) -> str | None:
+    m = re.search(rf"^\s*{name}\s*=\s*\"([^\"]*)\"", block, re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def _version_req(entry: object) -> str | None:
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict):
+        version = entry.get("version")
+        return version if isinstance(version, str) else None
+    return None
+
+
+def cargo_crate_problems(
+    manifest_text: str, build_text: str, backend_manifest_text: str
+) -> list[str]:
+    libraries = _RUST_LIBRARY.findall(build_text)
+    if len(libraries) != 1:
+        return [f"BUILD.bazel has {len(libraries)} rust_library rules, not one"]
+    library = libraries[0]
+    deps = re.search(r"^\s*deps\s*=\s*\[(.*?)\]", library, re.DOTALL | re.MULTILINE)
+    labels = _LABEL.findall(deps.group(1)) if deps else []
+    manifest = tomllib.loads(manifest_text)
+    backend = tomllib.loads(backend_manifest_text)
+    package = manifest.get("package", {})
+    problems = []
+    if package.get("name") != _attr(library, "crate_name"):
+        problems.append(
+            f"[package].name is {package.get('name')!r}; BUILD.bazel's crate_name is "
+            f"{_attr(library, 'crate_name')!r}"
+        )
+    if package.get("edition") != _attr(library, "edition"):
+        problems.append(
+            f"[package].edition is {package.get('edition')!r}; BUILD.bazel's is "
+            f"{_attr(library, 'edition')!r}"
+        )
+    if "workspace" not in manifest:
+        problems.append(
+            "it has no [workspace] table, so cargo takes it for a member of "
+            "datalib/backend/Cargo.toml's workspace"
+        )
+    for label in labels:
+        if not label.startswith("@datalib_crates//:"):
+            problems.append(
+                f"BUILD.bazel's deps name {label}, which cargo cannot fetch: "
+                "the crate takes no first-party dependency"
+            )
+    built = {
+        label.split(":", 1)[1]
+        for label in labels
+        if label.startswith("@datalib_crates//:")
+    }
+    listed = manifest.get("dependencies", {})
+    for name in sorted(built - set(listed)):
+        problems.append(f"BUILD.bazel's deps name {name}; [dependencies] does not")
+    for name in sorted(set(listed) - built):
+        problems.append(f"[dependencies] names {name}; BUILD.bazel's deps do not")
+    wanted = backend.get("dependencies", {})
+    for name in sorted(built & set(listed)):
+        have, want = _version_req(listed[name]), _version_req(wanted.get(name))
+        if have != want:
+            problems.append(
+                f"[dependencies] asks for {name} {have!r}; "
+                f"datalib/backend/Cargo.toml asks for {want!r}"
+            )
+    if package.get("rust-version") != backend.get("package", {}).get("rust-version"):
+        problems.append(
+            f"[package].rust-version is {package.get('rust-version')!r}; "
+            "datalib/backend/Cargo.toml's is "
+            f"{backend.get('package', {}).get('rust-version')!r}"
+        )
+    return problems
+
+
+def _check_cargo_crates(root: Path) -> int:
+    backend = (root / _CARGO_MANIFEST).read_text(encoding="utf-8")
+    hits = []
+    for crate in _CARGO_CRATES:
+        hits += [
+            f"{crate}/Cargo.toml: {p}"
+            for p in cargo_crate_problems(
+                (root / crate / "Cargo.toml").read_text(encoding="utf-8"),
+                (root / crate / "BUILD.bazel").read_text(encoding="utf-8"),
+                backend,
+            )
+        ]
+    if not hits:
+        print(
+            "OK: each crate a step takes from git has a Cargo.toml that says what its BUILD.bazel builds."
+        )
+        return 0
+    print(
+        "ERROR: a Cargo.toml no longer says what its BUILD.bazel builds:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  A step outside the repo builds the crate with cargo from that\n"
+        "  manifest. Make the two agree. See lint_repo.py check 28.",
         file=sys.stderr,
     )
     return 1

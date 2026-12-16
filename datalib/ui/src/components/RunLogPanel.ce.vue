@@ -54,19 +54,18 @@ import { EVERYTHING, scopeOf, withScope, type LogScope as Scope } from "@/grid/l
 // The column rules and cell helpers every slickgrid here shares.
 import "@/cards/tableGrid.css";
 import "@/cards/chip.css";
-import { uriFromEntity } from "@/cards/chipLinks";
 import { millisDateCell, parseStamp } from "@/cards/dates";
 import { entities, entityCell } from "@/cards/entities";
 import {
   CHIP_SELECTOR,
   asMenuEntries,
-  chipCardSource,
   chipMenuOf,
   chipOf,
+  openChip,
   runChipAction,
   type Chip,
 } from "@/cards/chipActions";
-import { type ProcessInfo, type RunInfo, type RunLogLine } from "@/api";
+import { type InvocationInfo, type ProcessInfo, type RunInfo, type RunLogLine } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import {
   fieldsWithoutSource,
@@ -78,13 +77,15 @@ import {
 import { page as thisPage } from "@/telemetry";
 import { changed, subscribeLive } from "@/live";
 import { compareStamps, formatRelative, formatShortStamp } from "@/config/timeFormat";
+import { TEXT_ONLY_GRID } from "@/grid/textOnly";
 
-const { fetchLog, fetchProcesses, fetchRuns, healthSnapshot } = useApi();
+const { fetchInvocations, fetchLog, fetchProcesses, fetchRuns, healthSnapshot } = useApi();
 
 const props = defineProps<{
-  /// The run the panel opens on, or `*` for every run.
+  /// The run the panel opens on — a request or a job, or a run an older
+  /// build recorded — or `*` for every run.
   runId: string;
-  /// The step the panel opens on: its newest attempt's process, once
+  /// The step the panel opens on: its newest invocation in the run, once
   /// the run has one, else its lines by name.
   step: string | null;
   /// A launch of the server to open on instead of a run — the one
@@ -102,7 +103,12 @@ const props = defineProps<{
 /// What the panel is showing, for the caller's header.
 export type LogScope =
   | { kind: "all" }
-  | { kind: "run"; run: RunInfo; process: ProcessInfo | null }
+  | {
+      kind: "run";
+      run: RunInfo;
+      invocation: InvocationInfo | null;
+      process: ProcessInfo | null;
+    }
   | { kind: "launch"; launch: ProcessInfo };
 
 const emit = defineEmits<{
@@ -139,22 +145,38 @@ const runId = computed(() => scope.value.run);
 const runs = ref<RunInfo[]>([]);
 /// The server's launches, newest first.
 const launches = ref<ProcessInfo[]>([]);
+/// The runner's processes, newest first: the server's `datalib-pipeline
+/// serve` child, whose own lines between runs are its, and a terminal's.
+const runners = ref<ProcessInfo[]>([]);
 /// The app's pages — one per load in a tab — newest first.
 const pages = ref<ProcessInfo[]>([]);
 /// The launch or page picked, when one is.
 const launch = computed(() =>
   launchId.value
-    ? ([...launches.value, ...pages.value].find((x) => x.process_id === launchId.value) ?? null)
+    ? ([...launches.value, ...runners.value, ...pages.value].find(
+        (x) => x.process_id === launchId.value,
+      ) ?? null)
     : null,
 );
-/// The processes of the run on screen: its runner and its steps'
-/// attempts, newest first.
+/// The invocations of the run on screen, oldest first: what a request or
+/// a job started. None for a run an older build recorded.
+const runInvocations = ref<InvocationInfo[]>([]);
+/// The processes of an older build's run on screen: its runner and its
+/// steps' attempts, newest first. Its second picker offers these.
 const runProcesses = ref<ProcessInfo[]>([]);
-/// The second picker: one of the run's processes, the runner by its id
-/// or a step's attempt by its step and number, or the whole run (`null`).
+/// The second picker, for a request or a job: one of its invocations,
+/// or all of them (`null`).
+const currentInvocation = computed(() => {
+  const id = scope.value.invocation;
+  if (!scope.value.run || !id) return null;
+  return runInvocations.value.find((i) => i.invocation_id === id) ?? null;
+});
+/// The second picker, for an older build's run: one of its processes,
+/// the runner by its id or a step's attempt by its step and number, or
+/// the whole run (`null`).
 const currentProcess = computed(() => {
   const s = scope.value;
-  if (!s.run) return null;
+  if (!s.run || runInvocations.value.length) return null;
   return (
     runProcesses.value.find((p) =>
       s.step ? p.step === s.step && p.attempt === s.attempt : p.process_id === s.processId,
@@ -168,6 +190,7 @@ const currentProcess = computed(() => {
 const live = computed(() => {
   if (launchId.value) return !launch.value || launch.value.finished_at_utc == null;
   if (allRuns.value) return runs.value.some((x) => x.finished_at_utc == null);
+  if (currentInvocation.value) return currentInvocation.value.finished_at_utc == null;
   if (currentProcess.value) return currentProcess.value.finished_at_utc == null;
   const r = runs.value.find((x) => x.run_id === runId.value);
   return !r || r.finished_at_utc == null;
@@ -487,9 +510,10 @@ function onQueryInput(q: string) {
 
 async function loadRuns() {
   try {
-    [runs.value, launches.value, pages.value] = await Promise.all([
+    [runs.value, launches.value, runners.value, pages.value] = await Promise.all([
       fetchRuns({ step: props.step ?? undefined, limit: 30 }),
       fetchProcesses({ process: "http", limit: 20 }),
+      fetchProcesses({ process: "dag", limit: 20 }),
       fetchProcesses({ process: "ui", limit: 20 }),
     ]);
   } catch {
@@ -497,22 +521,31 @@ async function loadRuns() {
   }
 }
 
-/// The processes of `run`, newest first, for the second picker.
+/// What the second picker offers for `run`: a request's or a job's
+/// invocations, or an older build's run's processes.
 async function loadProcesses(run: string | null) {
   if (!run) {
+    runInvocations.value = [];
     runProcesses.value = [];
     return;
   }
   try {
-    runProcesses.value = await fetchProcesses({ run, limit: 1000 });
+    runInvocations.value = await fetchInvocations(run);
+    runProcesses.value = runInvocations.value.length
+      ? []
+      : await fetchProcesses({ run, limit: 1000 });
   } catch {
+    runInvocations.value = [];
     runProcesses.value = [];
   }
 }
 
-/// A run, opened on a step: its newest attempt, or the step by name
-/// before it has one.
+/// A run, opened on a step: its newest invocation there; for an older
+/// build's run, its newest attempt; or the step by name before it has
+/// either.
 function onStep(run: string, step: string): Scope {
+  const invocation = runInvocations.value.filter((i) => i.step === step).at(-1);
+  if (invocation) return { ...EVERYTHING, run, invocation: invocation.invocation_id };
   const newest = runProcesses.value.find((p) => p.step === step);
   return { ...EVERYTHING, run, step, attempt: newest?.attempt ?? null };
 }
@@ -525,7 +558,14 @@ function announce() {
   const run = runs.value.find((r) => r.run_id === runId.value);
   emit(
     "scope-changed",
-    run ? { kind: "run", run, process: currentProcess.value } : { kind: "all" },
+    run
+      ? {
+          kind: "run",
+          run,
+          invocation: currentInvocation.value,
+          process: currentProcess.value,
+        }
+      : { kind: "all" },
   );
 }
 
@@ -547,6 +587,19 @@ async function pickScope(ev: Event) {
         : { ...EVERYTHING, run: value };
   await loadProcesses(next.run);
   rescope(next.run && props.step ? onStep(next.run, props.step) : next);
+}
+
+function pickInvocation(ev: Event) {
+  const id = (ev.target as HTMLSelectElement).value;
+  rescope({ ...EVERYTHING, run: scope.value.run, invocation: id || null });
+}
+
+/// How an invocation reads in its picker: its step, when it started, and
+/// how it stands.
+function invocationLabel(i: InvocationInfo): string {
+  const verb = i.verb ? ` --${i.verb}` : "";
+  const attempts = i.attempt > 1 ? ` · ${i.attempt} attempts` : "";
+  return `${i.step}${verb} · ${formatShortStamp(i.started_at_utc)} · ${i.state}${attempts}`;
 }
 
 function pickProcess(ev: Event) {
@@ -593,6 +646,13 @@ function launchLabel(l: ProcessInfo): string {
   return `server started ${when} · ${state}${mine}`;
 }
 
+/// How a runner reads: when it started, and whether it still runs.
+function runnerLabel(r: ProcessInfo): string {
+  const when = pickerWhen(r.started_at_utc);
+  const state = r.finished_at_utc == null ? "running" : "ended";
+  return `runner started ${when} · ${state}`;
+}
+
 /// How a page reads: when it opened, whether it is still open, and
 /// whether it is the one this panel is on.
 function pageLabel(p: ProcessInfo): string {
@@ -609,12 +669,29 @@ function shortRunId(id: string): string {
   return id.split("-")[0] ?? id;
 }
 
-/// How a run reads in the picker: when it started, and whether it is
-/// still going — the id itself is in the header for whoever needs it.
+/// How a run reads in the picker: what it was, when it started, and how
+/// it stands — the id itself is in the header for whoever needs it.
 function runLabel(r: RunInfo): string {
   const when = pickerWhen(r.started_at_utc);
-  return r.finished_at_utc == null ? `${when} · running` : when;
+  const kind = RUN_KINDS[r.kind ?? ""] ?? "";
+  const by = r.by ? ` by ${r.by}` : "";
+  const state = r.finished_at_utc == null ? " · running" : r.outcome ? ` · ${r.outcome}` : "";
+  const old = r.old ? " · from an older Datalib" : "";
+  return `${kind}${by} · ${when}${state}${old}`;
 }
+
+/// What a run was, as its picker entry starts: a sync someone asked for,
+/// a job, or a run an older build recorded under its own word.
+const RUN_KINDS: Record<string, string> = {
+  sync: "Sync",
+  reset: "Reset",
+  purge: "Removing a source",
+  compact: "Giving back disk",
+  collect: "Giving back disk",
+  prepare: "Updating data",
+  migrate: "Updating data",
+  shrink: "Giving back disk",
+};
 
 function levelClass(line: RunLogLine | undefined): string {
   const l = line?.level;
@@ -625,7 +702,7 @@ function levelClass(line: RunLogLine | undefined): string {
 const ROW_HEIGHT = 24;
 
 /// A cell's text, with the row's level colour and the whole value on
-/// hover. Text, never HTML: `enableHtmlRendering` is off below, so a
+/// hover. Text, never HTML: the grid is `TEXT_ONLY_GRID`, so a
 /// log line that contains markup is shown as the characters it is.
 const plain: Formatter<RunLogLine> = (_r, _c, value, _col, line) => ({
   text: value == null ? "" : String(value),
@@ -638,12 +715,12 @@ const plain: Formatter<RunLogLine> = (_r, _c, value, _col, line) => ({
 /// `entities`, or the id where it has none. The line's level class
 /// stays on the cell.
 const groupChip: Formatter<RunLogLine> = (r, c, value, col, line, grid) =>
-  typeof value === "string" && value
-    ? chipResult(uriFromEntity("group", value), value, line)
+  typeof value === "string" && value && line.group_node
+    ? chipResult(line.group_node, value, line)
     : plain(r, c, value, col, line, grid);
 const stepChip: Formatter<RunLogLine> = (r, c, value, col, line, grid) =>
-  typeof value === "string" && value.includes("/")
-    ? chipResult(uriFromEntity("step", value), value, line)
+  typeof value === "string" && value && line.step_node
+    ? chipResult(line.step_node, value, line)
     : plain(r, c, value, col, line, grid);
 function chipResult(uri: string, shown: string, line: RunLogLine) {
   return {
@@ -730,8 +807,11 @@ function groupTitle(name: string, kind: "group" | "step" | null = null) {
     const el = document.createElement("span");
     el.className = "rl-group";
     const value = g.value === "" || g.value == null ? null : String(g.value);
-    if (kind && value) {
-      const uri = uriFromEntity(kind, value);
+    // Every line of the group has the one value, and so the one node. The
+    // grid's group carries its rows; its declared type leaves them out.
+    const first = (g as GroupingFormatterItem & { rows?: RunLogLine[] }).rows?.[0];
+    const uri = kind === "group" ? first?.group_node : kind === "step" ? first?.step_node : null;
+    if (value && uri) {
       el.append(`${name}: `, entityCell(uri, value, entities.lookup(uri), null));
     } else {
       el.textContent = `${name}: ${value ?? "—"}`;
@@ -783,6 +863,16 @@ function columnSet(): Column<RunLogLine>[] {
       formatter: dateTime,
       sortable: true,
       sortComparer: (a, b, dir) => compareStamps(a, b) * (dir ?? 1),
+    },
+    {
+      id: "invocation_id",
+      name: "Invocation",
+      field: "invocation_id",
+      width: 100,
+      hidden: true,
+      formatter: runIdShort,
+      sortable: true,
+      ...groupable("Invocation", "invocation_id"),
     },
     {
       id: "run_id",
@@ -907,6 +997,7 @@ function columnSet(): Column<RunLogLine>[] {
 // column's name in the log's vocabulary (`datalib_runs::query::KEYS`);
 // a column with none, like Time, offers nothing.
 const QUERY_KEYS: Partial<Record<keyof RunLogLine, string>> = {
+  invocation_id: "invocation",
   run_id: "run",
   process: "process",
   git_hash: "commit",
@@ -946,7 +1037,7 @@ function cellUnderMenu(args: MenuFromCellCallbackArgs): {
   const raw = line[field];
   if (raw == null || raw === "") return null;
   const value = String(raw);
-  const shown = field === "run_id" ? shortRunId(value) : value;
+  const shown = field === "run_id" || field === "invocation_id" ? shortRunId(value) : value;
   return { header: String(column.name ?? key), key, value, shown };
 }
 
@@ -961,7 +1052,7 @@ function chipUnderMenu(args: MenuFromCellCallbackArgs): Chip | null {
 /// The chip's own menu, as it is everywhere.
 function chipEntries(chip: Chip): MenuEntry[] {
   const host = { openCard: (source: string) => emit("open-card", source) };
-  return asMenuEntries(chipMenuOf(chip, false), (id) => void runChipAction(id, chip, host));
+  return asMenuEntries(chipMenuOf(chip), (id) => void runChipAction(id, chip, host));
 }
 
 /// The menu for the cell under the right-click: its chip's entries, then
@@ -1013,7 +1104,7 @@ function gridOptions(): GridOption {
   return {
     datasetIdPropertyName: "seq",
     // Cells and group rows are text (see `plain`), never markup.
-    enableHtmlRendering: false,
+    ...TEXT_ONLY_GRID,
     // A click only selects (grid/rowIdioms.ts): several with ⌘ or
     // Shift, for ⌘C to copy as TSV. A line opens in full beside the
     // card on a double-click, Enter or its menu.
@@ -1077,7 +1168,7 @@ function gridOptions(): GridOption {
       hideMenuOnScroll: false,
       // Ours copies the cell as a copied line has it; the grid's copies
       // the raw field, the whole of `fields` for Source.
-      hideCopyCellValueCommand: true,
+      hideCommands: ["copy"],
       ...menuSlots(28, menuEntries),
     },
   };
@@ -1114,10 +1205,8 @@ function createGrid(first: RunLogLine[]) {
   b.slickGrid.onDblClick.subscribe((e) => {
     const el = entityAt(e);
     const chip = el ? chipOf(el) : null;
-    const source = chip ? chipCardSource(chip.ref, null) : null;
-    if (!source) return;
+    if (!chip || !openChip(chip.ref, null, (source) => emit("open-card", source))) return;
     e.stopImmediatePropagation();
-    emit("open-card", source);
   });
   const lineAt = (row: number): RunLogLine | null => {
     const line = b.dataView.getItem(row) as RunLogLine | undefined;
@@ -1127,11 +1216,7 @@ function createGrid(first: RunLogLine[]) {
   openRowsOn(b.slickGrid, lineAt, (line) => emit("line-opened", line.seq));
   selectAllRowsOnKey(b.slickGrid, lineAt);
   copySelectedRowsOnKey(b.slickGrid, lineAt, copyCell);
-  // What the bar's drop does, without the mouse, for the e2e tests:
-  // a drag dispatched by hand dies inside SortableJS under load, and
-  // the grid card exposes the same thing as `__fwGridApi.groupBy`.
   (window as unknown as { __fwRunLogApi?: unknown }).__fwRunLogApi = {
-    groupBy: (ids: string[]) => groupingPlugin?.setDroppedGroups(ids),
     // Whether lines older than the oldest held are still to be read: a
     // test scrolls up until they are not, and the top is the log's start.
     hasOlder: () => win !== null && (win.next !== null || win.pending !== null),
@@ -1149,11 +1234,14 @@ onMounted(async () => {
   // processes first, so a step opens on its attempt rather than on the
   // run and then jumps; the pickers' lists with them, so the header can
   // say what opened.
+  // A scope the opening query names (`invocation:` from a commit's
+  // history) is kept, within the run it was opened on.
+  const asked = scopeOf(query.value);
   let opening: Scope = props.launchId
     ? { ...EVERYTHING, processId: props.launchId }
     : props.runId === ALL_RUNS
-      ? EVERYTHING
-      : { ...EVERYTHING, run: props.runId };
+      ? asked
+      : { ...asked, run: props.runId };
   await Promise.all([loadProcesses(opening.run), loadRuns()]);
   // A step opened with no run — a step chip's "Show its log" — opens on
   // the step's newest run, as its Sources row does; one that never ran,
@@ -1240,6 +1328,11 @@ onUnmounted(() => {
             {{ launchLabel(l) }}
           </option>
         </optgroup>
+        <optgroup v-if="runners.length" label="The runner">
+          <option v-for="r in runners" :key="r.process_id" :value="LAUNCH_PREFIX + r.process_id">
+            {{ runnerLabel(r) }}
+          </option>
+        </optgroup>
         <optgroup v-if="pages.length" label="Pages of the app">
           <option v-for="p in pages" :key="p.process_id" :value="LAUNCH_PREFIX + p.process_id">
             {{ pageLabel(p) }}
@@ -1248,7 +1341,19 @@ onUnmounted(() => {
         <option :value="ALL_RUNS">everything the store holds</option>
       </select>
       <select
-        v-if="runId && runProcesses.length"
+        v-if="runId && runInvocations.length"
+        class="rl-run"
+        :value="currentInvocation?.invocation_id ?? ''"
+        aria-label="Which invocation of the run"
+        @change="pickInvocation"
+      >
+        <option value="">every invocation of the run</option>
+        <option v-for="i in runInvocations" :key="i.invocation_id" :value="i.invocation_id">
+          {{ invocationLabel(i) }}
+        </option>
+      </select>
+      <select
+        v-else-if="runId && runProcesses.length"
         class="rl-run"
         :value="currentProcess?.process_id ?? ''"
         aria-label="Which process of the run"
@@ -1270,7 +1375,9 @@ onUnmounted(() => {
       <template v-if="query.trim()">Nothing matches the query.</template>
       <template v-else>
         Nothing logged yet<span v-if="launch?.process === 'ui'"> by this page</span
+        ><span v-else-if="launch?.process === 'dag'"> by this runner</span
         ><span v-else-if="launchId"> by this server</span
+        ><span v-else-if="currentInvocation"> by this invocation</span
         ><span v-else-if="currentProcess"> by this process</span
         ><span v-else-if="runId"> for this run</span>.
       </template>

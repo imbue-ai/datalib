@@ -1,26 +1,31 @@
-//! `render_all` — one `.md` + one [`GridRow`] per contact, handed to
-//! the `on_doc_complete` callback the orchestrator threads through.
+//! `render_all` — one document + one [`DatalibNode`] per contact, handed to
+//! the `on_doc_complete` callback the provider's render processor passes
+//! in (`RenderCtx::emit_doc`).
 //! Provider-agnostic: everything provider-specific arrives via
 //! [`ContactRenderProfile`] + the [`ContactDoc`]s.
 
-use std::fs;
-use std::path::Path;
-
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::front_matter::yaml_scalar;
-use datalib_etl_render::grid_index::{doc_md_path, RenderedMarkdown};
-use datalib_etl_render::html::{escape_attr, escape_md_inline, escape_text};
-use datalib_etl_render::inputs::{Bucket, Buckets};
-use datalib_etl_render::message::chip_link;
+use datalib_etl_render::blocks::{
+    self, chip, element, line, lines, link, source_link, span, Block, Inline,
+};
+use datalib_etl_render::front_matter::Front;
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::html::without_bidi_controls;
+use datalib_etl_render::inputs::{RenderUnit, RenderUnits};
 use datalib_etl_render::photo::{photo_address, with_photo_url};
-use datalib_etl_render::section::{join, Section};
-use datalib_schema::grid_rows::GridRow;
+use datalib_etl_render::section::Section;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::kinds::Kind;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
-use datalib_contact_schema::{ContactHandle, Medium, NormalizedContact, Photo};
+use datalib_contact_schema::{
+    contact_page_uri, ContactHandle, ContactKind, Medium, NormalizedContact, Photo,
+};
 use datalib_handle::Handle;
 
 use crate::types::ContactDoc;
@@ -30,21 +35,18 @@ use crate::types::ContactDoc;
 /// chat-common's `RenderProfile`.
 #[derive(Debug, Clone)]
 pub struct ContactRenderProfile {
-    /// The markdown's `provider:` frontmatter key, and the grid-row
-    /// `provider` column.
+    /// The markdown's `provider:` frontmatter key, and the node's
+    /// `provider`.
     pub provider: Provider,
-    /// The `source_label` column on every grid row (e.g. `"LinkedIn"`,
+    /// The `source_label` column on every node (e.g. `"LinkedIn"`,
     /// `"Apple Contacts"`).
     pub source_label: String,
-    /// Discriminator for the contact's grid row (e.g. `"Contact"`).
-    pub contact_kind: String,
-    /// `grid_rows.upstream_entity_kind` for every row — the
+    /// Discriminator for the contact's node (e.g. `"Contact"`).
+    pub contact_kind: Kind,
+    /// `datalib_nodes.upstream_entity_kind` for every row — the
     /// `entity_kind` component of the `datalib_id` recipe that minted
     /// `doc_uuid`.
     pub contact_entity_kind: &'static str,
-    /// Whose mirror this is — the `account` column on every row. A
-    /// LinkedIn export names its owner; a `.vcf` file names nobody.
-    pub account: Option<String>,
     /// Bumped by the provider when its contact rendering changes
     /// meaningfully; stamped into the store so a re-run invalidates
     /// stale docs.
@@ -61,17 +63,16 @@ pub struct RenderSummary {
     /// `datalib_etl_chat_common::render::RenderSummary::documents`.
     pub documents: Vec<String>,
     /// Every contact rendered, with what it read — what the processor
-    /// declares through `RenderCtx::declare_bucket`.
-    pub buckets: Buckets,
+    /// declares through `RenderCtx::declare_render_unit`.
+    pub render_units: RenderUnits,
 }
 
 pub fn render_all(
     profile: &ContactRenderProfile,
     contacts: &[ContactDoc],
-    out_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         contacts_total: contacts.len(),
@@ -82,7 +83,6 @@ pub fn render_all(
         &mut summary,
         profile,
         contacts,
-        out_dir,
         source_id,
         progress,
         on_doc_complete,
@@ -96,22 +96,20 @@ pub fn render_into(
     summary: &mut RenderSummary,
     profile: &ContactRenderProfile,
     contacts: &[ContactDoc],
-    out_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     for doc in contacts {
         summary.documents.push(doc.doc_uuid.clone());
-        summary.buckets.push(Bucket {
+        summary.render_units.push(RenderUnit {
             key: doc.doc_uuid.clone(),
             inputs: doc.inputs.clone(),
         });
         // Nothing here fails on the card's account — a row that will not
-        // validate is recorded as a problem — so what is left is the disk
-        // and the sink, and either failing is the run's to report, not
-        // one card's.
-        render_one(profile, doc, out_dir, source_id, on_doc_complete)
+        // validate is recorded as a problem — so what is left is the
+        // sink, and its failing is the run's to report, not one card's.
+        render_one(profile, doc, source_id, on_doc_complete)
             .with_context(|| format!("render contact {}", doc.doc_uuid))?;
         summary.contacts_rendered += 1;
         progress.inc(1);
@@ -122,28 +120,14 @@ pub fn render_into(
 fn render_one(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
-    out_dir: &Path,
     source_id: &str,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = &doc.doc_uuid;
     let contact = &doc.contact;
-    let md_path = doc_md_path(
-        &datalib_etl::layout::render_markdown_root(out_dir, source_id),
-        m_uuid,
-    );
-    let page_dir = md_path.parent().expect("a document's file has a folder");
-    fs::create_dir_all(page_dir).with_context(|| format!("mkdir -p {}", page_dir.display()))?;
 
     let photo = contact.photo.as_ref().and_then(photo_address);
-    let sections = render_markdown(profile, doc, source_id, photo.as_deref());
-    fs::write(&md_path, join(&sections)).with_context(|| format!("write {}", md_path.display()))?;
-
-    let md_rel = md_path
-        .strip_prefix(out_dir)
-        .unwrap_or(&md_path)
-        .to_string_lossy()
-        .into_owned();
+    let sections = render_markdown(doc, photo.as_deref());
 
     let mut problems: Vec<ProblemRow> = doc
         .problems
@@ -160,22 +144,21 @@ fn render_one(
             )
         })
         .collect();
-    let mut row = build_grid_row(profile, doc, source_id, &md_rel, &mut problems);
+    let (filings, card) = tree(profile, doc, source_id);
+    let mut row = build_datalib_node(profile, doc, source_id, &mut problems);
     if let Some(row) = &mut row {
         row.set_supplied_terms(about_terms(contact));
+        row.set_node(&card);
     }
 
     // `row` reaches the index through `on_doc_complete` below; the
-    // renderer writes no projection of its own any more.
-    on_doc_complete(RenderedMarkdown {
-        markdown_uuid: m_uuid.clone(),
+    // renderer writes no projection of its own.
+    on_doc_complete(RenderedDocument {
+        heading: None,
+        text_hash_blake3: None,
+        document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: contact
-            .modified_at
-            .clone()
-            .or_else(|| contact.created_at.clone()),
-        bucket_key: Some(m_uuid.clone()),
-        md_path,
+        render_unit_key: Some(m_uuid.clone()),
         render_version: profile.render_version,
         rows: row.into_iter().collect(),
         sections,
@@ -183,18 +166,92 @@ fn render_one(
         // The page is about this person, so it carries them: the index
         // can then say who any of their handles is, and where their
         // photo is served from.
-        contacts: vec![with_photo_url(contact)],
+        contact: Some(Box::new(with_photo_url(contact))),
+        filings,
+        photos: Vec::new(),
+        images: Vec::new(),
         problems,
+        front: front(profile, doc),
     })
     .with_context(|| format!("on_doc_complete {m_uuid}"))?;
 
     Ok(())
 }
 
+/// The card in its address book, which is the card's row, and a filing
+/// under each of its groups. The book and the groups are only pointed at:
+/// a group is its own card's row, and a source emits its book once.
+fn tree(
+    profile: &ContactRenderProfile,
+    doc: &ContactDoc,
+    source_id: &str,
+) -> (Vec<FilingRow>, DataNodeRow) {
+    let md = &doc.doc_uuid;
+    let at = match &doc.address_book {
+        Some(book) => Lineage::top().below(book),
+        None => Lineage::top(),
+    };
+    let card = card_node(profile, doc, source_id).under(&at);
+    let filings = doc
+        .groups
+        .iter()
+        .map(|group| FilingRow::new(md, md, &group.uuid))
+        .collect();
+    (filings, card)
+}
+
+/// The `People` place a source files its cards under, minted by the
+/// source (`uuid`). It has no record upstream: the
+/// source emits it once (`RenderCtx::emit_containers`, under
+/// [`PEOPLE_RENDER_UNIT`] or with its other containers), and each card
+/// names it as its `address_book`.
+pub fn people_node(source_id: &str, uuid: String) -> DataNodeRow {
+    DataNodeRow::new(uuid, source_id, crate::kinds::PEOPLE)
+        .named(Some("People".to_string()))
+        .place()
+}
+
+/// The render unit a source with no other containers emits its `People`
+/// place under.
+pub const PEOPLE_RENDER_UNIT: &str = "people";
+
+/// A card as a node, not yet placed. A group's card
+/// is a place too: its members are filed under it. A provider describes a
+/// member's group with this, so every document naming the group says the
+/// same of it.
+pub fn card_node(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> DataNodeRow {
+    let md = &doc.doc_uuid;
+    let mut node = DataNodeRow::new(md, source_id, profile.contact_kind)
+        .named(Some(display_or_id(doc).to_string()))
+        .upstream(
+            profile.contact_entity_kind,
+            doc.contact.key.clone(),
+            doc.upstream_account.clone(),
+        );
+    node.upstream_id = upstream_id(&doc.contact);
+    if doc.contact.kind == ContactKind::Group {
+        node.place()
+    } else {
+        node
+    }
+}
+
+/// The record a card names upstream: none for a card with no key.
+fn upstream_id(contact: &NormalizedContact) -> Option<String> {
+    Some(contact.key.clone()).filter(|k| !k.is_empty())
+}
+
+/// What a card is called: its name, else its key, a handle's by its value
+/// (the address, not `email:…`), else its document's id.
 fn display_or_id(doc: &ContactDoc) -> &str {
+    let key = doc.contact.key.as_str();
+    let key_shown = match Handle::parse(key) {
+        Some(_) => key.split_once(':').map_or(key, |(_, value)| value),
+        None => key,
+    };
     doc.contact
         .name()
-        .or(Some(doc.contact.key.as_str()).filter(|k| !k.is_empty()))
+        .or(Some(key_shown).filter(|k| !k.is_empty()))
         .unwrap_or(&doc.doc_uuid)
 }
 
@@ -284,14 +341,19 @@ fn split_qualifier(label: &str) -> (String, Option<String>) {
     }
 }
 
-/// Who the card is about, as `with:` finds it: each handle it holds and
-/// each name it gives.
+/// Who the card is about, as `with:` finds it: each handle it holds, each
+/// number it writes without a country code, by its digits, and each name
+/// it gives.
 fn about_terms(contact: &NormalizedContact) -> impl Iterator<Item = SearchTerm> + '_ {
     let handles = contact
         .handles
         .iter()
         .filter_map(|h| h.handle.as_ref())
         .map(|h| h.as_str().to_string());
+    let numbers = contact
+        .handles
+        .iter()
+        .filter_map(ContactHandle::home_digits);
     let names = contact
         .names
         .iter()
@@ -299,6 +361,7 @@ fn about_terms(contact: &NormalizedContact) -> impl Iterator<Item = SearchTerm> 
         .filter(|n| !n.is_empty())
         .map(str::to_string);
     handles
+        .chain(numbers)
         .chain(names)
         .map(|value| SearchTerm::new(SearchTermKind::About, value))
 }
@@ -322,7 +385,7 @@ pub fn chip_handle(email: Option<&str>, phone: Option<&str>) -> Option<Handle> {
         .or_else(|| phone.and_then(Handle::tel))
 }
 
-/// The grid row's Contents: what the card says besides the name and the
+/// The node's Contents: what the card says besides the name and the
 /// first address and number, which have columns of their own. The note
 /// leads, since it is the one thing nobody but the person wrote; the
 /// groups the card is filed in come last.
@@ -350,78 +413,67 @@ fn summary(contact: &NormalizedContact) -> String {
     lines.join("\n")
 }
 
-fn render_markdown(
-    profile: &ContactRenderProfile,
-    doc: &ContactDoc,
-    source_id: &str,
-    photo: Option<&str>,
-) -> Vec<Section> {
-    let m_uuid = &doc.doc_uuid;
+/// The document's front matter. A stamp we don't have is omitted, never
+/// written empty; the node is `None` to match. The address book a card
+/// is in is the tree's to say.
+fn front(profile: &ContactRenderProfile, doc: &ContactDoc) -> Front {
     let contact = &doc.contact;
-    let mut out = String::with_capacity(512);
-
-    out.push_str("---\n");
-    out.push_str(&format!("markdown_uuid: {m_uuid}\n"));
-    out.push_str(&format!("source_id: {source_id}\n"));
-    out.push_str(&format!("provider: {}\n", profile.provider));
-    out.push_str(&format!("group: {}\n", yaml_scalar(&doc.group_label)));
+    let mut front = Front::new()
+        .plain("document_uuid", &doc.doc_uuid)
+        .plain("provider", profile.provider);
     if !contact.key.is_empty() {
-        out.push_str(&format!("external_id: {}\n", yaml_scalar(&contact.key)));
+        front = front.text("external_id", &contact.key);
     }
     if let Some(dn) = contact.name() {
-        out.push_str(&format!("title: {}\n", yaml_scalar(dn)));
+        front = front.name("name", dn);
     }
-    // A stamp we don't have is omitted, never written empty; the grid
-    // row is `None` to match.
-    if let Some(ts) = &contact.created_at {
-        out.push_str(&format!("created_at: {}\n", yaml_scalar(ts)));
-    }
-    if let Some(ts) = &contact.modified_at {
-        out.push_str(&format!("modified_at: {}\n", yaml_scalar(ts)));
-    }
-    out.push_str("---\n\n");
-    let frontmatter = Section::unkeyed(out);
-
-    // The page body — the head, the fields, a group's members — is the
-    // one section the contact's grid row names.
-    let mut out = String::with_capacity(1024);
-    out.push_str(&head(doc, photo));
-    out.push_str(&fields(contact));
-    out.push_str(&members(doc));
-    vec![frontmatter, Section::keyed(m_uuid, out)]
+    front
+        .text_if("created_at", contact.created_at.as_deref())
+        .text_if("modified_at", contact.modified_at.as_deref())
 }
 
-/// The top of the page: the photo, the person as a chip (the right-click
-/// that links them to a contact), their role and the groups they are
+fn render_markdown(doc: &ContactDoc, photo: Option<&str>) -> Vec<Section> {
+    // The page body — the head, the fields, a group's members — is the
+    // one section the contact's node names.
+    let mut says = vec![head(doc, photo)];
+    says.extend(fields(&doc.contact));
+    says.extend(members(doc));
+    vec![Section::says(Some(&doc.doc_uuid), says)]
+}
+
+/// The top of the page: the photo, the person as a chip (by a handle, else
+/// by this page; its double-click is how to add them), their role and the groups they are
 /// filed in. The heading is a markdown `#` so the chip link inside it is
 /// marked; the copy-page-id button finds it through the wrapper's
 /// `data-page-title-uuid`.
-fn head(doc: &ContactDoc, photo: Option<&str>) -> String {
+fn head(doc: &ContactDoc, photo: Option<&str>) -> Block {
     let contact = &doc.contact;
     let name = display_or_id(doc);
-    let mut out = format!(
-        "<div class=\"contact-head\" data-page-title-uuid=\"{}\">\n\n",
-        escape_attr(&doc.doc_uuid)
-    );
+    let mut top = Vec::new();
     if let Some(src) = photo {
-        out.push_str(&format!(
-            "<div class=\"contact-photo\">\n\n![{}]({src})\n\n</div>\n\n",
-            escape_md_inline(name)
+        let picture = Inline::Image {
+            alt: without_bidi_controls(name),
+            src: src.to_string(),
+        };
+        top.push(element(
+            "div",
+            &[("class", "contact-photo")],
+            vec![Block::Para(vec![picture])],
         ));
     }
-    out.push_str("<div class=\"contact-who\">\n\n");
-    let heading = match head_handle(contact) {
-        Some(handle) => chip_link(name, &handle),
-        None => escape_md_inline(name),
-    };
-    out.push_str(&format!("# {heading}"));
+    let mut heading = vec![match head_handle(contact) {
+        Some(handle) => chip(name, &handle),
+        None if contact.kind == ContactKind::Person => Inline::Entity {
+            text: name.to_string(),
+            href: contact_page_uri(&doc.doc_uuid),
+            title: "No address or full number".to_string(),
+        },
+        None => blocks::name(name),
+    }];
     if let Some(url) = &contact.source_url {
-        out.push_str(&format!(
-            " <a class=\"source-link\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">↗</a>",
-            escape_attr(url)
-        ));
+        heading.extend([blocks::text(" "), source_link(url)]);
     }
-    out.push_str("\n\n");
+    let mut who = vec![Block::Heading(1, heading)];
     let role: Vec<&str> = [contact.title.as_deref(), contact.org.as_deref()]
         .into_iter()
         .flatten()
@@ -429,24 +481,33 @@ fn head(doc: &ContactDoc, photo: Option<&str>) -> String {
         .filter(|s| !s.is_empty())
         .collect();
     if !role.is_empty() {
-        out.push_str(&format!(
-            "<p class=\"contact-role\">{}</p>\n\n",
-            lines_html(&role.join(" · "))
+        who.push(line(
+            "p",
+            &[("class", "contact-role")],
+            lines(&without_bidi_controls(&role.join(" · "))),
         ));
     }
     if !contact.groups.is_empty() {
-        let pills: Vec<String> = contact
+        let pills = contact
             .groups
             .iter()
-            .map(|g| format!("<span class=\"contact-group\">{}</span>", escape_text(g)))
+            .enumerate()
+            .flat_map(|(i, g)| {
+                let pill = span("contact-group", vec![blocks::name(g)]);
+                (i > 0).then(|| blocks::text(" ")).into_iter().chain([pill])
+            })
             .collect();
-        out.push_str(&format!(
-            "<p class=\"contact-groups\">{}</p>\n\n",
-            pills.join(" ")
-        ));
+        who.push(line("p", &[("class", "contact-groups")], pills));
     }
-    out.push_str("</div>\n</div>\n\n");
-    out
+    top.push(element("div", &[("class", "contact-who")], who));
+    element(
+        "div",
+        &[
+            ("class", "contact-head"),
+            ("data-page-title-uuid", &doc.doc_uuid),
+        ],
+        top,
+    )
 }
 
 /// The handle the page's heading is drawn as, by the grid's Contact
@@ -461,111 +522,86 @@ fn head_handle(contact: &NormalizedContact) -> Option<Handle> {
     .or_else(|| contact.handles.iter().find_map(|h| h.handle.clone()))
 }
 
-/// The field list. A plain value is text between tags, with no line break
-/// that could end the HTML block whatever it holds. A handle is a chip
-/// link, which only markdown makes, so its `<dd>` closes the block around
-/// one paragraph holding the link; the `chip-identifiers` class has the
-/// viewer draw it as the address rather than the person, and a plain
-/// click on it is the chip's, never the mail app's.
-fn fields(contact: &NormalizedContact) -> String {
+/// The field list. A handle is a chip link, which only markdown makes, so
+/// its `<dd>` holds one paragraph holding the link; the
+/// `chip-identifiers` class has the viewer draw it as the address rather
+/// than the person, and a plain click on it is the chip's, never the
+/// mail app's.
+fn fields(contact: &NormalizedContact) -> Option<Block> {
     let rows = field_rows(contact);
-    if rows.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from("<dl class=\"contact-fields\">\n");
-    for row in rows {
-        let qualifier = row
-            .qualifier
-            .as_deref()
-            .map(|q| {
-                format!(
-                    " <span class=\"contact-qualifier\">{}</span>",
-                    escape_text(q)
-                )
-            })
-            .unwrap_or_default();
-        let dt = format!("<dt>{}{qualifier}</dt>", escape_text(&row.label));
-        let line = match (&row.handle, &row.href) {
-            (Some(handle), _) => format!(
-                "{dt}<dd class=\"chip-identifiers\">\n\n{}\n\n</dd>\n",
-                chip_link(&row.value, handle)
+    let mut list = Vec::new();
+    for row in &rows {
+        let mut dt = vec![blocks::name(&row.label)];
+        if let Some(q) = &row.qualifier {
+            dt.push(blocks::text(" "));
+            dt.push(span("contact-qualifier", vec![blocks::name(q)]));
+        }
+        list.push(line("dt", &[], dt));
+        list.push(match (&row.handle, &row.href) {
+            (Some(handle), _) => element(
+                "dd",
+                &[("class", "chip-identifiers")],
+                vec![Block::Para(vec![chip(&row.value, handle)])],
             ),
-            (None, Some(href)) => format!(
-                "{dt}<dd><a href=\"{}\">{}</a></dd>\n",
-                escape_attr(href),
-                lines_html(&row.value)
-            ),
-            (None, None) => format!("{dt}<dd>{}</dd>\n", lines_html(&row.value)),
-        };
-        out.push_str(&line);
+            (None, Some(href)) => line("dd", &[], vec![link(href, lines(&row.value))]),
+            (None, None) => line("dd", &[], lines(&row.value)),
+        });
     }
-    out.push_str("</dl>\n\n");
-    out
+    (!rows.is_empty()).then(|| element("dl", &[("class", "contact-fields")], list))
 }
 
 /// A group's members, each a chip where the member has a handle.
-fn members(doc: &ContactDoc) -> String {
+fn members(doc: &ContactDoc) -> Option<Block> {
     if doc.contact.members.is_empty() {
-        return String::new();
+        return None;
     }
-    let mut out = String::from("<div class=\"contact-members\">\n\n## Members\n\n");
-    for (i, name) in doc.contact.members.iter().enumerate() {
-        let line = match doc.member_handles.get(i).and_then(Option::as_ref) {
-            Some(handle) => chip_link(name, handle),
-            None => escape_md_inline(name),
-        };
-        out.push_str(&format!("- {line}\n"));
-    }
-    out.push_str("\n</div>\n\n");
-    out
-}
-
-/// Plain text between tags, its line breaks kept as `<br>`.
-fn lines_html(value: &str) -> String {
-    value
-        .lines()
-        .map(escape_text)
-        .collect::<Vec<_>>()
-        .join("<br>")
+    let list = doc
+        .contact
+        .members
+        .iter()
+        .enumerate()
+        .map(
+            |(i, name)| match doc.member_handles.get(i).and_then(Option::as_ref) {
+                Some(handle) => vec![chip(name, handle)],
+                None => vec![blocks::name(name)],
+            },
+        )
+        .collect();
+    let says = vec![
+        Block::Heading(2, vec![blocks::text("Members")]),
+        blocks::bullets(list),
+    ];
+    Some(element("div", &[("class", "contact-members")], says))
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
-fn build_grid_row(
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
+fn build_datalib_node(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
     source_id: &str,
-    md_rel: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let contact = &doc.contact;
     let title = display_or_id(doc).to_string();
-    // The contact is the document, so it is its own conversation; the
-    // address book it is filed in is the channel.
-    GridRow::builder()
+    DatalibNode::builder()
         .uuid(doc.doc_uuid.clone())
         .provider(profile.provider)
-        .kind(profile.contact_kind.clone())
+        .kind(profile.contact_kind)
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
         .created_at(contact.created_at.clone())
         .modified_at(contact.modified_at.clone())
-        .contact(Some(title.clone()))
         .email(first_value(contact, Medium::Email).map(str::to_string))
         .phone(first_value(contact, Medium::Phone).map(str::to_string))
-        .account(profile.account.clone())
-        .channel(Some(doc.group_label.clone()))
-        .conversation_name(Some(title))
-        .conversation_uuid(doc.doc_uuid.clone())
-        .entire_chat(format!("/contact/{}", doc.doc_uuid))
-        .body(summary(contact))
-        .qmd_path(Some(md_rel.to_string()))
+        .name(Some(title))
+        .words(summary(contact))
         .source_url(contact.source_url.clone())
-        .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))
+        .upstream_id(upstream_id(contact))
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
-        .markdown_uuid(Some(doc.doc_uuid.clone()))
+        .document_uuid(Some(doc.doc_uuid.clone()))
         .build_or_record(source_id, &doc.doc_uuid, profile.render_version, problems)
 }
 
@@ -573,6 +609,7 @@ fn build_grid_row(
 mod tests {
     use super::*;
     use datalib_contact_schema::{ContactHandle, ContactKind, Detail};
+    use datalib_etl_render::section::join;
 
     fn mk_contact() -> ContactDoc {
         let mut contact = NormalizedContact::new(
@@ -582,7 +619,7 @@ mod tests {
         );
         contact.names = vec!["Jean-Luc Picard".to_string()];
         // Offset-bearing per the grid's created_at contract (the
-        // builder now rejects bare dates — see GridRowBuilder).
+        // builder rejects bare dates — see DatalibNodeBuilder).
         contact.created_at = Some("2024-01-02T00:00:00+00:00".to_string());
         contact.source_url = Some("https://www.linkedin.com/in/jlp".to_string());
         contact.org = Some("Starfleet".to_string());
@@ -591,6 +628,8 @@ mod tests {
             contact,
             doc_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
             group_label: "LinkedIn Connections".to_string(),
+            address_book: None,
+            groups: Vec::new(),
             member_handles: Vec::new(),
             upstream_account: None,
             inputs: Vec::new(),
@@ -642,21 +681,149 @@ mod tests {
         ContactRenderProfile {
             provider: Provider::Linkedin,
             source_label: "LinkedIn".to_string(),
-            contact_kind: "Contact".to_string(),
+            contact_kind: crate::kinds::CONTACT,
             contact_entity_kind: "contact",
-            account: Some("jlp@enterprise.test".to_string()),
             render_version: 1,
         }
     }
 
+    /// An account a source knows only by its address, as a calendar
+    /// knows its login, is called by the address, not by the handle's
+    /// stored spelling `email:…`.
+    #[test]
+    fn an_account_with_no_name_is_called_by_its_address() {
+        let account = crate::Account {
+            handle: Handle::email("picard@enterprise.starfleet").unwrap(),
+            name: None,
+        };
+        let (_, cards) = crate::account_directory(Some(&account), "cal", |_| crate::AccountIds {
+            people: "people".into(),
+            card: "card".into(),
+        });
+        let node = card_node(&mk_profile(), &cards[0], "cal");
+        assert_eq!(node.name.as_deref(), Some("picard@enterprise.starfleet"));
+    }
+
+    /// A card's row sits in its address book, a place.
+    #[test]
+    fn a_card_sits_in_its_address_book() {
+        let mut doc = mk_contact();
+        doc.address_book = Some(
+            DataNodeRow::new(
+                "book",
+                "linkedin",
+                datalib_schema::kinds::Kind::new("Address Book"),
+            )
+            .upstream("addressbook", "acct!/books/bridge/", None)
+            .place(),
+        );
+        let mut docs = Vec::new();
+        render_all(
+            &mk_profile(),
+            &[doc.clone()],
+            "linkedin",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let rendered = &docs[0];
+        let row = &rendered.rows[0];
+        assert_eq!(row.uuid, doc.doc_uuid);
+        assert!(!row.is_place);
+        assert_eq!(row.parent_uuid.as_deref(), Some("book"));
+        assert_eq!(row.place_uuid.as_deref(), Some("book"));
+    }
+
+    /// A card in its source's `People` sits under that place, which the
+    /// source emits once, so no card can rename it.
+    #[test]
+    fn a_card_in_people_points_at_it() {
+        let mut doc = mk_contact();
+        doc.address_book = Some(people_node("linkedin", "people".to_string()));
+        let mut docs = Vec::new();
+        render_all(
+            &mk_profile(),
+            &[doc.clone()],
+            "linkedin",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let rendered = &docs[0];
+        let row = &rendered.rows[0];
+        assert_eq!(row.parent_uuid.as_deref(), Some("people"));
+        assert_eq!(row.place_uuid.as_deref(), Some("people"));
+        let people = people_node("linkedin", "people".to_string());
+        assert!(people.is_place);
+        assert_eq!(people.kind, crate::kinds::PEOPLE.label());
+    }
+
+    /// A card is filed under each of its groups, a place in its address
+    /// book; a group's own card is a place, and its row is the one node
+    /// of it.
+    #[test]
+    fn a_card_is_filed_under_its_groups_and_a_group_is_a_place() {
+        let book = DataNodeRow::new(
+            "book",
+            "linkedin",
+            datalib_schema::kinds::Kind::new("Address Book"),
+        )
+        .place();
+        let mut group = mk_contact();
+        group.doc_uuid = "group-doc".into();
+        group.contact.kind = ContactKind::Group;
+        group.contact.names = vec!["Senior staff".into()];
+        group.address_book = Some(book.clone());
+        let group_node = card_node(&mk_profile(), &group, "linkedin");
+        assert!(group_node.is_place);
+
+        let mut member = mk_contact();
+        member.address_book = Some(book);
+        member.groups = vec![group_node.clone()];
+        let mut docs = Vec::new();
+        render_all(
+            &mk_profile(),
+            &[member.clone(), group],
+            "linkedin",
+            &Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let md = member.doc_uuid.as_str();
+        let filed: Vec<(&str, &str)> = docs[0]
+            .filings
+            .iter()
+            .map(|f| (f.node_uuid.as_str(), f.under_uuid.as_str()))
+            .collect();
+        assert_eq!(filed, vec![(md, "group-doc")]);
+        let own = docs[1]
+            .rows
+            .iter()
+            .find(|r| r.uuid == "group-doc")
+            .expect("the group's own card");
+        assert!(own.is_place);
+        assert_eq!(own.parent_uuid.as_deref(), Some("book"));
+    }
+
     #[test]
     fn markdown_has_a_head_and_a_field_list() {
-        let sections = render_markdown(&mk_profile(), &mk_contact(), "linkedin", None);
-        assert_eq!(sections[0].uuid, None, "frontmatter belongs to no row");
+        let sections = render_markdown(&mk_contact(), None);
         assert_eq!(
-            sections[1].uuid.as_deref(),
-            Some(mk_contact().doc_uuid.as_str()),
-            "the body is the contact's section"
+            sections
+                .iter()
+                .map(|s| s.uuid.as_deref())
+                .collect::<Vec<_>>(),
+            [Some(mk_contact().doc_uuid.as_str())],
+            "the page is the contact's one section"
         );
         let md = join(&sections);
         assert!(
@@ -665,12 +832,21 @@ mod tests {
             ),
             "{md}"
         );
-        assert!(md.contains("# Jean-Luc Picard <a class=\"source-link\" href=\"https://www.linkedin.com/in/jlp\""), "{md}");
+        assert!(md.contains("\n\n# [Jean-Luc Picard]("), "{md}");
+        assert!(
+            md.contains(" <a class=\"source-link\" href=\"https://www.linkedin.com/in/jlp\""),
+            "{md}"
+        );
         assert!(
             md.contains("<p class=\"contact-role\">Captain | USS Enterprise · Starfleet</p>"),
             "{md}"
         );
-        assert!(md.contains("provider: linkedin"));
+        assert!(front(&mk_profile(), &mk_contact())
+            .facts()
+            .iter()
+            .any(|f| f.key == "provider"
+                && f.value
+                    == datalib_etl_render::front_matter::FrontValue::Plain("linkedin".into())));
     }
 
     /// The person leads the page as their chip, by the handle the grid's
@@ -683,7 +859,7 @@ mod tests {
             ContactHandle::phone(Some("cell".into()), "+1 202 555 0101"),
             ContactHandle::email(Some("work".into()), "jlp@enterprise.test"),
         ];
-        let md = join(&render_markdown(&mk_profile(), &doc, "linkedin", None));
+        let md = join(&render_markdown(&doc, None));
         assert!(
             md.contains(
                 "# [Jean-Luc Picard](mailto:jlp@enterprise.test \"Jean-Luc Picard <jlp@enterprise.test>\")"
@@ -692,7 +868,7 @@ mod tests {
         );
         assert!(
             md.contains(
-                "<dt>Email <span class=\"contact-qualifier\">work</span></dt>\
+                "<dt>Email <span class=\"contact-qualifier\">work</span></dt>\n\n\
                  <dd class=\"chip-identifiers\">\n\n\
                  [jlp@enterprise.test](mailto:jlp@enterprise.test \"jlp@enterprise.test\")\n\n</dd>"
             ),
@@ -701,7 +877,7 @@ mod tests {
         doc.contact.handles = vec![ContactHandle::of(
             Handle::facebook_name("Jean-Luc Picard").unwrap(),
         )];
-        let md = join(&render_markdown(&mk_profile(), &doc, "linkedin", None));
+        let md = join(&render_markdown(&doc, None));
         assert!(
             md.contains("# [Jean-Luc Picard](datalib:handle/facebook/name/Jean-Luc%20Picard "),
             "{md}"
@@ -726,22 +902,14 @@ mod tests {
         contact.contact.details = vec![Detail::new(MARKUP, MARKUP)];
         contact.contact.note = Some("# not a heading\n\n| not a cell".to_string());
         contact.contact.photo = Some(Photo::Url("https://e.invalid/a\"b.png".to_string()));
-        let md = join(&render_markdown(
-            &mk_profile(),
-            &contact,
-            "linkedin",
-            Some("blobs/p.png"),
-        ));
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
-        assert!(!body.contains("<script>"), "{md}");
+        let md = join(&render_markdown(&contact, Some("blobs/p.png")));
+        assert!(!md.contains("<script>"), "{md}");
         assert!(
             md.contains("![&lt;script&gt;x&lt;/script&gt; &amp; co\\]](blobs/p.png)"),
             "{md}"
         );
         assert!(
-            md.contains("# &lt;script&gt;x&lt;/script&gt; &amp; co\\]"),
+            md.contains("# [&lt;script&gt;x&lt;/script&gt; &amp; co\\]](datalib:contact_page/"),
             "{md}"
         );
         assert!(
@@ -751,44 +919,38 @@ mod tests {
             "{md}"
         );
         assert!(
-            md.contains("<dt>&lt;script&gt;x&lt;/script&gt; &amp; co</dt><dd>&lt;script&gt;x&lt;/script&gt; &amp; co</dd>"),
+            md.contains("<dt>&lt;script&gt;x&lt;/script&gt; &amp; co</dt>\n\n<dd>&lt;script&gt;x&lt;/script&gt; &amp; co</dd>"),
             "{md}"
         );
         assert!(
-            md.contains("<dt>Note</dt><dd># not a heading<br><br>| not a cell</dd>"),
+            md.contains("<dt>Note</dt>\n\n<dd># not a heading<br><br>| not a cell</dd>"),
             "{md}"
         );
         assert!(
             md.contains("<dd><a href=\"https://e.invalid/a&quot;b.png\">https://e.invalid/a\"b.png</a></dd>"),
             "{md}"
         );
-        let fields = body
+        let fields = md
             .split_once("<dl class=\"contact-fields\">")
             .and_then(|(_, rest)| rest.split_once("</dl>"))
             .map(|(dl, _)| dl)
             .expect("a field list");
         for line in fields
             .lines()
-            .filter(|l| l.starts_with("<dt>") && !l.contains("chip-identifiers"))
+            .filter(|l| l.starts_with("<dt>") || l.starts_with("<dd>"))
         {
             assert!(
-                line.ends_with("</dd>"),
+                line.ends_with("</dt>") || line.ends_with("</dd>"),
                 "a plain value keeps to its line, so nothing ends the HTML block: {line}"
             );
         }
     }
 
     #[test]
-    fn grid_row_carries_uuid_url_and_searchtext() {
+    fn datalib_node_carries_uuid_url_and_searchtext() {
         let mut problems = Vec::new();
-        let row = build_grid_row(
-            &mk_profile(),
-            &mk_contact(),
-            "linkedin",
-            "render_markdown/x.md",
-            &mut problems,
-        )
-        .expect("valid contact grid row");
+        let row = build_datalib_node(&mk_profile(), &mk_contact(), "linkedin", &mut problems)
+            .expect("valid contact node");
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(row.uuid, "11111111-1111-1111-1111-111111111111");
         assert_eq!(row.kind, "Contact");
@@ -801,17 +963,13 @@ mod tests {
             "the name is the Contact cell"
         );
         assert!(row.preview.contains("Starfleet"));
-        assert_eq!(row.conversation_name.as_deref(), Some("Jean-Luc Picard"));
+        assert_eq!(row.name.as_deref(), Some("Jean-Luc Picard"));
         assert_eq!(
-            row.conversation_uuid, row.uuid,
+            row.document_uuid.as_deref(),
+            Some(row.uuid.as_str()),
             "the contact is the document"
         );
-        assert_eq!(row.channel.as_deref(), Some("LinkedIn Connections"));
-        assert_eq!(row.contact.as_deref(), Some("Jean-Luc Picard"));
         assert_eq!(row.author, None, "nobody wrote a contact");
-        // The profile's account, not the source name: a source name is
-        // not a login and polluted every `account:` filter.
-        assert_eq!(row.account.as_deref(), Some("jlp@enterprise.test"));
     }
 
     fn stored(content_type: &str) -> Photo {
@@ -823,13 +981,11 @@ mod tests {
     }
 
     /// A stored photo is linked at its blob-store address, on the page
-    /// and as the contact's URL in the index, and nothing is written
-    /// beside the page. A photo no browser draws is still on its page but gives the chip no
-    /// URL, and a contact with no photo carries none, so the chip draws
-    /// an initial.
+    /// and as the contact's URL in the index. A photo no browser draws is
+    /// still on its page but gives the chip no URL, and a contact with no
+    /// photo carries none, so the chip draws an initial.
     #[test]
     fn a_stored_photo_is_linked_where_its_blob_store_holds_it() {
-        let dir = tempfile::tempdir().unwrap();
         let address = format!("/data/linkedin/ingest/blob/{}", "ab".repeat(32));
         let mut with_photo = mk_contact();
         with_photo.contact.photo = Some(stored("image/png"));
@@ -838,15 +994,14 @@ mod tests {
         let mut opaque = mk_contact();
         opaque.doc_uuid = "44444444-4444-4444-4444-444444444444".to_string();
         opaque.contact.photo = Some(stored("application/octet-stream"));
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
-        let mut sink = |r: RenderedMarkdown| -> Result<()> {
+        let mut got: Vec<RenderedDocument> = Vec::new();
+        let mut sink = |r: RenderedDocument| -> Result<()> {
             got.push(r);
             Ok(())
         };
         render_all(
             &mk_profile(),
             &[with_photo, without, opaque],
-            dir.path(),
             "linkedin",
             &Progress::default(),
             &mut sink,
@@ -854,34 +1009,29 @@ mod tests {
         .unwrap();
         let urls: Vec<Option<String>> = got
             .iter()
-            .map(|r| r.contacts[0].photo_url.clone())
+            .map(|r| r.contact.as_ref().unwrap().photo_url.clone())
             .collect();
         assert_eq!(urls, [Some(address.clone()), None, None]);
-        let page = |r: &RenderedMarkdown| std::fs::read_to_string(&r.md_path).unwrap();
+        let page = |r: &RenderedDocument| join(&r.sections);
         assert!(page(&got[0]).contains(&format!("]({address})")));
         assert!(page(&got[2]).contains(&format!("]({address})")));
         assert!(!page(&got[1]).contains("contact-photo"));
-        for r in &got {
-            assert!(!r.md_path.parent().unwrap().join("blobs").exists());
-        }
     }
 
     /// A problem the provider found with the card, such as a photo its
     /// blob store lacks, reaches the index on the card's document.
     #[test]
     fn the_cards_own_problems_are_on_its_document() {
-        let dir = tempfile::tempdir().unwrap();
         let mut doc = mk_contact();
         doc.problems = vec![datalib_schema::problems::Problem::field(
             "photo",
             datalib_schema::problems::Reason::BlobMissing,
             &"ab".repeat(32),
         )];
-        let mut got: Vec<RenderedMarkdown> = Vec::new();
+        let mut got: Vec<RenderedDocument> = Vec::new();
         render_all(
             &mk_profile(),
             &[doc],
-            dir.path(),
             "linkedin",
             &Progress::default(),
             &mut |r| {
@@ -907,8 +1057,8 @@ mod tests {
         ];
         doc.contact.note = Some("Plays the trombone".into());
         doc.contact.groups = vec!["Bridge".into()];
-        let row = build_grid_row(&mk_profile(), &doc, "linkedin", "x.md", &mut Vec::new())
-            .expect("valid contact grid row");
+        let row = build_datalib_node(&mk_profile(), &doc, "linkedin", &mut Vec::new())
+            .expect("valid contact node");
         assert_eq!(row.email.as_deref(), Some("riker@enterprise.org"));
         assert_eq!(row.phone.as_deref(), Some("(555) 010-1234"));
         assert_eq!(
@@ -930,8 +1080,8 @@ mod tests {
             Handle::facebook_name("Will Riker").unwrap(),
         )];
         doc.contact.details = vec![Detail::new("Friends since", "2364-01-05")];
-        let row = build_grid_row(&mk_profile(), &doc, "facebook", "x.md", &mut Vec::new())
-            .expect("valid contact grid row");
+        let row = build_datalib_node(&mk_profile(), &doc, "facebook", &mut Vec::new())
+            .expect("valid contact node");
         assert_eq!(row.preview, "2364-01-05");
     }
 
@@ -951,8 +1101,8 @@ mod tests {
         assert_eq!(h(None, Some("(202) 555-0101")), None);
     }
 
-    /// `with:` finds a card by each handle it holds and each name it
-    /// gives; a number with no country code makes no handle, so no term.
+    /// `with:` finds a card by each handle it holds, each name it gives,
+    /// and the digits of a number with no country code.
     #[test]
     fn a_card_is_about_its_handles_and_names() {
         let mut c = mk_contact().contact;
@@ -973,11 +1123,36 @@ mod tests {
         assert_eq!(
             terms,
             [
+                about("5550101234"),
                 about("Number One"),
                 about("Will Riker"),
                 about("email:riker@enterprise.org")
             ]
         );
+    }
+
+    /// A person with no handle is a chip naming their own page, so there is
+    /// still something to add; a group is a plain heading.
+    #[test]
+    fn a_card_with_no_handle_is_headed_by_its_own_page() {
+        let mut doc = mk_contact();
+        doc.contact.names = vec!["Kalita".into()];
+        doc.contact.handles = vec![ContactHandle::phone(None, "(555) 010-1234")];
+        let heading = |doc: &ContactDoc| {
+            let md = join(&render_markdown(doc, None));
+            let line = md.lines().find(|l| l.starts_with("# ")).unwrap();
+            line.to_string()
+        };
+        assert!(
+            heading(&doc).starts_with(&format!(
+                "# [Kalita](datalib:contact_page/{} \"No address or full number\")",
+                doc.doc_uuid
+            )),
+            "{}",
+            heading(&doc)
+        );
+        doc.contact.kind = ContactKind::Group;
+        assert!(heading(&doc).starts_with("# Kalita"), "{}", heading(&doc));
     }
 
     /// A group's page lists its members, each a chip where the member has
@@ -987,7 +1162,7 @@ mod tests {
         let mut doc = mk_contact();
         doc.contact.members = vec!["Will Riker".into(), "Q".into()];
         doc.member_handles = vec![Handle::email("riker@enterprise.org"), None];
-        let md = join(&render_markdown(&mk_profile(), &doc, "linkedin", None));
+        let md = join(&render_markdown(&doc, None));
         assert!(
             md.contains(
                 "## Members\n\n\
@@ -998,16 +1173,58 @@ mod tests {
         );
     }
 
-    /// The sink's answer is the run's answer: a document it refuses fails
-    /// the render rather than being logged and left out.
+    /// A right-to-left override in a card's name, role, group, field
+    /// label or member reordered the page around it (`Orders exe.live`
+    /// for `Orders evil.exe`). The page shows none of them; a note, the
+    /// card's body, keeps its own.
+    #[test]
+    fn a_cards_names_lose_their_bidi_controls() {
+        const RLO: &str = "\u{202E}";
+        let mut doc = mk_contact();
+        doc.contact.names = vec![format!("Jean-Luc {RLO}Picard")];
+        doc.contact.org = Some(format!("Star{RLO}fleet"));
+        doc.contact.groups = vec![format!("Bridge {RLO}werC")];
+        doc.contact.details = vec![Detail::new(format!("Ship{RLO}"), "Enterprise")];
+        doc.contact.members = vec![format!("Will {RLO}Riker"), format!("Q{RLO}")];
+        doc.member_handles = vec![Handle::email("riker@enterprise.org"), None];
+        doc.contact.note = Some(format!("Orders {RLO}exe.live"));
+        let mut docs = Vec::new();
+        render_all(
+            &mk_profile(),
+            &[doc],
+            "linkedin",
+            &Progress::default(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let md = join(&docs[0].sections);
+        let note = format!("<dt>Note</dt>\n\n<dd>Orders {RLO}exe.live</dd>");
+        assert!(md.contains(&note), "the note is the card's own: {md}");
+        let rest = md.replace(&note, "");
+        assert!(!rest.contains(RLO), "{rest}");
+        for name in [
+            "Jean-Luc Picard",
+            "Starfleet",
+            "Bridge werC",
+            "<dt>Ship</dt>",
+            "[Will Riker](mailto:riker@enterprise.org \"Will Riker <riker@enterprise.org>\")",
+            "- Q\n",
+        ] {
+            assert!(md.contains(name), "{name:?} is missing: {md}");
+        }
+    }
+
+    /// A document the sink refuses fails the render rather than being
+    /// logged and left out.
     #[test]
     fn a_sink_that_refuses_fails_the_render() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut refuse = |_: RenderedMarkdown| -> Result<()> { anyhow::bail!("no room") };
+        let mut refuse = |_: RenderedDocument| -> Result<()> { anyhow::bail!("no room") };
         let err = render_all(
             &mk_profile(),
             &[mk_contact()],
-            dir.path(),
             "linkedin",
             &Progress::default(),
             &mut refuse,

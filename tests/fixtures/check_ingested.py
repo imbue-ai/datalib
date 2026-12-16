@@ -4,51 +4,39 @@
 A sync can end without error and still leave a source out of the index,
 and a bad fixture, once cached, fails every test downstream of it for a
 reason unrelated to them. So before the genrule succeeds, every source
-the fixture declares must have rows in `grid_rows` and a row in
+the fixture declares must have rows in `datalib_nodes` and a row in
 `source_cursors`, and every source with a `render_time_series` step
 must have time series in the time-series index.
 
 Args (positional):
-    1: the doltlite shell (stock sqlite3 cannot open the index)
-    2: the grid index store, `backend_index.doltlite_db`
+    1: the doltlite shell (stock sqlite3 cannot open the time-series index)
+    2: the grid index store, `backend_index.sqlite`
     3: `config_body.toml`, the fixture's sources as groups
     4: the time-series index store, `time_series.doltlite_db`
 """
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
 def declared_sources(config_body: str) -> list[str]:
-    """Every group that is a source: one with a `type`, diff groups too.
-
-    Read by hand, not with `tomllib`: a genrule runs the host's python3,
-    which can predate it. `run_sync_pipeline.py` writes every table as
-    a header line, then its `key = value` lines."""
-    sources = []
-    for table in re.split(r"^\[", config_body, flags=re.MULTILINE):
-        if not table.startswith("[groups]]"):
-            continue
-        keys = dict(re.findall(r'^(\w+) = "([^"]*)"$', table, flags=re.MULTILINE))
-        if "type" in keys:
-            sources.append(keys["id"])
-    return sources
+    """Every group that is a source: one with a `type`, diff groups too."""
+    groups = tomllib.loads(config_body).get("groups", [])
+    return [group["id"] for group in groups if "type" in group]
 
 
 def time_series_sources(config_body: str) -> list[str]:
-    """Every group with a `render_time_series` step, read as
-    `declared_sources` reads groups."""
+    """Every group with a `render_time_series` step."""
+    steps = tomllib.loads(config_body).get("steps", [])
     out = []
-    for table in re.split(r"^\[", config_body, flags=re.MULTILINE):
-        if not table.startswith("[steps]]"):
-            continue
-        keys = dict(re.findall(r'^(\w+) = "([^"]*)"$', table, flags=re.MULTILINE))
-        if keys.get("function") == "render_time_series":
-            out.append(keys["group"])
+    for step in steps:
+        group, _, function = step["id"].partition("/")
+        if function == "render_time_series":
+            out.append(group)
     return out
 
 
@@ -57,7 +45,7 @@ def missing(declared: list[str], rows: dict[str, int], cursors: set[str]) -> lis
     for source in declared:
         lacks = []
         if not rows.get(source):
-            lacks.append("no grid_rows")
+            lacks.append("no datalib_nodes")
         if source not in cursors:
             lacks.append("no source_cursors row")
         if lacks:
@@ -81,7 +69,7 @@ def main(argv: list[str]) -> int:
     rows = {
         source: int(n)
         for source, n in _query(
-            doltlite, store, "SELECT source_id, count(*) FROM grid_rows GROUP BY 1"
+            doltlite, store, "SELECT source_id, count(*) FROM datalib_nodes GROUP BY 1"
         )
     }
     cursors = {

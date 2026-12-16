@@ -22,9 +22,9 @@ use datalib_probe::issue::{classify, IssueKind};
 use crate::{plugins, AppState};
 
 /// How long to wait on `latchkey services info` before giving up. It
-/// makes a validation request per stored credential, so it is a network
-/// call, not a keyring read.
-const SERVICES_TIMEOUT: Duration = Duration::from_secs(45);
+/// reads the keychain, where a macOS prompt can wait on a person typing
+/// a password, then makes a validation request per stored credential.
+const SERVICES_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long a browser login may stay pending before we call it lost.
 /// Long, because the clock is a person reading a consent screen.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -36,6 +36,76 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// rule `datalib_etl_web::latchkey` applies, restated here because this
 /// crate links no ETL code.
 const GATEWAY_ENV_VAR: &str = datalib_env::LATCHKEY_GATEWAY;
+
+/// An answer slower than this has usually waited on something other than
+/// latchkey: a keychain prompt, or a service validating a credential.
+const SLOW_ANSWER: Duration = Duration::from_secs(5);
+/// latchkey's own name for its keychain item, when nothing renames it.
+const DEFAULT_KEYCHAIN_ITEM: &str = "latchkey";
+
+/// Which sign-ins this server's latchkey reaches, and where their key
+/// comes from. Holds whether a key was handed over, never the key.
+#[derive(Debug, PartialEq, Eq)]
+struct LatchkeySetup {
+    store: Option<String>,
+    keychain_item: Option<String>,
+    key_in_environment: bool,
+    gateway: Option<String>,
+    protected_library: bool,
+}
+
+fn latchkey_setup(
+    store: Option<std::path::PathBuf>,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> LatchkeySetup {
+    let set = |name: &str| var(name).filter(|value| !value.is_empty());
+    let gateway = gateway_from(var(GATEWAY_ENV_VAR));
+    let key_in_environment = set(datalib_env::LATCHKEY_ENCRYPTION_KEY).is_some();
+    let keychain_item = (gateway.is_none() && !key_in_environment).then(|| {
+        set(datalib_env::LATCHKEY_KEYRING_SERVICE_NAME).map_or_else(
+            || DEFAULT_KEYCHAIN_ITEM.to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    });
+    LatchkeySetup {
+        store: store.map(|dir| dir.display().to_string()),
+        keychain_item,
+        key_in_environment,
+        gateway,
+        protected_library: set(datalib_env::DATALIB_PROTECTED_LIBRARY).is_some(),
+    }
+}
+
+fn log_setup(setup: &LatchkeySetup) {
+    tracing::info!(
+        store = setup.store.as_deref(),
+        keychain_item = setup.keychain_item.as_deref(),
+        key_in_environment = setup.key_in_environment,
+        gateway = setup.gateway.as_deref(),
+        protected_library = setup.protected_library,
+        "where this library's latchkey keeps its sign-ins and finds their key"
+    );
+}
+
+/// Says at launch what the log cannot otherwise show: `/api/latchkey` and
+/// a step's `latchkey curl` go wherever these point.
+pub fn log_latchkey_setup() {
+    log_setup(&latchkey_setup(plugins::latchkey_dir(), |name| {
+        std::env::var_os(name)
+    }));
+}
+
+/// The request's own line is `debug` and says only the time.
+fn note_slow_answer(service: &str, took: Duration) {
+    if took >= SLOW_ANSWER {
+        tracing::info!(
+            service,
+            ms = took.as_millis() as u64,
+            "latchkey was slow to answer about a service; a keychain prompt may have been \
+             waiting on a person"
+        );
+    }
+}
 
 /// The gateway's URL, when this process is pointed at one.
 pub(crate) fn latchkey_gateway() -> Option<String> {
@@ -169,41 +239,65 @@ pub async fn get_service(
 ) -> Result<Json<ServiceInfo>, (StatusCode, Json<Value>)> {
     let service = validated_service(&service)?;
     let gateway = latchkey_gateway();
-    match latchkey_json(&["services", "info", &service], SERVICES_TIMEOUT).await {
+    let command = format!("services info {service}");
+    let asked = std::time::Instant::now();
+    let answer = latchkey_json(&["services", "info", &service], SERVICES_TIMEOUT).await;
+    note_slow_answer(&service, asked.elapsed());
+    match answer {
         Ok(v) => Ok(Json(ServiceInfo {
             gateway,
             ..parse_service_info(&service, &v)
         })),
-        Err(e) => {
-            // latchkey says "Unknown service: <name>" for a name nobody
-            // has registered. That is a state the wizard can act on, so
-            // it is reported as `registered: false` rather than folded
-            // into the "latchkey could not be asked" note.
-            let message = e.to_string();
-            let unknown = message.contains("Unknown service");
+        Err(failed) => {
+            // A name nobody has registered is a state the wizard can act
+            // on, so it is reported as `registered: false` rather than
+            // folded into the "latchkey could not be asked" note.
+            let unknown = failed == LatchkeyFailed::UnknownService;
             if let Some(info) = unknown
                 .then(|| plugin_service_info(&service, gateway.as_deref()))
                 .flatten()
             {
                 return Ok(Json(info));
             }
-            Ok(Json(ServiceInfo {
-                service,
-                auth_options: Vec::new(),
-                set_example: None,
-                accounts: Vec::new(),
-                registered: !unknown,
-                cli: datalib_core::node_runtime::latchkey_cli_hint(),
-                issue: (!unknown).then(|| classify(&message, gateway.is_some())),
-                gateway,
-                error: if unknown { None } else { Some(message) },
-                installs_plugin: None,
-                // Not registered yet: the wizard registers it, and a
-                // registered service names nothing. Unreachable latchkey:
-                // nothing to go on, and the box stays free to type in.
-                account_naming: AccountNaming::Chosen,
-            }))
+            Ok(Json(service_info_after_failure(
+                service, gateway, &command, &failed,
+            )))
         }
+    }
+}
+
+/// The answer is still a 200, so the request's own log line says nothing
+/// of a latchkey that could not be asked; the warning here is what does.
+fn service_info_after_failure(
+    service: String,
+    gateway: Option<String>,
+    command: &str,
+    failed: &LatchkeyFailed,
+) -> ServiceInfo {
+    let unknown = *failed == LatchkeyFailed::UnknownService;
+    if !unknown {
+        tracing::warn!(
+            service = service.as_str(),
+            issue = failed.issue().as_str(),
+            "could not ask latchkey about a service: {}",
+            failed.detail(command)
+        );
+    }
+    ServiceInfo {
+        service,
+        auth_options: Vec::new(),
+        set_example: None,
+        accounts: Vec::new(),
+        registered: !unknown,
+        cli: datalib_core::node_runtime::latchkey_cli_hint(),
+        issue: (!unknown).then(|| failed.issue()),
+        gateway,
+        error: (!unknown).then(|| failed.detail(command)),
+        installs_plugin: None,
+        // Not registered yet: the wizard registers it, and a
+        // registered service names nothing. Unreachable latchkey:
+        // nothing to go on, and the box stays free to type in.
+        account_naming: AccountNaming::Chosen,
     }
 }
 
@@ -253,7 +347,7 @@ async fn install_plugin_for(service: &str) -> Result<(), String> {
         .map_err(|e| format!("could not install latchkey's {service} plugin: {e}"))?;
     match found {
         plugins::Found::Theirs => {
-            tracing::info!(service, dir = %dir.display(), "left a latchkey plugin datalib did not install")
+            tracing::info!(service, dir = %dir.display(), "left a latchkey plugin Datalib did not install")
         }
         plugins::Found::Ours(v) if v == plugin.version => {}
         _ => tracing::info!(service, dir = %dir.display(), "installed a latchkey plugin"),
@@ -376,13 +470,12 @@ pub struct ConnectStatus {
     /// the one asked for, or with none asked for, the identity the login
     /// yields.
     pub account: Option<String>,
-    /// The command's combined output, so a failure is diagnosable
-    /// without going to a terminal. Trimmed to the tail — latchkey can
-    /// be chatty and the useful part is always at the end.
-    pub output: String,
+    /// What went wrong, once `Failed`: the tail of latchkey's message, or
+    /// ours when it said nothing useful.
+    pub detail: String,
     /// What the attempt is doing now, while it runs.
     pub phase: ConnectPhase,
-    /// What kind of trouble `output` is, once `Failed`.
+    /// What kind of trouble it was, once `Failed`.
     pub issue: Option<IssueKind>,
 }
 
@@ -433,7 +526,9 @@ pub struct SetCredentialRequest {
 /// Store a pasted credential with `latchkey auth set`. latchkey takes
 /// the credential only as arguments, so it is on this child's command
 /// line for the second it runs — the same exposure as the
-/// `auth set … $(pbpaste)` the docs give for a terminal.
+/// `auth set … $(pbpaste)` the docs give for a terminal, and one only an
+/// upstream change can close (`docs/dev/latchkey.md` §"A pasted
+/// credential is on latchkey's command line").
 pub async fn set_credential(
     State(_s): State<AppState>,
     Path(service): Path<String>,
@@ -453,18 +548,24 @@ pub async fn set_credential(
             tracing::info!(service, "latchkey stored a pasted credential");
             Ok(Json(serde_json::json!({ "ok": true })))
         }
-        Err(e) => {
-            let message = scrub(&e.to_string());
-            tracing::error!(service, "latchkey auth set failed: {message}");
-            Err((
-                StatusCode::BAD_GATEWAY,
-                Json(serde_json::json!({
-                    "error": message,
-                    "issue": classify(&message, false),
-                })),
-            ))
-        }
+        Err(failed) => Err(refused(&service, &format!("auth set {service}"), failed)),
     }
+}
+
+/// A paste latchkey would not store, as the log and the wizard hear of
+/// it.
+fn refused(service: &str, command: &str, failed: LatchkeyFailed) -> (StatusCode, Json<Value>) {
+    let issue = failed.issue();
+    let detail = failed.detail(command);
+    tracing::error!(
+        service,
+        issue = issue.as_str(),
+        "latchkey {command} failed: {detail}"
+    );
+    (
+        StatusCode::BAD_GATEWAY,
+        Json(serde_json::json!({ "error": detail, "issue": issue })),
+    )
 }
 
 // POST /api/latchkey/{service}/oauth_client
@@ -479,7 +580,7 @@ pub struct SetOauthClientRequest {
 /// Store a pasted OAuth client as the service's preparation, with
 /// `latchkey auth prepare`, so that a browser login can follow. Like a
 /// pasted credential, the secret is on the child's command line for the
-/// second it runs.
+/// second it runs ([`set_credential`] says why).
 pub async fn set_oauth_client(
     State(_s): State<AppState>,
     Path(service): Path<String>,
@@ -502,37 +603,26 @@ pub async fn set_oauth_client(
             tracing::info!(service, "latchkey stored a pasted OAuth client");
             Ok(Json(serde_json::json!({ "ok": true })))
         }
-        Err(e) => {
-            let message = scrub(&e.to_string());
-            tracing::error!(service, "latchkey auth prepare failed: {message}");
-            Err((
-                StatusCode::BAD_GATEWAY,
-                Json(serde_json::json!({
-                    "error": message,
-                    "issue": classify(&message, false),
-                })),
-            ))
-        }
+        Err(failed) => Err(refused(
+            &service,
+            &format!("auth prepare {service}"),
+            failed,
+        )),
     }
 }
 
 /// `[--account <a>] auth set <service> <curl args>`, or why the pasted
 /// credential cannot be one. Every piece is its own argv element, so
 /// nothing is parsed by a shell; the checks are about what curl will
-/// later make of it.
+/// later make of it. A header is printable ASCII; a name, a password or
+/// a folder may be any text without a control character.
 fn set_args(
     service: &str,
     account: &str,
     credential: &PastedCredential,
 ) -> Result<Vec<String>, String> {
-    let one_line = |s: &str| !s.contains(['\r', '\n']);
-    let mut args: Vec<String> = Vec::new();
-    if !account.is_empty() {
-        if account.starts_with('-') || !one_line(account) {
-            return Err("an account name is one line and does not start with '-'".into());
-        }
-        args.extend(["--account".to_string(), account.to_string()]);
-    }
+    let ascii = |s: &str| s.chars().all(|c| c == ' ' || c.is_ascii_graphic());
+    let mut args = account_args(account)?;
     let set = match credential {
         PastedCredential::Directory { .. } => "set-nocurl",
         _ => "set",
@@ -551,7 +641,7 @@ fn set_args(
                     && name
                         .chars()
                         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-                if !name_ok || !one_line(header) || value.trim().is_empty() {
+                if !name_ok || !ascii(header) || value.trim().is_empty() {
                     return Err(format!(
                         "a header is one line, `Name: value`, with a value; got {:?}",
                         redact(header)
@@ -565,20 +655,46 @@ fn set_args(
             if username.is_empty() || password.is_empty() {
                 return Err("both the username and the password are needed".into());
             }
-            if username.contains(':') || !one_line(username) || !one_line(password) {
-                return Err("the username has no ':' and neither has a line break".into());
+            if username.contains(':')
+                || !is_one_line_of_text(username)
+                || !is_one_line_of_text(password)
+            {
+                return Err(
+                    "the username has no ':' and neither has a line break or control character"
+                        .into(),
+                );
             }
             args.extend(["-u".to_string(), format!("{username}:{password}")]);
         }
         PastedCredential::Directory { path } => {
             let path = path.trim();
-            if path.is_empty() || path.starts_with('-') || !one_line(path) {
-                return Err("a folder is one line and does not start with '-'".into());
+            if path.is_empty() || path.starts_with('-') || !is_one_line_of_text(path) {
+                return Err("a folder is one line of text and does not start with '-'".into());
             }
             args.push(path.to_string());
         }
     }
     Ok(args)
+}
+
+fn is_one_line_of_text(s: &str) -> bool {
+    s.chars()
+        .all(|c| c == ' ' || c.is_ascii_graphic() || (!c.is_ascii() && !c.is_control()))
+}
+
+/// `--account <a>`, or nothing for the unnamed account. It is a latchkey
+/// *global* option and must precede the subcommand, the rule
+/// `datalib_etl_web::latchkey` follows for `curl`; this crate links no ETL
+/// code to share it. The name comes from the wizard, so it must not read
+/// as another option or carry a control character into latchkey's argv.
+fn account_args(account: &str) -> Result<Vec<String>, String> {
+    if account.is_empty() {
+        return Ok(Vec::new());
+    }
+    if account.starts_with('-') || !is_one_line_of_text(account) {
+        return Err("an account name is one line of text and does not start with '-'".into());
+    }
+    Ok(vec!["--account".to_string(), account.to_string()])
 }
 
 /// A header's name, for an error message that must not echo the
@@ -590,8 +706,9 @@ fn redact(header: &str) -> String {
     }
 }
 
-/// See the module docs for why this is a global rather than a field on
-/// [`crate::AppState`].
+/// A global rather than a field on [`crate::AppState`]: an attempt
+/// outlives the request that started it, and `AppState` is cloned per
+/// request.
 fn attempts() -> &'static Mutex<HashMap<String, Arc<Mutex<ConnectStatus>>>> {
     static ATTEMPTS: OnceLock<Mutex<HashMap<String, Arc<Mutex<ConnectStatus>>>>> = OnceLock::new();
     ATTEMPTS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -610,7 +727,9 @@ pub async fn start_connect(
         return Err(err(StatusCode::CONFLICT, &gateway_refusal(&gateway)));
     }
     let body = body.map(|Json(b)| b).unwrap_or_default();
-    let account = body.account.unwrap_or_default().trim().to_string();
+    let account = body.account.unwrap_or_default();
+    let args = browser_login_args(&service, account.trim())
+        .map_err(|m| err(StatusCode::BAD_REQUEST, &m))?;
     let register = body.register.map(|r| register_args(&service, &r));
     let create_oauth_client = body.create_oauth_client;
     let login_env: Vec<(&str, &str)> = if body.ephemeral_browser {
@@ -624,7 +743,7 @@ pub async fn start_connect(
         id: id.clone(),
         status: ConnectState::Running,
         account: None,
-        output: String::new(),
+        detail: String::new(),
         phase: ConnectPhase::Preparing,
         issue: None,
     }));
@@ -633,20 +752,9 @@ pub async fn start_connect(
         .expect("connect attempts mutex")
         .insert(id.clone(), slot.clone());
 
-    // `--account` is a latchkey *global* option and must precede the
-    // subcommand — the same rule `datalib_etl_web::latchkey` writes down
-    // for `curl`. Built here rather than reused from there because
-    // this crate deliberately links no ETL code.
-    let mut args: Vec<String> = Vec::new();
-    if !account.is_empty() {
-        args.push("--account".into());
-        args.push(account.clone());
-    }
-    args.extend(["auth".to_string(), "browser".to_string(), service.clone()]);
-
     tokio::spawn(async move {
         if let Err(message) = install_plugin_for(&service).await {
-            fail(&slot, &service, message);
+            fail(&slot, &service, IssueKind::Unknown, message);
             return;
         }
         // Registering is what makes the browser login exist at all, so
@@ -654,10 +762,11 @@ pub async fn start_connect(
         // holds; that refusal is the desired outcome, not a failure —
         // it is what keeps a hand-made registration untouched.
         if let Some(args) = register {
-            if let Err(e) = latchkey_output(&args).await {
-                let message = e.to_string();
-                if !message.contains("already exists") {
-                    fail(&slot, &service, tail(&message));
+            match latchkey_output(&args).await {
+                Ok(_) | Err(LatchkeyFailed::AlreadyRegistered) => {}
+                Err(failed) => {
+                    let command = format!("services register {service}");
+                    fail(&slot, &service, failed.issue(), failed.detail(&command));
                     return;
                 }
             }
@@ -670,12 +779,12 @@ pub async fn start_connect(
             // with browser", so fetching one is what they asked for;
             // the wizard says it is happening, since it takes a while.
             slot.lock().expect("connect slot mutex").phase = ConnectPhase::DownloadingBrowser;
-            if let Err(e) = latchkey_output(&download_browser_args()).await {
+            if let Err(failed) = latchkey_output(&download_browser_args()).await {
                 let message = format!(
                     "No browser found for the sign-in, and fetching one failed: {}",
-                    tail(&e.to_string()),
+                    failed.detail("ensure-browser --source download-playwright-browser"),
                 );
-                fail(&slot, &service, message);
+                fail(&slot, &service, IssueKind::NoBrowser, message);
                 return;
             }
         }
@@ -684,14 +793,15 @@ pub async fn start_connect(
             let prepare = browser_prepare_args(&service);
             match tokio::time::timeout(CONNECT_TIMEOUT, latchkey_output(&prepare)).await {
                 Ok(Ok(_)) => tracing::info!(service, "latchkey created an OAuth client"),
-                Ok(Err(e)) => {
-                    fail(&slot, &service, tail(&e.to_string()));
+                Ok(Err(failed)) => {
+                    let command = prepare.join(" ");
+                    fail(&slot, &service, failed.issue(), failed.detail(&command));
                     return;
                 }
                 Err(_) => {
                     let message = "creating the OAuth client did not finish within 15 minutes; \
                                    start it again";
-                    fail(&slot, &service, message.to_string());
+                    fail(&slot, &service, IssueKind::Unknown, message.to_string());
                     return;
                 }
             }
@@ -702,11 +812,15 @@ pub async fn start_connect(
             tokio::time::timeout(CONNECT_TIMEOUT, latchkey_output_env(&args, &login_env)).await;
 
         match outcome {
-            Ok(Ok(output)) => succeed(&slot, &service, stored_account(&output), tail(&output)),
-            Ok(Err(e)) => fail(&slot, &service, tail(&e.to_string())),
+            Ok(Ok(output)) => succeed(&slot, &service, stored_account(&output)),
+            Ok(Err(failed)) => {
+                let command = format!("auth browser {service}");
+                fail(&slot, &service, failed.issue(), failed.detail(&command));
+            }
             Err(_) => fail(
                 &slot,
                 &service,
+                IssueKind::Unknown,
                 "the browser login did not finish within 15 minutes; start it again".to_string(),
             ),
         }
@@ -716,33 +830,32 @@ pub async fn start_connect(
         id,
         status: ConnectState::Running,
         account: None,
-        output: String::new(),
+        detail: String::new(),
         phase: ConnectPhase::Preparing,
         issue: None,
     }))
 }
 
-/// The attempt's outcome goes to this process's stderr as well as to
-/// the slot: the slot is reaped on the first poll that reads it, and a
-/// login that "worked" but stored a dead credential (latchkey#152) is
-/// only diagnosable afterwards if something durable says what latchkey
-/// printed. The output is latchkey's, so it is scrubbed first.
-fn fail(slot: &Arc<Mutex<ConnectStatus>>, service: &str, output: String) {
-    let issue = classify(&output, false);
+/// The attempt's outcome goes to the log as well as to the slot, which
+/// is reaped on the first poll that reads it.
+fn fail(slot: &Arc<Mutex<ConnectStatus>>, service: &str, issue: IssueKind, detail: String) {
     if failure_is_an_error(issue) {
-        tracing::error!(service, "latchkey login failed: {}", scrub(&output));
+        tracing::error!(
+            service,
+            issue = issue.as_str(),
+            "latchkey login failed: {detail}"
+        );
     } else {
         tracing::info!(
             service,
             issue = issue.as_str(),
-            "latchkey login stopped: {}",
-            scrub(&output)
+            "latchkey login stopped: {detail}"
         );
     }
     let mut slot = slot.lock().expect("connect slot mutex");
     slot.status = ConnectState::Failed;
     slot.issue = Some(issue);
-    slot.output = output;
+    slot.detail = detail;
 }
 
 /// latchkey holding no OAuth client is how every first Google sign-in
@@ -751,12 +864,7 @@ fn failure_is_an_error(issue: IssueKind) -> bool {
     issue != IssueKind::NoOauthClient
 }
 
-fn succeed(
-    slot: &Arc<Mutex<ConnectStatus>>,
-    service: &str,
-    account: Option<String>,
-    output: String,
-) {
+fn succeed(slot: &Arc<Mutex<ConnectStatus>>, service: &str, account: Option<String>) {
     match &account {
         Some(a) => tracing::info!(service, account = %a, "latchkey login stored a credential"),
         None => tracing::info!(service, "latchkey login stored a credential"),
@@ -764,7 +872,13 @@ fn succeed(
     let mut slot = slot.lock().expect("connect slot mutex");
     slot.status = ConnectState::Ok;
     slot.account = account;
-    slot.output = output;
+}
+
+/// `[--account <a>] auth browser <service> [--scopes …]`.
+fn browser_login_args(service: &str, account: &str) -> Result<Vec<String>, String> {
+    let mut args = account_args(account)?;
+    args.extend(datalib_runtime::latchkey_login::browser_login_args(service));
+    Ok(args)
 }
 
 /// `ensure-browser`, restricted to the sources that use a browser
@@ -875,14 +989,87 @@ pub async fn connect_status(
 /// `ui/src/config/accountNaming.ts`).
 const EPHEMERAL_BROWSER_ENV: &str = "LATCHKEY_EPHEMERAL_BROWSER";
 
-async fn latchkey_output(args: &[String]) -> anyhow::Result<String> {
+/// Why a latchkey command failed. latchkey's own message is kept and
+/// shown: every error the pinned latchkey prints is one of its typed
+/// messages, none of which repeats a header or token it was handed. (The
+/// one that quotes its input, `auth prepare`'s JSON parse error, cannot
+/// happen: `oauth_client.rs` always hands it valid JSON.)
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LatchkeyFailed {
+    /// latchkey could not be started; our own words say where it was
+    /// looked for.
+    NotRun(String),
+    /// latchkey has never heard of the service.
+    UnknownService,
+    /// `services register` for a name latchkey already holds.
+    AlreadyRegistered,
+    /// latchkey did not answer in the time allowed.
+    TimedOut(Duration),
+    /// It answered with something other than the JSON asked for.
+    NotJson,
+    /// Any other failure: its kind, and the tail of what latchkey said.
+    Said { issue: IssueKind, stderr: String },
+}
+
+impl LatchkeyFailed {
+    fn from_stderr(stderr: &str, gateway: bool) -> Self {
+        if stderr.contains("Error: Unknown service:") {
+            LatchkeyFailed::UnknownService
+        } else if stderr.contains("already exists") {
+            LatchkeyFailed::AlreadyRegistered
+        } else {
+            LatchkeyFailed::Said {
+                issue: classify(stderr, gateway),
+                stderr: tail(stderr),
+            }
+        }
+    }
+
+    fn issue(&self) -> IssueKind {
+        match self {
+            LatchkeyFailed::NotRun(_) => IssueKind::NoRuntime,
+            LatchkeyFailed::UnknownService => IssueKind::NoCredential,
+            LatchkeyFailed::AlreadyRegistered
+            | LatchkeyFailed::TimedOut(_)
+            | LatchkeyFailed::NotJson => IssueKind::Unknown,
+            LatchkeyFailed::Said { issue, .. } => *issue,
+        }
+    }
+
+    /// `command` is the latchkey subcommand that failed, for the
+    /// failures latchkey said nothing useful about.
+    fn detail(&self, command: &str) -> String {
+        match self {
+            LatchkeyFailed::NotRun(why) => format!("Could not run latchkey: {why}"),
+            LatchkeyFailed::UnknownService => format!("latchkey {command}: no such service."),
+            LatchkeyFailed::AlreadyRegistered => {
+                format!("latchkey {command}: the service is already registered.")
+            }
+            LatchkeyFailed::TimedOut(limit) => format!(
+                "latchkey {command} did not answer within {}s.",
+                limit.as_secs()
+            ),
+            LatchkeyFailed::NotJson => {
+                format!("latchkey {command} printed something that isn't JSON.")
+            }
+            LatchkeyFailed::Said { stderr, .. } => stderr.clone(),
+        }
+    }
+}
+
+async fn latchkey_output(args: &[String]) -> Result<String, LatchkeyFailed> {
     latchkey_output_env(args, &[]).await
 }
 
-async fn latchkey_output_env(args: &[String], env: &[(&str, &str)]) -> anyhow::Result<String> {
+async fn latchkey_output_env(
+    args: &[String],
+    env: &[(&str, &str)],
+) -> Result<String, LatchkeyFailed> {
     // The same resolution `datalib_etl_web::latchkey` uses, reached through
     // `datalib_core` so the pin is not spelled twice.
-    let mut cmd: Command = datalib_core::node_runtime::latchkey_command()?.into();
+    let mut cmd: Command = datalib_core::node_runtime::latchkey_command()
+        .map_err(|e| LatchkeyFailed::NotRun(format!("{e:#}")))?
+        .into();
     // A login that runs past `CONNECT_TIMEOUT` is dropped, and
     // `auth browser-prepare` waits for a Google sign-in with no limit of
     // its own; without this it would outlive the attempt indefinitely.
@@ -894,25 +1081,28 @@ async fn latchkey_output_env(args: &[String], env: &[(&str, &str)]) -> anyhow::R
     for (key, value) in env {
         cmd.env(key, value);
     }
+    datalib_env::inherit_only(cmd.as_std_mut(), datalib_env::Child::Latchkey, &[]);
     let out = cmd.output().await.map_err(|e| {
-        anyhow::anyhow!(
-            "could not run latchkey ({e}). Install it, or check that {} works.",
+        LatchkeyFailed::NotRun(format!(
+            "{e}. Install it, or check that {} works.",
             datalib_core::node_runtime::latchkey_cli_hint()
-        )
+        ))
     })?;
     if !out.status.success() {
-        anyhow::bail!("{}", tail(&String::from_utf8_lossy(&out.stderr)));
+        return Err(LatchkeyFailed::from_stderr(
+            &String::from_utf8_lossy(&out.stderr),
+            latchkey_gateway().is_some(),
+        ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-async fn latchkey_json(args: &[&str], timeout: Duration) -> anyhow::Result<Value> {
+async fn latchkey_json(args: &[&str], timeout: Duration) -> Result<Value, LatchkeyFailed> {
     let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let text = tokio::time::timeout(timeout, latchkey_output(&owned))
         .await
-        .map_err(|_| anyhow::anyhow!("latchkey did not answer within {}s", timeout.as_secs()))??;
-    serde_json::from_str(&text)
-        .map_err(|e| anyhow::anyhow!("latchkey printed something that isn't JSON: {e}"))
+        .map_err(|_| LatchkeyFailed::TimedOut(timeout))??;
+    serde_json::from_str(&text).map_err(|_| LatchkeyFailed::NotJson)
 }
 
 pub(crate) fn tail(s: &str) -> String {
@@ -928,105 +1118,6 @@ pub(crate) fn tail(s: &str) -> String {
         .find(|i| s.is_char_boundary(*i))
         .unwrap_or(s.len());
     format!("…{}", &s[cut..])
-}
-
-/// The `error: …` lines `datalib-step probe` prints on failure, without
-/// the tracing output around them. Falls back to the whole tail when a
-/// crash left no chain.
-pub(crate) fn error_chain(stderr: &str) -> String {
-    let chain: Vec<&str> = stderr
-        .lines()
-        .filter(|l| l.starts_with("error: "))
-        .collect();
-    if chain.is_empty() {
-        tail(stderr)
-    } else {
-        chain.join(" | ")
-    }
-}
-
-/// Blank anything credential-shaped before a line goes to the log.
-/// Nothing logged here is *meant* to carry one — `latchkey curl` runs
-/// without `-v`, and a probe's error is a status line and a body
-/// preview — but latchkey's own output on a failed login is whatever it
-/// chose to print, and a log file outlives the dialog.
-///
-/// Word-based, so it is deliberately blunt: the word after `Bearer`,
-/// the rest of a line after `Cookie:` / `Set-Cookie:`, any JWT, and the
-/// value of any `k=v` whose key mentions a token, secret, password,
-/// session or cookie.
-pub(crate) fn scrub(s: &str) -> String {
-    const BLANK: &str = "<redacted>";
-    let mut out = String::with_capacity(s.len());
-    for (i, line) in s.lines().enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        let mut blank_next = false;
-        let mut words = line.split(' ').peekable();
-        let mut first = true;
-        while let Some(word) = words.next() {
-            if !first {
-                out.push(' ');
-            }
-            first = false;
-            let lower = word.to_ascii_lowercase();
-            if blank_next && !word.is_empty() {
-                out.push_str(BLANK);
-                blank_next = false;
-                continue;
-            }
-            if lower == "cookie:" || lower == "set-cookie:" {
-                out.push_str(word);
-                if words.peek().is_some() {
-                    out.push(' ');
-                    out.push_str(BLANK);
-                }
-                break;
-            }
-            if lower == "bearer" {
-                out.push_str(word);
-                blank_next = true;
-                continue;
-            }
-            if looks_like_jwt(word) {
-                out.push_str(BLANK);
-                continue;
-            }
-            if let Some((key, _)) = word.split_once('=') {
-                let k = key.to_ascii_lowercase();
-                if ["token", "secret", "password", "session", "cookie"]
-                    .iter()
-                    .any(|needle| k.contains(needle))
-                {
-                    out.push_str(key);
-                    out.push('=');
-                    out.push_str(BLANK);
-                    continue;
-                }
-            }
-            out.push_str(word);
-        }
-    }
-    out
-}
-
-/// Three base64url segments, the first a `{"` header (`eyJ`), which is
-/// what every JWT starts with.
-fn looks_like_jwt(word: &str) -> bool {
-    let trimmed = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
-    let mut parts = trimmed.split('.');
-    let (Some(h), Some(p), Some(sig), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    let b64url = |s: &str| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    };
-    h.starts_with("eyJ") && b64url(h) && b64url(p) && b64url(sig)
 }
 
 fn validated_service(service: &str) -> Result<String, (StatusCode, Json<Value>)> {
@@ -1061,51 +1152,171 @@ pub(crate) fn err(status: StatusCode, message: &str) -> (StatusCode, Json<Value>
 }
 
 #[cfg(test)]
-mod scrub_tests {
-    use super::{error_chain, scrub};
+mod latchkey_failed_tests {
+    use super::*;
 
-    /// The message this exists for — the chatgpt 401 — must survive
-    /// whole: it names the endpoint, the status and the body's code.
-    #[test]
-    fn keeps_the_chatgpt_401_intact() {
-        let msg = "error: chatgpt.com credentials are not set up: GET /backend-api/me -> \
-                   HTTP 401 cf-mitigated=None body=\"{\\n \"code\": \"token_expired\"}\"";
-        assert_eq!(scrub(msg), msg);
+    fn logged_while(f: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Captured {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        let bytes = captured.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
     }
 
+    fn environment<'a>(
+        vars: &'a [(&'a str, &'a str)],
+    ) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {
+        move |name| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, value)| value.into())
+        }
+    }
+
+    /// A protected library's log says which store and keychain item its
+    /// latchkey uses, which a person otherwise cannot see from outside it.
     #[test]
-    fn blanks_bearer_tokens_cookies_and_jwts() {
-        let jwt = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3NTc3NjAwMDB9.c2lnbmF0dXJl";
-        assert_eq!(
-            scrub(&format!("-H Authorization: Bearer {jwt} sent")),
-            "-H Authorization: Bearer <redacted> sent"
+    fn the_launch_says_which_store_and_keychain_item_a_library_uses() {
+        let store = std::path::PathBuf::from("/c/Libraries/Mail/system/latchkey");
+        let setup = latchkey_setup(
+            Some(store),
+            environment(&[
+                ("LATCHKEY_KEYRING_SERVICE_NAME", "Datalib Latchkey - Mail"),
+                ("DATALIB_PROTECTED_LIBRARY", "1"),
+            ]),
         );
+        let log = logged_while(|| log_setup(&setup));
+        assert!(log.contains("INFO"), "{log}");
+        assert!(log.contains("/c/Libraries/Mail/system/latchkey"), "{log}");
+        assert!(log.contains("Datalib Latchkey - Mail"), "{log}");
+        assert!(log.contains("protected_library=true"), "{log}");
+    }
+
+    /// An ordinary library uses latchkey's own item; one handed a key or a
+    /// gateway reads no keychain, and the line must not suggest it does.
+    #[test]
+    fn the_setup_names_a_keychain_item_only_when_one_is_read() {
+        let item = |vars: &[(&str, &str)]| latchkey_setup(None, environment(vars)).keychain_item;
+        assert_eq!(item(&[]).as_deref(), Some("latchkey"));
+        assert_eq!(item(&[("LATCHKEY_ENCRYPTION_KEY", "k")]), None);
+        assert_eq!(item(&[("LATCHKEY_GATEWAY", "http://g")]), None);
         assert_eq!(
-            scrub(&format!("stored {jwt} for chatgpt")),
-            "stored <redacted> for chatgpt"
-        );
-        assert_eq!(
-            scrub("Cookie: sessionKey=sk-abc; other=1"),
-            "Cookie: <redacted>"
-        );
-        assert_eq!(
-            scrub("GET https://x/y?access_token=abc&limit=5 ok"),
-            "GET https://x/y?access_token=<redacted> ok"
-        );
-        assert_eq!(
-            scrub("line one\nSet-Cookie: a=b\nline three"),
-            "line one\nSet-Cookie: <redacted>\nline three"
+            item(&[("LATCHKEY_ENCRYPTION_KEY", "")]).as_deref(),
+            Some("latchkey")
         );
     }
 
+    /// The line about a key handed over must never carry the key.
     #[test]
-    fn error_chain_keeps_only_the_error_lines() {
-        let stderr = "{\"level\":\"INFO\",\"msg\":\"probing\"}\nerror: fetch /me: boom\nerror: caused by x\n";
-        assert_eq!(
-            error_chain(stderr),
-            "error: fetch /me: boom | error: caused by x"
+    fn the_launch_line_does_not_carry_a_key() {
+        let setup = latchkey_setup(
+            None,
+            environment(&[("LATCHKEY_ENCRYPTION_KEY", "tea-earl-grey-hot")]),
         );
-        assert_eq!(error_chain("segfault\n"), "segfault");
+        assert!(setup.key_in_environment);
+        let log = logged_while(|| log_setup(&setup));
+        assert!(log.contains("key_in_environment=true"), "{log}");
+        assert!(!log.contains("tea-earl-grey-hot"), "{log}");
+    }
+
+    /// Someone typing a keychain password used to leave only the request's
+    /// `debug` line, however long it took.
+    #[test]
+    fn a_slow_answer_is_in_the_log_and_a_quick_one_is_not() {
+        let slow = logged_while(|| note_slow_answer("github", Duration::from_secs(40)));
+        assert!(slow.contains("INFO"), "{slow}");
+        assert!(slow.contains("github"), "{slow}");
+        assert!(slow.contains("ms=40000"), "{slow}");
+        assert!(slow.contains("keychain"), "{slow}");
+        let quick = logged_while(|| note_slow_answer("github", Duration::from_millis(311)));
+        assert_eq!(quick, "");
+    }
+
+    /// A keychain prompt nobody answered in time used to leave only the
+    /// request's `debug` line, a 200, which the log card does not show.
+    #[test]
+    fn a_latchkey_that_timed_out_is_a_warning_and_the_wizards_error() {
+        let command = "services info github";
+        let failed = LatchkeyFailed::TimedOut(SERVICES_TIMEOUT);
+        let mut info = None;
+        let log = logged_while(|| {
+            info = Some(service_info_after_failure(
+                "github".to_string(),
+                None,
+                command,
+                &failed,
+            ));
+        });
+        let said = "latchkey services info github did not answer within 120s.";
+        assert_eq!(info.unwrap().error.as_deref(), Some(said));
+        assert!(log.contains("WARN"), "{log}");
+        assert!(log.contains(said), "{log}");
+    }
+
+    /// A name latchkey has not heard of is what the wizard registers
+    /// next, not something that went wrong.
+    #[test]
+    fn a_service_latchkey_has_not_heard_of_is_not_a_warning() {
+        let mut info = None;
+        let log = logged_while(|| {
+            info = Some(service_info_after_failure(
+                "claude-ai".to_string(),
+                None,
+                "services info claude-ai",
+                &LatchkeyFailed::UnknownService,
+            ));
+        });
+        assert!(!info.unwrap().registered);
+        assert_eq!(log, "");
+    }
+
+    /// latchkey's own words are what the wizard shows and the log keeps:
+    /// they say what went wrong better than any sentence of ours.
+    #[test]
+    fn latchkeys_message_is_the_detail() {
+        let said = "Error: Login failed: access_denied";
+        let failed = LatchkeyFailed::from_stderr(said, false);
+        assert_eq!(failed.issue(), IssueKind::Unknown);
+        assert_eq!(failed.detail("auth browser google-gmail"), said);
+    }
+
+    /// The kind is read off what latchkey said, so the wizard says the
+    /// right sentence above it.
+    #[test]
+    fn the_kind_is_read_off_latchkeys_message() {
+        let f = |s: &str| LatchkeyFailed::from_stderr(s, false);
+        assert_eq!(
+            f("Error: Unknown service: claude-ai"),
+            LatchkeyFailed::UnknownService
+        );
+        assert_eq!(
+            f("Error: Service 'claude-ai' already exists."),
+            LatchkeyFailed::AlreadyRegistered
+        );
+        assert_eq!(
+            f("Error: Service google-gmail requires preparation first.").issue(),
+            IssueKind::NoOauthClient
+        );
+        assert_eq!(
+            f("No browser configured. Run 'latchkey ensure-browser' first.").issue(),
+            IssueKind::NoBrowser
+        );
+        assert_eq!(f("anything else").issue(), IssueKind::Unknown);
     }
 }
 
@@ -1388,6 +1599,86 @@ mod tests {
             headers: vec!["Authorization: Bearer t".into()],
         };
         assert!(set_args("fastmail", "--all", &flag_account).is_err());
+    }
+
+    /// Only a line break was refused, so a NUL, a tab or an escape
+    /// sequence reached latchkey's argv and curl's header. A header is
+    /// printable ASCII; a name, password or folder is text without a
+    /// control character.
+    #[test]
+    fn a_control_character_is_refused_anywhere() {
+        let bearer = || PastedCredential::Headers {
+            headers: vec!["Authorization: Bearer t".into()],
+        };
+        for bad in ["\0", "\t", "\x1b[2J", "\x7f", "\u{85}"] {
+            assert!(
+                set_args("fastmail", &format!("pic{bad}ard"), &bearer()).is_err(),
+                "account {bad:?}"
+            );
+            let header = PastedCredential::Headers {
+                headers: vec![format!("Authorization: Bearer t{bad}t")],
+            };
+            assert!(set_args("fastmail", "", &header).is_err(), "header {bad:?}");
+            let basic = PastedCredential::Basic {
+                username: "picard".into(),
+                password: format!("en{bad}gage"),
+            };
+            assert!(
+                set_args("fastmail", "", &basic).is_err(),
+                "password {bad:?}"
+            );
+            let folder = PastedCredential::Directory {
+                path: format!("/tmp/gar{bad}min"),
+            };
+            assert!(set_args("garmin", "", &folder).is_err(), "folder {bad:?}");
+        }
+        let header = PastedCredential::Headers {
+            headers: vec!["Authorization: Bearer tö".into()],
+        };
+        assert!(set_args("fastmail", "", &header).is_err());
+        let folder = PastedCredential::Directory {
+            path: "/Users/picard/Téléchargements/garmin".into(),
+        };
+        assert!(set_args("garmin", "Jean-Luc Picard", &folder).is_ok());
+    }
+
+    /// The browser login handed the wizard's account name to latchkey as it
+    /// came, so `--foo` became an option of latchkey's and a line break or
+    /// a NUL reached its argv; the pasted-credential path refused both.
+    #[test]
+    fn a_browser_login_refuses_the_account_names_a_paste_refuses() {
+        for bad in ["--foo", "-a", "pic\nard", "pic\0ard", "pic\x1bard"] {
+            assert!(
+                browser_login_args("slack", bad).is_err(),
+                "account {bad:?} reached latchkey"
+            );
+        }
+        assert_eq!(
+            browser_login_args("slack", "Jean-Luc Picard").unwrap(),
+            ["--account", "Jean-Luc Picard", "auth", "browser", "slack"]
+        );
+        assert_eq!(
+            browser_login_args("slack", "").unwrap(),
+            ["auth", "browser", "slack"]
+        );
+    }
+
+    /// Datalib only reads, so a Google login asks for read-only scopes
+    /// rather than latchkey's read-write default.
+    #[test]
+    fn a_google_login_asks_for_read_only_scopes() {
+        assert_eq!(
+            browser_login_args("google-drive", "picard@example.com").unwrap(),
+            [
+                "--account",
+                "picard@example.com",
+                "auth",
+                "browser",
+                "google-drive",
+                "--scopes",
+                "https://www.googleapis.com/auth/drive.readonly",
+            ]
+        );
     }
 
     /// A set-only service's paste note has to name the credential's

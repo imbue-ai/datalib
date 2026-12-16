@@ -15,8 +15,32 @@ pub mod store;
 use std::collections::BTreeSet;
 
 use anyhow::{bail, Context, Result};
-use datalib_time_series_schema::{TimeSeries, TimeSeriesRow, Unit};
+use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_time_series_schema::{TimeSeries, TimeSeriesRow, Unit, Unreadable};
 use sqlx::SqlitePool;
+
+/// The problem rows for the records a source's time series could not be
+/// read from: a warning each, at the record's node, since the record's
+/// time series are left out and the rest are not. The step writes them
+/// into its store (`datalib_step_problems::replace`).
+pub fn unreadable_problems(source_id: &str, unreadable: &[Unreadable]) -> Vec<ProblemRow> {
+    unreadable
+        .iter()
+        .map(|u| ProblemRow {
+            // Set after the id is minted: a person's mute is on the id.
+            item_uuid: Some(u.node_uuid.clone()),
+            ..ProblemRow::new(
+                source_id,
+                Stage::TimeSeries,
+                Scope::Entity(&u.record),
+                None,
+                Outcome::Dropped,
+                Problem::explained(Reason::RenderFailed, None, &u.why).severity(Severity::Warning),
+                None,
+            )
+        })
+        .collect()
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Summary {

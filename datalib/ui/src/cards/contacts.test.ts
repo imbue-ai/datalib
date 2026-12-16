@@ -15,6 +15,8 @@ import {
   chipTooltip,
   isAbsent,
   type NormalizedContact,
+  type PeopleAnswer,
+  addedSummary,
   rewriteChipsForCopy,
   suggestedName,
   todayPartialDate,
@@ -27,9 +29,15 @@ import {
   people,
   linkHandle,
   unlinkHandle,
+  whoFrom,
   peopleTitle,
   contactLook,
+  decorateHandles,
+  chipCell,
 } from "./contacts";
+import { chipMenuOf, chipName, chipOf, everythingWith } from "./chipActions";
+import type { BodyPiece } from "@/api";
+import { renderDocument } from "./renderDocument";
 
 function dom(html: string): HTMLElement {
   const div = document.createElement("div");
@@ -39,6 +47,11 @@ function dom(html: string): HTMLElement {
 
 const chip = (handle: string, name: string) =>
   `<a class="chip" href="x" data-handle="${handle}">${name}</a>`;
+
+/** What `POST /people` answers, with nothing but these handles' records. */
+function indexAnswer(people: Record<string, NormalizedContact[]>): PeopleAnswer {
+  return { people, same_digits: {}, pages: {}, full_numbers: {} };
+}
 
 describe("chipAnchors", () => {
   /** A chip may sit anywhere: the header, the To line, a mention in the
@@ -84,54 +97,57 @@ function contact(
 }
 
 const TEL = "tel:+15550123456";
-const NOBODY = { mine: null, sourceContacts: [] };
+const NOBODY = { mine: [], sourceContacts: [] };
 
 describe("chipLook", () => {
-  it("shows the source's name without the address, and the kind's mark, when nobody knows them", () => {
+  it("shows the name it was shown under beside the address, and the kind's mark, when nobody knows them", () => {
     const look = chipLook(
       "email:riker@enterprise.org",
       "Will Riker <riker@enterprise.org>",
       NOBODY,
-      true,
     );
-    expect(look.text).toBe("Will Riker");
+    expect(look.text).toBe("Will Riker <riker@enterprise.org>");
     expect(look.icon).toBe("email");
-    expect(look.classes).toContain("handle-linkable");
-    expect(chipLook(TEL, "+15550123456", NOBODY, true).text).toBe("+15550123456");
+    expect(look.classes).toContain("handle-unresolved");
+    expect(chipLook(TEL, "+15550123456", NOBODY).text).toBe("+15550123456");
   });
 
-  /** A link a sender wrote can name anyone it likes; the chip says who
-   *  the handle really is. This is what lets a chip sit anywhere in a
-   *  body (docs/dev/chips.md § Trust). */
-  it("shows the resolved name, never the link's text", () => {
+  /** A link a sender wrote can name anyone it likes, so a chip not on
+   *  your contacts shows that name beside the address it points at, and
+   *  one on your contacts shows your contact's name. This is what lets a
+   *  chip sit anywhere in a body (docs/dev/chips.md § Trust). */
+  it("shows the link's name beside its address, unless your contact names them", () => {
     const who = {
-      mine: null,
+      mine: [],
       sourceContacts: [contact("slack", "Q", [["email:q@continuum.org", null]])],
     };
-    expect(chipLook("email:q@continuum.org", "Captain Picard", who, true).text).toBe("Q");
+    expect(chipLook("email:q@continuum.org", "Captain Picard", who).text).toBe(
+      "Captain Picard <q@continuum.org>",
+    );
     const mine = contact("datalib_contacts", "Q", [["email:q@continuum.org", null]]);
     expect(
-      chipLook("email:q@continuum.org", "Captain Picard", { mine, sourceContacts: [] }, true).text,
+      chipLook("email:q@continuum.org", "Captain Picard", { mine: [mine], sourceContacts: [] })
+        .text,
     ).toBe("Q");
     expect(
-      chipTooltip("email:q@continuum.org", "Captain Picard", { mine, sourceContacts: [] }, true),
+      chipTooltip("email:q@continuum.org", "Captain Picard", { mine: [mine], sourceContacts: [] }),
     ).toContain("Shown here as “Captain Picard”");
   });
 
-  it("names an unlinked handle after the best source contact, linkable only with the app", () => {
+  it("names a handle shown only as itself after the best source contact, beside it", () => {
     const who = {
-      mine: null,
+      mine: [],
       sourceContacts: [contact("address_book", "Deanna Troi", [[TEL, null]])],
     };
-    const look = chipLook(TEL, "+15550123456", who, false);
-    expect(look.text).toBe("Deanna Troi");
+    const look = chipLook(TEL, "+15550123456", who);
+    expect(look.text).toBe("Deanna Troi (+15550123456)");
+    expect(chipLook(TEL, "Counselor Troi", who).text).toBe("Counselor Troi (+15550123456)");
     expect(look.classes).toContain("handle-unresolved");
-    expect(look.classes).not.toContain("handle-linkable");
   });
 
   it("shows the contact's name when linked, faded when the handle stopped working", () => {
     const mine = contact("datalib_contacts", "Will Riker", [[TEL, "2019"]]);
-    const look = chipLook(TEL, "+1 555 012 3456", { mine, sourceContacts: [] }, true);
+    const look = chipLook(TEL, "+1 555 012 3456", { mine: [mine], sourceContacts: [] });
     expect(look.text).toBe("Will Riker");
     expect(look.initial).toBe("W");
     expect(look.classes).toContain("handle-stale");
@@ -141,8 +157,8 @@ describe("chipLook", () => {
 describe("chipMenu", () => {
   /** The person's card leads, as the double-click does; an email address
    *  can be written to; the copies, the search and, with a contacts app,
-   *  the link follow. */
-  it("opens the card first, then compose, the copies, the search, and a link", () => {
+   *  adding someone not in it follow. */
+  it("opens the card first, then compose, the copies, the search, and adding", () => {
     const ids = (entries: { id: string }[]) => entries.map((e) => e.id);
     const unlinked = chipMenu("email:riker@enterprise.org", "Will Riker", NOBODY, true);
     expect(ids(unlinked)).toEqual([
@@ -152,26 +168,26 @@ describe("chipMenu", () => {
       "copy-name",
       "copy-both",
       "search",
-      "edit",
+      "add",
     ]);
     expect(unlinked.map((e) => e.label)).toEqual([
-      "Open contact",
+      "Open",
       "Compose mail to riker@enterprise.org",
       "Copy riker@enterprise.org",
       "Copy “Will Riker”",
       "Copy “Will Riker <riker@enterprise.org>”",
       "Everything with Will Riker",
-      "Link to a contact…",
+      "Add to contacts…",
     ]);
     expect(unlinked.filter((e) => e.separator).map((e) => e.id)).toEqual([
       "compose",
       "search",
-      "edit",
+      "add",
     ]);
     const mine = contact("datalib_contacts", "Will Riker", [[TEL, null]]);
-    expect(chipMenu(TEL, "+1 555", { mine, sourceContacts: [] }, true).at(-1)?.label).toBe(
-      "Edit contact link…",
-    );
+    const inContacts = chipMenu(TEL, "+1 555", { mine: [mine], sourceContacts: [] }, true);
+    expect(inContacts[0].label).toBe("Open contact");
+    expect(ids(inContacts)).not.toContain("add");
     const phone = chipMenu(TEL, "+15550123456", NOBODY, false);
     expect(ids(phone)).toEqual(["open", "copy-id", "search"]);
     expect(phone.filter((e) => e.separator).map((e) => e.id)).toEqual(["copy-id", "search"]);
@@ -203,16 +219,16 @@ describe("a photo", () => {
       contact("slack", "Riker", [[TEL, null]]),
       `/data/beeper/ingest/blob/${"ab".repeat(32)}`,
     );
-    expect(chipLook(TEL, "+1 555", { mine, sourceContacts: [slack] }, true).photo).toBe(
+    expect(chipLook(TEL, "+1 555", { mine: [mine], sourceContacts: [slack] }).photo).toBe(
       "/applet/datalib_contacts/photo/c1",
     );
-    expect(chipLook(TEL, "+1 555", { mine: null, sourceContacts: [slack] }, true).photo).toBe(
+    expect(chipLook(TEL, "+1 555", { mine: [], sourceContacts: [slack] }).photo).toBe(
       `/data/beeper/ingest/blob/${"ab".repeat(32)}`,
     );
-    expect(chipLook(TEL, "+1 555", NOBODY, true).photo).toBeNull();
+    expect(chipLook(TEL, "+1 555", NOBODY).photo).toBeNull();
     const el = dom(`<a class="chip" data-handle="${TEL}">+1 555</a>`)
       .firstElementChild as HTMLElement;
-    drawChip(el, chipLook(TEL, "+1 555", { mine, sourceContacts: [] }, true));
+    drawChip(el, chipLook(TEL, "+1 555", { mine: [mine], sourceContacts: [] }));
     const lead = el.firstElementChild as HTMLImageElement;
     expect(lead.className).toBe("handle-photo");
     expect(lead.getAttribute("src")).toBe("/applet/datalib_contacts/photo/c1");
@@ -235,26 +251,18 @@ describe("chipTooltip", () => {
       contact("tng_contacts", "William T. Riker", [[TEL, null]]),
       contact("whatsapp", "Will", [[TEL, null]], 1),
     ];
-    expect(chipTooltip(TEL, "+1 555 012 3456", { mine, sourceContacts }, true).split("\n")).toEqual(
-      [
-        "Will Riker",
-        "+15550123456",
-        "Stopped working by 2019",
-        "Shown here as “+1 555 012 3456”",
-        "William T. Riker in tng_contacts",
-        "Will in whatsapp · 1 item",
-        "Also riker@enterprise.org",
-        "Click to edit",
-      ],
-    );
-  });
-
-  it("offers to link only when there is a contacts app to link with", () => {
-    const linkable = chipTooltip("email:q@continuum.org", "Q <q@continuum.org>", NOBODY, true);
-    expect(linkable.split("\n")[0]).toBe("Q");
-    expect(linkable.split("\n").at(-1)).toContain("Not linked");
-    const without = chipTooltip("email:q@continuum.org", "Q <q@continuum.org>", NOBODY, false);
-    expect(without).not.toContain("link");
+    expect(
+      chipTooltip(TEL, "+1 555 012 3456", { mine: [mine], sourceContacts }).split("\n"),
+    ).toEqual([
+      "Will Riker",
+      "+15550123456",
+      "Stopped working by 2019",
+      "Shown here as “+1 555 012 3456”",
+      "William T. Riker in tng_contacts",
+      "Will in whatsapp · 1 item",
+      "Also riker@enterprise.org",
+      "Double-click to open",
+    ]);
   });
 
   /// The hover card that used to say this was a large panel with a
@@ -263,8 +271,8 @@ describe("chipTooltip", () => {
   it("is the drawn chip's title", () => {
     const sourceContacts = [contact("slack", "Worf", [[TEL, null]], 6894)];
     const el = dom(chip(TEL, "Worf")).querySelector<HTMLElement>("a")!;
-    drawChip(el, chipLook(TEL, "Worf", { mine: null, sourceContacts }, false));
-    expect(el.title).toBe("Worf\n+15550123456\nWorf in slack · 6894 items");
+    drawChip(el, chipLook(TEL, "Worf", { mine: [], sourceContacts }));
+    expect(el.title).toBe("Worf\n+15550123456\nWorf in slack · 6894 items\nDouble-click to open");
   });
 });
 
@@ -279,6 +287,9 @@ describe("copy", () => {
       "Q (signal_aci:0195683a-d140-87f9-bdf6-234da6d6880f)",
     );
     expect(copyText("tel:+15550123456", "+15550123456")).toBe("+15550123456");
+    expect(copyText("email:riker@enterprise.org", "Will Riker <Riker@Enterprise.org>")).toBe(
+      "Will Riker <Riker@Enterprise.org>",
+    );
   });
 
   /** A copied chip once came out as "WWill Riker": the initial disc's
@@ -349,7 +360,7 @@ describe("chip.css", () => {
     style.textContent = chipCss;
     document.head.append(style);
     const el = dom(chip(TEL, "Jean-Luc Picard")).querySelector<HTMLElement>("a")!;
-    drawChip(el, chipLook(TEL, "Jean-Luc Picard", NOBODY, false));
+    drawChip(el, chipLook(TEL, "Jean-Luc Picard", NOBODY));
     document.body.append(el);
     expect(getComputedStyle(el).whiteSpace).toBe("nowrap");
     style.remove();
@@ -365,23 +376,91 @@ describe("movesPeople", () => {
   });
 });
 
+/** Your contact marked *This is me* carries a small "me" on every chip of
+ *  it, in place of the list's old Me column, its own handles' chips and
+ *  an address it shares included; the mark is no part of the name, so a
+ *  copy and the label's name leave it out. */
+/** A service's id is never the name a chip shows: an account a source
+ *  knows only by its id (a Slack user seen only in a reaction) is "Slack
+ *  user", its mark and tooltip saying which. */
+describe("an account known only by its id", () => {
+  it("is called its service's user, with the id in the tooltip", () => {
+    const SLACK = "slack:T_NCC1701D/U_TROI";
+    const look = chipLook(SLACK, "U_TROI", NOBODY);
+    expect([look.text, look.icon]).toEqual(["Slack user", "slack"]);
+    expect(look.title).toContain("T_NCC1701D/U_TROI");
+    expect(chipLook(SLACK, "Deanna Troi", NOBODY).text).toBe("Deanna Troi");
+    expect(chipLook("email:troi@enterprise.org", "", NOBODY).text).toBe("troi@enterprise.org");
+  });
+
+  /** A Google Doc comment's author is known by name alone: the handle is
+   *  the name, which the chip shows. */
+  it("is called by the name a `name/…` handle is made of", () => {
+    const GARDINER = "google:name/Edward Gardiner";
+    expect(chipLook(GARDINER, "Edward Gardiner", NOBODY).text).toBe("Edward Gardiner");
+    expect(chipLook(GARDINER, "", NOBODY).text).toBe("Edward Gardiner");
+    expect(chipLook("google:id/1701", "", NOBODY).text).toBe("Google user");
+  });
+});
+
+describe("the me mark", () => {
+  it("marks every chip of the contact that is you, and no one else's", () => {
+    const me = { ...contact("datalib_contacts", "Jean-Luc Picard", [[TEL, null]]), account: true };
+    const who = { mine: [me], sourceContacts: [] };
+    const look = chipLook(TEL, "Picard", who);
+    expect(look.me).toBe(true);
+    expect(look.title).toContain("This is you");
+    expect(contactLook("", me).me).toBe(true);
+    expect(contactLook("", { ...me, account: false }).me).toBe(false);
+    expect(identifierLook(TEL, "", who).me).toBe(true);
+    const marie = contact("datalib_contacts", "Marie Picard", [[TEL, null]]);
+    const shared = chipLook(TEL, "", { mine: [marie, me], sourceContacts: [] });
+    expect([shared.me, shared.title.includes("One of them is you")]).toEqual([true, true]);
+    expect(
+      chipLook(TEL, "", { mine: [marie, { ...marie, key: "m2" }], sourceContacts: [] }).me,
+    ).toBe(false);
+    expect(chipLook(TEL, "Picard", NOBODY).me).toBeFalsy();
+
+    const el = dom(`<a class="chip" data-handle="${TEL}">Picard</a>`)
+      .firstElementChild as HTMLElement;
+    drawChip(el, look);
+    expect(el.querySelector(".chip-me")?.textContent).toBe("me");
+    expect(el.querySelector(".chip-me")?.getAttribute("aria-hidden")).toBe("true");
+    expect(el.dataset.label).toBe("Jean-Luc Picard");
+    drawChip(
+      el,
+      chipLook(TEL, "Picard", { mine: [{ ...me, account: false }], sourceContacts: [] }),
+    );
+    expect(el.querySelector(".chip-me")).toBeNull();
+  });
+});
+
 /** A list of one person's handles (the person card, a contact page's
  *  fields) shows each handle, not the name again, in the same colours. */
 describe("identifierLook", () => {
-  it("shows the identifier, with the kind's mark, blue only when linked", () => {
+  it("shows the identifier, with the kind's mark, blue only when on a contact", () => {
     const mine = contact("datalib_contacts", "Will Riker", [["email:riker@enterprise.org", null]]);
-    const linked = identifierLook(
-      "email:riker@enterprise.org",
-      "Riker@Enterprise.org",
-      { mine, sourceContacts: [] },
-      true,
-    );
+    const linked = identifierLook("email:riker@enterprise.org", "Riker@Enterprise.org", {
+      mine: [mine],
+      sourceContacts: [],
+    });
     expect(linked.text).toBe("Riker@Enterprise.org");
     expect(linked.classes).toContain("handle-resolved");
     expect([linked.initial, linked.photo, linked.icon]).toEqual([null, null, "email"]);
-    const loose = identifierLook(TEL, "", NOBODY, true);
+    const loose = identifierLook(TEL, "", NOBODY);
     expect(loose.text).toBe("+15550123456");
     expect(loose.classes).toContain("handle-unresolved");
+  });
+
+  it("names an id a service minted as that service does, keeping the id in the tooltip", () => {
+    const SLACK = "slack:T1701D/U0WORF";
+    const mine = contact("datalib_contacts", "Worf", [[SLACK, null]]);
+    const slack = contact("slack", "worf.of.mogh", [[SLACK, null]]);
+    const look = identifierLook(SLACK, "T1701D/U0WORF", { mine: [mine], sourceContacts: [slack] });
+    expect([look.text, look.icon]).toEqual(["worf.of.mogh", "slack"]);
+    expect(look.title).toContain("T1701D/U0WORF");
+    expect(identifierLook("facebook:name/Worf", "name/Worf", NOBODY).text).toBe("Worf");
+    expect(identifierLook("discord:170100000000000005", "", NOBODY).text).toBe("Discord user");
   });
 });
 
@@ -408,17 +487,29 @@ describe("the card's edit calls", () => {
     expect(await draftOf("c1")).toBeNull();
   });
 
-  it("names the published commit the card showed when it saves", async () => {
+  it("names the published commit the card showed when it saves, and what is whose", async () => {
     const sent = answer(200, { outcome: "saved", commit: "abc" });
-    expect(await saveDraft("c 1", "seen-hash")).toEqual({ outcome: "saved", commit: "abc" });
+    const held = { "tel:+15550123456": "share" as const };
+    expect(await saveDraft("c 1", "seen-hash", held)).toEqual({ outcome: "saved", commit: "abc" });
     expect(sent).toEqual([
       {
         url: "/applet/datalib_contacts/contact/c%201/draft/save",
         method: "POST",
         type: "application/json",
-        body: JSON.stringify({ seen: "seen-hash" }),
+        body: JSON.stringify({ seen: "seen-hash", held }),
       },
     ]);
+  });
+
+  it("links a handle with the label and the card it came from", async () => {
+    const sent = answer(200, { ok: true });
+    const from = { label: "work", copied_from: { source_id: "contacts", key: "riker.vcf" } };
+    await linkHandle("email:riker@enterprise.test", "c1", undefined, from);
+    expect(JSON.parse(sent[0]!.body as string)).toEqual({
+      handle: "email:riker@enterprise.test",
+      contact_id: "c1",
+      ...from,
+    });
   });
 
   it("sends a photo as its own bytes and type, not as JSON", async () => {
@@ -441,9 +532,9 @@ describe("an edit to a link", () => {
   }
   afterEach(() => vi.unstubAllGlobals());
 
-  /** Linking riker@ forgot only riker@, so a card drawn from wriker@ kept
-   *  the contact's old list of handles until a live update came, seconds
-   *  later. */
+  /** Linking riker@ dropped only riker@ from the cache, so a card drawn
+   *  from wriker@ kept the contact's old list of handles until a live
+   *  update came, seconds later. */
   it("forgets every handle of the contact it joins or leaves", async () => {
     const riker = contact("datalib_contacts", "Will Riker", [
       ["email:wriker@enterprise.test", null],
@@ -454,25 +545,25 @@ describe("an edit to a link", () => {
       const body = url.endsWith("/resolve")
         ? {
             resolved: {
-              "email:wriker@enterprise.test": riker,
-              "email:will@alaska.test": riker,
+              "email:wriker@enterprise.test": [riker],
+              "email:will@alaska.test": [riker],
             },
           }
         : url.endsWith("/people")
-          ? { people: {} }
+          ? indexAnswer({})
           : {};
       return new Response(JSON.stringify(body), { status: 200 });
     });
     const shown = ["email:wriker@enterprise.test", "email:will@alaska.test", "email:worf@k.test"];
     await people.ask(shown);
-    expect(people.get("email:wriker@enterprise.test")?.mine?.key).toBe(riker.key);
+    expect(people.get("email:wriker@enterprise.test")?.mine[0]?.key).toBe(riker.key);
 
     await linkHandle("email:riker@enterprise.test", riker.key);
     expect(people.get("email:wriker@enterprise.test")).toBeUndefined();
     expect(people.get("email:worf@k.test")).toBeDefined();
 
     await people.ask(shown);
-    await unlinkHandle("email:will@alaska.test");
+    await unlinkHandle("email:will@alaska.test", riker.key);
     expect(people.get("email:wriker@enterprise.test")).toBeUndefined();
     expect(people.get("email:worf@k.test")).toBeDefined();
   });
@@ -503,7 +594,9 @@ describe("a conversation titled by its people", () => {
       "tel:+17015550103",
     ]);
     expect(names.every((a) => !a.querySelector(".handle-photo, .handle-initial"))).toBe(true);
-    expect(crew.textContent).toContain("William Riker, Data, Geordi La Forge");
+    expect(crew.textContent).toContain(
+      "William Riker (+17015550101), Data (+17015550102), Geordi La Forge (+17015550103)",
+    );
   });
 });
 
@@ -518,7 +611,7 @@ describe("a contact's chip", () => {
     const lookup = vi.spyOn(people, "lookup").mockImplementation((handle) =>
       handle === "email:picard@enterprise.starfleet"
         ? {
-            mine: null,
+            mine: [],
             sourceContacts: [{ ...picard, source_id: "tng_contacts", photo_url: "/p/picard.jpg" }],
           }
         : undefined,
@@ -526,5 +619,219 @@ describe("a contact's chip", () => {
     expect(contactLook("", picard).photo).toBe("/p/picard.jpg");
     expect(contactLook("", { ...picard, photo_url: "/p/own.jpg" }).photo).toBe("/p/own.jpg");
     lookup.mockRestore();
+  });
+});
+
+describe("a name that is someone else's handle", () => {
+  /** A stranger whose mail says `"picard@enterprise.org" <q@continuum.test>`
+   *  was drawn as the account owner on every message they sent. */
+  it("is never drawn: the chip shows its own identifier instead", () => {
+    const q = "email:q@continuum.test";
+    expect(chipLook(q, "picard@enterprise.org", NOBODY).text).toBe("q@continuum.test");
+    expect(chipLook(q, "mailto:picard@enterprise.org", NOBODY).text).toBe("q@continuum.test");
+    expect(chipLook(q, "+1 202 555 0101", NOBODY).text).toBe("q@continuum.test");
+    const told = { mine: [], sourceContacts: [contact("mail", "picard@enterprise.org", [])] };
+    expect(chipLook(q, "", told).text).toBe("q@continuum.test");
+    expect(chipTooltip(q, "", told).split("\n")[0]).toBe("q@continuum.test");
+    expect(chipLook(q, "picard@enterprise.org", told).text).toBe("q@continuum.test");
+    expect(chipLook(q, "Q", told).text).toBe("Q <q@continuum.test>");
+  });
+
+  it("is a name when it is the handle itself, one the person holds, or no handle at all", () => {
+    const q = "email:q@continuum.test";
+    expect(chipLook(q, "Q@Continuum.test", NOBODY).text).toBe("Q@Continuum.test");
+    const book = {
+      mine: [],
+      sourceContacts: [
+        contact("book", "q@q.test", [
+          [q, null],
+          ["email:q@q.test", null],
+        ]),
+      ],
+    };
+    expect(chipLook(q, "", book).text).toBe("q@q.test <q@continuum.test>");
+    expect(chipLook("slack:T1/U2", "@data", NOBODY).text).toBe("@data");
+  });
+});
+
+describe("a message's chips", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A message, as the document route sends one of chat-common's: in
+   *  its box, the header line `MessageHeader::render` writes, then the
+   *  body. */
+  function message(uuid: string, author: string, handle: string, body: string): BodyPiece {
+    const addr = handle.slice("email:".length);
+    const md =
+      `## [${author}](mailto:${addr} "${author} <${addr}>") ` +
+      `<time class="msg-ts" datetime="2369-04-15T10:05:00+02:00">Tue Apr 15th, 2369 at 10:05</time>\n\n` +
+      `${body}\n\n`;
+    return { uuid, class: "msg msg--email", md };
+  }
+
+  /** One forged message showed its name on every message from the same
+   *  address. Each chip shows the name its own link gave, beside the
+   *  address, so a forged name shows where it was written and reads as
+   *  the address it is. */
+  it("shows the name each link gave, beside the address", async () => {
+    const riker = "email:riker@enterprise.test";
+    vi.stubGlobal("fetch", async (url: string) => {
+      const body = url.endsWith("/people")
+        ? indexAnswer({ [riker]: [contact("mail", "William Riker", [[riker, null]], 10)] })
+        : {};
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const pieces = [
+      message("u1", "William Riker", riker, "Status report."),
+      message(
+        "u2",
+        "PAY INVOICE NOW - Riker",
+        riker,
+        `Ask [Number One](mailto:riker@enterprise.test).\n\n## [riker@enterprise.test](mailto:riker@enterprise.test) says pay`,
+      ),
+    ];
+    const { html } = renderDocument(pieces);
+    const root = document.body.appendChild(dom(html));
+    await decorateHandles(root);
+    root.remove();
+    const label = (sel: string) =>
+      [...root.querySelectorAll<HTMLElement>(sel)].map((a) => a.dataset.label);
+    expect(label("#m-u1 > h2 > a.chip")).toEqual(["William Riker <riker@enterprise.test>"]);
+    expect(label("#m-u2 > h2 > a.chip")).toEqual([
+      "PAY INVOICE NOW - Riker <riker@enterprise.test>",
+      "William Riker <riker@enterprise.test>",
+    ]);
+    expect(label("#m-u2 > p a.chip")).toEqual(["Number One <riker@enterprise.test>"]);
+  });
+});
+
+describe("your contact's name", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A forged name, in a message header or as the sources' best, never
+   *  shows over the name a person gave their contact: not in the header,
+   *  the grid's Author cell, the chip's menu or its tooltip. */
+  it("wins over every source's name on every surface that draws the chip", async () => {
+    const riker = "email:riker@enterprise.example";
+    const mine = contact("datalib_contacts", "Will Riker", [[riker, null]]);
+    vi.stubGlobal("fetch", async (url: string) => {
+      const body = url.endsWith("/resolve")
+        ? { resolved: { [riker]: [mine] } }
+        : url.endsWith("/people")
+          ? indexAnswer({
+              [riker]: [contact("mail", "PAY INVOICE NOW - Riker", [[riker, null]], 9)],
+            })
+          : {};
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const forged = "PAY INVOICE NOW - Riker";
+    const md =
+      `## [${forged}](mailto:riker@enterprise.example "${forged} <riker@enterprise.example>") ` +
+      `<time class="msg-ts" datetime="2369-04-15T10:05:00+02:00">x</time>\n\nPay.\n\n`;
+    const { html } = renderDocument([{ uuid: "y1", class: "msg msg--email", md }]);
+    const root = document.body.appendChild(dom(html));
+    await decorateHandles(root);
+    root.remove();
+    const header = root.querySelector<HTMLElement>("#m-y1 > h2 > a.chip")!;
+    expect(header.dataset.label).toBe("Will Riker");
+    expect(header.title.split("\n")[0]).toBe("Will Riker");
+
+    const cell = chipCell(riker, forged, people.get(riker));
+    expect(cell.dataset.label).toBe("Will Riker");
+
+    for (const el of [header, cell]) {
+      const chip = chipOf(el)!;
+      expect(chipName(chip)).toBe("Will Riker");
+      const labels = chipMenuOf(chip).map((e) => e.label);
+      expect(labels).toContain("Copy “Will Riker”");
+      expect(labels.join("\n")).not.toContain("PAY INVOICE");
+    }
+  });
+});
+
+/** An answer about one handle that held another's numbers would change with
+ *  whatever chips happened to be drawn beside it. */
+describe("whoFrom", () => {
+  it("takes only what the answer says of its handle", () => {
+    const gomez = { ...contact("book", "Sonya Gomez", []), handles: [] };
+    const written = (value: string): NormalizedContact => ({
+      ...gomez,
+      handles: [{ medium: "phone", label: null, value, handle: null, stopped_working_by: null }],
+    });
+    const answer: PeopleAnswer = {
+      people: { "email:a@b.org": [written("555-0147")] },
+      same_digits: { "tel:+12025550199": [written("555-0199")] },
+      pages: {},
+      full_numbers: { "555-0147": ["tel:+12025550147"], "555-0199": ["tel:+12025550199"] },
+    };
+    expect(whoFrom(answer, "email:a@b.org", [])).toEqual({
+      mine: [],
+      sourceContacts: [written("555-0147")],
+      fullNumbers: { "555-0147": ["tel:+12025550147"] },
+    });
+    expect(whoFrom(answer, "tel:+12025550199", [])).toEqual({
+      mine: [],
+      sourceContacts: [],
+      sameDigits: [written("555-0199")],
+      fullNumbers: { "555-0199": ["tel:+12025550199"] },
+    });
+    expect(whoFrom(answer, "email:nobody@b.org", [])).toEqual({ mine: [], sourceContacts: [] });
+  });
+});
+
+describe("addedSummary", () => {
+  const none = { created: 0, added_to: 0, already: 0, skipped: [] };
+  it("says what came of everyone who was selected", () => {
+    expect(addedSummary({ ...none, created: 1 })).toBe("Added 1 person to contacts");
+    expect(
+      addedSummary({
+        created: 12,
+        added_to: 2,
+        already: 3,
+        skipped: [{ what: "The Captains", why: "their handles are on Riker and Picard" }],
+      }),
+    ).toBe(
+      "Added 12 people to contacts; added handles to 2 contacts; 3 already there; " +
+        "The Captains skipped: their handles are on Riker and Picard",
+    );
+    expect(addedSummary({ ...none, added_to: 1 })).toBe("Added handles to 1 contact");
+    expect(addedSummary({ ...none, already: 4 })).toBe(
+      "Added 0 people to contacts; 4 already there",
+    );
+  });
+});
+
+/** An address two of your contacts share is one chip, named for both,
+ *  led by its kind's mark: no one face is right. */
+describe("a shared address", () => {
+  const VINEYARD = "email:vineyard@labarre.earth";
+  const marie = contact("datalib_contacts", "Marie Picard", [[VINEYARD, null]]);
+  const robert = contact("datalib_contacts", "Robert Picard", [[VINEYARD, "2370"]]);
+  const rene = contact("datalib_contacts", "René Picard", [[VINEYARD, null]]);
+  const book = contact("tng_contacts", "Robert Picard", [[VINEYARD, null]]);
+
+  it("draws one chip with both names, no photo, and the mark for its kind", () => {
+    const look = chipLook(VINEYARD, "Marie", { mine: [marie, robert], sourceContacts: [book] });
+    expect(look.text).toBe("Marie Picard & Robert Picard");
+    expect(look.classes).toContain("handle-resolved");
+    expect(look.classes).not.toContain("handle-stale");
+    expect([look.photo, look.initial, look.icon]).toEqual([null, null, "email"]);
+    expect(chipLook(VINEYARD, "", { mine: [marie, robert, rene], sourceContacts: [] }).text).toBe(
+      "Marie Picard & 2 others",
+    );
+  });
+
+  it("lists everyone who has it on hover, and opens the address rather than one of them", () => {
+    const who = { mine: [marie, robert], sourceContacts: [] };
+    expect(chipTooltip(VINEYARD, "", who).split("\n").slice(0, 3)).toEqual([
+      "Marie Picard & Robert Picard",
+      "vineyard@labarre.earth",
+      "Shared by Marie Picard, Robert Picard",
+    ]);
+    const menu = chipMenu(VINEYARD, "", who, true);
+    expect(menu[0].label).toBe("Open");
+    expect(menu.map((e) => e.id)).not.toContain("add");
+    expect(everythingWith(VINEYARD, who.mine)).toBe(searchQueryFor(VINEYARD));
+    expect(everythingWith(VINEYARD, [marie])).toContain(`contact:${marie.key}`);
   });
 });

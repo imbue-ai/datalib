@@ -18,10 +18,21 @@ use serde_json::{json, Value};
 use crate::ingest::api;
 
 /// The spec file: the files the account can see, each with everything
-/// a capture reads.
+/// a capture reads, and the folders and shared drives they sit in.
 #[derive(Debug, Deserialize)]
 pub struct DriveSpec {
     pub files: Vec<SpecFile>,
+    /// Every folder but My Drive's root, as `files.list` returns it.
+    #[serde(default)]
+    pub folders: Vec<Value>,
+    /// My Drive's root folder, as `files/root` returns it.
+    pub root: Value,
+    /// The shared drives, as `drives.list` returns them.
+    #[serde(default)]
+    pub drives: Vec<Value>,
+    /// Every shortcut, as `files.list` returns them.
+    #[serde(default)]
+    pub shortcuts: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +48,16 @@ pub struct SpecFile {
     /// Image link in `native` → a file beside the spec holding its bytes.
     #[serde(default)]
     pub images: BTreeMap<String, String>,
+}
+
+fn image_type(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
 }
 
 pub struct GoogleDriveSynth {
@@ -76,6 +97,21 @@ impl Synthesizer for GoogleDriveSynth {
             json_response(&json!({"kind": "drive#fileList", "incompleteSearch": false,
                                   "files": entries})),
         )?;
+        put(
+            api::req_json(&api::folders_url(None)),
+            json_response(&json!({"kind": "drive#fileList", "incompleteSearch": false,
+                                  "files": spec.folders})),
+        )?;
+        put(api::req_json(&api::root_url()), json_response(&spec.root))?;
+        put(
+            api::req_json(&api::drives_url(None)),
+            json_response(&json!({"kind": "drive#driveList", "drives": spec.drives})),
+        )?;
+        put(
+            api::req_json(&api::shortcuts_url(None)),
+            json_response(&json!({"kind": "drive#fileList", "incompleteSearch": false,
+                                  "files": spec.shortcuts})),
+        )?;
         for file in &spec.files {
             let id = file.entry["id"].as_str().context("a file with no id")?;
             let mime = file.entry["mimeType"].as_str().unwrap_or("");
@@ -98,6 +134,8 @@ impl Synthesizer for GoogleDriveSynth {
             )?;
             for (url, name) in &file.images {
                 let path = beside.join(name);
+                let content_type = image_type(name)
+                    .with_context(|| format!("{name}: not a .png, .jpg or .gif"))?;
                 let body = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
                 put(
                     api::req_signed(url),
@@ -105,7 +143,7 @@ impl Synthesizer for GoogleDriveSynth {
                         status: 200,
                         headers: BTreeMap::from([(
                             "content-type".to_string(),
-                            "image/png".to_string(),
+                            content_type.to_string(),
                         )]),
                         body,
                         duration_ms: 0,

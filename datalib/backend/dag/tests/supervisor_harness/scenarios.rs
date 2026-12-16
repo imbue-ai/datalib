@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use datalib_dag::supervisor::store::RequestOutcome;
-use datalib_dag::supervisor::tick::StateKind;
 use datalib_dag::Event;
+use datalib_supervisor_store::state::{StateKind, WaitKind};
+use datalib_supervisor_store::store::RequestOutcome;
 
 use crate::harness::{reads, source, Clocks, Harness, Seen, State, Step};
 
@@ -145,38 +145,57 @@ async fn a_turned_off_step_stops_and_runs_again_on_turn_on() {
     h.finish().await;
 }
 
-/// A stop during a retry's backoff ends the wait at once: the backoff
-/// here is an hour.
+/// Whether `step`'s row says it waits out a backoff before attempt `next`.
+fn backing_off(s: &State, step: &str, next: u32) -> Option<()> {
+    let st = s.record.steps.get(step)?;
+    let says =
+        format!("waiting to retry after a transient failure: attempt {next} of 3 starts at ");
+    (st.state == Some(StateKind::Waiting)
+        && st.waiting_for == Some(WaitKind::Backoff)
+        && st.state_detail.as_deref()?.starts_with(&says))
+    .then_some(())
+}
+
+/// A transient failure ends its invocation: the step's row says it waits
+/// to retry, and when. A stop during the backoff (an hour here) closes the
+/// request at once, and nothing starts again. Before, the backoff was a
+/// sleep inside the invocation, which a stop cut short.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_during_a_retry_backoff_ends_it_at_once() {
     let mut h = Harness::new(&[source("a")]).await;
     let sync = h.sync(&["a"]).await;
     h.started("a").await;
     h.run("a", "fail transient").await;
+    let end = h.ended("a", 1).await;
+    assert_eq!((end.outcome.as_str(), end.attempts), ("failed", 1));
+    h.until("a to wait out its backoff", |s| backing_off(s, "a", 2))
+        .await;
     h.stop(&sync).await;
     assert_eq!(h.closed(&sync).await, RequestOutcome::Stopped);
-    let end = h.ended("a", 1).await;
-    assert_eq!((end.outcome.as_str(), end.attempts), ("stopped", 1));
+    assert_eq!(h.state().await.started("a"), 1);
     h.finish().await;
 }
 
+/// Turned off during its backoff, a step is off, and its request closes
+/// without it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_off_during_a_retry_backoff_ends_it_at_once() {
     let mut h = Harness::new(&[source("a")]).await;
     let sync = h.sync(&["a"]).await;
     h.started("a").await;
     h.run("a", "fail transient").await;
+    h.until("a to wait out its backoff", |s| backing_off(s, "a", 2))
+        .await;
     h.turn_off("a").await;
-    let end = h.ended("a", 1).await;
-    assert_eq!((end.outcome.as_str(), end.attempts), ("stopped", 1));
     assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
+    assert_eq!(h.state().await.started("a"), 1);
     h.finish().await;
 }
 
-/// A transient failure is retried inside the same invocation, by a new
-/// process.
+/// A transient failure is retried by a new invocation, which is handed
+/// the next attempt's number in `DATALIB_DAG_ATTEMPT`.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_transient_failure_is_retried_by_a_new_process_in_one_invocation() {
+async fn a_transient_failure_is_retried_by_a_new_invocation() {
     let mut h = Harness::with(&[source("a")], retries_at_once()).await;
     let sync = h.sync(&["a"]).await;
     let first = h.started("a").await;
@@ -185,9 +204,13 @@ async fn a_transient_failure_is_retried_by_a_new_process_in_one_invocation() {
     assert_ne!(first, second);
     h.run("a", "ok v1").await;
     assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
-    let end = h.ended("a", 1).await;
-    assert_eq!((end.outcome.as_str(), end.attempts), ("succeeded", 2));
-    assert_eq!(h.state().await.started("a"), 1, "one invocation");
+    let state = h.state().await;
+    let ends: Vec<(&str, u32)> = state
+        .ended("a")
+        .into_iter()
+        .map(|e| (e.outcome.as_str(), e.attempts))
+        .collect();
+    assert_eq!(ends, [("failed", 1), ("succeeded", 2)], "two invocations");
     h.finish().await;
 }
 
@@ -268,11 +291,11 @@ async fn a_failed_step_is_not_retried_for_its_request_after_a_config_edit() {
     h.finish().await;
 }
 
-/// A step the config drops between passes, while what it reads is still
-/// being written, is finished there and then under the graph it ran in:
-/// its run log closes, and the edit waits for nothing.
+/// A step the config drops between two of its processes, while what it
+/// reads is still being written, waits for nothing any more: its row
+/// stops reading waiting, and the edit waits for nothing.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_step_dropped_between_passes_finishes_when_the_config_drops_it() {
+async fn a_step_dropped_between_invocations_finishes_when_the_config_drops_it() {
     let mut h = Harness::new(&[source("a"), reads("c", &["a"])]).await;
     let sync = h.sync(&["a"]).await;
     h.started("a").await;
@@ -285,9 +308,9 @@ async fn a_step_dropped_between_passes_finishes_when_the_config_drops_it() {
     h.edit_config(&[source("a"), source("b")]);
     let other = h.sync(&["b"]).await;
     h.started("b").await;
-    h.wait("c's run to be finished", |s| match s {
-        Seen::Event(Event::StepFinish { step, .. }) if step == "c" => Some(()),
-        _ => None,
+    h.until("c to wait for nothing", |s| {
+        let c = s.record.steps.get("c")?;
+        (c.state.is_none() && c.last_invocation.as_ref()?.status == "succeeded").then_some(())
     })
     .await;
     h.run("b", "ok v1").await;
@@ -298,10 +321,10 @@ async fn a_step_dropped_between_passes_finishes_when_the_config_drops_it() {
 }
 
 /// A consumer that has read every seal so far, with its producer still
-/// writing, has no process working: its record says it waits for that
+/// writing, has no process working: its `steps` row says it waits for that
 /// producer, not that it runs, until the next seal starts it again.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_step_between_passes_is_recorded_waiting_for_its_producer() {
+async fn a_step_between_invocations_is_recorded_waiting_for_its_producer() {
     let mut h = Harness::new(&chain()).await;
     let sync = h.sync(&["a"]).await;
     h.started("a").await;
@@ -312,8 +335,10 @@ async fn a_step_between_passes_is_recorded_waiting_for_its_producer() {
     h.ended("c", 1).await;
     h.until("c to wait for a's next seal", |s| {
         let c = s.record.steps.get("c")?;
-        (c.state == Some(StateKind::Waiting) && c.state_detail.as_deref() == Some("waiting for a"))
-            .then_some(())
+        (c.state == Some(StateKind::Waiting)
+            && c.waiting_for == Some(WaitKind::Upstream)
+            && c.state_detail.as_deref() == Some("waiting for a"))
+        .then_some(())
     })
     .await;
     h.run("a", "ok s2").await;
@@ -323,8 +348,9 @@ async fn a_step_between_passes_is_recorded_waiting_for_its_producer() {
     h.finish().await;
 }
 
-/// How each process ended is what the record says: an exit code, an
-/// abort, a SIGKILL. None of them wrote an outcome, so none is retried.
+/// How each process ended is what its `invocations` row says: an exit
+/// code, an abort, a SIGKILL. None of them wrote an outcome, so none is
+/// retried.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_way_a_process_ends_is_recorded() {
     let mut h = Harness::new(&[source("a"), source("b"), source("c")]).await;
@@ -409,7 +435,100 @@ async fn a_consumer_is_handed_the_version_the_loop_recorded() {
     h.finish().await;
 }
 
-/// A consumer runs on each seal of a streaming producer, one pass at a
+/// `start = "after_inputs_settle"`: the consumer of a streaming producer
+/// is not started on its seals, and runs once, on what it ended with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_that_waits_for_settled_inputs_runs_once_after_its_producer_ends() {
+    let mut h = Harness::new(&[source("a"), reads("c", &["a"]).after_inputs_settle()]).await;
+    let sync = h.sync(&["a"]).await;
+    h.started("a").await;
+    h.run("a", "streams").await;
+    h.run("a", "seal s1").await;
+    h.run("a", "seal s2").await;
+    h.until("c to wait for a after its seals", |s| {
+        let sealed = s.version("a").is_some_and(|v| v.ends_with(":s2"));
+        (sealed && s.detail("c") == Some("waiting for a")).then_some(())
+    })
+    .await;
+    assert_eq!(h.state().await.started("c"), 0);
+    h.run("a", "ok s3").await;
+    h.started("c").await;
+    let reads = h.env("c", "DATALIB_READS").await;
+    assert!(reads.contains(":s3\""), "{reads}");
+    h.run("c", "ok c1").await;
+    assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
+    assert_eq!(h.state().await.started("c"), 1);
+    h.finish().await;
+}
+
+/// A first run is told every input changed; a later one only what moved.
+/// Guards against a first run being told nothing: a step that took the
+/// empty list for "nothing to do" did nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_run_is_told_every_input_changed() {
+    let steps = [source("a"), source("b"), reads("c", &["a", "b"])];
+    let mut h = Harness::new(&steps).await;
+    let first = h.sync(&["a", "b"]).await;
+    h.started("a").await;
+    h.started("b").await;
+    h.run("a", "ok a1").await;
+    h.run("b", "ok b1").await;
+    h.started("c").await;
+    assert_eq!(h.env("c", "DATALIB_DAG_CHANGED_INPUTS").await, "a,b");
+    h.run("c", "ok c1").await;
+    assert_eq!(h.closed(&first).await, RequestOutcome::Done);
+
+    let again = h.sync(&["a"]).await;
+    h.started("a").await;
+    h.run("a", "ok a2").await;
+    h.started("c").await;
+    assert_eq!(h.env("c", "DATALIB_DAG_CHANGED_INPUTS").await, "a");
+    h.run("c", "ok c2").await;
+    assert_eq!(h.closed(&again).await, RequestOutcome::Done);
+    h.finish().await;
+}
+
+/// A consumer still runs on what a failed input committed, and is told
+/// which input that is: in the run the input failed in, and in a later
+/// run, from the loop's store.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_consumer_is_told_which_inputs_failed() {
+    let steps = [source("a"), source("b"), reads("c", &["a", "b"])];
+    let mut h = Harness::new(&steps).await;
+    let first = h.sync(&["a", "b"]).await;
+    h.started("a").await;
+    h.started("b").await;
+    h.run("a", "ok a1").await;
+    h.run("b", "ok b1").await;
+    h.started("c").await;
+    assert_eq!(h.env("c", "DATALIB_DAG_FAILED_INPUTS").await, "");
+    h.run("c", "ok c1").await;
+    assert_eq!(h.closed(&first).await, RequestOutcome::Done);
+    h.run_over().await;
+
+    let failing = h.sync(&["b"]).await;
+    h.started("b").await;
+    h.run("b", "seal b2").await;
+    h.run("b", "fail data").await;
+    h.started("c").await;
+    assert_eq!(h.env("c", "DATALIB_DAG_FAILED_INPUTS").await, "b");
+    assert_eq!(h.env("c", "DATALIB_DAG_CHANGED_INPUTS").await, "b");
+    h.run("c", "ok c2").await;
+    assert_eq!(h.closed(&failing).await, RequestOutcome::Failed);
+    h.run_over().await;
+
+    let other = h.sync(&["a"]).await;
+    h.started("a").await;
+    h.run("a", "ok a2").await;
+    h.started("c").await;
+    assert_eq!(h.env("c", "DATALIB_DAG_FAILED_INPUTS").await, "b");
+    assert_eq!(h.env("c", "DATALIB_DAG_CHANGED_INPUTS").await, "a");
+    h.run("c", "ok c3").await;
+    assert_eq!(h.closed(&other).await, RequestOutcome::Done);
+    h.finish().await;
+}
+
+/// A consumer runs on each seal of a streaming producer, one process at a
 /// time, and its queue rises on seals and drains on reads.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_consumer_runs_on_each_seal_of_a_streaming_producer() {
@@ -439,10 +558,68 @@ async fn a_consumer_runs_on_each_seal_of_a_streaming_producer() {
     h.finish().await;
 }
 
+/// A consumer whose first pass crashed and whose next, on the producer's
+/// next seal, succeeded was recorded as succeeded with no error: the crash
+/// was only its own stderr, at info. The failed invocation is an error
+/// line in the run store, filed under the request it served, and a count
+/// of failed passes the Manage row reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_invocation_that_runs_again_is_an_error_and_a_count() {
+    let mut h = Harness::recording(&chain()).await;
+    let sync = h.sync(&["a"]).await;
+    h.started("a").await;
+    h.run("a", "streams").await;
+    h.run("a", "seal s1").await;
+    h.started("c").await;
+    h.run("c", "stderr Traceback: boom").await;
+    h.run("c", "exit 1").await;
+    assert_eq!(h.ended("c", 1).await.outcome, "failed");
+    h.run("a", "ok s2").await;
+    h.started("c").await;
+    h.run("c", "ok c1").await;
+    assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
+    assert_eq!(
+        h.state().await.record.steps["c"]
+            .last_invocation
+            .as_ref()
+            .map(|r| r.status.as_str()),
+        Some("succeeded"),
+        "the run reports the last pass"
+    );
+    h.wait("the busy period to end", |s| {
+        matches!(s, Seen::Host(l) if l == "busy period over").then_some(())
+    })
+    .await;
+
+    let root = h.root.path().to_path_buf();
+    let errors: Vec<String> = datalib_runs::log_after(&root, &sync, Some("c"), 0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|l| l.level == "error")
+        .map(|l| l.msg.clone())
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("step c exited with exit status: 1")
+            && errors[0].contains("Traceback: boom"),
+        "{errors:?}"
+    );
+    let failed: Vec<(String, i64)> =
+        datalib_runs::latest_metric(&root, datalib_metrics::FAILED_PROCESSES)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.step, m.value))
+            .collect();
+    assert_eq!(failed, [("a".to_string(), 0), ("c".to_string(), 1)]);
+    h.finish().await;
+}
+
 /// A producer that does not stream holds its consumer back even when it
 /// seals: what it wrote may be half-done.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_producer_that_does_not_stream_holds_its_consumer_until_it_ends() {
+async fn a_producer_that_does_not_stream_keeps_its_consumer_waiting_until_it_ends() {
     let mut h = Harness::new(&chain()).await;
     let sync = h.sync(&["a"]).await;
     h.started("a").await;
@@ -478,7 +655,8 @@ async fn stopping_a_streaming_producers_request_stops_its_consumer() {
     h.finish().await;
 }
 
-/// Turning off the producer stops it; the consumer mid-pass finishes.
+/// Turning off the producer stops it; the consumer's running process
+/// finishes.
 #[tokio::test(flavor = "multi_thread")]
 async fn turning_off_a_streaming_producer_lets_its_consumer_finish() {
     let mut h = Harness::new(&chain()).await;
@@ -650,9 +828,9 @@ fn fan_in(sources: &[&str]) -> Vec<Step> {
 }
 
 /// Seals from three sources arriving while the fan-in runs, in a burst,
-/// cost it exactly one more pass, which reads the newest of each.
+/// cost it exactly one more process, which reads the newest of each.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_burst_of_seals_costs_a_running_fan_in_exactly_one_more_pass_on_the_newest() {
+async fn a_burst_of_seals_costs_a_running_fan_in_exactly_one_more_invocation_on_the_newest() {
     let mut h = Harness::new(&fan_in(&["a", "b", "c"])).await;
     let sync = h.sync(&["a", "b", "c"]).await;
     for s in ["a", "b", "c"] {
@@ -680,7 +858,7 @@ async fn a_burst_of_seals_costs_a_running_fan_in_exactly_one_more_pass_on_the_ne
     h.finish().await;
 }
 
-/// The requests a step's record says it still has work in.
+/// The requests a step's `LoopState` entry says it still has work in.
 fn served(s: &State, step: &str) -> Vec<String> {
     s.record
         .steps
@@ -693,9 +871,9 @@ fn served(s: &State, step: &str) -> Vec<String> {
 /// fan-in. A source done with its download serves none of them — its row
 /// offers Sync — while the fan-in, waiting on the sources still running,
 /// serves every sync. It runs once, after the last, and every sync stays
-/// open until that pass has ended.
+/// open until that process has ended.
 #[tokio::test(flavor = "multi_thread")]
-async fn syncs_of_every_source_share_the_fan_in_and_close_with_its_pass() {
+async fn syncs_of_every_source_share_the_fan_in_and_close_with_its_last_invocation() {
     let mut h = Harness::new(&fan_in(&["a", "b", "c"])).await;
     let syncs = [
         h.sync(&["a"]).await,
@@ -806,10 +984,11 @@ async fn stop_to_close(h: &mut Harness, id: &str) -> Vec<String> {
     heard[from..=to].to_vec()
 }
 
-/// A stopped sync closes only after the loop has saved a record in which
-/// no step names it, so a reader that sees it closed never finds a step
-/// still serving it. The loop used to close it the moment it read the
-/// stop, and let go of it on the save after.
+/// A stopped sync closes only after the loop has saved `steps` rows in
+/// which no step names it, so a reader that sees it closed never finds a
+/// step still serving it. Guards against the loop closing it the moment it
+/// read the stop and removing it from the steps' `requests` on the save
+/// after.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_sync_is_let_go_of_before_it_closes() {
     let mut h = Harness::new(&[source("a")]).await;
@@ -835,7 +1014,7 @@ async fn a_stopped_sync_is_let_go_of_before_it_closes() {
 }
 
 /// The same for a sync the loop set aside, whose step its config lacks:
-/// the record names it on that step until a save lets go of it.
+/// that step's `requests` names it until a save removes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_sync_set_aside_is_let_go_of_before_it_closes() {
     let mut h = Harness::new(&[source("a")]).await;
@@ -956,7 +1135,7 @@ async fn a_reset_mid_sync_stops_only_its_step_and_is_done_at_once() {
     h.finish().await;
 }
 
-/// A reset with nothing running starts a busy period of its own.
+/// A reset with nothing running starts a run of its own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reset_while_idle_empties_the_step_and_runs_what_reads_it() {
     let mut h = Harness::new(&[source("a"), reads("c", &["a"])]).await;
@@ -1041,5 +1220,27 @@ async fn a_reset_stops_a_step_a_sync_reaches_downstream() {
     h.run("c", "ok c2").await;
     h.run("b", "ok v1").await;
     assert_eq!(h.closed(&sync).await, RequestOutcome::Done);
+    h.finish().await;
+}
+
+/// A fan-in whose pattern matches nothing, as `*/embed` does where no
+/// source is searched by meaning, is not a source: Sync all builds it
+/// once and then leaves it alone, rather than running it on every sync.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fan_in_whose_pattern_matches_nothing_runs_only_when_stale() {
+    let mut h = Harness::new(&[source("a/ingest"), reads("index/map", &["*/embed"])]).await;
+    let first = h.sync_all().await;
+    h.started("a/ingest").await;
+    h.run("a/ingest", "ok v1").await;
+    h.started("index/map").await;
+    h.run("index/map", "ok m1").await;
+    assert_eq!(h.closed(&first).await, RequestOutcome::Done);
+
+    h.tell("index/map", "ok m2");
+    let again = h.sync_all().await;
+    h.started("a/ingest").await;
+    h.run("a/ingest", "ok v2").await;
+    assert_eq!(h.closed(&again).await, RequestOutcome::Done);
+    assert_eq!(h.state().await.started("index/map"), 1);
     h.finish().await;
 }

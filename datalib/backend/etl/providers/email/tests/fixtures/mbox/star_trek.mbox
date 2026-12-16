@@ -1,6 +1,6 @@
 From 1853466712473707184@xxx Mon Jan 05 09:00:00 +0000 2026
 X-GM-THRID: 1853466712473707184
-X-Gmail-Labels: Inbox,Starred,Important
+X-Gmail-Labels: Inbox,Starred,Important,Missions/Sector 001
 Delivered-To: picard@enterprise.starfleet
 Message-Id: <briefing-001@enterprise.starfleet>
 From: Starfleet Command <command@starfleet.gov>
@@ -109,12 +109,14 @@ today and save 30%. Visit https://risa.tourism/shore-leave to redeem.
 Content-Type: text/html; charset=utf-8
 
 <html><body>
+<div style="display:none;max-height:0;overflow:hidden">Temtibi Lagoon is waiting for you.&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;</div>
 <h1>Greetings Captain Picard!</h1>
 <p><img src="https://risa.tourism/images/temtibi-lagoon.jpg" alt="Temtibi Lagoon at sunset"></p>
 <p>Risa is the <strong>jewel of the Alpha Quadrant</strong>.
 Book your next shore leave today and save 30%.</p>
 <p><a href="https://risa.tourism/shore-leave">Redeem your offer</a></p>
 <p>— The Risa Tourism Board</p>
+<a href="https://risa.tourism/t?u=picard"><table><tr><td><a href="https://risa.tourism/follow?board=risa"><p>Risa Tourism Board</p><p>Follow</p></a></td></tr></table></a>
 <img src="https://pixel.ferengi-marketing.example/open.gif?m=risa-promo-001" width="1" height="1" alt="">
 </body></html>
 
@@ -122,7 +124,7 @@ Book your next shore leave today and save 30%.</p>
 
 From 1853647906406507188@xxx Wed Jan 07 09:00:00 +0000 2026
 X-GM-THRID: 1853647906406507188
-X-Gmail-Labels: Inbox
+X-Gmail-Labels: Inbox,Missions/Sector 001/Bridge
 Delivered-To: picard@enterprise.starfleet
 Message-Id: <bridge-001@enterprise.starfleet>
 From: LCARS Status <lcars@enterprise.starfleet>
@@ -199,3 +201,52 @@ Content-Type: text/html; charset=utf-8
 <img src="data:," alt="" onerror="window.__hostileRan='onerror'">
 <p>— Quark, proprietor</p>
 </body></html>
+
+From 1853826400000007191@xxx Fri Jan 09 21:00:00 +0000 2026
+X-GM-THRID: 1853826400000007191
+X-Gmail-Labels: Inbox
+Delivered-To: picard@enterprise.starfleet
+Message-Id: <bar-tab-001@quarks.example>
+From: Quark's Bar <prizes@quarks.example>
+To: Jean-Luc Picard <picard@enterprise.starfleet>
+Subject: Your bar tab
+Date: Fri, 9 Jan 2026 21:00:00 +0000
+Mime-Version: 1.0
+Content-Type: multipart/mixed; boundary="boundary-latinum"
+
+--boundary-latinum
+Content-Type: text/plain; charset=utf-8
+
+Captain, your tab is attached. Prompt payment is appreciated.
+
+— Quark, proprietor
+
+--boundary-latinum
+Content-Type: text/xsl; charset=utf-8; name="bar_tab.xsl"
+Content-Disposition: attachment; filename="bar_tab.xsl"
+
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<h1 id="tab">Bar tab: three bars of gold-pressed latinum</h1>
+<script>window.__hostileRan = 'bar_tab'</script>
+</body></html>
+
+--boundary-latinum--
+
+From 1853969656709127192@xxx Sat Jan 10 22:14:05 +0000 2026
+X-GM-THRID: 1853969656709127192
+X-Gmail-Labels: Chat
+Message-Id: <80124.7192.chat@enterprise.starfleet>
+From: "riker@enterprise.starfleet" <riker@enterprise.starfleet>
+To: picard@enterprise.starfleet
+Mime-Version: 1.0
+Content-Type: multipart/alternative; boundary="boundary-ten-forward"
+
+--boundary-ten-forward
+Content-Type: text/xml; charset=utf-8
+
+<con:conversation xmlns:con="google:archive:conversation"><cli:message to="picard@enterprise.starfleet" iconset="classic" from="riker@enterprise.starfleet" int:cid="1701" int:sequence-no="1" int:time-stamp="1768083245000" xmlns:cli="jabber:client" xmlns:int="google:internal"><cli:body>Poker in my quarters at 2100, Captain. Data is dealing.</cli:body><met:google-mail-signature xmlns:met="google:metadata">eF9tYmFsbG90</met:google-mail-signature><x stamp="20260110T22:14:05" xmlns="jabber:x:delay"/><time ms="1768083245000" xmlns="google:timestamp"/></cli:message><cli:message to="riker@enterprise.starfleet" iconset="classic" from="picard@enterprise.starfleet/gmail.80124" int:cid="1701" int:sequence-no="2" int:time-stamp="1768083301000" xmlns:cli="jabber:client" xmlns:int="google:internal"><cli:body>I'll bring the Earl Grey &amp; my best bluff.</cli:body><html xmlns="http://www.w3.org/1999/xhtml"><body>I'll bring the Earl Grey &amp; my <b>best</b> bluff.</body></html><time ms="1768083301000" xmlns="google:timestamp"/></cli:message><cli:message to="picard@enterprise.starfleet" iconset="classic" from="riker@enterprise.starfleet" int:cid="1701" int:sequence-no="3" int:time-stamp="1768083330000" xmlns:cli="jabber:client" xmlns:int="google:internal"><cli:body>Then I'll raise.</cli:body><time ms="1768083330000" xmlns="google:timestamp"/></cli:message></con:conversation>
+--boundary-ten-forward
+Content-Type: text/html; charset=utf-8
+
+<div><span style="font-weight:bold">riker</span>: Poker in my quarters at 2100, Captain. Data is dealing.</div><div><span style="font-weight:bold">me</span>: I'll bring the Earl Grey &amp; my <b>best</b> bluff.</div><div><span style="font-weight:bold">riker</span>: Then I'll raise.</div>
+--boundary-ten-forward--

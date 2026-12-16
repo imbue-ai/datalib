@@ -7,6 +7,7 @@ import {
   dateCopyText,
   dateMenu,
   dateText,
+  listDateText,
   dateTitle,
   datesInText,
   dayQuery,
@@ -14,6 +15,7 @@ import {
   fittingDateCell,
   millisDateCell,
   shortDateTexts,
+  decorateChatDays,
   decorateDates,
   parseStamp,
   rangeEndText,
@@ -29,6 +31,7 @@ function inZone(name: string): TimeView {
 }
 
 const VIENNA = inZone("Europe/Vienna");
+const UTC_VIEW = inZone("UTC");
 const NOW = Date.parse("2026-04-18T10:05:00Z");
 
 function stamp(datetime: string): Stamp {
@@ -44,8 +47,20 @@ describe("what a datetime names", () => {
       ms: Date.parse("2026-04-15T10:05:00Z"),
       offsetMin: -240,
     });
-    expect(parseStamp("2026-04-15T10:05:00.000Z")).toMatchObject({ offsetMin: 0 });
+    expect(parseStamp("2026-04-15T10:05:00.000+00:00")).toMatchObject({ offsetMin: 0 });
     expect(parseStamp("2026-04-15")).toEqual({ kind: "day", year: 2026, month: 4, day: 15 });
+  });
+
+  /** A render writes `Z` where the source names no clock (RFC 9557);
+   *  read as UTC's clock, "as written" showed every such message in UTC. */
+  it("reads Z, and RFC 3339's -00:00, as an instant with no clock of its own", () => {
+    for (const unknown of ["2026-04-15T10:05:00Z", "2026-04-15T10:05:00-00:00"]) {
+      expect(parseStamp(unknown)).toEqual({
+        kind: "instant",
+        ms: Date.parse("2026-04-15T10:05:00+00:00"),
+        offsetMin: null,
+      });
+    }
   });
 
   it("refuses what a render does not write", () => {
@@ -131,6 +146,15 @@ describe("the view a date is read in", () => {
     expect(dateCopyText(stamp("2026-04-15T18:35:00+05:30"), view)).toBe(
       "Wed, Apr 15, 2026, 18:35 GMT+5:30",
     );
+  });
+
+  it("reads a stamp with no clock on this computer's as written, and any zone picked", () => {
+    const unknown = stamp("2026-04-15T10:05:00Z");
+    expect(dateText(unknown, { ...DEFAULT_VIEW, zone: WRITTEN })).toBe(
+      dateText(unknown, { ...DEFAULT_VIEW, zone: LOCAL }),
+    );
+    expect(dateText(unknown, VIENNA)).toBe("Wed, Apr 15, 2026, 12:05");
+    expect(dateText(unknown, inZone("UTC"))).toBe("Wed, Apr 15, 2026, 10:05");
   });
 
   it("writes ISO days and a 12-hour clock when asked", () => {
@@ -319,5 +343,76 @@ describe("a log's date", () => {
     expect(millisDateCell(at, NOW, VIENNA).querySelector(".chip-ltr")?.textContent).toBe(
       "2026-09-22 14:07:47.190",
     );
+  });
+});
+
+describe("a chat's day dividers", () => {
+  const chat = (stamps: string[]) => {
+    const root = document.createElement("div");
+    root.innerHTML = stamps
+      .map(
+        (t, i) =>
+          `<div class="msg msg--chat" data-section-uuid="m${i}">` +
+          `<h2><time class="msg-ts" datetime="${t}">${t}</time></h2></div>`,
+      )
+      .join("");
+    return root;
+  };
+  const dividers = (root: HTMLElement) =>
+    Array.from(root.children).map((el) =>
+      el.classList.contains("day-divider")
+        ? `— ${el.textContent} —`
+        : el.getAttribute("data-section-uuid"),
+    );
+
+  /** Where one day ends is the reader's clock's: 23:30 UTC is already the
+   *  next day in Vienna, so the divider moves with the view. */
+  it("divides a chat where the day changes in the view's zone", () => {
+    const root = chat(["2369-05-28T20:00:00Z", "2369-05-28T23:30:00Z", "2369-05-29T08:00:00Z"]);
+    decorateChatDays(root, inZone("UTC"));
+    expect(dividers(root)).toEqual([
+      "— Wednesday, May 28, 2369 —",
+      "m0",
+      "m1",
+      "— Thursday, May 29, 2369 —",
+      "m2",
+    ]);
+    decorateChatDays(root, VIENNA);
+    expect(dividers(root)).toEqual([
+      "— Wednesday, May 28, 2369 —",
+      "m0",
+      "— Thursday, May 29, 2369 —",
+      "m1",
+      "m2",
+    ]);
+  });
+
+  it("leaves a document that is no chat alone", () => {
+    const root = chat(["2369-05-28T20:00:00Z"]);
+    root.firstElementChild!.classList.remove("msg--chat");
+    decorateChatDays(root, inZone("UTC"));
+    expect(root.querySelector(".day-divider")).toBeNull();
+  });
+});
+
+describe("a list row's date", () => {
+  /** "214 years ago" on every row of a search told no two rows apart. */
+  it("is the date itself once it is more than a day old", () => {
+    expect(listDateText("1812-12-28T10:00:00+00:00", NOW, UTC_VIEW)).toBe("Dec 28, 1812, 10:00");
+    expect(listDateText("2026-04-10T10:00:00Z", NOW, UTC_VIEW)).toBe("Fri, Apr 10, 10:00");
+  });
+
+  it("is how long ago within the last day", () => {
+    expect(listDateText("2026-04-18T07:05:00Z", NOW, UTC_VIEW)).toBe("3 hours ago");
+  });
+
+  it("is a day for a day, and its distance from T0 while one is set", () => {
+    expect(listDateText("1812-12-28", NOW, UTC_VIEW)).toBe("Mon, Dec 28, 1812");
+    const fromT0: TimeView = { ...UTC_VIEW, t0: { ms: NOW, offsetMin: 0 } };
+    expect(listDateText("2026-04-18T10:06:05Z", NOW, fromT0)).toBe("+1:05.000");
+  });
+
+  it("keeps what it cannot read", () => {
+    expect(listDateText("yesterday", NOW, UTC_VIEW)).toBe("yesterday");
   });
 });

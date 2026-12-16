@@ -14,9 +14,9 @@ use std::fmt::Write as _;
 use axum::extract::State;
 use axum::http::header;
 use axum::response::IntoResponse;
-use datalib_dag::supervisor::record::StepRecord;
-use datalib_dag::supervisor::tick::StateKind;
-use datalib_runs::MetricRow;
+use datalib_runs::MetricValue;
+use datalib_supervisor_store::record::StepRow;
+use datalib_supervisor_store::state::StateKind;
 use strum::VariantArray;
 
 use crate::usage::OutputStorage;
@@ -70,12 +70,15 @@ pub struct StepEntry {
 pub struct Inputs<'a> {
     pub steps: &'a [StepEntry],
     /// The newest value of every series, across runs.
-    pub metrics: &'a [MetricRow],
-    pub records: &'a BTreeMap<String, StepRecord>,
+    pub metrics: &'a [MetricValue],
+    pub records: &'a BTreeMap<String, StepRow>,
     pub trees: &'a [OutputStorage],
     pub root_bytes: u64,
     pub disk: &'a crate::disk_free::DiskFree,
     pub applets: &'a BTreeMap<String, crate::applet_memory::Reading>,
+    /// What the statements of each process the server can see did, by
+    /// name: its own (`datalib-http`) and each applet's (`applet:<id>`).
+    pub sql: &'a BTreeMap<String, datalib_sql_work::ByTag>,
 }
 
 /// A name as Prometheus allows one: `[a-zA-Z_:][a-zA-Z0-9_:]*`, anything
@@ -172,7 +175,7 @@ pub fn families(inputs: &Inputs<'_>) -> Vec<Family> {
         add(
             format!("datalib_step_{}", metric_name(&m.name)),
             format!(
-                "`{}` as a datalib step reported it: its newest value, from the last run it \
+                "`{}` as a Datalib step reported it: its newest value, from the last run it \
                  reported in.",
                 m.name
             ),
@@ -297,6 +300,25 @@ pub fn families(inputs: &Inputs<'_>) -> Vec<Family> {
             );
         }
     }
+    for (process, by) in inputs.sql {
+        for s in datalib_sql_work::series(by) {
+            let mut labels = vec![("process".to_string(), process.clone())];
+            labels.extend(s.labels.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            add(
+                format!("datalib_{}", s.name),
+                format!(
+                    "`{}` of a process the server runs, by the statement's name: since the \
+                     process started.",
+                    s.name
+                ),
+                Kind::Counter,
+                Sample {
+                    labels,
+                    value: s.value as f64,
+                },
+            );
+        }
+    }
     out.into_values().collect()
 }
 
@@ -331,10 +353,10 @@ pub fn render(families: &[Family]) -> String {
     out
 }
 
-pub async fn get_metrics(State(s): State<AppState>) -> impl IntoResponse {
+pub async fn get_metrics(State(s): State<AppState>) -> Result<impl IntoResponse, crate::Refusal> {
     let config_path = s.config_path();
     let text = std::fs::read_to_string(&config_path).unwrap_or_default();
-    let steps: Vec<StepEntry> = datalib_dag::written::entries_as_written(&text)
+    let steps: Vec<StepEntry> = datalib_config::written::entries_as_written(&text)
         .map(|w| {
             w.steps
                 .into_iter()
@@ -345,10 +367,12 @@ pub async fn get_metrics(State(s): State<AppState>) -> impl IntoResponse {
                 .collect()
         })
         .unwrap_or_default();
-    let metrics = datalib_runs::latest_metrics(&s.root).await;
-    let records = match s.sync.mailbox().await {
+    let metrics = datalib_runs::latest_metrics(&s.root)
+        .await
+        .map_err(crate::unread)?;
+    let records = match s.sync.supervisor_store().await {
         Ok(store) => store
-            .load_record()
+            .load_state()
             .await
             .map(|r| r.steps)
             .unwrap_or_default(),
@@ -366,6 +390,13 @@ pub async fn get_metrics(State(s): State<AppState>) -> impl IntoResponse {
         .free
         .snapshot(crate::disk_free::floor_of(&config_path))
         .await;
+    let mut sql: BTreeMap<String, datalib_sql_work::ByTag> = s
+        .applets
+        .sql_work()
+        .into_iter()
+        .map(|(id, by)| (format!("applet:{id}"), by))
+        .collect();
+    sql.insert("datalib-http".to_string(), datalib_sql_work::totals());
     let body = render(&families(&Inputs {
         steps: &steps,
         metrics: &metrics,
@@ -374,16 +405,17 @@ pub async fn get_metrics(State(s): State<AppState>) -> impl IntoResponse {
         root_bytes: storage.root.bytes,
         disk: &disk,
         applets: &s.applets.memory(),
+        sql: &sql,
     }));
-    ([(header::CONTENT_TYPE, CONTENT_TYPE)], body)
+    Ok(([(header::CONTENT_TYPE, CONTENT_TYPE)], body))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn metric(step: &str, name: &str, labels: &str, value: i64) -> MetricRow {
-        MetricRow {
+    fn metric(step: &str, name: &str, labels: &str, value: i64) -> MetricValue {
+        MetricValue {
             step: step.into(),
             name: name.into(),
             labels: labels.into(),
@@ -392,7 +424,7 @@ mod tests {
         }
     }
 
-    fn scrape(metrics: &[MetricRow]) -> String {
+    fn scrape(metrics: &[MetricValue]) -> String {
         let steps = [
             StepEntry {
                 id: "slack/ingest".into(),
@@ -418,7 +450,56 @@ mod tests {
                     peak_rss_bytes: 700,
                 },
             )]),
+            sql: &BTreeMap::from([(
+                "applet:search".to_string(),
+                BTreeMap::from([(
+                    "search_index.read.rank_documents_by_words".to_string(),
+                    datalib_sql_work::TagWork {
+                        runs: 3,
+                        rows: 30,
+                        rows_scanned: 900,
+                        micros: 1_500,
+                        loops: BTreeMap::from([(
+                            "SEARCH search_terms USING INDEX terms_by_value (value=?)".to_string(),
+                            900,
+                        )]),
+                        ..Default::default()
+                    },
+                )]),
+            )]),
         }))
+    }
+
+    /// A statement's work is served under its process and its name, each
+    /// loop under the index it read: what a person looking for a slow
+    /// statement charts.
+    #[test]
+    fn a_statements_work_is_served_by_its_process_and_name() {
+        let text = scrape(&[]);
+        let of = r#"process="applet:search",sql="search_index.read.rank_documents_by_words""#;
+        assert!(
+            text.contains("# TYPE datalib_sql_runs_total counter\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("datalib_sql_runs_total{{{of}}} 3\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("datalib_sql_rows_scanned_total{{{of}}} 900\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("datalib_sql_microseconds_total{{{of}}} 1500\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "datalib_sql_loop_rows_scanned_total{{{of},loop=\"SEARCH search_terms USING INDEX \
+                 terms_by_value (value=?)\"}} 900\n"
+            )),
+            "{text}"
+        );
     }
 
     fn disk() -> crate::disk_free::DiskFree {
@@ -473,8 +554,8 @@ mod tests {
         }
     }
 
-    /// The disk the root lives on, and the floor the loop holds steps
-    /// under, so an alert can fire before syncs stop rather than after.
+    /// The disk the root lives on, and the floor under which the loop
+    /// starts no step, so an alert can fire before syncs stop rather than after.
     #[test]
     fn the_disk_and_its_floor_are_gauges() {
         let text = scrape(&[]);
@@ -541,7 +622,7 @@ mod tests {
         }];
         let records = BTreeMap::from([(
             "s".to_string(),
-            StepRecord {
+            StepRow {
                 state: Some(StateKind::Running),
                 last_success_at: Some("2026-09-30T10:00:00.000000+00:00".into()),
                 ..Default::default()
@@ -555,6 +636,7 @@ mod tests {
             root_bytes: 0,
             disk: &disk(),
             applets: &BTreeMap::new(),
+            sql: &BTreeMap::new(),
         }));
         assert!(
             text.contains("datalib_step_state{step=\"s\",state=\"running\"} 1\n"),

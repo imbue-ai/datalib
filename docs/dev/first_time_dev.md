@@ -1,6 +1,6 @@
-# Project Data Liberation ✊ - First-time dev guide
+# Datalib (Project Data Liberation ✊) — first-time dev guide
 
-This guide is for people who want to **build and hack on** datalib. If you
+This guide is for people who want to **build and hack on** Datalib. If you
 just want to *run* the released tools against your own data, start with the
 [**first-time user guide**](../user/first_time_user.md) instead.
 
@@ -11,18 +11,22 @@ just want to *run* the released tools against your own data, start with the
 # build driver (it also answers to `bazel`).
 brew install bazelisk
 
-# That is all: Node, qmd and latchkey are Bazel inputs, so the build
+# Only to run a script from `scripts/` or `tools/` by hand: `uv`, which runs
+# it on the Python the repo pins. The build and the tests do not use it.
+brew install uv
+
+# That is all: Node and latchkey are Bazel inputs, so the build
 # needs nothing in your home directory. The binaries shell out to
-# latchkey and qmd through a staged `runtime/` tree (the dev launchers
+# latchkey through a staged `runtime/` tree (the dev launchers
 # stage one; see "Re-run ingestion" below), never through a host Node.
-# A sync's first `embed` step fetches the pinned embedding model,
-# sha256-verified, into qmd's cache (`~/.cache/qmd/models`).
+# A sync's first `embed` fetches the pinned embedding model,
+# sha256-verified, into the models folder (`~/.cache/datalib/models`).
 ```
 
 ### Linux iteration via devcontainer
 
-If you're debugging a Linux-only build issue (e.g. one the macOS host masks
-because clang is more permissive than gcc), `.devcontainer/` ships the
+If you're debugging a Linux-only build issue (glibc, GNU tools, the
+hermetic LLVM toolchain Linux builds with), `.devcontainer/` ships the
 Ubuntu image CI runs `bazel test //...` in. Open in VS Code via
 "Reopen in Container", or from the CLI:
 
@@ -34,38 +38,84 @@ devcontainer exec --workspace-folder . bazelisk build //datalib/backend:dist -c 
 Caches (bazel output base, disk cache, npm cache) live in named volumes
 so rebuilds aren't cold.
 
+### Claude Code cloud environments
+
+A Claude Code session on the web runs in a VM built from Anthropic's
+Ubuntu 24.04 image, which cannot be swapped for ours. What it lacks is
+installed by [`scripts/cloud_env_setup.sh`](../../scripts/cloud_env_setup.sh):
+bazelisk and the few packages the devcontainer adds. In the
+environment's settings on claude.ai/code:
+
+- **Setup script**: paste that file's text. The VM is snapshotted after
+  it runs, and the snapshot is reused until the pasted text changes, so
+  a change to the file reaches the environment only when it is pasted
+  again.
+- **Network access**: Limited, with "Allow package managers" on, and
+  these added to the allowed domains: `bcr.bazel.build`,
+  `releases.bazel.build`, `mirror.bazel.build`, `nodejs.org`,
+  `huggingface.co`, `*.huggingface.co`, `*.hf.co`, and
+  `imbue.buildbuddy.io` for the cache. GitHub, crates.io, PyPI, npm and
+  `static.rust-lang.org` are allowed already. The list comes from the
+  URLs in `MODULE.bazel` and its lockfile. A fetch that fails naming
+  another host means that host belongs on the list.
+- **Environment variables**: `BUILDBUDDY_API_KEY=<your key>`, for the
+  contributor cache. At the start of every session the SessionStart hook
+  in [`.claude/settings.json`](../../.claude/settings.json) runs
+  [`scripts/cloud_session_start.sh`](../../scripts/cloud_session_start.sh),
+  which writes `.bazelrc.user` from it the way CI's `prepare-bazel`
+  does. Bazel reads that file from the checkout it runs in, so the hook
+  also links it into every git worktree of the checkout: those there
+  when the session starts, and through git's post-checkout hook
+  ([`scripts/worktree_bazelrc_user.sh`](../../scripts/worktree_bazelrc_user.sh))
+  each one `git worktree add` makes later. Without the variable the
+  hook does nothing, and the first build in a session compiles
+  everything on the VM's 4 vCPUs.
+
+**Keep an environment that holds a key to yourself.** Anyone who uses
+an environment can read its variables. One you create is personal; the
+"Who can use it" row is what shares it with the whole organization, so
+leave it alone. Inside the VM the key is as exposed as on a laptop: any
+build script can read `.bazelrc.user`
+([`security_posture.md`](security_posture.md)).
+
+The VM has about 4 vCPUs, 16 GB of memory and 30 GB of disk. The hook
+turns bazel's local disk cache off, since BuildBuddy is the cache and
+the disk is small.
+`//datalib/ui:e2e_test` needs Playwright's browsers, which the script
+does not install.
+
 ## What's in the repo
 
 Two coupled projects that mirror personal data into a queryable local store:
 
 - **`datalib/backend/`** — Rust workspace that downloads + ingests LLM
-  chat exports and other sources (Claude, ChatGPT, Slack, GitHub, GitLab,
-  Notion, and more — see the [README](../../README.md) table) into a
-  doltlite DB, renders one Markdown file per conversation, builds a qmd
-  search index, and serves the result over axum / Tauri.
+  chat exports and other sources (Claude, ChatGPT, Slack, GitHub,
+  GitLab, Notion, and more — see the [README](../../README.md) table)
+  into a doltlite DB, renders it, indexes it for search, and serves the
+  result over axum / Tauri.
 - **`datalib/ui/`** — Vue 3 UI that searches and views the mirrored
   data, packaged as a Tauri desktop app and a Docker image.
 
+Where each crate and directory is, and what belongs in it:
+[`AGENTS.md`](../../AGENTS.md) §"Repo layout".
+
+## Finding your way around the code
+
+Search with `git grep`: it reads the whole tree in well under a second,
+so the repo carries no search index. Every Rust crate opens with a `//!`
+header saying what it is for, and [AGENTS.md](/AGENTS.md#repo-layout) has
+the command that lists them all.
+
+For "go to definition" and "find references" in an editor, rust-analyzer
+needs a project file, since Bazel has no `Cargo.toml` per crate:
+
+```sh
+bazelisk run @rules_rust//tools/rust_analyzer:gen_rust_project -- //datalib/backend/...
 ```
-.
-├── MODULE.bazel              Bzlmod root
-├── BUILD.bazel               :all_tests aggregator, :precommit, :lint
-├── docs/                     dev/ architecture notes · user/ guides + config_examples
-├── tests/fixtures/           the TNG fixture pipeline (the ingested_tng genrule)
-└── datalib/
-    ├── backend/              Rust crates (Bazel); Cargo.toml lists their third-party deps
-    │   ├── schema/           render schema: grid_rows / edges / markdowns structs
-    │   ├── app_schema/       app-state schema: feedback / disk usage / remote media / runs
-    │   ├── core/             the app stores + deeplink grammar
-    │   ├── etl/              shared ingest machinery; etl/render/ the render framework
-    │   ├── etl/providers/*/  per-provider ingest / render / config crates
-    │   ├── qmd_indexer/      the qmd index's operations, over qmd's SDK
-    │   ├── dag/              datalib-dag DAG runner (sync orchestrator)
-    │   ├── datalib_step/     datalib-step built-in step commands
-    │   └── http/             axum binary
-    ├── ui/                   Vue 3 + Vite + Pinia + Vue Router + Vitest
-    └── tauri/                Tauri shell (out of Bazel)
-```
+
+It writes `rust-project.json` at the repo root, which git ignores. The
+first run builds what the crates need and takes minutes. Run it again
+after adding a crate or changing a `deps`.
 
 ## Building & testing
 
@@ -83,17 +133,7 @@ tests pass?", and the disk cache (`--disk_cache` in `.bazelrc`) is
 content-addressed and shared across every checkout on your machine — two
 clones of this repo at different paths get the same cache hits, and your
 second invocation only re-executes what your changes actually touched.
-Skipping Bazel skips that cache.
-
-Runs:
-- Rust unit tests (`//datalib/backend/{schema,core,etl,http}:*_unittests`)
-- Cross-language deeplink fixture test (Rust loads the same JSON the Vitest
-  suite loads, asserting both implementations agree)
-- Playwright e2e suite (`//datalib/ui:e2e_test`) — not hermetic: under
-  `bazel test` it runs from the `rules_js`-linked `node_modules` and a
-  Bazel-managed Node, but the browsers come from Playwright's cache under
-  `$HOME` (`env_inherit = HOME`), fetched on demand. That is why it is
-  tagged `requires-network` + `no-sandbox` — see [`testing.md`](testing.md).
+What runs, and which parts are not hermetic: [`testing.md`](testing.md).
 
 ### Quickest first run (no data root needed)
 
@@ -101,9 +141,12 @@ Runs:
 It materializes a one-shot data root from the checked-in TNG fixtures
 (`//tests/fixtures:ingested_tng`) into a tmpdir and points the backend at it,
 so you can eyeball the grid without a real on-disk root or any credentials.
-The root has the contacts app too, starting empty, so a chip can be linked
-to a contact. Every source in it is render-only: browsing and search work,
-and syncing a source fails on its missing raw store.
+The root has the contacts app too, holding what Picard curated
+(`tests/fixtures/curated/`); every edit goes with the tmpdir. Syncing
+works too: the sources that read files read a copy kept in the root, and
+the ones that stand in for a web service keep what they already
+downloaded ([`tests/fixtures/README.md`](../../tests/fixtures/README.md)
+§"Start here").
 
 ```sh
 bazelisk run //datalib:dev_tng
@@ -112,6 +155,20 @@ bazelisk run //datalib:dev_tng
 `:dev_perseus` is the same shape, but bootstraps from the in-crate Perseus
 tiny fixture (Thucydides 1.1, both languages) so you can exercise the
 bilingual `edges` UI.
+
+### Run the desktop app
+
+The desktop app is the main way to use Datalib. To build it from this
+checkout and launch it (macOS):
+
+```sh
+./run-app.sh                     # a folder picker chooses the library
+./run-app.sh ~/Datalib/Default.datalib   # open this library directly
+```
+
+It Bazel-builds the bundled binaries, builds the Tauri shell in
+`datalib/tauri/` and opens the `.app`. A rebuild with nothing changed
+takes seconds. More in [`datalib/tauri/README.md`](../../datalib/tauri/README.md).
 
 ### Launch the dev UI against your own data
 
@@ -129,8 +186,9 @@ specific ports with `DATALIB_PORT` (Vite) and `DATALIB_BIND`
 (backend). Ctrl-C tears both down.
 
 The data root is the positional arg to `bazelisk run //datalib:dev` (or
-`:serve`), else `~/Datalib/Default`, the library the desktop app opens
-first; `dev_library_root` in
+`:serve`), else `~/Datalib/Default.datalib`, the library the desktop
+app makes first (or `~/Datalib/Default`, where an earlier build made it
+without the extension); `dev_library_root` in
 `datalib/dev_lib.sh` is where both launchers decide it. It is the
 *directory*, not the config file: `datalib-http` takes it as a required
 positional and reads `<root>/config.toml` from inside it.
@@ -180,16 +238,11 @@ readable without a token — they're what tells an agent how to get one.
 
 ### Re-run ingestion
 
-Ingestion is a DAG of subprocess steps orchestrated by `datalib-dag`
-(`//datalib/backend/dag:datalib_dag_bin`), which reads the data root's
+Ingestion is a DAG of steps. `datalib-pipeline`
+(`//datalib/backend/dag:datalib_pipeline_bin`) reads the data root's
 `config.toml` (the `[[groups]]` + `[[steps]]` format) and runs each step
-as a subprocess. Datalib's own steps write `command = "datalib-step"`
-(`//datalib/backend/datalib_step:datalib_step`), which
-reads its function and its group's type from the environment — `ingest`
-brings a source's data into its raw store, `render_markdown` renders
-markdown + its store, and `grid_index` loads every render store into
-`<root>/unified_document_index/grid_index/db.doltlite_db`. Several provider
-crates also build a standalone `<p>_ingest` binary. See
+as a subprocess. Datalib's own steps write `command = "datalib-step run
+<function> <type>"` (`//datalib/backend/datalib_step:datalib_step`). See
 [`step_protocol.md`](step_protocol.md) for the step contract and
 [`datalib/backend/dag/README.md`](../../datalib/backend/dag/README.md)
 for the runner's rules.
@@ -201,16 +254,39 @@ machine:
 
 ```sh
 bazelisk build //datalib/backend:bin
-bazel-bin/datalib/backend/bin/datalib-dag ~/datalib/config.toml
+bazel-bin/datalib/backend/bin/datalib-pipeline sync ~/datalib
 ```
 
-No `--binary-dir` is needed: `datalib-dag` puts its own directory at the
-front of every step's `PATH`, so `datalib-step` is found beside it. Add
-`--sync <step-id>[,<step-id>…]` to run those steps and what is
-downstream of them.
+No `--binary-dir` is needed: `datalib-pipeline` puts its own directory at the
+front of every step's `PATH`, so `datalib-step` is found beside it. Name
+step ids after the root to run those steps and what is downstream of
+them.
 
-A sync also spawns `latchkey` and `qmd`, which the binaries run from a
-`runtime/` tree (Node plus both package trees, lockfile-pinned by
+### One source's download, with no config
+
+There is no per-provider download program: `datalib-step` is the one,
+and it runs without the runner too. Give it the environment the runner
+would, with the step's params as JSON, and the data root as its working
+directory. For a Lightroom catalog:
+
+```sh
+bin=$PWD/bazel-bin/datalib/backend/bin
+mkdir -p ~/lr-root && cd ~/lr-root
+DATALIB_DAG_DATA_ROOT=$PWD DATALIB_DAG_STEP=lightroom/ingest \
+DATALIB_DAG_PARAMS='{"catalog": {"path": "/Users/me/Pictures/Catalog.lrcat"}}' \
+  $bin/datalib-step run ingest lightroom
+```
+
+The params are the step's `[steps.params]` table as JSON (each
+provider's `INGEST.md` shows its table). The store lands where a sync
+would put it, here `lightroom/ingest/entities.doltlite_db`, committed.
+What a hand run gives up, and how to stop one without losing what it
+fetched: [`step_protocol.md`](step_protocol.md) §"Running
+`datalib-step` by hand". Use a root no app is serving; on one the app
+serves, `datalib-pipeline sync <config> <step>` is the way.
+
+A sync also spawns `latchkey`, which the binaries run from a
+`runtime/` tree (Node plus latchkey's package tree, lockfile-pinned by
 Bazel) found beside themselves or through `DATALIB_RUNTIME_DIR` — a
 release install fetches it instead, see `runtime_fetch.md`. The
 `bazel run //datalib:serve|dev|dev_tng` launchers stage one for you;
@@ -219,64 +295,43 @@ for a hand-run binary, stage it once and point at it:
 ```sh
 scripts/stage_runtime.sh ~/.cache/datalib/staged-runtime
 export DATALIB_RUNTIME_DIR=~/.cache/datalib/staged-runtime
+export DATALIB_CHILD_ENV=DATALIB_RUNTIME_DIR
 ```
 
-Without a tree the spawn fails with a message naming the fixes. One of
-them, `DATALIB_ALLOW_NPX=1`, runs the tool through `npx -y` from the
-live registry instead — a dev-only escape hatch that warns once per
-process per package, because the transitive packages are unpinned and
-their install scripts run.
+The second line hands the variable on to each step: the runner gives a
+step only the variables it lists, and this one only where
+`DATALIB_CHILD_ENV` names it. Without a tree the spawn fails with a
+message naming the fixes; there is no fallback to `npx` or to a
+`latchkey` on the host.
 
-### QMD search index (default-on, incremental)
+### Search index (default-on, incremental)
 
-Three kinds of step build the qmd search index. Each source's
-`keyword_index` registers the source's qmd collection and brings its
-keyword index in line with its rendered tree; its `embed` embeds what
-that collection is missing, after putting the pinned, sha256-verified
-embedding model in place through `datalib_qmd_models`, so qmd never
-fetches a model itself. `unified_document_index/qmd_aggregator` reads every
-source's pair, so it runs after them: it retires the collection of any
-source it does not name and reports what each holds. All three drive qmd's
-SDK from the staged runtime tree (above) through
-`datalib/backend/qmd_indexer/`, with
-`XDG_CACHE_HOME=<root>/unified_document_index/qmd_aggregator`, so the one index lands
-at `<root>/unified_document_index/qmd_aggregator/qmd/index.sqlite` (each collection
-scans `<root>` with the `<group>/render_markdown/**/*.md` mask),
-alongside the per-source `<group>/render_markdown/` trees and
-`unified_document_index/grid_index/db.doltlite_db`. This is what the search bar's
-Words and Meaning tabs read (see `datalib/backend/unified_document_index/src/qmd/`).
+What fills it and how it stays incremental:
+[`datalib/backend/search_index`](../../datalib/backend/search_index/README.md).
+What matters when you run it from a checkout:
 
-Design notes:
-
-- **Incremental**. qmd's `documents` table is unique on `(collection,
-  path)` and records each file's content hash, and `content_vectors` is
-  keyed by that hash, so a re-run only
-  rechunks files whose bytes changed and only re-embeds content hashes with
-  no existing vector row. Deletes are detected (rows marked `active=0`) and
-  orphaned content is cleaned.
-- **First run is slow** — embedding all chunks for a fresh `<root>` takes
-  several minutes on CPU (a one-time cost, roughly 5–10 minutes per thousand
-  unembedded chunks). Each `embed` step reports its progress in bytes; an
-  embed is resumable, so stopping and re-running is safe, and turning one
-  source's `embed` off leaves the rest running. Once the backlog drains,
-  re-runs are no-ops (a couple of seconds).
-- **Models cache**: qmd's embedding model (~300 MB) is shared across data
-  roots via a symlink at `<root>/unified_document_index/qmd_aggregator/qmd/models ->
-  ~/.cache/qmd/models` (qmd's own default, `$XDG_CACHE_HOME/qmd/models`
-  when that is set, so a standalone `qmd` run shares the same cache).
-  Override with `datalib-step --models-dir`; `datalib-step pull-models`
-  fetches them ahead of time.
+- **The first run is slow**: embedding every chunk of a fresh root takes
+  minutes on CPU. An embed is resumable, so stopping and re-running is
+  safe, and turning one source's `embed` off leaves the rest running.
+- **Models folder**: the embedding model (~310 MB) and its image
+  projector (~555 MB) are shared across data roots in
+  `~/.cache/datalib/models` (`$XDG_CACHE_HOME/datalib/models` when that
+  is set), each at `<repo>/<revision>/<file>`. `DATALIB_MODELS_DIR`
+  names another folder. The runner downloads each before the first run
+  of a step whose `--prepare` names it, and `datalib-step pull-models`
+  downloads both ahead of time.
 
 ### Manual integration tests (live provider APIs)
 
-Several provider crates ship a `*_live` snapshot test that hits the real
-service API through `latchkey`:
-`//datalib/backend/etl/providers/claude:claude_live`, plus the
-sibling `chatgpt_live`, `github_live`, `gitlab_live` and `notion_live`
-targets. Each downloads a small known fixture (e.g. one conversation),
-then asserts a curated stable view against committed
-[insta](https://insta.rs) snapshots. `email:gmail_live` is the one that
-does not: it downloads and checks the store it wrote, with no golden.
+Several provider crates ship a `*_live` target that hits the real
+service API through `latchkey` (`git grep -n 'name = ".*_live"' --
+'*.bazel'` lists them). `claude_live`, `chatgpt_live`, `github_live`,
+`gitlab_live` and `notion_live` each download a small known fixture
+(e.g. one conversation), then assert a curated stable view against
+committed [insta](https://insta.rs) snapshots. The others
+(`calendar_live`, `contacts_live`, `discord_live`, `email:gmail_live`,
+`google_chat_live`, `google_drive_live`, `granola_live`,
+`todoist_live`) check what they downloaded with no golden.
 They are `bazel run` targets, not tests, so `bazel test //...` never
 runs them. They need `latchkey` creds for the service and
 `LATCHKEY_CURL` pointing at the router curl (which hands
@@ -304,23 +359,23 @@ goldens").
 Row shapes are plain Rust structs — no codegen. To add or change a column,
 edit the struct directly:
 
-- render-schema tables (`grid_rows` / `edges` / `markdowns`) in
+- render-schema tables (`datalib_nodes` / `edges` / `node_renders`) in
   `datalib/backend/schema/src/`,
-- app-state tables (`feedback` / `disk_usage` / `disk_free` / `remote_media` and the
+- app-state tables (`disk_usage` / `disk_free` / `remote_media` and the
   run store's) in `datalib/backend/app_schema/src/`.
 
 Give each field a `#[col(sql = "…")]` portable type;
 `#[derive(PortableTable)]` (in `datalib/backend/etl/macros`) produces
 the matching `CREATE TABLE` DDL (and `COLUMNS` / `TABLES` metadata) at
 compile time. Columns computed at load time (e.g.
-`grid_rows.created_at_utc`) are declared with
+`datalib_nodes.created_at_utc`) are declared with
 `#[derived(name = "…", sql = "…")]` on the field they trail.
 
 What a shape change does to a store that already exists, and how to
 migrate one, is in
 [`datalib/backend/etl/README.md`](../../datalib/backend/etl/README.md)
-§ "Schema self-healing" and § "The migration ladder"; a new `grid_rows`
-column has its own checklist in [`grid_rows.md`](grid_rows.md).
+§ "Schema self-healing" and § "The migration ladder"; a new `datalib_nodes`
+column has its own checklist in [`datalib_nodes.md`](datalib_nodes.md).
 
 ## Version policy: 7-day burn-in
 
@@ -339,7 +394,9 @@ which applies the same 7-day burn-in.
 
 ## What Bazel does not own
 
-- The Tauri shell and its bundler (`pnpm tauri` / `cargo tauri`); only
-  `datalib/tauri/src/launcher.rs` is compiled under Bazel, to run its tests.
+- The Tauri shell and its bundler (`pnpm tauri` / `cargo tauri`); Bazel
+  compiles only the shell's files that are kept free of `tauri`, to run
+  their tests ([`datalib/tauri/README.md`](../../datalib/tauri/README.md)
+  names them).
 - The Docker image, built from the release tarball
   ([`docker.md`](docker.md)).

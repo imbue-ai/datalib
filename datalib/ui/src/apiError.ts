@@ -14,6 +14,13 @@ export class ApiError extends Error {
   }
 }
 
+/// A 503 is the server saying "not now": an applet answers one while an
+/// upgrade rebuilds the store it reads (AGENTS.md §"While an upgrade runs,
+/// the app may show less"). Shown as any failure is, but logged at `info`.
+export function isNotNow(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 503;
+}
+
 export function errorDetail(body: string): string {
   const text = body.trim();
   try {

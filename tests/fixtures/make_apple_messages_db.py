@@ -16,6 +16,10 @@ the daemon bookkeeping `skip_churn` drops. What the tests need from it:
     and one old-style row with `text` set and no `attributedBody`,
   * a body longer than 127 bytes, so the archive's two-byte length
     prefix (`0x81 lo hi`) is exercised,
+  * a body archived as an NSMutableAttributedString holding an
+    NSMutableString, which names two more classes first and so moves
+    the reference after `NSString` from 0x94 to 0x95 — once on a
+    message and once on a tapback, the two places a real database had it,
   * an attachment: its message's body is one U+FFFC, and the file is
     named through `message_attachment_join`,
   * tapbacks: rows whose `associated_message_type` is 2000–2005 (add)
@@ -36,6 +40,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from dataclasses import dataclass, field
 
 SCHEMA = [
     "CREATE TABLE _SqliteDatabaseProperties (key TEXT, value TEXT, UNIQUE(key))",
@@ -131,13 +136,28 @@ def ts_int(n: int) -> bytes:
     return b"\x82" + n.to_bytes(4, "little")
 
 
-def attributed_body(text: str) -> bytes:
+IMMUTABLE_HEAD = (
+    b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00"
+    b"\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01+"
+)
+
+# The same up to the string, but mutable. What a real database showed is
+# the class names and `NSString 01 95 84 01 2b`; the bytes between are
+# built by typedstream's rules, not copied from one.
+MUTABLE_HEAD = (
+    b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x19NSMutableAttributedString\x00"
+    b"\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92"
+    b"\x84\x84\x84\x0fNSMutableString\x01\x84\x84\x08NSString\x01\x95\x84\x01+"
+)
+
+
+def attributed_body(text: str, head: bytes = IMMUTABLE_HEAD) -> bytes:
     """The archive Messages writes: an NSAttributedString whose string is
-    `text` and whose one attribute run marks it as message part 0."""
+    `text` and whose one attribute run marks it as message part 0. The
+    attribute runs are the immutable archive's in both; nothing reads them."""
     body = text.encode("utf-8")
     return (
-        b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00"
-        b"\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01+"
+        head
         + ts_int(len(body))
         + body
         + b"\x86\x84\x02iI\x01"
@@ -171,7 +191,12 @@ GUID = {
     10: "A1B2C3D4-0010-4000-8000-000000000010",
     12: "A1B2C3D4-0012-4000-8000-000000000012",
     13: "A1B2C3D4-0013-4000-8000-000000000013",
+    14: "A1B2C3D4-0014-4000-8000-000000000014",
+    15: "A1B2C3D4-0015-4000-8000-000000000015",
 }
+
+# The messages whose bodies are archived mutable.
+MUTABLE_BODIES = {14, 15}
 
 LONG_BODY = (
     "Captain's log, supplemental. The away team reports that the settlement on "
@@ -188,6 +213,20 @@ MESSAGES = [
     (3, 1, 1, 0, 5, None, "\ufffc", 1, None, None),
     # Picard loves the picture.
     (4, 1, 0, 1, 6, None, "Loved an image", None, (2000, 3), None),
+    (14, 1, 0, 1, 7, None, "Number One, you have the bridge.", None, None, None),
+    # Riker likes it; this tapback's body is mutable too.
+    (
+        15,
+        1,
+        1,
+        0,
+        8,
+        None,
+        "Liked \u201cNumber One, you have the bridge.\u201d",
+        None,
+        (2001, 14),
+        None,
+    ),
     (5, 2, 2, 0, 30, None, "Query: shall I recalibrate the sensors?", None, None, None),
     (6, 2, 0, 1, 31, None, "Yes, Data.", None, None, None),
     # Riker likes Data's question, then takes it back.
@@ -228,7 +267,40 @@ ATTACHMENT = (
 )
 
 
-def insert_messages(con: sqlite3.Connection, messages: list) -> None:
+@dataclass
+class ChatDb:
+    """What a `chat.db` holds: the account, the handles, the chats and who
+    is in each, and the messages as `MESSAGES` lays them out, dated in
+    minutes after `t0` (nanoseconds since 2001-01-01). `wal_messages` are
+    written after the checkpoint, into `chat.db-wal` alone."""
+
+    account: str
+    t0: int
+    handles: list
+    chats: list
+    chat_handles: list
+    guid: dict
+    messages: list
+    wal_messages: list = field(default_factory=list)
+    attachments: list = field(default_factory=list)
+    mutable_bodies: set = field(default_factory=set)
+
+
+TNG = ChatDb(
+    account=ACCOUNT,
+    t0=T0,
+    handles=HANDLES,
+    chats=CHATS,
+    chat_handles=CHAT_HANDLES,
+    guid=GUID,
+    messages=MESSAGES,
+    wal_messages=MESSAGES_IN_WAL,
+    attachments=[ATTACHMENT],
+    mutable_bodies=MUTABLE_BODIES,
+)
+
+
+def insert_messages(con: sqlite3.Connection, db: ChatDb, messages: list) -> None:
     for (
         rowid,
         chat,
@@ -241,7 +313,7 @@ def insert_messages(con: sqlite3.Connection, messages: list) -> None:
         tapback,
         rename,
     ) in messages:
-        date = T0 + at * MINUTE
+        date = db.t0 + at * MINUTE
         con.execute(
             "INSERT INTO message (ROWID, guid, text, handle_id, attributedBody, service, "
             " account, date, is_from_me, is_read, cache_has_attachments, item_type, "
@@ -249,17 +321,24 @@ def insert_messages(con: sqlite3.Connection, messages: list) -> None:
             "VALUES (?, ?, ?, ?, ?, 'iMessage', ?, ?, ?, 1, ?, ?, ?, ?, ?)",
             (
                 rowid,
-                GUID[rowid],
+                db.guid[rowid],
                 text,
                 handle,
-                attributed_body(body) if body is not None else None,
-                ACCOUNT,
+                (
+                    attributed_body(
+                        body,
+                        MUTABLE_HEAD if rowid in db.mutable_bodies else IMMUTABLE_HEAD,
+                    )
+                    if body is not None
+                    else None
+                ),
+                db.account,
                 date,
                 from_me,
                 1 if attachment else 0,
                 2 if rename else 0,
                 rename,
-                f"p:0/{GUID[tapback[1]]}" if tapback else None,
+                f"p:0/{db.guid[tapback[1]]}" if tapback else None,
                 tapback[0] if tapback else 0,
             ),
         )
@@ -274,13 +353,13 @@ def insert_messages(con: sqlite3.Connection, messages: list) -> None:
             )
 
 
-def main(out_path: str) -> None:
+def main(out_path: str, content: ChatDb = TNG) -> None:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         db = os.path.join(tmp, "chat.db")
         con = sqlite3.connect(db)
         try:
-            write(con)
+            write(con, content)
             # Copied while the connection is open: closing it would
             # checkpoint the WAL into the main file and delete it.
             shutil.copyfile(db, out_path)
@@ -289,30 +368,37 @@ def main(out_path: str) -> None:
             con.close()
 
 
-def write(con: sqlite3.Connection) -> None:
+def write(con: sqlite3.Connection, db: ChatDb) -> None:
     for stmt in SCHEMA:
         con.execute(stmt)
+    # Messages records the region a number was dialled in.
     con.executemany(
-        "INSERT INTO handle (ROWID, id, country, service) VALUES (?, ?, 'US', 'iMessage')",
-        HANDLES,
+        "INSERT INTO handle (ROWID, id, country, service) VALUES (?, ?, ?, 'iMessage')",
+        [
+            (r, ident, "GB" if ident.startswith("+44") else "US")
+            for r, ident in db.handles
+        ],
     )
     con.executemany(
         "INSERT INTO chat (ROWID, guid, style, state, account_id, chat_identifier, "
         " service_name, account_login, display_name) "
         "VALUES (?, ?, ?, 3, '1E22DDA8-6BF1-470F-8320-780789C67D13', ?, 'iMessage', ?, ?)",
-        [(r, g, style, ident, ACCOUNT, name) for r, g, ident, name, style in CHATS],
+        [
+            (r, g, style, ident, db.account, name)
+            for r, g, ident, name, style in db.chats
+        ],
     )
     con.executemany(
         "INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (?, ?)",
-        CHAT_HANDLES,
+        db.chat_handles,
     )
-    insert_messages(con, MESSAGES)
-    rowid, guid, filename, uti, mime, name, size = ATTACHMENT
-    con.execute(
-        "INSERT INTO attachment (ROWID, guid, created_date, filename, uti, mime_type, "
-        " transfer_name, total_bytes, original_guid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (rowid, guid, T0 + 5 * MINUTE, filename, uti, mime, name, size, guid),
-    )
+    insert_messages(con, db, db.messages)
+    for rowid, guid, filename, uti, mime, name, size in db.attachments:
+        con.execute(
+            "INSERT INTO attachment (ROWID, guid, created_date, filename, uti, mime_type, "
+            " transfer_name, total_bytes, original_guid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (rowid, guid, db.t0 + 5 * MINUTE, filename, uti, mime, name, size, guid),
+        )
 
     con.executemany(
         "INSERT INTO _SqliteDatabaseProperties (key, value) VALUES (?, ?)",
@@ -328,7 +414,7 @@ def write(con: sqlite3.Connection) -> None:
     )
     con.executemany(
         "INSERT INTO message_processing_task (guid, task_flags, reasons) VALUES (?, 4, 0)",
-        [(GUID[5],), (GUID[6],)],
+        [(db.guid[r],) for r in (5, 6) if r in db.guid],
     )
     con.execute(
         "INSERT INTO sync_deleted_messages (guid, recordID) VALUES (?, ?)",
@@ -340,7 +426,7 @@ def write(con: sqlite3.Connection) -> None:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     con.execute("PRAGMA wal_autocheckpoint=0")
-    insert_messages(con, MESSAGES_IN_WAL)
+    insert_messages(con, db, db.wal_messages)
     con.commit()
 
 

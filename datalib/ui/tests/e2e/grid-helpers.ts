@@ -8,31 +8,46 @@
 // as `data-key`; those helpers are further down. Before writing a spec,
 // read docs/dev/testing.md §"Writing a spec that does not flake".
 
-import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type Dialog,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
-/// The search grid's rows, wherever it is on the page.
-// The containers layout: the tabs down the side, and the cards the
-// selected tab shows (every card in it, however deep). A tab shown once
-// stays mounted, hidden and marked ct-hidden-pane; its cards do not
-// count, nor does a card that is the hidden tab itself. (Not
-// `:visible`: a card that draws nothing is zero-high.)
-export const SHOWN_CARDS = ".ct-main .ct-card:not(.ct-hidden-pane, .ct-hidden-pane .ct-card)";
+// The browser (src/views/BrowserView.vue): tabs along the top, the
+// Library sidebar, and in the tab shown its list column, its view and the
+// pane beside the view. Only the tab shown is drawn, so its cards are
+// every card host under the page. (Not `:visible`: a card that draws
+// nothing is zero-high.)
+export const SHOWN_CARDS = ".br-page .shadow-card-host";
 export const shownCards = (page: Page) => page.locator(SHOWN_CARDS);
-export const tabLabels = (page: Page) => page.locator(".ct-tab .ct-tab-label");
+export const tabLabels = (page: Page) => page.locator(".br-tab .br-tab-title");
+/// The fixed entries above the Library tree, in order.
+export const SIDEBAR_ENTRIES = ["Dashboard", "Search", "Manage", "Contacts"];
+export const sidebarEntry = (page: Page, name: string) =>
+  page.locator("button.br-entry", { hasText: name });
 // The shown card whose source contains `source`.
 export const cardOf = (page: Page, source: string) =>
   page.locator(`${SHOWN_CARDS}[data-card-source*=${JSON.stringify(source)}]`);
-// A card's title, in the header it has inside a container outside a
-// solidified one.
-export const cardTitle = (card: Locator) => card.locator(".ct-card-title");
-// The shown tab's name. A card that fills its tab has no header; its
-// title names the tab.
-export const shownTabName = (page: Page) => page.locator(".ct-tab.is-selected .ct-tab-label");
+// What the tab shows, as the last of the crumbs over it names it.
+export const shownName = (page: Page) => page.locator(".br-crumbs .is-here");
+// The shown tab's name.
+export const shownTabName = (page: Page) => page.locator(".br-tab.is-on .br-tab-title");
+// The list column and the view of the tab shown, and the pane beside it.
+export const listColumn = (page: Page) => page.locator(".br-list");
+export const viewPane = (page: Page) => page.locator(".br-main .br-view-row > .br-view");
+export const besidePane = (page: Page) => page.locator(".br-beside");
+export const backButton = (page: Page) => page.getByRole("button", { name: "Back", exact: true });
+export const forwardButton = (page: Page) =>
+  page.getByRole("button", { name: "Forward", exact: true });
 
+/// The search grid's rows, wherever it is on the page.
 export const SEARCH_ROWS = ".grid-box .slick-row";
 
 /// The search grid on its default query, documents only. `/` opens on
-/// the Dashboard card now, so a spec about the grid goes here.
+/// the Dashboard card, so a spec about the grid goes here.
 export const GRID = "/searchView()";
 
 /// The search grid with its query cleared: every row, the messages
@@ -46,6 +61,14 @@ export const syncAllButton = (page: Page) =>
 /// One of its column headers.
 export const searchHeader = (page: Page, colId: string) =>
   page.locator(`.grid-box .slick-header-column[col-id="${colId}"]`);
+/// Group the search grid by a column the way a person does: its header
+/// dragged onto the row-group bar, with the browser's own drag-and-drop.
+export async function groupByDragging(page: Page, colId: string) {
+  await searchHeader(page, colId).dragTo(
+    page.locator(".grid-box .slick-preheader-panel .slick-dropzone"),
+  );
+  await expect(page.locator(".grid-box .slick-dropped-grouping")).toHaveCount(1);
+}
 /// The grid itself, for a "did it paint" check.
 export const searchGrid = (page: Page) => page.locator(".grid-box .slickgrid-container");
 /// The right-click menu the grid appends to <body>.
@@ -60,9 +83,8 @@ export type GridApi = {
   rowIndexOf: (uuid: string) => number | null;
   /// Load pages until the row is held; its index, or null.
   seek: (uuid: string) => Promise<number | null>;
-  /// What a header dropped on the search bar does.
-  dropOnSearch: (colId: string) => void;
-  /// A search, a page, or a group's page on its way.
+  /// A search, a page, or a group's page on its way; not a refresh of
+  /// the rows on screen.
   busy: () => boolean;
   uuidAt: (row: number) => string | null;
   rows: () => Record<string, unknown>[];
@@ -73,11 +95,10 @@ export type GridApi = {
   activeUuid: () => string | null;
   hiddenColumns: () => string[];
   showColumns: (ids: string[]) => void;
-  groupBy: (ids: string[]) => void;
 };
 
 /// Wait until nothing the grid asked for is still on its way.
-export async function gridSettled(page: Page) {
+export async function untilGridLoaded(page: Page) {
   await expect
     .poll(
       () => page.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.busy()),
@@ -272,28 +293,19 @@ export async function expectGridPainted(grid: Locator, what: string, timeout = 1
 }
 
 // How long a search may take to come back.
-export const SEARCH_SETTLE = 90_000;
+export const SEARCH_TIMEOUT = 90_000;
 
 // Type a query and wait until the grid has actually painted *its*
 // results.
-/// Open the answer tab `tab` of the free-text search on screen, and wait
-/// until the grid shows its rows.
-export async function pickAnswerTab(page: Page, tab: "best" | "fields" | "words" | "meaning") {
-  await page.locator(`.answer-tabs [data-tab="${tab}"]`).click();
-  await expect(page.locator(".grid-wrap")).toHaveAttribute("data-shown-tab", tab, {
-    timeout: SEARCH_SETTLE,
-  });
-}
-
-export async function searchAndSettle(
+export async function searchAndAwaitResults(
   page: Page,
   q: string,
   opts: { grid?: Locator; timeout?: number } = {},
 ) {
   const grid = opts.grid ?? page.locator(".grid-wrap");
-  await typeInto(page.getByTestId("search-input"), q);
+  await runSearch(page, q);
   await expect(grid).toHaveAttribute("data-shown-query", q, {
-    timeout: opts.timeout ?? SEARCH_SETTLE,
+    timeout: opts.timeout ?? SEARCH_TIMEOUT,
   });
 }
 
@@ -301,11 +313,8 @@ export async function searchAndSettle(
 
 /// The rows of any `TableGrid` on the page — the Manage tree, the
 /// commit history — scoped by a caller that has more than one open.
-/// A grid with pinned columns draws each row in two halves; this is the
-/// half that scrolls, which holds every cell but the pinned Name
-/// (`nameCell`), so a row is still one element.
-export const TABLE_ROWS = ".tg-grid .slick-row:not([data-pinned])";
-/// A row's Name cell, in whichever half of the row the grid draws it.
+export const TABLE_ROWS = ".tg-grid .slick-row";
+/// A row's Name cell.
 export const nameCell = (page: Page, key: string) =>
   page.locator(`.tg-grid .slick-row[data-key="${key}"] [col-id="name"]`);
 /// The right-click menu the grid appends to <body>, and its entries.
@@ -333,10 +342,111 @@ export async function savedConfig(request: APIRequestContext): Promise<string> {
   return text;
 }
 
-/// The config editor (`.m2-editor`) open beside the sources card. `/data_sources` opens the sources card alone, which is
-/// what a person gets; a spec that reads or writes `config.toml`
-/// through the editor asks for both cards by their stack.
-export const MANAGE_WITH_CONFIG = "/sourcesView():1.6/configView()";
+/// Put `text` in the config editor. A read landing just as `fill` has
+/// selected the old text drops the selection, and the fill then goes after
+/// that text. Once the editor holds an edit, reads leave it alone.
+export async function fillConfigEditor(page: Page, text: string) {
+  const editor = page.locator(".m2-editor");
+  await expect(async () => {
+    await editor.fill(text);
+    await expect(editor).toHaveValue(text, { timeout: 1_000 });
+  }).toPass();
+}
+
+/// The config editor (`.m2-editor`) open beside the sources card.
+/// `/data_sources` opens the sources card alone, which is what a person
+/// gets; a spec that reads or writes `config.toml` through the editor
+/// asks for both cards by their stack.
+export const MANAGE_WITH_CONFIG = "/sourcesView()/configView()";
+
+/// Both cards, with the sidebar hidden so the sources table keeps the
+/// width its row buttons need beside the editor.
+export async function gotoManageWithConfig(page: Page): Promise<void> {
+  await page.goto(MANAGE_WITH_CONFIG);
+  // Kept tabs are in place once the cards the address names are shown.
+  await expect(besidePane(page).locator(".m2-editor")).toBeVisible({ timeout: 15_000 });
+  await showSidebar(page, false);
+}
+
+/// Shows or hides the sidebar, which the window keeps as it was across a
+/// `goto` in the same test.
+export async function showSidebar(page: Page, shown: boolean): Promise<void> {
+  const toggle = page.getByRole("button", { name: /^Show or hide the sidebar/ });
+  const now = (await toggle.getAttribute("aria-pressed")) === "true";
+  if (now !== shown) await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", String(shown));
+}
+
+/// How long a save of the config may take to answer. The server checks
+/// every step's params before it writes, running each step's program
+/// once (`datalib_dag::check`), and the fixture library has a download,
+/// a render and an embed per source: on a runner busy with other specs'
+/// syncs that is several seconds, past the default five.
+export const SAVE_ANSWERED = 15_000;
+
+/// How long a Reset may take to answer: the server waits up to ten
+/// seconds for the loop to empty the steps (`WIPE_WAIT`) before it says
+/// it will finish later.
+export const RESET_ANSWERED = 15_000;
+
+/// How long the sources card may take to draw and load its rows after a
+/// navigation. Each sandboxed spec is a project of its own, so its first
+/// page is a cold browser's, and the first four start together on a
+/// four-core runner beside syncs that embed: on CI the card has drawn,
+/// and has shown "Loading the sources…", a second or more past the
+/// default five.
+export const CARD_DRAWN = 15_000;
+
+/// Wait for the sources card to have drawn and loaded its rows, with
+/// "Sync everything" showing, which it does only while nothing syncs.
+/// When it has not, fail with what the card and the server say instead,
+/// so the report names the state rather than "element(s) not found".
+export async function expectSyncEverything(page: Page, timeout = CARD_DRAWN): Promise<void> {
+  const started = Date.now();
+  try {
+    await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible({ timeout });
+    await expect(page.getByRole("status").filter({ hasText: "Loading the sources" })).toHaveCount(
+      0,
+      { timeout: Math.max(timeout - (Date.now() - started), 1) },
+    );
+    const waited = Date.now() - started;
+    if (waited > 5_000) console.log(`[e2e] the sources card took ${waited} ms to draw`);
+  } catch (err) {
+    const waited = Date.now() - started;
+    throw new Error(
+      `${(err as Error).message}\n\nAfter ${waited} ms, instead of a loaded card with "Sync everything":\n` +
+        (await describeManage(page)),
+    );
+  }
+}
+
+async function describeManage(page: Page): Promise<string> {
+  const head = page.locator(".sx-head");
+  const lines = [`page: ${page.url()}`];
+  if ((await head.count()) === 0) {
+    lines.push("the sources card has no header yet: it has not drawn");
+  } else {
+    lines.push(`header: ${JSON.stringify(await head.first().innerText())}`);
+    const buttons = await head.first().getByRole("button").allInnerTexts();
+    lines.push(`header buttons: ${JSON.stringify(buttons)}`);
+  }
+  try {
+    const config = await (await page.request.get("/api/config")).json();
+    lines.push(`launch pass settled: ${JSON.stringify(config.upgrade?.settled)}`);
+    const manage = await (await page.request.get("/api/manage/rows")).json();
+    const steps = (manage.rows ?? [])
+      .filter((r: { kind: string }) => r.kind === "step")
+      .map((r: { id: string; status: { label: string } }) => `${r.id}: ${r.status.label}`);
+    lines.push(
+      `sync paused: ${JSON.stringify(manage.sync_paused)}`,
+      `run open: ${manage.run !== null}`,
+      `steps:\n  ${steps.join("\n  ")}`,
+    );
+  } catch (err) {
+    lines.push(`the server did not answer: ${(err as Error).message}`);
+  }
+  return lines.join("\n");
+}
 
 /// A Pipeline row, by the key its record carries. A step under a
 /// group has a row only while the group is open — see `expandGroup`.
@@ -344,12 +454,13 @@ export const pipelineRow = (page: Page, id: string) =>
   page.locator(`${TABLE_ROWS}[data-key="${id}"]`);
 
 /// A group's row. Keyed `group:<id>` because an applet may share the
-/// group's id (`unified_document_index` does) and both are rows.
+/// group's id (`unified_grid_and_search_index` does) and both are rows.
 export const groupRow = (page: Page, id: string) => pipelineRow(page, `group:${id}`);
 
 /// Open a tree row so the rows under it exist. Idempotent, and the
-/// grid remembers what was opened across a remount — which `settle`
-/// does — so one call per group per test is enough.
+/// grid remembers what was opened across a remount — which
+/// `untilRowFinishesAndSyncIdle` does — so one call per group per test
+/// is enough.
 ///
 /// The click and the check are retried as a pair. A save remounts the
 /// table, and a click that lands on the chevron of a row the grid is
@@ -383,23 +494,27 @@ export function rowMenuEntry(page: Page, row: Locator, entry: string | RegExp) {
   };
 }
 
-/// Pick a Manage row's menu entry and wait for what it does, retrying the
-/// pair. A save remounts the table, and a menu opened on a row the grid
-/// is about to replace closes with it, so one attempt is a race. `effect`
-/// already visible means an earlier attempt landed, so nothing is picked
-/// twice.
+/// Pick a Manage row's menu entry and wait for what the click shows,
+/// retrying the pair. A save remounts the table, and a menu opened on a
+/// row the grid is about to replace closes with it, so one attempt is a
+/// race. `effect` already visible means an earlier attempt landed, so
+/// nothing is picked twice. `effect` has to be something the page shows
+/// without waiting on the server, such as a dialog or a card: an attempt
+/// gives it two seconds. For an entry that asks before it writes, use
+/// `pickRowMenuAndConfirm`.
 export async function pickRowMenu(
   page: Page,
   row: Locator,
   entry: string | RegExp,
   effect: Locator,
+  modifiers: ("Alt" | "ControlOrMeta")[] = [],
 ): Promise<void> {
   await expect(
     async () => {
       if (await effect.isVisible()) return;
       await page.keyboard.press("Escape");
       const option = await rowMenuEntry(page, row, entry).open();
-      await option.click({ timeout: 2_000 });
+      await option.click({ timeout: 2_000, modifiers });
       await expect(effect).toBeVisible({ timeout: 2_000 });
     },
     `${String(entry)} never took`,
@@ -409,9 +524,50 @@ export async function pickRowMenu(
   });
 }
 
+/// Pick a Manage row's menu entry that asks a confirm before it writes
+/// (Remove, Reset), accept the confirm, and return its question. Only
+/// the pick is retried, and only until the confirm is asked: the page
+/// asks it before sending anything, so once it is asked the entry ran.
+/// What the entry writes is then the server's to answer, which can take
+/// longer than an attempt; wait for that after this returns, with
+/// `SAVE_ANSWERED` or `RESET_ANSWERED`.
+export async function pickRowMenuAndConfirm(
+  page: Page,
+  row: Locator,
+  entry: string | RegExp,
+): Promise<string> {
+  const asked: string[] = [];
+  const accept = (dialog: Dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  };
+  page.on("dialog", accept);
+  try {
+    await expect(
+      async () => {
+        if (asked.length > 0) return;
+        await page.keyboard.press("Escape");
+        const option = await rowMenuEntry(page, row, entry).open();
+        await option.click({ timeout: 2_000 });
+        await expect
+          .poll(() => asked.length, { message: "the entry asked no confirm", timeout: 2_000 })
+          .toBeGreaterThan(0);
+      },
+      `${String(entry)} never asked to confirm`,
+    ).toPass({
+      timeout: 15_000,
+      intervals: [250, 500, 1_000],
+    });
+  } finally {
+    page.off("dialog", accept);
+  }
+  expect(asked, `${String(entry)} asked more than once`).toHaveLength(1);
+  return asked[0];
+}
+
 /// One drawing of a Pipeline row: every cell a spec reads, taken in one
 /// pass over the DOM so no two values come from different paints. The
-/// server sends a row with its config and the loop's record already
+/// server sends a row with its config and the loop's store already
 /// joined, so in a drawn row a null means the value is really absent.
 export type RowReading = {
   /// The status icon's accessible name — the word a person gets by
@@ -517,9 +673,10 @@ export async function lastSuccessOf(page: Page, id: string): Promise<string | nu
 /// States a run will not move a step out of.
 export const TERMINAL = /^(Succeeded|Up to date|Failed|Blocked|Interrupted|Stopped)$/;
 
-/// How long a row may take to settle: a real `datalib-dag` run over the
-/// fixture corpus on a cold action cache.
-export const ROW_SETTLE = 60_000;
+/// How long a row may take to show a terminal status with a new stamp: a
+/// real `datalib-pipeline` run over the fixture corpus on a cold action
+/// cache.
+export const ROW_RUN_TIMEOUT = 60_000;
 
 /// Record every status a set of rows *passes through*, from now until
 /// the page navigates.
@@ -608,7 +765,7 @@ export async function statusLog(page: Page, id: string): Promise<string[]> {
 }
 
 /// Wait for a row to finish a run newer than the one it was showing.
-async function settleRowOnly(
+async function pollUntilRowFinishesNewRun(
   page: Page,
   id: string,
   before: string | null,
@@ -642,9 +799,9 @@ async function settleRowOnly(
 }
 
 /// Wait until no sync is running — the server's loop is idle, or, before
-/// it has the lock, no `datalib-dag` holds it — then remount so the page
+/// it has the lock, no `datalib-pipeline` holds it — then remount so the page
 /// is not a beat behind it.
-export async function settleRunner(page: Page, timeout = ROW_SETTLE) {
+export async function untilNoSyncThenReload(page: Page, timeout = ROW_RUN_TIMEOUT) {
   await expect
     .poll(
       async () => {
@@ -659,18 +816,18 @@ export async function settleRunner(page: Page, timeout = ROW_SETTLE) {
 }
 
 /// Resolves once the wall clock is in a later second than when it was
-/// called. A stamp is to the second, and the server's loop takes a sync
-/// on the moment it is asked: without this, a run started straight after
-/// another can carry the same stamp, and a settle that waits for the
-/// stamp to move waits for ever. Every stamp read before calling this is
+/// called. A stamp is to the second, and the server's loop starts a sync
+/// the moment it is asked: without this, a run started straight after
+/// another can carry the same stamp, and `untilRowFinishesNewRun`, which
+/// waits for the stamp to move, waits for ever. Every stamp read before calling this is
 /// of a run already over, so a run started after it stamps later.
 export async function untilTheSecondTurns() {
   const now = Math.floor(Date.now() / 1000);
   await expect.poll(() => Math.floor(Date.now() / 1000), { intervals: [50] }).toBeGreaterThan(now);
 }
 
-/// Every row's stamp, keyed by id — the reading a settle compares
-/// against. Taken for the whole set before the click that starts a run,
+/// Every row's stamp, keyed by id — the reading `untilRowFinishesNewRun`
+/// compares against. Taken for the whole set before the click that starts a run,
 /// which it holds until a run started then would stamp later.
 export async function stampsBefore(
   page: Page,
@@ -682,39 +839,42 @@ export async function stampsBefore(
   return out;
 }
 
-/// Settle every row a run was expected to reach, then wait out the run
-/// itself. Returns each row's settled status, keyed by id.
-export async function settleRows(
+/// Wait until every row a run was expected to reach shows a terminal
+/// status beside a stamp other than its `before`, then until no sync is
+/// running, and reload the page. Returns each row's terminal status,
+/// keyed by id.
+export async function untilRowsFinishAndSyncIdle(
   page: Page,
   ids: readonly string[],
   before: Record<string, string | null>,
-  timeout = ROW_SETTLE,
+  timeout = ROW_RUN_TIMEOUT,
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
-  for (const id of ids) out[id] = await settleRowOnly(page, id, before[id] ?? null, timeout);
-  await settleRunner(page, timeout);
+  for (const id of ids)
+    out[id] = await pollUntilRowFinishesNewRun(page, id, before[id] ?? null, timeout);
+  await untilNoSyncThenReload(page, timeout);
   for (const id of ids) await readRow(page, id, timeout);
   return out;
 }
 
-/// `settleRows` for one row, without the remount.
-export async function settleRow(
+/// `untilRowsFinishAndSyncIdle` for one row, without the remount.
+export async function untilRowFinishesNewRun(
   page: Page,
   id: string,
   before: string | null,
-  timeout = ROW_SETTLE,
+  timeout = ROW_RUN_TIMEOUT,
 ): Promise<string> {
-  return settleRowOnly(page, id, before, timeout);
+  return pollUntilRowFinishesNewRun(page, id, before, timeout);
 }
 
-/// One row's form of `settleRows`.
-export async function settle(
+/// One row's form of `untilRowsFinishAndSyncIdle`.
+export async function untilRowFinishesAndSyncIdle(
   page: Page,
   id: string,
   before: string | null,
-  timeout = ROW_SETTLE,
+  timeout = ROW_RUN_TIMEOUT,
 ): Promise<string> {
-  return (await settleRows(page, [id], { [id]: before }, timeout))[id];
+  return (await untilRowsFinishAndSyncIdle(page, [id], { [id]: before }, timeout))[id];
 }
 
 /** A document card's rendered body. It is drawn inside the card's
@@ -748,6 +908,23 @@ export async function inDocFrame(page: Page, selector: string, timeout = 10_000)
   return hit!;
 }
 
+/// Serve the live stream as one frame per connection, reconnecting fast:
+/// heartbeats until `commit()`, an index commit after it.
+export async function stubStream(page: Page): Promise<() => void> {
+  let committed = false;
+  await page.route("**/api/sync/stream", (route) => {
+    const frame = committed ? { kind: "index_changed" } : { kind: "heartbeat" };
+    return route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+      body: `retry: 200\nevent: root\ndata: ${JSON.stringify(frame)}\n\n`,
+    });
+  });
+  return () => {
+    committed = true;
+  };
+}
+
 /// Puts `text` in a search field over what it held, as a person typing
 /// would. Playwright's `fill` leaves the field's CodeMirror editor as it
 /// was in WebKit, with no error, so a spec never fills one.
@@ -756,4 +933,42 @@ export async function typeInto(field: Locator, text: string) {
   await field.press("ControlOrMeta+a");
   if (text === "") await field.press("Backspace");
   else await field.page().keyboard.insertText(text);
+}
+
+/// Runs `text` from the toolbar's search box, which asks only on Enter.
+export async function runSearch(page: Page, text: string) {
+  const field = page.getByTestId("search-input");
+  // On a page that opens on a search card, wait until the box speaks for it:
+  // until then, Enter has no search to change and opens a new tab.
+  if (decodeURIComponent(page.url()).includes("searchView(")) {
+    await expect(page.locator(".command-box")).toHaveAttribute("data-on-search-card", "true", {
+      timeout: SEARCH_TIMEOUT,
+    });
+  }
+  await typeInto(field, text);
+  await field.press("Enter");
+}
+
+// ---- a group's or step's chip ----
+
+/// The selector of a group's or step's chip, by its config id. The server
+/// names its node `datalib:node/<the id as words>-<uuid>`, and every such
+/// uuid begins with zeros (docs/dev/entity_ids.md), so the words and that
+/// start pick out the one chip.
+export function entryChip(id: string): string {
+  const words = (id.match(/[A-Za-z0-9]+/g) ?? []).join("-");
+  return `a.chip[data-entity^="datalib:node/${words}-00000000-"]`;
+}
+
+/// The config id of the group or step `chip` draws: the Sources row whose
+/// node the chip names.
+export async function entryIdOf(page: Page, chip: Locator): Promise<string> {
+  const node = await chip.getAttribute("data-entity");
+  const id = await page.evaluate(async (node) => {
+    type Row = { id: string; node: string | null };
+    const rows = ((await (await fetch("/api/manage/rows")).json()) as { rows: Row[] }).rows;
+    return rows.find((r) => r.node === node)?.id ?? null;
+  }, node);
+  expect(id, `the Sources row of ${node}`).toBeTruthy();
+  return id!;
 }

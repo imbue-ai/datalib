@@ -25,12 +25,15 @@ rust_library(
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/providers/media_config:datalib_etl_media_config",
+        "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:kamadak-exif",
         "@datalib_crates//:lofty",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tracing",
     ],
@@ -41,7 +44,10 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_media",
     edition = "2021",
-    deps = ["@datalib_crates//:tempfile"],
+    deps = [
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
 )
 
 # End-to-end: scan the fixture corpus and assert on the store contents.
@@ -58,6 +64,7 @@ rust_test(
         ":datalib_etl_media",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",
+        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",

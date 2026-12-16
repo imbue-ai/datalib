@@ -1,7 +1,8 @@
 //! Two date-time parsers used by the Takeout walkers.
 
-use chrono::{NaiveDateTime, TimeZone};
 use datalib_time::{IsoOffsetTimestamp, NamedZone};
+use jiff::civil::DateTime;
+use jiff::tz::Offset;
 
 /// The offset east of UTC, in minutes, of the zone Google names at the
 /// end of a Takeout timestamp. Google writes the short name the account's
@@ -71,7 +72,7 @@ fn gmt_offset_minutes(abbr: &str) -> Option<i32> {
 /// Normalize the Unicode spaces Google sprinkles into recent exports
 /// to plain ASCII spaces. Newer Takeout `created_date`/grid timestamps
 /// use a narrow no-break space (U+202F) — and occasionally a regular
-/// no-break space (U+00A0) — before the AM/PM marker, which the chrono
+/// no-break space (U+00A0) — before the AM/PM marker, which the strftime
 /// format's literal space separator does not reliably match. No-op for
 /// the older all-ASCII strings.
 fn normalize_spaces(s: &str) -> String {
@@ -91,24 +92,22 @@ fn split_trailing_abbrev(s: &str) -> Option<(&str, &str)> {
     Some((body, abbr))
 }
 
-fn finalize(naive: NaiveDateTime, offset_minutes: i32) -> Option<String> {
-    let offset = chrono::FixedOffset::east_opt(offset_minutes * 60)?;
-    let dt = offset.from_local_datetime(&naive).single()?;
-    Some(IsoOffsetTimestamp::from(dt).to_rfc3339())
+fn finalize(naive: DateTime, offset_minutes: i32) -> Option<String> {
+    let offset = Offset::from_seconds(offset_minutes.checked_mul(60)?).ok()?;
+    let at = offset.to_timestamp(naive).ok()?;
+    Some(IsoOffsetTimestamp::new(at, offset)?.to_rfc3339())
 }
 
 pub fn parse_chat_long_form(s: &str) -> Option<String> {
     let s = normalize_spaces(s);
     let (body, abbr) = split_trailing_abbrev(&s)?;
     let offset = tz_abbrev_offset_minutes(abbr)?;
-    // Strip the weekday prefix ("Tuesday, ") — chrono can't parse
-    // English weekdays alongside a full date in one shot, and the
-    // weekday is redundant with the date anyway.
+    // Strip the weekday prefix ("Tuesday, "): the date already says it.
     let after_weekday = body.split_once(", ").map(|(_, rest)| rest).unwrap_or(body);
     // Drop the " at " separator between date and time.
     let normalized = after_weekday.replacen(" at ", " ", 1);
-    let naive = NaiveDateTime::parse_from_str(&normalized, "%B %e, %Y %l:%M:%S %p")
-        .or_else(|_| NaiveDateTime::parse_from_str(&normalized, "%B %d, %Y %l:%M:%S %p"))
+    let naive = DateTime::strptime("%B %e, %Y %l:%M:%S %p", &normalized)
+        .or_else(|_| DateTime::strptime("%B %d, %Y %l:%M:%S %p", &normalized))
         .ok()?;
     finalize(naive, offset)
 }
@@ -120,8 +119,8 @@ pub fn parse_mdl_grid(s: &str) -> Option<String> {
     let normalized = body.replace(',', "");
     // `%b` parses short month names ("Jun"); `%l` is a 12-hour clock
     // with a leading space for single-digit hours.
-    let naive = NaiveDateTime::parse_from_str(&normalized, "%b %e %Y %l:%M:%S %p")
-        .or_else(|_| NaiveDateTime::parse_from_str(&normalized, "%b %d %Y %l:%M:%S %p"))
+    let naive = DateTime::strptime("%b %e %Y %l:%M:%S %p", &normalized)
+        .or_else(|_| DateTime::strptime("%b %d %Y %l:%M:%S %p", &normalized))
         .ok()?;
     finalize(naive, offset)
 }
@@ -163,14 +162,14 @@ pub fn parse_play_books_stamp(s: &str) -> Option<String> {
     let (zone, rest) = lines.split_last()?;
     let parse = |l: &str| {
         let l = l.replace(',', "");
-        NaiveDateTime::parse_from_str(&l, "%b %e %Y %l:%M:%S %p")
-            .or_else(|_| NaiveDateTime::parse_from_str(&l, "%b %d %Y %l:%M:%S %p"))
+        DateTime::strptime("%b %e %Y %l:%M:%S %p", &l)
+            .or_else(|_| DateTime::strptime("%b %d %Y %l:%M:%S %p", &l))
             .ok()
     };
     let naive = rest.iter().find_map(|l| parse(l))?;
     if let Some(tz) = zone_named(zone) {
-        let dt = tz.from_local(&naive).single()?;
-        return Some(IsoOffsetTimestamp::from(dt).to_rfc3339());
+        let at = tz.from_local(naive).unambiguous().ok()?;
+        return Some(tz.at(at).to_rfc3339());
     }
     finalize(naive, tz_abbrev_offset_minutes(zone)?)
 }

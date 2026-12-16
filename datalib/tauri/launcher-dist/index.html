@@ -2,12 +2,13 @@
 <!--
   The libraries screen: what the desktop app shows when no library is
   open — at launch without a data root, and from the app's top bar
-  ("Data Liberation ✊", or the library menu's "All libraries").
+  ("Datalib ✊", or the library menu's "All libraries").
 
   It lists the libraries, each with what the server last wrote down
   about it (sources, size, last sync), and makes a new one from a name
-  or a folder. A plain name is a library in ~/Datalib, and the first
-  one's name is filled in for you.
+  or a folder. A plain name is a library in ~/Datalib, the folder it
+  makes is named with `.datalib`, and the first one's name is filled in
+  for you.
 
   This is the ONLY page the shell bundles. Once a library is chosen the
   same window loads the spawned `datalib-http`'s page, which serves the
@@ -23,7 +24,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Data Liberation</title>
+    <title>Datalib</title>
     <style>
       :root {
         color-scheme: light dark;
@@ -292,6 +293,10 @@
         font-weight: 600;
         white-space: nowrap;
       }
+      .tag.calm {
+        background: color-mix(in srgb, var(--accent) 14%, transparent);
+        color: var(--accent);
+      }
       .moved {
         display: flex;
         align-items: flex-start;
@@ -392,6 +397,23 @@
       .where .what code {
         color: var(--fg);
       }
+      .pop label.protect {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        font-size: 12px;
+        font-weight: normal;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .pop label.protect strong {
+        color: var(--fg);
+      }
+      .pop .protect input {
+        width: auto;
+        height: auto;
+        margin: 3px 0 0;
+      }
       .where.bad .what {
         color: var(--warn-fg);
       }
@@ -399,31 +421,115 @@
         height: 32px;
         font-size: 13px;
       }
+      .recovery {
+        background: var(--surface);
+        border: 1px solid var(--border-soft);
+        border-radius: 10px;
+        padding: 18px 20px;
+        margin-bottom: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .recovery h2 {
+        font-size: 15px;
+        margin: 0;
+      }
+      .recovery p {
+        margin: 0;
+        color: var(--muted);
+      }
+      .recovery .key {
+        font-family: var(--mono);
+        font-size: 17px;
+        letter-spacing: 0.04em;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        user-select: all;
+        -webkit-user-select: all;
+        overflow-wrap: anywhere;
+      }
+      .recovery .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .recovery label {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
     </style>
   </head>
   <body>
-    <div class="bar" data-tauri-drag-region>Data Liberation ✊</div>
+    <div class="bar" data-tauri-drag-region>Datalib ✊</div>
     <main>
       <div class="page">
         <div class="head">
           <div class="titles">
             <h1>Your libraries</h1>
           </div>
-          <button class="btn" id="pick">Open a folder…</button>
+          <button class="btn" id="pick">Open…</button>
           <button class="btn primary" id="new" aria-expanded="false" aria-controls="pop">
             New library
           </button>
           <div class="pop" id="pop" role="dialog" aria-label="New library" hidden>
-            <label for="name">Name or path of folder</label>
+            <label for="name" id="name-label">Name or path of folder</label>
             <input id="name" autocomplete="off" spellcheck="false" />
             <div class="where" id="where">
               <span class="what" id="what"></span>
               <button class="link" id="choose">Create elsewhere…</button>
             </div>
+            <label class="protect" id="protect-row" hidden>
+              <input type="checkbox" id="protect" />
+              <span>
+                <strong>Keep it in a protected folder</strong>
+                <span class="tag calm">Experimental</span><br />
+                <span id="protect-says">
+                  Terminal, AI agents and other apps have to ask you first, unless you've
+                  given them Full Disk Access. It starts with no sign-ins: you sign in to its
+                  sources here in Datalib.
+                </span>
+                <span id="protect-needs-macos" hidden>
+                  Needs macOS 15 or later. On this version, macOS does not keep other apps
+                  out of the folder.
+                </span>
+              </span>
+            </label>
+            <label class="protect" id="encrypt-row" hidden>
+              <input type="checkbox" id="encrypt" />
+              <span>
+                <strong>Encrypt it</strong>
+                <span class="tag calm">Experimental</span><br />
+                Opening it asks for your fingerprint or your login password. Every copy
+                of it, in a backup or a cloud folder, can't be read without it. You get a
+                recovery key to keep.
+              </span>
+            </label>
             <button class="btn primary" id="create">Create and open</button>
           </div>
         </div>
         <p class="error" id="error" role="alert" hidden></p>
+        <section class="recovery" id="recovery" hidden>
+          <h2 id="recovery-title"></h2>
+          <p>
+            This key opens the library on any Mac, without your fingerprint. You need
+            it if this Mac is lost or replaced, or to open a backup elsewhere: in Finder,
+            Control-click the library, choose Show Package Contents, double-click
+            <code>library.sparsebundle</code> and type the key. It is shown only now, and
+            Datalib keeps no other copy.
+          </p>
+          <div class="key" id="recovery-key"></div>
+          <div class="row">
+            <label><input type="checkbox" id="recovery-saved" /> I've saved it somewhere safe</label>
+            <button class="btn" id="recovery-copy">Copy</button>
+            <button class="btn primary" id="recovery-open" disabled>Open the library</button>
+          </div>
+        </section>
         <div class="list" id="list" hidden></div>
         <div class="empty" id="empty" hidden>Your libraries will be listed here.</div>
         <!-- TODO(after 2026-12-09): remove with launcher::move_from_documents. -->
@@ -440,9 +546,9 @@
     </main>
 
     <script>
-      // `withGlobalTauri` (tauri.conf.json) is what puts this here; the
-      // launcher has no bundler and no module graph.
-      const invoke = window.__TAURI__.core.invoke;
+      // What `@tauri-apps/api`'s own `invoke` calls; the launcher has no
+      // bundler and no module graph to import it through.
+      const invoke = window.__TAURI_INTERNALS__.invoke;
       const $ = (id) => document.getElementById(id);
 
       const BOOK =
@@ -526,13 +632,21 @@
         name.className = "name";
         const strong = document.createElement("strong");
         strong.textContent = lib.name;
-        if (lib.legacy) {
+        const tags = [];
+        if (lib.legacy) tags.push(["tag", "Legacy location"]);
+        if (lib.unguarded) tags.push(["tag", "Not protected on this macOS"]);
+        else if (lib.protected) tags.push(["tag calm", "Protected"]);
+        if (lib.encrypted) tags.push(["tag calm", lib.locked ? "Encrypted · locked" : "Encrypted"]);
+        if (tags.length) {
           const title = document.createElement("span");
           title.className = "title";
-          const tag = document.createElement("span");
-          tag.className = "tag";
-          tag.textContent = "Legacy location";
-          title.append(strong, tag);
+          title.append(strong);
+          for (const [cls, text] of tags) {
+            const tag = document.createElement("span");
+            tag.className = cls;
+            tag.textContent = text;
+            title.append(tag);
+          }
           name.append(title);
         } else {
           name.append(strong);
@@ -544,7 +658,11 @@
         }
         const right = document.createElement("span");
         right.className = "facts";
-        const lines = lib.found ? facts(lib.summary) : ["Not found.", "Is its drive connected?"];
+        const lines = !lib.found
+          ? ["Not found.", "Is its drive connected?"]
+          : lib.locked
+            ? ["Locked.", "Opening it asks for Touch ID."]
+            : facts(lib.summary);
         lines.forEach((l, i) => {
           if (i) right.append(document.createElement("br"));
           right.append(l);
@@ -573,7 +691,11 @@
           const del = document.createElement("button");
           del.className = "forget";
           del.innerHTML = TRASH;
-          del.title = "Delete (the folder moves to the Trash)";
+          del.title = lib.protected
+            ? "Delete permanently (it does not go to the Trash)"
+            : lib.encrypted
+              ? "Delete (the folder moves to the Trash, still encrypted)"
+              : "Delete (the folder moves to the Trash)";
           del.setAttribute("aria-label", `Delete ${lib.name}`);
           del.addEventListener("click", async () => {
             // The shell asks before it deletes; nothing else is clickable
@@ -604,11 +726,14 @@
         const folder = document.createElement("button");
         folder.className = "folder";
         folder.innerHTML = FOLDER;
-        folder.title = "Open the folder in Finder";
+        folder.title = lib.protected
+          ? "Only Datalib opens the protected folder"
+          : "Open the folder in Finder";
         folder.setAttribute("aria-label", `Open ${lib.name}'s folder`);
-        // A folder that is gone has nothing to open; the button keeps its
-        // place so the columns line up.
-        folder.disabled = !lib.found;
+        // A folder that is gone has nothing to open, and Finder would
+        // have to be let into a protected one; the button keeps its place
+        // so the columns line up.
+        folder.disabled = !lib.found || lib.protected;
         folder.addEventListener("click", async () => {
           try {
             await invoke("launcher_open_folder", { path: lib.path });
@@ -625,14 +750,17 @@
       let resolved = null;
       async function resolveField() {
         const input = $("name").value;
+        const protect = $("protect").checked;
+        $("choose").hidden = protect;
+        $("name-label").textContent = protect ? "Name" : "Name or path of folder";
         let r = null;
         try {
-          r = await invoke("launcher_resolve", { input });
+          r = await invoke("launcher_resolve", { input, protect });
         } catch (e) {
           fail(e);
           return;
         }
-        if ($("name").value !== input) return; // typed on since
+        if ($("name").value !== input || $("protect").checked !== protect) return; // changed since
         resolved = r;
         const what = $("what");
         const where = $("where");
@@ -644,10 +772,16 @@
           return c;
         };
         let ok = false;
-        if (!r) {
-          what.append("Type a name, or a folder.");
+        if (!r && protect && input.trim()) {
+          what.append("A protected library takes a name, not a folder.");
+          where.classList.add("bad");
+        } else if (!r) {
+          what.append(protect ? "Type a name." : "Type a name, or a folder.");
         } else if (r.target === "new") {
-          what.append("Creates ", code(r.shown_path));
+          what.append(
+            protect ? "Creates the protected library " : "Creates ",
+            code(protect ? input.trim() : r.shown_path),
+          );
           ok = true;
         } else if (r.target === "library") {
           what.append(code(r.shown_path), " is already a library. ");
@@ -679,13 +813,14 @@
 
       $("new").addEventListener("click", () => setPopover($("pop").hidden));
       $("name").addEventListener("input", () => void resolveField());
+      $("protect").addEventListener("change", () => void resolveField());
       $("name").addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !$("create").disabled) $("create").click();
         if (e.key === "Escape") setPopover(false);
       });
       $("choose").addEventListener("click", async () => {
         try {
-          const chosen = await invoke("launcher_choose_folder");
+          const chosen = await invoke("launcher_choose_folder", { input: $("name").value });
           if (chosen) {
             $("name").value = chosen;
             await resolveField();
@@ -694,9 +829,55 @@
           fail(e);
         }
       });
-      $("create").addEventListener("click", () =>
-        run("launcher_create", { input: $("name").value }),
-      );
+      $("create").addEventListener("click", async () => {
+        setBusy(true);
+        $("error").hidden = true;
+        let made;
+        try {
+          made = await invoke("launcher_create", {
+            input: $("name").value,
+            protect: $("protect").checked,
+            encrypt: $("encrypt").checked,
+          });
+        } catch (e) {
+          fail(e);
+          return;
+        }
+        // Null: the shell is opening the library here. An encrypted one
+        // waits until its recovery key has been seen.
+        if (made) showRecoveryKey(made);
+      });
+
+      let made = null;
+      function showRecoveryKey(m) {
+        made = m;
+        setPopover(false);
+        $("recovery-title").textContent = "Save the recovery key for your encrypted library";
+        $("recovery-key").textContent = m.recovery_key;
+        $("recovery-saved").checked = false;
+        $("recovery").hidden = false;
+        // Only this panel's own controls stay live.
+        for (const id of ["recovery-saved", "recovery-copy"]) $(id).disabled = false;
+        $("recovery-open").disabled = true;
+      }
+      $("recovery-saved").addEventListener("change", () => {
+        $("recovery-open").disabled = !$("recovery-saved").checked;
+      });
+      $("recovery-copy").addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(made.recovery_key);
+          $("recovery-copy").textContent = "Copied";
+        } catch {
+          // Selecting it is the next best thing: ⌘C copies it.
+          getSelection().selectAllChildren($("recovery-key"));
+        }
+      });
+      $("recovery-open").addEventListener("click", async () => {
+        $("recovery-key").textContent = "";
+        $("recovery").hidden = true;
+        await run("launcher_open_new", { path: made.path });
+        made = null;
+      });
       document.addEventListener("mousedown", (e) => {
         if ($("pop").hidden) return;
         if (!$("pop").contains(e.target) && e.target !== $("new")) setPopover(false);
@@ -732,6 +913,12 @@
         const name = $("name");
         if (!name.value || name.value === suggested) name.value = state.suggested_name;
         suggested = state.suggested_name;
+        $("protect-row").hidden =
+          !state.protected_available && !state.protected_needs_newer_macos;
+        $("protect").disabled = !state.protected_available;
+        $("protect-says").hidden = state.protected_needs_newer_macos;
+        $("protect-needs-macos").hidden = !state.protected_needs_newer_macos;
+        $("encrypt-row").hidden = !state.encryption_available;
         const move = state.move_from_documents;
         $("moved").hidden = !move;
         if (move) {

@@ -7,9 +7,11 @@ mod interrupt;
 mod live;
 mod playback_roundtrip;
 mod run_problems;
+mod streaming;
 mod support;
 mod sync_state;
 mod upgrade;
+mod uploads;
 
 /// The fixture's pinned clock, as the pipeline's `--now` sets it.
 pub fn tng_now() -> datalib_time::IsoOffsetTimestamp {

@@ -1,103 +1,84 @@
 //! Golden test for `slack::render` against the TNG fixture.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
 
-use datalib_etl_slack_render::render::{ids, parse_raw_json_dir, render::render_all};
+use datalib_etl_slack_render::render::ids;
 use insta::{assert_json_snapshot, assert_snapshot};
 
-fn fixture_root() -> PathBuf {
-    if let Ok(d) = std::env::var("SLACK_FIXTURE_DIR") {
-        return PathBuf::from(d);
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slack_api")
-}
+use crate::support::render_first_capture;
 
-fn collect_md(root: &std::path::Path) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut BTreeMap<String, String>) {
-        for e in fs::read_dir(dir).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, root, out);
-            } else if p.extension().and_then(|s| s.to_str()) == Some("md") {
-                let rel = p.strip_prefix(root).unwrap().to_string_lossy().to_string();
-                out.insert(rel, fs::read_to_string(&p).unwrap());
-            }
-        }
-    }
-    walk(root, root, &mut out);
-    out
-}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renders_tng_fixture() {
+    let (docs, _) = render_first_capture().await;
+    // 7 channel threads + 5 DM threads (two 1:1 DMs and a group DM;
+    // each standalone message is its own thread render unit).
+    assert_eq!(docs.len(), 12);
 
-#[test]
-fn renders_tng_fixture() {
-    let parsed = parse_raw_json_dir(&fixture_root()).expect("parse");
-    let tmp = tempfile::tempdir().expect("tmp");
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedMarkdown> = Vec::new();
-    let mut on_done =
-        |doc: datalib_etl_render::grid_index::RenderedMarkdown| -> anyhow::Result<()> {
-            docs.push(doc);
-            Ok(())
-        };
-    let summary = render_all(
-        &parsed,
-        tmp.path(),
-        "slack_api",
-        &datalib_etl::progress::Progress::noop(),
-        &mut on_done,
-    )
-    .expect("render");
-    // 6 channel threads + 5 DM threads (two 1:1 DMs and a group DM;
-    // each standalone message is its own thread bucket).
-    assert_eq!(summary.threads_total, 11);
-    assert_eq!(summary.threads_rendered, 11);
-    assert_eq!(docs.len(), 11);
-
-    let md_tree = collect_md(tmp.path());
+    let md_tree: BTreeMap<&str, String> = docs
+        .iter()
+        .map(|d| (d.document_uuid.as_str(), d.markdown()))
+        .collect();
     let mut bundle = String::new();
-    for (path, body) in &md_tree {
+    for (uuid, body) in &md_tree {
         bundle.push_str("=== ");
-        bundle.push_str(path);
+        bundle.push_str(uuid);
         bundle.push_str(" ===\n");
         bundle.push_str(body);
         bundle.push('\n');
     }
     assert_snapshot!("tng_md_tree", bundle);
 
-    // Emitted-document spot-check. This used to walk the tree counting
-    // `*.grid_rows.json` files; the renderer no longer writes those, so
-    // it checks what it hands to its callback — which is what both the
-    // store and the index consume.
-    assert_eq!(docs.len(), 11, "one document per rendered thread");
+    // Every forward, preview, card and block the fixture holds is drawn
+    // (in the snapshot above) but three: the away team's call, Worf's
+    // attachment of buttons alone, and the roster's input box. Each
+    // document holding one says so, naming it.
+    let mut not_shown: Vec<(&str, &str)> = docs
+        .iter()
+        .flat_map(|d| {
+            d.problems
+                .iter()
+                .map(move |p| (d.document_uuid.as_str(), p))
+        })
+        .filter(|(_, p)| matches!(p.field.as_deref(), Some("blocks" | "attachments")))
+        .map(|(doc, p)| (doc, p.sample.as_str()))
+        .collect();
+    not_shown.sort();
+    let thread = |channel, ts| ids::thread("slack_api", "T_NCC1701D", channel, ts).uuid;
+    let call = thread("G_AWAYTEAM", "12604000904.000904");
+    let buttons = thread("G_AWAYTEAM", "12604000903.000903");
+    let roster = thread("D_RIKER", "12604000901.000901");
+    let mut expected = vec![
+        (
+            call.as_str(),
+            "1 message here holds what is not shown: call block",
+        ),
+        (
+            buttons.as_str(),
+            "1 message here holds what is not shown: attachment with nothing to show",
+        ),
+        (
+            roster.as_str(),
+            "1 message here holds what is not shown: input block",
+        ),
+    ];
+    expected.sort();
+    assert_eq!(not_shown, expected);
+
+    // Emitted-document spot-check: what the renderer hands to its
+    // callback, which is what both the store and the index consume.
+    assert_eq!(docs.len(), 12, "one document per rendered thread");
     assert!(!docs[0].rows.is_empty(), "and the rows it projected");
 }
 
-#[test]
-fn renders_tng_fixture_grid_rows() {
-    let parsed = parse_raw_json_dir(&fixture_root()).expect("parse");
-    let tmp = tempfile::tempdir().expect("tmp");
-
-    // Capture every grid row the chat-common renderer emits.
-    let mut rows: Vec<serde_json::Value> = Vec::new();
-    {
-        let mut on_done =
-            |doc: datalib_etl_render::grid_index::RenderedMarkdown| -> anyhow::Result<()> {
-                for r in &doc.rows {
-                    rows.push(serde_json::to_value(r).unwrap());
-                }
-                Ok(())
-            };
-        render_all(
-            &parsed,
-            tmp.path(),
-            "slack_api",
-            &datalib_etl::progress::Progress::noop(),
-            &mut on_done,
-        )
-        .expect("render");
-    }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renders_tng_fixture_datalib_nodes() {
+    let (docs, _) = render_first_capture().await;
+    // Every node the chat-common renderer emits.
+    let mut rows: Vec<serde_json::Value> = docs
+        .iter()
+        .flat_map(|d| &d.rows)
+        .map(|r| serde_json::to_value(r).unwrap())
+        .collect();
 
     let picard_root_uuid =
         ids::message("slack_api", "T_NCC1701D", "C_BRIDGE", "12604000100.000100").uuid;
@@ -109,24 +90,22 @@ fn renders_tng_fixture_grid_rows() {
     };
 
     // The thread-level row: stable thread uuid, channel, permalink in
-    // source_url, title text preserved as conversation_name.
+    // source_url, title text preserved as name.
     let thread_row = rows
         .iter()
         .find(|r| {
             field(r, "kind").as_deref() == Some("Slack Thread")
-                && field(r, "conversation_uuid").as_deref() == Some(&picard_thread_uuid)
+                && field(r, "document_uuid").as_deref() == Some(&picard_thread_uuid)
         })
         .expect("Picard thread row");
     assert_eq!(
         field(thread_row, "uuid").as_deref(),
         Some(picard_thread_uuid.as_str())
     );
-    // chat-common writes the single `display` ("#bridge") as the subject
-    // alone; a chat is filed nowhere else, so it has no channel.
-    assert_eq!(field(thread_row, "channel"), None);
+    // A thread is named for its first line.
     assert_eq!(
-        field(thread_row, "conversation_name").as_deref(),
-        Some("#bridge")
+        field(thread_row, "name").as_deref(),
+        Some("Mr. Data, status report.")
     );
     // On the workspace's own host, which `auth.test` named: a bare
     // slack.com link opens in whichever workspace the browser is in.
@@ -175,5 +154,5 @@ fn renders_tng_fixture_grid_rows() {
             field(v, "uuid").unwrap_or_default(),
         )
     });
-    assert_json_snapshot!("tng_grid_rows", rows);
+    assert_json_snapshot!("tng_datalib_nodes", rows);
 }

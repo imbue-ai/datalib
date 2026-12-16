@@ -1,14 +1,14 @@
-# Gmail over the Gmail API, signed in through latchkey (`latchkey auth
-# browser google-gmail`), with every option set, and searchable.
+# Gmail over the Gmail API, signed in through latchkey, with every option set,
+# and searchable.
 [[groups]]
 id = "email"
 name = "Gmail"
 type = "email"
 
 [[steps]]
-group = "email"
-function = "ingest"
-command = "datalib-step"
+id = "email/ingest"
+command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only mail under these labels. Labels are full paths and match
 # exactly: `Work` does not take in `Work/Projects`, so list nested ones.
@@ -57,26 +57,23 @@ message_budget = 20000                # stop after this many messages and finish
 path = "~/Takeout/Mail"
 
 [[steps]]
-group = "email"
-function = "render_markdown"
-command = "datalib-step"
+id = "email/render_markdown"
+command = "datalib-step run render_markdown email"
+network = "any"
 inputs = ["email/ingest"]
+reads = "pinned"
 
 [steps.params]
 outlink_format = "gmail"        # each message's `↗` link opens it in Gmail; omit for no link
 only_render_labels = ["Inbox"]  # render only threads with a message under these labels
                                 # (exact paths, like `only_extract_labels`); default [] is all
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "email"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["email/render_markdown"]
-
-[[steps]]
-group = "email"
-function = "embed"
-command = "datalib-step"
-inputs = ["email/keyword_index"]
+id = "email/embed"
+command = "datalib-step run embed email"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

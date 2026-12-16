@@ -10,10 +10,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use datalib_sql::{test_sql, test_sql_id, Sql};
 use serde_json::{json, Value};
 
 /// Ids listed in a report, at most; the counts say the rest.
 const LISTED: usize = 25;
+
+/// The days our rows cover: from when, `None` for the entire past, and
+/// until when.
+type Window = (Option<String>, String);
+
+/// The start given to a CalDAV server for the entire past: `<expand>`
+/// cannot leave it out.
+const CALDAV_FIRST_DAY: &str = "00010101T000000Z";
 
 /// One occurrence as either side has it: when it starts, in UTC, or its
 /// date for an all-day one.
@@ -31,10 +40,10 @@ pub fn whole_calendar_sources(cfg_text: &str) -> Vec<(String, String, String)> {
         .cloned()
         .unwrap_or_default();
     let of = |group: &str, function: &str| {
-        steps.iter().find(|s| {
-            s.get("group").and_then(|g| g.as_str()) == Some(group)
-                && s.get("function").and_then(|f| f.as_str()) == Some(function)
-        })
+        let id = format!("{group}/{function}");
+        steps
+            .iter()
+            .find(|s| s.get("id").and_then(|i| i.as_str()) == Some(id.as_str()))
     };
     let mut out = Vec::new();
     for g in doc
@@ -88,15 +97,13 @@ pub fn listing(data_root: &Path, stanza: &str) -> String {
         let path = data_root.join(stanza).join("render_occurrences/occurrences.doltlite_db");
         let pool = super::open_readonly(&path).await;
         let mut lines = Vec::new();
-        let w = sqlx::query("SELECT from_utc, until_utc FROM occurrences_window")
+        let w = test_sql!("SELECT from_utc, until_utc FROM occurrences_window").query()
             .fetch_one(&pool)
             .await
             .expect("read occurrences_window");
-        lines.push(json!({ "window": [w.get::<String, _>("from_utc"), w.get::<String, _>("until_utc")] }));
-        let rows = sqlx::query(
-            "SELECT calendar_id, instance_id, series_id, start_time, end_time, status, all_day, title \
-             FROM occurrences ORDER BY start_utc, calendar_id, instance_id",
-        )
+        lines.push(json!({ "window": [w.get::<Option<String>, _>("from_utc"), w.get::<String, _>("until_utc")] }));
+        let rows = test_sql!("SELECT calendar_id, instance_id, series_id, start_time, end_time, status, all_day, title \
+             FROM occurrences ORDER BY start_utc, calendar_id, instance_id").query()
         .fetch_all(&pool)
         .await
         .expect("read occurrences");
@@ -112,7 +119,7 @@ pub fn listing(data_root: &Path, stanza: &str) -> String {
                 "title": r.get::<Option<String>, _>("title"),
             }));
         }
-        let unlisted = sqlx::query("SELECT event_row, reason FROM unlisted ORDER BY event_row, reason")
+        let unlisted = test_sql!("SELECT event_row, reason FROM unlisted ORDER BY event_row, reason").query()
             .fetch_all(&pool)
             .await
             .expect("read unlisted");
@@ -144,18 +151,18 @@ pub fn compare(data_root: &Path, stanza: &str, method: &str, account: &str) -> V
         ),
         _ => caldav_listing(account, &calendars, &window),
     };
+    assert!(
+        !theirs.is_empty(),
+        "{stanza}: the service lists nothing in {window:?}, so this compares nothing; \
+         widen the step's window or name a calendar with events in it"
+    );
     report(&ours, &theirs, &no_recurrence_id, &window)
 }
 
 /// A CalDAV server may leave `RECURRENCE-ID` off one instance of an
 /// expanded series (Fastmail does, for a handful); such an instance is
 /// matched to ours by its `UID` and start.
-fn report(
-    ours: &Starts,
-    theirs: &Starts,
-    no_rid: &BTreeSet<String>,
-    window: &(String, String),
-) -> Value {
+fn report(ours: &Starts, theirs: &Starts, no_rid: &BTreeSet<String>, window: &Window) -> Value {
     let mut only_ours: BTreeSet<&String> =
         ours.keys().filter(|k| !theirs.contains_key(*k)).collect();
     let mut only_theirs: BTreeSet<&String> =
@@ -209,7 +216,7 @@ async fn read_ours(
     data_root: &Path,
     stanza: &str,
     method: &str,
-) -> (Starts, (String, String), Vec<(String, String)>) {
+) -> (Starts, Window, Vec<(String, String)>) {
     use sqlx::Row;
     let occ = super::open_readonly(
         &data_root
@@ -217,7 +224,8 @@ async fn read_ours(
             .join("render_occurrences/occurrences.doltlite_db"),
     )
     .await;
-    let rows = sqlx::query("SELECT instance_id, start_utc, start_time, all_day FROM occurrences")
+    let rows = test_sql!("SELECT instance_id, start_utc, start_time, all_day FROM occurrences")
+        .query()
         .fetch_all(&occ)
         .await
         .expect("read occurrences");
@@ -232,7 +240,8 @@ async fn read_ours(
             (id, start)
         })
         .collect();
-    let w = sqlx::query("SELECT from_utc, until_utc FROM occurrences_window")
+    let w = test_sql!("SELECT from_utc, until_utc FROM occurrences_window")
+        .query()
         .fetch_one(&occ)
         .await
         .expect("read occurrences_window");
@@ -241,14 +250,18 @@ async fn read_ours(
 
     let raw =
         super::open_readonly(&data_root.join(stanza).join("ingest/entities.doltlite_db")).await;
-    let sql = match method {
-        "google" => "SELECT DISTINCT calendar_id AS id, '' AS url FROM google_events",
-        _ => {
-            "SELECT DISTINCT o.calendar_id AS id, a.server_url || '|' || c.href AS url \
+    let sql = Sql::dynamic(
+        test_sql_id!(),
+        match method {
+            "google" => "SELECT DISTINCT calendar_id AS id, '' AS url FROM google_events",
+            _ => {
+                "SELECT DISTINCT o.calendar_id AS id, a.server_url || '|' || c.href AS url \
              FROM ics_objects o JOIN calendars c ON c.id = o.calendar_id JOIN accounts a"
-        }
-    };
-    let calendars = sqlx::query(sql)
+            }
+        },
+    );
+    let calendars = sql
+        .query()
         .fetch_all(&raw)
         .await
         .expect("read calendars")
@@ -295,11 +308,7 @@ fn latchkey(account: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-fn google_listing(
-    account: &str,
-    calendars: &[(String, String)],
-    window: &(String, String),
-) -> Starts {
+fn google_listing(account: &str, calendars: &[(String, String)], window: &Window) -> Starts {
     let enc = |s: &str| {
         s.bytes()
             .map(|b| match b {
@@ -315,9 +324,12 @@ fn google_listing(
         let mut token: Option<String> = None;
         loop {
             let mut url = format!(
-                "https://www.googleapis.com/calendar/v3/calendars/{}/events?singleEvents=true&maxResults=2500&timeMin={}&timeMax={}",
-                enc(cid), enc(&window.0), enc(&window.1)
+                "https://www.googleapis.com/calendar/v3/calendars/{}/events?singleEvents=true&maxResults=2500&timeMax={}",
+                enc(cid), enc(&window.1)
             );
+            if let Some(from) = &window.0 {
+                url.push_str(&format!("&timeMin={}", enc(from)));
+            }
             if let Some(t) = &token {
                 url.push_str(&format!("&pageToken={}", enc(t)));
             }
@@ -356,21 +368,22 @@ fn google_start(t: &Value) -> String {
 
 /// An RFC 3339 time as `YYYY-MM-DDTHH:MM:SSZ`, the way `start_utc` is.
 fn utc_text(rfc3339: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(rfc3339)
-        .map(|t| {
-            t.with_timezone(&chrono::Utc)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-        })
+    datalib_time::parse_strict(rfc3339)
+        .map(|t| datalib_time::IsoOffsetTimestamp::from_timestamp(t.timestamp()).to_rfc9557_secs())
         .unwrap_or_else(|_| rfc3339.to_string())
 }
 
 fn caldav_listing(
     account: &str,
     calendars: &[(String, String)],
-    window: &(String, String),
+    window: &Window,
 ) -> (Starts, BTreeSet<String>) {
     let basic = |s: &str| s.replace(['-', ':'], "");
-    let (from, until) = (basic(&window.0), basic(&window.1));
+    let from = window
+        .0
+        .as_deref()
+        .map_or(CALDAV_FIRST_DAY.to_string(), basic);
+    let until = basic(&window.1);
     let body = format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?><C:calendar-query xmlns:D=\"DAV:\" \
          xmlns:C=\"urn:ietf:params:xml:ns:caldav\"><D:prop><C:calendar-data><C:expand start=\"{from}\" \

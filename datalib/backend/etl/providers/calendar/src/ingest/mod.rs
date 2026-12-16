@@ -21,11 +21,11 @@ pub use db::{db_path_for, RawDb};
 
 /// The days a windowed source mirrors, as instants: from midnight UTC
 /// on `since` to midnight UTC after `until`, either end open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
-    pub start: Option<chrono::NaiveDate>,
+    pub start: Option<jiff::civil::Date>,
     /// The day *after* `until`: the end is exclusive.
-    pub end: Option<chrono::NaiveDate>,
+    pub end: Option<jiff::civil::Date>,
 }
 
 impl Window {
@@ -41,7 +41,7 @@ impl Window {
         let (start, until) = w.days(now)?;
         Ok(Some(Self {
             start,
-            end: until.map(|d| d + chrono::Duration::days(1)),
+            end: until.map(|d| d.tomorrow()).transpose()?,
         }))
     }
 }
@@ -60,6 +60,16 @@ pub struct FetchSummary {
     pub files_removed: usize,
     pub errors: usize,
     pub requests: usize,
+}
+
+/// `body`, its summary in the run's `sync_runs` row however it ended.
+pub(crate) async fn summarized(
+    found: RunProblems,
+    body: impl std::future::Future<Output = Result<FetchSummary>>,
+) -> Result<FetchSummary> {
+    let result = body.await;
+    found.summarize_run(&result.as_ref().cloned().unwrap_or_default());
+    result
 }
 
 impl FetchSummary {

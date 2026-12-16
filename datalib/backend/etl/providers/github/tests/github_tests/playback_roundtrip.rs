@@ -41,6 +41,7 @@ async fn github_synth_playback_extract_roundtrip() {
     let repo = "octocat/hello";
     let num = 7u64;
     let pr_raw = json!({
+        "id": 1_701_000 + num,
         "number": num,
         "title": "T",
         "state": "open",
@@ -98,7 +99,7 @@ async fn github_synth_playback_extract_roundtrip() {
     assert_eq!(summary.new_review_comments, 1);
 
     let raw = block_on_load_all(&db_path_for(&out_db)).expect("load db");
-    let me = raw.self_identity.expect("self identity present");
+    let me = raw.account.expect("the account");
     assert_eq!(me["id"], 42);
     assert_eq!(me["login"], "octocat");
 

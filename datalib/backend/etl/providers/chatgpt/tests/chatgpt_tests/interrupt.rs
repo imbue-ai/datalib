@@ -24,6 +24,7 @@ use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::{json_response, write_fixture, Synthesizer};
+use datalib_sql::{test_sql_id, Sql};
 use serde_json::{json, Value};
 
 const BASE: &str = "https://chatgpt.com";
@@ -33,7 +34,7 @@ const FILES: &str = "https://files.example.test";
 /// The `_bookkeeping` sidecars and `problems` are left out: a run that
 /// was cut off has more attempts than one that was not. What the
 /// sidecars hold is compared on its own ([`HELD`]).
-const TABLES: &[&str] = &["me", "conversations", "chatgpt_attachments"];
+const TABLES: &[&str] = &["account", "conversations", "chatgpt_attachments"];
 const HELD: &[&str] = &["conversations", "chatgpt_attachments"];
 
 async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {
@@ -41,13 +42,16 @@ async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {
     for table in HELD {
         out.push_str(&format!("== {table} held\n"));
         // Audited: `table` is a literal of HELD.
-        let rows: Vec<(String, bool, Option<String>)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let rows: Vec<(String, bool, Option<String>)> = Sql::dynamic(
+            test_sql_id!(),
+            format!(
                 "SELECT id, fetched_at_utc IS NOT NULL, held_version \
                  FROM {table}_bookkeeping ORDER BY id"
-            )))
-            .fetch_all(pool)
-            .await?;
+            ),
+        )
+        .query_as()
+        .fetch_all(pool)
+        .await?;
         for (id, fetched, held) in rows {
             out.push_str(&format!("{id} fetched={fetched} @ {held:?}\n"));
         }
@@ -56,10 +60,8 @@ async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {
 }
 
 fn iso(epoch: f64) -> String {
-    chrono::DateTime::from_timestamp_micros((epoch * 1_000_000.0).round() as i64)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
-        .to_string()
+    let at = jiff::Timestamp::from_microsecond((epoch * 1_000_000.0).round() as i64).unwrap();
+    datalib_time::IsoOffsetTimestamp::utc(at).to_rfc3339_micros()
 }
 
 fn with_files(id: &str, update_time: f64, files: &[&str]) -> Value {
@@ -284,7 +286,7 @@ async fn a_later_sync_cut_off_at_any_request_resumes_to_the_same_store() {
     }
 }
 
-/// Bug C2 of the plan: the conversation's row and its freshness were
+/// Guards this bug: the conversation's row and its freshness were
 /// committed in one transaction and its attachment edges in a later one.
 /// A run that died between them left a conversation that read as up to
 /// date with no edge to say it had files, and no later run fetched

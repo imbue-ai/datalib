@@ -212,8 +212,8 @@
     "project": null,
     "_source": {
       "via": "claude.ai/api",
-      "org_uuid": "0aa00000-1701-4d00-8000-0000000000aa",
-      "org_name": "USS Enterprise"
+      "org_uuid": "0bb00000-1701-4d00-8000-0000000000bb",
+      "org_name": "Starfleet Academy"
     },
     "chat_messages": [
       {

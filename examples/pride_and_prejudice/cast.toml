@@ -1,0 +1,434 @@
+# Who is in the story, where it happens, and the chats people share.
+# Every name, place and plot point is Jane Austen's (1813, public
+# domain); the email addresses, numbers and devices are the anachronism
+# the demo is made of. Addresses end in `.example` and numbers are in
+# Ofcom's range for drama (+44 7700 900xxx), so none reaches anyone.
+#
+# `avatar` is the prompt for the person's face (`make_images.py`), which
+# every picture they are in is drawn from. Faces follow the novel's few
+# descriptions and no actor's. A face is drawn one of two ways: someone in
+# the family's photograph (`[portrait]`) says where they stand in it
+# (`in_portrait`) and is cut out of it alone, so the family share one look;
+# anyone else says what is behind them (`seen_at`) and is drawn from
+# `avatar_style` and their own words.
+
+# Whose library this is: the account in every source.
+me = "elizabeth"
+# The library's clock: the day the novel was published.
+now = 1813-01-28T09:00:00+00:00
+
+# The look of every face not in the family's photograph, put before its
+# `avatar`.
+avatar_style = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark."""
+
+# The family's photograph, drawn first. Each of `seeds` is one draw of it;
+# a face comes from the first unless its person names another
+# (`portrait_seed`).
+[portrait]
+seeds = [1813, 1811]
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: rural Hertfordshire, England, autumn 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. The setting is Longbourn, a shabby, comfortable, cluttered Georgian
+manor house that is half a working farm: scuffed floorboards, books and
+sewing lying about, a dog asleep by the hearth. Every costume, hairstyle and
+object exact to the Regency period. The people are original characters, not
+any actor or real person. No text, no watermark.
+
+A family photograph of exactly nine people, all of them facing the
+camera with every face clearly visible and in focus, arranged in two rows in
+the parlour. Front row, seated, from left to right:
+1. Mr. Bennet in a worn leather armchair: a dry, ironic gentleman in his
+fifties with thinning grey hair, a long clever face, a sardonic, tired
+twinkle, reading spectacles pushed up on his forehead; a dark coat and loose
+cravat.
+2. Mrs. Bennet beside him: a plump, flustered, still-pretty woman in her
+mid-forties, mouth open mid-sentence, an elaborate lace cap over greying
+curls, clutching a handkerchief; a lavender gown.
+3. Mary Bennet: a plain, earnest girl of eighteen, mouse-brown hair scraped
+severely back, a serious expression, a closed book of sermons on her lap; a
+high-necked grey gown.
+Back row, standing, from left to right:
+4. Jane Bennet: a serene, beautiful young woman of twenty-two with fair hair
+dressed high, clear blue eyes and a gentle, sweet expression; a pale blue gown.
+5. Charles Bingley: a cheerful young man of twenty-three with reddish-gold
+tousled hair and an easy smile; a bottle-green tailcoat.
+6. Elizabeth Bennet, in the middle: a young woman of twenty with dark, lively,
+intelligent eyes, dark brown hair in a simple knot with loose curls, a faintly
+amused half-smile; a plain sprigged-muslin day dress.
+7. Fitzwilliam Darcy: a tall, handsome man of twenty-eight with dark wavy hair,
+dark eyes and a grave, reserved, rather proud expression; a dark blue tailcoat
+and white cravat.
+8. Kitty Bennet: a thin, fretful girl of seventeen with light brown ringlets,
+glancing sideways at her younger sister; a pink muslin dress.
+9. Lydia Bennet: a stout, bold girl of fifteen with a high colour, laughing
+open-mouthed, dark curls under a newly trimmed bonnet; a white dress with a
+scarlet ribbon."""
+
+[[person]]
+id = "elizabeth"
+name = "Elizabeth Bennet"
+emails = ["elizabeth@longbourn.example"]
+tel = "+447700900101"
+whatsapp_name = "Lizzy"
+note = "Me."
+avatar = """A young woman of twenty with dark, lively, intelligent eyes that are
+her finest feature, a light and pleasing figure, dark brown hair in a simple
+Regency knot with a few loose curls, a faintly amused half-smile as if about
+to tease someone; a plain sprigged-muslin day dress."""
+in_portrait = "standing in the back row, in the middle"
+portrait_seed = 1811
+
+[[person]]
+id = "jane"
+name = "Jane Bennet"
+emails = ["jane@longbourn.example"]
+tel = "+447700900102"
+whatsapp_name = "Jane"
+note = "Dearest Jane. Thinks well of everybody."
+avatar = """A serene, strikingly beautiful young woman of twenty-two, the
+loveliest of five sisters: fair hair dressed high, clear blue eyes, a gentle,
+modest, sweet expression; a pale blue gown with a white fichu."""
+in_portrait = "standing in the back row, first from the left"
+# The photograph gave her red hair; Austen gives her fair.
+keep = "the same face, age and clothes as in Image 1, but her hair is warm honey blonde, golden, not red"
+avatar_seed = 32
+
+[[person]]
+id = "mary"
+name = "Mary Bennet"
+emails = ["mary@longbourn.example"]
+tel = "+447700900103"
+whatsapp_name = "Mary"
+avatar = """A plain, earnest young woman of eighteen with narrowed, studious
+eyes, mouse-brown hair scraped severely back, a serious
+pedantic expression, holding a closed book of sermons; a high-necked grey
+gown."""
+in_portrait = "seated in the front row, third from the left"
+
+[[person]]
+id = "kitty"
+name = "Catherine Bennet"
+nickname = "Kitty"
+emails = ["kitty@longbourn.example"]
+tel = "+447700900104"
+whatsapp_name = "Kitty"
+avatar = """A thin, fretful girl of seventeen with a slight cough, light brown
+ringlets, a peevish, easily led expression, glancing sideways as if looking
+for her younger sister; a pink muslin dress with ribbons."""
+in_portrait = "seated in the front row, fourth from the left, in pink"
+
+[[person]]
+id = "lydia"
+name = "Lydia Bennet"
+emails = ["lydia@longbourn.example", "mrs.wickham@newcastle-quarters.example"]
+email_since = { "mrs.wickham@newcastle-quarters.example" = 1812-08-31T14:00:00+00:00 }
+tel = "+447700900105"
+whatsapp_name = "Lydia 💃"
+note = "Mrs. Wickham since August. Heaven help her."
+avatar = """A stout, well-grown, bold girl of fifteen with a fine high
+complexion, good-humoured and careless, laughing open-mouthed, dark curls
+crammed under a newly trimmed bonnet she is clearly proud of; a bright
+white dress with a scarlet ribbon."""
+in_portrait = "standing at the far right, in the white dress with the red sash"
+
+[[person]]
+id = "mr_bennet"
+name = "Thomas Bennet"
+nickname = "Papa"
+emails = ["thomas.bennet@longbourn.example"]
+tel = "+447700900100"
+whatsapp_name = "Papa"
+title = "Master of Longbourn"
+avatar = """A dry, ironic gentleman in his fifties with thinning grey hair, a
+long clever face and a sardonic, tired twinkle in his eye; reading
+spectacles pushed up on his forehead; a dark coat and loose cravat."""
+in_portrait = "seated in the front row, first from the left"
+
+[[person]]
+id = "mrs_bennet"
+name = "Frances Bennet"
+nickname = "Mama"
+emails = ["mrs.bennet@longbourn.example"]
+tel = "+447700900099"
+whatsapp_name = "Mama 💐"
+avatar = """A plump, flustered, still-pretty woman in her mid-forties with an
+excitable, nervous expression, mouth open mid-sentence, an elaborate lace cap
+over greying curls, clutching a handkerchief; a lavender gown."""
+in_portrait = "seated in the front row, second from the left"
+
+[[person]]
+id = "charlotte"
+name = "Charlotte Lucas"
+emails = ["charlotte@lucaslodge.example", "charlotte.collins@hunsford-parsonage.example"]
+email_since = { "charlotte.collins@hunsford-parsonage.example" = 1812-01-09T13:20:00+00:00 }
+tel = "+447700900111"
+whatsapp_name = "Charlotte"
+note = "Mrs. Collins since January. Happy enough, she says."
+avatar = """A sensible, intelligent, plain young woman of twenty-seven with a
+calm, practical, slightly wry expression, light brown hair under a simple
+cap, steady grey eyes; a sensible dark green gown."""
+seen_at = "the plain parlour of Lucas Lodge"
+
+[[person]]
+id = "darcy"
+name = "Fitzwilliam Darcy"
+emails = ["fitzwilliam.darcy@pemberley.example"]
+tel = "+447700900201"
+whatsapp_name = "F. Darcy"
+title = "Of Pemberley, Derbyshire"
+avatar = """A tall, handsome gentleman of twenty-eight with a fine figure,
+noble mien, dark wavy hair, dark eyes, and a reserved, grave, rather proud
+expression that is starting to soften; an impeccable dark blue tailcoat and
+white cravat."""
+in_portrait = "standing in the back row, fourth from the left"
+
+[[person]]
+id = "bingley"
+name = "Charles Bingley"
+emails = ["charles.bingley@netherfield.example"]
+tel = "+447700900202"
+whatsapp_name = "Charles Bingley"
+title = "Of Netherfield Park"
+avatar = """A good-looking, gentlemanlike young man of twenty-three with an
+open, eager, cheerful face, reddish-gold tousled hair and an easy smile; a
+fashionable bottle-green tailcoat."""
+in_portrait = "standing in the back row, second from the left"
+
+[[person]]
+id = "caroline"
+name = "Caroline Bingley"
+emails = ["caroline.bingley@netherfield.example"]
+in_address_book = false
+avatar = """An elegant, fashionable, handsome woman of about twenty-five with
+a proud, supercilious expression, one eyebrow slightly raised, auburn hair
+in an elaborate fashionable style with a feather; an expensive orange-silk
+gown and pearls."""
+seen_at = "the elegant drawing room of Netherfield Park"
+
+[[person]]
+id = "wickham"
+name = "George Wickham"
+emails = ["g.wickham@meryton-militia.example"]
+tel = "+447700900301"
+whatsapp_name = "G. Wickham"
+title = "Lieutenant, —shire Militia"
+note = "Brother-in-law, alas."
+avatar = """A strikingly handsome, charming young officer of about
+twenty-seven with a fine countenance, curly chestnut hair, a confiding,
+ingratiating smile and very easy manners; the scarlet coat and gold
+facings of a militia lieutenant."""
+seen_at = "the high street of a small market town"
+
+[[person]]
+id = "collins"
+name = "William Collins"
+emails = ["wm.collins@hunsford-parsonage.example"]
+title = "Rector of Hunsford"
+note = "Papa's cousin and heir to Longbourn. Married Charlotte."
+avatar = """A tall, heavy-looking young clergyman of twenty-five with a grave,
+stately, self-satisfied air, a pompous half-bow, a soft round face and
+oiled-down hair; a black clerical coat and white bands."""
+seen_at = "a neat country parsonage"
+
+[[person]]
+id = "lady_catherine"
+name = "Lady Catherine de Bourgh"
+given = "Catherine"
+family = "de Bourgh"
+nickname = "Lady Catherine"
+emails = ["lady.catherine@rosings.example"]
+in_address_book = false
+avatar = """A tall, large, imperious woman in her fifties with strongly-marked
+features which might once have been handsome, a haughty, displeased stare,
+an enormous plumed turban; a rich purple silk gown and heavy jewels."""
+seen_at = "the overfurnished drawing room of a very grand house"
+
+[[person]]
+id = "col_fitzwilliam"
+name = "Colonel Fitzwilliam"
+given = "Richard"
+family = "Fitzwilliam"
+emails = ["col.fitzwilliam@horse-guards.example"]
+in_address_book = false
+avatar = """A man of about thirty who is not handsome, with a plain, open,
+pleasant face, a slightly large nose, a weathered outdoor complexion, short
+brown hair already thinning, and a frank, friendly, intelligent smile, the easy
+manners of a true gentleman; the scarlet coat of a colonel in the regular
+army."""
+seen_at = "the park of a great house in spring"
+
+[[person]]
+id = "georgiana"
+name = "Georgiana Darcy"
+emails = ["georgiana@pemberley.example"]
+tel = "+447700900203"
+note = "My sister, nearly."
+avatar = """A girl of just sixteen with a young, girlish, unlined face, still half a
+child, tall for her age and sturdily built, a round, sensible, good-humoured
+face with rosy cheeks, smooth straight dark hair simply dressed, not curly;
+painfully shy, eyes lowered, a small uncertain smile; an elegant white muslin
+gown."""
+seen_at = "a light, elegant music room with a pianoforte"
+avatar_seed = 22
+
+[[person]]
+id = "mr_gardiner"
+name = "Edward Gardiner"
+emails = ["edward.gardiner@gracechurch.example"]
+tel = "+447700900121"
+title = "Merchant, Gracechurch Street"
+note = "Uncle Gardiner."
+avatar = """A sensible, gentlemanlike, well-bred man in his forties with a
+kind, shrewd, reliable face and neat greying hair; a plain good-quality
+brown coat of a prosperous London merchant."""
+seen_at = "a prosperous London merchant's study"
+
+[[person]]
+id = "mrs_gardiner"
+name = "Margaret Gardiner"
+emails = ["margaret.gardiner@gracechurch.example"]
+tel = "+447700900122"
+note = "Aunt Gardiner. The wisest woman I know."
+avatar = """An amiable, intelligent, elegant woman in her late thirties with a
+warm, perceptive, gently knowing smile, neat dark hair under a light lace
+cap; a tasteful dove-grey gown."""
+seen_at = "a tasteful London sitting room"
+
+[[person]]
+id = "mrs_reynolds"
+name = "Mrs. Reynolds"
+# Austen never gives her first name.
+given = ""
+family = "Reynolds"
+nickname = "Mrs. Reynolds"
+emails = ["housekeeper@pemberley.example"]
+in_address_book = false
+avatar = """An elderly housekeeper of about sixty-five, white hair under a plain
+white cap, a lined, weathered, kindly face, proud and fond of the family she
+serves, much less fine and more civil than expected; a plain black dress with
+a large ring of keys at her waist."""
+seen_at = "the hall of a great Derbyshire house"
+avatar_seed = 7
+
+# ── Chats ─────────────────────────────────────────────────────────────
+
+[[chat]]
+id = "longbourn"
+source = "whatsapp"
+name = "Longbourn 💐"
+members = ["mrs_bennet", "mr_bennet", "jane", "elizabeth", "mary", "kitty", "lydia"]
+
+[[chat]]
+id = "charlotte"
+source = "whatsapp"
+members = ["elizabeth", "charlotte"]
+
+[[chat]]
+id = "wickham"
+source = "whatsapp"
+members = ["elizabeth", "wickham"]
+
+[[chat]]
+id = "jane"
+source = "imessage"
+members = ["elizabeth", "jane"]
+
+# ── Places ────────────────────────────────────────────────────────────
+# Longbourn, Netherfield, Meryton, Hunsford, Rosings, Lambton and
+# Pemberley are Austen's inventions; each stands where the novel puts it.
+
+[[place]]
+id = "longbourn"
+name = "Longbourn House, Hertfordshire"
+lat = 51.8010
+lon = -0.1270
+
+[[place]]
+id = "netherfield"
+name = "Netherfield Park, Hertfordshire"
+lat = 51.8205
+lon = -0.0920
+
+[[place]]
+id = "meryton"
+name = "Assembly Rooms, Meryton"
+lat = 51.7956
+lon = -0.0780
+
+[[place]]
+id = "lucas_lodge"
+name = "Lucas Lodge, Meryton"
+lat = 51.7990
+lon = -0.0905
+
+[[place]]
+id = "hunsford"
+name = "Hunsford Parsonage, Kent"
+lat = 51.2700
+lon = 0.0790
+
+[[place]]
+id = "rosings"
+name = "Rosings Park, Kent"
+lat = 51.2660
+lon = 0.0730
+
+[[place]]
+id = "gracechurch"
+name = "Gracechurch Street, London"
+lat = 51.5117
+lon = -0.0855
+
+[[place]]
+id = "brighton"
+name = "The Steyne, Brighton"
+lat = 50.8220
+lon = -0.1370
+
+[[place]]
+id = "lambton"
+name = "The inn at Lambton, Derbyshire"
+lat = 53.2135
+lon = -1.6763
+
+[[place]]
+id = "pemberley"
+name = "Pemberley, Derbyshire"
+lat = 53.2270
+lon = -1.6115
+
+[[place]]
+id = "dovedale"
+name = "Dovedale, Derbyshire"
+lat = 53.0610
+lon = -1.7800
+
+[[place]]
+id = "matlock"
+name = "Matlock Bath, Derbyshire"
+lat = 53.1220
+lon = -1.5590
+
+[[place]]
+id = "clapham"
+name = "Clapham, on the London road"
+lat = 51.4618
+lon = -0.1384
+
+[[place]]
+id = "st_clements"
+name = "St. Clement's, Eastcheap"
+lat = 51.5107
+lon = -0.0866
+
+[[place]]
+id = "longbourn_church"
+name = "Longbourn Church"
+lat = 51.8000
+lon = -0.1250

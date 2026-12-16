@@ -14,7 +14,6 @@ pub struct ColSearch {
     /// `search` (the key is the column's name) or `search = "key"`.
     key: Option<Option<String>>,
     aliases: Vec<String>,
-    uuid: bool,
     sort_by: Option<String>,
     is: Option<String>,
     like: bool,
@@ -34,8 +33,6 @@ impl ColSearch {
             });
         } else if meta.path.is_ident("alias") {
             self.aliases.push(text(meta)?);
-        } else if meta.path.is_ident("uuid") {
-            self.uuid = true;
         } else if meta.path.is_ident("sort_by") {
             self.sort_by = Some(text(meta)?);
         } else if meta.path.is_ident("is") {
@@ -51,21 +48,20 @@ impl ColSearch {
     fn any(&self) -> bool {
         self.key.is_some()
             || !self.aliases.is_empty()
-            || self.uuid
             || self.sort_by.is_some()
             || self.is.is_some()
             || self.like
     }
 }
 
-pub const COL_KEYS: &str = "`search`, `alias`, `uuid`, `sort_by`, `is`, `like`";
+pub const COL_KEYS: &str = "`search`, `alias`, `sort_by`, `is`, `like`";
 
-/// `#[portable_table(search(order = "…", range = "…", qmd))]`.
+/// `#[portable_table(search(order = "…", range = "…", ranked))]`.
 pub struct TableSearch {
     span: Span,
     order: Option<LitStr>,
     range: Option<String>,
-    qmd: bool,
+    ranked: bool,
 }
 
 pub fn parse_table_search(meta: &ParseNestedMeta) -> syn::Result<TableSearch> {
@@ -73,17 +69,19 @@ pub fn parse_table_search(meta: &ParseNestedMeta) -> syn::Result<TableSearch> {
         span: meta.path.get_ident().map_or(Span::call_site(), Ident::span),
         order: None,
         range: None,
-        qmd: false,
+        ranked: false,
     };
     meta.parse_nested_meta(|m| {
         if m.path.is_ident("order") {
             search.order = Some(m.value()?.parse()?);
         } else if m.path.is_ident("range") {
             search.range = Some(m.value()?.parse::<LitStr>()?.value());
-        } else if m.path.is_ident("qmd") {
-            search.qmd = true;
+        } else if m.path.is_ident("ranked") {
+            search.ranked = true;
         } else {
-            return Err(m.error("unknown search(...) key; supported keys: `order`, `range`, `qmd`"));
+            return Err(
+                m.error("unknown search(...) key; supported keys: `order`, `range`, `ranked`")
+            );
         }
         Ok(())
     })?;
@@ -262,9 +260,10 @@ fn expand_search(
         if let Some(key) = &s.key {
             let key = key.clone().unwrap_or_else(|| c.name.to_string());
             for word in std::iter::once(&key).chain(&s.aliases) {
-                // `before:`, `after:` and `is:` are the search's own; `qmd:`
-                // routes free text on a qmd table.
-                if ["before", "after", "is", "qmd", "qmd_vsearch"].contains(&word.as_str())
+                // `before:`, `after:` and `is:` are the search's own;
+                // `semantic:` says how free text is searched on a ranked
+                // table, and `caption:` is a phrase in it.
+                if ["before", "after", "is", "semantic", "caption"].contains(&word.as_str())
                     || spelled.contains(word)
                 {
                     return Err(syn::Error::new(
@@ -275,7 +274,6 @@ fn expand_search(
                 spelled.push(word.clone());
             }
             let aliases = &s.aliases;
-            let uuid = s.uuid;
             let vocabulary = match c.variants {
                 Some(variants) => quote! {
                     ::std::option::Option::Some(|| #variants.iter().map(|v| v.as_str()).collect())
@@ -287,14 +285,13 @@ fn expand_search(
                     key: #key,
                     aliases: &[#(#aliases),*],
                     column: #enum_name::#v,
-                    uuid: #uuid,
                     vocabulary: #vocabulary,
                 }
             });
-        } else if !s.aliases.is_empty() || s.uuid {
+        } else if !s.aliases.is_empty() {
             return Err(syn::Error::new(
                 c.span,
-                "`alias` and `uuid` describe a key: add `search`",
+                "`alias` describes a key: add `search`",
             ));
         }
         if let Some(word) = &s.is {
@@ -308,19 +305,19 @@ fn expand_search(
             sort_arms.push(quote! { #enum_name::#v => #enum_name::#t, });
         }
     }
-    let free_text = match (search.qmd, likes.is_empty()) {
-        (true, true) => quote! { ::datalib_query::table::FreeText::Qmd },
+    let free_text = match (search.ranked, likes.is_empty()) {
+        (true, true) => quote! { ::datalib_query::table::FreeText::Ranked },
         (false, false) => quote! { ::datalib_query::table::FreeText::Like(&[#(#likes),*]) },
         (true, false) => {
             return Err(syn::Error::new(
                 search.span,
-                "free text is qmd's or `like` columns', not both",
+                "free text is `ranked` or `like` columns', not both",
             ))
         }
         (false, true) => {
             return Err(syn::Error::new(
                 search.span,
-                "say what free text matches: `qmd` here, or `like` on the columns it reads",
+                "say what free text matches: `ranked` here, or `like` on the columns it reads",
             ))
         }
     };

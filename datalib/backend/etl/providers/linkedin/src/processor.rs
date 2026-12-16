@@ -1,4 +1,4 @@
-//! Program-A `DataProcessor`s for the `linkedin` source.
+//! The `DataProcessor`s for the `linkedin` source.
 
 use std::path::PathBuf;
 
@@ -16,7 +16,7 @@ pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Ingest wave: always present — ingest the export CSVs.
+/// One download processor, always: it ingests the export CSVs.
 pub fn plan_ingest(
     ctx: PlanContext,
     config: LinkedinConfig,
@@ -50,13 +50,14 @@ impl DataProcessor for LinkedinIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let entity_db = ingest::db_path_for(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
-        let (pool, cas_pool) = (db.pool().clone(), db.cas().map(|cas| cas.pool().clone()));
-        ctx.run_store(pool, cas_pool, |_| async {
+        let pool = db.pool().clone();
+        ctx.run_store(pool, None, |_| async {
             let s = ingest::fetch(ingest::FetchOptions {
                 db,
                 input_path: self.input_path.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(

@@ -1,5 +1,5 @@
-//! Read the mirrored Beeper Texts tables into rooms and `(room, period)`
-//! buckets.
+//! Read the mirrored Beeper Texts tables into rooms and each room's
+//! events.
 //!
 //! The raw store is `index.db` table for table (`../beeper/INGEST.md`): a
 //! room is a `threads` row, a message an `mx_room_messages` row, a
@@ -14,14 +14,14 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_contact_schema::ContactHandle;
 use datalib_etl::doltlite_raw;
+use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_render::inputs::{changed_rows, Inputs, RawRange};
 use datalib_handle::Handle;
-use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_sql::sql;
 use serde_json::Value;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
-
-use super::Period;
 
 /// The raw tables whose rows each name their room: the room's own row,
 /// its people, its messages and its reactions.
@@ -32,11 +32,11 @@ const FORWARD_TABLES: &[&str] = &[
     "mx_reactions",
 ];
 
-const MEDIA_FILES: &str = "beeper_media_files";
+pub(crate) const MEDIA_FILES: &str = "beeper_media_files";
 
 /// A person's phone numbers and addresses; its key leads with no room,
 /// so a change reaches the rooms its person is in.
-const IDENTIFIERS: &str = "participant_identifiers";
+pub(crate) const IDENTIFIERS: &str = "participant_identifiers";
 
 #[derive(Debug, Clone)]
 pub struct Room {
@@ -64,8 +64,9 @@ pub struct Person {
     /// Every way the source knows to reach them, `handle` among them.
     pub handles: Vec<ContactHandle>,
     pub is_self: bool,
-    /// blake3 of their avatar in the blob CAS, where the app had cached it.
-    pub avatar: Option<String>,
+    /// Their avatar where the app had cached it and the download copied
+    /// it: its path under `media/`, its key, and the blake3 of its bytes.
+    pub avatar: Option<(String, String)>,
 }
 
 impl Person {
@@ -109,24 +110,22 @@ impl Event {
 #[derive(Debug, Clone)]
 pub struct Blob {
     pub slot: String,
+    /// Where the app caches the file under `media/`: its key on
+    /// `beeper_media_files`, held or not.
+    pub path: Option<String>,
     pub content_type: Option<String>,
     pub byte_len: Option<i64>,
     /// blake3 hex of the CAS object holding the bytes, when copied.
     pub blake3: Option<String>,
 }
 
-/// One rendered document's worth of events: all messages whose
-/// own period bucket matches the doc's `(room, period_key)`, plus
-/// any reactions whose targets fall here regardless of when the
-/// reaction itself landed.
+/// One room's events, its one rendered document.
 #[derive(Debug, Clone)]
-pub struct DocBucket {
+pub struct DocRenderUnit {
     pub room_uuid: String,
-    pub period_key: String,
     /// Messages in chronological order.
     pub messages: Vec<Event>,
-    /// Reactions whose target falls in this bucket, keyed by target
-    /// `native_event_id`.
+    /// The room's reactions, keyed by target `native_event_id`.
     pub reactions_by_target: BTreeMap<String, Vec<Event>>,
 }
 
@@ -137,9 +136,6 @@ pub struct ScanResult {
     /// stale through their declared inputs, plus the ones the diff
     /// named. `None` → every room.
     pub render: Option<HashSet<String>>,
-    /// Bucket keys the driver found stale whose room row is gone —
-    /// declared with nothing so their documents go.
-    pub gone: Vec<String>,
     /// The commit this parse read. `None` when nothing was committed.
     pub new_head: Option<String>,
 }
@@ -149,21 +145,26 @@ pub struct ParsedBeeper {
     pub rooms: HashMap<String, Room>,
     /// The people of each loaded room, by room uuid.
     pub people: HashMap<String, Vec<Person>>,
-    /// Ordered by `(room_uuid, period_key)`.
-    pub docs: Vec<DocBucket>,
+    /// Ordered by `room_uuid`.
+    pub docs: Vec<DocRenderUnit>,
     /// The raw rows each loaded room reads, by room uuid.
     pub inputs: HashMap<String, Inputs>,
     pub scan: ScanResult,
+    /// Chats holding messages on an account no bridge here reads, by what
+    /// the account id says it is.
+    pub unlisted_chats: BTreeMap<String, usize>,
+    /// Everyone in a room this source renders, one per Matrix id, when
+    /// the directory was asked for.
+    pub directory: Vec<Person>,
 }
 
-/// Open the raw store beside `input` and produce one [`DocBucket`] per
-/// `(room, period)`, for the rooms of `networks` (every room when `None`).
+/// Open the raw store beside `input` and produce one [`DocRenderUnit`] per
+/// room, for the rooms of `networks` (every room when `None`).
 pub fn parse(
     input: &Path,
-    source_id: &str,
-    period: Period,
     networks: Option<&[String]>,
     range: RawRange<'_>,
+    with_directory: bool,
 ) -> Result<ParsedBeeper> {
     let db_path = doltlite_raw::db_path_for(input);
     if !db_path.is_file() {
@@ -186,11 +187,10 @@ pub fn parse(
                 load(
                     reader.pool(),
                     &db_path,
-                    source_id,
-                    period,
                     networks,
                     range,
                     reader.pin(),
+                    with_directory,
                 )
                 .await
             } else {
@@ -207,17 +207,38 @@ pub fn parse(
 async fn load(
     pool: &SqlitePool,
     db_path: &Path,
-    source_id: &str,
-    period: Period,
     networks: Option<&[String]>,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
+    with_directory: bool,
 ) -> Result<ParsedBeeper> {
+    let mut unlisted_chats: BTreeMap<String, usize> = BTreeMap::new();
+    for account in sql!(
+        "beeper_render.list_accounts_with_messages",
+        "SELECT accountID FROM threads t \
+         WHERE EXISTS (SELECT 1 FROM mx_room_messages m WHERE m.roomID = t.threadID)"
+    )
+    .query_scalar::<Option<String>>()
+    .fetch_all(pool)
+    .await
+    .context("read which accounts hold messages")?
+    {
+        let account = account.unwrap_or_default();
+        if network_for_account(&account).is_none() {
+            *unlisted_chats
+                .entry(bridge_of(&account).to_string())
+                .or_default() += 1;
+        }
+    }
     let mut rooms: HashMap<String, Room> = HashMap::new();
-    for r in sqlx::query("SELECT threadID, accountID, thread FROM threads")
-        .fetch_all(pool)
-        .await
-        .context("read threads")?
+    for r in sql!(
+        "beeper_render.list_threads",
+        "SELECT threadID, accountID, thread FROM threads"
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("read threads")?
     {
         let account: Option<String> = r.try_get("accountID")?;
         let Some(network) = account.as_deref().and_then(network_for_account) else {
@@ -238,16 +259,19 @@ async fn load(
     // Every forward table's key holds its room id, the one part a Matrix
     // room id can be: it starts with `!`. An identifier's key is
     // `account|person|identifier`, and reaches every room its person is in.
-    let rooms_of: HashMap<String, Vec<String>> =
-        sqlx::query_as::<_, (String, String)>("SELECT id, room_id FROM participants")
-            .fetch_all(pool)
-            .await
-            .context("read participants' rooms")?
-            .into_iter()
-            .fold(HashMap::new(), |mut acc, (person, room)| {
-                acc.entry(person).or_default().push(room);
-                acc
-            });
+    let rooms_of: HashMap<String, Vec<String>> = sql!(
+        "beeper_render.list_participant_rooms",
+        "SELECT id, room_id FROM participants"
+    )
+    .query_as::<(String, String)>()
+    .fetch_all(pool)
+    .await
+    .context("read participants' rooms")?
+    .into_iter()
+    .fold(HashMap::new(), |mut acc, (person, room)| {
+        acc.entry(person).or_default().push(room);
+        acc
+    });
     let mut forward_tables = FORWARD_TABLES.to_vec();
     forward_tables.push(IDENTIFIERS);
     let forward = changed_rows(pool, range, pin, &forward_tables)
@@ -270,16 +294,8 @@ async fn load(
                 .filter(|room| rooms.contains_key(room))
                 .collect::<HashSet<String>>()
         });
-    let room_by_bucket: HashMap<String, &str> = rooms
-        .keys()
-        .map(|room| (super::ids::room(source_id, room).uuid, room.as_str()))
-        .collect();
-    let narrowed = range.narrow_by(forward.as_ref(), |key| {
-        room_by_bucket.get(key).map(|r| r.to_string())
-    });
     let scan = ScanResult {
-        render: narrowed.render,
-        gone: narrowed.gone,
+        render: range.narrow(forward.as_ref()),
         new_head: Some(pin.commit().to_string()),
     };
     let loading: Vec<&str> = match &scan.render {
@@ -318,11 +334,13 @@ async fn load(
 
     // ── messages, and the reactions kept as messages ───────────────
     let mut events: Vec<(String, i64, Event)> = Vec::new();
-    for r in sqlx::query(
+    for r in sql!(
+        "beeper_render.list_messages_of_rooms",
         "SELECT roomID, eventID, senderContactID, timestamp, type, hsOrder, \
                 inReplyToID, text_content, message \
-         FROM mx_room_messages WHERE roomID IN (SELECT value FROM json_each(?))",
+         FROM mx_room_messages WHERE roomID IN (SELECT value FROM json_each(?))"
     )
+    .query()
     .bind(&loading_json)
     .fetch_all(pool)
     .await
@@ -373,10 +391,12 @@ async fn load(
     }
 
     // ── reactions kept in their own table ──────────────────────────
-    for r in sqlx::query(
+    for r in sql!(
+        "beeper_render.list_reactions_of_rooms",
         "SELECT roomID, reactionID, eventID, senderID, description, timestamp \
-         FROM mx_reactions WHERE roomID IN (SELECT value FROM json_each(?))",
+         FROM mx_reactions WHERE roomID IN (SELECT value FROM json_each(?))"
     )
+    .query()
     .bind(&loading_json)
     .fetch_all(pool)
     .await
@@ -417,8 +437,26 @@ async fn load(
         ))
     });
 
+    let directory = if with_directory {
+        let every_room: Vec<&str> = rooms.keys().map(String::as_str).collect();
+        let by_room = self::people(
+            pool,
+            &serde_json::to_string(&every_room)?,
+            &rooms,
+            &media,
+            &mut HashMap::new(),
+        )
+        .await?;
+        let by_room: BTreeMap<String, Vec<Person>> = by_room.into_iter().collect();
+        one_per_person(by_room.into_values().flatten())
+    } else {
+        Vec::new()
+    };
+
     Ok(ParsedBeeper {
-        docs: bucket(events.into_iter().map(|(room, _, e)| (room, e)), period),
+        directory,
+        unlisted_chats,
+        docs: render_unit(events.into_iter().map(|(room, _, e)| (room, e))),
         people,
         rooms,
         inputs,
@@ -440,11 +478,13 @@ async fn people(
 ) -> Result<HashMap<String, Vec<Person>>> {
     let mut reach: HashMap<String, Vec<ContactHandle>> = HashMap::new();
     if doltlite_raw::table_exists(pool, IDENTIFIERS).await? {
-        for (person, identifier, kind) in sqlx::query_as::<_, (String, String, String)>(
+        for (person, identifier, kind) in sql!(
+            "beeper_render.list_participant_identifiers",
             "SELECT participant_id, identifier, identifier_type FROM participant_identifiers \
              WHERE participant_id IN (SELECT id FROM participants \
-                                      WHERE room_id IN (SELECT value FROM json_each(?)))",
+                                      WHERE room_id IN (SELECT value FROM json_each(?)))"
         )
+        .query_as::<(String, String, String)>()
         .bind(loading_json)
         .fetch_all(pool)
         .await
@@ -460,10 +500,12 @@ async fn people(
     }
 
     let mut out: HashMap<String, Vec<Person>> = HashMap::new();
-    for r in sqlx::query(
+    for r in sql!(
+        "beeper_render.list_participants_of_rooms",
         "SELECT room_id, id, full_name, nickname, img_url, is_self FROM participants \
-         WHERE room_id IN (SELECT value FROM json_each(?)) ORDER BY room_id, id",
+         WHERE room_id IN (SELECT value FROM json_each(?)) ORDER BY room_id, id"
     )
+    .query()
     .bind(loading_json)
     .fetch_all(pool)
     .await
@@ -495,12 +537,15 @@ async fn people(
             }
             acc
         });
-        let files = read.lookup(MEDIA_FILES, &media.blake3_by_path);
+        let files = read.lookup(MEDIA_FILES, &media.blake3_by_id);
         let avatar = r
             .try_get::<Option<String>, _>("img_url")?
             .as_deref()
             .and_then(media_path)
-            .and_then(|path| files.get(&path).cloned());
+            .and_then(|path| {
+                let blake3 = files.get(&MediaFileRow::id_of(&path)).cloned()?;
+                Some((path, blake3))
+            });
         out.entry(room_id).or_default().push(Person {
             handle: handles.iter().find_map(|h| h.handle.clone()),
             mxid,
@@ -513,6 +558,36 @@ async fn people(
     Ok(out)
 }
 
+/// Each Matrix id once, with every name, handle and avatar its rooms
+/// gave it, the first room's first; the account wherever any room said
+/// so. In Matrix id order.
+fn one_per_person(people: impl Iterator<Item = Person>) -> Vec<Person> {
+    let mut by_mxid: BTreeMap<String, Person> = BTreeMap::new();
+    for p in people {
+        match by_mxid.get_mut(&p.mxid) {
+            None => {
+                by_mxid.insert(p.mxid.clone(), p);
+            }
+            Some(held) => {
+                for name in p.names {
+                    if !held.names.contains(&name) {
+                        held.names.push(name);
+                    }
+                }
+                for handle in p.handles {
+                    if !held.handles.contains(&handle) {
+                        held.handles.push(handle);
+                    }
+                }
+                held.handle = held.handle.take().or(p.handle);
+                held.avatar = held.avatar.take().or(p.avatar);
+                held.is_self |= p.is_self;
+            }
+        }
+    }
+    by_mxid.into_values().collect()
+}
+
 /// The Slack user a bridged Slack account's Matrix id names. The bridge
 /// lowercases Slack's ids, which are upper-case letters and digits.
 fn slack_user(mxid: &str) -> Option<Handle> {
@@ -521,62 +596,44 @@ fn slack_user(mxid: &str) -> Option<Handle> {
     Handle::slack(&team.to_ascii_uppercase(), &user.to_ascii_uppercase())
 }
 
-/// File each message under its `(room, period)`, and each reaction under
-/// its target's period however late it arrived. A reaction whose target
-/// is not in the store at all files under its own period.
-fn bucket(events: impl Iterator<Item = (String, Event)>, period: Period) -> Vec<DocBucket> {
-    let (reactions, messages): (Vec<_>, Vec<_>) = events.partition(|(_, e)| e.is_reaction());
-    let mut docs: BTreeMap<(String, String), DocBucket> = BTreeMap::new();
-    let mut target_period: HashMap<(String, String), String> = HashMap::new();
-    for (room, m) in messages {
-        let key = period.key_for_ms(m.timestamp_ms);
-        target_period.insert((room.clone(), m.native_event_id.clone()), key.clone());
-        doc(&mut docs, &room, key).messages.push(m);
-    }
-    for (room, r) in reactions {
-        let target = r
-            .reaction_target_native_event_id
-            .clone()
-            .unwrap_or_else(|| r.native_event_id.clone());
-        let key = target_period
-            .get(&(room.clone(), target.clone()))
-            .cloned()
-            .unwrap_or_else(|| period.key_for_ms(r.timestamp_ms));
-        doc(&mut docs, &room, key)
-            .reactions_by_target
-            .entry(target)
-            .or_default()
-            .push(r);
-    }
-    docs.into_values().collect()
-}
-
-fn doc<'a>(
-    docs: &'a mut BTreeMap<(String, String), DocBucket>,
-    room: &str,
-    period_key: String,
-) -> &'a mut DocBucket {
-    docs.entry((room.to_string(), period_key.clone()))
-        .or_insert_with(|| DocBucket {
-            room_uuid: room.to_string(),
-            period_key,
+/// File each event under its room, a reaction keyed by its target.
+fn render_unit(events: impl Iterator<Item = (String, Event)>) -> Vec<DocRenderUnit> {
+    let mut docs: BTreeMap<String, DocRenderUnit> = BTreeMap::new();
+    for (room, e) in events {
+        let doc = docs.entry(room.clone()).or_insert_with(|| DocRenderUnit {
+            room_uuid: room,
             messages: Vec::new(),
             reactions_by_target: BTreeMap::new(),
-        })
+        });
+        if e.is_reaction() {
+            let target = e
+                .reaction_target_native_event_id
+                .clone()
+                .unwrap_or_else(|| e.native_event_id.clone());
+            doc.reactions_by_target.entry(target).or_default().push(e);
+        } else {
+            doc.messages.push(e);
+        }
+    }
+    docs.into_values().collect()
 }
 
 /// The cached files the store holds, by path under `media/`, with what
 /// the blob store knows of each one's bytes.
 struct MediaIndex {
-    blake3_by_path: HashMap<String, String>,
+    /// Each cached file's hash by its row id, the key a diff of the table
+    /// names it by (`MediaFileRow::id_of`).
+    blake3_by_id: HashMap<String, String>,
     bytes_of: HashMap<String, (Option<String>, Option<i64>)>,
 }
 
 impl MediaIndex {
     async fn read(pool: &SqlitePool, db_path: &Path) -> Result<Self> {
-        let blake3_by_path = sqlx::query_as::<_, (String, String)>(
-            "SELECT rel_path, blake3 FROM beeper_media_files",
+        let blake3_by_id = sql!(
+            "beeper_render.list_media_files",
+            "SELECT id, blake3 FROM beeper_media_files WHERE blake3 IS NOT NULL"
         )
+        .query_as::<(String, String)>()
         .fetch_all(pool)
         .await
         .context("read beeper_media_files")?
@@ -587,9 +644,11 @@ impl MediaIndex {
             .await
             .with_context(|| format!("open the blob store beside {}", db_path.display()))?
         {
-            let rows = sqlx::query_as::<_, (String, Option<String>, Option<i64>)>(
-                "SELECT blake3, content_type, byte_len FROM cas_objects",
+            let rows = sql!(
+                "beeper_render.list_cas_objects",
+                "SELECT blake3, content_type, size_bytes FROM cas_objects"
             )
+            .query_as::<(String, Option<String>, Option<i64>)>()
             .fetch_all(cas.pool())
             .await
             .context("read cas_objects");
@@ -600,7 +659,7 @@ impl MediaIndex {
                 .collect();
         }
         Ok(Self {
-            blake3_by_path,
+            blake3_by_id,
             bytes_of,
         })
     }
@@ -611,7 +670,7 @@ impl MediaIndex {
 /// problem on the message.
 fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>, Vec<Problem>) {
     let (mut blobs, mut problems) = (Vec::new(), Vec::new());
-    let files = read.lookup(MEDIA_FILES, &media.blake3_by_path);
+    let files = read.lookup(MEDIA_FILES, &media.blake3_by_id);
     let listed = message.pointer("/attachments").and_then(Value::as_array);
     for (i, att) in listed.into_iter().flatten().enumerate() {
         let slot = str_at(att, "/fileName").unwrap_or_else(|| format!("attachment_{i}"));
@@ -619,8 +678,9 @@ fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>
             problems.push(Problem::field("attachments.id", Reason::NoIdentity, &slot));
             continue;
         };
-        let blake3 = match media_path(&id) {
-            Some(path) => files.get(&path).cloned(),
+        let path = media_path(&id);
+        let blake3 = match &path {
+            Some(path) => files.get(&MediaFileRow::id_of(path)).cloned(),
             None => {
                 problems.push(Problem::field("attachments.id", Reason::UncoveredType, &id));
                 None
@@ -632,6 +692,7 @@ fn attachments(message: &Value, media: &MediaIndex, read: &Inputs) -> (Vec<Blob>
             .unwrap_or_default();
         blobs.push(Blob {
             slot,
+            path,
             content_type: stored_type.or_else(|| str_at(att, "/mimeType")),
             byte_len,
             blake3,
@@ -683,6 +744,48 @@ fn slack_channel_url(team_channel: &str) -> Option<String> {
     (!team.is_empty() && !channel.is_empty())
         .then(|| format!("https://slack.com/app_redirect?channel={channel}&team={team}"))
 }
+
+/// The bridge an `index.db` account id names, without the login after it.
+fn bridge_of(account_id: &str) -> &str {
+    account_id.split(['.', '_']).next().unwrap_or(account_id)
+}
+
+/// A `problems` row per kind of account whose chats no document shows. On
+/// Beeper's own `hungryserv` and in its `$space`s nothing is wrong, so that
+/// row is at `info`; a bridge this list does not know is a warning.
+pub fn unlisted_chat_rows(
+    unlisted: &BTreeMap<String, usize>,
+    source_id: &str,
+    render_version: u32,
+) -> Vec<ProblemRow> {
+    unlisted
+        .iter()
+        .map(|(bridge, chats)| {
+            let (severity, why) = if bridge == "hungryserv" || bridge.starts_with('$') {
+                (Severity::Info, "Beeper's own, not a bridge")
+            } else {
+                (Severity::Warning, "a bridge this render does not know")
+            };
+            ProblemRow::new(
+                source_id,
+                Stage::Parse,
+                Scope::Entity(&format!("{UNLISTED_BRIDGES}:{bridge}")),
+                None,
+                Outcome::Dropped,
+                Problem::explained(
+                    Reason::UncoveredType,
+                    None,
+                    &format!("{chats} chat(s) on {bridge} ({why}) not shown"),
+                )
+                .severity(severity),
+                Some(render_version),
+            )
+        })
+        .collect()
+}
+
+/// The raw "table" an unlisted bridge's row names.
+pub const UNLISTED_BRIDGES: &str = "unlisted_bridges";
 
 /// The canonical network an `index.db` account id belongs to: the id is
 /// the bridge's name, alone or followed by `.` or `_` and the login.

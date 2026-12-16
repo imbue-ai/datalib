@@ -19,18 +19,16 @@ const needed = () =>
 <template>
   <section class="newer-root notice">
     <div class="card">
-      <h2>This data root was written by a newer datalib</h2>
+      <h2>This data root was written by a newer Datalib</h2>
       <p>
-        You are running datalib <code>{{ newer().running }}</code
-        >, and stores under
+        You are running Datalib <code>{{ newer().running }}</code>, and stores under
         <code class="root">{{ config.path.replace(/\/config\.toml$/, "") }}</code> were last written
-        by datalib <code>{{ needed() }}</code
-        >. An older build can’t open a store a newer one wrote without losing what the newer one
-        knew, so nothing here has been touched.
+        by Datalib <code>{{ needed() }}</code>. An older build can’t open a store a newer one wrote
+        without losing what the newer one knew, so nothing here has been touched.
       </p>
       <p class="lead" role="alert">
         <strong
-          >Run datalib {{ needed() }} or later against this root, or point this datalib at a
+          >Run Datalib {{ needed() }} or later against this root, or point this Datalib at a
           different data root.</strong
         >
       </p>
@@ -41,7 +39,7 @@ const needed = () =>
         </li>
       </ul>
       <p class="cli">
-        From a terminal, <code>datalib-dag --check {{ config.path }}</code>
+        From a terminal, <code>datalib-pipeline check {{ config.path }}</code>
         says the same.
       </p>
     </div>

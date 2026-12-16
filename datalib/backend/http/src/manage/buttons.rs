@@ -3,20 +3,15 @@
 //! Pure functions over what the row builder already knows.
 
 use datalib_columns::Action;
-use datalib_dag::supervisor::record::LastRun;
-use datalib_dag::supervisor::tick::StateKind;
-use datalib_dag::FailureKind;
+use datalib_step_protocol::FailureKind;
+use datalib_supervisor_store::record::LastInvocation;
+use datalib_supervisor_store::state::StateKind;
 
 /// What pressing Sync would do (`Ok`, the hover), or why it cannot be
 /// pressed (`Err`, the disabled hover).
 pub type SyncOffer = Result<String, String>;
 
 const DOWNSTREAM: &str = "then rebuild everything downstream";
-
-/// Every Sync's disabled hover while the launch's migrate pass runs. A
-/// request opened anyway waits for the pass; the app does not offer one.
-pub const SYNC_PAUSED_FOR_UPGRADE: &str =
-    "Sync is paused while datalib updates your data for this version.";
 
 /// A source step always runs when synced. Any other step runs only if it
 /// is out of date, on what its inputs already hold, so Sync on one the
@@ -121,7 +116,7 @@ pub fn switch(
     }
 }
 
-/// The id of the button that asks for a step's folder again.
+/// The id of the button that opens the picker for a step's folder again.
 pub const CHOOSE_AGAIN: &str = "choose_again";
 
 /// Offered while a step's last run failed because the OS would not let
@@ -130,7 +125,7 @@ pub const CHOOSE_AGAIN: &str = "choose_again";
 /// (`docs/dev/wizard_file_pickers.md`); the browser finds the path field
 /// from the source's catalog entry, and drops the button where it has
 /// no picker or no such field.
-pub fn choose_again(status_key: &str, last: Option<&LastRun>) -> Option<Action> {
+pub fn choose_again(status_key: &str, last: Option<&LastInvocation>) -> Option<Action> {
     let refused =
         status_key == "failed" && last.is_some_and(|l| l.failure == Some(FailureKind::Permission));
     refused.then(|| Action {
@@ -152,8 +147,8 @@ pub fn choose_again(status_key: &str, last: Option<&LastRun>) -> Option<Action> 
 mod tests {
     use super::*;
 
-    fn ended(failure: Option<FailureKind>) -> LastRun {
-        LastRun {
+    fn ended(failure: Option<FailureKind>) -> LastInvocation {
+        LastInvocation {
             status: "failed".into(),
             failure,
             ..Default::default()

@@ -53,9 +53,10 @@ async fn chatgpt_synth_playback_extract_roundtrip() {
     // takes one writer at a time.
     let db = RawDb::open(&db_path_for(&out_db)).await.unwrap();
     let download = fetch(FetchOptions {
-        max_pages: None,
-        limit: None,
-        sleep_between: Duration::ZERO,
+        max_listing_pages: None,
+        max_conversations_per_run: None,
+        refetch_newest_conversations: None,
+        wait_between_requests: Duration::ZERO,
         conv_uuids: Vec::new(),
         ..FetchOptions::new(db.clone())
     });
@@ -69,7 +70,7 @@ async fn chatgpt_synth_playback_extract_roundtrip() {
 
     // Verify what landed in the DB matches the input snapshot.
     let raw = block_on_load_all(&db_path_for(&out_db)).expect("load db");
-    let me = raw.me.expect("me row present");
+    let me = raw.account.expect("the account");
     assert_eq!(me["id"], "u-1");
     assert_eq!(me["email"], "x@y.test");
 
@@ -83,8 +84,8 @@ async fn chatgpt_synth_playback_extract_roundtrip() {
             &fs::read(api.join(format!("conversations/{id}.json"))).unwrap(),
         )
         .unwrap();
-        // Payload is the raw upstream response — no `_fetched_at` or
-        // `_listing_update_time` polluting the body anymore.
+        // Payload is the raw upstream response, with no `_fetched_at` or
+        // `_listing_update_time` key added to the body.
         let got = by_id.get(id).expect("conv in db");
         assert_eq!(got, &want, "{id} body mismatch");
     }

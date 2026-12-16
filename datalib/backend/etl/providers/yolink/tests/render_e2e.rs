@@ -4,8 +4,9 @@
 use std::path::Path;
 
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::{doc_md_path, RenderedMarkdown};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::section::join;
 use datalib_etl_yolink::ingest::schema_raw::{YolinkDeviceRow, YolinkReadingRow};
 use datalib_etl_yolink::ingest::{db_path_for, RawDb};
 use datalib_etl_yolink_render::render::parse::parse;
@@ -66,32 +67,27 @@ async fn seed(pool: &SqlitePool, rows: &[(&str, &str, i64, f64)], devices: &[(&s
 
 /// Parse at `pin` (HEAD when `None`) and render, the way `processor.rs`
 /// does once the driver has found the page stale. Returns the emitted
-/// documents and the commit the pass consumed — what the render step
+/// documents and the commit the render consumed — what the render step
 /// would record as the cursor.
-fn render_once(
-    raw_path: &Path,
-    root: &Path,
-    pin: Option<&str>,
-) -> (Vec<RenderedMarkdown>, Option<String>) {
+fn render_once(raw_path: &Path, pin: Option<&str>) -> (Vec<RenderedDocument>, Option<String>) {
     let mut emitted = Vec::new();
     let range = RawRange {
         pin,
         ..RawRange::cold()
     };
     let parsed = parse(raw_path, range).unwrap();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };
-    render_all(&parsed, root, STANZA, &Progress::noop(), &mut on_doc).unwrap();
+    render_all(&parsed, STANZA, &Progress::noop(), &mut on_doc).unwrap();
     (emitted, parsed.head.clone())
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands() {
     let td = tempfile::tempdir().unwrap();
-    let root = td.path();
-    let raw_path = root.join(STANZA).join("raw");
+    let raw_path = td.path().join(STANZA).join("raw");
     std::fs::create_dir_all(&raw_path).unwrap();
     let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
 
@@ -127,10 +123,10 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
     .await;
 
     // ---- first render -------------------------------------------------
-    let (emitted, cursor) = render_once(&raw_path, root, None);
+    let (emitted, cursor) = render_once(&raw_path, None);
     assert_eq!(emitted.len(), 1, "the whole store renders as one document");
     let doc = &emitted[0];
-    assert_eq!(doc.markdown_uuid, document_uuid(STANZA));
+    assert_eq!(doc.document_uuid, document_uuid(STANZA));
     // One row for the page + one per device.
     assert_eq!(doc.rows.len(), 4, "1 page row + 3 device rows");
     assert!(doc.rows.iter().any(|r| r.kind == "Sensor Timeseries"));
@@ -142,13 +138,7 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
         3
     );
 
-    let page_dir = root.join(STANZA).join("render_markdown");
-    let page = doc_md_path(&page_dir, &emitted[0].markdown_uuid);
-    let md = std::fs::read_to_string(&page).unwrap();
-    assert!(
-        !page_dir.join("plots").exists(),
-        "charts are drawn from the time-series store, not written as pages"
-    );
+    let md = doc.markdown();
 
     // One chart per quantity present in the store, and the cumulative
     // meter on a chart of its own so it doesn't flatten per-sample
@@ -188,11 +178,11 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
     // Counts yes; the doltlite HEAD hash and the per-commit hashes and
     // wall-clock dates no. `test seed` is this test's own commit message,
     // so it appears in the page only if the commit log is being rendered.
-    // That log is stamped from the wall clock, which made this one file
-    // the reason a rendered tree was never byte-identical to its previous
-    // self — and so re-ran the fixture's ~90s CPU-only embed on CI for
-    // changes that altered nothing the embedder reads. See
-    // `render_store_section` and `tests/fixtures/tar_qmd.py`.
+    // That log is stamped from the wall clock, so rendering it would make
+    // the rendered tree differ from its previous self on every run, and
+    // re-run the fixture's ~90s CPU-only embed on CI for changes that
+    // alter nothing the embedder reads. See
+    // `render_store_section` and `tests/fixtures/tar_rendered.py`.
     assert!(
         !md.contains("test seed"),
         "the doltlite commit log is back in the rendered page, which makes \
@@ -207,11 +197,11 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
 
     // ---- second render, nothing appended, read at the same commit ----
     let cursor = cursor.expect("a successful render pins the commit it consumed");
-    let (emitted, cursor_2) = render_once(&raw_path, root, Some(&cursor));
+    let (emitted, cursor_2) = render_once(&raw_path, Some(&cursor));
     assert_eq!(cursor_2.as_deref(), Some(cursor.as_str()));
     assert_eq!(emitted.len(), 1);
     assert_eq!(
-        std::fs::read_to_string(&page).unwrap(),
+        emitted[0].markdown(),
         md_1,
         "an unchanged store must render the same page, so the store records no change"
     );
@@ -223,14 +213,14 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
         &[],
     )
     .await;
-    let (emitted, cursor_3) = render_once(&raw_path, root, None);
+    let (emitted, cursor_3) = render_once(&raw_path, None);
     assert_ne!(
         cursor_3,
         Some(cursor),
         "the store moved, so the cursor must too"
     );
     assert_eq!(emitted.len(), 1, "an appended reading must re-render");
-    let md_3 = std::fs::read_to_string(&page).unwrap();
+    let md_3 = join(&emitted[0].sections);
     assert_ne!(
         md_3, md_1,
         "the page content should reflect the new reading"
@@ -242,8 +232,7 @@ async fn a_metric_with_no_unit_mapping_fails_loudly() {
     // A new sensor kind must not render a page that looks complete and
     // silently omits its series.
     let td = tempfile::tempdir().unwrap();
-    let root = td.path();
-    let raw_path = root.join(STANZA).join("raw");
+    let raw_path = td.path().join(STANZA).join("raw");
     std::fs::create_dir_all(&raw_path).unwrap();
     let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
     seed(
@@ -254,7 +243,7 @@ async fn a_metric_with_no_unit_mapping_fails_loudly() {
     .await;
 
     let parsed = parse(&raw_path, RawRange::cold()).unwrap();
-    let err = render_all(&parsed, root, STANZA, &Progress::noop(), &mut |_| Ok(()))
+    let err = render_all(&parsed, STANZA, &Progress::noop(), &mut |_| Ok(()))
         .unwrap_err()
         .to_string();
     assert!(err.contains("pressure_psi"), "{err}");
@@ -264,15 +253,14 @@ async fn a_metric_with_no_unit_mapping_fails_loudly() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_store_renders_a_page_without_plots() {
     let td = tempfile::tempdir().unwrap();
-    let root = td.path();
-    let raw_path = root.join(STANZA).join("raw");
+    let raw_path = td.path().join(STANZA).join("raw");
     std::fs::create_dir_all(&raw_path).unwrap();
     let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
     seed(db.pool(), &[], &[("main_fridge", "temperature_humidity")]).await;
 
-    let (emitted, _) = render_once(&raw_path, root, None);
+    let (emitted, _) = render_once(&raw_path, None);
     assert_eq!(emitted.len(), 1);
-    let md = std::fs::read_to_string(&emitted[0].md_path).unwrap();
+    let md = join(&emitted[0].sections);
     assert!(md.contains("nothing to plot"), "{md}");
     assert!(md.contains("main_fridge"), "{md}");
     assert!(charts(&md).is_empty(), "an empty quantity gets no chart");

@@ -31,12 +31,11 @@ impl Default for EventTapeConfig {
 
 /// The shared tunables every source carries, composed (not flattened) into each
 /// provider's `*-config` crate as `common:`. After `resolve_paths()`
-/// [`Self::raw_path`] is always `Some` (absolute), and the knobs have the
-/// global [`Defaults`] folded in. Where a file-backed source reads *from*
+/// [`Self::raw_path`] is always `Some` (absolute). Where a file-backed source reads *from*
 /// is not here: that is the `path` of the method table that reads it
 /// (`[steps.params.export] path = …`), declared per provider. Strict: a
 /// misspelled knob is refused, not ignored.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceCommon {
     /// Where *we* keep this source's raw store (`entities.doltlite_db`,
@@ -60,36 +59,27 @@ pub struct SourceCommon {
     /// `ingest/events/`, for debugging. Off unless the table is written.
     #[serde(default)]
     pub event_tape: Option<EventTapeConfig>,
+    /// `false` once upstream is gone for good: the ingest step fetches
+    /// nothing and publishes the raw store it has, which each build's
+    /// prepare still brings to its shape (`docs/dev/config_model.md`
+    /// §"A source that no longer downloads").
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub download: bool,
 }
 
-/// Global base values for the propagatable [`SourceCommon`] knobs — the
-/// top-level `defaults:` block. Pure authoring sugar: `normalize()` folds these
-/// into every source's `common`, after which this block is spent and never read
-/// again. Note it carries no paths (those derive from `data_root`/`name`, not
-/// from a default).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Defaults {
-    #[serde(default, deserialize_with = "byte_size::deserialize_opt")]
-    #[schemars(with = "Option<byte_size::ByteSize>")]
-    pub blob_size_limit_bytes: Option<u64>,
-    #[serde(default, alias = "extract_params")]
-    pub download_params: DownloadParams,
-    #[serde(default)]
-    pub event_tape: Option<EventTapeConfig>,
+impl Default for SourceCommon {
+    fn default() -> Self {
+        Self {
+            raw_path: None,
+            blob_size_limit_bytes: None,
+            download_params: DownloadParams::default(),
+            event_tape: None,
+            download: true,
+        }
+    }
 }
 
 impl SourceCommon {
-    /// Fold the global [`Defaults`] base under this source's own values: the
-    /// source's `Some`/explicit value wins, an absent value falls through to
-    /// the default. Idempotent; run once in `normalize()`.
-    pub fn fold_defaults(&mut self, d: &Defaults) {
-        self.blob_size_limit_bytes = self.blob_size_limit_bytes.or(d.blob_size_limit_bytes);
-        // `merge(base, source)` lets the source win field-by-field.
-        self.download_params = d.download_params.merge(&self.download_params);
-        self.event_tape = self.event_tape.take().or_else(|| d.event_tape.clone());
-    }
-
     /// Fills [`Self::raw_path`] with the tree the ingest step writes,
     /// `<data_root>/<group>/ingest`. Run once, before anything reads it.
     pub fn resolve_paths(&mut self, raw: PathBuf) {
@@ -135,7 +125,7 @@ impl LatchkeySettings {
     }
 }
 
-/// The slim per-source envelope for the **render** wave. Render's only
+/// The slim per-source envelope for the **render** step. Render's only
 /// shared tunables are where the raw store lives ([`Self::raw_path`])
 /// and — for file-tree-backed sources like perseus that render straight
 /// from a staged tree — [`Self::input_path`]. Download-side knobs
@@ -217,6 +207,51 @@ impl Reach {
     }
 }
 
+/// What a sync does to its copy of a record once upstream no longer has
+/// it: the `when_deleted_upstream` key of a source that offers the
+/// choice. Why someone keeps the copy, and which sources offer it:
+/// `docs/dev/deleted_upstream.md`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum WhenDeletedUpstream {
+    /// The copy follows upstream: a record deleted there is deleted
+    /// here too (it stays in the store's history).
+    #[default]
+    DeleteLocalCopy,
+    /// The copy stays here, as it was last fetched, after upstream
+    /// deletes it.
+    KeepLocalCopy,
+}
+
+impl WhenDeletedUpstream {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// `None` for a spelling this build does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        s.parse().ok()
+    }
+
+    pub fn keeps(self) -> bool {
+        self == Self::KeepLocalCopy
+    }
+}
+
 /// One way an ingest step's params can say where its data comes from:
 /// a dotted path into the params (`api`, `gmail`, `export`) and
 /// what holding it means. A method is *held* when the path is written
@@ -244,6 +279,36 @@ impl IngestMethod {
     }
 }
 
+pub fn held<'a>(params: &serde_json::Value, methods: &'a [IngestMethod]) -> Vec<&'a IngestMethod> {
+    methods
+        .iter()
+        .filter(|m| is_held(params.pointer(&json_pointer(m.path))))
+        .collect()
+}
+
+fn is_held(value: Option<&serde_json::Value>) -> bool {
+    !matches!(
+        value,
+        None | Some(serde_json::Value::Null) | Some(serde_json::Value::Bool(false))
+    )
+}
+
+/// A dotted params path (`gmail.user_id`) as a JSON pointer.
+pub fn json_pointer(dotted: &str) -> String {
+    format!("/{}", dotted.replace('.', "/"))
+}
+
+/// Origin if anything held reaches one, else Local, else None.
+pub fn reach_of(held: &[&IngestMethod]) -> Option<Reach> {
+    if held.iter().any(|m| m.reach == Reach::Origin) {
+        Some(Reach::Origin)
+    } else if held.is_empty() {
+        None
+    } else {
+        Some(Reach::Local)
+    }
+}
+
 /// The methods a provider's ingest config accepts, declared by the one
 /// crate that knows the answer. Every `<P>Config` implements it;
 /// `datalib-step` refuses an `ingest` step that holds none of them, and
@@ -260,6 +325,23 @@ pub fn not_negative(key: &str, value: Option<i64>) -> Result<(), String> {
     match value {
         Some(v) if v < 0 => Err(format!("`{key}` is {v}; it cannot be negative")),
         _ => Ok(()),
+    }
+}
+
+/// A wait between requests a config gives in seconds, held to 0 to 3600;
+/// unset waits none.
+pub fn seconds_between_requests(
+    key: &str,
+    seconds: Option<f64>,
+) -> Result<std::time::Duration, String> {
+    match seconds {
+        None => Ok(std::time::Duration::ZERO),
+        Some(s) if s.is_finite() && (0.0..=3600.0).contains(&s) => {
+            Ok(std::time::Duration::from_secs_f64(s))
+        }
+        Some(s) => Err(format!(
+            "`{key}` is {s}; it is seconds between requests, from 0 to 3600"
+        )),
     }
 }
 
@@ -287,6 +369,10 @@ pub enum ExampleKind {
     Minimal,
     /// Every option the params take, each with a comment.
     Complete,
+    /// The method written as `fetch` sections, which cannot sit beside the
+    /// keys they replace in [`Self::Complete`]. Only a method with `fetch`
+    /// has one.
+    Sections,
 }
 
 impl ExampleKind {
@@ -328,6 +414,10 @@ pub struct BareRenderConfig {
 
 fn default_true() -> bool {
     true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 /// `~/x` → `$HOME/x`; anything else unchanged. Every path a config
@@ -391,6 +481,26 @@ mod tests {
 
     /// `Reach` derives both strum and serde; the two spell the variants
     /// independently, so their agreement is a real check.
+    /// A source downloads unless its params say otherwise, and a config
+    /// written from a `SourceCommon` that downloads does not spell it out.
+    #[test]
+    fn a_source_downloads_unless_told_not_to() {
+        assert!(SourceCommon::default().download);
+        let read: SourceCommon = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(read.download);
+        assert_eq!(
+            serde_json::to_value(&read).unwrap()["download"],
+            serde_json::Value::Null
+        );
+        let off: SourceCommon =
+            serde_json::from_value(serde_json::json!({"download": false})).unwrap();
+        assert!(!off.download);
+        assert_eq!(
+            serde_json::to_value(&off).unwrap()["download"],
+            serde_json::json!(false)
+        );
+    }
+
     #[test]
     fn reach_spellings_agree_between_strum_and_serde() {
         for &r in Reach::VARIANTS {
@@ -402,46 +512,29 @@ mod tests {
     }
 
     #[test]
-    fn fold_defaults_source_wins_then_global_then_builtin() {
-        let defaults = Defaults {
-            blob_size_limit_bytes: Some(5_000_000),
-            download_params: DownloadParams {
-                maximum_time_without_progress_in_minutes: Some(30),
-                maximum_sequential_failed_requests: Some(50),
-                maximum_requests_at_once: Some(4),
-            },
-            event_tape: None,
-        };
-
-        // Source overrides one download knob + blob cap; the rest fall through.
-        let mut common = SourceCommon {
-            blob_size_limit_bytes: Some(1_000_000),
-            download_params: DownloadParams {
-                maximum_time_without_progress_in_minutes: None,
-                maximum_sequential_failed_requests: Some(100),
-                maximum_requests_at_once: None,
-            },
-            ..Default::default()
-        };
-        common.fold_defaults(&defaults);
-
-        assert_eq!(common.blob_size_limit_bytes, Some(1_000_000)); // source wins
-        assert_eq!(
-            common
-                .download_params
-                .maximum_time_without_progress_in_minutes,
-            Some(30) // fell through to global
-        );
-        assert_eq!(
-            common.download_params.maximum_sequential_failed_requests,
-            Some(100) // source wins
-        );
-        assert_eq!(common.download_params.max_requests_at_once(), 4); // global
-        assert!(!common.event_tape_enabled()); // None → off
+    fn when_deleted_upstream_spellings_agree_between_strum_and_serde() {
+        for &w in WhenDeletedUpstream::VARIANTS {
+            let via_serde = serde_json::to_value(w).unwrap();
+            assert_eq!(via_serde.as_str(), Some(w.as_str()));
+            assert_eq!(WhenDeletedUpstream::parse(w.as_str()), Some(w));
+        }
+        assert_eq!(WhenDeletedUpstream::parse("keep"), None);
     }
 
-    /// An unset tape is off; a config that says what it wants, on the
-    /// source or in the defaults, gets it.
+    /// Omitting the key keeps the default: the copy follows upstream.
+    #[test]
+    fn when_deleted_upstream_defaults_to_deleting_the_copy() {
+        #[derive(serde::Deserialize)]
+        struct P {
+            #[serde(default)]
+            w: WhenDeletedUpstream,
+        }
+        let p: P = serde_json::from_str("{}").unwrap();
+        assert_eq!(p.w, WhenDeletedUpstream::DeleteLocalCopy);
+        assert!(!p.w.keeps());
+    }
+
+    /// An unset tape is off; a config that says what it wants gets it.
     #[test]
     fn the_event_tape_is_off_unless_a_config_asks_for_it() {
         let parse = |json: &str| -> SourceCommon { serde_json::from_str(json).unwrap() };
@@ -449,13 +542,6 @@ mod tests {
         assert!(parse(r#"{"event_tape": {"enabled": true}}"#).event_tape_enabled());
         assert!(parse(r#"{"event_tape": {}}"#).event_tape_enabled());
         assert!(!parse(r#"{"event_tape": {"enabled": false}}"#).event_tape_enabled());
-
-        let mut from_defaults = SourceCommon::default();
-        from_defaults.fold_defaults(&Defaults {
-            event_tape: Some(EventTapeConfig { enabled: true }),
-            ..Default::default()
-        });
-        assert!(from_defaults.event_tape_enabled());
     }
 
     #[test]

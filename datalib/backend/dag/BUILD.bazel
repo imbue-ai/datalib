@@ -4,6 +4,7 @@ load("//tools:insta.bzl", "insta_update")
 
 exports_files([
     "BUILD.bazel",  # read by //datalib/backend:version_consistency_test
+    "README.md",  # compiled into `datalib-step help runner`
 ])
 
 # Prototype DAG runner (see /dag-runner.md): step contract, edge
@@ -25,30 +26,32 @@ rust_library(
         # events.rs). Keeps the timestamp format identical to the rest of
         # the tree's logs; the binary already depended on it.
         "//datalib/backend/app_schema:app_schema",
-        "//datalib/backend/cli_help:datalib_cli_help",
-        "//datalib/backend/flock:datalib_flock",
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/disk_space:datalib_disk_space",
+        "//datalib/backend/embedding_models:datalib_embedding_models",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/parent_watch:datalib_parent_watch",
+        "//datalib/backend/process_memory:datalib_process_memory",
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/runtime:datalib_runtime",
-        "//datalib/backend/source_common:datalib_source_common",
-        "//datalib/backend/store_meta:datalib_store_meta",
+        "//datalib/backend/sql_work:datalib_sql_work",
+        "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/step_graph:datalib_step_graph",
+        "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
+        "//datalib/backend/step_sandbox:datalib_step_sandbox",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:blake3",
-        "@datalib_crates//:clap",
+        "@datalib_crates//:futures",
         "@datalib_crates//:libc",
         "@datalib_crates//:process-wrap",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:shlex",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:strum",
-        "@datalib_crates//:sysinfo",
-        "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
-        "@datalib_crates//:toml",
         "@datalib_crates//:tracing",
         "@datalib_crates//:uuid",
     ],
@@ -60,6 +63,10 @@ rust_test(
     crate = ":datalib_dag",
     edition = "2021",
     deps = [
+        "@datalib_crates//:blake3",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:strum",
+        "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:walkdir",
     ],
@@ -70,14 +77,14 @@ rust_test(
 # runner's own directory) prepended to the children's PATH so commands
 # can say `datalib-step` bare (//datalib/backend/datalib_step).
 rust_binary(
-    name = "datalib_dag_bin",
-    srcs = ["src/bin/datalib_dag.rs"],
+    name = "datalib_pipeline_bin",
+    srcs = ["src/bin/datalib_pipeline.rs"],
     crate_name = "datalib_dag",
     edition = "2021",
     # Must match [package].version in datalib/backend/Cargo.toml;
     # //datalib/backend:version_consistency_test asserts that.
-    version = "0.48.0",
-    # Stamp STABLE_GIT_DESCRIBE into `datalib-dag --version` (release.yml
+    version = "0.63.0",
+    # Stamp STABLE_GIT_DESCRIBE into `datalib-pipeline --version` (release.yml
     # smoke-tests that the published tarball reports the tag). `stamp = -1`
     # defers to the --stamp flag (on under --config=release); day-to-day
     # dev builds keep the literal placeholder, which main.rs renders as
@@ -88,13 +95,18 @@ rust_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":datalib_dag",
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/metrics:datalib_metrics",
+        "//datalib/backend/step_graph:datalib_step_graph",
         "//datalib/backend/parent_watch:datalib_parent_watch",
+        "//datalib/backend/pipeline_cli:datalib_pipeline_cli",
         "//datalib/backend/runs:datalib_runs",
-        "//datalib/backend/runtime:datalib_runtime",
-        "//datalib/backend/store_meta:datalib_store_meta",
-        "//datalib/backend/time:datalib_time",
+        "//datalib/backend/source_common:datalib_source_common",
+        "//datalib/backend/sql_work:datalib_sql_work",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:clap",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing-subscriber",
     ],
@@ -108,49 +120,24 @@ rust_test(
     srcs = glob(["tests/dag_tests/*.rs"]),
     crate_root = "tests/dag_tests/main.rs",
     data = [
-        ":datalib_dag_bin",
+        ":datalib_pipeline_bin",
+        "//datalib/backend/obs:log_probe",
         "//datalib/backend/parent_watch:parent_watch_probe",
+        "//datalib/backend/step_protocol:minimal_step",
     ],
     edition = "2021",
     env = {
-        "DATALIB_DAG_BIN": "$(rootpath :datalib_dag_bin)",
+        "DATALIB_PIPELINE_BIN": "$(rootpath :datalib_pipeline_bin)",
+        "LOG_PROBE": "$(rootpath //datalib/backend/obs:log_probe)",
+        "MINIMAL_STEP": "$(rootpath //datalib/backend/step_protocol:minimal_step)",
         "PARENT_WATCH_PROBE": "$(rootpath //datalib/backend/parent_watch:parent_watch_probe)",
     },
     deps = [
         "//datalib/backend/runtime:datalib_runtime",
-        "//datalib/backend/store_meta:datalib_store_meta",
-        "@datalib_crates//:libc",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:rustix",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
-        "@datalib_crates//:tempfile",
-        "@datalib_crates//:tokio",
-    ],
-)
-
-
-# One process reading or writing `system/supervisor.sqlite` as one of its
-# real users does; seven of them at once are `supervisor_contention_test`.
-rust_binary(
-    name = "supervisor_store_worker",
-    testonly = True,
-    srcs = ["tests/supervisor_store_worker/main.rs"],
-    edition = "2021",
-    deps = [
-        ":datalib_dag",
-        "@datalib_crates//:anyhow",
-        "@datalib_crates//:tokio",
-    ],
-)
-
-rust_test(
-    name = "supervisor_contention_test",
-    srcs = ["tests/supervisor_contention.rs"],
-    crate_root = "tests/supervisor_contention.rs",
-    data = [":supervisor_store_worker"],
-    edition = "2021",
-    env = {"STORE_WORKER": "$(rootpath :supervisor_store_worker)"},
-    deps = [
-        ":datalib_dag",
-        "//datalib/backend/runtime:datalib_runtime",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],
@@ -179,7 +166,7 @@ rust_test(
         "tests/manual_e2e_occurrences.rs",
     ],
     crate_root = "tests/manual_e2e_live_sync_golden.rs",
-    # The staged binary dir, not the two targets: it holds datalib-dag and
+    # The staged binary dir, not the two targets: it holds datalib-pipeline and
     # datalib-step side by side under their public names, which is what lets
     # the runner find the step binary without `--binary-dir`.
     data = ["//datalib/backend:bin"],
@@ -201,13 +188,19 @@ rust_test(
         "no-sandbox",  # latchkey reads keyring + LATCHKEY_CURL from host
     ],
     deps = [
-        ":datalib_dag",
         "//datalib/backend/contacts:datalib_contacts",
-        "//datalib/backend/handle:datalib_handle",
-        "//datalib/backend/qmd_indexer:datalib_qmd_indexer",
+        "//datalib/backend/curated_overlay:datalib_curated_overlay",
+        "//datalib/backend/env:datalib_env",
+        "//datalib/backend/etl/render:datalib_etl_render",
+        "//datalib/backend/migrate_config:datalib_migrate_config",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/schema:datalib_schema",
-        "@datalib_crates//:chrono",
+        "//datalib/backend/search_index:datalib_search_index",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/store_diff:datalib_store_diff",
+        "//datalib/backend/store_dump:datalib_store_dump",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:insta",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",
@@ -222,15 +215,82 @@ rust_test(
 # the live test with INSTA_UPDATE=always; the test writes the new `.snap`s
 # straight into `$DATALIB_MANUAL_E2E_DIR/snapshots` (an absolute host path), so
 # nothing lands in this repo's source tree.
-#
-# `extra_data` re-declares the binary dir because bazel does NOT propagate a
-# rust_test's `data`/`env` to the sibling sh_binary this macro generates —
-# without it the runfiles lookup finds nothing under `bazel run`.
 insta_update(
     name = "manual_e2e_live_sync_golden.update",
     test = ":manual_e2e_live_sync_golden",
-    extra_data = ["//datalib/backend:bin"],
     test_args = ["--ignored"],
+)
+
+# A library copied as a person backs one up: the whole of it to another
+# path, an older copy put back, its raw and curated stores alone, and
+# through a backup tool that skips caches (tests/copy_restore.rs). Over
+# the Docker image's demo library, the TNG library, laid out by the
+# image's own stage_demo.sh and unpack.sh.
+rust_test(
+    name = "copy_restore_test",
+    size = "medium",
+    srcs = ["tests/copy_restore.rs"],
+    data = [
+        "//datalib/backend:bin",
+        "//datalib/backend/etl/providers/contacts:tng_fixture",
+        "//datalib/docker:demo/applets.toml",
+        "//datalib/docker:demo/unpack.sh",
+        "//datalib/docker:stage_demo.sh",
+        "//tests/fixtures:ingested/config_body.toml",
+        "//tests/fixtures:ingested/library.tar",
+        "//tests/fixtures/curated:tng",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    edition = "2021",
+    deps = [
+        "//datalib/backend/curated_overlay:datalib_curated_overlay",
+        "//datalib/backend/migrate_config:datalib_migrate_config",
+        "//datalib/backend/runtime:datalib_runtime",
+        "@datalib_crates//:runfiles",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:toml",
+        "@datalib_crates//:walkdir",
+    ],
+)
+
+# Each sample library, synced by this build, holds what this build makes
+# from the same inputs from nothing (tests/sample_upgrade.rs,
+# docs/dev/plans/sample_library.md). `SAMPLES` names each one as
+# `<what it is>=<runfiles path>`: this build's own, and each release's.
+rust_test(
+    name = "sample_upgrade_test",
+    size = "large",
+    srcs = ["tests/sample_upgrade.rs"],
+    data = [
+        "//datalib/backend:bin",
+        "//tests/fixtures:sample_library",
+        "@sample_library_0_59_0//file",
+        "@sample_library_0_60_0//file",
+        "@sample_library_0_61_0//file",
+        "@sample_library_0_62_0//file",
+    ],
+    edition = "2021",
+    env = {
+        "BIN_RLOC": "$(rlocationpath //datalib/backend:bin)",
+        "SAMPLES": " ".join([
+            "this_build=$(rlocationpath //tests/fixtures:sample_library)",
+            "0.59.0=$(rlocationpath @sample_library_0_59_0//file)",
+            "0.60.0=$(rlocationpath @sample_library_0_60_0//file)",
+            "0.61.0=$(rlocationpath @sample_library_0_61_0//file)",
+            "0.62.0=$(rlocationpath @sample_library_0_62_0//file)",
+        ]),
+    },
+    deps = [
+        "//datalib/backend/store_diff:datalib_store_diff",
+        "//datalib/backend/store_meta:datalib_store_meta",
+        "@datalib_crates//:runfiles",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:toml",
+        "@datalib_crates//:walkdir",
+        "@datalib_crates//:zip",
+    ],
 )
 
 # `manual` keeps these out of `//...`, so nothing else ever builds them.
@@ -250,6 +310,7 @@ rust_binary(
     edition = "2021",
     deps = [
         "@datalib_crates//:libc",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
     ],
 )
@@ -266,8 +327,14 @@ rust_test(
     env = {"PUPPET": "$(rootpath :puppet)"},
     deps = [
         ":datalib_dag",
-        "//datalib/backend/time:datalib_time",
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/metrics:datalib_metrics",
+        "//datalib/backend/step_graph:datalib_step_graph",
+        "//datalib/backend/runs:datalib_runs",
+        "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "@datalib_crates//:libc",
+        "@datalib_crates//:nix",
+        "@datalib_crates//:rustix",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

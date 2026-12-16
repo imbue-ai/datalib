@@ -1,4 +1,4 @@
-//! The render wave for the codex source: its planner and the
+//! The render step for the codex source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use anyhow::{Context, Result};
@@ -42,17 +42,21 @@ impl SourceRender for CodexRender {
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         let outcome = crate::render::render(
             raw_path,
-            ctx.root,
             ctx.name,
             ctx.progress,
             &mut |md| ctx.emit_doc(md),
-            &mut |buckets| ctx.declare_buckets(buckets),
+            &mut |render_units| ctx.declare_render_units(render_units),
             ctx.raw_range(),
             ctx.page_size,
             self.max_tool_result_bytes,
         )
         .context("codex render")?;
 
+        datalib_etl_agent_sessions_render::emit_containers(
+            ctx,
+            &crate::render::profile(),
+            outcome.containers,
+        )?;
         ctx.finish(&[], outcome.new_head.as_deref())?;
         Ok(format!(
             "rendered={} skipped={}",

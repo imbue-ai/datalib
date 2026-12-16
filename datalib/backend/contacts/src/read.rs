@@ -1,19 +1,33 @@
 //! What the search reads of the contacts store without being its writer:
 //! a detached read of `main`'s head (`doltlite_raw::open_reader`), so it
 //! takes no lock the `datalib_contacts` applet needs. It answers a
-//! `contact:` value with the handles it reaches, and the people
-//! suggestions with the contacts whose name holds what was typed.
+//! `contact:` value with the handles it reaches, the people suggestions
+//! with the contacts whose name holds what was typed, and the contacts
+//! list's counts and Unfiled tab with who is filed. The Annotations app
+//! reads it too, to follow a merge.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw;
 
 use crate::{search_in, store_path, ContactSummary};
+use datalib_sql::sql;
 
 pub struct ContactsReader {
     reader: doltlite_raw::Reader,
+}
+
+/// Who the contacts app has filed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Filing {
+    /// Each contact not merged away, by id, with every handle it reaches
+    /// as [`ContactsReader::handles`] reads them: what `from:contact:`
+    /// finds.
+    pub reach: BTreeMap<String, BTreeSet<String>>,
+    /// Every handle on a contact, suggestions left out.
+    pub held: BTreeSet<String>,
 }
 
 impl ContactsReader {
@@ -24,82 +38,167 @@ impl ContactsReader {
         if !path.is_file() {
             return Ok(None);
         }
-        Ok(doltlite_raw::open_reader(&path, None)
-            .await?
-            .map(|reader| Self { reader }))
+        let Some(reader) = doltlite_raw::open_reader(&path, None).await? else {
+            return Ok(None);
+        };
+        // The applet that writes it brings it to this build's shape when
+        // it opens it; until then it is refused, not read around.
+        let want = doltlite_raw::curated_shape(crate::schema::DDL, crate::LADDER);
+        if let Err(e) = datalib_store_meta::require(
+            &path,
+            None,
+            datalib_store_meta::read(reader.pool()).await?.as_ref(),
+            &want,
+        ) {
+            reader.close().await;
+            return Err(e);
+        }
+        Ok(Some(Self { reader }))
     }
 
     pub async fn close(self) {
         self.reader.close().await;
     }
 
-    /// Every handle `contact_id` reaches: its own; those of the contact
-    /// it was merged into and of any merged into it, one person either
-    /// way; and each member's when it is a group, a member that is a group
-    /// included. Each contact is read once, however they loop. Stopped
-    /// handles count: they still name the person in what they sent.
-    /// `None` for a contact the store does not have.
-    pub async fn handles(&self, contact_id: &str) -> Result<Option<BTreeSet<String>>> {
+    /// Every contact that is one person with `contact_id`: itself, the
+    /// contact it was merged into and any merged into it, followed to the
+    /// end, each once. `None` for a contact the store does not have.
+    pub async fn same_person(&self, contact_id: &str) -> Result<Option<BTreeSet<String>>> {
         let pool = self.reader.pool();
-        let known: Option<String> =
-            sqlx::query_scalar("SELECT contact_id FROM contacts WHERE contact_id = ?")
-                .bind(contact_id)
-                .fetch_optional(pool)
-                .await
-                .context("read a contact")?;
+        let known: Option<String> = sql!(
+            "contacts_app.read.contact_exists",
+            "SELECT contact_id FROM contacts WHERE contact_id = ?"
+        )
+        .query_scalar()
+        .bind(contact_id)
+        .fetch_optional(pool)
+        .await
+        .context("read a contact")?;
         if known.is_none() {
             return Ok(None);
         }
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut handles: BTreeSet<String> = BTreeSet::new();
         let mut queue: VecDeque<String> = VecDeque::from([contact_id.to_string()]);
         while let Some(id) = queue.pop_front() {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let own: Vec<String> =
-                sqlx::query_scalar("SELECT handle FROM handles WHERE contact_id = ?")
-                    .bind(&id)
-                    .fetch_all(pool)
-                    .await
-                    .context("read a contact's handles")?;
-            handles.extend(own);
-            let next: Vec<String> = sqlx::query_scalar(
-                "SELECT merged_into FROM contacts WHERE contact_id = ?1 AND merged_into IS NOT NULL \
-                 UNION SELECT contact_id FROM contacts WHERE merged_into = ?1 \
-                 UNION SELECT member_id FROM members WHERE group_id = ?1",
-            )
+            let next: Vec<String> = sql!("contacts_app.read.list_related_contacts", "SELECT merged_into FROM contacts WHERE contact_id = ?1 AND merged_into IS NOT NULL \
+                 UNION SELECT contact_id FROM contacts WHERE merged_into = ?1").query_scalar()
             .bind(&id)
             .fetch_all(pool)
             .await
             .context("read who a contact reaches")?;
             queue.extend(next);
         }
+        Ok(Some(seen))
+    }
+
+    /// Every handle `contact_id` reaches: its own, and those of every
+    /// contact that is one person with it ([`Self::same_person`]). Stopped
+    /// handles count: they still name the person in what they sent. One
+    /// an agent suggested and nobody said Yes to does not.
+    /// `None` for a contact the store does not have.
+    pub async fn handles(&self, contact_id: &str) -> Result<Option<BTreeSet<String>>> {
+        let Some(ids) = self.same_person(contact_id).await? else {
+            return Ok(None);
+        };
+        let mut handles: BTreeSet<String> = BTreeSet::new();
+        for id in ids {
+            let own: Vec<String> = sql!(
+                "contacts_app.read.list_handles_of_contact",
+                "SELECT handle FROM handles INDEXED BY handles_by_contact \
+                  WHERE contact_id = ? AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL)"
+            )
+            .query_scalar()
+            .bind(&id)
+            .fetch_all(self.reader.pool())
+            .await
+            .context("read a contact's handles")?;
+            handles.extend(own);
+        }
         Ok(Some(handles))
     }
 
     /// Every handle the contacts marked as me reach, as [`Self::handles`]
-    /// reads each. None from a store the applet has not opened since the
-    /// mark existed, which has no `me` table yet.
+    /// reads each.
     pub async fn me_handles(&self) -> Result<BTreeSet<String>> {
         let pool = self.reader.pool();
-        let has_table: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'me'")
-                .fetch_optional(pool)
+        let marked: Vec<String> =
+            sql!("contacts_app.read.list_me_ids", "SELECT contact_id FROM me")
+                .query_scalar()
+                .fetch_all(pool)
                 .await
-                .context("read whether the store marks anyone as me")?;
-        if has_table.is_none() {
-            return Ok(BTreeSet::new());
-        }
-        let marked: Vec<String> = sqlx::query_scalar("SELECT contact_id FROM me")
-            .fetch_all(pool)
-            .await
-            .context("read the contacts that are me")?;
+                .context("read the contacts that are me")?;
         let mut out = BTreeSet::new();
         for id in marked {
             out.extend(self.handles(&id).await?.unwrap_or_default());
         }
         Ok(out)
+    }
+
+    /// Every contact and the handles each reaches, every handle on one,
+    /// and the senders marked not real.
+    pub async fn filing(&self) -> Result<Filing> {
+        let pool = self.reader.pool();
+        let ids: Vec<String> = sql!(
+            "contacts_app.read.list_unmerged_contact_ids",
+            "SELECT contact_id FROM contacts WHERE merged_into IS NULL ORDER BY contact_id"
+        )
+        .query_scalar()
+        .fetch_all(pool)
+        .await
+        .context("list the contacts")?;
+        let mut reach = BTreeMap::new();
+        for id in ids {
+            let handles = self.handles(&id).await?.unwrap_or_default();
+            reach.insert(id, handles);
+        }
+        let held: Vec<String> = sql!(
+            "contacts_app.read.list_held_handles",
+            "SELECT DISTINCT handle FROM handles \
+              WHERE decided_how = 'manual' OR reviewed_at_utc IS NOT NULL"
+        )
+        .query_scalar()
+        .fetch_all(pool)
+        .await
+        .context("list the handles on contacts")?;
+        Ok(Filing {
+            reach,
+            held: held.into_iter().collect(),
+        })
+    }
+
+    /// The contact `contact_id` is now: itself, or the one it was merged
+    /// into, followed to the end; `None` for a contact the store does not
+    /// have. A link that named a contact before a merge still reaches the
+    /// person.
+    pub async fn contact(&self, contact_id: &str) -> Result<Option<ContactSummary>> {
+        let pool = self.reader.pool();
+        let mut seen = BTreeSet::new();
+        let mut id = contact_id.to_string();
+        while seen.insert(id.clone()) {
+            let row: Option<(String, Option<String>)> = sql!(
+                "contacts_app.read.read_contact_name",
+                "SELECT name, merged_into FROM contacts WHERE contact_id = ?"
+            )
+            .query_as()
+            .bind(&id)
+            .fetch_optional(pool)
+            .await
+            .context("read a contact")?;
+            match row {
+                None => return Ok(None),
+                Some((_, Some(into))) => id = into,
+                Some((name, None)) => {
+                    return Ok(Some(ContactSummary {
+                        contact_id: id,
+                        name,
+                    }))
+                }
+            }
+        }
+        anyhow::bail!("the contacts merged into {contact_id} go round in a circle")
     }
 
     /// Contacts whose name contains `q`, as the store's own search.
@@ -117,87 +216,68 @@ impl ContactsReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ContactKind, Store};
+    use crate::Store;
     use datalib_handle::Handle;
 
+    use datalib_sql::test_sql;
     fn email(s: &str) -> Handle {
         Handle::email(s).unwrap()
     }
 
-    /// A merged-away contact reads as its survivor; a group as its own
-    /// handles and every member's, a nested group's too, each contact read
-    /// once however the groups loop.
+    /// Who is filed: each contact not merged away with the handles it
+    /// reaches, and every handle on one.
     #[tokio::test]
-    async fn a_contact_reaches_its_survivor_and_its_members() {
+    async fn the_filing_names_each_contact_and_every_handle_on_one() {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open(&store_path(tmp.path())).await.unwrap();
         let riker = store
-            .create(
-                "Will Riker",
-                ContactKind::Person,
-                &[email("riker@enterprise.org")],
-            )
+            .create("Will Riker", &[email("riker@enterprise.org")])
             .await
             .unwrap();
         let old = store
-            .create("W. Riker", ContactKind::Person, &[email("wtr@old.org")])
+            .create("W. Riker", &[email("wtr@old.org")])
             .await
             .unwrap();
-        let troi = store
-            .create(
-                "Deanna Troi",
-                ContactKind::Person,
-                &[email("troi@enterprise.org")],
-            )
+        store.merge(&old, &riker).await.unwrap();
+        store.close().await;
+
+        let reader = ContactsReader::open(tmp.path()).await.unwrap().unwrap();
+        let filing = reader.filing().await.unwrap();
+        reader.close().await;
+        let both: BTreeSet<String> = ["email:riker@enterprise.org", "email:wtr@old.org"]
+            .map(String::from)
+            .into();
+        assert_eq!(
+            filing,
+            Filing {
+                reach: BTreeMap::from([(riker, both.clone())]),
+                held: both,
+            }
+        );
+    }
+
+    /// A merged-away contact reads as its survivor, and its survivor's
+    /// handles as both of them; a contact the store lacks reads as `None`.
+    #[tokio::test]
+    async fn a_contact_reaches_its_survivor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(&store_path(tmp.path())).await.unwrap();
+        let riker = store
+            .create("Will Riker", &[email("riker@enterprise.org")])
             .await
             .unwrap();
-        let couple = store
-            .create(
-                "Riker and Troi",
-                ContactKind::Group,
-                &[email("home@betazed.org")],
-            )
+        let old = store
+            .create("W. Riker", &[email("wtr@old.org")])
             .await
             .unwrap();
-        let crew = store
-            .create("Bridge crew", ContactKind::Group, &[])
+        test_sql!("UPDATE contacts SET merged_into = ? WHERE contact_id = ?")
+            .query()
+            .bind(&riker)
+            .bind(&old)
+            .execute(&store.pool)
             .await
             .unwrap();
-        for (sql, a, b) in [
-            (
-                "UPDATE contacts SET merged_into = ? WHERE contact_id = ?",
-                &riker,
-                &old,
-            ),
-            (
-                "INSERT INTO members VALUES (?, ?, '2026-10-09T00:00:00Z', '+00:00')",
-                &couple,
-                &old,
-            ),
-            (
-                "INSERT INTO members VALUES (?, ?, '2026-10-09T00:00:00Z', '+00:00')",
-                &couple,
-                &troi,
-            ),
-            (
-                "INSERT INTO members VALUES (?, ?, '2026-10-09T00:00:00Z', '+00:00')",
-                &crew,
-                &couple,
-            ),
-            (
-                "INSERT INTO members VALUES (?, ?, '2026-10-09T00:00:00Z', '+00:00')",
-                &couple,
-                &crew,
-            ),
-        ] {
-            sqlx::query(sql)
-                .bind(a)
-                .bind(b)
-                .execute(&store.pool)
-                .await
-                .unwrap();
-        }
-        doltlite_raw::commit_run(&store.pool, "merge and groups")
+        doltlite_raw::commit_run(&store.pool, "merge")
             .await
             .unwrap();
         store.close().await;
@@ -211,17 +291,18 @@ mod tests {
             "a merged-away contact and its survivor are one person"
         );
         assert_eq!(r.handles(&riker).await.unwrap(), Some(both));
-        assert_eq!(
-            r.handles(&crew).await.unwrap(),
-            Some(set(&[
-                "email:home@betazed.org",
-                "email:riker@enterprise.org",
-                "email:troi@enterprise.org",
-                "email:wtr@old.org",
-            ])),
-            "a group is its own handles and every member's, nested and looped"
-        );
         assert_eq!(r.handles("no-such-contact").await.unwrap(), None);
+        let survivor = Some(ContactSummary {
+            contact_id: riker.clone(),
+            name: "Will Riker".into(),
+        });
+        assert_eq!(
+            r.contact(&old).await.unwrap(),
+            survivor,
+            "a link from before the merge"
+        );
+        assert_eq!(r.contact(&riker).await.unwrap(), survivor);
+        assert_eq!(r.contact("no-such-contact").await.unwrap(), None);
         let found: Vec<String> = r
             .search("riker", 10)
             .await
@@ -229,26 +310,23 @@ mod tests {
             .into_iter()
             .map(|c| c.name)
             .collect();
-        assert_eq!(found, ["Riker and Troi", "Will Riker"]);
+        assert_eq!(found, ["Will Riker"]);
         r.close().await;
     }
 
     /// `me` reaches every handle of each contact marked as me, a merged
-    /// one's included; a store written before the mark existed has none.
+    /// one's included; a store an older build wrote is refused.
     #[tokio::test]
     async fn me_is_every_handle_of_the_contacts_marked_as_me() {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open(&store_path(tmp.path())).await.unwrap();
-        let picard = store
-            .create("Picard", ContactKind::Person, &[email("jlp@e.org")])
-            .await
-            .unwrap();
+        let picard = store.create("Picard", &[email("jlp@e.org")]).await.unwrap();
         let old = store
-            .create("J. Picard", ContactKind::Person, &[email("old@e.org")])
+            .create("J. Picard", &[email("old@e.org")])
             .await
             .unwrap();
         let other = store
-            .create("Locutus", ContactKind::Person, &[email("borg@e.org")])
+            .create("Locutus", &[email("borg@e.org")])
             .await
             .unwrap();
         store.set_me(&picard, true).await.unwrap();
@@ -264,18 +342,23 @@ mod tests {
         assert_eq!(r.me_handles().await.unwrap(), want);
         r.close().await;
 
+        // A store an older build wrote is refused until the applet opens
+        // it, not read as marking no one.
         let store = Store::open(&store_path(tmp.path())).await.unwrap();
-        sqlx::query("DROP TABLE me")
+        test_sql!("UPDATE _datalib_meta SET value = 'older' WHERE key = 'schema_hash'")
+            .query()
             .execute(&store.pool)
             .await
             .unwrap();
-        doltlite_raw::commit_run(&store.pool, "a store from before the mark")
+        doltlite_raw::commit_run(&store.pool, "an older build's store")
             .await
             .unwrap();
         store.close().await;
-        let r = ContactsReader::open(tmp.path()).await.unwrap().unwrap();
-        assert!(r.me_handles().await.unwrap().is_empty());
-        r.close().await;
+        let e = ContactsReader::open(tmp.path())
+            .await
+            .err()
+            .expect("refused");
+        assert!(datalib_store_meta::other_shape(&e).is_some(), "{e:#}");
     }
 
     #[tokio::test]

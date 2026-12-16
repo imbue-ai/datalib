@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// Renders a chat conversation. The backend serves the QMD body verbatim
-// (CommonMark + per-section `<div id="m-{uuid}" data-section-uuid="…">`
-// wrappers emitted by the ingest renderer — one wrapper per message,
-// plus nested ones for tool_use / tool_result / thinking blocks);
-// `renderDocument` runs markdown-it and the sanitizer once per body.
+// Renders a chat conversation. The backend serves the markdown as the
+// renderer's pieces (CommonMark + per-section `<div id="m-{uuid}"
+// data-section-uuid="…">` wrappers — one wrapper per message, plus nested
+// ones for tool_use / tool_result / thinking blocks); `renderDocument`
+// runs markdown-it and the sanitizer over it, one message at a time.
 //
 // The body is drawn inside a frame whose policy runs no script
 // (`docFrame.ts`). `body` is the frame's `<body>`: the decorations below
@@ -11,7 +11,7 @@
 //
 // `selectedSectionUuid` picks which section to scroll to and visually
 // highlight via the `.msg.selected` CSS rule. The value must match the
-// grid row's `uuid` exactly — for messages that's the message UUID;
+// node's `uuid` exactly — for messages that's the message UUID;
 // for block rows it's the prefixed form (`tu-…`/`tr-…`/`th-…`) the
 // renderer emits.
 
@@ -19,17 +19,11 @@
 // inside a shadow root, so document-head styles don't reach it. The
 // body's stylesheet (`documentBody.css`) goes in with the frame's document.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
-import type { EdgeOut } from "@/api";
-import { decorateRemoteMedia, type RemoteContext, type RemoteRef } from "./remoteMedia";
-import {
-  copyWithHandles,
-  decorateHandles,
-  type NormalizedContact,
-  type Who,
-  people,
-  canLinkHandles,
-  NOBODY,
-} from "./contacts";
+import type { BodyNode, EdgeOut, NamedPerson } from "@/api";
+import { decoratePageTitle } from "./nodeChip";
+import { decorateRemoteMedia, type RemoteRef } from "./remoteMedia";
+import { copyWithHandles, decorateHandles, people } from "./contacts";
+import { contactPages, decorateContactPages, movesPages } from "./contactPages";
 import ChipMenu from "./ChipMenu.ce.vue";
 import {
   chipDragQuery,
@@ -42,16 +36,20 @@ import {
   type ChipEntry,
   type ChipHost,
 } from "./chipActions";
-import { decorateDates, rewriteDatesForCopy } from "./dates";
+import { decorateChatDays, decorateDates, rewriteDatesForCopy } from "./dates";
+import { decorateLabels } from "./labelChip";
+import { decoratePlaces } from "./placeChip";
 import { timeView } from "@/config/timeView";
 import { decorateEntities, entities } from "./entities";
-import HandlePopover from "./HandlePopover.ce.vue";
 import { renderDocument } from "./renderDocument";
+import { NEAR_END_PX, growth } from "./pieceWindow";
 import { mountTimeSeries } from "./timeSeriesEmbed";
 import {
+  finishFrameClick,
   isBrowserClick,
   linkFromClick,
-  rewriteIdButtonsForCopy,
+  linkOfButton,
+  rewriteLinkButtonsForCopy,
   type ClickedLink,
 } from "./chatLink";
 import { DOC_FRAME_SRCDOC, asElement, forwardAppKeys, mirrorDensity } from "./docFrame";
@@ -59,13 +57,15 @@ import { DOC_FRAME_SRCDOC, asElement, forwardAppKeys, mirrorDensity } from "./do
 // the preview page behaves like the app rather than imitating it.
 import {
   decorateLongMessages,
-  injectCopyUuidButtons,
+  injectCopyLinkButtons,
   openEnclosingDetails,
   scrollSectionToTop,
+  sectionEl,
 } from "./chatSections.js";
 
 const props = defineProps<{
-  body: string;
+  /** The body as the renderer's pieces (`renderDocument`). */
+  pieces: BodyNode[];
   selectedSectionUuid?: string | null;
   /**
    * Outgoing edges for the doc we're rendering. ChatBody decorates
@@ -87,17 +87,26 @@ const props = defineProps<{
    * source and destination is visually obvious across columns.
    */
   hoverAnchorUuid?: string | null;
-  /** The markdown_uuid of the body we're rendering: what a copied 🆔
-   *  link names. */
-  markdownUuid?: string | null;
+  /** The document_uuid of the body we're rendering: the page a 🔗
+   *  button's link names. */
+  documentUuid?: string | null;
+  /** The document's title, written into a 🔗 link for a person to read. */
+  docTitle?: string | null;
+  /** Who a conversation with no name of its own is named after: its
+   *  heading is drawn as their chips (`nodeChip.ts::decoratePageTitle`). */
+  titlePeople?: NamedPerson[];
   /**
-   * Which of the body's remote references may load, through the
-   * server: the allow-list applied (`remoteMedia.ts`). Absent: none.
+   * Which of the body's remote references a person let load: the
+   * allow-list applied by the server (`remoteMedia.ts`). Absent: none.
    * A new function re-renders the body under the new answer.
    */
   remoteAccept?: (url: string) => boolean;
-  /** What this body is, for the server's answer (`remoteMedia.ts`). */
-  remoteContext?: RemoteContext;
+  /**
+   * Which file keys the body names hold bytes: the server's answer. One
+   * that does not is drawn as not downloaded. A new function re-renders
+   * the body under the new answer.
+   */
+  keyHeld?: (address: string) => boolean;
   /** The source this document came from: a person card opened from one
    *  of its chips leads with that source's record. */
   sourceId?: string | null;
@@ -107,6 +116,9 @@ const emit = defineEmits<{
   (e: "open-edge", edge: EdgeOut): void;
   /** A body was written into the frame: the first, or a changed one. */
   (e: "painted"): void;
+  /** The reader is near the top or the bottom of what is drawn: the
+   *  page there, if the document has one, is wanted (`pieceWindow.ts`). */
+  (e: "need-more", where: "above" | "below"): void;
   /** Every remote reference the body carries, after each render;
    *  those held back are shown as placeholders here. */
   (e: "remote-media", refs: RemoteRef[]): void;
@@ -132,44 +144,44 @@ const emit = defineEmits<{
   (e: "open-card", source: string): void;
 }>();
 
-const sanitized = computed(() =>
-  renderDocument(props.body || "", {
-    accept: props.remoteAccept,
-    context: props.remoteContext,
-  }),
-);
-const html = computed(() => sanitized.value.html);
-watch(sanitized, (s) => emit("remote-media", s.remote), { immediate: true });
 const frameEl = ref<HTMLIFrameElement | null>(null);
 const frameBody = ref<HTMLElement | null>(null);
-/// The element the body is in: the frame's `<body>`, or the in-place div.
+/// The element the body is in: the frame's `<body>`.
 const body = frameBody;
-/// What the frame's body holds now.
-let painted: string | null = null;
+/// What the frame's body holds now: the nodes drawn, under which answer
+/// about remote media, and the remote references they carry.
+let drawnNodes: readonly BodyNode[] = [];
+let drawnAccept: RemoteAccept | undefined;
+let drawnHeld: ((address: string) => boolean) | undefined;
+let drawnRemote: RemoteRef[] = [];
 let frameStops: (() => void)[] = [];
+
+type RemoteAccept = ((url: string) => boolean) | undefined;
+
+function render(nodes: readonly BodyNode[]) {
+  return renderDocument(nodes, {
+    accept: props.remoteAccept,
+    held: props.keyHeld,
+  });
+}
 
 // A re-render that only let an image through must not scroll the
 // reader back to the selected section; only a new body earns that.
 let bodyChanged = true;
 watch(
-  () => props.body,
+  () => props.pieces,
   () => {
     bodyChanged = true;
   },
 );
 
-type ChipTarget = {
-  handle: string;
-  shownAs: string;
-  resolved: NormalizedContact | null;
-  x: number;
-  y: number;
-};
-const chipTarget = ref<ChipTarget | null>(null);
-
 async function redrawHandles() {
   if (!body.value) return;
   await decorateHandles(body.value);
+}
+
+async function redrawContactPages() {
+  if (body.value) await decorateContactPages(body.value);
 }
 
 // An answer changed somewhere — a link made in another document, or in
@@ -182,6 +194,27 @@ const stopPeople = people.subscribe((handles) => {
 });
 onBeforeUnmount(stopPeople);
 
+const stopPages = contactPages.subscribe(() => void redrawContactPages());
+const stopPagePeople = people.subscribe((handles) => {
+  const shown = Array.from(
+    body.value?.querySelectorAll<HTMLElement>("a.chip[data-contact-page]") ?? [],
+  );
+  const pages = shown.map((a) => a.dataset.contactPage ?? "");
+  if (movesPages(handles, pages)) void redrawContactPages();
+});
+onBeforeUnmount(stopPagePeople);
+onBeforeUnmount(stopPages);
+
+/// The heading over a conversation named after its people, as their chips.
+function redrawPageTitle() {
+  const root = body.value;
+  if (root && props.documentUuid) {
+    decoratePageTitle(root, props.documentUuid, props.titlePeople ?? []);
+  }
+}
+watch(() => props.titlePeople, redrawPageTitle);
+onBeforeUnmount(people.subscribe(redrawPageTitle));
+
 // The same for the group and step chips, answered by `entities`.
 const stopEntities = entities.subscribe((uris) => {
   const root = body.value;
@@ -191,8 +224,8 @@ const stopEntities = entities.subscribe((uris) => {
 });
 onBeforeUnmount(stopEntities);
 
-/// Where the frame's viewport sits in this window: the popover and the
-/// chip menu are drawn out here, over the frame, from points inside it.
+/// Where the frame's viewport sits in this window: the chip menu
+/// is drawn out here, over the frame, from a point inside it.
 function frameOrigin(): { x: number; y: number } {
   const r = frameEl.value?.getBoundingClientRect();
   return { x: r?.left ?? 0, y: r?.top ?? 0 };
@@ -202,48 +235,32 @@ function chipAt(ev: MouseEvent): HTMLElement | null {
   return asElement(ev.target)?.closest<HTMLElement>("a.chip[data-handle]") ?? null;
 }
 
-function whoIs(chip: HTMLElement): Who {
-  return people.get(chip.dataset.handle ?? "") ?? NOBODY;
-}
-
-/// The link/create popover for `chip`, at a point in this window.
-function openPopover(chip: HTMLElement, x: number, y: number) {
-  chipTarget.value = {
-    handle: chip.dataset.handle ?? "",
-    shownAs: chip.dataset.shownAs ?? "",
-    resolved: whoIs(chip).mine,
-    x,
-    y,
-  };
-}
-
 function entityChipAt(ev: MouseEvent): HTMLElement | null {
-  return asElement(ev.target)?.closest<HTMLElement>("a.chip[data-entity]") ?? null;
+  return (
+    asElement(ev.target)?.closest<HTMLElement>("a.chip[data-entity], a.chip[data-contact-page]") ??
+    null
+  );
 }
 
-/// A group or step chip's href names something in this app, not a page:
-/// no click on it, plain or modified, leaves for the browser or the OS.
+/// A `datalib:` chip's href names something in this app, not a page: no
+/// click on it, plain or modified, leaves for the browser or the OS.
 function onEntityChipClick(ev: MouseEvent) {
   if (!entityChipAt(ev)) return;
   ev.preventDefault();
   ev.stopPropagation();
 }
 
+/// A click on a person does nothing, and above all does not open the mail
+/// client its href names. A modifier click stays the browser's, as on any
+/// link.
 function onHandleChipClick(ev: MouseEvent) {
-  const chip = chipAt(ev);
-  // A chip is a link; a plain click on it is for the chip, not for the
-  // mail client its href would open. A modifier click stays the
-  // browser's, as on any link.
-  if (!chip || isBrowserClick(ev)) return;
-  ev.preventDefault();
-  // The second click of a double-click is the double-click's.
-  if (ev.detail > 1) return;
-  // Without a contacts app there is nothing to change; the tooltip is
-  // all a chip has to say.
-  if (!canLinkHandles()) return;
-  ev.stopPropagation();
-  const at = frameOrigin();
-  openPopover(chip, at.x + ev.clientX, at.y + ev.clientY);
+  if (chipAt(ev) && !isBrowserClick(ev)) ev.preventDefault();
+}
+
+/// A click on a place chip is safe too: its `geo:` href is never
+/// followed, even with a modifier; the map is its double-click.
+function onPlaceChipClick(ev: MouseEvent) {
+  if (asElement(ev.target)?.closest("a.chip[data-geo]")) ev.preventDefault();
 }
 
 /// Double-click opens the chip's card: a person's, led by this
@@ -254,22 +271,18 @@ function onChipDblClick(ev: MouseEvent) {
   if (!el || !chip || (chip.ref.kind === "person" && isBrowserClick(ev))) return;
   ev.preventDefault();
   ev.stopPropagation();
-  void runChipAction("open", chip, chipHost(el, 0, 0));
+  void runChipAction("open", chip, chipHost);
 }
 
 /// What a chip's entries do in a document: open a card or a search
-/// beside it, and link a handle in the popover where the chip was pressed.
-function chipHost(el: HTMLElement, x: number, y: number): ChipHost {
-  return {
-    openCard: (source) => {
-      chipTarget.value = null;
-      emit("open-card", source);
-    },
-    search: (q) => emit("open-search", q),
-    editLink: () => openPopover(el, x, y),
-    seenIn: props.sourceId ?? null,
-  };
-}
+/// beside it.
+const chipHost: ChipHost = {
+  openCard: (source) => emit("open-card", source),
+  search: (q) => emit("open-search", q),
+  get seenIn() {
+    return props.sourceId ?? null;
+  },
+};
 
 /// A chip dragged into a search bar drops the search it stands for, as
 /// text the field takes like any typed (docs/dev/chips.md § "A date"),
@@ -282,7 +295,7 @@ function onChipDragStart(ev: DragEvent) {
   ev.dataTransfer.setData("text/plain", ` ${q} `);
 }
 
-type ChipMenuAt = { el: HTMLElement; chip: Chip; entries: ChipEntry[]; x: number; y: number };
+type ChipMenuAt = { chip: Chip; entries: ChipEntry[]; x: number; y: number };
 const chipMenuAt = ref<ChipMenuAt | null>(null);
 
 /// Right-click on a chip is the chip's menu, not the document's.
@@ -293,9 +306,8 @@ function onChipContextMenu(ev: MouseEvent): boolean {
   ev.preventDefault();
   const at = frameOrigin();
   chipMenuAt.value = {
-    el,
     chip,
-    entries: chipMenuOf(chip, canLinkHandles()),
+    entries: chipMenuOf(chip),
     x: at.x + ev.clientX,
     y: at.y + ev.clientY,
   };
@@ -305,7 +317,7 @@ function onChipContextMenu(ev: MouseEvent): boolean {
 async function onChipMenuPick(id: string) {
   const menu = chipMenuAt.value;
   chipMenuAt.value = null;
-  if (menu) await runChipAction(id as ChipEntryId, menu.chip, chipHost(menu.el, menu.x, menu.y));
+  if (menu) await runChipAction(id as ChipEntryId, menu.chip, chipHost);
 }
 
 function onRemoteChipClick(ev: MouseEvent) {
@@ -318,14 +330,13 @@ function onRemoteChipClick(ev: MouseEvent) {
 }
 
 async function onCopyClick(ev: MouseEvent) {
-  const btn = asElement(ev.target)?.closest<HTMLButtonElement>("button.copy-uuid");
+  const btn = asElement(ev.target)?.closest<HTMLButtonElement>("button.copy-link");
   if (!btn) return;
   ev.preventDefault();
   ev.stopPropagation();
-  const uuid = btn.dataset.uuid || "";
-  if (!uuid) return;
+  if (!btn.dataset.uuid) return;
   try {
-    await navigator.clipboard.writeText(uuid);
+    await navigator.clipboard.writeText(linkOfButton(btn, props.docTitle ?? ""));
     const prev = btn.textContent;
     btn.textContent = "✓";
     btn.classList.add("copied");
@@ -355,19 +366,16 @@ const edgeBySrcAnchor = computed<Map<string, EdgeOut>>(() => {
 });
 
 /**
- * Walk the rendered body and decorate every `[data-section-uuid]`
- * whose value matches a span-source edge. We stamp `data-edge-id` on
- * the element and add `.edge-source` so the CSS picks up the subtle
- * background. Click handling lives below via `onBodyEdgeClick`.
+ * Decorate the element each span-source edge starts at: stamp
+ * `data-edge-id` on it and add `.edge-source` so the CSS picks up the
+ * subtle background. Click handling lives below via `onBodyEdgeClick`.
  */
 function decorateEdgeSources() {
-  if (!body.value) return;
-  const lookup = edgeBySrcAnchor.value;
-  if (lookup.size === 0) return;
-  for (const el of body.value.querySelectorAll<HTMLElement>("[data-section-uuid]")) {
-    const anchor = el.getAttribute("data-section-uuid") ?? "";
-    const edge = lookup.get(anchor);
-    if (!edge) continue;
+  const root = body.value;
+  if (!root) return;
+  for (const [anchor, edge] of edgeBySrcAnchor.value) {
+    const el = sectionEl(root, anchor);
+    if (!el) continue;
     el.classList.add("edge-source");
     el.dataset.edgeId = edge.edge_uuid;
   }
@@ -395,7 +403,7 @@ function onBodyMouseOver(ev: MouseEvent) {
   const edge = (props.outgoingEdges ?? []).find((e) => e.edge_uuid === el.dataset.edgeId);
   if (!edge) return;
   emit("hover-edge", {
-    md: edge.dst_markdown_uuid,
+    md: edge.dst_document_uuid,
     anchor: edge.dst_anchor_uuid || null,
   });
 }
@@ -423,10 +431,7 @@ function applyHoverDst() {
   }
   const anchor = props.hoverAnchorUuid;
   if (!anchor) return;
-  const target = body.value.querySelector<HTMLElement>(
-    `[data-section-uuid="${anchor.replace(/"/g, '\\"')}"]`,
-  );
-  if (target) target.classList.add("hover-dst");
+  sectionEl(body.value, anchor)?.classList.add("hover-dst");
 }
 
 function applySelection(scroll = true) {
@@ -435,14 +440,7 @@ function applySelection(scroll = true) {
     el.classList.remove("selected");
   }
   if (!props.selectedSectionUuid) return;
-  // Attribute-selector lookup avoids the CSS-id escaping minefield —
-  // tool_use block ids look like `tu-toolu_01ABC…`, which is a valid
-  // HTML id but not a valid bare CSS selector (the digit-prefixed
-  // chunks need escaping). `[data-section-uuid="…"]` keeps the
-  // matching pure string equality.
-  const target = body.value.querySelector<HTMLElement>(
-    `[data-section-uuid="${props.selectedSectionUuid.replace(/"/g, '\\"')}"]`,
-  );
+  const target = sectionEl(body.value, props.selectedSectionUuid);
   if (!target) return;
   target.classList.add("selected");
   openEnclosingDetails(target);
@@ -460,25 +458,81 @@ function unmountCharts() {
   chartStops = [];
 }
 
+/// The first element on screen and where it sits, so drawing a page above
+/// it can leave it where it was.
+function topOnScreen(el: HTMLElement): { node: Element; top: number } | null {
+  for (const child of Array.from(el.children)) {
+    const r = child.getBoundingClientRect();
+    if (r.bottom > 0) return { node: child, top: r.top };
+  }
+  return null;
+}
+
+/// Draw `props.pieces`: beside what is drawn when the window only grew at
+/// an end, so an open fold or an expanded message stays as it is and the
+/// reader does not move; anew otherwise.
+function draw(el: HTMLElement): "new" | "grew" | "same" {
+  const g =
+    drawnAccept === props.remoteAccept && drawnHeld === props.keyHeld
+      ? growth(drawnNodes, props.pieces)
+      : { kind: "new" as const };
+  if (g.kind === "new") {
+    unmountCharts();
+    const s = render(props.pieces);
+    el.innerHTML = s.html;
+    drawnRemote = s.remote;
+  } else if (g.kind === "grew") {
+    const above = render(g.above);
+    const below = render(g.below);
+    el.insertAdjacentHTML("beforeend", below.html);
+    el.insertAdjacentHTML("afterbegin", above.html);
+    drawnRemote = [...above.remote, ...drawnRemote, ...below.remote];
+  }
+  drawnNodes = props.pieces;
+  drawnAccept = props.remoteAccept;
+  drawnHeld = props.keyHeld;
+  if (g.kind !== "same") emit("remote-media", drawnRemote);
+  return g.kind;
+}
+
+/// Ask for the page above or below when the reader is near that end of
+/// what is drawn, or what is drawn does not fill the frame.
+function askNearEnds() {
+  const scroller = body.value?.ownerDocument.scrollingElement;
+  if (!scroller) return;
+  if (scroller.scrollTop < NEAR_END_PX) emit("need-more", "above");
+  if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR_END_PX) {
+    emit("need-more", "below");
+  }
+}
+
 function paint() {
   const el = body.value;
   if (!el) return;
-  if (painted !== html.value) {
-    unmountCharts();
-    el.innerHTML = html.value;
-    painted = html.value;
-    emit("painted");
-  }
+  const anchor = topOnScreen(el);
+  const kind = draw(el);
+  if (kind === "new") emit("painted");
   chartStops.push(mountTimeSeries(el));
   // The document card's title bar has the page's own ID button.
-  injectCopyUuidButtons(el, { pageTitle: false });
+  injectCopyLinkButtons(el, { pageTitle: false });
   decorateRemoteMedia(el);
   decorateLongMessages(el);
+  redrawPageTitle();
   void redrawHandles();
+  void redrawContactPages();
   void decorateEntities(el);
   decorateDates(el);
+  decorateChatDays(el);
+  decorateLabels(el);
+  decoratePlaces(el);
   decorateEdgeSources();
-  if (bodyChanged) {
+  if (kind === "grew" && anchor) {
+    // A page drawn above pushed what the reader was looking at down; put
+    // it back where it was, decorations and all.
+    const scroller = el.ownerDocument.scrollingElement;
+    if (scroller) scroller.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+  }
+  if (bodyChanged && kind === "new") {
     // The desktop app's WebKit could leave a body scrolled before it was
     // first drawn unpainted until the wheel moved it; scroll once it is.
     const win = el.ownerDocument.defaultView;
@@ -488,6 +542,7 @@ function paint() {
   }
   bodyChanged = false;
   applyHoverDst();
+  askNearEnds();
 }
 
 function onFrameLinkClick(ev: MouseEvent) {
@@ -503,7 +558,7 @@ function releaseFrame() {
   for (const stop of frameStops) stop();
   frameStops = [];
   frameBody.value = null;
-  painted = null;
+  drawnNodes = [];
 }
 
 /// Also on every reload: a frame moved in the DOM loads its document again.
@@ -520,27 +575,32 @@ function onFrameLoad() {
   on("click", (ev) => {
     onEntityChipClick(ev);
     onHandleChipClick(ev);
+    onPlaceChipClick(ev);
     onBodyEdgeClick(ev);
     onCopyClick(ev);
     onRemoteChipClick(ev);
     onFrameLinkClick(ev);
+    finishFrameClick(ev);
   });
   on("auxclick", (ev) => {
     // A right button's auxclick belongs to the context menu, not the link.
     if (ev.button === 2) return;
     onEntityChipClick(ev);
+    onPlaceChipClick(ev);
     onFrameLinkClick(ev);
+    finishFrameClick(ev);
   });
   on("dblclick", onChipDblClick);
   on("dragstart", onChipDragStart);
   on("mouseover", onBodyMouseOver);
   on("mouseout", onBodyMouseOut);
+  on("scroll", askNearEnds);
   on("copy", (ev) => {
-    const markdownUuid = props.markdownUuid;
+    const title = props.docTitle ?? "";
     copyWithHandles(ev, doc.body, (f) => {
       const dates = rewriteDatesForCopy(f);
-      const ids = markdownUuid ? rewriteIdButtonsForCopy(f, markdownUuid) : false;
-      return dates || ids;
+      const links = rewriteLinkButtonsForCopy(f, title);
+      return dates || links;
     });
   });
   on("contextmenu", (ev) => {
@@ -549,27 +609,29 @@ function onFrameLoad() {
     emit("frame-contextmenu", ev, { win, dx: r.left, dy: r.top });
   });
   frameStops.push(mirrorDensity(doc), forwardAppKeys(doc));
-  doc.documentElement.dataset.markdownUuid = props.markdownUuid ?? "";
+  doc.documentElement.dataset.documentUuid = props.documentUuid ?? "";
   frameBody.value = doc.body;
   bodyChanged = true;
   paint();
 }
 onBeforeUnmount(releaseFrame);
 watch(
-  () => props.markdownUuid,
+  () => props.documentUuid,
   (uuid) => {
     const doc = frameBody.value?.ownerDocument;
-    if (doc) doc.documentElement.dataset.markdownUuid = uuid ?? "";
+    if (doc) doc.documentElement.dataset.documentUuid = uuid ?? "";
   },
 );
 
-watch(html, async () => {
+watch([() => props.pieces, () => props.remoteAccept, () => props.keyHeld], async () => {
   await nextTick();
   paint();
 });
 // The clock's zone or format changed: the same dates, read anew.
 watch(timeView, () => {
-  if (body.value) decorateDates(body.value);
+  if (!body.value) return;
+  decorateDates(body.value);
+  decorateChatDays(body.value);
 });
 watch(
   () => props.selectedSectionUuid,
@@ -613,13 +675,6 @@ onMounted(paint);
     :y="chipMenuAt.y"
     @pick="onChipMenuPick"
     @close="chipMenuAt = null"
-  />
-  <HandlePopover
-    v-if="chipTarget"
-    :key="chipTarget.handle"
-    v-bind="chipTarget"
-    @close="chipTarget = null"
-    @changed="redrawHandles"
   />
 </template>
 

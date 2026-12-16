@@ -2,7 +2,7 @@
 
 A source that reads local files asks this crate what changed rather than
 walking a folder or re-reading an input itself: `fswalk.rs` walks a tree,
-`fingerprint_cache.rs` remembers each file's hash per host, `fsscan.rs`
+`fingerprint_cache.rs` remembers each file's hash per host, `file_changes_scan.rs`
 answers "what is there now and what changed", `file_checkpoint.rs` keeps
 what one feed already ingested, and `export_files.rs` finds the files of
 an unpacked export (Facebook, LinkedIn). It sits on `datalib_etl`, whose
@@ -21,25 +21,23 @@ host-local cache rather than in the provider's versioned store:
 - **Branching it is a category error.** The cursor describes the live
   filesystem, which has no history; rolling a branch back does not un-modify
   the files on disk.
-- **It was half the store.** Measured at 100k entries on doltlite 0.50.13,
-  `files` + `file_stats` in one store is 322 B/row against 171 B/row for
-  `files` alone,
-  because the cursor re-stores the full path as its own primary key
-  (`providers/fsindex/src/ingest/STORAGE_NOTES.md` has the table).
+- **It would be half the store**, since the cursor repeats the full path
+  as its own primary key
+  (`providers/file_inventory/src/ingest/STORAGE_NOTES.md` measures it).
 
 It is plain SQLite (via the `doltlite_engine=sqlite` URI parameter, the same
-door `datalib_runs::store` uses), because losing a cache costs a rehash
+way `datalib_runs::store` opens its file), because losing a cache costs a rehash
 rather than correctness, and it needs no commits, no history and no prolly
 tree.
 
-Keys are **absolute paths**, so one chain per host rather than per root. This
-is the part Unison gets wrong: its `fpcache` is per replica *pair*, so
-syncing one tree against two peers hashes the same bytes twice, and scanning
-a directory tells you nothing about its parent.
+Keys are **absolute paths**, so there is one cache per host rather than
+per root, and two sources that scan overlapping trees hash a file once.
 
 It lives at `$DATALIB_CACHE_DIR/fingerprints.sqlite`, else under
 `$XDG_CACHE_HOME/datalib`, else `~/Library/Caches/datalib` (macOS) or
-`~/.cache/datalib`. **A test names its own `DATALIB_CACHE_DIR`**, and under
+`~/.cache/datalib`. **A test names its own `DATALIB_CACHE_DIR`**, and
+names it in `DATALIB_CHILD_ENV` too, since a runner hands it to a step only
+then (`.bazelrc` does that for every bazel test). Under
 a bazel test (`TEST_TMPDIR` set, which the processes a test spawns inherit)
 `default_cache_path` refuses to fall through to the host's. A test scans a
 sandbox path that is gone by the next run, so in the host cache every one
@@ -49,9 +47,9 @@ inside the data root it builds.
 
 ## Answering "did it change?" for a file-backed source
 
-`fsscan` walks a tree and hashes only what the host cache cannot vouch for;
-`file_checkpoint` stores what one feed already ingested. The split is the
-point:
+`file_changes_scan` walks a tree and stats it, reading no file; `file_checkpoint` stores
+what one feed already ingested. The split between the cache and the cursor is
+the point:
 
 - the **fingerprint cache** is host-wide, shared and unversioned — expensive
   to compute, identical for every consumer, and a description of a machine
@@ -64,10 +62,39 @@ close: it is shared, so another consumer's scan moves it. The question is only
 well-posed relative to a particular looker.
 
 ```text
-let scan    = fsscan::scan(cache, root, opts, accept).await?;
-let changes = scan.changes_since(&load_cursor(pool, SCOPE).await?);
-for f in changes.needs_reading() { …; record_file(&mut tx, SCOPE, f).await?; }
+let listing = file_changes_scan::list(cache, root, opts, accept).await?;
+let prev    = load_cursor(pool, SCOPE).await?;
+let changes = listing.changes_since(&prev, |rel| this_feed_reads(rel));
+for &f in changes.to_read() {
+    let Some(read) = changes.read_if_changed(f).await? else { continue };
+    …; record_file(&mut tx, SCOPE, &read.file, found.now()).await?;
+}
+listing.finish().await?;
 ```
+
+**A source that reads a whole file gets its hash with its bytes.** A listing
+knows a file's hash only where the cache vouches for it, which costs a stat. For
+any other file the only way to know whether the bytes moved is to read them, so
+the source reads through the listing: one read, hashed as it comes in, and the
+hash goes to the cache under the stat taken before the read. A file only
+touched comes back `None`, read once and neither parsed nor stamped.
+`finish` writes the hashes the reads left, in batches because the cache's
+rollback journal makes one write per file slow. `wanted`, in `changes_since`,
+says which files are this source's: a file it left out is not one it failed to
+read, and a file it named and did not read holds back every deletion, since a
+vanished file may have gone there. Most sources read this way.
+
+**A source that needs hashes before it reads calls `file_changes_scan::scan`**, which is
+`list` then `Listing::hashed`, hashing on every core. Three reasons to: it never
+reads the whole file (`media` reads headers, `email` streams an mbox, `lightroom`,
+`chatgpt` and a Takeout archive are zips), the hash is the question (`ReadStamp`,
+`signal`), or it decides what to read from the changes (`sms_backup_restore` and
+Takeout's Voice feed read every file once a record may have left, so a touched
+file must not look rewritten). `Listing::hashed_where` hashes part of a listing,
+which is how Voice shares one with the feeds around it.
+
+A warm scan writes nothing to the cache. A row is written only when a file was
+hashed.
 
 A scope namespaces cursor rows per `(provider, feed)`, so two feeds can claim
 the same file without colliding. Stamping is per file and inside the caller's
@@ -75,17 +102,16 @@ transaction, so a crash partway through keeps what landed and re-reads only
 the rest. A file stamped again with the same bytes keeps its stamp, so a
 source that reads an unchanged file again commits nothing for it.
 
-**A file that is gone takes its records with it.** `changes.removed` names
-every path the cursor has and the scan does not. A source whose rows are keyed
-by path (a `.vcf` file is one address book, an `.ics` file one calendar) reads
-`needs_reading_by_path()`, which counts a moved file as new at its new path,
-then deletes the rows of each path in `gone_by_path(&read)` and calls
-`forget_file` in the same transaction. The path is removed from the cursor
-only then, so a crash in between just retries. `gone_by_path` is empty
-whenever the walk reported an error, because a folder that failed to list
-looks the same as one whose files were deleted. Report `scan.walk_problems()`
-to the run's `RunProblems`, so the skipped deletions show on
-the Manage row. Key rows against `scan.given_resolved`, not the configured
+**A file that is gone takes its records with it.** A source whose rows are
+keyed by path (a `.vcf` file is one address book, an `.ics` file one calendar)
+reads each file through `read_if_changed_by_path`, which reads a moved file as
+new at its new path, then deletes the rows of each path in
+`gone_by_path(&read)` and calls `delete_file_stamp` in the same transaction.
+The path is removed from the cursor only then, so a crash in between just
+retries. `gone_by_path` is empty whenever the walk reported an error, because a
+folder that failed to list looks the same as one whose files were deleted.
+Report `scan.walk_problems()` to the run's `RunProblems`, so a person learns of
+the skipped deletions. Key rows against `scan.given_resolved`, not the configured
 path: the scan's paths are resolved, and stripping an unresolved prefix
 fails whenever a symlink is in the way.
 
@@ -94,7 +120,7 @@ a path to rows, and its files overlap: two exports hold one message. When
 `changes.may_have_dropped_records()` (a file removed or rewritten, after a
 clean walk) it reads every file, and a run that read every file without a
 failure prunes what it did not see (`prune::prune_scope`, then
-`prune::delete_owned` for CAS edges) and `forget_files` the removed paths.
+`prune::delete_owned` for CAS edges) and calls `delete_file_stamps` on the removed paths.
 A failed read holds the prune back and reports
 `Scan::deletions_held_back`. The read costs a pass over every file, but only
 on the run where the input shrank.
@@ -107,7 +133,7 @@ all, or entries none of which it could read — is an error: nothing is
 stored or deleted, and the file is not marked read. A file missing from
 the scan deletes nothing either: for an export,
 a product left out of the request looks exactly like that. Takeout's
-folder feeds hold to the same rule one level up (`product_exported`).
+folder feeds hold to the same rule one level up (`Scan::any_under`).
 
 **A file as the root is that file.** `scan` of a file walks only that
 file's folder, one level deep, and keeps that one name: its `rel` is the
@@ -140,30 +166,56 @@ dropped and refilled.
 **Some files must not be read at all.** A macOS file evicted to iCloud is
 "dataless": it has a size and an mtime, and reading one byte silently pulls
 the whole thing back over the network. Only the stat can see that, so
-`scan_with` takes a veto consulted after the stat and before any read. A
+`list_with` takes a veto consulted after the stat and before any read. A
 refused file is absent from `files` and leaves the cache untouched, so
 nothing later mistakes "we declined to look" for "we looked and it was empty".
 It is listed in `present_unread`, as is a file over `max_bytes`: both are
 there, so a source keyed by path keeps their rows, and `changes_since`
 does not count them as removed.
 
+**A file over `max_bytes`** is in `over_max_bytes` too.
+`Scan::report_problems` makes it a `<name>:<path>` warning
+(`Reason::OverSizeLimit`), which is how a person learns of a file no scan has
+ever read, since it has no row to keep. The warning is deleted on the run
+in which the file is read, or is gone: the file shrank, the limit rose or
+the file was deleted.
+
 **A file the walk found and could not open** (a mode that will not let us
 read it) is there too: it goes in `present_unread` and in `unreadable`, not
 in `errors`. A walk error says the walk may have missed paths, so it holds
 back every deletion under the root; one unopenable file says nothing about
-any other path. `Scan::report_problems` makes it a `record:<name>:<path>`
-row beside the walk's `listing:<name>` row, and the row goes the run the
-file opens. A source that deletes only after reading every file still
-holds back while one is unread, since that file may hold anything.
+any other path. `Scan::report_problems` makes it a `<name>:<path>`
+row beside the walk's `listing:<name>` row, and the row is deleted on the
+run in which the file opens. A source that deletes only after reading
+every file still holds back while one is unread, since that file may hold
+anything.
+
+## Why every scan still stats every file
+
+The walk lists folders on every core and takes each file's stat with its
+folder's listing where the platform can (`getattrlistbulk` on macOS). Measured
+on 1.2M files in 13.6k folders, warm: about 13s one stat at a time on one core,
+2.85s this way. Skipping the listing of an unchanged folder, as `file_inventory`'s walker
+does, saves almost nothing here: the listing is the cheap part, and a folder's
+mtime does not move when a file in it is written in place, so its files still
+need their stats. Asking macOS what changed instead would skip those stats, and
+`//datalib/backend/fsevents_facts:fsevents_facts_test` holds what stands in the
+way: a file held open is not reported until it closes, and a burst of changes
+can lose events without saying so.
+
+The walk follows the same `.gitignore` and `.ignore` rules as the `ignore`
+crate, which it uses to parse them, and a test holds it to that crate's answer.
 
 ## Skipping a whole read
 
 Most file-backed sources read all of their input or none of it (a
 local source may re-read everything; it keeps no per-file cursor of
 its own). For those, `read_stamp::ReadStamp` is the whole question:
-the scan's files, each with its hash, plus one row hashing the settings
-the read depends on (a label filter, an account name), kept in
-`ingested_files` under the source's scope. `is_current` says whether the
+the scan's files, each with its hash, kept in `ingested_files` under
+the source's scope, and the settings the read depends on (a label
+filter, an account name), kept as the source wrote them in
+`read_settings` under the same scope (`READ_SETTINGS_DDL`, which a
+store that uses it declares). `is_current` says whether the
 last complete read saw exactly that; `record` writes it, and is called
 only after a read that finished cleanly: not stopped, no file it could
 not read, no record it could not parse. A scan with a walk error or an
@@ -184,7 +236,45 @@ single part, or a folder holding the parts of one export, by Google
 Takeout's part names; parts of two exports are refused), and
 `for_each_entry` hands over each file of a part with its name, size and
 a reader. An entry nobody reads is skipped (a zip) or read past (a
-`.tgz`). `safe_rel` refuses an entry name that would climb out of
-wherever it lands. `google_takeout` unpacks the entries its feeds read
-into a temporary folder; the `email` source streams a Takeout's `.mbox`
-entries straight into its reader.
+`.tgz`). `safe_rel` refuses an entry name that would resolve to a
+path outside the folder it is unpacked into. `google_takeout` unpacks
+the entries its feeds read into a temporary folder; the `email` source
+streams a Takeout's `.mbox` entries straight into its reader.
+
+## An export can be made by anyone
+
+A person may be handed an export, or unpack one they did not make. So a
+source that reads one assumes its contents are hostile, however it reads
+them. A person's own live folder (a tree of PDFs, a Claude Code projects
+folder) is not an export: a link there is one they made, a link to a file
+is that file, and [`fswalk::walk_files`] says so.
+
+**A link in an export is not followed**, to a file or to a folder. It could
+read anything on the machine into the store, and one back to a folder above
+it would have the walk go round. `ExportFiles::walk` puts a link in
+`errors`, and `ScanOptions { links: Links::Refused, .. }` makes it a walk
+error, so the person sees a problem row saying which, and because what it
+stood for was not seen, nothing is deleted that run. A reader that stops at
+an export it cannot see whole takes `ExportFiles::walk_whole`. A file an
+export holds at a fixed name (WhatsApp's `Databases/msgstore.db.crypt15`, a
+Signal snapshot's `main`) is checked part by part with
+`export_files::refuse_links_below` before it is opened. The path a
+person configured is theirs to choose, and may itself be a link. A tree bazel
+stages is all links, so a test copies its fixture first, as a person's
+unpacked export is real files.
+
+**A name from inside an export is never joined to a path and opened.** A
+record's `uri` is the export's own text. Look it up in the walk
+(`ExportFiles::file`): what the walk did not find is not in the export,
+however the name is spelled. Checking the name for `..` is not enough; it
+says nothing about the links on the way.
+
+**A compressed file is counted as it comes out**, by
+`datalib_etl::expansion::Allowance`, because what an archive says about its
+own sizes may be false, and entries may share their compressed bytes. One
+archive may expand to 200 times its own size, or 256 MiB if that is more, and
+hold 5,000,000 entries. `Allowance::read_all` also takes the most of one entry
+a reader will hold in memory, since a part the allowance lets through can
+still be more than a machine has. A real archive that is refused is one more
+step for the person: the message says to unpack it and point the source at
+the folder, where a file can be no larger than it takes up on disk.

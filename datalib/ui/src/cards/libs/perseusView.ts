@@ -4,20 +4,17 @@
 // down the left it shows a togglable list of "versions" — one per
 // published edition/translation (`grc2`, `eng1`, `eng6`, `fre1`,
 // `ger2`, …) — and a collapsible hierarchy of locators (book → chapter
-// → section). Clicking any locator opens one reader panel per enabled
-// version via `ctx.host.openCards(…)` — in a Columns container that
-// lands the panels as columns to the right of this one (and re-clicking
-// swaps them out), which is the scaife "open the same passage
-// side-by-side in every version" gesture.
+// → section). Clicking any locator opens the passage in the first
+// enabled version via `ctx.host.open(…)`; ⌥-click puts it beside.
 import { cardApi } from "../cardApi";
 import type { CardRender } from "../types";
 
 // A "version" is one published edition/translation, keyed by its
 // edition id (e.g. "perseus-grc2", "1st1K-eng1"). The id is parsed out
-// of the grid row `kind` ("Chapter (perseus-grc2)"); the short toggle
+// of the node `kind` ("Chapter (perseus-grc2)"); the short toggle
 // label is its suffix after the last "-" ("grc2", "eng1"); the readable
-// title (tooltip) comes from `conversation_name`, which the renderer
-// formats as "<b>.<c> <edition-title>", so we strip the leading
+// title (tooltip) comes from the chapter document's name, which the
+// renderer formats as "<b>.<c> <edition-title>", so we strip the leading
 // locator. `lang` (the short's alphabetic prefix) only drives ordering
 // — Greek editions sort first.
 type Version = { id: string; short: string; title: string; lang: string };
@@ -59,10 +56,10 @@ function langOf(short: string): string {
   return short.replace(/\d+$/, "");
 }
 
-// Strip the renderer's leading "<b>.<c> " locator from a row's
-// conversation_name to recover the bare edition title.
-function editionTitle(conversationName: string, short: string): string {
-  const t = conversationName.replace(/^[\d.]+\s+/, "").trim();
+// Strip the renderer's leading "<b>.<c> " locator from a chapter's name
+// to recover the bare edition title.
+function editionTitle(chapterName: string, short: string): string {
+  const t = chapterName.replace(/^[\d.]+\s+/, "").trim();
   return t || short;
 }
 
@@ -145,14 +142,14 @@ export function perseusView(): CardRender {
     let books: BookNode[] = [];
 
     // --- data ---
-    function noteVersion(id: string, conversationName: string) {
+    function noteVersion(id: string, chapterName: string) {
       if (versions.has(id)) return;
       const short = shortOf(id);
       versions.set(id, {
         id,
         short,
         lang: langOf(short),
-        title: editionTitle(conversationName, short),
+        title: editionTitle(chapterName, short),
       });
     }
 
@@ -161,8 +158,9 @@ export function perseusView(): CardRender {
         kind: string;
         upstream_id: string;
         uuid: string;
-        markdown_uuid: string | null;
-        conversation_name: string;
+        document_uuid: string | null;
+        name: string | null;
+        above: { name: string | null }[];
       }[],
     ) {
       const byNum = new Map<string, BookNode>();
@@ -194,10 +192,10 @@ export function perseusView(): CardRender {
         const ver = versionOfKind(r.kind);
         if (parts.length === 1) {
           // Book index doc — edition-agnostic.
-          book(parts[0]).md = r.markdown_uuid ?? r.uuid;
+          book(parts[0]).md = r.document_uuid ?? r.uuid;
         } else if (parts.length === 2 && ver) {
-          chapter(book(parts[0]), parts[1]).byVer[ver] = r.markdown_uuid ?? r.uuid;
-          noteVersion(ver, r.conversation_name);
+          chapter(book(parts[0]), parts[1]).byVer[ver] = r.document_uuid ?? r.uuid;
+          noteVersion(ver, r.name ?? "");
         } else if (parts.length === 3 && ver) {
           const c = chapter(book(parts[0]), parts[1]);
           let s = c.sections.get(parts[2]);
@@ -205,8 +203,8 @@ export function perseusView(): CardRender {
             s = { n: parts[2], byVer: {} };
             c.sections.set(parts[2], s);
           }
-          s.byVer[ver] = { md: r.markdown_uuid ?? r.uuid, anchor: r.uuid };
-          noteVersion(ver, r.conversation_name);
+          s.byVer[ver] = { md: r.document_uuid ?? r.uuid, anchor: r.uuid };
+          noteVersion(ver, r.above.at(-1)?.name ?? "");
         }
       }
       books = [...byNum.values()].sort((a, b) => numCompare(a.n, b.n));
@@ -233,17 +231,17 @@ export function perseusView(): CardRender {
         .map((v) => c.byVer[v.id])
         .filter((md): md is string => !!md)
         .map((md) => docSource(md, null));
-      if (sources.length) ctx.host.openCards(...sources);
+      if (sources.length) ctx.host.open(sources[0]);
     }
     function openSection(s: SectionNode) {
       const sources = enabledVersions()
         .map((v) => s.byVer[v.id])
         .filter((x): x is { md: string; anchor: string } => !!x)
         .map((x) => docSource(x.md, x.anchor));
-      if (sources.length) ctx.host.openCards(...sources);
+      if (sources.length) ctx.host.open(sources[0]);
     }
     function openBook(b: BookNode) {
-      if (b.md) ctx.host.openCards(docSource(b.md, null));
+      if (b.md) ctx.host.open(docSource(b.md, null));
     }
 
     function toggle(path: string) {
@@ -406,7 +404,7 @@ export function perseusView(): CardRender {
     // limit is set high enough for the full Histories across all editions
     // (8 books × chapters × sections × ~13 editions). The free-text
     // portion is empty, so this routes through the SQL filter path, not
-    // qmd ranking.
+    // the search's ranking.
     const ac = new AbortController();
     void fetchManageRows(false, ac.signal)
       .then(({ rows }) =>

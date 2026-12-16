@@ -1,4 +1,4 @@
-//! The ingest wave for the `facebook` source: its planner and the
+//! The download step for the `facebook` source: its planner and the
 //! `DataProcessor` it plans.
 
 use std::path::PathBuf;
@@ -57,6 +57,7 @@ impl DataProcessor for FacebookIngest {
                 input_path: self.input_path.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(

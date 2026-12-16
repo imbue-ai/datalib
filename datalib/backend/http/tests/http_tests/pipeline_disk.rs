@@ -1,9 +1,9 @@
 //! `GET /api/pipeline/disk` — free space on the data root's disk, and the
-//! config's `[disk_space]` lines between which the loop holds every step.
+//! config's `[disk_space]` lines between which the loop starts no step.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use datalib_dag::disk_space::Space;
+use datalib_disk_space::Space;
 use datalib_http::router;
 use tower::ServiceExt;
 
@@ -54,7 +54,7 @@ async fn the_answer_names_the_floor_and_says_when_the_disk_is_under_it() {
         available: 3_000_000_000,
         total: 500_000_000_000,
     };
-    let floor = datalib_dag::disk_space::DiskFloor {
+    let floor = datalib_config::disk_floor::DiskFloor {
         pause_below: 10_000_000_000,
         resume_at: 15_000_000_000,
     };

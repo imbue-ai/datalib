@@ -1,6 +1,6 @@
-//! The Manage screen's ETA is a step's queue (the total it announced
+//! The Manage screen's ETA is a step's queue (the total it reported
 //! less what it counted done) over the pace it counts things done.
-//! Notion announced no total, so a sync showed a count and no ETA.
+//! Notion reported no total, so a sync showed a count and no ETA.
 //! These tests replay the runner's arithmetic over a run's events.
 
 use std::sync::{Arc, Mutex};
@@ -34,7 +34,7 @@ impl ProgressSink for Recorder {
 
 impl Recorder {
     /// The `queued` the runner would publish after each event: `done`
-    /// sums every increment, `total` is the last announced, and nothing
+    /// sums every increment, `total` is the last reported, and nothing
     /// is published while no total has been.
     fn queued_series(&self) -> Vec<u64> {
         let (mut done, mut total) = (0u64, None);
@@ -51,9 +51,9 @@ impl Recorder {
         out
     }
 
-    fn announced_and_done(&self) -> (u64, u64) {
+    fn largest_total_and_done(&self) -> (u64, u64) {
         let events = self.events.lock().unwrap();
-        let announced = events
+        let largest_total = events
             .iter()
             .filter_map(|ev| match ev {
                 Ev::Length(t) => *t,
@@ -68,13 +68,13 @@ impl Recorder {
                 Ev::Length(_) => 0,
             })
             .sum();
-        (announced, done)
+        (largest_total, done)
     }
 }
 
-/// With everything announced counted done, a queue that stays at zero
+/// With everything reported counted done, a queue that stays at zero
 /// once it gets there never read zero while work was left. The empty
-/// loops at the end re-announce the same total, hence several zeros.
+/// loops at the end report the same total again, hence several zeros.
 fn assert_zero_only_once_done(series: &[u64]) {
     let first_zero = series.iter().position(|q| *q == 0);
     assert!(
@@ -85,7 +85,7 @@ fn assert_zero_only_once_done(series: &[u64]) {
 
 async fn run_recorded(roots: &[&str]) -> Recorder {
     let d = tempdir().unwrap();
-    let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
+    let tape = d.path().join("tape");
     serve_page(&tape, BRIDGE, EDITED, "");
     serve_page(&tape, SICKBAY, EDITED, "");
     serve_search(
@@ -94,11 +94,23 @@ async fn run_recorded(roots: &[&str]) -> Recorder {
         json!([page(BRIDGE, EDITED), page(SICKBAY, EDITED)]),
         None,
     );
+    run_recorded_on(&tape, roots, |o| o).await
+}
+
+async fn run_recorded_on(
+    tape: &std::path::Path,
+    roots: &[&str],
+    adjust: impl FnOnce(FetchOptions) -> FetchOptions,
+) -> Recorder {
+    let d = tempdir().unwrap();
+    let store = d.path().join("s.doltlite_db");
     let recorder = Recorder::default();
-    run_with(&tape, &store, |o| FetchOptions {
-        subtree_pages: roots.iter().map(|r| r.to_string()).collect(),
-        progress: Progress::new(Arc::new(recorder.clone())),
-        ..o
+    run_with(tape, &store, |o| {
+        adjust(FetchOptions {
+            subtree_pages: roots.iter().map(|r| r.to_string()).collect(),
+            progress: Progress::new(Arc::new(recorder.clone())),
+            ..o
+        })
     })
     .await
     .unwrap();
@@ -110,7 +122,7 @@ async fn run_recorded(roots: &[&str]) -> Recorder {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_search_run_queues_each_listed_pages_body_and_comments() {
     let recorder = run_recorded(&[]).await;
-    assert_eq!(recorder.announced_and_done(), (4, 4));
+    assert_eq!(recorder.largest_total_and_done(), (4, 4));
     let series = recorder.queued_series();
     assert_eq!(
         series.first(),
@@ -125,7 +137,45 @@ async fn a_search_run_queues_each_listed_pages_body_and_comments() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_roots_run_counts_objects_bodies_and_comments_once_each() {
     let recorder = run_recorded(&[BRIDGE, SICKBAY]).await;
-    assert_eq!(recorder.announced_and_done(), (6, 6));
+    assert_eq!(recorder.largest_total_and_done(), (6, 6));
     let series = recorder.queued_series();
     assert_zero_only_once_done(&series);
+}
+
+/// What is left on the queue when the step ends is what it owes. Roots
+/// the search does not list are asked for one by one, and a walk cut
+/// short there by `max_pages` left the roots past the cap on the queue,
+/// though no run walks past the cap: the step ended owing them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_walk_cut_at_max_pages_leaves_nothing_on_the_queue() {
+    let d = tempdir().unwrap();
+    let tape = d.path().join("tape");
+    serve_page(&tape, BRIDGE, EDITED, "");
+    serve_page(&tape, SICKBAY, EDITED, "");
+    serve_workspace(&tape, &[]);
+    let recorder = run_recorded_on(&tape, &[BRIDGE, SICKBAY], |o| FetchOptions {
+        max_pages: Some(1),
+        ..o
+    })
+    .await;
+    let series = recorder.queued_series();
+    assert_eq!(series.last(), Some(&0), "{series:?}");
+}
+
+/// A credential that may not read comments: the comment listings the
+/// listing foresaw stayed on the queue, though no run lists them until
+/// the integration may, and the step ended owing them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn comments_the_credential_may_not_read_leave_nothing_on_the_queue() {
+    let d = tempdir().unwrap();
+    let tape = d.path().join("tape");
+    serve_workspace(&tape, &[BRIDGE, SICKBAY]);
+    for id in [BRIDGE, SICKBAY] {
+        serve_object(&tape, id, EDITED);
+        serve_body(&tape, id, "Captain's log.\n", false);
+        serve_status(&tape, &comments_url(id), 403);
+    }
+    let recorder = run_recorded_on(&tape, &[BRIDGE, SICKBAY], |o| o).await;
+    let series = recorder.queued_series();
+    assert_eq!(series.last(), Some(&0), "{series:?}");
 }

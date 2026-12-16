@@ -5,10 +5,11 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
-use datalib_etl_chatgpt::ingest::schema_raw::{ConversationAttachmentRow, ConversationRow, MeRow};
+use datalib_etl_chatgpt::ingest::schema_raw::{ConversationAttachmentRow, ConversationRow};
 use datalib_etl_chatgpt::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed::{self, Listed};
 use datalib_problems::Reason;
+use datalib_sql::{test_sql, Sql};
 
 /// The sidecar as the build before `held_version` wrote it.
 fn old_bookkeeping_ddl(table: &str) -> String {
@@ -20,11 +21,8 @@ fn old_bookkeeping_ddl(table: &str) -> String {
     )
 }
 
-async fn strings(pool: &sqlx::SqlitePool, sql: &'static str) -> Vec<String> {
-    sqlx::query_scalar::<_, String>(sql)
-        .fetch_all(pool)
-        .await
-        .unwrap()
+async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
+    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -32,7 +30,12 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     let d = tempfile::tempdir().unwrap();
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut ddl = vec![MeRow::ddl(), ConversationRow::ddl()];
+    let mut ddl = vec![
+        "CREATE TABLE IF NOT EXISTS me (id TEXT PRIMARY KEY, payload TEXT NULL, email TEXT NULL, \
+         name TEXT NULL)"
+            .to_string(),
+        ConversationRow::ddl(),
+    ];
     ddl.extend(ConversationAttachmentRow::all_ddl());
     for table in ["me", "conversations", "chatgpt_attachments"] {
         ddl.push(old_bookkeeping_ddl(table));
@@ -43,10 +46,13 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     // c-picard fetched at a float update_time, with one file landed, one
     // chatgpt.com no longer has and one that failed; c-riker never
     // fetched at all.
-    sqlx::query(
+    test_sql!(
         "INSERT INTO conversations (id, title, update_time, payload) \
-         VALUES ('c-picard', 'Captain''s log', '1710959331.420159', jsonb('{}'))",
+         VALUES ('c-picard', 'Captain''s log', '1710959331.420159', \
+         jsonb('{\"mapping\": {\"m1\": {\"message\": {\"content\": {\"parts\": \
+         [\"![shield](https://cdn.example/shield.png)\"]}}}}}'))"
     )
+    .query()
     .execute(&pool)
     .await
     .unwrap();
@@ -55,10 +61,11 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         ("f-lost", None),
         ("f-fail", None),
     ] {
-        sqlx::query(
-            "INSERT INTO chatgpt_attachments (id, conversation_id, file_id, blake3) \
-             VALUES (?, 'c-picard', ?, ?)",
+        test_sql!(
+            "INSERT INTO chatgpt_attachments (id, owner_id, name, blake3) \
+             VALUES (?, 'c-picard', ?, ?)"
         )
+        .query()
         .bind(ConversationAttachmentRow::pk_recipe("c-picard", file))
         .bind(file)
         .bind(blake3)
@@ -67,21 +74,40 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         .unwrap();
     }
     let mut tx = pool.begin().await.unwrap();
-    dr::record_object_attempt(&mut tx, "conversations", "c-picard", None)
-        .await
-        .unwrap();
-    dr::record_object_error(&mut tx, "conversations", "c-riker", "HTTP 500")
-        .await
-        .unwrap();
-    dr::record_object_attempt(&mut tx, "chatgpt_attachments", "c-picard#f-log", None)
-        .await
-        .unwrap();
+    dr::record_object_attempt(
+        &mut tx,
+        "conversations",
+        "c-picard",
+        None,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    dr::record_object_error(
+        &mut tx,
+        "conversations",
+        "c-riker",
+        "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    dr::record_object_attempt(
+        &mut tx,
+        "chatgpt_attachments",
+        "c-picard#f-log",
+        None,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     dr::record_object_skipped(
         &mut tx,
         "chatgpt_attachments",
         "c-picard#f-lost",
         Reason::NotFound,
         "file metadata: HTTP 404",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -90,6 +116,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         "chatgpt_attachments",
         "c-picard#f-fail",
         "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -123,7 +150,11 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         "a file landed or gone is held; one that failed is owed"
     );
     assert_eq!(
-        strings(pool, "SELECT scope_key FROM problems ORDER BY scope_key").await,
+        strings(
+            pool,
+            test_sql!("SELECT scope_key FROM problems ORDER BY scope_key")
+        )
+        .await,
         [
             "chatgpt_attachments:c-picard#f-fail",
             "chatgpt_attachments:c-picard#f-lost",
@@ -134,10 +165,73 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     assert_eq!(
         strings(
             pool,
-            "SELECT value FROM _datalib_meta WHERE key = 'schema_version'"
+            test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["1"]
+        [datalib_etl_chatgpt::ingest::schema_raw::LADDER
+            .len()
+            .to_string()]
+    );
+    assert_eq!(
+        strings(
+            pool,
+            test_sql!(
+                "SELECT owner_id || ' ' || name FROM chatgpt_remote_media \
+                 WHERE blake3 IS NULL"
+            )
+        )
+        .await,
+        ["c-picard https://cdn.example/shield.png"],
+        "rung 2 lists the remote media each stored conversation loads"
     );
     db.close().await;
+}
+
+/// A store from before `conversations_by_gizmo` gains the index when it is
+/// opened, over the rows it already held, with no rung and no refetch; the
+/// render then lists the projects and custom GPTs those conversations were
+/// held in through the index alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_from_before_the_gizmo_index_lists_its_projects_once_opened() {
+    use datalib_etl_chatgpt::ingest::schema_raw::{full_ddl, CONVERSATIONS_BY_GIZMO_INDEX_DDL};
+    let d = tempfile::tempdir().unwrap();
+    let path = db_path_for(d.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before: Vec<String> = full_ddl()
+        .into_iter()
+        .filter(|s| s != CONVERSATIONS_BY_GIZMO_INDEX_DDL)
+        .collect();
+    assert_eq!(
+        before.len() + 1,
+        full_ddl().len(),
+        "the index is in the DDL"
+    );
+    let before: Vec<&str> = before.iter().map(String::as_str).collect();
+    let pool = dr::open(&path, &before).await.unwrap();
+    for (id, payload) in [
+        ("c-picard", r#"{"gizmo_id": "g-p-bridge", "mapping": {}}"#),
+        ("c-riker", r#"{"gizmo_id": "g-p-bridge", "mapping": {}}"#),
+        ("c-troi", r#"{"gizmo_id": "g-counselor", "mapping": {}}"#),
+        ("c-data", r#"{"gizmo_id": null, "mapping": {}}"#),
+    ] {
+        test_sql!("INSERT INTO conversations (id, payload) VALUES (?, jsonb(?))")
+            .query()
+            .bind(id)
+            .bind(payload)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    dr::commit_run(&pool, "an earlier build").await.unwrap();
+    pool.close().await;
+
+    let db = RawDb::open(&path).await.expect("the index is additive");
+    dr::commit_run(db.pool(), "this build").await.unwrap();
+    db.close().await;
+    let parsed = datalib_etl_chatgpt_render::render::parse::parse(
+        d.path(),
+        datalib_etl_render::inputs::RawRange::cold(),
+    )
+    .unwrap();
+    assert_eq!(parsed.gizmos, ["g-counselor", "g-p-bridge"]);
 }

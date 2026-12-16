@@ -1,8 +1,8 @@
-//! Program-A `DataProcessor`s for the `signal` source. A signal source
+//! The `DataProcessor`s for the `signal` source. A signal source
 //! with a `backup` table contributes download + render; the
 //! render processor is always present (renders whatever is in the raw
 //! store). The source owns its raw store (open/commit/checkpoint); the
-//! orchestrator only drives `run`.
+//! step's ingest driver (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
 use std::path::PathBuf;
 
@@ -27,12 +27,6 @@ pub fn plan_ingest(ctx: PlanContext, config: SignalConfig) -> Result<Vec<Box<dyn
     let sync = config
         .backup
         .ok_or_else(|| anyhow!("signal source {name} missing `backup.path`"))?;
-    if sync.period.is_some() {
-        anyhow::bail!(
-            "signal `backup.period` is a render knob — put `period` in the \
-             render step's params instead"
-        );
-    }
     Ok(vec![Box::new(SignalIngest {
         id: format!("signal/{name}/download"),
         raw_path,
@@ -41,8 +35,8 @@ pub fn plan_ingest(ctx: PlanContext, config: SignalConfig) -> Result<Vec<Box<dyn
 }
 
 /// Signal's download processor. Owns its raw doltlite store end to end: opens
-/// it, registers an opaque interrupt-commit hook, reads every snapshot under
-/// `backup.path` the store lacks, one commit each, closes.
+/// it, reads every snapshot under `backup.path` the store lacks, one commit
+/// each, and lets the run's store session seal and close it.
 struct SignalIngest {
     id: String,
     raw_path: PathBuf,
@@ -57,7 +51,8 @@ impl DataProcessor for SignalIngest {
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         // Before the store: opening it seals a commit, and a store that
-        // exists reads as published to the render and the migrate pass.
+        // exists reads as published to the render step and the prepare
+        // pass.
         let env_var = self
             .sync
             .aep_env_var
@@ -84,6 +79,7 @@ impl DataProcessor for SignalIngest {
                 aep,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(
@@ -108,11 +104,10 @@ mod tests {
     use datalib_etl::control::DownloadControl;
     use datalib_etl::download_metrics::DownloadMetrics;
     use datalib_etl::progress::Progress;
-    use datalib_obs::diagnostics::Diagnostics;
 
     /// A download with no passphrase fails and leaves no store: a store,
-    /// even an empty one, reads as published, so the launch's migrate
-    /// pass would report the step succeeded (#1251).
+    /// even an empty one, reads as published, so the prepare pass at the
+    /// next start would report the step succeeded (#1251).
     #[tokio::test]
     async fn no_passphrase_leaves_no_store() {
         let td = tempfile::tempdir().unwrap();
@@ -122,7 +117,6 @@ mod tests {
             sync: SignalSync {
                 path: td.path().join("backup"),
                 aep_env_var: Some("DATALIB_TEST_SIGNAL_AEP_NEVER_SET".into()),
-                ..Default::default()
             },
         };
         let (progress, control) = (Progress::noop(), DownloadControl::default());
@@ -133,7 +127,6 @@ mod tests {
             &progress,
             &control,
             DownloadMetrics::new(),
-            Diagnostics::new(),
         );
 
         let err = step.run(&ctx).await.unwrap_err();

@@ -9,6 +9,10 @@ declare module "*.css?inline" {
   const text: string;
   export default text;
 }
+declare module "*?raw" {
+  const text: string;
+  export default text;
+}
 declare module "*.svg" {
   const url: string;
   export default url;
@@ -18,6 +22,10 @@ declare module "*.svg" {
 // what it uses for its own favicon, i.e. the vendor's own choice of
 // 16px representation.
 declare module "*.png" {
+  const url: string;
+  export default url;
+}
+declare module "*?url" {
   const url: string;
   export default url;
 }

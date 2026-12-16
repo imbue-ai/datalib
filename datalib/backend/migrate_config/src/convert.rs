@@ -26,8 +26,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::retired::names_datalib_step;
 use anyhow::{bail, Context as _, Result};
-use datalib_dag::config::names_datalib_step;
 use serde::{Deserialize, Serialize};
 
 /// The file as the retired shape wrote it. Every entry key is optional
@@ -40,9 +40,9 @@ struct OldConfig {
     #[serde(default)]
     binary_dir: Option<String>,
     #[serde(default)]
-    checkpoint_cadence: Option<datalib_dag::config::CheckpointCadence>,
+    checkpoint_cadence: Option<crate::retired::CheckpointCadence>,
     #[serde(default)]
-    run_history: Option<datalib_dag::config::RunHistory>,
+    run_history: Option<datalib_config::RunHistory>,
     #[serde(default)]
     groups: Vec<GroupIn>,
     #[serde(default)]
@@ -123,15 +123,54 @@ pub enum Retired {
     TypesAndMethodTables,
     /// A `qmd_index` fan-in, from before `qmd_aggregator` (`qmd_steps.rs`).
     QmdIndex,
-    /// The index group named `unified_index` (`document_index.rs`).
+    /// The index group under an earlier name (`index_name.rs`).
     UnifiedIndex,
     /// No time-series index, and a source that has time series
     /// (`time_series_steps.rs`).
     NoTimeSeries,
     /// A time-series source with an `embed` step (`time_series_embeds.rs`).
     TimeSeriesEmbed,
-    /// A step of datalib's own with no `command` (`step_commands.rs`).
+    /// A step of Datalib's own with no `command` (`step_commands.rs`).
     ImplicitStepCommand,
+    /// A Todoist ingest's window named `completed_since` (`todoist_since.rs`).
+    TodoistCompletedSince,
+    /// A ChatGPT or Claude ingest's API setting under its old name
+    /// (`conversation_settings.rs`).
+    ConversationSettingNames,
+    /// A source's own `keyword_index` step, from before `grid_index` did
+    /// that work (`keyword_fold.rs`).
+    KeywordIndexSteps,
+    /// A `qmd_aggregator` step, from before `grid_index` swept the vectors
+    /// and reported (`aggregator_drop.rs`).
+    AggregatorStep,
+    /// The index step under its old function, `grid_index`
+    /// (`index_step_name.rs`).
+    GridIndexStep,
+    /// A `grid_index` that names a `render_time_series` or
+    /// `render_occurrences` step it does not read (`unread_inputs.rs`).
+    UnreadGridInputs,
+    /// A step's `locks` or a `[[locks]]` entry naming `qmd_embed` or
+    /// `qmd_keyword` (`lock_names.rs`).
+    SearchLockNames,
+    /// An id that names a folder, with capitals in it (`lowercase_ids.rs`).
+    UpperCaseId,
+    /// A step written as `group` + `function`, whose `datalib-step`
+    /// arguments, locks and `reads` the runner worked out
+    /// (`explicit_steps.rs`).
+    InferredByTheRunner,
+    /// A WhatsApp or Signal ingest whose params name no variable for its
+    /// backup secret (`backup_secrets.rs`).
+    UnnamedBackupSecret,
+    /// A `datalib-step` `[[programs]]` entry whose verbs leave out `check`
+    /// (`check_verb.rs`).
+    UncheckedParams,
+    /// A step that does not name its `network` (`step_network.rs`).
+    NoStepNetwork,
+    /// An applet that does not name its `network` (`applet_network.rs`).
+    NoAppletNetwork,
+    /// An index step that is not handed the config's groups and steps
+    /// (`config_entries.rs`).
+    NoConfigEntries,
 }
 
 /// Which retired shape this config is in, or `None` when it is already
@@ -328,7 +367,7 @@ fn rewrite_ingest_params(ty: &str, params: &mut toml::Table) -> Result<()> {
             params.remove("fetch_photos");
             insert(params, "export", with_path(toml::Table::new(), input_path));
         }
-        "fsindex" | "pdf" | "media" => {
+        "file_inventory" | "pdf" | "media" => {
             insert(params, "fswalk", with_path(toml::Table::new(), input_path));
         }
         "lightroom" => {
@@ -678,9 +717,9 @@ fn header(cfg: &OldConfig) -> Result<String> {
         #[serde(skip_serializing_if = "Option::is_none")]
         binary_dir: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        checkpoint_cadence: Option<datalib_dag::config::CheckpointCadence>,
+        checkpoint_cadence: Option<crate::retired::CheckpointCadence>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        run_history: Option<datalib_dag::config::RunHistory>,
+        run_history: Option<datalib_config::RunHistory>,
     }
     toml::to_string(&Head {
         data_root: cfg.data_root.clone(),

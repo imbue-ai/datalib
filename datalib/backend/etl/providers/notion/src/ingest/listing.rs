@@ -1,24 +1,34 @@
 //! The listings. `POST /v1/search`, newest edit first, lists the
 //! workspace, and the stretch of edit times a walk has read is a
 //! `coverage` span. In whole-workspace mode a result is the whole page
-//! object, so the listing's rows are the content. In roots mode the same
-//! walk places every page and database in `tree` and lists each page's
-//! stamp in `listed_pages`; the pages under a root are then fetched one
+//! object, so the listing's rows are the content. In roots mode the
+//! first sync walks down from the roots instead (`walk`) and covers
+//! everything up to the newest edit it began at; from then on the same
+//! search places each newer edit in `tree` and lists its stamp in
+//! `listed_pages`. The pages under a root are then fetched one
 //! `GET /v1/pages/{id}` at a time (the objects loop in `mod.rs`, and
-//! `roots_round` for a root the search does not list). Either way a page
-//! object lands held at its `last_edited_time`, and that stamp is what
-//! its body and its comments are owed against.
+//! `roots_round` for a root nothing placed). Either way a page object
+//! lands held at its `last_edited_time`, and that stamp is what its body
+//! and its comments are owed against.
+//!
+//! The same search with `filter: {in_trash: true}` lists Notion's trash,
+//! which the search above never shows, and says which held pages are in
+//! it (`trash_pass`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl_web::coverage::{self, Span};
-use datalib_etl_web::owed::{self, Held};
+use datalib_etl_web::owed::{self, Held, Listed};
+use datalib_time::IsoOffsetTimestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
+use sqlx::{Sqlite, Transaction};
 
 use super::db::{PageUpsert, TreeUpsert};
+use super::fetchers::LeftTrashPages;
 use super::official::NotionOfficialError;
 use super::schema_raw::PAGES;
 use super::{run_over, Ctx, FetchSummary};
@@ -77,16 +87,25 @@ pub fn search_stops_at(held: &[Span], full: bool, refresh_floor: Option<&str>) -
     })
 }
 
+/// Whether a roots run walks down from its roots before the search:
+/// when what the store has covered does not reach the beginning, which
+/// is a first sync, a reset, a walk that did not finish, or `full`.
+/// Otherwise the search alone lists what changed.
+pub fn walks_down(held: &[Span], full: bool) -> bool {
+    full || coverage::gaps(&Span::new(START_OF_TIME, END_OF_TIME), held)
+        .first()
+        .is_some_and(|gap| gap.lo == START_OF_TIME)
+}
+
 /// `days` before the newest edit the store has looked at, as a Notion
 /// stamp; `None` when nothing is held or the stamp will not parse.
 pub fn refresh_floor(held: &[Span], days: u32) -> Option<String> {
     let top = coverage::merged(held.to_vec()).pop()?;
-    let hi = DateTime::parse_from_rfc3339(&top.hi).ok()?;
+    let hi = datalib_time::parse_strict(&top.hi).ok()?.timestamp();
     let floor = hi
-        .with_timezone(&Utc)
-        .checked_sub_signed(Duration::days(days.into()))
-        .unwrap_or(DateTime::<Utc>::MIN_UTC);
-    Some(floor.to_rfc3339_opts(SecondsFormat::Millis, true))
+        .checked_sub(SignedDuration::from_hours(24 * i64::from(days)))
+        .unwrap_or(Timestamp::MIN);
+    Some(IsoOffsetTimestamp::from_timestamp(floor).to_rfc9557_millis())
 }
 
 /// How one page of search results ended the walk, if it did.
@@ -203,7 +222,154 @@ fn not_yet_held(rows: Vec<PageUpsert>, held: &HashMap<String, Held>) -> (Vec<Pag
     (keep, stored)
 }
 
+/// The page objects a page of trash-listing results names.
+fn trashed_rows(results: &[Value]) -> Vec<PageUpsert> {
+    results
+        .iter()
+        .filter(|r| r.get("object").and_then(Value::as_str) == Some("page"))
+        .filter_map(PageUpsert::from_object)
+        .filter(|r| r.in_trash)
+        .collect()
+}
+
+/// Of `rows`, the ones the trash pass writes: a page the store holds, and
+/// either has not got in the trash or holds at another stamp. A page the
+/// store never held is not mirrored for being in the trash, and one it
+/// already has there at this stamp is not written again, since its
+/// payload may carry a signed URL that differs on every fetch.
+fn trash_rows_to_write(
+    rows: Vec<PageUpsert>,
+    held: &HashMap<String, Held>,
+    in_trash: &HashSet<&str>,
+) -> Vec<PageUpsert> {
+    rows.into_iter()
+        .filter(|r| {
+            held.get(&r.id).is_some_and(|h| {
+                h.fetched && !(in_trash.contains(r.id.as_str()) && h.satisfies(&r.last_edited_time))
+            })
+        })
+        .collect()
+}
+
+/// Of the pages the store had in the trash, the ones a complete listing
+/// of the trash did not name. The listing is not enough to say what
+/// became of them: a page restored and a page deleted for good both
+/// leave it.
+fn left_the_trash(in_trash: Vec<Listed>, listed: &HashSet<String>) -> Vec<Listed> {
+    in_trash
+        .into_iter()
+        .filter(|l| !listed.contains(&l.key))
+        .collect()
+}
+
+/// What the end of one page of a listing says to do next.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    Page(String),
+    End,
+    /// `has_more` with no cursor, or no `has_more` at all: the listing
+    /// cannot be called complete.
+    Lost,
+}
+
+fn next_of(resp: &Value) -> Next {
+    let cursor = resp.get("next_cursor").and_then(Value::as_str);
+    match (resp.get("has_more").and_then(Value::as_bool), cursor) {
+        (Some(false), _) => Next::End,
+        (Some(true), Some(c)) => Next::Page(c.to_string()),
+        _ => Next::Lost,
+    }
+}
+
 impl Ctx<'_> {
+    /// Writes page objects the store already holds, and in roots mode the
+    /// stamps they were read at, so the page is not owed against the stamp
+    /// `listed_pages` had before.
+    pub(crate) async fn store_held_pages(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        rows: &[PageUpsert],
+        listing: Listing,
+    ) -> Result<()> {
+        self.db.store_pages(tx, rows, self.found.now()).await?;
+        if listing == Listing::Roots {
+            self.db
+                .store_listed_pages(tx, rows, self.found.now())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Reads Notion's whole trash and brings `pages.in_trash` into line
+    /// with it (INGEST.md, "The trash"). It keeps no position: a page
+    /// edited years ago can go into the trash today, so no stretch of edit
+    /// times can be skipped. Only a listing read whole clears a flag.
+    pub async fn trash_pass(&self, listing: Listing, s: &mut FetchSummary) -> Result<()> {
+        let in_trash = self.db.pages_in_trash().await?;
+        let expected: HashSet<&str> = in_trash.iter().map(|l| l.key.as_str()).collect();
+        let mut listed: HashSet<String> = HashSet::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let resp = match self.client.search(cursor.as_deref(), true).await {
+                Ok(resp) => resp,
+                Err(_) if self.stop().requested() => return Ok(()),
+                Err(e) if e.ends_the_run() => return Err(run_over(e)),
+                Err(e) => {
+                    self.found.listing(
+                        "trash",
+                        format!(
+                            "the trash listing stopped after {} pages, so what the rest of the \
+                             trash holds was not looked at: {e}",
+                            listed.len()
+                        ),
+                    );
+                    return Ok(());
+                }
+            };
+            let results = resp.get("results").and_then(Value::as_array);
+            let rows = trashed_rows(results.map_or(&[], Vec::as_slice));
+            listed.extend(rows.iter().map(|r| r.id.clone()));
+            let held =
+                owed::held_versions(self.db.pool(), PAGES, rows.iter().map(|r| r.id.as_str()))
+                    .await?;
+            let rows = trash_rows_to_write(rows, &held, &expected);
+            if !rows.is_empty() {
+                let mut tx = self.db.pool().begin().await?;
+                self.store_held_pages(&mut tx, &rows, listing).await?;
+                tx.commit().await?;
+                self.wrote(rows.len() as u64).await;
+                s.trashed_pages += rows.len();
+            }
+            match next_of(&resp) {
+                Next::Page(c) if results.is_some() => cursor = Some(c),
+                Next::End if results.is_some() => break,
+                _ => {
+                    self.found.listing(
+                        "trash",
+                        format!(
+                            "the trash listing stopped after {} pages on an answer it could not \
+                             follow, so what the rest of the trash holds was not looked at",
+                            listed.len()
+                        ),
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        let left = left_the_trash(in_trash, &listed);
+        if left.is_empty() {
+            return Ok(());
+        }
+        let f = LeftTrashPages {
+            ctx: self,
+            listing,
+            restored: AtomicUsize::new(0),
+        };
+        self.drain(PAGES, left, &f, 50, 0).await?;
+        s.restored_pages += f.restored.load(Ordering::Relaxed);
+        Ok(())
+    }
+
     /// Stores the objects of `rows` not held at their stamp, and the
     /// `databases` the same results described, with `span` covered, in
     /// one transaction.
@@ -217,14 +383,18 @@ impl Ctx<'_> {
         let held = owed::held_versions(self.db.pool(), PAGES, ids).await?;
         let (rows, stored) = not_yet_held(rows, &held);
         let mut tx = self.db.pool().begin().await?;
-        self.db.store_pages(&mut tx, &rows).await?;
-        self.db.store_tree(&mut tx, databases).await?;
+        self.db
+            .store_pages(&mut tx, &rows, self.found.now())
+            .await?;
+        self.db
+            .store_tree(&mut tx, databases, self.found.now())
+            .await?;
         if let Some(span) = span {
             coverage::cover(&mut tx, SEARCH_SCOPE, span).await?;
         }
         tx.commit().await?;
         self.wrote(rows.len() as u64).await;
-        self.foresee_pages(rows.len() as u64);
+        self.expect_bodies_and_comments(rows.len() as u64);
         Ok(stored)
     }
 
@@ -238,13 +408,46 @@ impl Ctx<'_> {
         span: Option<Span>,
     ) -> Result<()> {
         let mut tx = self.db.pool().begin().await?;
-        self.db.store_listed_pages(&mut tx, rows).await?;
-        self.db.store_tree(&mut tx, databases).await?;
+        self.db
+            .store_listed_pages(&mut tx, rows, self.found.now())
+            .await?;
+        self.db
+            .store_tree(&mut tx, databases, self.found.now())
+            .await?;
         if let Some(span) = span {
             coverage::cover(&mut tx, ROOTS_SCOPE, span).await?;
         }
         tx.commit().await?;
         self.wrote((rows.len() + databases.len()) as u64).await;
+        Ok(())
+    }
+
+    /// The newest edit in the workspace, by Notion's clock: the first
+    /// result of the search. Read before a walk down, every edit after
+    /// it is the search's to list. `None` for an empty workspace. Fails
+    /// as the first page of a search walk does.
+    pub async fn newest_edit(&self) -> Result<Option<String>> {
+        let resp = match self.client.search(None, false).await {
+            Ok(resp) => resp,
+            Err(e) if e.ends_the_run() => return Err(run_over(e)),
+            Err(e) => return Err(anyhow::Error::new(e).context("notion search")),
+        };
+        Ok(resp
+            .get("results")
+            .and_then(Value::as_array)
+            .and_then(|r| r.first())
+            .and_then(|r| r.get("last_edited_time"))
+            .and_then(Value::as_str)
+            .map(String::from))
+    }
+
+    /// A walk down that listed everything under the roots has seen every
+    /// page under them edited at or before `top`.
+    pub async fn cover_walked(&self, top: &str) -> Result<()> {
+        let mut tx = self.db.pool().begin().await?;
+        coverage::cover(&mut tx, ROOTS_SCOPE, Span::new(START_OF_TIME, top)).await?;
+        tx.commit().await?;
+        self.wrote(1).await;
         Ok(())
     }
 
@@ -258,7 +461,10 @@ impl Ctx<'_> {
             0 => None,
             days => refresh_floor(&held, days),
         };
-        let stop_at = search_stops_at(&held, self.opts.full_sync, floor.as_deref());
+        // In roots mode a full sync is a walk down from the roots again,
+        // which covers what the search would have re-read.
+        let full = self.opts.full_sync && listing == Listing::Workspace;
+        let stop_at = search_stops_at(&held, full, floor.as_deref());
         let cap = match listing {
             Listing::Workspace => self.opts.max_pages,
             Listing::Roots => None,
@@ -339,7 +545,7 @@ impl Ctx<'_> {
             }
             match page.end {
                 Some(Ended::CutShort) => {
-                    self.found.listing(
+                    self.found.listing_cut_off(
                         "search",
                         format!(
                             "the search stopped at max_pages after {} pages, so older edits \
@@ -366,12 +572,12 @@ impl Ctx<'_> {
     ) -> Result<Vec<String>> {
         let mut listed: Vec<String> = Vec::new();
         self.bar.expect(frontier.len() as u64);
-        for pid in frontier {
+        for (walked, pid) in frontier.iter().enumerate() {
             if self.stop().requested() {
                 break;
             }
             if self.opts.max_pages.is_some_and(|m| s.listed >= m) {
-                self.found.listing(
+                self.found.listing_cut_off(
                     "roots",
                     format!(
                         "the walk stopped at max_pages after {} pages, so the rest of the \
@@ -379,6 +585,8 @@ impl Ctx<'_> {
                         s.listed
                     ),
                 );
+                // No run walks past the cap, so the rest is not owed.
+                self.bar.forgo((frontier.len() - walked) as u64);
                 break;
             }
             self.bar.doing(pid);
@@ -405,7 +613,8 @@ impl Ctx<'_> {
                 }
                 Err(e) => {
                     let mut tx = self.db.pool().begin().await?;
-                    dr::record_object_error(&mut tx, PAGES, pid, &e.to_string()).await?;
+                    dr::record_object_error(&mut tx, PAGES, pid, &e.to_string(), self.found.now())
+                        .await?;
                     tx.commit().await?;
                     s.failed_pages += 1;
                 }
@@ -440,6 +649,20 @@ mod tests {
             "a walk cut short above left a gap below it"
         );
         assert_eq!(search_stops_at(&[s("", T2)], true, None), None);
+    }
+
+    /// A roots store walks down until a walk has covered the stretch
+    /// from the beginning; after that the search alone keeps it current.
+    #[test]
+    fn a_roots_run_walks_down_until_the_beginning_is_covered() {
+        assert!(walks_down(&[], false), "a first sync");
+        assert!(
+            walks_down(&[s(T2, T3)], false),
+            "a walk that did not finish"
+        );
+        assert!(!walks_down(&[s("", T2)], false));
+        assert!(!walks_down(&[s("", T1), s(T2, T3)], false));
+        assert!(walks_down(&[s("", T2)], true), "full_sync walks again");
     }
 
     /// The refresh window reaches below what is held, never above it.
@@ -522,6 +745,93 @@ mod tests {
         assert_eq!(read.end, Some(Ended::CutShort));
         assert_eq!(covered(T3, T2, Ended::CutShort, None), s(T2, T3));
         assert_eq!(covered(T3, T1, Ended::AtEnd, None), s("", T3));
+    }
+
+    fn trashed(id: &str, edited: &str) -> Value {
+        let mut p = page(id, edited);
+        p["in_trash"] = serde_json::json!(true);
+        p
+    }
+
+    fn held_at(version: &str) -> Held {
+        Held {
+            fetched: true,
+            version: Some(version.into()),
+        }
+    }
+
+    /// The trash pass writes a held page new to the trash, or there at a
+    /// new stamp. It leaves one already there alone, and does not mirror
+    /// a page for being in the trash.
+    #[test]
+    fn the_trash_pass_writes_only_what_it_changes() {
+        let rows = trashed_rows(&[
+            trashed("newly", T1),
+            trashed("moved", T2),
+            trashed("known", T1),
+            trashed("stranger", T1),
+            trashed("stub", T1),
+        ]);
+        let held: HashMap<String, Held> = [
+            ("newly".to_string(), held_at(T1)),
+            ("moved".to_string(), held_at(T1)),
+            ("known".to_string(), held_at(T1)),
+            (
+                "stub".to_string(),
+                Held {
+                    fetched: false,
+                    version: None,
+                },
+            ),
+        ]
+        .into();
+        let in_trash: HashSet<&str> = ["moved", "known"].into();
+        let ids: Vec<String> = trash_rows_to_write(rows, &held, &in_trash)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, ["newly", "moved"]);
+    }
+
+    /// A data source sits in the trash too, and a result that says it is
+    /// not in the trash is no evidence that it is.
+    #[test]
+    fn the_trash_listing_reads_only_pages_in_the_trash() {
+        let ds = serde_json::json!({"object": "data_source", "id": "d", "in_trash": true});
+        let rows = trashed_rows(&[ds, page("live", T1), trashed("gone", T1)]);
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["gone"]);
+    }
+
+    #[test]
+    fn a_page_left_the_trash_when_a_complete_listing_does_not_name_it() {
+        let in_trash = vec![Listed::new("a", Some(T1)), Listed::new("b", Some(T2))];
+        let listed: HashSet<String> = ["a".to_string(), "c".to_string()].into();
+        assert_eq!(
+            left_the_trash(in_trash, &listed),
+            [Listed::new("b", Some(T2))]
+        );
+    }
+
+    /// A listing is complete only when Notion says `has_more: false`: a
+    /// response with no cursor to follow must not read as the end, or a
+    /// flag is asked about for nothing.
+    #[test]
+    fn only_has_more_false_ends_a_listing() {
+        let next = |v: Value| next_of(&v);
+        assert_eq!(
+            next(serde_json::json!({"has_more": false, "next_cursor": null})),
+            Next::End
+        );
+        assert_eq!(
+            next(serde_json::json!({"has_more": true, "next_cursor": "c"})),
+            Next::Page("c".into())
+        );
+        assert_eq!(
+            next(serde_json::json!({"has_more": true, "next_cursor": null})),
+            Next::Lost
+        );
+        assert_eq!(next(serde_json::json!({})), Next::Lost);
     }
 
     #[test]

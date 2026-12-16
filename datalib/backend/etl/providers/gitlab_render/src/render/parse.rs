@@ -1,5 +1,5 @@
 //! Parse the GitLab doltlite database written by [`datalib_etl_gitlab::ingest`] into
-//! in-memory rows for the renderer + grid_rows pass. Each discussion
+//! in-memory rows for the renderer + datalib_nodes pass. Each discussion
 //! (a natively threaded conversation) gets unrolled into one `Comment`
 //! per note. Notes with `position.new_path` populate the inline section;
 //! everything else (including `individual_note: true`) becomes general
@@ -17,7 +17,7 @@ use datalib_etl_gitlab::ingest::db::{db_path_for, LoadedRaw, RawDb};
 use datalib_etl_gitlab::ingest::schema_raw::mr_pk_recipe;
 
 use datalib_etl_forge_render_common::{
-    opt_str, str_field, ChangeRequest, Comment, Parsed, Section,
+    opt_str, str_field, Account, ChangeRequest, Comment, Container, Parsed, Section,
 };
 
 use super::ids::KIND_NOTE;
@@ -65,7 +65,9 @@ async fn read_everything(
 )> {
     let pin = db.pin().expect("open_reader returns a pinned handle");
     let raw = LoadedRaw {
-        self_identity: db.load_self_identity().await?,
+        account: datalib_etl::account::load(db.pool())
+            .await?
+            .map(|(_, me)| me),
         merge_requests: db.load_merge_requests().await?,
         discussions: db.load_discussions().await?,
     };
@@ -73,12 +75,32 @@ async fn read_everything(
     Ok((raw, Some(pin.commit().to_string()), changed))
 }
 
+/// The project an MR is in, by the id GitLab gives it, which a rename or
+/// a move keeps; by its path where the payload has no id.
+fn project(source_id: &str, mr: &Value, path: &str) -> Container {
+    let id = mr
+        .get("project_id")
+        .and_then(Value::as_i64)
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| path.to_string());
+    let id = super::ids::project(source_id, &id);
+    Container {
+        uuid: id.uuid,
+        kind: crate::kinds::GITLAB_PROJECT,
+        entity_kind: id.entity_kind,
+        upstream_id: id.natural_key,
+    }
+}
+
 pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     let mut out = Parsed {
-        account: raw.self_identity.as_ref().and_then(|me| {
+        account: raw.account.as_ref().and_then(|me| {
             let host = opt_str(me, "web_url")?;
             let host = host.split_once("://")?.1.split('/').next()?;
-            Handle::gitlab(host, &opt_str(me, "username")?)
+            Some(Account {
+                handle: Handle::gitlab(host, &opt_str(me, "username")?)?,
+                name: opt_str(me, "name"),
+            })
         }),
         ..Parsed::default()
     };
@@ -86,15 +108,20 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     for mr in raw.merge_requests {
         let proj = mr.project_full_path;
         let iid = mr.mr_iid;
+        let p = &mr.payload;
+        let Some(id) = p.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
         if proj.is_empty() || iid == 0 {
             continue;
         }
-        let p = &mr.payload;
         let diff_refs = p.get("diff_refs");
         let created_at = opt_str(p, "created_at");
         out.change_requests.push(ChangeRequest {
-            uuid: super::ids::merge_request(source_id, &proj, iid, created_at.as_deref()).uuid,
+            uuid: super::ids::merge_request(source_id, id, created_at.as_deref()).uuid,
+            id,
             row_id: mr.id,
+            container_node: Some(project(source_id, p, &proj)),
             container: proj,
             number: iid,
             title: str_field(p, "title"),
@@ -159,15 +186,15 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
             } else {
                 Section::General
             };
-            let created_at = str_field(n, "created_at");
+            let created_at = opt_str(n, "created_at");
             out.comments.push(Comment {
-                uuid: super::ids::note(source_id, &proj, id, Some(&created_at)).uuid,
+                uuid: super::ids::note(source_id, id, created_at.as_deref()).uuid,
                 table: "discussions",
                 row_id: d.id.clone(),
                 parent_row_id: mr_pk_recipe(&proj, iid),
                 kind: match section {
-                    Section::Inline => "GitLab Inline Note",
-                    _ => "GitLab Discussion Note",
+                    Section::Inline => crate::kinds::GITLAB_INLINE_NOTE,
+                    _ => crate::kinds::GITLAB_DISCUSSION_NOTE,
                 },
                 entity_kind: KIND_NOTE,
                 section,
@@ -179,7 +206,6 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
                 url: mr_web_url.as_ref().map(|u| format!("{u}#note_{id}")),
                 path,
                 line,
-                commit_sha: opt_str(&position, "head_sha"),
                 created_at,
                 updated_at: opt_str(n, "updated_at"),
                 state: None,
@@ -222,5 +248,16 @@ mod no_data_tests {
             parse_api_dir(Path::new("/this/does/not/exist"), "src", RawRange::cold()).unwrap();
         assert!(parsed.change_requests.is_empty());
         assert!(parsed.comments.is_empty());
+    }
+    /// A project is keyed by GitLab's id for it, so a renamed or moved
+    /// one is the same container.
+    #[test]
+    fn a_moved_project_is_the_same_container() {
+        let mr = serde_json::json!({"project_id": 1701017});
+        let before = project("src", &mr, "g/p");
+        let after = project("src", &mr, "other/p");
+        assert_eq!(before.uuid, after.uuid);
+        assert_eq!(before.upstream_id, "1701017");
+        assert_eq!(before.entity_kind, "project");
     }
 }

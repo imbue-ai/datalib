@@ -1,46 +1,55 @@
-# datalib — agent user guide
+# Datalib — agent user guide
 
-You are (probably) an AI agent helping a user run **datalib**: mirror
+You are (probably) an AI agent helping a user run **Datalib**: mirror
 their personal data (chats, email, messages, contacts, …) into a local
 store and do useful things with it. This doc maps the surfaces you'll
 touch — config, sync, querying, extending — and points to the deeper
-docs for each. It is about *using* datalib; for working on the datalib
+docs for each. It is about *using* Datalib; for working on the Datalib
 codebase itself, see [`AGENTS.md`](../AGENTS.md).
 
 From a shell, **`datalib-step help`** is the map: the steps from an
-empty directory to a first sync, each with its command, and
+empty directory to a first sync, each with its command, then
 `datalib-step help <type>` (what a source mirrors, how it signs in, its
-ingest methods) and `datalib-step help <function>` (what a step does
-and how to run it) from there. `datalib-step help agent` prints this
-guide, which a release also carries beside its binaries as
-`docs/agent_user.md`, with the two guides for building on the data
-(`help raw-stores`, `help apps`) beside it. Every binary's `--help`
-ends with examples.
+ingest methods, what it cannot see, its raw tables) and `datalib-step
+help <function>` (what a step does). Each part of a source's page
+prints alone, so read the part a stage of the work needs:
+`datalib-step help <type> setup`, `limitations`, `reading`, `check` or
+`tables`; for a type reached several ways, `datalib-step help email
+gmail limitations` keeps to one.
+`datalib-step help docs` lists every doc compiled in, this one among
+them; a link from one to another prints as the command that prints it.
+Every binary's `--help` ends with examples.
 
-The human-facing guides are worth reading first, and worth pointing the
-user at: the [first-time user guide](user/first_time_user.md) is the
-walkthrough from install to first sync, with the warnings about what a
-pile of private data in one place means and what these credentials can
-do; [getting your data](user/getting_your_data.md) is the per-source
-recipe for credentials and exports; and [running in
-Docker](user/docker.md) is the sandboxed way to try it, with a demo
-library already loaded. The README's source table and "what we are
-aiming for" say what datalib is for and where it is going, which is
-the context for anything the user asks you to build on top of it.
+Worth pointing the user at: the [first-time user
+guide](user/first_time_user.md), from install to first sync, with the
+warnings about what a pile of private data in one place means and what
+these credentials can do; [getting your data](user/getting_your_data.md),
+each source's sign-in or export; and [running in Docker](user/docker.md),
+the sandboxed way to try it, with a demo library already loaded.
 
 ## The mental model
 
+Two ideas you already know organize all of it: everything has a
+`datalib:` link, as a web page has an address, and everything has a
+place in one tree, the Library, whose folders hold links the way a
+file system's directories hold symlinks. A thing in that tree is a
+**node**: a channel, a thread in it, a message in that. A node that
+opens as one thing to read (the thread, a page, an email conversation)
+is a document.
+
 Everything lives under one **data root** directory. A sync is a DAG of
-steps run by `datalib-dag`: per source (a `[[groups]]` entry) a
+steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 `<group>/ingest` step (bring the raw data in) and a
-`<group>/render_markdown` step (raw → markdown + a per-source index
-database), `grid_index` under the `unified_document_index` group (the SQL
-index), and, for a searched source, `<group>/keyword_index` and
-`<group>/embed`, which fill that source's collection of the search
-index. `unified_document_index/qmd_aggregator` runs after every source's pair
-and keeps the search index to the sources it names. A step's function
-is the directory it writes (the qmd steps are the exception: they all
-write the one index file under `unified_document_index/qmd_aggregator/`):
+`<group>/render_markdown` step (raw → nodes and each document's markdown,
+in a per-source store), `unified_grid_and_search_index` under the
+`unified_grid_and_search_index` group (the SQL index, which also puts
+every source it reads in the keyword search but those its
+`params.not_searched` lists), and, for a source searched by meaning,
+`<group>/embed`, which embeds that source's part of the search index;
+`unified_grid_and_search_index` keeps only the embeddings the index still
+names. A step's function is the directory it writes (each `embed` is the
+exception: it writes its vectors to the one cache in
+`unified_grid_and_search_index/search_index/`):
 
 ```
 <data_root>/
@@ -48,78 +57,92 @@ write the one index file under `unified_document_index/qmd_aggregator/`):
 ├── <group>/ingest/                 # per-source raw stores (<group> is the source's id)
 │   ├── entities.doltlite_db        #   (doltlite = SQLite + git-shaped history)
 │   └── blobs.sqlite                #   attachment bytes by blake3 (plain SQLite)
-├── <group>/render_markdown/        # per-source markdown tree
-│   └── indexed_markdown.doltlite_db  #   its rows, edges + render problems
-├── unified_document_index/                  # derived; carries a CACHEDIR.TAG
-│   ├── grid_index/db.doltlite_db   # the grid_rows SQL index — query this
-│   ├── grid_index/search_terms.sqlite     # each row's ids, people, labels and names, full-text (plain SQLite)
-│   └── qmd_aggregator/qmd/index.sqlite  # semantic search index
+├── <group>/render_markdown/        # per-source render store
+│   └── indexed_markdown.doltlite_db  #   its documents, nodes, edges + render problems
+├── unified_grid_and_search_index/                  # derived; a sync rebuilds it
+│   ├── unified_grid_and_search_index/db.sqlite  # the datalib_nodes SQL index, each node's search terms and the search index (plain SQLite) — query this
+│   └── search_index/               # search by meaning:
+│       ├── inference_cache.sqlite  #   each chunk, by its prompt's hash
+│       └── vectors.<model>.<generation>.f16  #   the chunks' vectors, a file per model
+├── datalib_curated/                # what a person curates, one directory per app; nothing rebuilds it
 └── system/                         # the server's own state
     ├── supervisor.sqlite           # sync requests, steps turned off, and the loop's record (plain SQLite)
     ├── runs/runs.sqlite            # every run's step states, log lines and metrics (plain SQLite)
     ├── api-token                   # this process's bearer token
-    ├── feedback.doltlite_db        # filed feedback (nothing regenerates it)
-    ├── remote_media.doltlite_db    # remote media a person let a document load
+    ├── library-id                  # this library's id, which a copied datalib: link names
+    ├── bin/                        # the library's own programs, on every step's PATH
+    ├── remote_media.doltlite_db    # the remote images a person let a source download
     └── disk_stats.sqlite           # bytes on disk and free space, over time (plain SQLite)
 ```
 
-The split is by writer: `unified_document_index/` is produced by the pipeline
-and fully derived, `system/` is the server's own state. Canonical
-definition — the constants both sides read — is
-[`datalib/backend/runtime/src/layout.rs`](../datalib/backend/runtime/src/layout.rs).
+The binaries a release ships:
 
-Ten binaries ship in a release: `datalib-dag` (the sync runner),
-`datalib-step` (the built-in step commands), `datalib-http` (API
-server + web UI), `datalib-applet` (the applet host, spawned on demand
-by the http gateway; `datalib-applet search` is the search box from the
-command line), `latchkey-curl-router` +
-`curl-impersonate` (Cloudflare-safe HTTP for downloaders),
-`datalib-doltlite` (the shell for reading and exporting the stores —
-see "Reading the mirrored data" below), `datalib-fsindex` (the
-directory-tree scanner, also reachable as a step) and
-`datalib-dirtree-diff` (diffs two of its scans into one HTML page),
-and `datalib-migrate-config` (rewrites a `config.toml` from a retired
-shape; see below). The authoritative list is the `:dist`
-filegroup in
-[`datalib/backend/BUILD.bazel`](../datalib/backend/BUILD.bazel).
+- `datalib-pipeline` — the sync runner.
+- `datalib-step` — the built-in step commands.
+- `datalib-http` — the API server and web UI.
+- `datalib-applet` — the applets: one server for each `[[applets]]`
+  entry, which the http server starts with itself (see "Applets"
+  below); `datalib-applet search` is the search box from the command
+  line.
+- `datalib-doltlite` — the shell for reading and exporting the stores
+  (see "Reading the mirrored data" below).
+- `datalib-migrate-config` — rewrites a `config.toml` from a retired
+  shape (see below).
+- `datalib-file-inventory` — the directory-tree scanner, also reachable as a
+  step.
+- `latchkey-curl-router` and `curl-impersonate` — Cloudflare-safe HTTP
+  for the downloaders.
+
+A release's directory holds every one, with `latchkey` beside them.
 End-to-end setup walkthrough:
 [`docs/user/first_time_user.md`](user/first_time_user.md).
 
 ## Configuring sources
 
 `<data_root>/config.toml` is TOML: a `[[groups]]` entry per source (an
-`id`, a `name`, a `type`), one `[[steps]]` table per step declared as
-`group` + `function` — its id, `<group>/<function>`, is composed rather
-than written — and `inputs` naming the steps it reads by that id.
+`id`, a `name`, a `type`), one `[[steps]]` table per step with its `id`
+(`<group>/<function>`, the tree it writes), its `command`
+(`datalib-step run <function> <type>` for datalib's own steps),
+`inputs` naming the steps it reads by that id, and `network`: `"any"`,
+the default, for a step that may reach whatever the machine does, or
+`"none"` for one the runner starts unable to open any internet socket. Datalib's steps also
+write the `reads` and `locks` they need, and the file lists the verbs
+`datalib-step` takes in a `[[programs]]` entry; `datalib-step examples`
+writes all of it for you.
 Top-level keys (`data_root`, `binary_dir`) go above the first `[[…]]`
 header, and a step's `params` sub-tables come after its plain keys — a
 `[…]` header ends the table it appears in.
 
-- **From the CLI alone:** `datalib-dag init <data_root>` writes the
-  starter `config.toml` (the index steps and their applets, no
-  sources) and nothing else; `datalib-step examples <type> --append
-  <data_root>/config.toml` adds a source (below).
+- **From the CLI alone:** `datalib-pipeline init <data_root>` writes a
+  `config.toml` with no steps and nothing else; `datalib-step examples
+  <type> --append <data_root>/config.toml` adds a source (below), and
+  the document index and its applets when the config has none yet.
 - **Complete commented example:**
   [`configs/dag_example.toml`](../configs/dag_example.toml).
 - **Every source, every option**:
   [`docs/user/config_examples/all_sources.toml`](user/config_examples/all_sources.toml)
   — one commented group per way into each source, with its steps and
-  every option set, and the index groups reading them all. It is
-  generated from the complete stanzas `datalib-step examples <type>`
-  prints, so it is always one that loads. A release ships both files
-  beside this guide, at the same paths under its directory. A `config.toml` in the retired
-  shape (steps naming a `datalib-step download …` command) is refused;
-  rewrite it once with `datalib-migrate-config <data_root> --force`.
-- **Credentials**: web-API sources authenticate through
-  [`latchkey`](https://github.com/imbue-ai/latchkey). Per-source
-  walkthroughs for getting cookies/tokens/exports:
-  [`docs/user/getting_your_data.md`](user/getting_your_data.md).
+  every option set, generated from the stanzas `datalib-step examples
+  <type>` prints, so it always loads.
+- **An old config:** one in a retired shape (steps written as `group` +
+  `function`, a bare `command = "datalib-step"`, or a `datalib-step
+  download …` command) is refused; the app rewrites it when it next
+  reads it, and from a shell `datalib-migrate-config <data_root> --force`
+  does.
+- **Credentials**: web-API sources authenticate through `latchkey`,
+  which ships beside the binaries. Per-source
+  walkthroughs for getting cookies/tokens/exports are each source's
+  page ([`docs/user/getting_your_data.md`](user/getting_your_data.md)
+  lists them).
   On auth failure, sync events include a `hint` with the exact
-  `latchkey auth set …` recipe for that provider.
+  `latchkey` command for that provider (`latchkey auth browser …` or
+  `latchkey auth set …`). With `LATCHKEY_GATEWAY`
+  set, a latchkey gateway holds the credentials: the hint says so, and
+  signing in or asking for access happens wherever that gateway is managed.
 - **How far back (and ahead)**: every source that can mirror part of
   its history takes `since` in its method table (`[steps.params.api]`,
-  `[steps.params.gmail]`, `[steps.params.google]`, …), and a calendar
-  and Garmin also take `until`. Each is a day (`"2026-09-01"`), an
+  `[steps.params.gmail]`, `[steps.params.google]`, …), and a calendar,
+  Garmin and Baby Connect also take `until`. Each is a day (`"2026-09-01"`), an
   RFC 3339 instant, or an offset from the run's start (`"-30d"`,
   `"+21d"`; units `h`, `d`, `w`), so `since = "-30d"` keeps the last
   month without a daily edit. A record an offset slides past stays in
@@ -136,103 +159,131 @@ header, and a step's `params` sub-tables come after its plain keys — a
 CLI:
 
 ```sh
-datalib-dag <data_root>/config.toml            # everything
-datalib-dag <data_root>/config.toml --sync slack/ingest      # one source
-datalib-dag --check <data_root>/config.toml   # validate, run nothing
+datalib-pipeline sync <data_root>                 # everything
+datalib-pipeline sync <data_root> slack/ingest    # one source
+datalib-pipeline check <data_root>                 # validate, run nothing
 ```
 
-`--check` prints *every* problem with the config rather than the first,
+Every verb takes the data root or its `config.toml`. `check` prints *every* problem with the config rather than the first,
 as `file:line:col: severity: message` with the offending line and a
 `help:` line under each — so fixing a config takes one round-trip, not
-one per typo. It also has `datalib-step` plan every built-in step's
-params, so a misspelled or misplaced option is reported at its line
-before a sync rather than when the step runs. Exit 0 when every entry
-loads and every step's params plan, 1 if the file is not a config at
-all (or the root was written by a newer datalib), 2 if some entries
-were dropped or some step's params would be refused.
+one per typo. It also asks each step whose program takes `--check`
+about its params, `datalib-step`'s included, as the app's config editor
+does on a save (`PUT /api/config`, `POST /api/config/check`), so a
+misspelled or misplaced option is reported at its line before a sync
+rather than when the step runs, and an option that no longer does
+anything is a warning there. Exit 0 when every entry loads, 1 if the
+file is not a config at all, 2 if some entries were dropped or a step
+would refuse its params. A root a newer Datalib wrote is not refused here: each
+step refuses it when the runner starts, and is turned off until a build
+that can read it runs.
 
 `datalib-step examples <type>` prints each source's config stanzas:
 for every way into the source, a minimal one (the least that syncs) and
 a complete one (every option set, each with a comment). With
 `--append <config>` it adds the minimal one to the config instead,
-above the index groups, and puts the source's steps in the `inputs` of
-the index steps that read them (`grid_index`, and the time-series
-index, which it adds when a time-series source is the first). A
+above the index groups, where the index steps read it by pattern
+(`*/render_markdown`); in a config that names their inputs one by one
+it adds the source's steps there, and it adds the time-series index
+when a time-series source is the first. A config with no grid and
+search index gets one, with its applets, and a config without the
+`[[programs]]` and `[[locks]]` entries `datalib-step`'s steps need gets
+those. A
 source reached more than one way names the method (`--method gmail`),
-and `--id` gives the group an id of its own, for a second account. It
-refuses an id the config already has, and a result `datalib-dag
---check` would refuse, writing nothing; the previous file is kept as
-`config.toml.bak`. Its page says how to do the same by hand.
+and `--id` gives the group an id of its own, for a second account.
+`--ingest-only` adds the group and its `ingest` step alone: no render
+step, and no grid and search index when the config has none, so nothing
+renders or indexes the source and it is read from its raw store
+(`datalib-step help <type>` ends with its tables). It
+refuses an id the config already has, and a result `datalib-pipeline
+check` would refuse, writing nothing; the previous file is kept as
+`config.toml.<UTC time>.bak`, one per append. Its page says how to do the same by hand.
 `datalib-step help <type> <method>` lists every option with its type,
 default and meaning. Both are read from the source's own config crate,
 and a test loads and plans every stanza.
 
 ```sh
-datalib-dag init ~/datalib
+datalib-pipeline init ~/datalib
 datalib-step examples slack --append ~/datalib/config.toml
 datalib-step examples email --append ~/datalib/config.toml --method gmail --id work-mail
 ```
 
-Useful flags: `--sync <step-id>` (repeatable; runs the named steps and
-everything downstream of them, and nothing else — pending work in other
-sources waits for a full run), `--parallelism N`, `--reset
-<step-id>` (see **Resetting** below; alone it does nothing else,
-with `--sync` it runs first), `--compact` (folds the history of every
-render store and the grid index into one commit and gives back the disk
-it held; their content stays, so nothing re-runs; refused while the app
-is up, where `POST /api/compact {}` does the same), `--binary-dir DIR` (put at the front of
-every step's `PATH`, so a bare `command` like `datalib-step` resolves
-there; defaults to the config's `binary_dir`, else the directory
-`datalib-dag` itself is in). A sync that fails with "has a shape this build's DDL
-cannot be reached from by adding columns" is a raw store an older build
-wrote in a shape this one cannot keep; nothing was changed, and if
-upstream still has the data, `--reset <source>/ingest --sync
-<source>/ingest` is the way through.
+`sync` takes step ids after the root (several, or separated by commas):
+it runs the named steps and everything downstream of them, and nothing
+else — pending work in other sources waits for a full run. Its flags:
+`--parallelism N`, and `--binary-dir DIR` (put at the front of every
+step's `PATH`, so a bare `command` like `datalib-step` resolves there;
+defaults to the config's `binary_dir`, else the directory
+`datalib-pipeline` itself is in). The library's own
+`<data_root>/system/bin/` comes next on that `PATH`, before the
+shell's, so a program kept there runs by its bare name and travels
+with the library. The other verbs that run steps are
+`reset <data_root> <step-id>…` (see **Resetting** below) and
+`compact` (see **Compacting the library** below); like a sync, each
+is done by the app's loop when the app is up, and otherwise by one it
+runs itself. A sync that fails with "has a shape this build's
+DDL cannot be reached from by adding columns" is a raw store an older
+build wrote in a shape this one cannot keep; nothing was changed, and if
+upstream still has the data, `datalib-pipeline reset <data_root>
+<source>/ingest`, then a sync of it, is the way through.
 
-**To run one step, `--sync` it** — never run `datalib-step` for it by
+**To run one step, sync it** — never run `datalib-step` for it by
 hand. The runner is what sets the step's environment, takes the root's
 lock and records the version the step published, which is how the steps
 that read it learn it moved; a step run by hand records nothing. An
 ingest step always runs when synced; any other runs only if what it
 reads moved, so to rebuild a source's documents from what is already
-downloaded, reset its render step in the same command:
-`datalib-dag <config> --reset slack/render_markdown --sync
-slack/render_markdown`. `datalib-step help <function>` gives the
-command for each kind of step.
+downloaded, reset its render step first:
+`datalib-pipeline reset <data_root> slack/render_markdown`, then
+`datalib-pipeline sync <data_root> slack/render_markdown`.
+`datalib-step help <function>` gives the commands for each kind of step.
 
 **The stderr stream is NDJSON and made for you**: `run_plan` (every step's
-id and group, in topo order), then `step_start` / `progress_*` / `log` / `hint` /
-`step_finish` per step, closed by one `run_summary` — parse it instead
-of scraping human output. Failures carry a kind
+id and group, in topo order), then `invocation_start` / `step_start` /
+`progress_*` / `log` / `hint` / `invocation_end` per invocation (one
+process of one step), and one `request_end` as your request closes,
+with a row for each step it reached — parse it instead of scraping
+human output. A step that reads one that streams its output runs once
+per seal it reads (unless it says `start = "after_inputs_settle"`), so
+it may have several `invocation_end`s, each with the `status` of that
+process; one that failed and was run again is an `error` line in the
+step's log even when the step ends `succeeded`, and its `request_end`
+row counts them in `failed_before`. Failures carry a kind
 (`transient` / `rate_limited` / `auth` / `permission` / `data` /
 `cancelled` / `incomplete`); the
-runner already retries transient/rate-limited ones with backoff, and
+runner already retries transient/rate-limited ones with backoff (each
+attempt its own invocation, the wait shown as `waiting_for: backoff`), and
 what a failed step committed is still read downstream; only a step
 whose inputs were never written at all is `blocked`. Ctrl-C is graceful:
 steps checkpoint-commit partial progress and the next run resumes.
 Syncs are incremental and idempotent — re-running is always safe.
 
-**You can sync while the app, or another `datalib-dag`, is syncing the
+**You can sync while the app, or another `datalib-pipeline`, is syncing the
 same root.** A sync is a *request*: a row in
 `<data_root>/system/supervisor.sqlite` naming the steps to sync (its
 *roots*; everything downstream of them comes too) and who asked. One
 process runs the loop that serves requests — the app while it is open,
-otherwise the first `datalib-dag` to need one — and every other
-`datalib-dag` hands its request to that loop, says `following request
+or a `datalib-pipeline serve <config>`, which holds the loop until it is
+stopped; otherwise the first `datalib-pipeline` to need one — and every other
+`datalib-pipeline` hands its request to that loop, says `following request
 <id>`, and waits for it. Your source runs beside theirs, not after. It
 exits with *your* request's outcome: 0 done, 2 failed, 130 stopped, and
 Ctrl-C stops your request only. Pass `--by <name>` so the request says
-who asked.
+who asked. With `--no-follow` it hands the request over, prints the
+request's id on stdout and exits 0 at once; the loop runs the request
+whatever becomes of the process that filed it, and `datalib-pipeline
+status` lists it while it is open. It is refused, exit 1 and nothing
+filed, when no loop is running, since nothing would run the request.
 
 There are four verbs, and each is the same row written two ways: from
 a shell with no server needed, or over HTTP while the app is up.
 
 | verb | CLI | HTTP |
 |---|---|---|
-| sync | `datalib-dag <config> --sync <step> --by claude` | `POST /api/requests {"roots": ["<step>"], "by": "claude"}` (no roots: every source; one request per source) |
-| stop a sync | `datalib-dag stop <config> <request-id> --by claude` | `POST /api/requests/<id>/stop {"by": "claude"}` |
-| turn a step off | `datalib-dag turn-off <config> <step> --by claude` | `POST /api/steps/<step>/turn_off {"by": "claude"}` (`/` in the id as `%2F`) |
-| turn it on | `datalib-dag turn-on <config> <step>` | `POST /api/steps/<step>/turn_on` |
+| sync | `datalib-pipeline sync <config> <step> --by claude` | `POST /api/requests {"roots": ["<step>"], "by": "claude"}` (no roots: every source; one request per source) |
+| stop a sync | `datalib-pipeline stop <config> <request-id> --by claude` | `POST /api/requests/<id>/stop {"by": "claude"}` |
+| turn a step off | `datalib-pipeline turn-off <config> <step> --by claude` | `POST /api/steps/<step>/turn_off {"by": "claude"}` (`/` in the id as `%2F`) |
+| turn it on | `datalib-pipeline turn-on <config> <step>` | `POST /api/steps/<step>/turn_on` |
 
 `<config>` is `<data_root>/config.toml`. A stop, a turn-off and a
 turn-on take effect within a second. Turning a step off (the switch on
@@ -245,19 +296,35 @@ and answers once the loop has taken them on, with the list of them, each
 with its `id`. A sync of the same steps that is already open comes back
 instead of a second one.
 
-**Watching.** `GET /api/requests` lists the open requests, then the
-newest closed ones: each with its `roots`, `by`, and `state` (`open`, or
-how it ended: `done`, `failed`, `stopped`). `datalib-dag status
-<config>` prints the same from the shell, with the steps turned off and the steps
-running now. What each step is doing is in the loop's record, which the
-Manage screen's Status column reads directly:
+**Watching.** `GET /api/requests` lists the open requests, then the newest
+closed ones: each with its `roots`, `by`, and `state` (`open`, or how it
+ended: `done`, `failed`, `stopped`). `GET /api/requests/<id>` adds each
+step the request covers, roots first, with its `phase` for that request
+(`pending`, `running`, `done`), its last run and its live progress: wait
+on a root's `done` to wait for a download without the render and indexes
+after it. How to wait without polling, and without an app up, is [building
+on Datalib](user/building_on_datalib.md#waiting-not-waiting-and-stopping).
+`datalib-pipeline status <config>` prints the open ones from the shell,
+with the steps turned off and the steps running now: one line each,
+starting `request `, `off ` or `running `. A line
+`owed <step>  <n>  as of run <id>` follows for each step at rest whose
+last run ended short of done (stopped, failed, given up) with work it saw
+waiting and did not get to — a Slack sync that was stopped, say, with the
+conversations, threads and files it had not reached; the next sync starts
+on them. With none of these there is one line starting `idle:`. To wait
+for your own sync, don't poll: `datalib-pipeline sync <config> <step>`
+returns when its request closes. What each step is doing is in the loop's
+record, which the Manage screen's Status column reads directly:
 
 ```sh
 sqlite3 <data_root>/system/supervisor.sqlite \
-  'select step, state, state_detail, turned_off_by, requests from steps'
+  'select step, state, waiting_for, state_detail, turned_off_by, requests from steps'
 ```
 
-`state` is `running`, `waiting` (on what: `state_detail`), `off`,
+`state` is `running`, `waiting` (for what kind of thing: `waiting_for`,
+one of `upstream`, `reader`, `lock`, `disk_space`, `config`,
+`prepare`, `backoff`, `upgrade`; for which:
+`state_detail`), `off`,
 `blocked`, `failed`, or at rest (`idle`, `stale`, `fresh`); `requests` is
 the open requests it is being run for, a JSON list of their ids. Each request and each step turned
 off records who did it, so the screen shows "turned off by claude" or
@@ -275,16 +342,56 @@ the step is stopped if it runs and emptied at once, and the request that
 carries the emptiness downstream is opened. It answers 204 once the
 store is empty, or 202 if the step had not stopped within ten seconds and
 is emptied once it has. The
-Manage screen's row menu offers the same. With no app up,
-`datalib-dag --reset slack/ingest` empties the store alone; add
-`--sync slack/ingest` to download it again at once.
+Manage screen's row menu offers the same, and so does
+`datalib-pipeline reset <data_root> slack/ingest`, with or without the
+app up: it waits until the store is emptied and what reads it has run.
+`datalib-pipeline sync <data_root> slack/ingest` then downloads it
+again.
+
+**Compacting the library.** A doltlite store never edits in place, so every
+sync leaves chunks behind that no commit reaches; a store that refills
+whole tables each run (Lightroom, Apple Photos, Apple Messages) can carry
+several times what it holds. Compacting the library gives it back:
+
+| | what goes | what stays |
+|---|---|---|
+| compact | chunks no commit reaches, in every store | every commit of every store |
+| … and drop old versions on derived data | the same, and the older commits of each render store | every commit of every download store; the latest of each render store |
+
+The first loses nothing. Derived data is what Datalib rebuilds from the
+downloads: each source's rendered documents. Dropping its old versions
+loses their history, which nothing but the History card reads. The grid
+index is plain SQLite with no history: either way it is copied with its
+pages back in order, which keeps searches sorted by a column fast.
+
+```sh
+datalib-pipeline compact ~/datalib
+datalib-pipeline compact ~/datalib --drop-old-versions-on-derived-data
+```
+
+It prints each step's tree before and after. With the app up, `POST
+/api/compact {"by": "claude"}`, adding
+`"drop_old_versions_on_derived_data": true` for the second, and
+`"targets": ["lightroom/ingest"]` for one step only. It answers 204 when done, or 202 while it runs on; the steps it
+touches, and what reads them, wait meanwhile. Each store needs about its
+own size free on disk while it is rewritten, and takes minutes per ten
+gigabytes. `GET /api/config`'s `compaction` says how far it has got:
+each step it asks, `waiting`, `running`, `done` with its store's
+`store_bytes` before and after, or `failed` with why; `running` turns
+false when it is over. The status bar's "Compact the library…" (a
+right-click on the data root's size) asks the same, and a pill in the
+toolbar shows that progress.
 
 **Logs.** The run store is where to read what happened.
-`GET /api/runs` lists runs: a run is one stretch of the loop being busy,
-and every request served in that stretch is in it.
-`/api/runs/{run}/steps` gives every step's state and metrics, and
-`/api/runs/{run}/log?step=&after_seq=` is the log, which you can tail
-by `seq`. `GET /api/log?q=` is the same log across every run, in the
+`GET /api/runs` lists runs: a run is one request (a sync someone asked
+for) or one job (a reset, a compaction, the prepare pass at a start),
+with the invocations started for it — one invocation is one process of
+one step. `/api/runs/{run}/invocations` lists those,
+`/api/runs/{run}/steps` gives each step's newest invocation in it with
+its metrics, and `/api/runs/{run}/log?step=&after_seq=` is their log,
+which you can tail by `seq`. Runs an older Datalib recorded, one per
+stretch of the loop being busy, are listed too, with `"old": true`.
+`GET /api/log?q=` is the same log across every run, in the
 search bar's grammar (`level:warn -target:sqlx "history"`), and
 `process:http` narrows it to what the server itself said (its sync
 loop, the applets, requests that failed). `GET /api/sync/stream` is a
@@ -292,12 +399,12 @@ server-sent-event stream that pushes a `root` frame whenever any of
 this moves.
 
 All of it is one file, `<data_root>/system/runs/runs.sqlite`: every
-line any datalib process wrote — the runner, each step, the server,
+line any Datalib process wrote — the runner, each step, the server,
 the applets. It is plain SQLite, so stock `sqlite3` reads it with no
 server up. `log` holds one row per line, `processes` says who wrote
-each (join on `process_id`), `runs` and `step_runs` hold each run and
-each step's state, attempt and error, and `metrics` holds a step's
-numbers:
+each (join on `process_id`), `invocations` holds each invocation's
+step, state, attempt and error, `invocation_requests` which requests
+each served, and `invocation_metrics` an invocation's numbers:
 
 ```sh
 sqlite3 <data_root>/system/runs/runs.sqlite \
@@ -307,99 +414,167 @@ sqlite3 <data_root>/system/runs/runs.sqlite \
     ORDER BY l.seq DESC LIMIT 50"
 ```
 
-`select run_id, step, state, attempt, error from step_runs where error
-is not null` lists the steps that failed. Every table and column is in
+`select invocation_id, step, state, attempt, error from invocations
+where error is not null` lists the invocations that failed. Every table and column is in
 [`docs/dev/logging.md`](dev/logging.md).
 
-## Reading the mirrored data
+## Before you answer from the copy
 
-If you are building an app that reads this data instead of calling the
-services (when to sync, how fresh the mirror is, deriving your own data
-as a step, when to ask the service after all), read [building on
-datalib](user/building_on_datalib.md) (`datalib-step help apps`).
+The copy is only as good as what was synced into it, and an agent that
+answers from it without checking can be confidently wrong. Each time:
+
+1. **Search what is already there before syncing anything.** The person
+   may have mirrored the source already. An empty answer means nothing
+   matching is in the copy; it does not mean the service has no such
+   data. Check whether the source is configured at all (a `[[groups]]`
+   entry with its `type` in `<data_root>/config.toml`), and offer to
+   sync it.
+2. **A sync is over when its request ends, and not before.**
+   `datalib-pipeline sync` returns when its request closes, with its
+   outcome as the exit code; over HTTP, a request's `state` leaves
+   `open` (§ "Running a sync"). When the loop starts, it first runs
+   each step's command with `--prepare` appended, to bring what the step
+   stored to this build's shape; that pass downloads nothing, is listed
+   in `GET /api/runs` as a job of kind `prepare`, and usually ends within
+   seconds, which is not your sync finishing. After an upgrade the pass
+   can find stores it has to rebuild: the loop then runs their render
+   and index steps again, in a request by `upgrade`, and your request
+   waits, its steps `waiting` with `waiting_for` `upgrade`, until that is done,
+   which can take half an hour on a large library. While `GET
+   /api/config`'s `upgrade.upgrading` is true, search and the grid answer
+   from what the index holds so far.
+3. **Check that the copy is complete.** A request that ended `failed`
+   left part of the copy unfinished, and one that ended `done` can still
+   hold records whose parts could not be read. Three checks, each of
+   which should come back empty before you build an answer on the copy:
+   - `datalib-pipeline status <config>`: a line `owed <step>  <n>` is work
+     a run saw waiting and did not get to.
+   - the source's `problems` table, which names each record a download
+     could not fetch or read whole ([reading the raw
+     stores](user/raw_stores.md) § "`problems`"):
+
+     ```sh
+     datalib-doltlite -readonly <data_root>/<source id>/ingest/entities.doltlite_db \
+       "SELECT severity, reason, scope_key, sample FROM problems WHERE severity IN ('error', 'warning')"
+     ```
+
+   - the source's own check for records it still owes, where it keeps
+     one, printed by `datalib-step help <type> check`.
+
+   When any is not empty, sync again first, and if the person has
+   already seen an answer, tell them what has changed.
+4. **Say what the copy covers.** Each source mirrors less than the whole
+   service by default (Slack: the channels the account is in, no DMs),
+   and some things it can never see. `datalib-step help <type>
+   limitations` lists both. Say what the copy covers in your first
+   answer from it, or ask before the first sync when it would change the
+   answer. To ask a narrower question, query the copy; don't narrow the
+   copy with `since`, because anything older than `since` is never read.
+
+## Reading the mirrored data
 
 Pick the surface that fits the question:
 
 - **The search box, from the command line** — `datalib-applet search
   <data_root> '<query>'` answers a search exactly as the app's search
   box does, with no server and no token, and prints the JSON
-  `/search` would (below): the query language, `--tab`, `--limit`,
+  `/search` would (below): the query language, `--limit`,
   `--offset`, `--sort` and `--within` are the same. Page with
   `--offset` set to the answer's `next_offset`. It reads only, so it is
   safe beside a running sync or app.
 
   ```sh
   datalib-applet search ~/datalib 'from:picard after:2026-10-01 is:document' --limit 20
-  datalib-applet search ~/datalib 'warp core' --tab words
+  datalib-applet search ~/datalib 'warp core semantic:off'
   ```
 
-  It exits 1, with each reason on stderr, when the answer is not the
-  search you asked for: a query it refused (`refused`), an error, a
-  free-text search qmd could not answer, or free text on a root with no
-  search index yet (a source's words are searchable once its
-  `keyword_index` step has run). An empty answer with exit 0 means
-  nothing matched. Free text without `--tab` starts qmd and loads its
-  models, which takes 10–20 seconds on a large root; `--tab words` and
-  `--tab fields` take well under a second.
-- **SQL over everything** — the `grid_rows` union table in
-  `unified_document_index/grid_index/db.doltlite_db`: one row per
-  message/document/entity across all sources, with `provider`, `kind`,
-  `created_at`, `modified_at`, `touched_at`, `author`, `channel`, `conversation_uuid`,
-  `preview` (the first 240 characters of the row's text; the whole text
-  is in the rendered markdown), `entire_chat`, etc. `is_document = 1`
-  picks the one row per rendered document — the thread, the
+  It exits 1 when the answer is not the whole search you asked for (a
+  refusal, an error, a part that could not answer), with each reason on
+  stderr; an empty answer with exit 0 means nothing matched.
+  [Searching your mirror](user/searching.md) § "When the search says
+  no" has each case. Free text loads the embedding
+  model and the vectors first, each command afresh, which on a large root
+  takes tens of seconds; `semantic:off` in the query loads neither. A running
+  app holds them loaded, so `GET …/search` has no such wait.
+- **SQL over everything** — the `datalib_nodes` union table in
+  `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`:
+  every node of every source, one row each, a message and a reaction as
+  much as a thread, a channel and a folder. Each has `provider`, `kind`,
+  `created_at`, `modified_at`, `touched_at`, `author`, `name` (a
+  document's title; NULL on a message inside one), `preview` (the first
+  240 characters of its text; the whole text is in the document's
+  markdown), `document_uuid` (the document it is in), `parent_uuid` (the
+  node it sits under: a reaction's is its message, a message's its thread,
+  a thread's its channel; its project or folder is further up that chain),
+  etc. `is_document = 1` picks the documents — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
-  them, which is usually the row count you meant.
+  them, which is usually the count you meant. Every column:
+  [`datalib_nodes`](dev/datalib_nodes.md); the links between documents:
+  [edges](dev/edges.md).
 
-  Read it with **`datalib-doltlite`**, which is in the release tarball
-  and so sits next to `datalib-dag` in `~/.local/bin` (it is plain
-  `doltlite` in the docker image, and
-  `bazelisk build //third-party/doltlite:doltlite` from a checkout).
-  Its argv is `sqlite3`'s. **Always pass `-readonly`**: a writable
-  session's commits are overwritten by the next sync without an error,
-  and a transaction it holds open stalls the sync:
+  Two ways to run SQL, against the grid index or any other store:
 
-  ```sh
-  datalib-doltlite -readonly unified_document_index/grid_index/db.doltlite_db \
-    "SELECT provider, count(*) FROM grid_rows GROUP BY 1;"
-  ```
+  - **Over HTTP, with nothing installed:** with the app up,
+    `POST /applet/unified_grid_and_search_index/sql` runs one `SELECT` you
+    write against any store under the data root (the grid index, every raw
+    and render store, the log, the loop's record) and answers a page of
+    rows as JSON. This is the way in from a container, another machine, or
+    anywhere you can make an HTTP request but not run `datalib-doltlite`:
+    [the applets](user/applets.md#reading-any-store-with-sql).
 
-  Stock `sqlite3` **cannot** open the file itself (`file is not a
-  database`), but one pipe writes a plain SQLite database with the same
-  tables, schemas and indexes, for any tool that speaks only SQLite.
+  - **From a shell:** **`datalib-doltlite`** ships beside `datalib-pipeline`
+    (plain `doltlite` in the docker image). Its argv is `sqlite3`'s.
+    **Always pass `-readonly`**: a transaction a writable session holds
+    open stalls the sync.
 
-  ```sh
-  datalib-doltlite -readonly unified_document_index/grid_index/db.doltlite_db .dump \
-    | sqlite3 grid.sqlite
-  ```
+    ```sh
+    datalib-doltlite -readonly unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
+      "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;"
+    ```
 
-  The snapshot carries the data, not the commit history — see
-  [`docs/dev/doltlite.md`](dev/doltlite.md) for what that costs and for
-  a single-table variant. If you would rather not touch the store at
-  all, `datalib-http`'s endpoints below serve the same rows.
+    The grid index is plain SQLite in WAL mode, rebuilt from the sources
+    and keeping no history. Stock `sqlite3 -readonly` refuses a WAL file
+    nothing else has open (`unable to open database file`), and cannot
+    read a doltlite store at all; `datalib-doltlite` reads both. One pipe
+    turns either into a standalone plain SQLite copy (a doltlite store's
+    copy carries its data, not its history):
 
-  Column semantics: [`docs/dev/grid_rows.md`](dev/grid_rows.md).
-  Cross-document links: [`docs/dev/edges.md`](dev/edges.md).
-  doltlite recipes (history, diffs, a crashed writer):
-  [`docs/dev/doltlite.md`](dev/doltlite.md).
-- **Markdown** — `<group>/render_markdown/` holds human-readable QMD
-  markdown per conversation/document. Read files directly, or serve
-  them via `GET /applet/unified_document_index/chat/{markdown_uuid}`.
+    ```sh
+    datalib-doltlite -readonly unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite .dump \
+      | sqlite3 grid.sqlite
+    ```
+
+    A Python program that runs many queries can keep a store open with
+    `imbue-datalib-reader` instead. [doltlite](dev/doltlite.md) has
+    that, history, diffs and a crashed writer.
+- **Markdown** — each conversation or document as human-readable
+  markdown: `datalib-step markdown <data root> --source <group> --document
+  <document_uuid>` prints one, `--out <folder>` writes every one as
+  `<folder>/<group>/<document_uuid>.md`, and `GET
+  /applet/unified_grid_and_search_index/doc/{document_uuid}` serves it.
+  The render store keeps every document; there are no `.md` files under
+  `<group>/render_markdown/` to read.
 - **Raw stores** — the per-source doltlite stores under
   `<group>/ingest/` keep what the service sent, when the rendered form
   isn't enough: Slack's and Google Calendar's JSON, Gmail's original
-  message. [Reading the raw stores](user/raw_stores.md) (`datalib-step
-  help raw-stores`) is the map: how to open one (`payload` is JSONB, so
-  `json(payload)`), how to read one commit and follow changes, and
-  each table and column, with the ids that trip people up. An
+  message. [Reading the raw stores](user/raw_stores.md) is the map: how
+  to open one (`payload` is JSONB, so
+  `json(payload)`), how to read one commit and follow changes; each
+  table and column, with the ids that trip people up, is under "The
+  raw store" on the source's page (`datalib-step help <type> tables`). An
   attachment or a person's photo a page links as
-  `/data/<group>/<function>/blob/<hash>` is a row of that step's
+  `/data/<group>/<function>/blob/<hash>`, as a source not yet on keys
+  links one, is a row of that step's
   `blobs.sqlite`: fetch the path from `datalib-http` with the token, or
   read the row (`SELECT bytes FROM cas_objects WHERE blake3 = '<hash>'`).
+  One linked by its key, `…/ref/<edge table>/<ref>`, is a row of that
+  store's `refs` once it is held (`SELECT blake3 FROM refs WHERE edge = ?
+  AND ref = ?`), and answers 404 from the server until then
+  ([rendered documents](user/rendered_documents.md#attachments-and-images)).
 - **A calendar's occurrences** — what Google's
   `events.list?singleEvents=true` returns: a `calendar` source's
-  `render_occurrences` step writes every occurrence of every event in a
-  window of days around its last run (30 back, 400 ahead by default) to
+  `render_occurrences` step writes every occurrence of every event, from the
+  first to 400 days after its last run unless its params say otherwise, to
   `<group>/render_occurrences/occurrences.doltlite_db`, one row each,
   with Google's instance ids and moved and cancelled dates applied:
 
@@ -416,49 +591,15 @@ Pick the surface that fits the question:
   `start_time` is in the event's own. The columns:
   [Reading the raw stores](user/raw_stores.md) § "A calendar's
   occurrences".
-- **Semantic search** — the qmd index:
-
-  ```sh
-  rt=$(echo ${XDG_CACHE_HOME:-~/.cache}/datalib/runtime/*/)   # the fetched runtime; /opt/datalib/runtime in the image
-  INDEX_PATH=<data_root>/unified_document_index/qmd_aggregator/qmd/index.sqlite \
-      "$rt/node/bin/node" "$rt"/qmd/*/node_modules/@tobilu/qmd/dist/cli/qmd.js query "that thing about the boat"
-  ```
-- **HTTP API** — `datalib-http <data_root>` serves the UI plus:
-  `GET /applet/unified_document_index/search?q=…` (the query language,
-  `from:me` included, is [Searching your mirror](user/searching.md),
-  `datalib-step help search`; `GET …/search/keys` lists every key and `…/search/values?key=…&typed=…&q=…`
-  the values one takes, most rows first. A key the search does not
-  have is refused by name, in `refused`, rather than ignored. Free text
-  made only of uuids and handles (an email address, `tel:+…`,
-  `slack:T…/U…`) is looked up in `grid_index/search_terms.sqlite`, not sent to
-  qmd: every row that answers to each one, best match first, with
-  `score` saying how (5 its own id, 4 its author or an addressee,
-  3 someone copied or mentioned, or what it is in, 2 its title or a label, 1 a name
-  it shows) and `snippet` naming the match.
-  `tab=` picks how free text is answered, each its own list:
-  `fields` (the search terms file, any word as the start of one), `words`
-  (every document's text by BM25, from qmd's keyword index, a document
-  holding the words as typed first) or `meaning` (the 1,000 documents
-  nearest the text by cosine over qmd's vectors). Each is ranked within
-  the rows the other terms leave, so `from:`, `after:` or `source:`
-  narrow what is ranked rather than what is kept. With no `tab`, the three
-  are fused by reciprocal rank, identifiers aside; the command line, the
-  map and the app's links all get that answer. Each row's `link` is where opening it goes, `datalib:doc/<page>#<section>`: its page, at the row when it is a message of the page. It answers a page: `limit=` rows from `offset=`, with `total`
-  and the `next_offset`; `sort=created_at:desc,author` orders by grid
-  columns in turn. `GET /applet/unified_document_index/search/groups?q=…&by=kind`
-  counts the groups, and `within=[["kind","Chat"]]` on `search` lists
-  one group), `GET /api/log?q=…` (the
-  runner's log lines in the same grammar — keys `run:`, `process:`,
-  `process_id:`, `step:`, `attempt:`, `level:`, `stream:`, `target:`,
-  `thread:`, `msg:`, and `commit:` by prefix; free text is a
-  substring of the line; `run:`, `process_id:`, `step:` and `attempt:`
-  narrow it to a run, a process or a step's attempt; the newest `limit=`
-  lines, oldest first, with `before_seq=` paging back and `after_seq=`
-  tailing),
-  `GET /applet/unified_document_index/docs`, `GET /applet/unified_document_index/chat/{uuid}`,
-  `GET /data/<group>/<function>/blob/<hash>` (an attachment or photo a
-  page links), `GET /api/dag` (the derived step
-  graph), and the config/sync endpoints above.
+- **HTTP API** — `datalib-http <data_root>` serves the app and, under
+  `/applet/unified_grid_and_search_index/`, the search, each document, the
+  Library tree, who a handle is and `/sql` above: [the
+  applets](user/applets.md) lists every route and what each answers.
+  Beside them, `GET /data/<group>/<function>/blob/<hash>` and
+  `…/ref/<edge table>/<ref>` are an attachment or photo a page links,
+  `POST /api/data/held` which of those keys hold bytes, `GET /api/log?q=…`
+  the log in the search's grammar ([logging](dev/logging.md) §"Reading
+  it"), `GET /api/dag` the step graph, and the sync routes above.
 
   Every route needs the server's per-process API token — loopback does
   not keep a *web page* out, and `PUT /api/config` runs arbitrary
@@ -473,10 +614,87 @@ Pick the surface that fits the question:
   It is minted fresh on every start, so re-read the file rather than
   caching the value; `DATALIB_TOKEN=<value>` pins it. The onboarding
   guides at `<origin>/agent/cards.md` and `<origin>/agent/config.md`
-  are readable without it. Design notes:
-  [`datalib/backend/http/src/auth.rs`](../datalib/backend/http/src/auth.rs).
+  are readable without it.
 
-## Extending datalib
+## Building a tool or app on Datalib
+
+[Building on Datalib](user/building_on_datalib.md) is the guide: when to
+ask for a sync and how to wait for it, how fresh the mirror is, following
+what changed, and your derived data as a step. Two decisions come first:
+whether to read the mirror at all, and where to keep what your app adds
+to it.
+
+**Decide what belongs on the mirror and what belongs on the API.**
+Datalib is, for now, about getting your data out of its silos en masse.
+It can also take a targeted part of a source: only recent history
+(`since`), particular Slack channels (`channels`), particular mail
+labels (`only_extract_labels`). Some things make less sense to build on
+it:
+
+- An app designed around always asking for the latest content may do
+  better querying the service's API directly. The mirror is only as
+  fresh as its last sync.
+- An app that publishes (sends a message, files a label, makes an
+  event) must use the API to do so. Datalib only reads.
+
+Many apps successfully combine the two, say reading history in bulk
+from the mirror and using the API for the newest items and for every
+write. Datalib is designed for this: a raw store re-uses the service's
+identifiers, so an id from an API response finds its row in the mirror,
+and a row in the mirror names what to send the API. A few ids are
+normalized on the way in, such as Gmail's, which are padded to 16 hex
+digits; the "Which id is which" table on each source's page, under "The raw
+store" ([the pages](user/getting_your_data.md#sources)), gives the
+mapping. [Building on
+Datalib](user/building_on_datalib.md) § "When to ask the service
+instead" lists, source by source, what the mirror does not hold, and §
+"Your app's own writes" says how a write reaches it.
+
+**Extend the raw stores from beside them; never modify them.** To
+annotate or extend what a source downloaded (a tag, a score, a field
+you extracted), don't write to `<group>/ingest/entities.doltlite_db`.
+Each raw store has one writer, its `ingest` step: a writable session's
+commits are overwritten by the next sync without an error, and a
+transaction left open stalls the sync.
+
+Instead, create a parallel store of your own, a *sidecar*, whose rows
+refer to records by their primary keys in the raw store (Slack's
+`messages.id`, Gmail's `emails.id`). Those keys are meant to be stable,
+so a row of yours stays attached to its record as the mirror syncs. Two
+things to allow for:
+
+- A record can leave the mirror for a while or for good: a reset empties
+  the store until the next sync brings the records back, and a windowed
+  calendar drops events the window has moved past. Treat a key with no
+  row as "not here now", and keep your row.
+- A rare migration changes what an id looks like, as when v0.46.0 changed
+  Gmail's thread ids from decimal to hex. The release notes list every
+  one under "Changes to the raw stores".
+
+A sidecar can be doltlite, plain SQLite or any other backing store. **We
+recommend doltlite** for its version control: every commit is kept, so
+you can see what changed and when. You can always delete history you
+have, but you can't recover history you never kept. `datalib-doltlite
+<file>` creates one; commit each change with `SELECT dolt_commit('-Am',
+'<what changed>')`, and keep to one writing process per file.
+
+Where it lives depends on whether it can be rebuilt. Data computed from
+the mirror belongs in a step's own tree ([Building on
+Datalib](user/building_on_datalib.md) § "Your app's derived data as a
+step"), which then runs whenever the mirror moves. Data nothing could
+rebuild, such as a person's notes, stays out of `<data_root>/<group>/`,
+because deleting a group deletes that directory. An app writing such
+data keeps it in `<data_root>/datalib_curated/<your_app>/`, one
+directory per app, which no reset or deletion of a source touches, or
+in a clearly marked folder of its own under the data root, with a name
+no group uses. Neither is for a step, which writes only its own tree.
+
+The contacts app is this pattern in Datalib itself: a doltlite store of
+its own under `datalib_curated/`, every write a commit, whose rows refer
+to a person's handles rather than a raw store's keys, since one person
+spans many sources.
+
+## Extending Datalib
 
 - **Custom step commands** — the headline extension point. Any
   executable can be a pipeline step: declare it in `config.toml` with
@@ -488,28 +706,44 @@ Pick the surface that fits the question:
   [`docs/dev/step_protocol.md`](dev/step_protocol.md)** — it is
   the complete contract, with minimal shell and Python examples. The
   rules behind the scheduler (what makes a step stale, what a dropped
-  entry costs) are in
-  [`datalib/backend/dag/README.md`](../datalib/backend/dag/README.md).
+  entry costs) are [the runner's README](../datalib/backend/dag/README.md).
 - **Custom UI cards** — the web UI can host agent-authored components
   (ES modules whose default export is a card factory, saved with
   `PUT /api/lib/{name}`). The
   server serves its own guide for this at **`GET /agent/cards.md`**
-  (and one for config-editing agents at **`GET /agent/config.md`**);
-  source reference: [`docs/dev/cards.md`](dev/cards.md).
+  (and one for config-editing agents at **`GET /agent/config.md`**).
 
-## Curating contacts
+## Applets
 
-An agent may group a user's handles into contacts and label people and
-senders `real` — in when not spam, out for spam — through the contacts app at `/applet/datalib_contacts/` on
-`datalib-http`, with the API token. Send one batch to `POST proposals`
-naming yourself as `agent` and the batch as `run`, with a `reason` and
-a `confidence` (0 to 1: the user reviews your least sure first) on
-each contact and label;
-read `GET review/items` and `GET not_linked` first, since what the user
-confirmed, overrode or turned down is not yours to propose again, and
-the batch says what it skipped. Nothing you send is final until the
-user confirms it on the contacts card's *Review*. Shapes and rules:
-[`docs/dev/contacts.md`](dev/contacts.md) §"Agents propose, a person decides".
+An applet is a long-lived server the app runs, one per `[[applets]]`
+entry in the config, at `/applet/<id>/` behind the API token. Search, the
+contacts app, the Annotations app, the time-series index, photos and the
+Slack browser are all applets. A sync needs none of them; what they serve
+needs the app up. [The applets](user/applets.md) lists what each one
+serves, and [writing an applet](dev/applets.md) is how to add one.
+
+## Who a handle is: the contacts app
+
+Sources know a person only by *handles* (`email:riker@enterprise.org`,
+`tel:+12025550101`, `slack:T01/U02`), so one person arrives as several.
+The contacts app links handles to one contact, which every chip draws
+and `with:contact:<id>` searches follow at once.
+
+An agent **proposes**: send one batch to `POST
+/applet/datalib_contacts/proposals`, and nothing is final until the
+user says Yes to it on the contacts card. **Don't reach for
+`POST /link`:** it is recorded as the user's own decision and never
+reviewed. [The contacts app](user/contacts_app.md) has the steps.
+
+## What a person says about things: the Annotations app
+
+The Annotations app keeps what the user says about anything with a
+name: labels they make and nest (`real`, for who is not spam, among
+them), stars, a thumbs up or down, comments. `label:`, `rating:`, `pick:`
+and `comment:` find them beside what the sources said. Propose the same
+way as to the contacts app: one batch to `POST
+/applet/datalib_annotations/proposals`, which waits for the user's Yes.
+[The Annotations app](user/annotations_app.md) has the steps.
 
 ## Feedback
 
@@ -517,11 +751,12 @@ Something broken, missing, or confusing? **File an issue at
 <https://github.com/imbue-ai/datalib/issues>** — that is the preferred
 channel, and every report is welcome. Two kinds are equally wanted:
 what exists and misbehaves (a one-line "this doc is wrong", a full
-bug), and what would make datalib easier to wield for whatever you and
+bug), and what would make Datalib easier to wield for whatever you and
 the user are trying to do with it — a surface that fought you, a query
 you had to work around, a use case it doesn't serve yet. Paste the
-`datalib-dag --check` output or the failing step's `step_finish` event
-where you have one; it saves a round-trip. **The tracker is public:
+`datalib-pipeline check` output or the failing step's `invocation_end` event
+where you have one; it saves a round-trip. If you cannot reach GitHub,
+write the report out for the user to file. **The tracker is public:
 keep the user's private data out of it.** Log lines and events can
 quote message text, email addresses, channel names and file paths —
 redact before pasting, and never attach a store or a rendered
@@ -534,7 +769,7 @@ document.
   403s despite a fresh cookie usually mean a flagged IP/UA; wait or
   change networks.
 - **"Why did/didn't this step run?"**: `system/supervisor.sqlite` is
-  plain SQLite. `select step, state, state_detail from steps` says what
+  plain SQLite. `select step, state, waiting_for, state_detail from steps` says what
   each step is doing and what it waits on; `select step, reads,
   last_status, last_failure_kind, last_error from steps` gives each
   step's input versions at its last success and how it last ended (a
@@ -543,27 +778,35 @@ document.
   A step re-runs when an input version moved (download steps always run
   — their input is a remote service). `select step, started_at_utc from
   invocations where outcome is null` is what is running now.
+- **A step fails with "Operation not permitted" on a connection**: its
+  entry says `network = "none"`, so the runner started
+  it unable to open an internet socket. Each refused attempt is an
+  error line in the step's log and a `network_refused` row in the
+  `problems` table of `<data_root>/<step id>/sandbox.sqlite`, which the
+  app's problems grid shows. On macOS only some refused attempts are
+  reported. Set `network = "any"` on a step that has to reach the
+  internet.
 - **A sync stuck on `database is locked`**: something holds a write
   transaction on that store — usually a writable `doltlite` session;
   close it. Uncommitted leftovers need no repair, since the next
   writer's open discards them
   ([`docs/dev/doltlite.md`](dev/doltlite.md#locks-and-writers)).
-- **A config the runner rejects**: `datalib-dag --check
+- **A config the runner rejects**: `datalib-pipeline check
   <data_root>/config.toml` lists every problem with a line number;
   `PUT /api/config` (or the Manage tab) returns the same list in
-  `diagnostics`, built-in steps whose params a sync would refuse
+  `diagnostics`, `datalib-step` steps whose params a sync would refuse
   included, and writes nothing. A data root holding a pre-TOML
   `config.yaml` reads as unconfigured — set it up again from the app.
 - **Every step reads `waiting for disk space`**: the data root's disk
   went under the config's `[disk_space]` pause line (10 GB unless the
   config moves it), so the loop stopped what ran and starts nothing
   until the disk is back to the resume line (15 GB). A one-shot
-  `datalib-dag` that seems to hang after its `run_plan` line is this:
+  `datalib-pipeline` that seems to hang after its `run_plan` line is this:
   each held step logs `waiting for disk space: …` once. Free space, or
   lower the lines; the open syncs carry on by themselves.
 - **A step that silently stopped running**: check `diagnostics` on
-  `GET /api/config`, or `--check`. A config with one unusable entry
+  `GET /api/config`, or `datalib-pipeline check`. A config with one unusable entry
   still loads — that entry is dropped and everything else runs — so a
   source can leave the pipeline without anything failing. The Manage
   screen shows such a row as *Not loaded* or *Can't run*, with the
-  reason; `--check` prints it.
+  reason; `check` prints it.

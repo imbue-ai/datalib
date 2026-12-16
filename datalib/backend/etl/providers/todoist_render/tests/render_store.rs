@@ -8,9 +8,9 @@ use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_todoist::ingest::db::{self, Stamp};
 use datalib_etl_todoist::ingest::schema_raw::{self, Kind};
 use datalib_etl_todoist::ingest::RawDb;
-use datalib_etl_todoist_render::render::build;
-use datalib_etl_todoist_render::store;
-use datalib_schema::grid_rows::GridRow;
+use datalib_etl_todoist_render::render::{self, build};
+use datalib_etl_todoist_render::{ids, store};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::{json, Value};
 
@@ -50,7 +50,7 @@ fn account() -> Vec<(Kind, Vec<Value>)> {
     coils["description"] = json!("Check the **dilithium** matrix first.");
     coils["due"] = json!({"date": "2026-10-03", "string": "Oct 3", "is_recurring": false});
     let mut tea = task("6TaskTea", INBOX, None, None, "Tea, Earl Grey, hot", 1);
-    tea["description"] = json!("<script>x</script> & co");
+    tea["description"] = json!("Steep <b>three</b> minutes & serve.");
     let mut farpoint = task(
         "6TaskFarpoint",
         AWAY,
@@ -164,7 +164,7 @@ async fn write(db: &RawDb, records: Vec<(Kind, Vec<Value>)>) {
     tx.commit().await.unwrap();
 }
 
-fn doc_rows(rows: &[GridRow]) -> usize {
+fn doc_rows(rows: &[DatalibNode]) -> usize {
     rows.iter().filter(|r| r.is_document).count()
 }
 
@@ -188,7 +188,7 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     assert_eq!(s.project_ids(), [GONE, AWAY, INBOX, REFIT]);
 
     let refit = build("todoist", &s, REFIT, &Inputs::default());
-    let md: String = refit.sections.iter().map(|x| x.md.as_str()).collect();
+    let md = datalib_etl_render::section::join(&refit.sections);
     let at = |needle: &str| {
         md.find(needle)
             .unwrap_or_else(|| panic!("no {needle:?} in:\n{md}"))
@@ -212,6 +212,8 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
         kinds,
         [
             "Todoist Project",
+            "Todoist Section",
+            "Todoist Section",
             "Todoist Comment",
             "Todoist Task",
             "Todoist Comment",
@@ -221,23 +223,21 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     );
     assert_eq!(doc_rows(&refit.rows), 1);
     assert_eq!(refit.rows[0].item_count, Some(5));
-    assert_eq!(
-        refit.rows[0].account.as_deref(),
-        Some("picard@enterprise.test")
-    );
-    let comment = &refit.rows[3];
+    let comment = &refit.rows[5];
     assert_eq!(comment.author.as_deref(), Some("Geordi La Forge"));
-    assert_eq!(comment.channel.as_deref(), Some("Engineering"));
     assert!(refit.problems.is_empty(), "{:?}", refit.problems);
 
-    // Plain text from upstream is escaped where it becomes markup.
+    // A description is markdown its author wrote and goes in as written,
+    // in its task's own section, which the page renders alone.
     let inbox = build("todoist", &s, INBOX, &Inputs::default());
-    let md: String = inbox.sections.iter().map(|x| x.md.as_str()).collect();
+    let md: String = inbox.sections.iter().map(|x| x.md()).collect();
     assert!(
-        md.contains("&lt;script&gt;x&lt;/script&gt; &amp; co"),
+        inbox
+            .sections
+            .iter()
+            .any(|x| x.uuid.is_some() && x.md().contains("Steep <b>three</b> minutes & serve.")),
         "{md}"
     );
-    assert!(!md.contains("<script>"), "{md}");
     assert!(
         md.contains("Pass the Starfleet physical"),
         "a completed-only task renders: {md}"
@@ -245,13 +245,13 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
 
     // A deleted task is gone; the project stays.
     let away = build("todoist", &s, AWAY, &Inputs::default());
-    let md: String = away.sections.iter().map(|x| x.md.as_str()).collect();
+    let md: String = away.sections.iter().map(|x| x.md()).collect();
     assert!(!md.contains("Farpoint"), "{md}");
     assert_eq!(away.rows.len(), 1);
 
     // A project only a completed task names still gets its tasks a home.
     let gone = build("todoist", &s, GONE, &Inputs::default());
-    let md: String = gone.sections.iter().map(|x| x.md.as_str()).collect();
+    let md: String = gone.sections.iter().map(|x| x.md()).collect();
     assert!(md.contains("Decommission the Stargazer"), "{md}");
     assert!(md.contains("did not send this project"), "{md}");
 }
@@ -287,7 +287,7 @@ async fn a_later_render_narrows_to_the_projects_whose_rows_moved() {
         .await
         .unwrap()
         .expect("committed");
-    // As the driver hands it over: a cursor, and no bucket whose
+    // As the driver hands it over: a cursor, and no render unit whose
     // declared rows moved.
     let stale = std::collections::HashSet::new();
     let range = RawRange {
@@ -300,4 +300,106 @@ async fn a_later_render_narrows_to_the_projects_whose_rows_moved() {
     let s = s.unwrap();
     let render = s.render.expect("a cursor narrows the run");
     assert_eq!(render.into_iter().collect::<Vec<_>>(), [REFIT]);
+}
+
+/// A project is read together and a place, inside the project above it;
+/// a task sits in its section, a sub-task in its task, and a comment in
+/// the task it is on. Siblings keep Todoist's own order.
+#[test]
+fn a_task_sits_in_its_section_its_parent_and_its_project() {
+    let mut s = store::Store::default();
+    s.projects.insert(
+        "6Fleet".into(),
+        json!({"id": "6Fleet", "name": "Fleet", "is_deleted": false}),
+    );
+    s.projects.insert(
+        REFIT.into(),
+        json!({"id": REFIT, "name": "Enterprise refit", "parent_id": "6Fleet",
+               "is_deleted": false}),
+    );
+    s.sections.insert(
+        "6SecEngineering".into(),
+        json!({"id": "6SecEngineering", "name": "Engineering", "project_id": REFIT,
+               "section_order": 1, "is_deleted": false}),
+    );
+    s.items.insert(
+        "6TaskCoils".into(),
+        task(
+            "6TaskCoils",
+            REFIT,
+            Some("6SecEngineering"),
+            None,
+            "Coils",
+            1,
+        ),
+    );
+    s.items.insert(
+        "6TaskConduit".into(),
+        task(
+            "6TaskConduit",
+            REFIT,
+            Some("6SecEngineering"),
+            Some("6TaskCoils"),
+            "Conduit",
+            2,
+        ),
+    );
+    s.notes.insert(
+        "6NoteCoils".into(),
+        json!({"id": "6NoteCoils", "item_id": "6TaskConduit", "content": "Soon.",
+               "is_deleted": false, "posted_at": "2026-09-21T09:00:00.000000Z"}),
+    );
+    let doc = build("todoist", &s, REFIT, &Inputs::default());
+    let fleet = ids::project("todoist", "6Fleet").uuid;
+    let refit = ids::project("todoist", REFIT).uuid;
+    let section = ids::section("todoist", "6SecEngineering").uuid;
+    let above_the_tasks: Vec<(&str, Option<&str>, bool)> = doc
+        .rows
+        .iter()
+        .filter(|r| r.kind == "Todoist Project" || r.kind == "Todoist Section")
+        .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.is_place))
+        .collect();
+    // The project above is its own document, so this one's own row
+    // points at it; the section is a row of this document.
+    assert_eq!(
+        above_the_tasks,
+        vec![
+            (refit.as_str(), Some(fleet.as_str()), true),
+            (section.as_str(), Some(refit.as_str()), false),
+        ]
+    );
+    assert!(
+        render::containers(&s, "todoist").is_empty(),
+        "every project above is a document of its own"
+    );
+    // Once Todoist deletes the one above, it is no document, and is
+    // emitted on its own so the project below still sits in it.
+    s.projects.get_mut("6Fleet").unwrap()["is_deleted"] = json!(true);
+    let emitted: Vec<_> = render::containers(&s, "todoist")
+        .into_iter()
+        .map(|n| (n.uuid, n.parent_uuid))
+        .collect();
+    assert_eq!(emitted, [(fleet.clone(), None)]);
+    let by_kind =
+        |kind: &str| -> Vec<&DatalibNode> { doc.rows.iter().filter(|r| r.kind == kind).collect() };
+    let project_row = by_kind("Todoist Project")[0];
+    assert_eq!(project_row.parent_uuid.as_deref(), Some(fleet.as_str()));
+    let tasks = by_kind("Todoist Task");
+    assert_eq!(tasks[0].parent_uuid.as_deref(), Some(section.as_str()));
+    assert_eq!(
+        tasks[1].parent_uuid.as_deref(),
+        Some(tasks[0].uuid.as_str())
+    );
+    assert!(tasks[0].sort_key < tasks[1].sort_key, "Todoist's order");
+    let comment = by_kind("Todoist Comment")[0];
+    assert_eq!(comment.parent_uuid.as_deref(), Some(tasks[1].uuid.as_str()));
+    for r in &doc.rows[1..] {
+        assert_eq!(
+            r.document_uuid.as_deref(),
+            Some(refit.as_str()),
+            "{}",
+            r.kind
+        );
+        assert_eq!(r.place_uuid.as_deref(), Some(refit.as_str()), "{}", r.kind);
+    }
 }

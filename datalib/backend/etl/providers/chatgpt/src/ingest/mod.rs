@@ -21,19 +21,18 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
-use datalib_etl::bulk::bulk_upsert_in_tx;
-use datalib_etl::doltlite_raw::{self as dr, WirePayload};
-use datalib_etl::download_problems::DownloadProblem;
-use datalib_etl::download_run::DownloadRun;
+use datalib_etl::account;
+use datalib_etl::doltlite_raw as dr;
+use datalib_etl::download_problems::{ignored_beside, DownloadProblem};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::Timestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{info, info_span, instrument, Instrument};
 
@@ -41,9 +40,7 @@ pub use api::{ChatGPTClient, ChatGPTError};
 pub use db::{db_path_for, Conversation, FileRef, LoadedConversation, LoadedRaw, RawDb};
 use export::ExportFiles;
 use fetchers::{Attachments, Conversations};
-use schema_raw::{
-    MeRow, ATTACHMENTS, CONVERSATIONS, CONVERSATION_VOLATILE_PATHS, ME_VOLATILE_PATHS,
-};
+use schema_raw::{ACCOUNT_VOLATILE_PATHS, ATTACHMENTS, CONVERSATIONS, CONVERSATION_VOLATILE_PATHS};
 
 /// Between listing pages. ChatGPT doesn't appear to throttle us at any
 /// polite rate; 100ms keeps us from looking like a tight loop.
@@ -72,11 +69,17 @@ pub struct FetchOptions {
     pub db: RawDb,
     /// Seals as flushes land, when the step driver hands one over.
     pub sealer: Option<datalib_etl::raw_store::Sealer>,
-    pub max_pages: Option<usize>,
-    /// Conversations fetched per run, at most.
-    pub limit: Option<usize>,
-    /// Between detail fetches.
-    pub sleep_between: Duration,
+    /// Listing pages walked, at most. Ignored in `conv_uuids` mode.
+    pub max_listing_pages: Option<usize>,
+    /// Conversations fetched per run, at most. Ignored in `conv_uuids`
+    /// mode.
+    pub max_conversations_per_run: Option<usize>,
+    /// The N most recently updated conversations are fetched every run,
+    /// held or not: a check against the live copy. Ignored in
+    /// `conv_uuids` mode.
+    pub refetch_newest_conversations: Option<usize>,
+    /// Between conversation fetches, named or listed.
+    pub wait_between_requests: Duration,
     /// Only sync conversations whose `update_time` is at or after this
     /// instant (RFC 3339 or `YYYY-MM-DD`, assumed UTC). Older
     /// conversations are never detail-fetched, and the listing walk
@@ -88,13 +91,16 @@ pub struct FetchOptions {
     /// paginated listing walk; `/me` is still fetched (cheap, captures
     /// account id).
     pub conv_uuids: Vec<String>,
-    /// The run-pinned `--now`, which stamps the `me` row; `None`
+    /// The run-pinned `--now`, which every stamp this download writes says; `None`
     /// samples the clock.
     pub now: Option<String>,
     /// A data export of this account (`export.path`), asked for a
     /// file's bytes before chatgpt.com. Its conversations are the export
     /// step's to read (`export::Reading::FillGaps`).
     pub export: Option<PathBuf>,
+    /// Whether a conversation a complete listing no longer names is
+    /// deleted here too or kept.
+    pub when_deleted_upstream: datalib_etl_chatgpt_config::WhenDeletedUpstream,
     pub progress: datalib_etl::progress::Progress,
     /// Cross-provider knobs (the checkpoint cadence, the stop flag).
     pub control: datalib_etl::control::DownloadControl,
@@ -108,13 +114,15 @@ impl FetchOptions {
             latchkey: LatchkeySettings::default(),
             db,
             sealer: None,
-            max_pages: None,
-            limit: None,
-            sleep_between: Duration::ZERO,
+            max_listing_pages: None,
+            max_conversations_per_run: None,
+            refetch_newest_conversations: None,
+            wait_between_requests: Duration::ZERO,
             since: None,
             conv_uuids: Vec::new(),
             now: None,
             export: None,
+            when_deleted_upstream: Default::default(),
             progress: datalib_etl::progress::Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
         }
@@ -137,6 +145,10 @@ pub struct FetchSummary {
     /// Conversations a *complete* listing did not name — deleted upstream.
     /// Always 0 when the listing walk stopped early.
     pub pruned: usize,
+    /// Conversations a complete listing did not name, kept because
+    /// `when_deleted_upstream = "keep_local_copy"`. Counted every
+    /// complete listing.
+    pub kept_deleted_upstream: usize,
     /// Files fetched from chatgpt.com.
     pub new_blobs: usize,
     /// Files whose bytes came from the export.
@@ -154,29 +166,22 @@ pub struct FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = match &opts.now {
+        Some(s) => datalib_time::parse_strict(s).context("--now")?,
+        None => IsoOffsetTimestamp::now_local(),
+    };
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let db = opts.db.clone();
-    let run_config = json!({
-        "max_pages": opts.max_pages,
-        "limit": opts.limit,
-        "since": opts.since,
-        "conv_uuids": opts.conv_uuids,
-        "export": opts.export,
-    });
     let export = opts.export.as_deref().map(ExportFiles::open).transpose()?;
-    let run = DownloadRun::start(db.pool(), &run_config).await?;
-    let held = db.load_me().await?;
+    let held = account::load(db.pool()).await?;
     let client = ChatGPTClient::with_latchkey(opts.latchkey.clone())
-        .holding_account(
-            held.as_ref()
-                .and_then(|me| me["id"].as_str())
-                .map(String::from),
-        )
+        .holding_account(held.map(|(id, _)| id))
         .renewing_by_browser_login();
     let ctx = Ctx {
         client: &client,
@@ -195,7 +200,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     summary.new_blobs = ctx.counts.new_blobs.load(Ordering::Relaxed);
     summary.skipped_blobs = ctx.counts.skipped_blobs.load(Ordering::Relaxed);
     summary.blobs_from_export = ctx.counts.blobs_from_export.load(Ordering::Relaxed);
-    run.finish(&result, &summary).await;
+    found.summarize_run(&summary);
     result?;
     Ok(summary)
 }
@@ -307,7 +312,14 @@ impl Ctx<'_> {
                     let version = version_of(full.get("update_time"));
                     let mut tx = self.db.pool().begin().await?;
                     self.db.store_conversation(&mut tx, &c).await?;
-                    owed::hold(&mut tx, CONVERSATIONS, &target, version.as_deref()).await?;
+                    owed::hold(
+                        &mut tx,
+                        CONVERSATIONS,
+                        &target,
+                        version.as_deref(),
+                        self.found.now(),
+                    )
+                    .await?;
                     tx.commit().await?;
                     self.remember_files(&c);
                     s.fetched += 1;
@@ -338,7 +350,14 @@ impl Ctx<'_> {
                 }
                 Err(ChatGPTError::Permanent(msg, _)) => {
                     let mut tx = self.db.pool().begin().await?;
-                    dr::record_object_error(&mut tx, CONVERSATIONS, &target, &msg).await?;
+                    dr::record_object_error(
+                        &mut tx,
+                        CONVERSATIONS,
+                        &target,
+                        &msg,
+                        self.found.now(),
+                    )
+                    .await?;
                     tx.commit().await?;
                     s.errors += 1;
                 }
@@ -355,7 +374,7 @@ impl Ctx<'_> {
         let walk = |archived| {
             list_all_conversations(
                 self.client,
-                self.opts.max_pages,
+                self.opts.max_listing_pages,
                 since_secs,
                 &self.opts.progress,
                 archived,
@@ -398,7 +417,7 @@ impl Ctx<'_> {
         );
         s.listing = items.len();
 
-        // A complete walk of both listings is an authoritative census of
+        // A complete walk of both listings names every conversation of
         // the account, so a conversation we hold that neither named has
         // been deleted on chatgpt.com. An incomplete one says nothing: the pages it never
         // asked for are full of conversations that still exist. With
@@ -409,32 +428,48 @@ impl Ctx<'_> {
                 .filter_map(|c| c.get("id").and_then(Value::as_str))
                 .map(String::from)
                 .collect();
-            s.pruned = self.db.prune_conversations(&keep).await?;
+            (s.pruned, s.kept_deleted_upstream) = self
+                .db
+                .prune_conversations(&keep, self.opts.when_deleted_upstream)
+                .await?;
         }
 
         // `since` gates fetching only: rows already stored stay, so moving
         // it further back later lists the older conversations as owed. An
         // unparseable `update_time` is in scope.
         let mut listed: Vec<Listed> = Vec::new();
+        let mut updated_at: Vec<Option<i64>> = Vec::new();
         for item in &items {
             let Some(id) = item.get("id").and_then(Value::as_str) else {
                 continue;
             };
             let update_time = item.get("update_time");
-            if let (Some(cutoff), Some(secs)) = (since_secs, update_time.and_then(update_time_secs))
-            {
+            let secs = update_time.and_then(update_time_secs);
+            if let (Some(cutoff), Some(secs)) = (since_secs, secs) {
                 if secs < cutoff {
                     s.out_of_scope += 1;
                     continue;
                 }
             }
             listed.push(Listed::new(id, version_of(update_time)));
+            updated_at.push(secs);
         }
         let in_scope = listed.len();
+        let newest = newest(
+            &listed,
+            &updated_at,
+            self.opts.refetch_newest_conversations.unwrap_or(0),
+        );
         let mut owed = owed_missing_first(self.db.pool(), CONVERSATIONS, listed).await?;
+        // The newest are looked at every run, held or not.
+        for l in newest {
+            if !owed.iter().any(|o| o.key == l.key) {
+                owed.push(l);
+            }
+        }
         s.skipped = in_scope - owed.len();
-        if let Some(limit) = self.opts.limit {
-            owed.truncate(limit);
+        if let Some(cap) = self.opts.max_conversations_per_run {
+            owed.truncate(cap);
         }
         info!(
             event = "chatgpt_priority_split",
@@ -476,7 +511,7 @@ impl Ctx<'_> {
 }
 
 /// `/me`, the conversations, then their attachments. A rate limit
-/// anywhere ends the run's requests: the loop it struck leaves a
+/// anywhere ends the run's requests: the loop that hit it leaves a
 /// `phase:` row, and the `config:` rows stand, since not every named
 /// conversation was checked.
 async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
@@ -488,7 +523,7 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     if let Some(export) = ctx.export {
         export.check_account(&me)?;
     }
-    upsert_me(ctx, &me).await?;
+    store_account(ctx, &me).await?;
     info!(
         event = "chatgpt_me",
         email = me.get("email").and_then(|v| v.as_str()).unwrap_or(""),
@@ -504,6 +539,10 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
         .map(parse_since_secs)
         .transpose()
         .with_context(|| format!("sync.since {:?}", ctx.opts.since))?;
+    ctx.config_problems
+        .lock()
+        .unwrap()
+        .extend(ignored_beside_conv_uuids(ctx.opts));
     let mut rate_limited = if ctx.opts.conv_uuids.is_empty() {
         ctx.listed(s, since_secs).await?
     } else {
@@ -519,6 +558,32 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
             .config(std::mem::take(&mut *ctx.config_problems.lock().unwrap()));
     }
     Ok(())
+}
+
+/// The listing's settings a run that names its conversations has no use
+/// for, each a warning row.
+fn ignored_beside_conv_uuids(opts: &FetchOptions) -> Vec<DownloadProblem> {
+    if opts.conv_uuids.is_empty() {
+        return Vec::new();
+    }
+    ignored_beside(
+        "conv_uuids",
+        &[
+            ("since", opts.since.clone()),
+            (
+                "max_listing_pages",
+                opts.max_listing_pages.map(|n| n.to_string()),
+            ),
+            (
+                "max_conversations_per_run",
+                opts.max_conversations_per_run.map(|n| n.to_string()),
+            ),
+            (
+                "refetch_newest_conversations",
+                opts.refetch_newest_conversations.map(|n| n.to_string()),
+            ),
+        ],
+    )
 }
 
 /// Of `listed`, what `table` does not hold at or after the version
@@ -549,49 +614,15 @@ fn current(held: &owed::Held, listed: &Option<String>) -> bool {
             && matches!((secs(&held.version), secs(listed)), (Some(h), Some(l)) if h >= l))
 }
 
-async fn upsert_me(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
+async fn store_account(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
     let id = payload
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("/me response missing id"))?;
-    let now = match &ctx.opts.now {
-        Some(s) => datalib_time::parse_strict(s).context("--now")?,
-        None => IsoOffsetTimestamp::now_local(),
-    };
-    let (base, volatile) = dr::split_volatile(payload, ME_VOLATILE_PATHS);
-    let row = MeRow {
-        id_and_payload: WirePayload {
-            id: id.to_string(),
-            payload: serde_json::to_string(&base).context("serialize /me")?,
-        },
-        email: payload
-            .get("email")
-            .and_then(Value::as_str)
-            .map(String::from),
-        name: payload
-            .get("name")
-            .and_then(Value::as_str)
-            .map(String::from),
-    };
-    let mut tx = ctx.db.pool().begin().await.context("begin upsert_me tx")?;
-    bulk_upsert_in_tx(&mut tx, &[row], &now).await?;
-    let volatile = volatile
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .context("serialize /me's volatile fields")?;
-    sqlx::query(
-        "INSERT INTO me_bookkeeping (id, attempt_count, volatile_payload) \
-         VALUES (?, 0, jsonb(?)) \
-         ON CONFLICT(id) DO UPDATE SET volatile_payload = excluded.volatile_payload",
-    )
-    .bind(id)
-    .bind(volatile)
-    .execute(&mut *tx)
-    .await
-    .context("store /me's volatile fields")?;
-    tx.commit().await.context("commit upsert_me tx")?;
-    Ok(())
+    let (base, volatile) = dr::split_volatile(payload, ACCOUNT_VOLATILE_PATHS);
+    let mut tx = ctx.db.pool().begin().await.context("begin account tx")?;
+    account::write(&mut tx, id, &base, volatile.as_ref(), ctx.found.now()).await?;
+    tx.commit().await.context("commit account tx")
 }
 
 /// One conversation as the detail endpoint answered it, ready to store.
@@ -612,6 +643,20 @@ pub(crate) fn parse_conversation(id: &str, full: &Value) -> Result<Conversation>
         payload: serde_json::to_string(&full).context("serialize conversation")?,
         volatile,
     })
+}
+
+/// The `n` of `listed` updated most recently, by the `updated_at` beside
+/// each; one with none sorts last. The active and archived listings are
+/// each newest-first, but not one after the other.
+fn newest(listed: &[Listed], updated_at: &[Option<i64>], n: usize) -> Vec<Listed> {
+    let mut by_time: Vec<(&Listed, Option<i64>)> =
+        listed.iter().zip(updated_at.iter().copied()).collect();
+    by_time.sort_by_key(|a| std::cmp::Reverse(a.1));
+    by_time
+        .into_iter()
+        .take(n)
+        .map(|(l, _)| l.clone())
+        .collect()
 }
 
 /// The version a conversation is listed at: its `update_time` in whole
@@ -656,9 +701,9 @@ pub(crate) fn canonicalize_conversation_payload(payload: &Value) -> Value {
 fn update_time_secs(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_f64().map(|f| f.floor() as i64),
-        Value::String(s) if !s.is_empty() => DateTime::parse_from_rfc3339(s)
+        Value::String(s) if !s.is_empty() => datalib_time::parse_strict(s)
             .ok()
-            .map(|dt| dt.timestamp())
+            .map(|t| unix_secs(t.timestamp()))
             // Tolerate a stringified epoch just in case the API ever
             // quotes the number.
             .or_else(|| s.parse::<f64>().ok().map(|f| f.floor() as i64)),
@@ -738,7 +783,7 @@ pub fn image_asset_file_id(part: &Value) -> Option<&str> {
 /// A conversation listing, and whether it is the *whole* listing.
 ///
 /// The distinction is the only thing that makes pruning safe here. The walk
-/// stops early for two ordinary reasons — a `since` cutoff, a `max_pages`
+/// stops early for two ordinary reasons — a `since` cutoff, a `max_listing_pages`
 /// cap — and in both cases the pages it never asked for hold conversations
 /// that still exist. Deleting on that reading would remove most of the
 /// archive on the first `since`-scoped run.
@@ -784,10 +829,10 @@ fn conversation_id(item: &Value) -> Option<String> {
     item.get("id").and_then(Value::as_str).map(String::from)
 }
 
-#[instrument(skip_all, fields(max_pages, since_secs, archived))]
+#[instrument(skip_all, fields(max_listing_pages, since_secs, archived))]
 async fn list_all_conversations(
     client: &ChatGPTClient,
-    max_pages: Option<usize>,
+    max_listing_pages: Option<usize>,
     since_secs: Option<i64>,
     progress: &datalib_etl::progress::Progress,
     archived: bool,
@@ -862,11 +907,11 @@ async fn list_all_conversations(
                 break;
             }
         }
-        if let Some(cap) = max_pages {
+        if let Some(cap) = max_listing_pages {
             if pages >= cap {
                 info!(
                     event = "chatgpt_listing_capped",
-                    max_pages = cap,
+                    max_listing_pages = cap,
                     "the listing stopped at the configured page cap"
                 );
                 break;
@@ -903,7 +948,13 @@ fn parse_since_secs(s: &str) -> Result<i64> {
     let t = datalib_time::parse_strict(s)
         .or_else(|_| datalib_time::parse_yyyy_mm_dd_assumed_utc(s))
         .with_context(|| format!("expected RFC 3339 or YYYY-MM-DD, got {s:?}"))?;
-    Ok(t.inner().timestamp())
+    Ok(unix_secs(t.timestamp()))
+}
+
+/// Whole seconds since 1970, floored: a part-second before 1970 counts
+/// back, as the float epoch's `floor` does.
+fn unix_secs(at: Timestamp) -> i64 {
+    at.as_second() - i64::from(at.subsec_nanosecond() < 0)
 }
 
 #[cfg(test)]
@@ -913,10 +964,7 @@ mod tests {
 
     fn iso_for_epoch(epoch: f64) -> String {
         let micros = (epoch * 1_000_000.0).round() as i64;
-        DateTime::from_timestamp_micros(micros)
-            .unwrap()
-            .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
-            .to_string()
+        IsoOffsetTimestamp::utc(Timestamp::from_microsecond(micros).unwrap()).to_rfc3339_micros()
     }
 
     #[test]
@@ -929,6 +977,23 @@ mod tests {
         let listing = json!(iso_for_epoch(epoch));
         assert_eq!(update_time_secs(&detail), Some(1_710_959_331));
         assert_eq!(update_time_secs(&detail), update_time_secs(&listing));
+    }
+
+    /// The archived listing follows the active one, so the newest are
+    /// found by update time, not by place; one with no time is never
+    /// taken before one with a time.
+    #[test]
+    fn the_newest_are_chosen_by_update_time_across_both_listings() {
+        let listed: Vec<Listed> = ["active-old", "archived-new", "undated", "active-new"]
+            .into_iter()
+            .map(|id| Listed::new(id, None::<String>))
+            .collect();
+        let at = [Some(10), Some(30), None, Some(20)];
+        let keys =
+            |n| -> Vec<String> { newest(&listed, &at, n).into_iter().map(|l| l.key).collect() };
+        assert_eq!(keys(2), ["archived-new", "active-new"]);
+        assert_eq!(keys(4).last().map(String::as_str), Some("undated"));
+        assert!(keys(0).is_empty());
     }
 
     /// The version a conversation is held at is the same whether the

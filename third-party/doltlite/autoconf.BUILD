@@ -14,8 +14,18 @@
 # `#include`s "sqlite3.h" and links against the library, which is
 # exactly what we need. (The `src/shell.c.in` template would require
 # running upstream's generator, which we deliberately do not do.)
+#
+# `:shell_c` is that file copied into a directory of its own. A quoted
+# `#include` looks beside the including file first, and the tarball has a
+# `sqlite3.h` beside `shell.c` (it carries upstream's whole build
+# directory there) and another at its root. Compiled in place, `shell.c`
+# reads that header rather than `:sqlite3`'s, which Bazel refuses as an
+# undeclared inclusion wherever the action runs unsandboxed.
 
-exports_files(
-    ["ext/wasm/bld/doltlite-build/shell.c"],
+genrule(
+    name = "shell_c",
+    srcs = ["ext/wasm/bld/doltlite-build/shell.c"],
+    outs = ["shell_only/shell.c"],
+    cmd = "cp $< $@",
     visibility = ["//visibility:public"],
 )

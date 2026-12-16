@@ -8,6 +8,8 @@ use sqlx::Row;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_pdf::ingest::{self, RawDb};
 use datalib_etl_pdf_render::render;
+use datalib_etl_render::section::join;
+use datalib_sql::test_sql;
 
 const NOW: &str = "2364-04-13T08:45:00-07:00";
 
@@ -28,32 +30,25 @@ fn fixture_dir() -> PathBuf {
     up
 }
 
-/// The stanza name this harness renders under. Both the render's
-/// `source_id` argument and the `<stanza>/` prefix of every path it
-/// writes, exactly as the step wires them (`processor.rs`).
+/// The stanza name this harness renders under: the render's
+/// `source_id`, as the step wires it (`processor.rs`).
 const STANZA: &str = "logs";
 
 struct Harness {
     _tmp: tempfile::TempDir,
     raw_dir: PathBuf,
     root: PathBuf,
-    /// The *data* root — the prefix `grid_index::apply_one` strips off
-    /// `md_path` to produce the stored path, so a test can compare a
-    /// stored `qmd_path` against it.
-    data_root: PathBuf,
 }
 
 impl Harness {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let raw_dir = tmp.path().join("raw");
-        let data_root = tmp.path().join("data");
         std::fs::create_dir_all(&raw_dir).unwrap();
         Self {
             root: fixture_dir(),
             _tmp: tmp,
             raw_dir,
-            data_root,
         }
     }
 
@@ -64,6 +59,28 @@ impl Harness {
         let root = h._tmp.path().join("corpus");
         copy_tree(&fixture_dir(), &root);
         Self { root, ..h }
+    }
+
+    async fn head(&self) -> Result<Option<String>> {
+        let db = self.db().await;
+        let head = datalib_etl::doltlite_raw::head_commit(db.pool()).await?;
+        db.close().await;
+        Ok(head)
+    }
+
+    /// The tables changed since `before`. A scan that found nothing new
+    /// changes its own `sync_runs` row alone.
+    async fn changed_since(&self, before: &Option<String>) -> Result<Vec<String>> {
+        let db = self.db().await;
+        let after = datalib_etl::doltlite_raw::head_commit(db.pool()).await?;
+        let changed = datalib_etl::doltlite_raw::tables_changed(
+            db.pool(),
+            before.as_deref().expect("a commit before"),
+            after.as_deref().expect("a commit after"),
+        )
+        .await?;
+        db.close().await;
+        Ok(changed)
     }
 
     async fn scan(&self) -> Result<ingest::FetchSummary> {
@@ -106,7 +123,7 @@ impl Harness {
         &self,
     ) -> Result<(
         render::RenderSummary,
-        Vec<datalib_etl_render::grid_index::RenderedMarkdown>,
+        Vec<datalib_etl_render::grid_index::RenderedDocument>,
     )> {
         let mut emitted = Vec::new();
         let mut sink = |md| {
@@ -115,7 +132,6 @@ impl Harness {
         };
         let s = render::render(
             &self.raw_dir,
-            &self.data_root,
             STANZA,
             &datalib_etl::progress::Progress::noop(),
             &mut sink,
@@ -134,15 +150,16 @@ impl Harness {
 }
 
 /// Scanning an unchanged tree again, five minutes later, changes
-/// nothing in the store, its sidecars included. Under one `now` a
-/// re-stamped sidecar would hide — the same stamp is written twice — so
-/// the second scan gets a later one. A commit here means a stamp moved:
+/// nothing in the store but its own `sync_runs` row, its sidecars
+/// included. Under one `now` a re-stamped sidecar would hide — the same
+/// stamp is written twice — so the second scan gets a later one. Any
+/// other table changed here means a stamp moved:
 /// the store grows on every sync, and a stamp in a content table sends
 /// render, which diffs these tables to decide what to re-convert, back
 /// over every document. The corrupt fixture stays: a problem recorded
 /// again unchanged changes nothing either.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
+async fn a_second_scan_of_an_unchanged_tree_commits_only_its_run() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
     let db = h.db().await;
@@ -150,13 +167,10 @@ async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
     db.close().await;
 
     h.scan_at("2364-04-13T08:50:00-07:00").await?;
-    let db = h.db().await;
-    let second = datalib_etl::doltlite_raw::head_commit(db.pool()).await?;
-    db.close().await;
-    assert!(first.is_some());
     assert_eq!(
-        second, first,
-        "scanning an unchanged tree again changes nothing in the store"
+        h.changed_since(&first).await?,
+        ["sync_runs"],
+        "scanning an unchanged tree again changes nothing in the store but its run's row"
     );
     Ok(())
 }
@@ -166,20 +180,22 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     let h = Harness::new();
     let s = h.scan().await?;
 
-    // 8 .pdf files in the tree; readme.txt must not be among them.
-    assert_eq!(s.pdfs_seen, 8, "walker should find exactly the .pdf files");
+    // 9 .pdf files in the tree; readme.txt must not be among them.
+    assert_eq!(s.pdfs_seen, 9, "walker should find exactly the .pdf files");
 
-    // captains_log.pdf and archive/captains_log_copy.pdf are byte-identical,
-    // so the 8 paths collapse to 7 distinct contents — minus the corrupt
+    // captains_log.pdf and its two copies under archive/ are byte-identical,
+    // so the 9 paths collapse to 7 distinct contents — minus the corrupt
     // one, which fails to identify. 6 real documents, 4 of them
     // convertible (neither scanned blueprint is; the mixed hull survey
     // is, for its one text page).
     let db = h.db().await;
-    let n_docs: i64 = sqlx::query("SELECT COUNT(*) AS c FROM pdf_documents")
+    let n_docs: i64 = test_sql!("SELECT COUNT(*) AS c FROM pdf_documents")
+        .query()
         .fetch_one(db.pool())
         .await?
         .get("c");
-    let n_paths: i64 = sqlx::query("SELECT COUNT(*) AS c FROM pdf_paths")
+    let n_paths: i64 = test_sql!("SELECT COUNT(*) AS c FROM pdf_paths")
+        .query()
         .fetch_one(db.pool())
         .await?
         .get("c");
@@ -189,14 +205,15 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     );
 
     // The duplicate pair points at one blake3.
-    let dupes: i64 = sqlx::query(
+    let dupes: i64 = test_sql!(
         "SELECT COUNT(*) AS c FROM pdf_paths
-          WHERE blake3 = (SELECT blake3 FROM pdf_paths WHERE id = 'captains_log.pdf')",
+          WHERE blake3 = (SELECT blake3 FROM pdf_paths WHERE id = 'captains_log.pdf')"
     )
+    .query()
     .fetch_one(db.pool())
     .await?
     .get("c");
-    assert_eq!(dupes, 2, "both copies should resolve to the same document");
+    assert_eq!(dupes, 3, "every copy should resolve to the same document");
 
     // The image-only pages are recorded, not silently dropped. Three
     // documents carry one: the blueprint, its retitled twin, and the
@@ -205,7 +222,8 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
         s.needs_ocr, 3,
         "every document with an unreadable page must be on the OCR work list"
     );
-    let flagged: i64 = sqlx::query("SELECT COUNT(*) AS c FROM pdf_documents WHERE needs_ocr = 1")
+    let flagged: i64 = test_sql!("SELECT COUNT(*) AS c FROM pdf_documents WHERE needs_ocr = 1")
+        .query()
         .fetch_one(db.pool())
         .await?
         .get("c");
@@ -224,12 +242,13 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
     // The premise: this fixture really is the Mixed case, and really is
     // on the OCR work list. Without these the test below could pass on
     // a document that simply had nothing to skip.
-    let r = sqlx::query(
+    let r = test_sql!(
         "SELECT d.pdf_type, d.needs_ocr, d.page_count, d.ocr_page_count,
                 d.has_encoding_issues
            FROM pdf_documents d JOIN pdf_paths p ON p.blake3 = d.blake3
-          WHERE p.id = 'engineering/hull_survey.pdf'",
+          WHERE p.id = 'engineering/hull_survey.pdf'"
     )
+    .query()
     .fetch_one(db.pool())
     .await?;
     assert_eq!(r.get::<String, _>("pdf_type"), "mixed");
@@ -249,11 +268,11 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
         .find(|m| {
             m.rows
                 .iter()
-                .any(|x| x.conversation_name.as_deref() == Some("Hull Integrity Survey"))
+                .any(|x| x.name.as_deref() == Some("Hull Integrity Survey"))
         })
         .expect("the mixed document must render");
 
-    // Page 1 converted and carries a grid row.
+    // Page 1 converted and carries a node.
     let page_rows: Vec<_> = survey
         .rows
         .iter()
@@ -265,7 +284,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
 
     // Page 2 is in the markdown as a note, not as a hole. The note gets
     // no section anchor, because there is nothing to navigate to.
-    let body = std::fs::read_to_string(&survey.md_path)?;
+    let body = join(&survey.sections);
     assert!(body.contains("Ablative plating"), "page 1 body missing");
     assert!(
         body.contains(&datalib_etl_pdf_render::render::convert::note_for_page(2)),
@@ -274,7 +293,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
     assert!(
         !body.contains(&format!(
             r#"data-section-uuid="{}""#,
-            datalib_etl_pdf_render::render::grid_rows::page(
+            datalib_etl_pdf_render::render::datalib_nodes::page(
                 STANZA,
                 &survey.rows[0].upstream_id.clone().unwrap(),
                 2,
@@ -296,13 +315,14 @@ async fn a_metadata_only_variant_shares_one_content_hash() -> Result<()> {
     h.scan().await?;
     let db = h.db().await;
 
-    let rows = sqlx::query(
+    let rows = test_sql!(
         "SELECT p.id AS path, d.blake3 AS blake3, d.content_blake3 AS content_blake3,
                 d.title AS title
            FROM pdf_paths p JOIN pdf_documents d ON d.blake3 = p.blake3
           WHERE p.id LIKE 'holodeck/scanned_blueprint%'
-          ORDER BY p.id",
+          ORDER BY p.id"
     )
+    .query()
     .fetch_all(db.pool())
     .await?;
     assert_eq!(rows.len(), 2, "the blueprint and its retitled twin");
@@ -337,7 +357,8 @@ async fn content_hash_is_populated_for_every_parseable_document() -> Result<()> 
     let db = h.db().await;
 
     let missing: i64 =
-        sqlx::query("SELECT COUNT(*) AS c FROM pdf_documents WHERE content_blake3 IS NULL")
+        test_sql!("SELECT COUNT(*) AS c FROM pdf_documents WHERE content_blake3 IS NULL")
+            .query()
             .fetch_one(db.pool())
             .await?
             .get("c");
@@ -349,12 +370,14 @@ async fn content_hash_is_populated_for_every_parseable_document() -> Result<()> 
     // Distinct documents must not collide. The two blueprints share a
     // content hash by design, so the corpus has one fewer content
     // identity than it has documents.
-    let docs: i64 = sqlx::query("SELECT COUNT(*) AS c FROM pdf_documents")
+    let docs: i64 = test_sql!("SELECT COUNT(*) AS c FROM pdf_documents")
+        .query()
         .fetch_one(db.pool())
         .await?
         .get("c");
     let identities: i64 =
-        sqlx::query("SELECT COUNT(DISTINCT content_blake3) AS c FROM pdf_documents")
+        test_sql!("SELECT COUNT(DISTINCT content_blake3) AS c FROM pdf_documents")
+            .query()
             .fetch_one(db.pool())
             .await?
             .get("c");
@@ -372,11 +395,12 @@ async fn identity_columns_are_populated_and_absent_metadata_is_null() -> Result<
     h.scan().await?;
     let db = h.db().await;
 
-    let r = sqlx::query(
+    let r = test_sql!(
         "SELECT d.title, d.author, d.pdf_id_permanent, d.xmp_document_id, d.doc_created_at
            FROM pdf_documents d JOIN pdf_paths p ON p.blake3 = d.blake3
-          WHERE p.id = 'captains_log.pdf'",
+          WHERE p.id = 'captains_log.pdf'"
     )
+    .query()
     .fetch_one(db.pool())
     .await?;
     assert_eq!(
@@ -406,11 +430,12 @@ async fn identity_columns_are_populated_and_absent_metadata_is_null() -> Result<
     // column must come back NULL rather than the scan failing. `title` is
     // deliberately not asserted NULL — pdf-inspector may infer one from the
     // page's largest text, which is a better grid label than nothing.
-    let u = sqlx::query(
+    let u = test_sql!(
         "SELECT d.author, d.pdf_id_permanent, d.xmp_document_id
            FROM pdf_documents d JOIN pdf_paths p ON p.blake3 = d.blake3
-          WHERE p.id = 'engineering/warp_core_manual.pdf'",
+          WHERE p.id = 'engineering/warp_core_manual.pdf'"
     )
+    .query()
     .fetch_one(db.pool())
     .await?;
     assert!(u.get::<Option<String>, _>("pdf_id_permanent").is_none());
@@ -424,19 +449,20 @@ async fn identity_columns_are_populated_and_absent_metadata_is_null() -> Result<
     Ok(())
 }
 
-/// The Ship-of-Theseus case: two distinct content identities that are
-/// the same conceptual document, joinable by the lineage column.
+/// Two revisions of one document: two distinct content identities,
+/// joinable by the lineage column (`xmp_document_id`).
 #[tokio::test(flavor = "multi_thread")]
 async fn revisions_are_distinct_documents_joined_by_lineage() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
     let db = h.db().await;
 
-    let rows = sqlx::query(
+    let rows = test_sql!(
         "SELECT blake3, xmp_instance_id FROM pdf_documents
           WHERE xmp_document_id = 'uuid:enterprise-ncc-1701-d'
-          ORDER BY xmp_instance_id",
+          ORDER BY xmp_instance_id"
     )
+    .query()
     .fetch_all(db.pool())
     .await?;
 
@@ -485,7 +511,8 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
 
     // Row counts must not drift between identical scans.
     let db = h.db().await;
-    let n: i64 = sqlx::query("SELECT COUNT(*) AS c FROM pdf_paths")
+    let n: i64 = test_sql!("SELECT COUNT(*) AS c FROM pdf_paths")
+        .query()
         .fetch_one(db.pool())
         .await?
         .get("c");
@@ -497,14 +524,14 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<()> {
+async fn render_emits_markdown_with_page_anchors_matching_datalib_nodes() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
     let (s, emitted) = h.render().await?;
 
     // Exactly the four renderable documents, and 5 pages between them.
-    // Pinned rather than bounded: every page here is embedded by the qmd
-    // indexer on every full fixture build, so growth should be a deliberate
+    // Pinned rather than bounded: every page here is embedded when the
+    // fixture's search index is built, so growth should be a deliberate
     // edit rather than silent drift.
     assert_eq!(s.converted, 4, "four renderable documents");
     assert_eq!(s.failed, 0);
@@ -518,7 +545,7 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
     // page row's uuid must appear as a section anchor in its markdown,
     // or row→preview navigation silently breaks (see `etl::section`).
     for m in &emitted {
-        let body = std::fs::read_to_string(&m.md_path)?;
+        let body = m.markdown();
         assert!(body.contains("provider: pdf"), "frontmatter missing");
         let page_rows: Vec<_> = m.rows.iter().filter(|r| r.kind == "PDF Page").collect();
         assert!(!page_rows.is_empty(), "a rendered doc must have pages");
@@ -527,12 +554,12 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
                 body.contains(&format!(r#"data-section-uuid="{}""#, r.uuid)),
                 "page row {} has no anchor in {}",
                 r.uuid,
-                m.md_path.display()
+                m.document_uuid
             );
         }
-        // What the grid_index step consumes rides on the emitted
-        // document itself now, not in a file beside the markdown.
-        assert!(!m.rows.is_empty(), "{} projected no rows", m.markdown_uuid);
+        // What the `unified_grid_and_search_index` step consumes rides on the emitted
+        // document itself.
+        assert!(!m.rows.is_empty(), "{} projected no rows", m.document_uuid);
     }
 
     // The two-page v2 log specifically: it is the revision, so it has
@@ -542,7 +569,7 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
         .iter()
         .find(|m| m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 2)
         .expect("the two-page captains log revision should have rendered");
-    let body = std::fs::read_to_string(&v2.md_path)?;
+    let body = join(&v2.sections);
     assert!(body.contains("Deneb IV"), "body text missing");
     assert!(body.contains("Addendum filed"), "v2's second page missing");
 
@@ -553,10 +580,10 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
             m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 1
                 && m.rows
                     .iter()
-                    .any(|r| r.conversation_name.as_deref() == Some("Captain's Log"))
+                    .any(|r| r.name.as_deref() == Some("Captain's Log"))
         })
         .expect("the one-page captains log should have rendered");
-    let body1 = std::fs::read_to_string(&v1.md_path)?;
+    let body1 = join(&v1.sections);
     assert!(
         !body1.contains("Addendum filed"),
         "v1 must not carry v2 content"
@@ -564,12 +591,9 @@ async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<
     Ok(())
 }
 
-/// Regression: each document is written to the file its id names, and
-/// `grid_rows.qmd_path` is that file's *data-root*-relative path,
-/// byte-equal to what `grid_index::apply_one` stores in
-/// `markdowns.md_path`.
+/// Regression: every row a document emits names that document.
 #[tokio::test(flavor = "multi_thread")]
-async fn every_qmd_path_equals_its_markdowns_md_path() -> Result<()> {
+async fn every_row_names_the_document_it_rides_on() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
     let (_, emitted) = h.render().await?;
@@ -579,31 +603,12 @@ async fn every_qmd_path_equals_its_markdowns_md_path() -> Result<()> {
     );
 
     for m in &emitted {
-        assert_eq!(
-            m.md_path,
-            datalib_etl_render::grid_index::doc_md_path(
-                &datalib_etl::layout::render_markdown_root(&h.data_root, STANZA),
-                &m.markdown_uuid,
-            ),
-            "not the file its id names"
-        );
-        // Exactly what `apply_one` does to reach `markdowns.md_path`.
-        let stored_md_path = m
-            .md_path
-            .strip_prefix(&h.data_root)
-            .expect("rendered files must live under the data root")
-            .to_string_lossy()
-            .to_string();
-        assert!(
-            stored_md_path.starts_with(&format!("{STANZA}/render_markdown/")),
-            "md_path {stored_md_path} is not under the stanza's render_markdown tree"
-        );
         assert!(!m.rows.is_empty(), "a rendered doc must emit rows");
         for r in &m.rows {
             assert_eq!(
-                r.qmd_path.as_deref(),
-                Some(stored_md_path.as_str()),
-                "{} row {} points at a different path than its markdown",
+                r.document_uuid.as_deref(),
+                Some(m.document_uuid.as_str()),
+                "{} row {} names a different document",
                 r.kind,
                 r.uuid
             );
@@ -620,7 +625,7 @@ async fn scanned_documents_are_recorded_but_not_rendered() -> Result<()> {
 
     // No emitted document may come from the image-only fixture.
     for m in &emitted {
-        let body = std::fs::read_to_string(&m.md_path)?;
+        let body = m.markdown();
         assert!(
             !body.contains("scanned_blueprint"),
             "the scanned fixture must not render until OCR lands"
@@ -645,16 +650,41 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
 
 async fn problems(h: &Harness) -> Result<Vec<(String, String)>> {
     let db = h.db().await;
-    let rows = sqlx::query_as("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+    let rows = test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+        .query_as()
         .fetch_all(db.pool())
         .await?;
     db.close().await;
     Ok(rows)
 }
 
+/// The rows about one path or listing, without the one summing up the tree.
+async fn problem_keys(h: &Harness) -> Result<Vec<String>> {
+    let rows = problems(h).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| r.0)
+        .filter(|key| !key.starts_with("skipped:documents_without_text:"))
+        .collect())
+}
+
+/// The severity, reason, outcome and sample of the row on this key.
+async fn problem_row(h: &Harness, key: &str) -> Result<Option<(String, String, String, String)>> {
+    let db = h.db().await;
+    let row =
+        test_sql!("SELECT severity, reason, outcome, sample FROM problems WHERE scope_key = ?")
+            .query_as()
+            .bind(key)
+            .fetch_optional(db.pool())
+            .await?;
+    db.close().await;
+    Ok(row)
+}
+
 async fn paths(h: &Harness) -> Result<Vec<String>> {
     let db = h.db().await;
-    let rows = sqlx::query_scalar("SELECT id FROM pdf_paths ORDER BY id")
+    let rows = test_sql!("SELECT id FROM pdf_paths ORDER BY id")
+        .query_scalar()
         .fetch_all(db.pool())
         .await?;
     db.close().await;
@@ -663,7 +693,8 @@ async fn paths(h: &Harness) -> Result<Vec<String>> {
 
 async fn documents(h: &Harness) -> Result<Vec<String>> {
     let db = h.db().await;
-    let rows = sqlx::query_scalar("SELECT blake3 FROM pdf_documents ORDER BY blake3")
+    let rows = test_sql!("SELECT blake3 FROM pdf_documents ORDER BY blake3")
+        .query_scalar()
         .fetch_all(db.pool())
         .await?;
     db.close().await;
@@ -672,7 +703,8 @@ async fn documents(h: &Harness) -> Result<Vec<String>> {
 
 async fn blake3_of(h: &Harness, rel: &str) -> Result<String> {
     let db = h.db().await;
-    let b = sqlx::query_scalar("SELECT blake3 FROM pdf_paths WHERE id = ?")
+    let b = test_sql!("SELECT blake3 FROM pdf_paths WHERE id = ?")
+        .query_scalar()
         .bind(rel)
         .fetch_one(db.pool())
         .await?;
@@ -687,9 +719,13 @@ async fn a_document_that_will_not_identify_is_a_row_until_it_does() -> Result<()
     let h = Harness::on_a_copy();
     h.scan().await?;
     let rows = problems(&h).await?;
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|r| r.0.starts_with("pdf_paths:"))
+        .collect();
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
-        ["record:pdf_paths:holodeck/corrupt.pdf"]
+        ["pdf_paths:holodeck/corrupt.pdf"]
     );
     assert!(rows[0].1.starts_with("classify: "), "{}", rows[0].1);
     assert!(
@@ -704,7 +740,7 @@ async fn a_document_that_will_not_identify_is_a_row_until_it_does() -> Result<()
     )?;
     let s = h.scan().await?;
     assert_eq!(s.errors, 0, "{s:?}");
-    assert_eq!(problems(&h).await?, Vec::<(String, String)>::new());
+    assert_eq!(problem_keys(&h).await?, Vec::<String>::new());
     Ok(())
 }
 
@@ -718,11 +754,8 @@ async fn an_unseen_document_keeps_its_row() -> Result<()> {
     std::fs::remove_file(&corrupt)?;
     std::os::unix::fs::symlink(h.root.join("nowhere.pdf"), &corrupt)?;
     h.scan().await?;
-    let keys: Vec<String> = problems(&h).await?.into_iter().map(|r| r.0).collect();
-    assert_eq!(
-        keys,
-        ["listing:files", "record:pdf_paths:holodeck/corrupt.pdf"]
-    );
+    let keys: Vec<String> = problem_keys(&h).await?;
+    assert_eq!(keys, ["listing:files", "pdf_paths:holodeck/corrupt.pdf"]);
     Ok(())
 }
 
@@ -740,19 +773,16 @@ async fn a_walk_with_errors_drops_no_path() -> Result<()> {
 
     h.scan().await?;
     assert_eq!(paths(&h).await?, before);
-    let keys: Vec<String> = problems(&h).await?.into_iter().map(|r| r.0).collect();
-    assert_eq!(
-        keys,
-        ["listing:files", "record:pdf_paths:holodeck/corrupt.pdf"]
-    );
+    let keys: Vec<String> = problem_keys(&h).await?;
+    assert_eq!(keys, ["listing:files", "pdf_paths:holodeck/corrupt.pdf"]);
 
     std::fs::remove_file(&dead)?;
     h.scan().await?;
     let after = paths(&h).await?;
     assert!(!after.contains(&"engineering/hull_survey.pdf".to_string()));
     assert_eq!(after.len(), before.len() - 1);
-    let keys: Vec<String> = problems(&h).await?.into_iter().map(|r| r.0).collect();
-    assert_eq!(keys, ["record:pdf_paths:holodeck/corrupt.pdf"]);
+    let keys: Vec<String> = problem_keys(&h).await?;
+    assert_eq!(keys, ["pdf_paths:holodeck/corrupt.pdf"]);
     Ok(())
 }
 
@@ -769,6 +799,108 @@ async fn a_file_over_max_bytes_keeps_its_path() -> Result<()> {
     let s = h.scan_with(NOW, Some(1900)).await?;
     assert_eq!(s.too_large, 1, "{s:?}");
     assert_eq!(paths(&h).await?, before);
+    Ok(())
+}
+
+/// A file over `max_bytes` that no scan had read left no row of any kind:
+/// it was only a count in a summary string, so nothing a person sees said
+/// it was missing from the mirror. The warning goes when the limit rises,
+/// when the file shrinks and when the file goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_over_max_bytes_says_so_until_it_is_read() -> Result<()> {
+    const OVER: &str = "files:captains_log_v2.pdf";
+    let h = Harness::on_a_copy();
+
+    // `captains_log_v2.pdf` is the one fixture over 1900 bytes.
+    h.scan_with(NOW, Some(1900)).await?;
+    assert!(
+        !paths(&h)
+            .await?
+            .contains(&"captains_log_v2.pdf".to_string()),
+        "no scan has read it, so nothing else says it is here"
+    );
+    let row = problem_row(&h, OVER).await?.expect("a row for the file");
+    assert_eq!(
+        (row.0.as_str(), row.1.as_str()),
+        ("warning", "over_size_limit")
+    );
+    assert!(row.3.contains("max_bytes"), "{}", row.3);
+
+    let before = h.head().await?;
+    h.scan_with(NOW, Some(1900)).await?;
+    assert_eq!(
+        h.changed_since(&before).await?,
+        ["sync_runs"],
+        "a standing row commits nothing"
+    );
+
+    h.scan_with(NOW, None).await?;
+    assert_eq!(problem_row(&h, OVER).await?, None, "the limit rose");
+
+    h.scan_with(NOW, Some(1900)).await?;
+    assert!(problem_row(&h, OVER).await?.is_some());
+    let small = std::fs::read(h.root.join("captains_log.pdf"))?;
+    assert!(small.len() as u64 <= 1900);
+    std::fs::write(h.root.join("captains_log_v2.pdf"), small)?;
+    h.scan_with(NOW, Some(1900)).await?;
+    assert_eq!(problem_row(&h, OVER).await?, None, "the file shrank");
+
+    std::fs::write(h.root.join("captains_log_v2.pdf"), vec![b' '; 4096])?;
+    h.scan_with(NOW, Some(1900)).await?;
+    assert!(problem_row(&h, OVER).await?.is_some());
+    std::fs::remove_file(h.root.join("captains_log_v2.pdf"))?;
+    h.scan_with(NOW, Some(1900)).await?;
+    assert_eq!(problem_row(&h, OVER).await?, None, "the file is gone");
+    Ok(())
+}
+
+/// A fully scanned document, or one whose fonts do not decode, renders
+/// nothing, so it was absent from search with nothing on any screen to
+/// say so. It is one warning for the whole tree, with a count: a folder
+/// of scans is thousands of documents and should not be thousands of
+/// warnings.
+#[tokio::test(flavor = "multi_thread")]
+async fn documents_that_never_render_are_one_warning_with_a_count() -> Result<()> {
+    async fn unrendered(h: &Harness) -> Result<Vec<String>> {
+        let db = h.db().await;
+        let rows = test_sql!(
+            "SELECT sample FROM problems WHERE scope_key LIKE 'skipped:documents_without_text:%'"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await?;
+        db.close().await;
+        Ok(rows)
+    }
+    let h = Harness::on_a_copy();
+    h.scan().await?;
+
+    let rows = unrendered(&h).await?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].starts_with("2 PDFs "), "{}", rows[0]);
+    assert!(
+        rows[0].contains("holodeck/scanned_blueprint"),
+        "{}",
+        rows[0]
+    );
+
+    let before = h.head().await?;
+    h.scan().await?;
+    assert_eq!(
+        h.changed_since(&before).await?,
+        ["sync_runs"],
+        "a standing row commits nothing"
+    );
+
+    std::fs::remove_file(h.root.join("holodeck/scanned_blueprint_retitled.pdf"))?;
+    h.scan().await?;
+    let rows = unrendered(&h).await?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].starts_with("1 PDF "), "{}", rows[0]);
+
+    std::fs::remove_file(h.root.join("holodeck/scanned_blueprint.pdf"))?;
+    h.scan().await?;
+    assert_eq!(unrendered(&h).await?, Vec::<String>::new());
     Ok(())
 }
 
@@ -795,6 +927,38 @@ async fn a_document_no_path_names_goes() -> Result<()> {
     Ok(())
 }
 
+/// The source's folders are the ones a PDF is in, at any depth: one that
+/// holds only PDFs that never render is one, one that holds no PDF or
+/// nothing at all is not, and one emptied of its PDFs goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_is_one_a_pdf_is_in() -> Result<()> {
+    let h = Harness::on_a_copy();
+    std::fs::create_dir_all(h.root.join("holodeck/programs/empty"))?;
+    std::fs::create_dir_all(h.root.join("sickbay"))?;
+    std::fs::write(h.root.join("sickbay/notes.txt"), b"not a PDF")?;
+    h.scan().await?;
+    let folders = || async {
+        let db = h.db().await;
+        let folders = db.folders().await;
+        db.close().await;
+        folders
+    };
+    assert_eq!(
+        folders().await?,
+        [
+            "archive",
+            "archive/2364",
+            "archive/2364/stardate_41153",
+            "engineering",
+            "holodeck",
+        ]
+    );
+    std::fs::remove_dir_all(h.root.join("engineering"))?;
+    h.scan().await?;
+    assert!(!folders().await?.contains(&"engineering".to_string()));
+    Ok(())
+}
+
 /// A file rewritten under a hash the host cache still vouched for was
 /// classified from its new bytes and filed under the old bytes' hash. The
 /// document is named by the hash of what was read.
@@ -811,10 +975,11 @@ async fn a_document_the_scan_misjudged_is_named_by_what_was_read() -> Result<()>
     let cache = FingerprintCache::open(&h.raw_dir.join("fingerprints.sqlite")).await?;
     cache.restamp_for_test(&path).await?;
     cache.pool().close().await;
-    // Forget the document, so the scan reads the file rather than taking
+    // Delete the document's row, so the scan reads the file rather than taking
     // the stored document for it.
     let db = h.db().await;
-    sqlx::query("DELETE FROM pdf_documents WHERE blake3 = ?")
+    test_sql!("DELETE FROM pdf_documents WHERE blake3 = ?")
+        .query()
         .bind(&old)
         .execute(db.pool())
         .await?;
@@ -851,7 +1016,7 @@ async fn a_document_whose_file_changed_since_the_download_is_a_stand_in() -> Res
     assert_eq!(s.failed, 0);
     let doc = emitted
         .iter()
-        .find(|d| d.bucket_key.as_deref() == Some(hull.as_str()))
+        .find(|d| d.render_unit_key.as_deref() == Some(hull.as_str()))
         .expect("the document is still emitted");
     assert_eq!(doc.rows.len(), 1, "its document row, and no pages");
     assert_eq!(doc.problems.len(), 1);
@@ -862,7 +1027,7 @@ async fn a_document_whose_file_changed_since_the_download_is_a_stand_in() -> Res
         "{}",
         doc.problems[0].sample
     );
-    let page = std::fs::read_to_string(&doc.md_path)?;
+    let page = doc.markdown();
     assert!(
         page.contains("has changed since the last sync read it"),
         "{page}"

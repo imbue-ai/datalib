@@ -8,12 +8,15 @@ import {
   addPackage,
   addSourceApplets,
   entriesOfManifest,
+  homepageLink,
   packageIdFor,
   removePackage,
   updatePackage,
 } from "./packages";
+import { setPackageEntries } from "./catalog";
 import {
   buildSource,
+  insertEntries,
   listPackages,
   listSteps,
   packageDir,
@@ -35,7 +38,7 @@ const MANIFEST: PackageManifest = {
   sources: [
     {
       type: "weather",
-      commands: { ingest: "bin/fetch-weather" },
+      commands: { ingest: { command: "bin/fetch-weather" } },
       wizard: {
         label: "Weather station",
         fields: [{ kind: "text", target: "station", label: "Station", required: true }],
@@ -64,8 +67,7 @@ id = "slack"
 type = "slack"
 
 [[steps]]
-group = "slack"
-function = "ingest"
+id = "slack/ingest"
 `;
 
 describe("addPackage", () => {
@@ -160,7 +162,9 @@ describe("updatePackage and removePackage", () => {
   it("an update runs the command the new version has for each function", () => {
     const v2 = {
       ...MANIFEST,
-      sources: [{ ...MANIFEST.sources[0], commands: { ingest: "bin/weather ingest" } }],
+      sources: [
+        { ...MANIFEST.sources[0], commands: { ingest: { command: "bin/weather ingest" } } },
+      ],
     };
     const next = updatePackage(withSource(added), "weather", lookup(SHA2, v2));
     const ingest = listSteps(next).find((s) => s.id === "sfo/ingest");
@@ -189,8 +193,52 @@ describe("a package source", () => {
       kind: "package",
       wizard: true,
       rendersDocuments: false,
+      canProbe: false,
       package: { id: "weather", version: "1.2.0", dir: DIR },
     });
+  });
+
+  it("offers Check connection when its manifest names a probe", () => {
+    const probing = entriesOfManifest("weather", SHA, {
+      ...MANIFEST,
+      sources: [{ ...MANIFEST.sources[0], probe: "bin/probe-weather" }],
+    })[0];
+    expect(probing.canProbe).toBe(true);
+  });
+
+  it("writes the reads and locks its manifest gives each command, and the lock's entry", () => {
+    const locking = entriesOfManifest("weather", SHA, {
+      ...MANIFEST,
+      locks: { noaa: 3 },
+      sources: [
+        {
+          ...MANIFEST.sources[0],
+          commands: {
+            ingest: { command: "bin/fetch-weather", locks: ["noaa"] },
+            render_markdown: { command: "bin/render-weather", reads: "files" },
+          },
+        },
+      ],
+    })[0];
+    setPackageEntries([locking]);
+    try {
+      const src = buildSource({
+        entry: locking,
+        group: "sfo",
+        name: "SFO",
+        values: { station: "KSFO" },
+        withGroup: true,
+      });
+      const text = insertEntries(pinned, `${src.groupBody}\n\n${src.stepsBody}`);
+      expect(text).toContain('[[locks]]\nname = "noaa"\nslots = 3');
+      const [ingest, render] = text.split("[[steps]]").slice(1);
+      expect(ingest).toContain('locks = ["noaa"]');
+      expect(ingest).not.toContain("reads =");
+      expect(render).toContain('reads = "files"');
+      expect(render).not.toContain("locks =");
+    } finally {
+      setPackageEntries([]);
+    }
   });
 
   it("writes steps that run the package's command from its directory", () => {
@@ -215,7 +263,10 @@ describe("a package source", () => {
       sources: [
         {
           ...MANIFEST.sources[0],
-          commands: { ...MANIFEST.sources[0].commands, render_time_series: "bin/weather-ts" },
+          commands: {
+            ...MANIFEST.sources[0].commands,
+            render_time_series: { command: "bin/weather-ts" },
+          },
         },
       ],
     })[0];
@@ -227,5 +278,29 @@ describe("a package source", () => {
     );
     expect(index?.inputs).toEqual(["sfo/render_time_series"]);
     expect(setTimeSeriesStep(CONFIG, "sfo", "weather", entry.package)).toBe(CONFIG);
+  });
+});
+
+describe("a package's homepage", () => {
+  it("is linked only when it is an https page", () => {
+    expect(homepageLink("https://github.com/alice/datalib-weather")).toBe(
+      "https://github.com/alice/datalib-weather",
+    );
+    for (const h of [
+      "javascript:alert(1)",
+      "JavaScript:alert(1)",
+      " javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "http://github.com/alice/datalib-weather",
+      "file:///etc/passwd",
+      "datalib:group/weather",
+      "//attacker.example/",
+      "github.com/alice/datalib-weather",
+      "",
+      null,
+      undefined,
+    ]) {
+      expect(homepageLink(h), String(h)).toBeNull();
+    }
   });
 });

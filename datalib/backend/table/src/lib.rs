@@ -4,9 +4,9 @@
 //! Its own crate, with `sqlx` as its only dependency, because both
 //! schema families (`datalib_schema`'s render tables and `app_schema`'s
 //! server tables) implement it and every provider's *download* side
-//! needs it. Left in `datalib_schema`, this fifty-line trait was the
-//! only thing making downloaders rebuild when a `grid_rows` column
-//! moved. Keep the dependency list empty but for `sqlx`.
+//! needs it. In `datalib_schema`, this fifty-line trait would make every
+//! downloader rebuild when a `datalib_nodes` column moved. Keep the
+//! dependency list empty but for `sqlx`.
 
 use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
@@ -53,4 +53,33 @@ pub trait BulkUpsertable: Sync {
         &'q self,
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments>;
+}
+
+/// `INSERT INTO <table> (<id>, <typed columns>)` and how many columns it
+/// names: the head of a multi-row insert of `T`, each row bound by
+/// [`BulkUpsertable::bind_into`].
+pub fn insert_head<T: BulkUpsertable>() -> (String, usize) {
+    let mut cols = String::from(T::ID_COLUMN);
+    for c in T::TYPED_COLUMNS {
+        cols.push_str(", ");
+        cols.push_str(c);
+    }
+    (
+        format!("INSERT INTO {} ({})", T::TABLE, cols),
+        1 + T::TYPED_COLUMNS.len(),
+    )
+}
+
+/// `INSERT INTO <table> (<id>, <typed columns>) VALUES (?, …)`, one `?`
+/// per column the row struct declares, for [`BulkUpsertable::bind_into`].
+pub fn insert_sql<T: BulkUpsertable>() -> String {
+    let (head, n) = insert_head::<T>();
+    let mut placeholders = String::with_capacity(n * 3);
+    for i in 0..n {
+        if i > 0 {
+            placeholders.push_str(", ");
+        }
+        placeholders.push('?');
+    }
+    format!("{head} VALUES ({placeholders})")
 }

@@ -2,14 +2,14 @@
 //! API answers them, into one raw table per kind.
 //!
 //! A run is two parts. The workspace's small lists — teams, people,
-//! states, labels, cycles, projects, milestones, initiatives — are read
-//! whole every run: a few requests, and the only way to see the
-//! progress series Linear recomputes without moving a record's
-//! `updatedAt`. Then the big ones — issues with their history,
+//! states, labels, project statuses, cycles, projects, milestones,
+//! initiatives — are read whole every run: a few requests, and the only
+//! way to see the progress series Linear recomputes without moving a
+//! record's `updatedAt`. Then the big ones — issues with their history,
 //! comments, documents, project updates, attachments — are each walked
 //! newest first over what no earlier run has covered (`walk`), so a run
-//! after the first reads only what changed. INGEST.md has the whole
-//! account.
+//! after the first reads only what changed. INGEST.md has the
+//! details.
 
 pub mod client;
 pub mod db;
@@ -22,7 +22,6 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use datalib_etl::download_problems::RunProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -53,6 +52,8 @@ pub struct FetchOptions {
     pub progress: datalib_etl::progress::Progress,
     pub control: datalib_etl::control::DownloadControl,
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -64,6 +65,7 @@ impl FetchOptions {
             progress: datalib_etl::progress::Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
             sealer: None,
+            now: IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -310,7 +312,7 @@ impl Ctx<'_> {
         records: &[Value],
         s: &mut FetchSummary,
     ) -> Result<()> {
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let n = db::write(tx, kind, records, Stamp::FirstSeen, &now).await?;
         s.workspace += n;
@@ -458,7 +460,7 @@ impl Ctx<'_> {
             self.rest_of_history(issue, cursor, &mut history).await?;
         }
 
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let n = db::write(tx, w.kind, &changed, Stamp::Fetched, &now).await?;
         for r in &changed {
@@ -519,17 +521,15 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 pub async fn fetch_with(api: &dyn Api, opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         download(api, opts, found)
     })
     .await
 }
 
 async fn download(api: &dyn Api, opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let db = opts.db.clone();
-    let run_config = json!({ "teams": opts.sync.teams, "projects": opts.sync.projects });
-    let run = DownloadRun::start(db.pool(), &run_config).await?;
     let mut ctx = Ctx {
         api,
         opts: &opts,
@@ -538,19 +538,9 @@ async fn download(api: &dyn Api, opts: FetchOptions, found: RunProblems) -> Resu
     };
     let mut s = FetchSummary::default();
     let result = phases(&mut ctx, &mut s).await;
-    // What failed may have struck between two writes that belong
-    // together, so it is rolled back; the batch frees the store's one
-    // connection either way before the run's record is written.
-    let Ctx { writes, .. } = ctx;
-    let result = match result {
-        Ok(()) => writes.finish().await,
-        Err(e) => {
-            drop(writes);
-            Err(e)
-        }
-    };
+    let result = ctx.writes.finish_or_roll_back(result).await;
     s.requests = api.requests();
-    run.finish(&result, &s).await;
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 
@@ -566,9 +556,11 @@ async fn phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     if nothing_yet && matches!(ended.0, LinearError::Unauthorized(_)) {
         return Err(
             anyhow::Error::new(Upstream::CredentialRefused).context(format!(
-                "Linear refused the credential: {}. Sign in again with \
-             `latchkey auth browser linear`.",
-                ended.0
+                "Linear refused the credential: {}. {}.",
+                ended.0,
+                datalib_etl_web::latchkey::sign_in_advice(
+                    "Sign in again with `latchkey auth browser linear`"
+                )
             )),
         );
     }
@@ -581,11 +573,19 @@ async fn phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
                 ended.0
             ),
         ),
-        _ => RunProblem::phase(
+        LinearError::RateLimited(_) => RunProblem::phase(
             "rate_limit",
             format!(
-                "Linear's hourly request budget ran out, so the run stopped; the next run \
-                 carries on from where this one got to: {}",
+                "Linear's rate limit refused a request without saying how long to wait, so \
+                 the run stopped; the next run carries on from where this one got to: {}",
+                ended.0
+            ),
+        ),
+        _ => RunProblem::phase(
+            "gave_up",
+            format!(
+                "Linear kept failing, so the run stopped; the next run carries on from where \
+                 this one got to: {}",
                 ended.0
             ),
         ),

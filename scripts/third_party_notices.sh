@@ -2,8 +2,9 @@
 #
 # Assemble the third-party license notices a release has to carry, into
 # one `licenses/` directory beside the binaries. MIT, BSD and Apache all
-# require the copyright notice to travel with a binary distribution;
-# this is how it travels. The release tarball gets it from
+# require the copyright notice to travel with a binary distribution,
+# the embedding model's Apache 2.0 license included; this is how they
+# travel. The release tarball gets it from
 # .github/workflows/release.yml, the .app from datalib/tauri/stage-runtime.sh
 # (under Contents/Resources/licenses/), and scripts/stage_runtime.sh
 # calls it for a checkout-staged runtime.
@@ -23,17 +24,31 @@
 #   emoji-data/             the MIT license of iamcal/emoji-data, whose
 #                           Slack shortcode table datalib-step embeds
 #                           (third-party/emoji-data)
+#   gemma/NOTICE            the Apache 2.0 notice of EmbeddingGemma 2,
+#                           the embedding model the binaries
+#                           fetch on first use and the docker image carries
+#                           (third-party/embedding_models/NOTICE)
 #   latchkey-garmin/        the MIT license of the Garmin latchkey plugin
 #                           datalib-http embeds (third-party/latchkey-garmin)
+#   llama.cpp/              the MIT licenses of llama.cpp and of llamafile's
+#                           matrix kernels, and the notices of the two hashes
+#                           its multimodal library vendors (xxHash, BSD-2;
+#                           rotate-bits, MIT), which datalib-step links to
+#                           embed (third-party/llama_cpp)
 #   node/LICENSE            the notice of the Node runtime the binaries
 #                           fetch on first use (runtime.manifest)
 #
-# The last six come out of Bazel (//third-party:bundled_licenses and
+# The last eight come out of Bazel (//third-party:bundled_licenses and
 # //datalib/ui:dist), and so does cargo-about itself (a pinned release,
 # //third-party/cargo-about). It needs `cargo` on PATH and fetches crate
-# sources itself, so it needs the network on a cold machine. The qmd and latchkey trees in the runtime asset keep
-# each package's own LICENSE file inside node_modules and are not
-# repeated here.
+# sources itself, so it needs the network on a cold machine.
+#
+# Not here, because they travel with what they cover: the latchkey and
+# modal trees in the runtime asset keep each package's own LICENSE file
+# inside node_modules (modal's own, which its npm package lacks, is
+# `modal/<version>/LICENSE`), and NVIDIA's licenses and our CUDA notice
+# are in the CUDA module's and cuBLAS's archives
+# (scripts/release/stage_cuda.sh).
 
 set -euo pipefail
 
@@ -88,16 +103,30 @@ cp -L "$bin/datalib/ui/dist/THIRD_PARTY_NOTICES.md" "$dest/ui-bundle.md"
 chmod -R u+w "$dest"
 
 log "cargo about generate (datalib/backend)"
+about_log="$(mktemp)"
+trap 'rm -f "$about_log"' EXIT
+about_status=0
 (cd "$repo_root/datalib/backend" && "$cargo_about" about generate --locked --workspace \
-    --fail -c about.toml about.hbs -o "$dest/rust-crates.md" >&2)
+    --fail -c about.toml about.hbs -o "$dest/rust-crates.md" >&2) 2>"$about_log" \
+    || about_status=$?
+cat "$about_log" >&2
+(( about_status == 0 )) || fail "cargo about exited ${about_status}"
+# A crate's file that no longer matches its clarification in about.toml
+# is only a warning to cargo-about, which then prints the bare license
+# templates in place of that crate's notices.
+if grep -q 'failed to validate all files specified in clarification' "$about_log"; then
+    fail "a clarification in datalib/backend/about.toml no longer matches its crate's files: read the new file, then update its checksum"
+fi
 
 cat > "$dest/README.md" <<'EOF'
 # Third-party notices
 
-datalib is MIT-licensed (LICENSE at the root of the repository). It
+Datalib is MIT-licensed (LICENSE at the root of the repository). It
 ships with third-party software under permissive licenses that ask for
 their copyright notices to travel with binary distributions. This
-directory is those notices.
+directory is those notices, and the notice of its embedding model,
+EmbeddingGemma 2 (Apache 2.0), which the binaries fetch on first use and
+the docker image carries (`gemma/NOTICE`).
 
 | file | covers |
 |---|---|
@@ -106,15 +135,21 @@ directory is those notices.
 | `curl-impersonate/` | `curl-impersonate`: curl-impersonate, curl, BoringSSL, nghttp2, nghttp3, ngtcp2, brotli, zstd, zlib |
 | `doltlite/` | DoltLite (Apache-2.0), the SQLite fork linked into every binary; SQLite itself is public domain |
 | `emoji-data/` | emoji-data (MIT), whose table of Slack's emoji names `datalib-step` embeds |
+| `gemma/NOTICE` | EmbeddingGemma 2 (Apache 2.0), the embedding model search by meaning loads |
 | `latchkey-garmin/` | latchkey-garmin (MIT), the latchkey plugin `datalib-http` embeds and installs for Garmin |
+| `llama.cpp/` | llama.cpp and ggml (MIT), llamafile's matrix kernels (MIT, Mozilla), and xxHash (BSD-2) and rotate-bits (MIT) from its multimodal library, which `datalib-step` links to embed text and images |
 | `node/LICENSE` | the Node.js runtime `runtime.manifest` names, fetched on first use |
 
 The runtime asset itself carries the same Node notice beside its
-binary, and the `qmd` and `latchkey` package trees in it carry each
-package's own license file inside `node_modules/`.
+binary. The `latchkey` and `modal` package trees in it carry each
+package's own license file inside `node_modules/`, but for `modal`
+itself, whose npm package has none: its Apache-2.0 license is
+`modal/<version>/LICENSE`. The CUDA module and cuBLAS, which only the
+x86_64 Linux build uses, carry NVIDIA's licenses and Datalib's CUDA
+notice in their own `licenses/`.
 EOF
 
-for f in README.md rust-crates.md ui-bundle.md doltlite/LICENSE.md emoji-data/LICENSE node/LICENSE curl-impersonate/LICENSE-curl latchkey-garmin/LICENSE; do
+for f in README.md rust-crates.md ui-bundle.md doltlite/LICENSE.md emoji-data/LICENSE gemma/NOTICE node/LICENSE curl-impersonate/LICENSE-curl latchkey-garmin/LICENSE llama.cpp/LICENSE llama.cpp/LICENSE-llamafile-sgemm llama.cpp/LICENSE-rotate-bits llama.cpp/LICENSE-xxhash; do
     [[ -s "$dest/$f" ]] || fail "missing or empty: $dest/$f"
 done
 log "notices assembled at $dest"

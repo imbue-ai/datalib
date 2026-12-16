@@ -8,21 +8,21 @@
 use std::path::Path;
 
 use datalib_etl_slack::ingest::schema_raw::slack_message_key;
-use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb};
+use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{record_call, History};
 use serde_json::{json, Value};
 
 use crate::support::{fetch_into, msg, record_general, stored_ts, Tree};
+use datalib_sql::test_sql;
 
 /// Far enough back that `refresh_window_days: WHOLE_CHANNEL_DAYS` covers
 /// every message here, so the window pass re-walks the whole channel.
 ///
 /// Deliberately in the 10-digit-epoch era. Slack timestamps are compared
-/// as *strings* throughout this provider — in the window bounds and in the
-/// `ts BETWEEN` the prune issues — so a `since` before 2001-09-09 sorts
-/// above every real message ("946..." > "17...") and the window silently
-/// matches nothing. Every genuine Slack ts is 10 digits, so this only ever
-/// bites a fixture; it cost an afternoon here, hence the note.
+/// as *strings* in the prune's `ts >= ? AND ts < ?`, so a `since` before
+/// 2001-09-09 sorts above every real message ("946..." > "17...") and the
+/// window silently matches nothing. Every genuine Slack ts is 10 digits,
+/// so this only ever bites a fixture.
 const SINCE: &str = "2020-01-01";
 const TS_A: &str = "1700000000.000000";
 const TS_B: &str = "1700000100.000000";
@@ -58,7 +58,7 @@ fn write_cold_start_with_thread(api: &Path) {
     record_call(
         api,
         "conversations.replies",
-        json!({"channel": "C1", "ts": TS_A, "limit": "200"}),
+        json!({"channel": "C1", "ts": TS_A, "limit": MESSAGES_PER_PAGE}),
         json!({"ok": true, "has_more": false, "messages": [
             thread_root(),
             {"ts": TS_REPLY_1, "user": "U1", "text": "shields holding", "thread_ts": TS_A},
@@ -68,12 +68,13 @@ fn write_cold_start_with_thread(api: &Path) {
     .unwrap();
 }
 
-/// The version the `TS_A` thread is held at: the newest reply its last
-/// whole read was for, in the thread's sidecar.
-async fn recorded_latest_reply(out: &Path) -> Option<String> {
+/// The version the `TS_A` thread is held at: the newest reply and the
+/// reply count its last whole read was for, in the thread's sidecar.
+async fn recorded_version(out: &Path) -> Option<String> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
     let held: Option<Option<String>> =
-        sqlx::query_scalar("SELECT held_version FROM threads_bookkeeping WHERE id = ?")
+        test_sql!("SELECT held_version FROM threads_bookkeeping WHERE id = ?")
+            .query_scalar()
             .bind(slack_message_key("T1", "C1", TS_A))
             .fetch_optional(db.pool())
             .await
@@ -255,8 +256,8 @@ async fn a_rewalked_window_keeps_the_replies_of_a_thread_it_lists() {
         "history never lists a reply, so a reply's absence from it says nothing",
     );
     assert_eq!(
-        recorded_latest_reply(&t.out).await.as_deref(),
-        Some(TS_REPLY_2),
+        recorded_version(&t.out).await,
+        Some(format!("{TS_REPLY_2}/2")),
         "the thread is recorded as current through a reply that is still stored",
     );
 }
@@ -285,7 +286,7 @@ async fn a_thread_root_missing_from_a_rewalked_window_takes_its_replies() {
         vec![TS_B.to_string(), TS_C.to_string()],
         "the replies of a deleted root go with it",
     );
-    assert_eq!(recorded_latest_reply(&t.out).await, None);
+    assert_eq!(recorded_version(&t.out).await, None);
 }
 
 /// A window that takes two pages is judged a page at a time: each page
@@ -301,7 +302,7 @@ async fn a_window_of_two_pages_deletes_page_by_page() {
     write_cold_start(&t.api);
     write_nothing_new(&t.api);
     let window = json!({"channel": "C1", "include_all_metadata": "true", "inclusive": "true",
-                        "limit": "200", "oldest": SINCE_TS, "latest": TS_C});
+                        "limit": MESSAGES_PER_PAGE, "oldest": SINCE_TS, "latest": TS_C});
     record_call(
         &t.api,
         "conversations.history",

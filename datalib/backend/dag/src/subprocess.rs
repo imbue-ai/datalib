@@ -8,11 +8,19 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use process_wrap::tokio::{CommandWrap, ProcessGroup};
-use serde::Deserialize;
+use rustix::process::{Pid, Signal};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::events::{Event, EventSink, LogLevel, Stream};
+use crate::problems_relay::{self, Relay};
 use crate::step::{ArtifactState, FailureKind, StepCtx, StepError, StepOutcome};
+use datalib_step_problems::Ended;
+use datalib_step_protocol::env::{
+    DATALIB_DAG_ATTEMPT, DATALIB_DAG_CHANGED_INPUTS, DATALIB_DAG_DATA_ROOT,
+    DATALIB_DAG_FAILED_INPUTS, DATALIB_DAG_INPUTS, DATALIB_DAG_PARAMS, DATALIB_DAG_STEP,
+    DATALIB_READS,
+};
+use datalib_step_protocol::{Covered, Line, Problem};
 
 /// Where a step finds the runner's pipe, named to the child in
 /// `datalib_parent_watch::ENV_VAR`. Deliberately not stdin: a step is an
@@ -20,122 +28,76 @@ use crate::step::{ArtifactState, FailureKind, StepCtx, StepError, StepOutcome};
 /// immediate end-of-file would block forever on a pipe nobody writes to.
 const PARENT_PIPE_FD: libc::c_int = 3;
 
-pub const ENV_STEP: &str = datalib_env::DATALIB_DAG_STEP;
-/// The run this invocation belongs to — the id every row of
-/// `system/runs/runs.sqlite` carries — and which attempt of this
-/// invocation it is: 1 for the first, counting up only as the runner
-/// retries a failure. A step started again later in the same run starts
-/// at 1 again. Stamp them into anything you write that should be
-/// joinable back to the run.
-pub const ENV_RUN_ID: &str = datalib_env::DATALIB_DAG_RUN_ID;
-pub const ENV_ATTEMPT: &str = datalib_env::DATALIB_DAG_ATTEMPT;
-/// The step's group id, its group's `type`, and its function — the two
-/// halves the step id is composed from, plus the type. Only set for a
-/// step declared under a `[[groups]]` entry; `ENV_GROUP_TYPE` only when
-/// the group declares a type.
-pub const ENV_GROUP: &str = datalib_env::DATALIB_DAG_GROUP;
-pub const ENV_GROUP_TYPE: &str = datalib_env::DATALIB_DAG_GROUP_TYPE;
-/// Under a diff group only: the group named by its `source` and that
-/// group's `type` — whose raw store the step reads, and which renderer
-/// it runs. Set by the loader in the step's `env` rather than by the
-/// runner, so they are fingerprinted like any other env entry.
-pub const ENV_SOURCE_GROUP: &str = datalib_env::DATALIB_DAG_SOURCE_GROUP;
-pub const ENV_SOURCE_GROUP_TYPE: &str = datalib_env::DATALIB_DAG_SOURCE_GROUP_TYPE;
-pub const ENV_FUNCTION: &str = datalib_env::DATALIB_DAG_FUNCTION;
-pub const ENV_DATA_ROOT: &str = datalib_env::DATALIB_DAG_DATA_ROOT;
-pub const ENV_INPUTS: &str = datalib_env::DATALIB_DAG_INPUTS;
-pub const ENV_CHANGED_INPUTS: &str = datalib_env::DATALIB_DAG_CHANGED_INPUTS;
-/// `StepCtx::reads` as a JSON object: input path → version.
-pub const ENV_READS: &str = datalib_env::DATALIB_READS;
-/// Run-wide pinned timestamp (RFC 3339), set by the runner on every
-/// step so all stamped outputs agree. Steps that record times should
-/// prefer it over sampling their own clock.
-pub const ENV_NOW: &str = datalib_env::DATALIB_DAG_NOW;
-/// Appended, with the part to empty (`store`), by `datalib-dag --reset`:
-/// the step does no work but empty that part, commit and exit. The runner
-/// then forgets the step ever succeeded, so the next run does its work
-/// from the start. A verb rides on argv rather than in the environment so
-/// that a command which does not know it refuses it instead of running.
-pub const RESET_FLAG: &str = "--reset";
-/// Appended by a launch after an upgrade, to a step that takes it
-/// (`StepSpec::migrates`): the step brings what it wrote to this build's
-/// shape where it can do that in place, fetches nothing, and says in its
-/// outcome when it cannot (`needs_rerun`).
-pub const MIGRATE_FLAG: &str = "--migrate";
-/// Appended by `datalib-dag --compact`, to a step that takes it
-/// (`StepSpec::compacts`): the step folds history nothing reads into fewer
-/// commits, gives back the disk it held, and runs nothing else.
-pub const COMPACT_FLAG: &str = "--compact";
-/// Seconds between a step's checkpoints, at most — see
-/// `config::CheckpointCadence`.
-pub const ENV_CHECKPOINT_CADENCE: &str = datalib_env::DATALIB_DAG_CHECKPOINT_CADENCE;
-/// How much a render reads at once — see `config::RenderPages`.
-pub const ENV_RENDER_PAGES: &str = datalib_env::DATALIB_DAG_RENDER_PAGES;
-
-/// The flag a step's params arrive on: the path of a JSON file holding
-/// the entry's `params` subtree. A file rather than an argument because
-/// params carry tokens, and argv is readable by every user on the
-/// machine; the file is created `0600` and removed when the step exits.
-pub const PARAMS_FILE_FLAG: &str = "--params-file";
-
-/// Where the runner puts those files, under the data root.
-pub const PARAMS_DIR_REL_PATH: &str = "system/params";
-
-/// Write `json` to a fresh owner-only file under `<data_root>/system/params`.
-/// The file lives as long as the returned handle.
-pub fn write_params_file(
-    data_root: &std::path::Path,
-    step_id: &str,
-    json: &str,
-) -> anyhow::Result<tempfile::NamedTempFile> {
-    use std::io::Write;
-    let dir = data_root.join(PARAMS_DIR_REL_PATH);
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder
-        .create(&dir)
-        .with_context(|| format!("create {}", dir.display()))?;
-    // `tempfile` creates with `O_EXCL` and mode 0600, so the file is
-    // never readable by anyone else, not even between create and write.
-    let mut file = tempfile::Builder::new()
-        .prefix(&format!("{}.", step_id.replace('/', "_")))
-        .suffix(".json")
-        .tempfile_in(&dir)
-        .with_context(|| format!("create a params file in {}", dir.display()))?;
-    file.write_all(json.as_bytes())
-        .and_then(|()| file.flush())
-        .with_context(|| format!("write {}", file.path().display()))?;
-    Ok(file)
+/// The verb `datalib-pipeline compact` sends (`--compact` or `--collect`), to a step whose
+/// program takes it: the step gives back disk its store holds and runs
+/// nothing else (`step_protocol.md` § Compact and collect). Collecting
+/// keeps every commit; compacting also folds away the history nothing
+/// reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shrink {
+    Collect,
+    Compact,
 }
 
-/// The final stdout line a subprocess step may emit.
-#[derive(Debug, Default, Deserialize)]
+impl Shrink {
+    /// The verb a compaction or a collection runs its steps with to give
+    /// back disk.
+    pub fn for_job(kind: datalib_supervisor_store::store::JobKind) -> Option<Shrink> {
+        use datalib_supervisor_store::store::JobKind;
+        match kind {
+            JobKind::Compact => Some(Shrink::Compact),
+            JobKind::Collect => Some(Shrink::Collect),
+            JobKind::Reset | JobKind::Purge | JobKind::Prepare => None,
+        }
+    }
+
+    pub fn verb(self) -> datalib_config::Verb {
+        match self {
+            Shrink::Collect => datalib_config::Verb::Collect,
+            Shrink::Compact => datalib_config::Verb::Compact,
+        }
+    }
+}
+
+/// A step's `outcome` line, with each output's path checked.
+#[derive(Debug, Default)]
 struct WireOutcome {
-    #[serde(default)]
     outputs: Vec<WireArtifactState>,
-    /// A `--migrate` answer: what this step wrote is in a shape it cannot
-    /// reach in place, so it has to run again.
-    #[serde(default)]
     needs_rerun: bool,
-    /// Set (with a non-zero exit) to classify the failure.
-    #[serde(default)]
+    store_bytes: Option<crate::step::StoreBytes>,
+    warnings: Vec<String>,
     failure: Option<FailureKind>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 struct WireArtifactState {
     path: crate::ArtifactPath,
     version: Option<String>,
-    #[serde(default)]
     rows: Option<u64>,
 }
 
 impl WireOutcome {
+    fn read(outcome: datalib_step_protocol::Outcome) -> anyhow::Result<WireOutcome> {
+        let outputs = outcome
+            .outputs
+            .into_iter()
+            .map(|o| {
+                Ok(WireArtifactState {
+                    path: crate::ArtifactPath::parse(&o.path)?,
+                    version: o.version,
+                    rows: o.rows,
+                })
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(WireOutcome {
+            outputs,
+            needs_rerun: outcome.needs_rerun,
+            store_bytes: outcome.store_bytes,
+            warnings: outcome.warnings,
+            failure: outcome.failure,
+        })
+    }
+
     fn into_outputs(self, sink: &Arc<dyn EventSink>, step: &str) -> Vec<ArtifactState> {
         let mut out = Vec::with_capacity(self.outputs.len());
         for row in self.outputs {
@@ -166,10 +128,28 @@ impl WireOutcome {
     }
 }
 
+/// `DATALIB_STEP_SANDBOX`, read once per process; the first read logs a
+/// warning when it turns the holds off.
+fn holds() -> Result<datalib_step_sandbox::Holds, String> {
+    static HOLDS: std::sync::OnceLock<Result<datalib_step_sandbox::Holds, String>> =
+        std::sync::OnceLock::new();
+    HOLDS
+        .get_or_init(|| {
+            let holds = datalib_step_sandbox::Holds::from_env();
+            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+                tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
+            }
+            holds
+        })
+        .clone()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_subprocess(
     argv: &[String],
     env: &BTreeMap<String, String>,
     params: Option<&str>,
+    network: datalib_config::Network,
     extra_env: &BTreeMap<String, String>,
     attempt: u32,
     ctx: &StepCtx,
@@ -182,47 +162,44 @@ pub(crate) async fn run_subprocess(
         .ok_or_else(|| internal(anyhow::anyhow!("empty argv")))?;
     let inputs: Vec<&str> = ctx.inputs.iter().map(|a| a.as_str()).collect();
     let changed: Vec<&str> = ctx.changed_inputs.iter().map(|a| a.as_str()).collect();
-    // Held until the child has exited: dropping it deletes the file.
-    let params_file = match params {
-        Some(json) => {
-            Some(write_params_file(&ctx.data_root, &ctx.step_id, json).map_err(internal)?)
-        }
-        None => None,
-    };
+    let failed: Vec<&str> = ctx.failed_inputs.iter().map(|a| a.as_str()).collect();
     // A relative path with a `/` in it (a package's program) is relative
     // to the data root, the child's working directory; joined here so it
     // does not depend on how the platform resolves one.
-    let mut cmd = if prog.contains('/') && Path::new(prog).is_relative() {
-        tokio::process::Command::new(ctx.data_root.join(prog))
+    let program = if prog.contains('/') && Path::new(prog).is_relative() {
+        ctx.data_root.join(prog).into_os_string()
     } else {
-        tokio::process::Command::new(prog)
+        prog.into()
     };
+    let outer = datalib_step_sandbox::Outer::from_env();
+    let holds = holds().map_err(|e| internal(anyhow::anyhow!(e)))?;
+    let hold =
+        tokio::task::spawn_blocking(move || datalib_step_sandbox::Hold::new(network, outer, holds))
+            .await
+            .context("start the step's sandbox")
+            .and_then(|held| held.context("start the step's sandbox"))
+            .map_err(internal)?;
+    let (program, args) = hold.argv(program, args);
+    let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
+    hold.apply(cmd.as_std_mut());
     // Before the run's and the step's own `env`, so either may turn it back on.
     #[cfg(target_os = "macos")]
     cmd.env(datalib_env::MALLOC_LARGE_CACHE, "0");
-    if let Some(f) = &params_file {
-        cmd.arg(PARAMS_FILE_FLAG).arg(f.path());
-    }
-    for (key, value) in [
-        (ENV_GROUP, &ctx.group),
-        (ENV_GROUP_TYPE, &ctx.group_type),
-        (ENV_FUNCTION, &ctx.function),
-    ] {
-        match value {
-            Some(v) => cmd.env(key, v),
-            // Unset for a step outside any group, even if the runner's own
-            // environment carries one.
-            None => cmd.env_remove(key),
-        };
-    }
-    cmd.env(ENV_STEP, &ctx.step_id)
-        .env(ENV_ATTEMPT, attempt.to_string())
-        .env(ENV_DATA_ROOT, &ctx.data_root)
-        .env(ENV_INPUTS, inputs.join("\n"))
-        .env(ENV_CHANGED_INPUTS, changed.join("\n"))
+    match params {
+        Some(json) => cmd.env(DATALIB_DAG_PARAMS, json),
+        // Unset for a step with no params, even if the runner's own
+        // environment carries one.
+        None => cmd.env_remove(DATALIB_DAG_PARAMS),
+    };
+    cmd.env(DATALIB_DAG_STEP, &ctx.step_id)
+        .env(DATALIB_DAG_ATTEMPT, attempt.to_string())
+        .env(DATALIB_DAG_DATA_ROOT, &ctx.data_root)
+        .env(DATALIB_DAG_INPUTS, inputs.join("\n"))
+        .env(DATALIB_DAG_CHANGED_INPUTS, changed.join("\n"))
+        .env(DATALIB_DAG_FAILED_INPUTS, failed.join("\n"))
         .env(
-            ENV_READS,
+            DATALIB_READS,
             serde_json::to_string(&ctx.reads).expect("a string map is JSON"),
         )
         // Run-wide env from the runner (PATH with binary_dir
@@ -236,6 +213,10 @@ pub(crate) async fn run_subprocess(
         // If the runner dies (or a step future is dropped), don't
         // leave an orphaned download running.
         .kill_on_drop(true);
+    let named = params
+        .map(datalib_step_protocol::env::env_vars_named_in)
+        .unwrap_or_default();
+    datalib_env::inherit_only(cmd.as_std_mut(), datalib_env::Child::Step, &named);
 
     // Every step is handed the runner's pipe, and reading EOF on it is
     // how a step notices a runner that died without running any code — a
@@ -280,15 +261,14 @@ pub(crate) async fn run_subprocess(
     }
     // Its own process group, so a signal aimed at the step reaches what
     // the step spawned. A step is often a wrapper around something else
-    // — `embed` runs qmd's embedding under node — and a `kill(pid)` the step
+    // — a download runs `latchkey curl` under node — and a `kill(pid)` the step
     // does not forward leaves that grandchild running after the runner
-    // is gone. The cost is that a terminal's Ctrl-C no longer reaches
-    // steps directly, which changes nothing: `interrupt_children` is
-    // how the runner forwards it, and always was.
+    // is gone. The cost is that a terminal's Ctrl-C does not reach
+    // steps directly: the loop stops each one instead.
     //
     // `ProcessGroup::leader()` makes the step its group's leader, so the
     // group's id *is* the step's pid — which is what lets
-    // `signal_children` reach a whole step from a pid alone. Its child
+    // `kill_child_groups` reach a whole step from a pid alone. Its child
     // wrapper also reaps the rest of the group after the step exits,
     // which a bare `setpgid` does not.
     let mut child = CommandWrap::from(cmd)
@@ -296,6 +276,31 @@ pub(crate) async fn run_subprocess(
         .spawn()
         .with_context(|| format!("spawn {prog:?}"))
         .map_err(internal)?;
+    let report = crate::network_attempts::record(
+        ctx.data_root.clone(),
+        ctx.step_id.clone(),
+        crate::problems_relay::run_now(extra_env),
+        sink.clone(),
+    );
+    // Dropped when this function returns, once the step has exited.
+    let _watch = match hold.watch(report) {
+        Ok(watch) => Some(watch),
+        Err(e) => {
+            sink.emit(&Event::Log {
+                step: ctx.step_id.clone(),
+                level: LogLevel::Error,
+                msg: format!(
+                    "cannot watch the step's sandbox, so what it refuses goes unreported: {e}"
+                ),
+                ts: None,
+                stream: None,
+                target: Some("datalib_dag::subprocess".into()),
+                thread: None,
+                fields: None,
+            });
+            None
+        }
+    };
     let _pid_guard = child.id().map(RegisteredChild::new);
     let memory = child
         .id()
@@ -303,7 +308,7 @@ pub(crate) async fn run_subprocess(
     // Aborted once the step has exited and its pipes have closed. Not at
     // the exit alone: a child the step left behind is still in the group,
     // holding stderr, and the drain below waits on it. While any member is
-    // alive the group's id cannot be reused, so a rung reaches only them.
+    // alive the group's id cannot be reused, so a signal reaches only them.
     let stop_task = child.id().map(|pid| {
         let mut stop = ctx.stop.clone();
         tokio::spawn(async move {
@@ -319,7 +324,7 @@ pub(crate) async fn run_subprocess(
     let stderr = child.stderr().take().expect("stderr piped");
 
     // Drain stderr concurrently: every line is forwarded onto the
-    // event stream (so child chatter — tracing output, qmd noise — is
+    // event stream (so child chatter — tracing output, a tool's noise — is
     // captured somewhere instead of discarded), and a short tail is
     // kept for the error message on failure. stderr is where commands
     // put ordinary progress chatter, so the default level is `info`;
@@ -339,54 +344,80 @@ pub(crate) async fn run_subprocess(
     });
 
     let mut outcome: Option<WireOutcome> = None;
+    let mut needs_files = Vec::new();
+    let mut relay = Relay::new(ctx.data_root.clone(), &ctx.step_id, extra_env, sink.clone());
     let mut lines = BufReader::new(stdout).lines();
-    while let Some(line) = lines.next_line().await.map_err(|e| internal(e.into()))? {
+    loop {
+        // `next_line` is cancel safe, so a lull can write what is waiting
+        // without losing the line being read.
+        let next = if relay.has_pending() {
+            match tokio::time::timeout(problems_relay::FLUSH_AFTER, lines.next_line()).await {
+                Ok(next) => next,
+                Err(_) => {
+                    relay.flush().await;
+                    continue;
+                }
+            }
+        } else {
+            lines.next_line().await
+        };
+        let Some(line) = next.map_err(|e| internal(e.into()))? else {
+            break;
+        };
         if line.trim().is_empty() {
             continue;
         }
-        match serde_json::from_str::<serde_json::Value>(&line) {
-            Ok(v) if v.get("event").and_then(|e| e.as_str()) == Some("outcome") => {
-                match serde_json::from_value::<WireOutcome>(v) {
-                    Ok(w) => outcome = Some(w),
-                    Err(e) => {
-                        return Err(internal(anyhow::anyhow!(
-                            "step {}: malformed outcome line {line:?}: {e}",
-                            ctx.step_id
-                        )))
-                    }
-                }
+        match read_stdout_line(&ctx.step_id, &line) {
+            StdoutLine::Outcome(w) => outcome = Some(w),
+            StdoutLine::MalformedOutcome(e) => {
+                relay.finish(None).await;
+                return Err(internal(anyhow::anyhow!(
+                    "step {}: malformed outcome line {line:?}: {e}",
+                    ctx.step_id
+                )));
             }
-            Ok(v) => match serde_json::from_value::<Event>(v) {
-                // Forward, re-tagged with the authoritative id.
-                Ok(ev) => {
-                    match &ev {
-                        // A checkpoint goes to the scheduler, not to the
-                        // event stream: it is the one event that changes
-                        // what the runner does next, and the scheduler
-                        // emits it once it has recorded it -- the same
-                        // path an in-process step's seal takes, so a seal
-                        // is announced once whichever kind of step made
-                        // it. Forwarding it here as well put every
-                        // subprocess seal on the stream twice, and the
-                        // Manage screen counted four for a download that
-                        // made two.
-                        Event::Checkpoint { version, rows, .. } => {
-                            match rows {
-                                Some(n) => ctx.checkpoint_rows(version, *n),
-                                None => ctx.checkpoint(version),
-                            }
-                            continue;
-                        }
-                        Event::Capabilities { streams_output, .. } => {
-                            ctx.declare_streams_output(*streams_output)
-                        }
-                        _ => {}
-                    }
-                    sink.emit(&retag(ev, &ctx.step_id))
-                }
-                Err(_) => sink.emit(&unwrap_line(&ctx.step_id, Stream::Stdout, &line)),
+            StdoutLine::Problem(p) => relay.take_problem(p).await,
+            StdoutLine::NeedsFile(file) => {
+                sink.emit(&Event::from_step(
+                    &ctx.step_id,
+                    datalib_step_protocol::Event::NeedsFile(file.clone()),
+                ));
+                needs_files.push(file);
+            }
+            StdoutLine::Covered(c) => relay.take_covered(c),
+            // A checkpoint goes to the scheduler, not to the event stream:
+            // it is the one event that changes what the runner does next,
+            // and the scheduler emits it once it has recorded it, as it
+            // does an in-process step's seal. Forwarded here too, each
+            // seal would be on the stream twice.
+            StdoutLine::Event(Event::Checkpoint { version, rows, .. }) => match rows {
+                Some(n) => ctx.checkpoint_rows(&version, n),
+                None => ctx.checkpoint(&version),
             },
-            Err(_) => sink.emit(&unwrap_line(&ctx.step_id, Stream::Stdout, &line)),
+            StdoutLine::Event(ev) => {
+                match &ev {
+                    // A capability is only ever claimed: an event that
+                    // carries just a `version` leaves streaming as it was.
+                    Event::Capabilities {
+                        streams_output: true,
+                        ..
+                    } => ctx.declare_streams_output(true),
+                    // Charted as the step's own series, and counted
+                    // against the queue the runner keeps for it.
+                    Event::Metric {
+                        name,
+                        labels,
+                        value,
+                        ..
+                    } if name == datalib_metrics::READ => {
+                        if let Some(from) = labels.get("from") {
+                            ctx.read_from(from, (*value).max(0) as u64);
+                        }
+                    }
+                    _ => {}
+                }
+                sink.emit(&ev)
+            }
         }
     }
 
@@ -411,18 +442,28 @@ pub(crate) async fn run_subprocess(
     if let Some(t) = stop_task {
         t.abort();
     }
+    relay
+        .finish(Some(if status.success() {
+            Ended::Succeeded
+        } else {
+            Ended::Short
+        }))
+        .await;
 
     if status.success() {
         let w = outcome.unwrap_or_default();
         Ok(StepOutcome {
             needs_rerun: w.needs_rerun,
+            store_bytes: w.store_bytes,
+            warnings: w.warnings.clone(),
+            needs_files,
             outputs: w.into_outputs(sink, &ctx.step_id),
             exit: Some(status.into()),
         })
     } else {
         let w = outcome.unwrap_or_default();
         // One that ignored its SIGINT and was killed says nothing, but it
-        // still ended because it was asked to.
+        // still ended because the runner stopped it.
         let asked = if ctx.stop.is_requested() {
             FailureKind::Cancelled
         } else {
@@ -547,24 +588,12 @@ impl ErrorTail {
     }
 }
 
-/// Keys of tracing-subscriber's JSON envelope that become columns of the
-/// event rather than entries in `fields`. Everything else the envelope
-/// carries — `filename`, `line_number`, `spans` — stays in `fields`.
-const ENVELOPE_LIFTED: &[&str] = &[
-    "timestamp",
-    "level",
-    "target",
-    "threadId",
-    "threadName",
-    "fields",
-];
-
 /// A forwarded line from either pipe. Structured tracing output is
-/// unwrapped ([`parse_envelope`]) so nothing downstream parses an
+/// unwrapped ([`datalib_step_protocol::parse_envelope`]) so nothing downstream parses an
 /// envelope out of a string; everything else — progress bars, plain
 /// chatter — is the line itself at `info`.
 fn unwrap_line(step: &str, stream: Stream, line: &str) -> Event {
-    match parse_envelope(line) {
+    match datalib_step_protocol::parse_envelope(line) {
         Some(e) => Event::Log {
             step: step.to_string(),
             level: e.level,
@@ -588,148 +617,54 @@ fn unwrap_line(step: &str, stream: Stream, line: &str) -> Event {
     }
 }
 
-/// One line of structured tracing output taken apart: its message,
-/// severity, target, thread and timestamp, and the rest of what it
-/// carried as `fields`. The gateway reads an applet's stderr with it too.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Envelope {
-    pub level: LogLevel,
-    pub msg: String,
-    pub ts: Option<String>,
-    pub target: Option<String>,
-    pub thread: Option<String>,
-    pub fields: Option<serde_json::Map<String, serde_json::Value>>,
+/// What the runner does with one line of a step's stdout.
+#[derive(Debug)]
+enum StdoutLine {
+    /// For the event stream, with the step's real id.
+    Event(Event),
+    Problem(Problem),
+    Covered(Covered),
+    Outcome(WireOutcome),
+    /// An `outcome` line that does not read, which fails the step.
+    MalformedOutcome(String),
+    NeedsFile(datalib_step_protocol::NeededFile),
 }
 
-/// `None` for a line that is not a JSON object with a `level` —
-/// tracing-subscriber's JSON format, or a Python step's logging.
-pub fn parse_envelope(line: &str) -> Option<Envelope> {
-    let Ok(serde_json::Value::Object(mut env)) = serde_json::from_str::<serde_json::Value>(line)
-    else {
-        return None;
-    };
-    let level_word = env.get("level").and_then(|l| l.as_str())?;
-    // tracing-subscriber spells the level in capitals; `warning` is
-    // what a Python step's logging module writes.
-    let level = match level_word.to_ascii_lowercase().as_str() {
-        "warning" => LogLevel::Warn,
-        word => LogLevel::parse(word).unwrap_or(LogLevel::Info),
-    };
-    let string_at = |key: &str| env.get(key).and_then(|v| v.as_str()).map(str::to_string);
-    let ts = string_at("timestamp");
-    let target = string_at("target");
-    // The name when the subscriber recorded one ("tokio-runtime-worker",
-    // "run-store"), else the id ("ThreadId(7)").
-    let thread = string_at("threadName").or_else(|| string_at("threadId"));
-    let mut fields = match env.remove("fields") {
-        Some(serde_json::Value::Object(f)) => f,
-        _ => serde_json::Map::new(),
-    };
-    // `message` is the ordinary case; `event` is what the providers use
-    // for their structured "this happened" records, which have no prose
-    // at all — the event name is the sentence.
-    let msg = ["message", "event"]
-        .iter()
-        .find_map(|k| {
-            fields
-                .remove(*k)
-                .and_then(|v| v.as_str().map(str::to_string))
-        })
-        .unwrap_or_else(|| line.to_string());
-    // A line bridged from the `log` crate carries `log.file`,
-    // `log.line`, `log.module_path` and `log.target` beside the
-    // envelope's own `filename`, `line_number` and `target`.
-    fields.retain(|k, _| !k.starts_with("log."));
-    for (k, v) in env {
-        if !ENVELOPE_LIFTED.contains(&k.as_str()) {
-            fields.entry(k).or_insert(v);
-        }
-    }
-    Some(Envelope {
-        level,
-        msg,
-        ts,
-        target,
-        thread,
-        fields: (!fields.is_empty()).then_some(fields),
-    })
-}
-
-fn retag(ev: Event, id: &str) -> Event {
-    let id = id.to_string();
-    match ev {
-        Event::StepStart {
-            attempt, builtin, ..
-        } => Event::StepStart {
-            step: id,
-            attempt,
-            builtin,
-        },
-        Event::StepFinish {
-            status,
-            error,
-            exit_code,
-            signal,
+/// A line that names no event, or one that does not read as the event
+/// it names, is kept as a log line. A `problem`, `covered` or `needs_file`
+/// line that does not read is said at `error`, since what it reported is
+/// lost.
+fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
+    match datalib_step_protocol::read_line(line) {
+        Ok(Line::Event {
+            event: datalib_step_protocol::Event::NeedsFile(file),
             ..
-        } => Event::StepFinish {
-            step: id,
-            status,
-            error,
-            exit_code,
-            signal,
+        }) => StdoutLine::NeedsFile(file),
+        Ok(Line::Event { event, .. }) => StdoutLine::Event(Event::from_step(step, event)),
+        Ok(Line::Problem(p)) => StdoutLine::Problem(p),
+        Ok(Line::Covered(c)) => StdoutLine::Covered(c),
+        Ok(Line::Outcome(o)) => match WireOutcome::read(o) {
+            Ok(w) => StdoutLine::Outcome(w),
+            Err(e) => StdoutLine::MalformedOutcome(e.to_string()),
         },
-        Event::PassEnd {
-            exit_code, signal, ..
-        } => Event::PassEnd {
-            step: id,
-            exit_code,
-            signal,
+        Ok(Line::Text) => StdoutLine::Event(unwrap_line(step, Stream::Stdout, line)),
+        Err(m) => match m.event.as_str() {
+            "outcome" => StdoutLine::MalformedOutcome(m.error),
+            "problem" | "covered" | "needs_file" => StdoutLine::Event(Event::Log {
+                step: step.to_string(),
+                level: LogLevel::Error,
+                msg: format!(
+                    "a {} line that does not read ({}): {line}",
+                    m.event, m.error
+                ),
+                ts: None,
+                stream: Some(Stream::Stdout),
+                target: Some("datalib_dag::problems_relay".into()),
+                thread: None,
+                fields: None,
+            }),
+            _ => StdoutLine::Event(unwrap_line(step, Stream::Stdout, line)),
         },
-        Event::Checkpoint { version, rows, .. } => Event::Checkpoint {
-            step: id,
-            version,
-            rows,
-        },
-        Event::Capabilities { streams_output, .. } => Event::Capabilities {
-            step: id,
-            streams_output,
-        },
-        Event::ProgressLength { total, .. } => Event::ProgressLength { step: id, total },
-        Event::ProgressInc { delta, .. } => Event::ProgressInc { step: id, delta },
-        Event::ProgressMessage { msg, .. } => Event::ProgressMessage { step: id, msg },
-        Event::Metric {
-            name,
-            labels,
-            value,
-            ..
-        } => Event::Metric {
-            step: id,
-            name,
-            labels,
-            value,
-        },
-        Event::Log {
-            level,
-            msg,
-            ts,
-            stream,
-            target,
-            thread,
-            fields,
-            ..
-        } => Event::Log {
-            step: id,
-            level,
-            msg,
-            ts,
-            stream,
-            target,
-            thread,
-            fields,
-        },
-        Event::Hint { msg, .. } => Event::Hint { step: id, msg },
-        // through unmodified rather than inventing a policy.
-        ev @ (Event::RunSummary { .. } | Event::RunPlan { .. }) => ev,
     }
 }
 
@@ -759,13 +694,6 @@ impl Drop for RegisteredChild {
     }
 }
 
-/// SIGINT every running step and what it spawned, so each exits
-/// `stopped`.
-pub fn interrupt_children() {
-    #[cfg(unix)]
-    signal_children(libc::SIGINT);
-}
-
 /// SIGKILL every running step and what it spawned. For the exits
 /// `std::process::exit` takes, where no `kill_on_drop` runs: a step that
 /// ignored its SIGINT must not outlive the runner, holding its store
@@ -777,11 +705,11 @@ pub fn interrupt_children() {
 /// the only one.
 pub fn kill_children() {
     #[cfg(unix)]
-    signal_children(libc::SIGKILL);
+    kill_child_groups();
 }
 
 #[cfg(unix)]
-fn signal_children(signal: libc::c_int) {
+fn kill_child_groups() {
     let pids: Vec<u32> = CHILD_PIDS
         .lock()
         .unwrap()
@@ -789,30 +717,29 @@ fn signal_children(signal: libc::c_int) {
         .map(|s| s.iter().copied().collect())
         .unwrap_or_default();
     for pid in pids {
-        signal_group(pid, signal);
+        signal_group(pid, Signal::KILL);
     }
 }
 
-/// What a stopped step is sent, and how long after the previous rung:
+/// What a stopped step is sent, and how long after the previous signal:
 /// SIGINT at once, so it stops at its next consistent point
 /// (`step_protocol.md` § Signals), and SIGKILL once `grace` has passed,
 /// for one that ignored it. Both to the group, so what the step spawned
 /// goes too.
-fn stop_ladder(grace: std::time::Duration) -> [(std::time::Duration, libc::c_int); 2] {
+fn stop_ladder(grace: std::time::Duration) -> [(std::time::Duration, Signal); 2] {
     [
-        (std::time::Duration::ZERO, libc::SIGINT),
-        (grace, libc::SIGKILL),
+        (std::time::Duration::ZERO, Signal::INT),
+        (grace, Signal::KILL),
     ]
 }
 
 /// The step's process *group*, not the step: `spawn` gives each one a
 /// group of its own, so its id is the step's pid and this reaches
 /// whatever the step spawned as well as the step.
-fn signal_group(pid: u32, signal: libc::c_int) {
-    // Safety: plain kill(2) with a valid signal; racing a just-exited
-    // group is benign (ESRCH).
-    unsafe {
-        libc::kill(-(pid as libc::pid_t), signal);
+fn signal_group(pid: u32, signal: Signal) {
+    // A group that has just exited answers ESRCH, which says nothing new.
+    if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(group, signal);
     }
 }
 
@@ -821,9 +748,11 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::graph::Graph;
-    use crate::scheduler::{Runner, StepStatus};
+    use crate::scheduler::Runner;
     use crate::step::{StepRun, StepSpec};
+    use crate::Graph;
+    use datalib_config::Verb;
+    use datalib_supervisor_store::run_state::RunState;
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Event>>);
@@ -834,10 +763,284 @@ mod tests {
     }
 
     fn sh(script: &str) -> StepRun {
-        StepRun::Subprocess {
+        StepRun::Subprocess(datalib_step_graph::Command {
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
             env: BTreeMap::new(),
             params: None,
+            network: datalib_config::Network::Any,
+        })
+    }
+
+    #[derive(Clone, Default)]
+    struct Printed(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Printed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn json(event: &Event) -> serde_json::Value {
+        serde_json::to_value(event).unwrap()
+    }
+
+    /// Everything a step can print through `datalib_step_protocol`
+    /// reaches the runner as what it says, filed under the step's real
+    /// id, and none of it as a plain log line.
+    #[test]
+    fn every_line_the_protocol_crate_prints_reaches_the_runner_as_itself() {
+        use datalib_step_protocol as wire;
+        let printed = Printed::default();
+        let out = wire::Emitter::to_writer("whatever the step says", printed.clone());
+        out.metric("rows_upserted_total", &[("table", "messages")], 1234)
+            .unwrap();
+        out.metric("queued", &[], 17).unwrap();
+        out.progress_length(Some(42)).unwrap();
+        out.progress_length(None).unwrap();
+        out.progress_inc(1).unwrap();
+        out.progress_message("page 3").unwrap();
+        out.log(wire::LogLevel::Warn, "careful").unwrap();
+        let fields = serde_json::json!({"page": 3}).as_object().unwrap().clone();
+        out.event(&wire::Event::Log {
+            level: wire::LogLevel::Trace,
+            msg: "hello".into(),
+            ts: Some("2364-04-11T10:00:00+01:00".into()),
+            target: Some("me::fetch".into()),
+            thread: Some("worker".into()),
+            fields: Some(fields.clone()),
+        })
+        .unwrap();
+        out.hint("sign in again").unwrap();
+        out.checkpoint("v1", Some(3)).unwrap();
+        out.checkpoint("v2", None).unwrap();
+        out.capabilities(true, None).unwrap();
+        out.capabilities(false, Some("ae2d52f0".into())).unwrap();
+        let problem = wire::Problem {
+            sample: "HTTP 404".into(),
+            ..wire::Problem::new(
+                wire::problems::Stage::Fetch,
+                wire::problems::ScopeKind::Entity,
+                "messages:1",
+                wire::problems::Outcome::Dropped,
+                wire::problems::Reason::FetchFailed,
+            )
+        };
+        out.problem(&problem).unwrap();
+        let needed = wire::NeededFile {
+            from: wire::FileSource::Huggingface,
+            repo: "o/m".into(),
+            revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71".into(),
+            file: "m.gguf".into(),
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".into(),
+        };
+        out.needs_file(&needed).unwrap();
+        let covered = [
+            wire::Covered::All,
+            wire::Covered::Listings,
+            wire::Covered::Records {
+                table: "messages".into(),
+                all_but: Some(vec!["2".into()]),
+                only: None,
+            },
+            wire::Covered::Files {
+                under: "notes".into(),
+                all_but: None,
+            },
+        ];
+        for c in &covered {
+            out.covered(c).unwrap();
+        }
+        out.outcome(&wire::Outcome {
+            outputs: vec![
+                wire::Output {
+                    rows: Some(5),
+                    ..wire::Output::versioned("g/out", "v3")
+                },
+                wire::Output {
+                    path: "g/out".into(),
+                    version: None,
+                    rows: None,
+                },
+            ],
+            needs_rerun: true,
+            store_bytes: Some(wire::StoreBytes {
+                before: 10,
+                after: 4,
+            }),
+            warnings: vec!["`x` does nothing".into()],
+            failure: Some(FailureKind::Incomplete),
+        })
+        .unwrap();
+
+        let text = String::from_utf8(printed.0.lock().unwrap().clone()).unwrap();
+        let mut read = text.lines().map(|l| read_stdout_line("g/out", l));
+        let step = || "g/out".to_string();
+        let log =
+            |level, msg: &str, ts: Option<&str>, target: Option<&str>, thread, fields| Event::Log {
+                step: step(),
+                level,
+                msg: msg.into(),
+                ts: ts.map(str::to_string),
+                stream: None,
+                target: target.map(str::to_string),
+                thread,
+                fields,
+            };
+        let events = [
+            Event::Metric {
+                step: step(),
+                name: "rows_upserted_total".into(),
+                labels: BTreeMap::from([("table".into(), "messages".into())]),
+                value: 1234,
+            },
+            Event::Metric {
+                step: step(),
+                name: "queued".into(),
+                labels: BTreeMap::new(),
+                value: 17,
+            },
+            Event::ProgressLength {
+                step: step(),
+                total: Some(42),
+            },
+            Event::ProgressLength {
+                step: step(),
+                total: None,
+            },
+            Event::ProgressInc {
+                step: step(),
+                delta: 1,
+            },
+            Event::ProgressMessage {
+                step: step(),
+                msg: "page 3".into(),
+            },
+            log(LogLevel::Warn, "careful", None, None, None, None),
+            log(
+                LogLevel::Trace,
+                "hello",
+                Some("2364-04-11T10:00:00+01:00"),
+                Some("me::fetch"),
+                Some("worker".into()),
+                Some(fields),
+            ),
+            Event::Hint {
+                step: step(),
+                msg: "sign in again".into(),
+            },
+            Event::Checkpoint {
+                step: step(),
+                version: "v1".into(),
+                rows: Some(3),
+            },
+            Event::Checkpoint {
+                step: step(),
+                version: "v2".into(),
+                rows: None,
+            },
+            Event::Capabilities {
+                step: step(),
+                streams_output: true,
+                version: None,
+            },
+            Event::Capabilities {
+                step: step(),
+                streams_output: false,
+                version: Some("ae2d52f0".into()),
+            },
+        ];
+        for want in &events {
+            match read.next() {
+                Some(StdoutLine::Event(got)) => assert_eq!(json(&got), json(want)),
+                other => panic!("wanted {want:?}, read {other:?}"),
+            }
+        }
+        match read.next() {
+            Some(StdoutLine::Problem(got)) => assert_eq!(got, problem),
+            other => panic!("wanted the problem, read {other:?}"),
+        }
+        match read.next() {
+            Some(StdoutLine::NeedsFile(got)) => assert_eq!(got, needed),
+            other => panic!("wanted the needed file, read {other:?}"),
+        }
+        for want in covered {
+            match read.next() {
+                Some(StdoutLine::Covered(got)) => assert_eq!(got, want),
+                other => panic!("wanted {want:?}, read {other:?}"),
+            }
+        }
+        match read.next() {
+            Some(StdoutLine::Outcome(w)) => {
+                assert!(w.needs_rerun);
+                assert_eq!(w.store_bytes.map(|b| (b.before, b.after)), Some((10, 4)));
+                assert_eq!(w.warnings, ["`x` does nothing"]);
+                assert_eq!(w.failure, Some(FailureKind::Incomplete));
+                let outputs: Vec<_> = w
+                    .outputs
+                    .iter()
+                    .map(|o| (o.path.as_str().to_string(), o.version.clone(), o.rows))
+                    .collect();
+                assert_eq!(
+                    outputs,
+                    [
+                        ("g/out".to_string(), Some("v3".to_string()), Some(5)),
+                        ("g/out".to_string(), None, None),
+                    ]
+                );
+            }
+            other => panic!("wanted the outcome, read {other:?}"),
+        }
+        assert!(read.next().is_none());
+    }
+
+    /// A line that is not one a step may print is kept as a log line:
+    /// plain text, an event the protocol does not have (the runner's own
+    /// reports of a step among them), and a known event that does not
+    /// read. An outcome that does not read, a bad output path included,
+    /// fails the step.
+    #[test]
+    fn a_line_a_step_may_not_print_is_kept_as_its_text() {
+        for line in [
+            "plain chatter",
+            r#"{"event":"no_such_event","step":"s"}"#,
+            r#"{"event":"step_finish","step":"s","status":"succeeded"}"#,
+            r#"{"event":"progress_inc","delta":1}"#,
+        ] {
+            match read_stdout_line("g/out", line) {
+                StdoutLine::Event(Event::Log {
+                    level: LogLevel::Info,
+                    msg,
+                    stream: Some(Stream::Stdout),
+                    ..
+                }) => assert_eq!(msg, line),
+                other => panic!("{line}: {other:?}"),
+            }
+        }
+        match read_stdout_line("g/out", r#"{"event":"problem","stage":"fetch"}"#) {
+            StdoutLine::Event(Event::Log {
+                level: LogLevel::Error,
+                msg,
+                ..
+            }) => assert!(
+                msg.starts_with("a problem line that does not read"),
+                "{msg}"
+            ),
+            other => panic!("{other:?}"),
+        }
+        for line in [
+            r#"{"event":"outcome","failure":"bored"}"#,
+            r#"{"event":"outcome","outputs":[{"path":"a/../b","version":"v"}]}"#,
+        ] {
+            assert!(
+                matches!(
+                    read_stdout_line("g/out", line),
+                    StdoutLine::MalformedOutcome(_)
+                ),
+                "{line}"
+            );
         }
     }
 
@@ -845,8 +1048,7 @@ mod tests {
     /// sending anything.
     #[cfg(unix)]
     fn alive(pid: libc::pid_t) -> bool {
-        // Safety: plain kill(2) with the null signal.
-        unsafe { libc::kill(pid, 0) == 0 }
+        Pid::from_raw(pid).is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
     }
 
     /// Wait for what the next assertion is about, so a hang names what
@@ -904,16 +1106,84 @@ mod tests {
         );
     }
 
+    async fn problem_keys(root: &Path) -> Vec<String> {
+        datalib_step_problems::read(&datalib_step_problems::file_of(root, "g/out"))
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|r| r.scope_key)
+            .collect()
+    }
+
+    async fn run_sh(root: &Path, script: &str) {
+        let g = Graph::build(vec![StepSpec::new("g/out", sh(script))]).unwrap();
+        let _ = Runner::new(root.to_path_buf()).run(&g).await;
+    }
+
+    /// A step that sends `problem` and `covered` lines gets its
+    /// `problems.sqlite` written by the runner: a run that succeeds and
+    /// covered everything leaves exactly what it found; a run that failed
+    /// takes nothing away; a step that sends no problem line is left alone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_runner_keeps_the_problems_a_step_sends() {
+        let root = tempfile::tempdir().unwrap();
+        let p = |key: &str| {
+            format!(
+                r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"{key}","severity":"warning","outcome":"dropped","reason":"fetch_failed","sample":"404"}}'"#
+            )
+        };
+        let all = r#"echo '{"event":"covered","kind":"all"}'"#;
+        run_sh(root.path(), &format!("{}\n{}\n{all}", p("t:1"), p("t:2"))).await;
+        assert_eq!(problem_keys(root.path()).await, ["t:1", "t:2"]);
+
+        run_sh(root.path(), &format!("{}\n{all}", p("t:2"))).await;
+        assert_eq!(problem_keys(root.path()).await, ["t:2"]);
+
+        run_sh(root.path(), &format!("{all}\nexit 1")).await;
+        assert_eq!(problem_keys(root.path()).await, ["t:2"], "a failed run");
+
+        run_sh(root.path(), "true").await;
+        assert_eq!(problem_keys(root.path()).await, ["t:2"], "said nothing");
+    }
+
+    /// A problem is in the file while its step is still running: the step
+    /// below waits, after sending it, until the test has read it there.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_problem_is_in_the_file_while_its_step_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = root.path().join("seen");
+        let script = format!(
+            r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"t:1","severity":"error","outcome":"dropped","reason":"fetch_failed"}}'
+               i=0; while [ ! -e '{}' ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done"#,
+            seen.display()
+        );
+        let path = root.path().to_path_buf();
+        let run = tokio::spawn(async move { run_sh(&path, &script).await });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while problem_keys(root.path()).await.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the problem never reached the file while the step ran"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!run.is_finished(), "the step was still running");
+        std::fs::write(&seen, "").unwrap();
+        run.await.unwrap();
+    }
+
     /// A signal aimed at a step reaches what the step spawned, because
     /// the runner gives each step a process group of its own and
-    /// `signal_children` signals the group. Without it a `qmd embed`
+    /// `kill_child_groups` signals the group. Without it a `latchkey curl`
     /// outlived the app that started it: the step never forwarded the
     /// signal, and nothing else ever signals a step.
     ///
-    /// The kill below is `signal_children`'s exact call. If a step were
-    /// left in the runner's own group there would be no group whose id
-    /// is the step's pid, the kill would be ESRCH, and the grandchild
-    /// would still be running when the deadline passed.
+    /// The kill below is `kill_child_groups`'s call. If a step were left in
+    /// the runner's own group there would be no group whose id is the
+    /// step's pid, the kill would be ESRCH, and the grandchild would
+    /// still be running when the deadline passed.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_signal_to_a_step_reaches_what_the_step_spawned() {
@@ -951,8 +1221,7 @@ mod tests {
         let grandchild = pid("grandchild.pid").unwrap();
         assert!(alive(grandchild), "the spawned child should be running");
 
-        // Safety: plain kill(2) on the group the runner just created.
-        unsafe { libc::kill(-step, libc::SIGKILL) };
+        signal_group(step as u32, Signal::KILL);
 
         until("the step's own child to go with it", || !alive(grandchild)).await;
         let _ = runner.await;
@@ -988,7 +1257,7 @@ mod tests {
         let mut runner = Runner::new(root.path()).stop_on(stop_rx);
         runner
             .lock_slots
-            .insert(crate::supervisor::locks::NETWORK.into(), 1);
+            .insert(datalib_config::locks::NETWORK.into(), 1);
         let round = tokio::spawn(async move { runner.run(&g).await });
 
         let count = || std::fs::read_dir(&started).unwrap().count();
@@ -1001,18 +1270,50 @@ mod tests {
             .unwrap();
 
         assert_eq!(count(), 1, "only the first source ever started");
-        let cancelled = StepStatus::Failed {
-            kind: FailureKind::Cancelled,
-        };
-        for id in ["a/raw", "b/raw", "a/rendered"] {
-            assert_eq!(rep.step(id).status, cancelled, "{id}: {rep:#?}");
+        // The request stays open, for whoever runs the loop next.
+        assert!(rep.steps.is_empty(), "{rep:#?}");
+        let first = ["a/raw", "b/raw"]
+            .into_iter()
+            .find(|id| started.join(&id[..1]).exists())
+            .unwrap();
+        assert_eq!(
+            last_outcome(root.path(), first).await.as_deref(),
+            Some("stopped")
+        );
+        for id in ["a/raw", "b/raw", "a/rendered"]
+            .into_iter()
+            .filter(|&id| id != first)
+        {
+            assert_eq!(last_outcome(root.path(), id).await, None, "{id} never ran");
         }
+    }
+
+    /// How the loop's record says `step` last ended; `None` for one that
+    /// never ran.
+    async fn last_outcome(root: &std::path::Path, step: &str) -> Option<String> {
+        let record = crate::supervisor::recorded::saved_state(root).await;
+        Some(
+            record
+                .steps
+                .get(step)?
+                .last_invocation
+                .as_ref()?
+                .status
+                .clone(),
+        )
+    }
+
+    /// The version the loop's record keeps for what `step` writes.
+    async fn recorded_version(root: &std::path::Path, step: &str) -> String {
+        let record = crate::supervisor::recorded::saved_state(root).await;
+        record.steps[step].version.clone().expect("a version")
     }
 
     /// A stopped step that ignores its SIGINT is killed once the grace is
     /// up, with what it spawned, and recorded as stopped. Without the
-    /// second rung a step like this held its store, and the loop waited
-    /// on it, for as long as it cared to run.
+    /// SIGKILL after the grace a step like this would keep its store
+    /// open, and the loop would wait on it, for as long as it cared to
+    /// run.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_step_deaf_to_its_stop_is_killed_after_the_grace() {
@@ -1048,17 +1349,15 @@ mod tests {
         .await;
         let child = grandchild().unwrap();
         stop.send(true).unwrap();
-        let rep = tokio::time::timeout(std::time::Duration::from_secs(20), round)
+        tokio::time::timeout(std::time::Duration::from_secs(20), round)
             .await
             .expect("the kill ended the round")
             .unwrap()
             .unwrap();
 
         assert_eq!(
-            rep.step("g/deaf").status,
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled
-            }
+            last_outcome(root.path(), "g/deaf").await.as_deref(),
+            Some("stopped")
         );
         until("the step's child to go with it", || !alive(child)).await;
     }
@@ -1102,23 +1401,21 @@ mod tests {
         .await;
         let child = grandchild().unwrap();
         stop.send(true).unwrap();
-        let rep = tokio::time::timeout(std::time::Duration::from_secs(20), round)
+        tokio::time::timeout(std::time::Duration::from_secs(20), round)
             .await
             .expect("the round waited on the step's leftover child")
             .unwrap()
             .unwrap();
 
         assert_eq!(
-            rep.step("g/leaver").status,
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled
-            }
+            last_outcome(root.path(), "g/leaver").await.as_deref(),
+            Some("stopped")
         );
         until("the leftover child to be killed", || !alive(child)).await;
     }
 
     /// A step is told the version of each input it was started against, as
-    /// the runner recorded it — which is how the qmd index versions itself
+    /// the runner recorded it — which is how the search index versions itself
     /// by what it indexed.
     #[tokio::test]
     async fn a_step_is_told_the_versions_it_was_started_against() {
@@ -1145,58 +1442,47 @@ mod tests {
             reads,
             BTreeMap::from([(
                 "src/raw".to_string(),
-                rep.step("src/raw").outputs[0].1.clone()
+                recorded_version(root.path(), "src/raw").await
             )])
         );
         assert!(reads["src/raw"].ends_with(":v7"), "{reads:?}");
     }
 
-    /// Params reach the child as a file only its owner can read, named
-    /// on `--params-file`, and the file is gone once the step exits.
+    /// Params reach the child as JSON in `DATALIB_DAG_PARAMS`, and
+    /// nothing is appended to its argv for them; a step with none sees
+    /// the variable unset.
     #[tokio::test]
-    async fn params_arrive_in_an_owner_only_file_that_does_not_outlive_the_step() {
+    async fn params_arrive_in_the_environment_and_nothing_rides_on_argv() {
         let root = tempfile::tempdir().unwrap();
-        let spec = StepSpec::new(
-            "p/out",
-            StepRun::Subprocess {
-                argv: vec![
-                    "/bin/sh".into(),
-                    "-c".into(),
-                    // `$0` is the script name; the runner appends the
-                    // flag and the path after it, so they land in $1 $2.
-                    r#"
-                        mkdir -p p/out
-                        [ "$1" = "--params-file" ] || exit 3
-                        stat -f '%Lp' "$2" > p/out/mode.txt 2>/dev/null || stat -c '%a' "$2" > p/out/mode.txt
-                        cp "$2" p/out/params.json
-                    "#
-                    .into(),
-                    "sh".into(),
-                ],
-                env: BTreeMap::new(),
-                params: Some(r#"{"token":"s3cret"}"#.into()),
-            },
-        );
-        let g = Graph::build(vec![spec]).unwrap();
+        let probe = |id: &str, params: Option<&str>| {
+            StepSpec::new(
+                id,
+                StepRun::Subprocess(datalib_step_graph::Command {
+                    argv: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        format!(
+                            r#"mkdir -p {id}
+                            printf '%s|%s' "$#" "${{DATALIB_DAG_PARAMS-unset}}" > {id}/probe.txt"#
+                        ),
+                    ],
+                    env: BTreeMap::new(),
+                    params: params.map(str::to_string),
+                    network: datalib_config::Network::Any,
+                }),
+            )
+        };
+        let g = Graph::build(vec![
+            probe("p/with", Some(r#"{"token":"s3cret"}"#)),
+            probe("p/without", None),
+        ])
+        .unwrap();
         let rep = Runner::new(root.path()).run(&g).await.unwrap();
         assert!(rep.all_ok(), "{rep:#?}");
-        assert_eq!(
-            std::fs::read_to_string(root.path().join("p/out/params.json")).unwrap(),
-            r#"{"token":"s3cret"}"#
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.path().join("p/out/mode.txt"))
-                .unwrap()
-                .trim(),
-            "600"
-        );
-        let leftover: Vec<_> = std::fs::read_dir(root.path().join(super::PARAMS_DIR_REL_PATH))
-            .unwrap()
-            .collect();
-        assert!(
-            leftover.is_empty(),
-            "params file outlived the step: {leftover:?}"
-        );
+        let read =
+            |id: &str| std::fs::read_to_string(root.path().join(id).join("probe.txt")).unwrap();
+        assert_eq!(read("p/with"), r#"0|{"token":"s3cret"}"#);
+        assert_eq!(read("p/without"), "0|unset");
     }
 
     /// A step written against the older protocol reports
@@ -1227,7 +1513,7 @@ mod tests {
             rep.all_ok(),
             "a versionless row must not fail the step: {rep:#?}"
         );
-        let version = &rep.step("legacy/raw").outputs[0].1;
+        let version = recorded_version(root.path(), "legacy/raw").await;
         assert!(version.contains(":run-"), "{version}");
 
         let warned = rec.0.lock().unwrap().iter().any(|e| {
@@ -1243,8 +1529,9 @@ mod tests {
 
         // A real child process: the capability and the checkpoints cross
         // stdout as NDJSON, which is the path a `datalib-step` render takes.
-        // It re-announces until the consumer has run, because a checkpoint
-        // arriving while the consumer is busy is dropped by design.
+        // It prints the checkpoint again until the consumer has run,
+        // because a checkpoint arriving while the consumer is busy is
+        // dropped by design.
         let producer = StepSpec::new(
             "slack/rendered_md",
             sh(r#"
@@ -1252,6 +1539,8 @@ mod tests {
                 mkdir -p "$out"
                 echo rows > "$out/data.md"
                 echo '{"event":"capabilities","step":"me","streams_output":true}'
+                # Naming its commit later must not take the claim back.
+                echo '{"event":"capabilities","step":"me","version":"c0ffee12"}'
                 i=0
                 while [ $i -lt 200 ]; do
                     echo '{"event":"checkpoint","step":"me","version":"v1","rows":7}'
@@ -1266,7 +1555,7 @@ mod tests {
         let consumer = {
             let passes = passes.clone();
             StepSpec::new(
-                "unified_document_index/grid",
+                "unified_grid_and_search_index/grid",
                 StepRun::in_process(move |ctx: crate::step::StepCtx| {
                     let passes = passes.clone();
                     async move {
@@ -1274,7 +1563,7 @@ mod tests {
                         std::fs::create_dir_all(&dir).unwrap();
                         std::fs::write(dir.join("index.txt"), "x").unwrap();
                         passes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        // Tells the producer it may stop re-announcing.
+                        // Tells the producer it may stop printing checkpoints.
                         std::fs::write(ctx.data_root.join("consumed"), "1").unwrap();
                         Ok(crate::step::StepOutcome::default())
                     }
@@ -1294,8 +1583,8 @@ mod tests {
         .unwrap();
 
         assert!(rep.all_ok(), "{rep:#?}");
-        // One early pass driven by the wire checkpoint, plus the final
-        // pass for the version no checkpoint reported.
+        // One early run of the consumer driven by the wire checkpoint,
+        // plus the last run for the version no checkpoint reported.
         assert!(
             passes.load(std::sync::atomic::Ordering::SeqCst) >= 2,
             "the consumer never ran early: the capability or the checkpoint \
@@ -1311,20 +1600,117 @@ mod tests {
             .filter_map(|e| match e {
                 Event::Metric {
                     step, name, value, ..
-                } if step == "unified_document_index/grid" && name == "queued" => Some(*value),
+                } if step == "unified_grid_and_search_index/grid" && name == "queued" => {
+                    Some(*value)
+                }
                 _ => None,
             })
             .collect();
-        // Exact, because the producer waits for the early pass before it
-        // finishes: the seal's 7, drained by that pass; the outcome's 3,
-        // drained by the final one. The re-announced seal counts once.
+        // Exact, because the producer waits for the consumer's early run
+        // before it finishes: the seal's 7, drained by that run; the
+        // outcome's 3, drained by the last one. The seal printed again
+        // counts once.
         assert_eq!(queued, vec![7, 0, 3, 0]);
     }
 
+    /// A consumer process that reads one large seal reports how far it has
+    /// got as `read{from=…}`, and the queue the runner keeps for it falls
+    /// while that process still runs. Guards against the queue standing at
+    /// the seal's size until the process ends, which left the ETA saying
+    /// "measuring" for the whole of a 26-minute pass.
+    #[tokio::test]
+    async fn a_consumer_reading_a_seal_drains_its_queue_while_it_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let producer = StepSpec::new(
+            "slack/rendered_md",
+            sh(r#"
+                out="$DATALIB_DAG_DATA_ROOT/slack/rendered_md"
+                mkdir -p "$out"
+                echo rows > "$out/data.md"
+                echo '{"event":"capabilities","step":"me","streams_output":true}'
+                i=0
+                while [ $i -lt 400 ]; do
+                    echo '{"event":"checkpoint","step":"me","version":"v1","rows":100}'
+                    if [ -f "$DATALIB_DAG_DATA_ROOT/consumed" ]; then break; fi
+                    sleep 0.05
+                    i=$((i+1))
+                done
+                echo '{"event":"outcome","outputs":[{"path":"slack/rendered_md","version":"final"}]}'
+            "#),
+        );
+        // Says it has read 40 of the seal's 100, then holds until the test
+        // has seen the queue fall.
+        let consumer = StepSpec::new(
+            "unified_grid_and_search_index/grid",
+            sh(r#"
+                mkdir -p "$DATALIB_DAG_DATA_ROOT/unified_grid_and_search_index/grid"
+                echo '{"event":"metric","step":"me","name":"read","labels":{"from":"slack/rendered_md"},"value":40}'
+                i=0
+                while [ $i -lt 400 ] && [ ! -f "$DATALIB_DAG_DATA_ROOT/release" ]; do
+                    sleep 0.05
+                    i=$((i+1))
+                done
+                touch "$DATALIB_DAG_DATA_ROOT/consumed"
+                echo '{"event":"outcome","outputs":[{"path":"unified_grid_and_search_index/grid","version":"x"}]}'
+            "#),
+        )
+        .input("slack/rendered_md");
+
+        let g = Graph::build(vec![producer, consumer]).unwrap();
+        let rec = Arc::new(Recorder::default());
+        let runner = Runner::new(root.path()).sink(rec.clone());
+        let run = tokio::spawn(async move { runner.run(&g).await });
+
+        let series = |name: &str| -> Vec<i64> {
+            rec.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Metric {
+                        step,
+                        name: n,
+                        labels,
+                        value,
+                    } if step == "unified_grid_and_search_index/grid"
+                        && n == name
+                        && labels.get("from").map(String::as_str) == Some("slack/rendered_md") =>
+                    {
+                        Some(*value)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while series(datalib_metrics::QUEUED).last() != Some(&60) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the queue never fell to 60 while the consumer ran: queued {:?}, dequeued {:?}",
+                series(datalib_metrics::QUEUED),
+                series(datalib_metrics::DEQUEUED),
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(series(datalib_metrics::DEQUEUED).last(), Some(&40));
+        std::fs::write(root.path().join("release"), "1").unwrap();
+
+        let rep = tokio::time::timeout(std::time::Duration::from_secs(30), run)
+            .await
+            .expect("the run must terminate")
+            .unwrap()
+            .unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        // The process's end takes off the 60 it had not said it read, not
+        // the whole 100 again.
+        assert_eq!(series(datalib_metrics::QUEUED).last(), Some(&0));
+        assert_eq!(series(datalib_metrics::DEQUEUED).last(), Some(&100));
+    }
+
     /// A step that seals and then finishes on the commit it sealed moved
-    /// its output this run. The summary used to keep only the last thing
-    /// it heard, the finish, which matched the seal, and so said
-    /// "unchanged" for an output the round had moved.
+    /// its output this run. Guards against a summary that keeps only the
+    /// last thing it heard, the finish, which matched the seal, and so
+    /// says "unchanged" for an output the run had moved.
     #[tokio::test]
     async fn the_summary_says_changed_for_an_output_moved_by_a_seal() {
         let root = tempfile::tempdir().unwrap();
@@ -1341,16 +1727,16 @@ mod tests {
         let r = Runner::new(root.path());
         let first = r.run(&g).await.unwrap();
         assert!(first.all_ok(), "{first:#?}");
-        assert!(first.step("src/raw").outputs[0].2, "{first:#?}");
+        assert!(first.step("src/raw").changed, "{first:#?}");
         let second = r.run(&g).await.unwrap();
-        assert!(!second.step("src/raw").outputs[0].2, "{second:#?}");
+        assert!(!second.step("src/raw").changed, "{second:#?}");
     }
 
-    /// A seal a child announces on stdout reaches the event stream once.
-    /// It used to arrive twice -- forwarded from the wire, and again from
-    /// the scheduler when the signal reached it -- so every subprocess
-    /// step's `checkpoints_total` metric read double, and the Manage screen
-    /// counted four seals for a download that made two.
+    /// A seal a child prints on stdout reaches the event stream once.
+    /// Guards against it arriving twice -- forwarded from the wire, and
+    /// again from the scheduler when the signal reached it -- which makes
+    /// every subprocess step's `checkpoints_total` metric read double, and
+    /// the Manage screen count four seals for a download that made two.
     #[tokio::test]
     async fn a_subprocess_checkpoint_reaches_the_event_stream_once() {
         let root = tempfile::tempdir().unwrap();
@@ -1521,11 +1907,8 @@ mod tests {
         // The reported version was trusted verbatim.
         // The recorded version is the step's fingerprint plus what it
         // reported, so a change to the step itself reaches consumers.
-        assert!(
-            rep.step("shell/raw").outputs[0].1.ends_with(":v1"),
-            "{}",
-            rep.step("shell/raw").outputs[0].1
-        );
+        let version = recorded_version(root.path(), "shell/raw").await;
+        assert!(version.ends_with(":v1"), "{version}");
 
         let events = rec.0.lock().unwrap();
         // Progress event forwarded and re-tagged from "me" to the real id.
@@ -1605,27 +1988,25 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "env/out",
-            StepRun::Subprocess {
+            StepRun::Subprocess(datalib_step_graph::Command {
                 argv: vec![
                     "/bin/sh".into(),
                     "-c".into(),
                     r#"
                         mkdir -p env/out
-                        echo "$DATALIB_DAG_NOW/$OVERRIDE_ME" > env/out/probe.txt
+                        echo "$RUN_WIDE/$OVERRIDE_ME" > env/out/probe.txt
                     "#
                     .into(),
                 ],
                 env: [("OVERRIDE_ME".to_string(), "step".to_string())].into(),
                 params: None,
-            },
+                network: datalib_config::Network::Any,
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
         let r = Runner::new(root.path()).child_env(
             [
-                (
-                    super::ENV_NOW.to_string(),
-                    "2026-07-21T00:00:00Z".to_string(),
-                ),
+                ("RUN_WIDE".to_string(), "2026-07-21T00:00:00Z".to_string()),
                 ("OVERRIDE_ME".to_string(), "run".to_string()),
             ]
             .into(),
@@ -1636,6 +2017,84 @@ mod tests {
             std::fs::read_to_string(root.path().join("env/out/probe.txt")).unwrap(),
             "2026-07-21T00:00:00Z/step\n",
             "run-wide env is visible; the step's own env wins on collision"
+        );
+    }
+
+    /// Owns the process environment while a test changes it: one test at
+    /// a time, and each variable put back as it was on drop, a panicking
+    /// test included. A test binary's tests are threads of one process,
+    /// so a variable one sets is every test's until it is restored.
+    struct EnvGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        restore: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, &str)]) -> Self {
+            static LOCK: Mutex<()> = Mutex::new(());
+            let mut guard = Self {
+                // A panicking test poisons the lock after its variables
+                // were restored; that must not fail every test after it.
+                _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
+                restore: Vec::new(),
+            };
+            for &(key, value) in vars {
+                guard.restore.push((key, std::env::var_os(key)));
+                std::env::set_var(key, value);
+            }
+            guard
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            while let Some((key, previous)) = self.restore.pop() {
+                match previous {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    /// A step is handed what it is listed for and nothing else of the
+    /// runner's environment: not a secret the server holds for itself
+    /// (its API token, say), but the variable its params name as a key.
+    #[tokio::test]
+    async fn a_step_sees_only_the_environment_it_is_handed() {
+        const UNRELATED: &str = "DATALIB_TEST_STEP_ENV_UNRELATED_SECRET";
+        const NAMED: &str = "DATALIB_TEST_STEP_ENV_NAMED_KEY";
+        let env = EnvGuard::set(&[(UNRELATED, "tng-unrelated"), (NAMED, "tng-named")]);
+        let root = tempfile::tempdir().unwrap();
+        let spec = StepSpec::new(
+            "env/out",
+            StepRun::Subprocess(datalib_step_graph::Command {
+                argv: vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    format!(
+                        r#"mkdir -p env/out
+                        echo "${{{UNRELATED}:-unset}}/${{{NAMED}:-unset}}/${{PATH:+path}}" \
+                          > env/out/probe.txt"#
+                    ),
+                ],
+                env: BTreeMap::new(),
+                params: Some(serde_json::json!({ "backup": { "key_env_var": NAMED } }).to_string()),
+                network: datalib_config::Network::Any,
+            }),
+        );
+        let g = Graph::build(vec![spec]).unwrap();
+        let rep = Runner::new(root.path()).run(&g).await.unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("env/out/probe.txt")).unwrap(),
+            "unset/tng-named/path\n"
+        );
+        drop(env);
+        assert_eq!(
+            (std::env::var_os(UNRELATED), std::env::var_os(NAMED)),
+            (None, None),
+            "the test leaves the environment as it found it"
         );
     }
 
@@ -1650,7 +2109,7 @@ mod tests {
             let dir = id.to_string();
             StepSpec::new(
                 id,
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
@@ -1658,7 +2117,8 @@ mod tests {
                     ],
                     env,
                     params: None,
-                },
+                    network: datalib_config::Network::Any,
+                }),
             )
         };
         let g = Graph::build(vec![
@@ -1677,112 +2137,494 @@ mod tests {
         assert_eq!(read("cache/on"), "1\n", "a step's own env wins");
     }
 
-    /// `--reset` appends `--reset store` to the step's argv, and forgets
-    /// the step's last success, so the next run runs it again with nothing
-    /// marked as changed. A verb on argv, not in the environment: a command
-    /// that does not know it refuses it rather than running as if synced.
+    /// A step held to no network that tries to open an internet socket
+    /// gets an error row naming the program and the call, in the step's
+    /// `sandbox.sqlite`, and the step carries on. Linux only: a mac
+    /// cannot sandbox inside Bazel's sandbox, and logs our programs'
+    /// refusals only in part.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn a_reset_invokes_the_step_with_the_part_and_forgets_its_success() {
+    async fn a_refused_network_attempt_becomes_a_problem_row() {
+        let bash = std::path::Path::new("/bin/bash");
+        assert!(
+            bash.exists(),
+            "the test opens a socket with bash's /dev/tcp"
+        );
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
-            "src/raw",
-            sh(r#"
-                mkdir -p src/raw
-                if [ "$0" = --reset ]; then echo "$1"; else echo run; fi >> src/raw/log.txt
-            "#),
+            "held/render_markdown",
+            StepRun::Subprocess(datalib_step_graph::Command {
+                argv: vec![
+                    bash.to_string_lossy().into_owned(),
+                    "-c".into(),
+                    "echo > /dev/tcp/127.0.0.1/9; mkdir -p held/render_markdown".into(),
+                ],
+                env: BTreeMap::new(),
+                params: None,
+                network: datalib_config::Network::None,
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
-        let log = root.path().join("src/raw/log.txt");
-        let r = Runner::new(root.path());
-        assert!(r.run(&g).await.unwrap().all_ok());
-        assert!(crate::supervisor::record::recorded(root.path()).await.steps["src/raw"].succeeded);
-
-        r.reset(&g, &["src/raw".to_string()]).await.unwrap();
+        let rep = Runner::new(root.path()).run(&g).await.unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        let file = crate::network_attempts::file_of(root.path(), "held/render_markdown");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let rows = loop {
+            let rows = datalib_step_problems::read(&file).await.unwrap_or_default();
+            if !rows.is_empty() {
+                break rows;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no row in {} within 30 s",
+                file.display()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        let row = &rows[0];
         assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "run\nstore\n",
-            "the reset invocation names the part and does nothing else"
+            (
+                row.source_id.as_str(),
+                row.stage,
+                row.reason,
+                row.severity,
+                row.scope_key.as_str(),
+                row.field.as_deref(),
+            ),
+            (
+                "held",
+                datalib_problems::Stage::Run,
+                datalib_problems::Reason::NetworkRefused,
+                datalib_problems::Severity::Error,
+                "process:bash",
+                Some("socket(AF_INET, SOCK_STREAM)"),
+            ),
+            "{rows:#?}"
         );
-        let after = crate::supervisor::record::recorded(root.path())
-            .await
-            .steps
-            .remove("src/raw")
-            .unwrap_or_default();
-        assert_eq!(
-            (after.succeeded, after.last_run, after.last_success_at),
-            (false, None, None),
-            "a reset step has never succeeded"
-        );
-        let err = r.reset(&g, &["nope/raw".to_string()]).await.unwrap_err();
-        assert!(err.to_string().contains("no such step"), "{err:#}");
     }
 
-    /// `--migrate` is appended to argv. A step that migrated in place
-    /// reports its new version, which the record takes and keeps its last
-    /// success; one that cannot answers `needs_rerun`, which the record
-    /// keeps and the rerun offer names until the step next succeeds.
+    /// A step whose `network` is `"any"` starts with no hold at all, so a
+    /// kernel that refuses the seccomp listener (gVisor, on Modal) still
+    /// runs it: it has exactly the runner's seccomp filters, while its
+    /// neighbour with `"none"` has one more.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
-    async fn a_migrate_records_each_steps_answer_and_keeps_its_success() {
+    async fn a_step_with_any_network_gets_no_seccomp_filter() {
+        let filters_of = |status: &str| -> u32 {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix("Seccomp_filters:"))
+                .unwrap_or_else(|| panic!("no Seccomp_filters line in:\n{status}"))
+                .trim()
+                .parse()
+                .unwrap()
+        };
+        let mine = filters_of(&std::fs::read_to_string("/proc/self/status").unwrap());
         let root = tempfile::tempdir().unwrap();
-        let answering = |id: &'static str, answer: &'static str| {
+        let step = |id: &str, network| {
             StepSpec::new(
+                id,
+                StepRun::Subprocess(datalib_step_graph::Command {
+                    argv: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        format!("mkdir -p {id} && cat /proc/self/status > {id}/status"),
+                    ],
+                    env: BTreeMap::new(),
+                    params: None,
+                    network,
+                }),
+            )
+        };
+        let g = Graph::build(vec![
+            step("open/ingest", datalib_config::Network::Any),
+            step("held/render_markdown", datalib_config::Network::None),
+        ])
+        .unwrap();
+        let rep = Runner::new(root.path()).run(&g).await.unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        let filters = |id: &str| {
+            filters_of(&std::fs::read_to_string(root.path().join(id).join("status")).unwrap())
+        };
+        assert_eq!(filters("open/ingest"), mine, "network = \"any\"");
+        assert_eq!(
+            filters("held/render_markdown"),
+            mine + 1,
+            "network = \"none\""
+        );
+    }
+
+    /// A loop host that records nothing outside the loop's own store.
+    struct QuietHost;
+    impl crate::supervisor::loop_host::LoopHost for QuietHost {
+        fn step_env(&self) -> std::result::Result<BTreeMap<String, String>, String> {
+            Ok(BTreeMap::new())
+        }
+        fn busy(&self, _busy: bool) {}
+    }
+
+    /// A host's loop on `g`, running until `stop` is sent.
+    fn start_loop(
+        root: &std::path::Path,
+        g: &Graph,
+    ) -> (
+        tokio::sync::watch::Sender<bool>,
+        tokio::task::JoinHandle<anyhow::Result<()>>,
+    ) {
+        use datalib_supervisor_store::store::Store;
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        let runner = Runner::new(root).stop_on(rx);
+        let (graph, loop_root) = (g.clone(), root.to_path_buf());
+        let task = tokio::spawn(async move {
+            let store = Store::open(&loop_root).await?;
+            let ran = runner.run_forever(&graph, &store, &QuietHost).await;
+            store.close().await;
+            ran
+        });
+        (stop, task)
+    }
+
+    /// The newest prepare job but `before`, once `ready` holds of it; past
+    /// the deadline, a failure naming `what`.
+    async fn until_job(
+        store: &datalib_supervisor_store::store::Store,
+        before: Option<&str>,
+        what: &str,
+        ready: impl Fn(&datalib_supervisor_store::store::JobRow) -> bool,
+    ) -> datalib_supervisor_store::store::JobRow {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let job = store.latest_prepare_since("").await.unwrap();
+            if let Some(job) = job.filter(|j| Some(j.id.as_str()) != before && ready(j)) {
+                return job;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// A host's loop on `g`, started once and stopped once its upgrade is
+    /// over: the prepare job stays open until what the pass marked
+    /// `needs_rerun` has run again.
+    async fn launch_once(root: &std::path::Path, g: &Graph) {
+        use datalib_supervisor_store::store::Store;
+
+        let store = Store::open(root).await.unwrap();
+        let before = store.latest_prepare_since("").await.unwrap().map(|j| j.id);
+        let (stop, task) = start_loop(root, g);
+        until_job(
+            &store,
+            before.as_deref(),
+            "the launch's upgrade to end",
+            |j| j.closed.is_some(),
+        )
+        .await;
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        store.close().await;
+    }
+
+    /// A step that logs each run and each `--prepare` to `<id>/log.txt`.
+    /// Its `--prepare` prints `outcome`; a run fails while `<id>/fail`
+    /// exists.
+    fn logging(id: &'static str, input: Option<&str>, outcome: &'static str) -> StepSpec {
+        let mut spec = StepSpec::new(
+            id,
+            sh(&format!(
+                r#"
+                mkdir -p {id}
+                if [ "$0" = --prepare ]; then
+                    echo prepare >> {id}/log.txt
+                    echo '{outcome}'
+                elif [ -f {id}/fail ]; then
+                    echo run >> {id}/log.txt
+                    exit 1
+                else
+                    echo run >> {id}/log.txt
+                    echo '{{"event":"outcome","outputs":[{{"path":"{id}","version":"v1"}}]}}'
+                fi
+            "#
+            )),
+        );
+        if let Some(i) = input {
+            spec = spec.input(i);
+        }
+        spec.verbs.insert(Verb::Prepare);
+        spec
+    }
+
+    const NEEDS_RERUN: &str = r#"{"event":"outcome","needs_rerun":true,"outputs":[]}"#;
+
+    /// Two steps that log each run and each `--prepare`: `raw/ingest`'s
+    /// `--prepare` brings its output to a new version in place, and
+    /// `doc/render`'s reports `needs_rerun`.
+    fn an_upgrade_with_a_rerun() -> Graph {
+        Graph::build(vec![
+            logging(
+                "raw/ingest",
+                None,
+                r#"{"event":"outcome","outputs":[{"path":"raw/ingest","version":"v2"}]}"#,
+            ),
+            logging("doc/render", Some("raw/ingest"), NEEDS_RERUN),
+        ])
+        .unwrap()
+    }
+
+    /// The loop's start runs each step's command with `--prepare` appended.
+    /// A step that brought its output up to date in place reports its new
+    /// version, which the loop's store takes while keeping the step's last
+    /// success. One that reports `needs_rerun` is run again by the request
+    /// the loop opens once the pass is over, and only it: nothing upstream
+    /// of it runs.
+    #[tokio::test]
+    async fn a_launch_records_each_prepare_outcome_and_reruns_what_needs_it() {
+        let root = tempfile::tempdir().unwrap();
+        let g = an_upgrade_with_a_rerun();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        let before = crate::supervisor::recorded::saved_state(root.path()).await;
+
+        launch_once(root.path(), &g).await;
+        let log = |id: &str| std::fs::read_to_string(root.path().join(id).join("log.txt")).unwrap();
+        assert_eq!(
+            log("raw/ingest"),
+            "run\nprepare\n",
+            "prepared, not run again"
+        );
+        assert_eq!(
+            log("doc/render"),
+            "run\nprepare\nrun\n",
+            "re-run after the pass"
+        );
+        let after = crate::supervisor::recorded::saved_state(root.path()).await;
+        let raw = &after.steps["raw/ingest"];
+        assert!(
+            raw.version.as_deref().is_some_and(|v| v.ends_with(":v2")),
+            "{raw:?}"
+        );
+        assert_eq!(
+            (raw.succeeded, &raw.last_success_at),
+            (true, &before.steps["raw/ingest"].last_success_at),
+            "a prepare is not a run"
+        );
+        assert!(
+            !after.steps["doc/render"].needs_rerun,
+            "its re-run succeeded"
+        );
+    }
+
+    /// The request that re-runs what the pass marked, and the prepare job
+    /// naming it, are one write. Written apart, a reader between them saw
+    /// the pass over and nothing re-running what it marked, which the
+    /// upgrade pill draws as a re-run that failed. Refusing the request
+    /// stands in for that reader without a race: the write fails, and the
+    /// job names no request and stays open.
+    #[tokio::test]
+    async fn a_pass_that_cannot_open_its_reruns_is_not_left_closed() {
+        use datalib_sql::test_sql;
+        use datalib_supervisor_store::store::Store;
+
+        let root = tempfile::tempdir().unwrap();
+        let g = an_upgrade_with_a_rerun();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        let store = Store::open(root.path()).await.unwrap();
+        test_sql!(
+            "CREATE TRIGGER refuse_requests BEFORE INSERT ON requests \
+             BEGIN SELECT RAISE(ABORT, 'this test refuses every request'); END"
+        )
+        .query()
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        let loop_store = Store::open(root.path()).await.unwrap();
+        let ran = Runner::new(root.path())
+            .run_forever(&g, &loop_store, &QuietHost)
+            .await;
+        loop_store.close().await;
+        let err = ran.expect_err("the loop's one request was refused");
+        assert!(
+            format!("{err:#}").contains("refuses every request"),
+            "{err:#}"
+        );
+
+        let job = store.latest_prepare_since("").await.unwrap();
+        let job = job.expect("the launch opened a prepare pass");
+        assert_eq!(
+            (
+                job.closed,
+                job.request,
+                store.open_requests().await.unwrap().len()
+            ),
+            (None, None, 0),
+            "the upgrade stays open, and names no request that was not written"
+        );
+        store.close().await;
+    }
+
+    /// The upgrade is one job: it stays open while a step the pass marked
+    /// `needs_rerun` has not run again, even once the request the loop
+    /// opened for it has closed failed, and it closes when a later sync
+    /// runs the step. The app's upgrade pill reads that one job.
+    #[tokio::test]
+    async fn the_upgrade_stays_open_until_what_it_marked_has_run_again() {
+        use datalib_supervisor_store::store::RequestOutcome;
+        use datalib_supervisor_store::store::Store;
+
+        let root = tempfile::tempdir().unwrap();
+        let g = an_upgrade_with_a_rerun();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        std::fs::write(root.path().join("doc/render/fail"), "").unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+
+        let (stop, task) = start_loop(root.path(), &g);
+        let job = until_job(&store, None, "the pass to open its re-runs", |j| {
+            j.request.is_some()
+        })
+        .await;
+        let rerun = job.request.clone().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let closed = loop {
+            if let Some(closed) = store.request(&rerun).await.unwrap().unwrap().closed {
+                break closed;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the re-run never ended"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        assert_eq!(closed, Some(RequestOutcome::Failed));
+        let job = store.job(&job.id).await.unwrap().unwrap();
+        assert_eq!(job.closed, None, "a failed re-run leaves the upgrade open");
+
+        std::fs::remove_file(root.path().join("doc/render/fail")).unwrap();
+        store
+            .open_request(&["doc/render".into()], "ui")
+            .await
+            .unwrap();
+        let job = until_job(&store, None, "the upgrade to end", |j| j.closed.is_some()).await;
+        assert_eq!(job.closed, Some(None), "it ended done");
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        let log = std::fs::read_to_string(root.path().join("doc/render/log.txt")).unwrap();
+        assert_eq!(log, "run\nprepare\nrun\nrun\n", "failed once, then ran");
+        store.close().await;
+    }
+
+    /// A `datalib-pipeline` verb runs the pass and what it was asked, and
+    /// no more: a sync that does not reach a step the pass marked leaves
+    /// the upgrade open, for the next loop; one that does ends it.
+    #[tokio::test]
+    async fn a_verb_ends_the_upgrade_only_if_it_runs_what_the_pass_marked() {
+        use datalib_supervisor_store::store::Store;
+
+        let root = tempfile::tempdir().unwrap();
+        let g = Graph::build(vec![
+            logging("raw/ingest", None, r#"{"event":"outcome","outputs":[]}"#),
+            logging("doc/render", Some("raw/ingest"), NEEDS_RERUN),
+            logging("other/ingest", None, r#"{"event":"outcome","outputs":[]}"#),
+        ])
+        .unwrap();
+        assert!(Runner::new(root.path()).run(&g).await.unwrap().all_ok());
+        let store = Store::open(root.path()).await.unwrap();
+        let verb = |roots: &'static [&'static str]| {
+            let (root, g) = (root.path().to_path_buf(), g.clone());
+            async move {
+                let store = Store::open(&root).await.unwrap();
+                let roots: Vec<String> = roots.iter().map(|r| r.to_string()).collect();
+                store.open_request(&roots, "cli").await.unwrap();
+                Runner::new(&root)
+                    .run_until_idle(&g, &store, &QuietHost)
+                    .await
+                    .unwrap();
+                store.close().await;
+            }
+        };
+
+        verb(&["other/ingest"]).await;
+        let job = store.latest_prepare_since("").await.unwrap().unwrap();
+        assert_eq!(
+            (&job.closed, &job.request),
+            (&None, &None),
+            "left open, with no request of its own"
+        );
+        let log = std::fs::read_to_string(root.path().join("doc/render/log.txt")).unwrap();
+        assert_eq!(log, "run\nprepare\n", "not run: the verb was not asked to");
+
+        verb(&["doc/render"]).await;
+        let last = store.latest_prepare_since("").await.unwrap().unwrap();
+        assert_ne!(last.id, job.id);
+        assert_eq!(
+            last.closed,
+            Some(None),
+            "the next verb's pass, and its re-run, ended it"
+        );
+        let left = store.job(&job.id).await.unwrap().unwrap();
+        assert!(
+            left.closed.is_some(),
+            "the next loop closed the one left open"
+        );
+        store.close().await;
+    }
+
+    /// A step that refuses `--prepare` (failure kind `incompatible`) is
+    /// turned off by the runner; a later launch whose `--prepare` does not
+    /// refuse turns it back on. A step a person turned off stays off
+    /// either way.
+    #[tokio::test]
+    async fn a_refused_prepare_turns_the_step_off_until_a_launch_no_longer_refuses() {
+        use crate::scheduler::REFUSED_PREPARE;
+        let root = tempfile::tempdir().unwrap();
+        let refusing = |id: &'static str| {
+            let mut spec = StepSpec::new(
                 id,
                 sh(&format!(
                     r#"
                     mkdir -p {id}
-                    if [ "$0" = --migrate ]; then
-                        echo migrate >> {id}/log.txt
-                        echo '{answer}'
-                    else
-                        echo run >> {id}/log.txt
-                        echo '{{"event":"outcome","outputs":[{{"path":"{id}","version":"v1"}}]}}'
+                    if [ -f refuse ]; then
+                        echo 'written by a newer build' >&2
+                        echo '{{"event":"outcome","failure":"incompatible"}}'
+                        exit 1
                     fi
                 "#
                 )),
-            )
-        };
-        let g = Graph::build(vec![
-            answering(
-                "raw/ingest",
-                r#"{"event":"outcome","outputs":[{"path":"raw/ingest","version":"v2"}]}"#,
-            ),
-            answering(
-                "doc/render",
-                r#"{"event":"outcome","needs_rerun":true,"outputs":[]}"#,
-            ),
-        ])
-        .unwrap();
-        let r = Runner::new(root.path());
-        assert!(r.run(&g).await.unwrap().all_ok());
-        let before = crate::supervisor::record::recorded(root.path()).await;
-
-        let asked: Vec<String> = vec!["raw/ingest".into(), "doc/render".into()];
-        let answers = r.migrate(&g, &asked).await.unwrap();
-        assert_eq!(
-            answers.iter().map(|m| m.answer.clone()).collect::<Vec<_>>(),
-            [Ok(false), Ok(true)]
-        );
-        for id in ["raw/ingest", "doc/render"] {
-            assert_eq!(
-                std::fs::read_to_string(root.path().join(id).join("log.txt")).unwrap(),
-                "run\nmigrate\n"
             );
-        }
-        let after = crate::supervisor::record::recorded(root.path()).await;
-        let (raw, doc) = (&after.steps["raw/ingest"], &after.steps["doc/render"]);
-        assert!(raw.version.as_deref().is_some_and(|v| v.ends_with(":v2")));
-        assert!(!raw.needs_rerun);
-        assert_eq!(
-            (raw.succeeded, &raw.last_success_at),
-            (true, &before.steps["raw/ingest"].last_success_at),
-            "a migrate is not a run"
+            spec.verbs.insert(Verb::Prepare);
+            spec
+        };
+        let g = Graph::build(vec![refusing("a/out"), refusing("b/out")]).unwrap();
+        let store = datalib_supervisor_store::store::Store::open(root.path())
+            .await
+            .unwrap();
+        store.turn_off("b/out", "a person").await.unwrap();
+
+        std::fs::write(root.path().join("refuse"), "").unwrap();
+        launch_once(root.path(), &g).await;
+        let job = store.latest_prepare_since("").await.unwrap().unwrap();
+        let rows = store.job_steps(&job.id).await.unwrap();
+        let a = rows.iter().find(|r| r.step == "a/out").unwrap();
+        assert!(
+            a.error
+                .as_deref()
+                .is_some_and(|e| e.contains("newer build")),
+            "{rows:?}"
         );
-        assert!(doc.needs_rerun);
-        assert_eq!(doc.version, before.steps["doc/render"].version);
+        let off = store.turned_off().await.unwrap();
+        assert!(off["a/out"].starts_with(REFUSED_PREPARE), "{off:?}");
+
+        std::fs::remove_file(root.path().join("refuse")).unwrap();
+        launch_once(root.path(), &g).await;
+        let off = store.turned_off().await.unwrap();
+        assert!(!off.contains_key("a/out"), "turned back on: {off:?}");
         assert_eq!(
-            crate::supervisor::round::rerun_offer(&g, &after),
-            ["doc/render"]
+            off.get("b/out").map(String::as_str),
+            Some("a person"),
+            "a person's turning off is not the runner's to undo"
         );
+        store.close().await;
     }
 
     /// The error message a stopped or failed step leaves behind is what
@@ -1923,7 +2765,7 @@ mod tests {
         );
     }
 
-    /// A step that answers SIGINT with a `cancelled` outcome is told
+    /// A step that exits on SIGINT with a `cancelled` outcome is told
     /// apart from one that fell over: its message says it stopped, not
     /// that it exited with 130.
     #[tokio::test]
@@ -1941,10 +2783,8 @@ mod tests {
         let rep = Runner::new(root.path()).run(&g).await.unwrap();
         let step = rep.step("gmail/ingest");
         assert_eq!(
-            step.status,
-            StepStatus::Failed {
-                kind: FailureKind::Cancelled
-            }
+            (step.outcome, step.failure),
+            (RunState::Stopped, Some(FailureKind::Cancelled))
         );
         assert_eq!(
             step.error.as_deref(),
@@ -1989,7 +2829,7 @@ mod tests {
         let g = Graph::build(vec![spec]).unwrap();
         // One retry round-trip happens (rate_limited is retryable) —
         // zero backoff keeps the test fast.
-        let r = Runner::new(root.path()).retry(crate::scheduler::RetryPolicy {
+        let r = Runner::new(root.path()).retry(crate::supervisor::tick::RetryPolicy {
             backoff: std::time::Duration::ZERO,
             rate_limited_attempts: 2,
             ..Default::default()
@@ -1997,10 +2837,8 @@ mod tests {
         let rep = r.run(&g).await.unwrap();
         let step = rep.step("bad/raw");
         assert_eq!(
-            step.status,
-            StepStatus::Failed {
-                kind: FailureKind::RateLimited
-            }
+            (step.outcome, step.failure),
+            (RunState::Failed, Some(FailureKind::RateLimited))
         );
         assert_eq!(step.attempts, 2);
         assert!(

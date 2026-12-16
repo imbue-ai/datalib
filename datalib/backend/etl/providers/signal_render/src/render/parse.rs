@@ -1,26 +1,20 @@
 //! Parse the doltlite raw store into a small in-memory `ParsedSignal`
 //! that the renderer can walk without re-querying.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use datalib_etl::periodize::Period;
+use datalib_etl::read_marks;
+use datalib_etl_chat_common::unread::{is_unread, Marks, ReadMark};
 use datalib_etl_chat_common::BlobsAt;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_signal::ingest::schema_raw::chat_item_attachment_id_recipe;
 use datalib_signal_backup::backup;
+use datalib_sql::sql;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
-
-/// SQL projection from Signal's `chat_item_attachments` edge to its
-/// CAS blake3. Render reads a batch of buckets' bytes through it.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT ref_id, blake3,
-           NULL AS content_type, NULL AS upstream_name
-      FROM chat_item_attachments
-     WHERE ref_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// Result of the dolt_diff scan: the chats we need to re-render, the
 /// current HEAD hash to stamp into the next cursor, and how long the
@@ -32,9 +26,6 @@ pub struct ScanResult {
     /// the driver found stale through their declared inputs, plus the
     /// ones the diff named. `None` → cold start, render every chat.
     pub render: Option<HashSet<String>>,
-    /// Bucket keys the driver found stale whose `chats` row is gone —
-    /// declared with nothing so their documents go.
-    pub gone: Vec<String>,
     /// The HEAD commit hash at scan time, ready to stamp into the
     /// render cursor on success. `None` if we couldn't read HEAD —
     /// next run is another cold start.
@@ -52,18 +43,20 @@ pub struct ParsedSignal {
     /// read, by recipient id, with what it looked like. The recipient is
     /// kept without it; the processor reports each.
     pub aci_unreadable: Vec<(String, String)>,
-    /// Chats indexed by `chat_id` for lookup from `DocBucket`. The
+    /// Chat ids that `chat_items` rows name and `chats` does not hold,
+    /// with how many messages each has. Read whole every run, cold or
+    /// incremental, and rendered by neither; the processor reports each.
+    pub orphan_chats: Vec<(String, i64)>,
+    /// Chats indexed by `chat_id` for lookup from `DocRenderUnit`. The
     /// chats themselves carry no items — each item ends up in the
-    /// matching bucket in `docs`.
+    /// matching render unit in `docs`.
     pub chats: HashMap<String, ParsedChat>,
-    /// One bucket per `(chat_id, period_key)` pair that needs
-    /// re-rendering. A chat survives Phase 1 iff `dolt_diff_*`
-    /// reported any row of it as added/modified/removed since the
-    /// last render cursor — every period of that chat is then
-    /// loaded in Phase 2. Buckets whose chat didn't change are
-    /// entirely absent from `docs`. Ordered by chat_id then
-    /// period_key so the rendered tree is deterministic.
-    pub docs: Vec<DocBucket>,
+    /// One render unit per chat that needs re-rendering: a chat survives
+    /// Phase 1 when `dolt_diff_*` reported any row of it as
+    /// added/modified/removed since the last render cursor, a read mark
+    /// of one of its messages moved, or the driver found one of its
+    /// declared inputs stale; it is then loaded whole in Phase 2.
+    pub docs: Vec<DocRenderUnit>,
     /// Count of chats `dolt_diff` said were unchanged.
     pub docs_skipped: usize,
     /// Scan diagnostics propagated up to render so it can write the
@@ -71,10 +64,9 @@ pub struct ParsedSignal {
     pub scan: ScanResult,
     /// Every raw row each loaded chat reads, by `chat_id` — its `chats`
     /// row, its items and attachment edges from the load, its
-    /// recipients as render looks them up. One per chat, not per
-    /// period: the bucket the driver sweeps is the chat.
+    /// recipients as render looks them up.
     pub inputs: HashMap<String, Inputs>,
-    /// Where render reads the buckets' attachment bytes, a batch at a
+    /// Where render reads the render units' attachment bytes, a batch at a
     /// time. `None` when no store was read.
     pub blobs_at: Option<BlobsAt>,
 }
@@ -85,8 +77,8 @@ pub struct ParsedRecipient {
     /// `+<e164>` where the backup has the number; otherwise the ACI or
     /// PNI as bare hex, which does not say which. A handle comes from
     /// the number, else from [`ParsedRecipient::aci`].
-    pub identifier: Option<String>,
     pub display_name: Option<String>,
+    pub phone: Option<String>,
     /// The account's id, as a UUID, read from the recipient frame
     /// itself; `None` for a group, the account, or a contact the backup
     /// knows by PNI alone.
@@ -94,15 +86,16 @@ pub struct ParsedRecipient {
 }
 
 impl ParsedRecipient {
-    /// The name the backup shows, else the number, else the account id
-    /// as Signal spells it: `identifier` holds an ACI or PNI as bare hex,
-    /// which reads as nothing.
+    /// "Me" for the account; for anyone else the name the backup shows,
+    /// else the number, else the ACI as Signal spells it.
     pub fn display(&self) -> String {
+        if self.id == datalib_etl_signal::ingest::keys::ACCOUNT {
+            return "Me".to_string();
+        }
         self.display_name
             .clone()
-            .or_else(|| self.identifier.clone().filter(|i| i.starts_with('+')))
+            .or_else(|| self.phone.clone())
             .or_else(|| self.aci.clone())
-            .or_else(|| self.identifier.clone())
             .unwrap_or_else(|| format!("recipient_{}", self.id))
     }
 }
@@ -113,12 +106,10 @@ pub struct ParsedChat {
     pub recipient_id: String,
 }
 
-/// One rendered-markdown bucket: a slice of a chat covering a single
-/// period key (`2024-03`, `2024-03-15`, `2024`, or `all`).
+/// One chat's items, its one rendered document.
 #[derive(Debug, Clone, Default)]
-pub struct DocBucket {
+pub struct DocRenderUnit {
     pub chat_id: String,
-    pub period_key: String,
     pub items: Vec<ParsedChatItem>,
 }
 
@@ -133,8 +124,8 @@ pub struct ParsedChatItem {
     /// True when ChatItem.directionalDetails was `outgoing`. Drives
     /// "me" attribution in the rendered markdown.
     pub outgoing: bool,
-    /// An incoming message the account has not read
-    /// (`IncomingMessageDetails.read` false). Never set on an outgoing one.
+    /// A message someone else sent whose read mark says the account has
+    /// not read it. Never set on an outgoing one.
     pub unread: bool,
     /// Attachments on this item, ordered by their position in the
     /// `StandardMessage.attachments` repeated field (matches the
@@ -145,13 +136,17 @@ pub struct ParsedChatItem {
     /// one whose ACI this build could not read, so the rest keep their
     /// places.
     pub mentions: Vec<Option<String>>,
+    /// The `date_sent` of the message this one quotes, where it quotes
+    /// one: Signal's quote names its target by that stamp and the
+    /// author's number in that backup.
+    pub quotes_sent: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ParsedAttachment {
     /// Its `chat_item_attachments` row.
     pub row_id: String,
-    /// The row's `ref_id`: the media name the bytes were stored under,
+    /// The row's `name`: the media name the bytes were stored under,
     /// which may be an older snapshot's when this one carried none.
     pub ref_id: String,
     pub content_type: Option<String>,
@@ -160,31 +155,21 @@ pub struct ParsedAttachment {
 }
 
 pub fn parse_raw_dir(input: &Path) -> Result<ParsedSignal> {
-    parse(input, Period::Month, "signal", RawRange::cold())
+    parse(input, RawRange::cold())
 }
 
-pub fn parse(
-    input: &Path,
-    period: Period,
-    source_id: &str,
-    range: RawRange<'_>,
-) -> Result<ParsedSignal> {
+pub fn parse(input: &Path, range: RawRange<'_>) -> Result<ParsedSignal> {
     let db_path = datalib_etl::doltlite_raw::db_path_for(input);
     if !db_path.is_file() {
         return Ok(ParsedSignal::default());
     }
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
-            .block_on(async move { parse_async(&db_path, period, source_id, range).await })
+            .block_on(async move { parse_async(&db_path, range).await })
     })
 }
 
-async fn parse_async(
-    db_path: &Path,
-    period: Period,
-    source_id: &str,
-    range: RawRange<'_>,
-) -> Result<ParsedSignal> {
+async fn parse_async(db_path: &Path, range: RawRange<'_>) -> Result<ParsedSignal> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
     // has been committed here to render: emptiness, not a reason to read
     // the working set.
@@ -195,7 +180,7 @@ async fn parse_async(
         return Ok(ParsedSignal::default());
     };
     let commit = reader.pin().commit().to_string();
-    let parsed = parse_open(&reader, period, source_id, range).await;
+    let parsed = parse_open(&reader, range).await;
     // Closed, not dropped: render opens this store again for the bytes.
     reader.close().await;
     let mut parsed = parsed?;
@@ -208,8 +193,6 @@ async fn parse_async(
 
 async fn parse_open(
     reader: &datalib_etl::doltlite_raw::Reader,
-    period: Period,
-    source_id: &str,
     range: RawRange<'_>,
 ) -> Result<ParsedSignal> {
     let pool = reader.pool().clone();
@@ -217,14 +200,22 @@ async fn parse_open(
 
     let (recipients, aci_unreadable) = load_recipients(&pool).await?;
     let chats = load_chats(&pool).await?;
+    let orphan_chats = load_orphan_chats(&pool).await?;
 
     // ── Phase 1: which chats changed since the cursor? ────────────
-    let scan = scan_diff(&pool, range, &pin, source_id, &chats).await?;
+    let scan = scan_diff(&pool, range, &pin).await?;
 
     // Decide the load set.
     let (to_load_chats, docs_skipped) = match &scan.render {
         None => {
             let ids = load_all_chat_ids(&pool).await?;
+            // The incremental load below keeps only chats that exist, so
+            // the cold one must too, or the two disagree on a message
+            // whose chat is gone.
+            let ids = ids
+                .into_iter()
+                .filter(|id| chats.contains_key(id))
+                .collect();
             (ids, 0usize)
         }
         Some(changed) => {
@@ -243,15 +234,19 @@ async fn parse_open(
     let docs = if to_load_chats.is_empty() {
         Vec::new()
     } else {
-        load_buckets(&pool, period, &to_load_chats).await?
+        let marks = read_marks::load(&pool).await?;
+        load_render_units(&pool, &to_load_chats, &marks).await?
     };
 
     let mut inputs: HashMap<String, Inputs> = HashMap::new();
-    for bucket in &docs {
-        let read = inputs.entry(bucket.chat_id.clone()).or_default();
-        read.read("chats", &bucket.chat_id);
-        for item in &bucket.items {
+    for render_unit in &docs {
+        let read = inputs.entry(render_unit.chat_id.clone()).or_default();
+        read.read("chats", &render_unit.chat_id);
+        for item in &render_unit.items {
             read.read("chat_items", &item.item_pk);
+            if !item.outgoing {
+                read.read(read_marks::TABLE, &item.item_pk);
+            }
             for att in &item.attachments {
                 read.read("chat_item_attachments", &att.row_id);
             }
@@ -261,6 +256,7 @@ async fn parse_open(
     Ok(ParsedSignal {
         recipients,
         aci_unreadable,
+        orphan_chats,
         chats,
         docs,
         docs_skipped,
@@ -276,16 +272,18 @@ type Recipients = (HashMap<String, ParsedRecipient>, Vec<(String, String)>);
 async fn load_recipients(pool: &sqlx::SqlitePool) -> Result<Recipients> {
     let mut recipients: HashMap<String, ParsedRecipient> = HashMap::new();
     let mut unreadable: Vec<(String, String)> = Vec::new();
-    let rrows = sqlx::query(
-        "SELECT id, identifier, display_name, json(payload) AS payload FROM recipients",
+    let rrows = sql!(
+        "signal_render.list_recipients",
+        "SELECT id, display_name, phone, json(payload) AS payload FROM recipients"
     )
+    .query()
     .fetch_all(pool)
     .await
     .context("read recipients")?;
     for r in &rrows {
         let id: String = r.try_get("id")?;
-        let identifier: Option<String> = r.try_get("identifier")?;
         let display_name: Option<String> = r.try_get("display_name")?;
+        let phone: Option<String> = r.try_get("phone")?;
         let payload: String = r.try_get("payload")?;
         let aci = aci_of(&payload).unwrap_or_else(|sample| {
             unreadable.push((id.clone(), sample));
@@ -295,8 +293,8 @@ async fn load_recipients(pool: &sqlx::SqlitePool) -> Result<Recipients> {
             id.clone(),
             ParsedRecipient {
                 id,
-                identifier,
                 display_name,
+                phone,
                 aci,
             },
         );
@@ -334,21 +332,18 @@ fn uuid_of(bytes: &[u8]) -> Option<String> {
         return None;
     }
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Some(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    ))
+    datalib_uuid_text::canonical(&hex)
 }
 
 async fn load_chats(pool: &sqlx::SqlitePool) -> Result<HashMap<String, ParsedChat>> {
-    let crows = sqlx::query("SELECT id, recipient_id FROM chats ORDER BY id")
-        .fetch_all(pool)
-        .await
-        .context("read chats")?;
+    let crows = sql!(
+        "signal_render.list_chats",
+        "SELECT id, recipient_id FROM chats ORDER BY id"
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("read chats")?;
     let mut chats: HashMap<String, ParsedChat> = HashMap::new();
     for r in &crows {
         let id: String = r.try_get("id")?;
@@ -364,11 +359,42 @@ async fn load_chats(pool: &sqlx::SqlitePool) -> Result<HashMap<String, ParsedCha
     Ok(chats)
 }
 
+async fn load_orphan_chats(pool: &sqlx::SqlitePool) -> Result<Vec<(String, i64)>> {
+    // `named` finds each distinct `chat_id` with one seek of the index, as
+    // SQLite's own DISTINCT would walk every entry: a run costs a seek per
+    // chat, plus the messages of the chats that are gone.
+    sql!(
+        "signal_render.count_messages_of_missing_chats",
+        "WITH RECURSIVE named(chat_id) AS (
+             SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat
+             UNION ALL
+             SELECT (SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat
+                      WHERE chat_id > named.chat_id)
+               FROM named WHERE named.chat_id IS NOT NULL
+         )
+         SELECT n.chat_id,
+                (SELECT COUNT(*) FROM chat_items INDEXED BY chat_items_by_chat
+                  WHERE chat_id = n.chat_id)
+           FROM named n
+          WHERE n.chat_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = n.chat_id)
+          ORDER BY n.chat_id"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("find messages whose chat is gone")
+}
+
 async fn load_all_chat_ids(pool: &sqlx::SqlitePool) -> Result<HashSet<String>> {
-    let rows = sqlx::query("SELECT DISTINCT chat_id FROM chat_items")
-        .fetch_all(pool)
-        .await
-        .context("load all chat_ids")?;
+    let rows = sql!(
+        "signal_render.list_chat_ids_with_messages",
+        "SELECT DISTINCT chat_id FROM chat_items"
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("load all chat_ids")?;
     let mut out: HashSet<String> = HashSet::with_capacity(rows.len());
     for r in &rows {
         out.insert(r.try_get::<String, _>("chat_id")?);
@@ -380,18 +406,16 @@ async fn scan_diff(
     pool: &SqlitePool,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
-    source_id: &str,
-    chats: &HashMap<String, ParsedChat>,
 ) -> Result<ScanResult> {
-    let scan = datalib_etl::doltlite_raw::scan_buckets(
+    let scan = datalib_etl::doltlite_raw::scan_render_units(
         pool,
         range.cursor,
         pin,
         &datalib_etl::doltlite_raw::DiffScanSpec {
             // A recipient change reaches a chat through the inputs it
             // declared; nothing fans out.
-            global_fanout_tables: &[],
-            bucket_query: "
+            fanout_query: None,
+            render_unit_query: "
                 SELECT DISTINCT chat_id FROM (
                     SELECT coalesce(to_id, from_id) AS chat_id
                       FROM dolt_diff_chats
@@ -408,7 +432,7 @@ async fn scan_diff(
                     SELECT chat_items.chat_id
                       FROM dolt_diff_chat_item_attachments ca
                       JOIN chat_items
-                        ON chat_items.id = coalesce(ca.to_chat_item_id, ca.from_chat_item_id)
+                        ON chat_items.id = coalesce(ca.to_owner_id, ca.from_owner_id)
                      WHERE ca.from_ref = ?1 AND ca.to_ref = ?2
                        AND ca.diff_type != 'unchanged'
                 )
@@ -417,76 +441,70 @@ async fn scan_diff(
         },
     )
     .await?;
-    // The driver names buckets by the chat uuid; the load wants chat ids.
-    let by_uuid: HashMap<String, &str> = chats
-        .keys()
-        .map(|id| (super::ids::chat(source_id, id).uuid, id.as_str()))
-        .collect();
-    let narrowed = range.narrow_by(scan.render.as_ref(), |key| {
-        by_uuid.get(key).map(|id| id.to_string())
-    });
+    let mut forward = scan.render;
+    if let (Some(forward), Some(from)) = (forward.as_mut(), range.cursor) {
+        forward.extend(marked_since(pool, from, pin).await?);
+    }
     Ok(ScanResult {
-        render: narrowed.render,
-        gone: narrowed.gone,
+        render: range.narrow(forward.as_ref()),
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
     })
 }
 
-/// Period::All bucket key — kept in one place so the SQL and Rust
-/// paths agree.
-const PERIOD_ALL_BUCKET_KEY: &str = "all";
-
-/// Build the SQL fragment that derives the bucket key from
-/// `date_sent` for a given [`Period`]. For non-`All` periods this
-/// is a `strftime` over `date_sent / 1000` (sqlite expects
-/// unix-seconds). For `Period::All` it's a literal string so every
-/// chat_item lands in one bucket.
-fn period_key_sql(period: Period) -> String {
-    if matches!(period, Period::All) {
-        format!("'{PERIOD_ALL_BUCKET_KEY}'")
-    } else {
-        format!(
-            "strftime('{fmt}', date_sent / 1000, 'unixepoch')",
-            fmt = period.strftime_fmt(),
-        )
+/// The chats holding a message whose read mark moved since `from`. A
+/// message that went took its mark with it, and the `chat_items` diff
+/// already names its chat.
+async fn marked_since(
+    pool: &SqlitePool,
+    from: &str,
+    pin: &datalib_etl::pin::Pin,
+) -> Result<Vec<String>> {
+    let moved = read_marks::moved(pool, from, pin.commit()).await?;
+    if moved.is_empty() {
+        return Ok(Vec::new());
     }
+    let ids: Vec<&str> = moved.iter().map(|m| m.id.as_str()).collect();
+    sql!(
+        "signal_render.list_chats_of_messages",
+        "SELECT DISTINCT chat_id FROM chat_items WHERE id IN (SELECT value FROM json_each(?))"
+    )
+    .query_scalar()
+    .bind(serde_json::to_string(&ids)?)
+    .fetch_all(pool)
+    .await
+    .context("the chats of the moved read marks")
 }
 
-async fn load_buckets(
+async fn load_render_units(
     pool: &sqlx::SqlitePool,
-    period: Period,
     chat_ids: &HashSet<String>,
-) -> Result<Vec<DocBucket>> {
+    marks: &BTreeMap<String, ReadMark>,
+) -> Result<Vec<DocRenderUnit>> {
     if chat_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let period_key_expr = period_key_sql(period);
-    let sql = format!(
-        "SELECT id,
-                chat_id,
-                author_id,
-                date_sent,
-                {period_key_expr} AS period_key,
-                json(payload) AS payload
-           FROM chat_items
-          WHERE chat_id IN (SELECT value FROM json_each(?))
-          ORDER BY chat_id, period_key, date_sent"
-    );
-    // Audited: `period_key_expr` comes from `period_key_sql(period)` over the
-    // `Period` enum; the chat ids are bound as one JSON array.
     let chat_ids_json = serde_json::to_string(chat_ids)?;
-    let irows = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(&chat_ids_json)
-        .fetch_all(pool)
-        .await
-        .context("read chat_items")?;
-    let edges: HashMap<String, String> = sqlx::query_as(
-        "SELECT a.id, a.ref_id
-           FROM chat_item_attachments a
-           JOIN chat_items i ON i.id = a.chat_item_id
-          WHERE i.chat_id IN (SELECT value FROM json_each(?))",
+    let irows = sql!(
+        "signal_render.list_messages_of_chats",
+        "SELECT id, chat_id, author_id, date_sent, json(payload) AS payload
+           FROM chat_items INDEXED BY chat_items_by_chat
+          WHERE chat_id IN (SELECT value FROM json_each(?))
+          ORDER BY chat_id, date_sent"
     )
+    .query()
+    .bind(&chat_ids_json)
+    .fetch_all(pool)
+    .await
+    .context("read chat_items")?;
+    let edges: HashMap<String, String> = sql!(
+        "signal_render.list_attachments_of_chats",
+        "SELECT a.id, a.name
+           FROM chat_item_attachments a INDEXED BY chat_item_attachments_by_owner_id
+           JOIN chat_items i INDEXED BY chat_items_by_chat ON i.id = a.owner_id
+          WHERE i.chat_id IN (SELECT value FROM json_each(?))"
+    )
+    .query_as()
     .bind(&chat_ids_json)
     .fetch_all(pool)
     .await
@@ -494,19 +512,16 @@ async fn load_buckets(
     .into_iter()
     .collect();
 
-    let mut bucket_idx: HashMap<(String, String), usize> = HashMap::new();
-    let mut docs: Vec<DocBucket> = Vec::new();
+    let mut render_unit_idx: HashMap<String, usize> = HashMap::new();
+    let mut docs: Vec<DocRenderUnit> = Vec::new();
     for r in &irows {
         let chat_id: String = r.try_get("chat_id")?;
         let author_id: String = r.try_get("author_id")?;
         let date_sent: i64 = r.try_get("date_sent")?;
-        let period_key: String = r.try_get("period_key")?;
         let payload: String = r.try_get("payload")?;
-        let key = (chat_id.clone(), period_key.clone());
-        let idx = *bucket_idx.entry(key).or_insert_with(|| {
-            docs.push(DocBucket {
+        let idx = *render_unit_idx.entry(chat_id.clone()).or_insert_with(|| {
+            docs.push(DocRenderUnit {
                 chat_id: chat_id.clone(),
-                period_key: period_key.clone(),
                 items: Vec::new(),
             });
             docs.len() - 1
@@ -515,10 +530,19 @@ async fn load_buckets(
         let Decoded {
             text,
             outgoing,
-            unread,
             attachments,
             mentions,
+            quotes_sent,
         } = decode_chat_item(&payload);
+        let unread = is_unread(
+            &item_pk,
+            outgoing,
+            Marks {
+                own: marks.get(&item_pk),
+                conversation: None,
+            },
+            |_, _| None,
+        );
         // Each slot by the edge download wrote for it, which holds the
         // bytes an older snapshot stored when this one has none.
         let attachments = attachments
@@ -545,6 +569,7 @@ async fn load_buckets(
             unread,
             attachments,
             mentions,
+            quotes_sent,
         });
     }
     Ok(docs)
@@ -555,10 +580,10 @@ async fn load_buckets(
 struct Decoded {
     text: Option<String>,
     outgoing: bool,
-    unread: bool,
     /// One per `StandardMessage.attachments` slot, in order.
     attachments: Vec<AttachmentMeta>,
     mentions: Vec<Option<String>>,
+    quotes_sent: Option<i64>,
 }
 
 /// What a message's payload says about one attachment slot.
@@ -582,8 +607,6 @@ fn decode_chat_item(payload: &str) -> Decoded {
         ci.directional_details,
         Some(DirectionalDetails::Outgoing(_))
     );
-    let unread =
-        matches!(&ci.directional_details, Some(DirectionalDetails::Incoming(d)) if !d.read);
     match ci.item {
         Some(backup::chat_item::Item::StandardMessage(sm)) => {
             let mentions = sm.text.as_ref().map(mentioned_acis).unwrap_or_default();
@@ -595,17 +618,20 @@ fn decode_chat_item(payload: &str) -> Decoded {
                 }
             });
             let attachments = sm.attachments.iter().map(attachment_meta).collect();
+            let quotes_sent = sm
+                .quote
+                .and_then(|q| q.target_sent_timestamp)
+                .and_then(|t| i64::try_from(t).ok());
             Decoded {
                 text,
                 outgoing,
-                unread,
                 attachments,
                 mentions,
+                quotes_sent,
             }
         }
         _ => Decoded {
             outgoing,
-            unread,
             ..Decoded::default()
         },
     }
@@ -666,22 +692,34 @@ mod tests {
         .unwrap()
     }
 
-    /// Unread is an incoming message the account has not read, read off
-    /// the JSON the ingest stores; an outgoing one never is.
+    /// The stored frame carries no `read`: the ingest keeps it as a read
+    /// mark. A frame stored with its `read` still decodes, the `read`
+    /// ignored.
     #[test]
-    fn only_an_unread_incoming_message_is_unread() {
-        let incoming = |read| {
-            DirectionalDetails::Incoming(IncomingMessageDetails {
-                read,
-                ..Default::default()
-            })
-        };
-        assert!(decode_chat_item(&stored(incoming(false))).unread);
-        assert!(!decode_chat_item(&stored(incoming(true))).unread);
+    fn a_stored_frame_holds_no_read_flag_and_one_with_it_still_decodes() {
+        let unread = stored(DirectionalDetails::Incoming(IncomingMessageDetails {
+            read: false,
+            ..Default::default()
+        }));
+        let frame: serde_json::Value = serde_json::from_str(&unread).unwrap();
+        let details = &frame["directional_details"]["Incoming"];
+        assert!(
+            details.is_object() && details.get("read").is_none(),
+            "{frame}"
+        );
+        assert!(!decode_chat_item(&unread).outgoing);
+
+        let mut before = frame.clone();
+        before["directional_details"]["Incoming"]["read"] = serde_json::json!(false);
+        let decoded = decode_chat_item(&before.to_string());
+        assert_eq!(
+            decoded.text.as_deref(),
+            Some("Hailing frequencies open, sir.")
+        );
         let outgoing = decode_chat_item(&stored(DirectionalDetails::Outgoing(
             OutgoingMessageDetails::default(),
         )));
-        assert!(outgoing.outgoing && !outgoing.unread);
+        assert!(outgoing.outgoing);
     }
 
     /// The mentions come in the order of their placeholders whatever the
@@ -735,12 +773,15 @@ mod load_tests {
     use datalib_etl::blob_cas::CasEdgeRow;
     use datalib_etl::bulk::SQLITE_MAX_VARIABLES;
     use datalib_etl::doltlite_raw::WirePayloadRow;
-    use datalib_etl_signal::ingest::schema_raw::{ChatItemAttachmentRow, ChatItemRow};
+    use datalib_etl_signal::ingest::schema_raw::{
+        ChatItemAttachmentRow, ChatItemRow, ChatRow, CHAT_ITEMS_BY_CHAT_INDEX_DDL,
+    };
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
 
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     /// More chats to render than SQLite binds in one statement (#1156):
-    /// every chat still comes back as its own bucket.
+    /// every chat still comes back as its own render unit.
     #[tokio::test]
     async fn loads_more_chats_than_sqlite_binds_in_one_statement() {
         let pool = SqlitePoolOptions::new()
@@ -750,28 +791,129 @@ mod load_tests {
             .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
             .await
             .unwrap();
-        for ddl in [ChatItemRow::ddl(), ChatItemAttachmentRow::ddl()] {
-            sqlx::query(sqlx::AssertSqlSafe(ddl))
+        let ddl = [ChatItemRow::ddl(), CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string()]
+            .into_iter()
+            .chain(ChatItemAttachmentRow::all_ddl());
+        for ddl in ddl {
+            Sql::dynamic(test_sql_id!(), ddl)
+                .query()
                 .execute(&pool)
                 .await
                 .unwrap();
         }
         let n = SQLITE_MAX_VARIABLES + 1;
-        sqlx::query(
-            "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
+        test_sql!("WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
              INSERT INTO chat_items (id, chat_id, author_id, date_sent, payload)
-             SELECT 'i' || value, 'c' || value, 'worf', value, '{}' FROM s",
-        )
+             SELECT 'i' || value, 'c' || value, 'worf', value, '{}' FROM s").query()
         .bind(n as i64)
         .execute(&pool)
         .await
         .unwrap();
         let chats: HashSet<String> = (1..=n).map(|i| format!("c{i}")).collect();
 
-        let docs = load_buckets(&pool, Period::All, &chats).await.unwrap();
+        let docs = load_render_units(&pool, &chats, &BTreeMap::new())
+            .await
+            .unwrap();
 
         assert_eq!(docs.len(), n);
         assert!(docs.iter().all(|d| d.items.len() == 1));
+    }
+
+    /// Messages whose `chats` row is gone are counted by chat id on every
+    /// run, cold or incremental, rather than skipped with a log line.
+    #[tokio::test]
+    async fn messages_whose_chat_is_gone_are_counted_by_chat() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
+            .await
+            .unwrap();
+        for ddl in [
+            ChatRow::ddl(),
+            ChatItemRow::ddl(),
+            CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string(),
+        ] {
+            Sql::dynamic(test_sql_id!(), ddl)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for q in [
+            test_sql!("INSERT INTO chats (id, recipient_id, payload) VALUES ('enterprise', 'picard', '{}')"),
+            test_sql!("INSERT INTO chat_items (id, chat_id, author_id, date_sent, payload) VALUES \
+                ('i1', 'enterprise', 'worf', 1, '{}'), \
+                ('i2', 'stargazer', 'worf', 2, '{}'), \
+                ('i3', 'stargazer', 'worf', 3, '{}')"),
+        ] {
+            q.query().execute(&pool).await.unwrap();
+        }
+        assert_eq!(
+            load_orphan_chats(&pool).await.unwrap(),
+            [("stargazer".to_string(), 2)]
+        );
+    }
+
+    /// Finding the messages whose chat is gone walked every message in the
+    /// backup on every render, a run where nothing changed included. It
+    /// costs a seek per chat, and the orphans' own messages.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn finding_messages_whose_chat_is_gone_walks_chats_not_messages() {
+        const MESSAGES: i64 = 2_000;
+        // Counting covers only connections opened after it starts.
+        datalib_sql_work::budget::start_counting();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
+            .await
+            .unwrap();
+        for ddl in [
+            ChatRow::ddl(),
+            ChatItemRow::ddl(),
+            CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string(),
+        ] {
+            Sql::dynamic(test_sql_id!(), ddl)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        test_sql!(
+            "INSERT INTO chats (id, recipient_id, payload) VALUES \
+            ('enterprise', 'picard', '{}'), ('defiant', 'sisko', '{}')"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        test_sql!("WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
+             INSERT INTO chat_items (id, chat_id, author_id, date_sent, payload)
+             SELECT chat || value, chat, 'worf', value, '{}'
+               FROM s, (SELECT 'enterprise' AS chat UNION ALL SELECT 'defiant')").query()
+        .bind(MESSAGES)
+        .execute(&pool)
+        .await
+        .unwrap();
+        test_sql!(
+            "INSERT INTO chat_items (id, chat_id, author_id, date_sent, payload) VALUES \
+            ('s1', 'stargazer', 'picard', 1, '{}'), ('s2', 'stargazer', 'picard', 2, '{}')"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (orphans, statements) = datalib_sql_work::Budget::rows_scanned(50)
+            .check("the messages whose chat is gone", load_orphan_chats(&pool))
+            .await;
+
+        assert_eq!(orphans.unwrap(), [("stargazer".to_string(), 2)]);
+        let counted = statements.get("signal_render.count_messages_of_missing_chats");
+        assert_eq!(counted.map(|w| w.runs), Some(1), "{statements:?}");
     }
 }
 
@@ -788,7 +930,7 @@ mod recipient_tests {
     /// lacking a field this build's requires, or carrying one it does not
     /// know, still gives its ACI; an ACI that is not one says what it
     /// looked like instead of vanishing. Decoding the whole `Recipient`
-    /// dropped every ACI the day the proto gained a required field.
+    /// would drop every ACI once the proto gains a required field.
     #[test]
     fn the_aci_is_read_alone_and_a_bad_one_is_said() {
         let aci: Vec<u8> = (0..16).collect();
@@ -816,23 +958,28 @@ mod recipient_tests {
         assert!(aci_of("not json").is_err());
     }
 
-    /// A recipient the backup knows by ACI and nothing else reads as the
-    /// ACI Signal spells, not the bare hex the download stored.
+    /// A recipient with no name reads as its number, else the ACI Signal
+    /// spells; the account reads as "Me", which the backup does not store.
     #[test]
     fn a_nameless_recipient_reads_as_its_number_else_its_aci() {
-        let r = |identifier: &str, aci: Option<&str>| ParsedRecipient {
+        let r = |phone: Option<&str>, aci: Option<&str>| ParsedRecipient {
             id: "8".into(),
-            identifier: Some(identifier.into()),
             display_name: None,
+            phone: phone.map(String::from),
             aci: aci.map(String::from),
         };
         let dashed = "0195683a-d140-87f9-bdf6-234da6d6880f";
+        assert_eq!(r(None, Some(dashed)).display(), dashed);
         assert_eq!(
-            r("0195683ad14087f9bdf6234da6d6880f", Some(dashed)).display(),
-            dashed
+            r(Some("+17015550101"), Some(dashed)).display(),
+            "+17015550101"
         );
-        assert_eq!(r("+17015550101", Some(dashed)).display(), "+17015550101");
-        assert_eq!(r("abcdef", None).display(), "abcdef");
+        assert_eq!(r(None, None).display(), "recipient_8");
+        let account = ParsedRecipient {
+            id: datalib_etl_signal::ingest::keys::ACCOUNT.into(),
+            ..r(None, None)
+        };
+        assert_eq!(account.display(), "Me");
     }
 
     /// The ACI is read from the frame the download stored whole, so a

@@ -1,21 +1,22 @@
 //! Render the SMS/MMS texts and calls into markdown via the shared chat
 //! renderer.
 
-use std::collections::BTreeMap;
+use datalib_etl_render::blocks::typed;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::Result;
-use datalib_contact_schema::NormalizedContact;
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::people::account_contact;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl::read_marks;
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, Recipient, RecipientRole, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, RenderTarget};
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_chat_common::unread::{is_unread, Marks, ReadMark};
+use datalib_etl_chat_common::{render_changed_batched, ChatBlobs, FileKey, RenderTarget};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use serde_json::Value;
 
@@ -26,31 +27,9 @@ use datalib_etl_sms_backup_restore::ingest::{db_path_for, RawDb};
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 
-/// v2: a row whose `date` field is missing or non-numeric gets a null
-///     `created_at` instead of a real-looking `1970-01-01T00:00:00`. See
-///     `docs/dev/data_architecture_parse_and_render.md` §6.
-/// v3: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved, `chat_uuid`
-///     among them.
-/// v5: an incoming message's author carries the sender's `tel:` handle.
-/// v6: a `+1` number without ten digits after the 1 has no handle.
-/// v7: a call carries the other side's `tel:` handle, and a text the
-///     account sent names whom it went to, so both reach `with:`.
-/// v8: a message someone else sent is to the account (`to:me`).
-/// v9: an MMS is by the number its `addrs` name as its sender, a group
-///     MMS's included, and one the account sent still shows as "Me"; the
-///     numbers the account sent from are its own, so search reads them as
-///     `me`.
-pub const RENDER_VERSION: u32 = 9;
-
-/// Projection for `BlobBundle::load_many` over the SMS CAS edge: the
-/// `ref_name` ({message_id}/{partname}) is the bundle key; `content_type`
-/// falls back to `cas_objects`.
-const SMS_BLOB_PROJECTION: &str = "SELECT ref_name AS ref_id, blake3, \
-            NULL AS content_type, NULL AS upstream_name \
-     FROM sms_attachments \
-     WHERE ref_name IN ({placeholders}) AND blake3 IS NOT NULL";
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 11;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -59,12 +38,13 @@ fn profile() -> RenderProfile {
         // Drives the grid "Source" column; keep
         // it short so it reads cleanly next to the SMS icon.
         source_label: "SMS".to_string(),
-        chat_kind: "SMS Conversation".to_string(),
-        message_kind: "SMS Message".to_string(),
-        reaction_kind: "SMS Reaction".to_string(),
+        chat_kind: crate::kinds::SMS_CONVERSATION,
+        message_kind: crate::kinds::SMS_MESSAGE,
+        reaction_kind: crate::kinds::SMS_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
+        layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
@@ -74,10 +54,9 @@ pub use datalib_etl_chat_common::RenderOutcome;
 /// of at most `blob_bytes` at a time.
 pub fn render(
     raw_dir: &Path,
-    out_root: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     range: RawRange<'_>,
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
@@ -97,8 +76,8 @@ pub fn render(
         range,
         blob_bytes,
         RenderTarget {
-            out_root,
             source_id,
+            blob_step: &datalib_etl::blob_cas::step_of_store(&db_path),
             progress,
             on_doc_complete,
         },
@@ -122,19 +101,22 @@ fn render_open(
             datalib_etl::doltlite_raw::load_payloads_with_id(db.pool(), "sms_messages").await?;
         let calls =
             datalib_etl::doltlite_raw::load_payloads_with_id(db.pool(), "sms_calls").await?;
-        let scan = scan_diff(db.pool(), range.cursor, &pin).await?;
+        let marks = read_marks::load(db.pool()).await?;
+        let mut scan = scan_diff(db.pool(), range.cursor, &pin).await?;
+        if let (Some(render), Some(from)) = (scan.render.as_mut(), range.cursor) {
+            render.extend(marked_since(db.pool(), from, &pin, &messages).await?);
+        }
         // No early return on an empty store: a reset one still has to
         // name the conversations it lost, so their documents go.
-        anyhow::Ok((build_chats(source_id, &messages, &calls), scan))
+        anyhow::Ok((build_chats(source_id, &messages, &calls, &marks), scan))
     })?;
-    let projection = |_: &NormalizedChat| SMS_BLOB_PROJECTION;
+    let projection = |_: &NormalizedChat| SmsAttachmentRow::BLOB_PROJECTION;
     let blobs = ChatBlobs::new(db.pool(), Some(db.cas()), &projection);
     render_changed_batched(
         &profile(),
         all_chats,
         scan,
         range,
-        |id| ids::conversation(source_id, id).uuid,
         &blobs,
         blob_bytes,
         target,
@@ -147,7 +129,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 
 /// Which conversations moved since `last_render_hash`.
 ///
-/// The bucket is `"sms:{conversation_key}"` — the same string
+/// The render unit is `"sms:{conversation_key}"` — the same string
 /// [`chat_id`] builds, so the changed set compares directly against
 /// `NormalizedChat::id`.
 ///
@@ -159,16 +141,16 @@ async fn scan_diff(
     last_render_hash: Option<&str>,
     pin: &datalib_etl::pin::Pin,
 ) -> Result<datalib_etl::doltlite_raw::DiffScan> {
-    datalib_etl::doltlite_raw::scan_buckets(
+    datalib_etl::doltlite_raw::scan_render_units(
         pool,
         last_render_hash,
         pin,
         &datalib_etl::doltlite_raw::DiffScanSpec {
-            global_fanout_tables: &[],
-            bucket_query: "
-                SELECT DISTINCT bucket FROM (
+            fanout_query: None,
+            render_unit_query: "
+                SELECT DISTINCT render_unit FROM (
                     SELECT 'sms:' || coalesce(to_conversation_key, from_conversation_key)
-                             AS bucket
+                             AS render_unit
                       FROM dolt_diff_sms_messages
                      WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
                     UNION
@@ -176,11 +158,31 @@ async fn scan_diff(
                       FROM dolt_diff_sms_calls
                      WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
                 )
-                WHERE bucket IS NOT NULL AND bucket != 'sms:'
+                WHERE render_unit IS NOT NULL AND render_unit != 'sms:'
             ",
         },
     )
     .await
+}
+
+/// The conversations holding a message whose read mark moved since
+/// `from`. A message that went took its mark with it, and the
+/// `sms_messages` diff already names its conversation.
+async fn marked_since(
+    pool: &sqlx::SqlitePool,
+    from: &str,
+    pin: &datalib_etl::pin::Pin,
+    messages: &[(String, Value)],
+) -> Result<Vec<String>> {
+    let moved = read_marks::moved(pool, from, pin.commit()).await?;
+    if moved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let chat_of: HashMap<&str, &Value> = messages.iter().map(|(id, v)| (id.as_str(), v)).collect();
+    Ok(moved
+        .iter()
+        .filter_map(|m| chat_of.get(m.id.as_str()).map(|v| chat_id(v)))
+        .collect())
 }
 
 fn chat_id(v: &Value) -> String {
@@ -208,11 +210,13 @@ fn build_chats(
     source_id: &str,
     messages: &[(String, Value)],
     calls: &[(String, Value)],
+    marks: &BTreeMap<String, ReadMark>,
 ) -> Vec<NormalizedChat> {
     let mut by_chat: BTreeMap<String, (Vec<&Value>, Inputs)> = BTreeMap::new();
     for (row_id, v) in messages {
         let (rows, inputs) = by_chat.entry(chat_id(v)).or_default();
         inputs.read("sms_messages", row_id);
+        inputs.read(read_marks::TABLE, row_id);
         for ref_name in attachment_refs(v) {
             inputs.read(
                 "sms_attachments",
@@ -247,26 +251,9 @@ fn build_chats(
             })
             .unwrap_or(&id)
             .to_string();
-        let mut items: Vec<NormalizedChatItem> = rows.iter().map(|v| item(source_id, v)).collect();
+        let mut items: Vec<NormalizedChatItem> =
+            rows.iter().map(|v| item(source_id, v, marks)).collect();
         items.sort_by_key(|i| i.date_ms);
-
-        let mut by_month: BTreeMap<String, Vec<NormalizedChatItem>> = BTreeMap::new();
-        for it in items {
-            by_month.entry(month_of(it.date_ms)).or_default().push(it);
-        }
-        let buckets: Vec<NormalizedDoc> = by_month
-            .into_iter()
-            .map(|(period_key, items)| {
-                let month = ids::month(source_id, &id, &period_key);
-                NormalizedDoc {
-                    orphan_reactions: Vec::new(),
-                    markdown_uuid: month.uuid,
-                    source_ref: Some(UpstreamRef::new(month.entity_kind, month.natural_key)),
-                    period_key,
-                    items,
-                }
-            })
-            .collect();
 
         // A text conversation has no title: it is named after whoever is
         // on the other end, by number where its key is one.
@@ -275,23 +262,28 @@ fn build_chats(
             handle: Handle::tel(&id),
         }];
         let conversation = ids::conversation(source_id, &id);
+        let whole = NormalizedDoc {
+            document_uuid: conversation.uuid.clone(),
+            source_ref: None,
+            items,
+            orphan_reactions: Vec::new(),
+        };
         chats.push(NormalizedChat {
             named_after,
-            contacts: account(source_id, &rows).into_iter().collect(),
+            account_handles: account(&rows),
             inputs: inputs.declared(),
             id: id.clone(),
+            containers: Vec::new(),
+            filed_under: Vec::new(),
+            kind: None,
             chat_uuid: conversation.uuid,
             display,
             author: None,
-            account: None,
-            project: Some("SMS Backup".to_string()),
             external_id: Some(conversation.natural_key),
             source_url: None,
             upstream_account: None,
             title: None,
-            org_uuid: None,
-            org_name: None,
-            buckets,
+            render_units: vec![whole],
         });
     }
     chats
@@ -310,7 +302,7 @@ fn mms_sender(v: &Value) -> Option<Handle> {
 
 /// The account, by the numbers it sent an MMS from: the sender of an MMS
 /// the account sent is the account.
-fn account(source_id: &str, rows: &[&Value]) -> Option<NormalizedContact> {
+fn account(rows: &[&Value]) -> Vec<Handle> {
     let mut numbers: Vec<Handle> = Vec::new();
     let sent = rows
         .iter()
@@ -321,15 +313,15 @@ fn account(source_id: &str, rows: &[&Value]) -> Option<NormalizedContact> {
         }
     }
     if numbers.is_empty() {
-        return None;
+        return Vec::new();
     }
-    account_contact(source_id, std::iter::once(Handle::me()).chain(numbers))
+    std::iter::once(Handle::me()).chain(numbers).collect()
 }
 
 /// An MMS `<addr>`'s `type` for its sender (the PDU's `From` header).
 const PDU_FROM: i64 = 137;
 
-fn item(source_id: &str, v: &Value) -> NormalizedChatItem {
+fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> NormalizedChatItem {
     let kind = v.get("kind").and_then(Value::as_str).unwrap_or("sms");
     // Missing or non-numeric `date` is "we don't know when", which is a
     // null `created_at` — not the epoch.
@@ -353,12 +345,15 @@ fn item(source_id: &str, v: &Value) -> NormalizedChatItem {
             let duration = v.get("duration").and_then(Value::as_i64).unwrap_or(0);
             let number = v.get("number").and_then(Value::as_str).unwrap_or("");
             NormalizedChatItem {
+                place: None,
+                reply_to: None,
                 message_uuid,
                 author_handle: Handle::tel(number),
                 author_kind: AuthorKind::Named,
                 author_display: display.to_string(),
                 date_ms,
-                text: None,
+                date_offset_secs: None,
+                text: Vec::new(),
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
@@ -368,8 +363,10 @@ fn item(source_id: &str, v: &Value) -> NormalizedChatItem {
                 kind_label: None,
                 source_ref: source_ref.clone(),
                 is_aside: false,
+                message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                replies: None,
                 recipients: Vec::new(),
                 mentions: Vec::new(),
                 problems: Vec::new(),
@@ -402,8 +399,8 @@ fn item(source_id: &str, v: &Value) -> NormalizedChatItem {
                 .get("body")
                 .and_then(Value::as_str)
                 .or_else(|| v.get("text").and_then(Value::as_str))
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
+                .map(typed)
+                .unwrap_or_default();
 
             let attachments: Vec<NormalizedAttachment> = attachment_refs(v)
                 .into_iter()
@@ -415,12 +412,15 @@ fn item(source_id: &str, v: &Value) -> NormalizedChatItem {
                         href: None,
                         byte_len: None,
                         source_url: None,
+                        key: Some(FileKey::of::<SmsAttachmentRow>(&ref_name)),
                         ref_id: Some(ref_name),
                     }
                 })
                 .collect();
 
             NormalizedChatItem {
+                place: None,
+                reply_to: None,
                 message_uuid,
                 author_handle,
                 author_kind: if is_me {
@@ -430,6 +430,7 @@ fn item(source_id: &str, v: &Value) -> NormalizedChatItem {
                 },
                 author_display,
                 date_ms,
+                date_offset_secs: None,
                 text,
                 kind: if attachments.is_empty() {
                     ItemKind::Text
@@ -444,10 +445,20 @@ fn item(source_id: &str, v: &Value) -> NormalizedChatItem {
                 kind_label: None,
                 source_ref: source_ref.clone(),
                 is_aside: false,
+                message_id_header: None,
                 branch: Vec::new(),
                 // Only an explicit `read="0"` on a message someone else
-                // sent: an older store's rows carry no `read` at all.
-                unread: !is_me && v.get("read").and_then(Value::as_bool) == Some(false),
+                // sent: a backup that says nothing leaves no mark.
+                unread: is_unread(
+                    row_id,
+                    is_me,
+                    Marks {
+                        own: marks.get(row_id),
+                        conversation: None,
+                    },
+                    |_, _| None,
+                ),
+                replies: None,
                 recipients: if is_me {
                     sent_to(v, display)
                 } else {
@@ -509,15 +520,6 @@ fn fmt_duration(s: i64) -> String {
     }
 }
 
-fn month_of(ms: Option<i64>) -> String {
-    use chrono::TimeZone;
-    chrono::Utc
-        .timestamp_millis_opt(ms.unwrap_or(0))
-        .single()
-        .map(|d| d.format("%Y-%m").to_string())
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 fn basename(ref_name: &str) -> &str {
     ref_name
         .rsplit_once('/')
@@ -567,47 +569,85 @@ mod tests {
     }
 
     /// A row with no usable `date` must carry no timestamp — not the
-    /// epoch — while still landing in a bucket so it stays reachable.
+    /// epoch — and is still in its conversation's document.
     #[test]
     fn undated_row_has_no_timestamp_but_still_files() {
         let messages = vec![
             json!({"id":"nd1","kind":"sms","conversation_key":"+1410","conversation_display":"Jean-Luc Picard","is_me":false,"body":"When?","attachments":[]}),
             json!({"id":"nd2","kind":"sms","conversation_key":"+1410","conversation_display":"+1410","date":"not-a-number","is_me":true,"body":"Unclear","attachments":[]}),
         ];
-        let chats = build_chats("sms", &with_ids(&messages), &[]);
-        let items: Vec<_> = chats[0].buckets.iter().flat_map(|b| &b.items).collect();
+        let chats = build_chats("sms", &with_ids(&messages), &[], &BTreeMap::new());
+        let items: Vec<_> = chats[0]
+            .render_units
+            .iter()
+            .flat_map(|b| &b.items)
+            .collect();
         assert_eq!(items.len(), 2, "undated rows are kept, not dropped");
         for i in &items {
             assert_eq!(i.date_ms, None, "{} fabricated a timestamp", i.message_uuid);
         }
-        // Filed under the epoch bucket — a filing decision, not a claim
-        // about when they happened.
-        assert_eq!(chats[0].buckets[0].period_key, "1970-01");
+        assert_eq!(chats[0].render_units.len(), 1);
+    }
+
+    /// A conversation is one document, whose uuid is the conversation's,
+    /// not one document per month minted from the month.
+    #[test]
+    fn a_conversation_spanning_two_months_is_one_document() {
+        let messages = vec![
+            // 2026-05-08 and 2026-06-08.
+            json!({"id":"may","kind":"sms","conversation_key":"+1410","conversation_display":"Jean-Luc Picard","date":1778277198761i64,"is_me":false,"body":"Report","attachments":[]}),
+            json!({"id":"jun","kind":"sms","conversation_key":"+1410","conversation_display":"+1410","date":1780955598761i64,"is_me":true,"body":"Aye","attachments":[]}),
+        ];
+        let chats = build_chats("sms", &with_ids(&messages), &[], &BTreeMap::new());
+        assert_eq!(chats.len(), 1);
+        assert_eq!(
+            chats[0].render_units.len(),
+            1,
+            "one document, not one a month"
+        );
+        let doc = &chats[0].render_units[0];
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
+        assert!(doc.source_ref.is_none(), "the chat's own backpointer");
+        let natives: Vec<_> = doc
+            .items
+            .iter()
+            .map(|i| i.source_ref.as_ref().unwrap().native_id.as_str())
+            .collect();
+        assert_eq!(natives, ["may", "jun"], "oldest first");
     }
 
     /// Only a message someone else sent, and the backup says is
-    /// unread, renders unread; `read` absent (an older store) is unknown.
+    /// unread, renders unread; one with no mark is unknown, and a
+    /// `read` left in its payload is not read at all.
     #[test]
     fn only_an_incoming_message_marked_unread_is_unread() {
-        let row = |id: &str, is_me: bool, read: Value| {
+        let row = |id: &str, is_me: bool| {
             json!({"id":id,"kind":"sms","conversation_key":"+1410","conversation_display":"Jean-Luc Picard",
-                   "date":1778277198761i64,"is_me":is_me,"body":id,"read":read,"attachments":[]})
+                   "date":1778277198761i64,"is_me":is_me,"body":id,"read":false,"attachments":[]})
         };
         let messages = vec![
-            row("unread", false, json!(false)),
-            row("read", false, json!(true)),
-            row("unknown", false, Value::Null),
-            row("mine", true, json!(false)),
+            row("unread", false),
+            row("read", false),
+            row("unknown", false),
+            row("mine", true),
         ];
-        let chats = build_chats("sms", &with_ids(&messages), &[]);
-        let unread: Vec<&str> = chats[0]
-            .buckets
+        let marks: BTreeMap<String, ReadMark> = [
+            ("unread", ReadMark::Read(false)),
+            ("read", ReadMark::Read(true)),
+            ("mine", ReadMark::Read(false)),
+        ]
+        .into_iter()
+        .map(|(id, mark)| (id.to_string(), mark))
+        .collect();
+        let chats = build_chats("sms", &with_ids(&messages), &[], &marks);
+        let unread: Vec<String> = chats[0]
+            .render_units
             .iter()
             .flat_map(|b| &b.items)
             .filter(|i| i.unread)
-            .map(|i| i.text.as_deref().unwrap())
+            .map(|i| datalib_etl_render::blocks::draw(&i.text))
             .collect();
-        assert_eq!(unread, vec!["unread"]);
+        assert_eq!(unread, vec!["unread\n\n"]);
     }
 
     /// An incoming text names its sender's number as a `tel:` handle, so
@@ -625,11 +665,11 @@ mod tests {
             row("local", "sms", "5550123456", false),
             row("group", "mms", "+15550123456~+15550109876", false),
         ];
-        let chats = build_chats("sms", &with_ids(&messages), &[]);
+        let chats = build_chats("sms", &with_ids(&messages), &[], &BTreeMap::new());
         let handle_of = |id: &str| {
             chats
                 .iter()
-                .flat_map(|c| &c.buckets)
+                .flat_map(|c| &c.render_units)
                 .flat_map(|b| &b.items)
                 .find(|i| i.source_ref.as_ref().unwrap().native_id == id)
                 .unwrap()
@@ -656,11 +696,11 @@ mod tests {
             call("intl", "+1 (202) 555-0103"),
             call("local", "2025550103"),
         ];
-        let chats = build_chats("sms", &[], &with_ids(&calls));
+        let chats = build_chats("sms", &[], &with_ids(&calls), &BTreeMap::new());
         let handle_of = |id: &str| {
             chats
                 .iter()
-                .flat_map(|c| &c.buckets)
+                .flat_map(|c| &c.render_units)
                 .flat_map(|b| &b.items)
                 .find(|i| i.source_ref.as_ref().unwrap().native_id == id)
                 .unwrap()
@@ -692,19 +732,12 @@ mod tests {
             mms("e", false, "+12025550101"),
         ];
         let rows: Vec<&Value> = rows.iter().collect();
-        let me = account("sms", &rows).expect("the account");
-        assert!(me.account);
-        let handles: Vec<&str> = me
-            .handles
+        let handles: Vec<String> = account(&rows)
             .iter()
-            .filter_map(|h| h.handle.as_ref().map(|h| h.as_str()))
+            .map(|h| h.as_str().to_string())
             .collect();
         assert_eq!(handles, ["me:self", "tel:+12025550100", "tel:+12025550198"]);
-        assert_eq!(
-            account("sms", &rows[3..]),
-            None,
-            "a token and a received MMS"
-        );
+        assert!(account(&rows[3..]).is_empty(), "a token and a received MMS");
     }
 
     /// `from:<number>` means sent from that number: an MMS is by the
@@ -728,11 +761,11 @@ mod tests {
                    "is_me": true, "address": "+12025550104", "body": "text",
                    "attachments": []}),
         ];
-        let chats = build_chats("sms", &with_ids(&messages), &[]);
+        let chats = build_chats("sms", &with_ids(&messages), &[], &BTreeMap::new());
         let author = |id: &str| {
             let item = chats
                 .iter()
-                .flat_map(|c| &c.buckets)
+                .flat_map(|c| &c.render_units)
                 .flat_map(|b| &b.items)
                 .find(|i| i.source_ref.as_ref().unwrap().native_id == id)
                 .unwrap();
@@ -772,11 +805,11 @@ mod tests {
             row("local", "sms", "2025550104", true),
             row("group", "mms", "+12025550104~+12025550105", true),
         ];
-        let chats = build_chats("sms", &with_ids(&messages), &[]);
+        let chats = build_chats("sms", &with_ids(&messages), &[], &BTreeMap::new());
         let recipients_of = |id: &str| -> Vec<(String, Option<String>, bool)> {
             chats
                 .iter()
-                .flat_map(|c| &c.buckets)
+                .flat_map(|c| &c.render_units)
                 .flat_map(|b| &b.items)
                 .find(|i| i.source_ref.as_ref().unwrap().native_id == id)
                 .unwrap()
@@ -819,15 +852,20 @@ mod tests {
         let calls = vec![
             json!({"id":"c1","kind":"call","conversation_key":"+1410","conversation_display":"Jean-Luc Picard","date":1778277000000i64,"call_type":"missed","duration":0}),
         ];
-        let chats = build_chats("sms", &with_ids(&messages), &with_ids(&calls));
+        let chats = build_chats(
+            "sms",
+            &with_ids(&messages),
+            &with_ids(&calls),
+            &BTreeMap::new(),
+        );
         assert_eq!(chats.len(), 1, "calls + texts on one number → one chat");
         assert_eq!(chats[0].display, "Jean-Luc Picard");
-        // 3 items across the buckets (2 texts + 1 call).
-        let n: usize = chats[0].buckets.iter().map(|b| b.items.len()).sum();
+        // 2 texts + 1 call.
+        let n: usize = chats[0].render_units.iter().map(|b| b.items.len()).sum();
         assert_eq!(n, 3);
         // The sent text shows as "Me".
         let me = chats[0]
-            .buckets
+            .render_units
             .iter()
             .flat_map(|b| &b.items)
             .find(|i| i.source_ref.as_ref().unwrap().native_id == "m2")
@@ -847,14 +885,14 @@ mod tests {
             "date":1781811656000i64,"is_me":false,"text":"Happy Thurs",
             "attachments":["x1/image000001.gif"]
         })];
-        let chats = build_chats("sms", &with_ids(&messages), &[]);
-        let it = chats[0].buckets[0]
+        let chats = build_chats("sms", &with_ids(&messages), &[], &BTreeMap::new());
+        let it = chats[0].render_units[0]
             .items
             .iter()
             .find(|i| i.source_ref.as_ref().unwrap().native_id == "x1")
             .unwrap();
         assert_eq!(it.kind, ItemKind::Attachment);
-        assert_eq!(it.text.as_deref(), Some("Happy Thurs"));
+        assert_eq!(it.text, datalib_etl_render::blocks::typed("Happy Thurs"));
         assert_eq!(it.attachments.len(), 1);
         assert_eq!(
             it.attachments[0].file_name.as_deref(),
@@ -873,8 +911,8 @@ mod tests {
             "id":"c9","kind":"call","conversation_key":"+1999","conversation_display":"Q",
             "date":1778277000000i64,"call_type":"missed","duration":0
         })];
-        let chats = build_chats("sms", &[], &with_ids(&calls));
-        let it = &chats[0].buckets[0].items[0];
+        let chats = build_chats("sms", &[], &with_ids(&calls), &BTreeMap::new());
+        let it = &chats[0].render_units[0].items[0];
         assert_eq!(it.kind, ItemKind::System);
         assert_eq!(it.system_note.as_deref(), Some("Missed call — Q"));
     }

@@ -48,7 +48,7 @@ async fn init_turns_an_empty_root_into_a_working_library() {
     let (status, err) = call(
         &app,
         "GET",
-        "/applet/unified_document_index/search?q=&limit=1",
+        "/applet/unified_grid_and_search_index/search?q=&limit=1",
     )
     .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -83,13 +83,13 @@ async fn init_turns_an_empty_root_into_a_working_library() {
     let (status, err) = call(
         &app,
         "GET",
-        "/applet/unified_document_index/search?q=&limit=1",
+        "/applet/unified_grid_and_search_index/search?q=&limit=1",
     )
     .await;
     if status == StatusCode::BAD_GATEWAY {
         let msg = err["error"].as_str().unwrap();
         assert!(!msg.contains("no applet"), "still unconfigured: {msg}");
-        assert!(msg.contains("unified_document_index"), "{msg}");
+        assert!(msg.contains("unified_grid_and_search_index"), "{msg}");
     }
 }
 
@@ -149,4 +149,52 @@ async fn put_writes_the_config_owner_only() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_owner_only(&tmp.path().join("config.toml"));
+}
+
+/// The loop hears of a config the server wrote from the server, not from
+/// the operating system's file events: macOS delivered none for minutes
+/// on 2026-12-15, and every save went unheard. Nothing here watches the
+/// root, so the write itself is all that can say so.
+#[tokio::test]
+async fn the_loop_is_told_of_every_config_the_server_writes() {
+    use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let app = router(state(tmp.path()).await);
+    let store = datalib_supervisor_store::store::Store::open(tmp.path())
+        .await
+        .unwrap();
+    let mut the_loop = Listener::new(&store, "test");
+
+    let (status, init) = call(&app, "POST", "/api/config/init").await;
+    assert_eq!((status, &init["created"]), (StatusCode::OK, &true.into()));
+    heard(&mut the_loop, CONFIG_CHANGED, "the first config").await;
+
+    let text = format!("# saved again\n{}", init["text"].as_str().unwrap());
+    let resp = app
+        .oneshot(
+            Request::put("/api/config")
+                .header("x-datalib-token", TEST_TOKEN)
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({ "text": text }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    heard(&mut the_loop, CONFIG_CHANGED, "the save").await;
+}
+
+/// Wait for `line` to be announced; past the deadline, a failure naming
+/// `what` nobody was told of.
+async fn heard(
+    listener: &mut datalib_supervisor_store::announce::Listener,
+    line: &str,
+    what: &str,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !listener.next().await.iter().any(|l| l == line) {}
+    })
+    .await
+    .unwrap_or_else(|_| panic!("nobody announced {what}"));
 }

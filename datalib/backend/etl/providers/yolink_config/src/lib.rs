@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `yolink` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name `YolinkConfig` without
+//! (serde + anyhow), so `datalib-step` can name `YolinkConfig` without
 //! linking the provider. `api`, the live per-device CSV mirror, is its
 //! one way in; the render (`yolink_render`) takes no knobs of its own.
 
@@ -70,8 +70,7 @@ pub struct YolinkDevice {
 }
 
 impl YolinkConfig {
-    /// Replicates the `SourceConfig::Yolink` rules from
-    /// `datalib_core::config::Config::validate()`: ≥1 device, unique
+    /// The rules a `yolink` config is held to: ≥1 device, unique
     /// device names, `kind ∈ {temperature_humidity, watermeter}`, `start`
     /// is `YYYY-MM-DD`, and `family_device_id`/`device_udid` are 32
     /// lowercase-hex.
@@ -147,8 +146,8 @@ fn is_hex32(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Params for the render step — no provider-specific render knobs, so
-/// this is the shared bare envelope (see the per-phase params split).
+/// Params for the render step: it has no knobs of its own, so this is
+/// the shared `BareRenderConfig`.
 pub type YolinkRenderConfig = datalib_source_common::BareRenderConfig;
 
 impl datalib_source_common::IngestMethods for YolinkConfig {

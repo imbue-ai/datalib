@@ -2,9 +2,16 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backend_output;
+mod deep_link;
+mod encrypted;
 mod launcher;
+mod navigation;
+mod protected;
 mod raw_store;
 mod read_access;
+#[cfg(target_os = "macos")]
+mod secure_enclave;
 mod zoom;
 
 use std::path::{Path, PathBuf};
@@ -15,9 +22,12 @@ use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
+
+use navigation::Destination;
 
 /// The spawned `datalib-http` child, managed in tauri state so the
 /// exit handler can kill it. `None` until boot succeeds.
@@ -26,12 +36,13 @@ struct HttpChild(Mutex<Option<Child>>);
 /// The data root the backend was started on; `None` until boot succeeds.
 struct DataRoot(Mutex<Option<PathBuf>>);
 
-/// The open library's server, as an origin (`http://127.0.0.1:<port>`):
-/// what a window may navigate within. `None` on the libraries screen.
-/// Serialized rather than kept as a `url::Origin`: that type is not
-/// re-exported by tauri, and naming it would mean adding a direct `url`
-/// dependency for one comparison.
-struct AppOrigin(Mutex<Option<String>>);
+/// Held while an encrypted library's volume is attached or detached, so a
+/// library opened again while it is being locked waits for the lock.
+struct VolumeOps(Mutex<()>);
+
+/// The open library's server (`http://127.0.0.1:<port>/`): what a window
+/// may navigate within (`navigation.rs`). `None` on the libraries screen.
+struct AppOrigin(Mutex<Option<Url>>);
 
 /// The page zoom the View menu set (zoom.rs), applied to every window
 /// and to each page as it loads.
@@ -40,6 +51,7 @@ struct PageZoom(Mutex<f64>);
 const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ZOOM_ACTUAL: &str = "zoom-actual";
+const CLOSE_WINDOW: &str = "close-window";
 
 fn page_zoom(app: &AppHandle) -> f64 {
     *app.state::<PageZoom>().0.lock().unwrap()
@@ -72,9 +84,15 @@ fn change_zoom(app: &AppHandle, step: impl Fn(f64) -> f64) {
 /// The app's menu: the platform's default, with Zoom In, Zoom Out and
 /// Actual Size at the top of its View menu (one is added where the
 /// default has none). Zoom In is ⌘=, the key ⌘+ is typed with, as in a
-/// browser.
+/// browser. Close Window is ⇧⌘W, as in a browser, so ⌘W reaches the page,
+/// which closes the tab it shows.
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(sub) = item {
+            close_window_on_shift(app, &sub)?;
+        }
+    }
     let zoom_in = MenuItem::with_id(app, ZOOM_IN, "Zoom In", true, Some("CmdOrCtrl+="))?;
     let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "Zoom Out", true, Some("CmdOrCtrl+-"))?;
     let actual = MenuItem::with_id(app, ZOOM_ACTUAL, "Actual Size", true, Some("CmdOrCtrl+0"))?;
@@ -95,6 +113,33 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
+/// Puts a Close Window on ⇧⌘W where `sub` has the platform's, on ⌘W.
+fn close_window_on_shift(app: &AppHandle, sub: &Submenu<Wry>) -> tauri::Result<()> {
+    for (at, item) in sub.items()?.into_iter().enumerate() {
+        if let MenuItemKind::Predefined(close) = &item {
+            if close.text()? == "Close Window" {
+                sub.remove(close)?;
+                let ours = MenuItem::with_id(
+                    app,
+                    CLOSE_WINDOW,
+                    "Close Window",
+                    true,
+                    Some("CmdOrCtrl+Shift+W"),
+                )?;
+                sub.insert(&ours, at)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn close_focused_window(app: &AppHandle) {
+    let windows = app.webview_windows();
+    if let Some(window) = windows.values().find(|w| w.is_focused().unwrap_or(false)) {
+        let _ = window.close();
+    }
+}
+
 #[tauri::command]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
@@ -105,6 +150,9 @@ fn version() -> &'static str {
 #[tauri::command]
 fn launcher_state(app: AppHandle) -> serde_json::Value {
     let dir = libraries_dir(&app);
+    let dirs = libraries_dirs(&app);
+    let container = protected_container(&app);
+    let guarded = macos_guards_the_container();
     let home = home_dir(&app).unwrap_or_default();
     // TODO(after 2026-12-09): drop `legacy` and `move_from_documents`
     // with `launcher::move_from_documents`.
@@ -113,21 +161,34 @@ fn launcher_state(app: AppHandle) -> serde_json::Value {
         launcher::libraries_in_documents(&launcher::recents_file(&home), old)
     });
     let libraries: Vec<serde_json::Value> =
-        launcher::libraries(&launcher::recents_file(&home), &dir)
+        launcher::libraries(&launcher::recents_file(&home), &dirs)
             .into_iter()
             .map(|l| {
-                // A library in the libraries folder is known by its name; only
-                // one somewhere else shows where it is.
-                let elsewhere = l.path.parent() != Some(dir.as_path());
+                // A library in one of the libraries folders is known by its
+                // name; only one somewhere else shows where it is.
+                let elsewhere = !dirs.iter().any(|d| l.path.parent() == Some(d.as_path()));
+                // A library that is not there cannot be followed, which
+                // `is_protected` counts as protected; it is only missing.
+                let protected = l.found
+                    && container
+                        .as_deref()
+                        .is_some_and(|c| protected::is_protected(&l.path, c));
+                let encrypted = launcher::is_encrypted_library(&l.path);
+                let server_root = launcher::server_root(&l.path);
+                let locked = encrypted && !encrypted::is_attached(&server_root);
                 serde_json::json!({
                     "name": launcher::display_name(&l.path),
                     "path": l.path.to_string_lossy(),
                     "shown_path": elsewhere.then(|| launcher::tilde(&l.path, &home)),
-                    "forgettable": launcher::forgettable(&l.path, &dir),
-                    "deletable": launcher::deletable(&l.path, &dir),
+                    "protected": protected,
+                    "unguarded": protected && !guarded,
+                    "forgettable": launcher::forgettable(&l.path, &dirs),
+                    "deletable": launcher::deletable(&l.path, &dirs),
                     "found": l.found,
                     "legacy": legacy.contains(&l.path),
-                    "summary": launcher::summary(&l.path),
+                    "encrypted": encrypted,
+                    "locked": locked,
+                    "summary": (!locked).then(|| launcher::summary(&server_root)).flatten(),
                 })
             })
             .collect();
@@ -143,6 +204,9 @@ fn launcher_state(app: AppHandle) -> serde_json::Value {
         "libraries_dir": launcher::tilde(&dir, &home),
         "move_from_documents": move_from,
         "suggested_name": launcher::suggested_name(&dir),
+        "protected_available": container.is_some() && guarded,
+        "protected_needs_newer_macos": container.is_some() && !guarded,
+        "encryption_available": cfg!(target_os = "macos"),
     })
 }
 
@@ -177,9 +241,9 @@ fn launcher_move_from_documents(app: AppHandle) -> Result<usize, String> {
 /// What the new-library field names: the folder, as the popover shows
 /// it, and what is there now. Null for an empty field.
 #[tauri::command]
-fn launcher_resolve(app: AppHandle, input: String) -> serde_json::Value {
+fn launcher_resolve(app: AppHandle, input: String, protect: bool) -> serde_json::Value {
     let home = home_dir(&app).unwrap_or_default();
-    match launcher::resolve_new(&input, &home, &libraries_dir(&app)) {
+    match new_library_root(&app, &input, protect) {
         Some(root) => serde_json::json!({
             "shown_path": launcher::tilde(&root, &home),
             "path": root.to_string_lossy(),
@@ -189,23 +253,80 @@ fn launcher_resolve(app: AppHandle, input: String) -> serde_json::Value {
     }
 }
 
+/// The folder a new library would go in: a name or a path in the
+/// libraries folder, or a plain name in the protected one.
+fn new_library_root(app: &AppHandle, input: &str, protect: bool) -> Option<PathBuf> {
+    let parent = if protect {
+        protected::libraries_dir(&protected_container(app)?)
+    } else {
+        libraries_dir(app)
+    };
+    resolve_new_in(app, input, protect, &parent)
+}
+
+fn resolve_new_in(app: &AppHandle, input: &str, protect: bool, parent: &Path) -> Option<PathBuf> {
+    if protect {
+        return protected::resolve_name(input, parent).map(launcher::with_extension);
+    }
+    let home = home_dir(app).unwrap_or_default();
+    launcher::resolve_new(input, &home, parent)
+}
+
 /// Make the library the field names and open it on its Dashboard: the
 /// starter config is written before the server starts (`--init`). A
 /// folder that is already a library is opened instead.
+///
+/// An encrypted one is made and unlocked but not opened: what comes back
+/// is its recovery key, which the page shows once before it opens the
+/// library with `launcher_open_new`. Null for every other library.
 #[tauri::command]
-fn launcher_create(app: AppHandle, input: String) -> Result<(), String> {
+async fn launcher_create(
+    app: AppHandle,
+    input: String,
+    protect: bool,
+    encrypt: bool,
+) -> Result<Option<serde_json::Value>, String> {
     let home = home_dir(&app).unwrap_or_default();
-    let root = launcher::resolve_new(&input, &home, &libraries_dir(&app))
-        .ok_or("Type a name for the library, or a folder.")?;
+    let refused = if protect {
+        "Type a name for the library. A protected library goes in Datalib's protected folder, \
+         not in a folder you choose."
+    } else {
+        "Type a name for the library, or a folder."
+    };
+    new_library_root(&app, &input, protect).ok_or(refused)?;
+    // The folder macOS names, not the one worked out from the home
+    // directory: the two are the same, but macOS's is the one it guards.
+    let parent = if protect {
+        protected::libraries_dir(&make_protected_container()?)
+    } else {
+        libraries_dir(&app)
+    };
+    let root = resolve_new_in(&app, &input, protect, &parent).ok_or(refused)?;
     let shown = launcher::tilde(&root, &home);
     match launcher::classify(&root) {
         launcher::Target::Library => {
-            tauri::async_runtime::spawn(boot(app, root, false));
+            tauri::async_runtime::spawn(boot(app, root, false, None));
+        }
+        launcher::Target::New if encrypt => {
+            launcher::create_library_dir(&root, &parent)
+                .map_err(|e| format!("Could not create {shown}: {e}"))?;
+            let made = tauri::async_runtime::spawn_blocking({
+                let app = app.clone();
+                let root = root.clone();
+                move || make_encrypted(&app, &root)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let recovery_key = made.map_err(|e| format!("Could not encrypt {shown}: {e}"))?;
+            return Ok(Some(serde_json::json!({
+                "path": root.to_string_lossy(),
+                "recovery_key": recovery_key,
+            })));
         }
         launcher::Target::New => {
-            launcher::create_library_dir(&root, &libraries_dir(&app))
+            launcher::create_library_dir(&root, &parent)
                 .map_err(|e| format!("Could not create {shown}: {e}"))?;
-            tauri::async_runtime::spawn(boot(app, root, true));
+            tauri::async_runtime::spawn(boot(app, root, true, None));
         }
         launcher::Target::Occupied => {
             return Err(format!(
@@ -214,21 +335,38 @@ fn launcher_create(app: AppHandle, input: String) -> Result<(), String> {
         }
         launcher::Target::NotAFolder => return Err(format!("{shown} is a file, not a folder.")),
     }
+    Ok(None)
+}
+
+/// Open an encrypted library `launcher_create` just made, writing its
+/// starter config as any new library's. Only one whose volume is attached
+/// and still empty.
+#[tauri::command]
+fn launcher_open_new(app: AppHandle, path: String) -> Result<(), String> {
+    let root = PathBuf::from(path);
+    let server_root = launcher::server_root(&root);
+    let just_made = launcher::is_encrypted_library(&root)
+        && encrypted::is_attached(&server_root)
+        && !launcher::is_data_root(&server_root);
+    if !just_made {
+        return Err(format!("{} is not a new encrypted library.", root.display()));
+    }
+    tauri::async_runtime::spawn(boot(app, root, true, None));
     Ok(())
 }
 
-/// The native folder picker, for the new-library field: the chosen
-/// folder comes back as text for the field, and nothing is created
-/// until Create.
+/// The native folder picker, for the new-library field: the library the
+/// field names, in the chosen folder, comes back as text for the field,
+/// and nothing is created until Create.
 #[tauri::command]
-async fn launcher_choose_folder(app: AppHandle) -> Option<String> {
+async fn launcher_choose_folder(app: AppHandle, input: String) -> Option<String> {
     let home = home_dir(&app).unwrap_or_default();
     app.dialog()
         .file()
-        .set_title("Choose a folder for the new library")
+        .set_title("Choose where the new library goes")
         .blocking_pick_folder()
         .and_then(|choice| choice.into_path().ok())
-        .map(|root| launcher::tilde(&root, &home))
+        .map(|folder| launcher::tilde(&launcher::library_in(&folder, &input), &home))
 }
 
 /// Open a library the launcher listed. The path is checked rather than
@@ -236,13 +374,13 @@ async fn launcher_choose_folder(app: AppHandle) -> Option<String> {
 #[tauri::command]
 fn launcher_open(app: AppHandle, path: String) -> Result<(), String> {
     let root = PathBuf::from(path);
-    if !launcher::is_data_root(&root) {
+    if !launcher::is_library(&root) {
         return Err(format!(
             "{} is no longer a data library — it may have been moved or deleted.",
             root.display()
         ));
     }
-    tauri::async_runtime::spawn(boot(app, root, false));
+    tauri::async_runtime::spawn(boot(app, root, false, None));
     Ok(())
 }
 
@@ -252,19 +390,49 @@ fn launcher_open(app: AppHandle, path: String) -> Result<(), String> {
 /// canceled, so the page knows nothing is opening.
 #[tauri::command]
 async fn launcher_pick(app: AppHandle) -> Result<bool, String> {
+    let Some(root) = pick_library(&app)? else {
+        return Ok(false);
+    };
+    if launcher::opening(&root, None) == launcher::Opening::NotAFolder {
+        return Err(format!("{} is a file, not a library.", root.display()));
+    }
+    tauri::async_runtime::spawn(boot(app, root, false, None));
+    Ok(true)
+}
+
+/// A `.datalib` folder is a package, which a panel choosing folders
+/// alone greys out as a file, so on macOS the panel chooses either.
+/// Blocking.
+#[cfg(target_os = "macos")]
+fn pick_library(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let picked = rfd::AsyncFileDialog::new()
+            .set_title("Open a library")
+            .pick_file_or_folder();
+        std::thread::spawn(move || {
+            let _ = tx.send(tauri::async_runtime::block_on(picked));
+        });
+    })
+    .map_err(|e| e.to_string())?;
+    let picked = rx.recv().map_err(|e| e.to_string())?;
+    Ok(picked.map(|handle| handle.path().to_path_buf()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pick_library(app: &AppHandle) -> Result<Option<PathBuf>, String> {
     let Some(choice) = app
         .dialog()
         .file()
         .set_title("Open a library folder")
         .blocking_pick_folder()
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let root = choice
+    choice
         .into_path()
-        .map_err(|e| format!("unusable folder selection: {e}"))?;
-    tauri::async_runtime::spawn(boot(app, root, false));
-    Ok(true)
+        .map(Some)
+        .map_err(|e| format!("unusable folder selection: {e}"))
 }
 
 /// Take a library off the list; its folder is not touched. One in the
@@ -272,7 +440,7 @@ async fn launcher_pick(app: AppHandle) -> Result<bool, String> {
 /// forgotten.
 #[tauri::command]
 fn launcher_forget(app: AppHandle, path: String) -> Result<(), String> {
-    if !launcher::forgettable(Path::new(&path), &libraries_dir(&app)) {
+    if !launcher::forgettable(Path::new(&path), &libraries_dirs(&app)) {
         return Err("A library in the Datalib folder is always listed.".into());
     }
     let home = home_dir(&app).ok_or("No home directory.")?;
@@ -286,28 +454,46 @@ fn launcher_forget(app: AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
     let root = PathBuf::from(path);
-    if !launcher::deletable(&root, &libraries_dir(&app)) {
+    if !launcher::deletable(&root, &libraries_dirs(&app)) {
         return Err("Only a library in the Datalib folder can be deleted from here.".into());
     }
     let name = launcher::display_name(&root);
+    let folder_name = root
+        .file_name()
+        .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
     let in_use = || {
-        launcher::in_use(&root).then(|| {
+        let server_root = launcher::server_root(&root);
+        let unlocked = launcher::is_encrypted_library(&root) && encrypted::is_attached(&server_root);
+        (launcher::in_use(&server_root) || unlocked).then(|| {
             format!("{name} is open in another Datalib window or a sync is running on it. Close it first.")
         })
     };
     if let Some(refusal) = in_use() {
         return Err(refusal);
     }
-    let confirmed = app
-        .dialog()
-        .message(
+    let is_protected =
+        protected_container(&app).is_some_and(|c| protected::is_protected(&root, &c));
+    let (message, button) = if is_protected {
+        (
+            "The library's folder, with everything it has downloaded and its sign-ins, is \
+             deleted permanently. It does not go to the Trash and this cannot be undone. Data \
+             that a service has since deleted cannot be downloaded again.",
+            "Delete Permanently",
+        )
+    } else {
+        (
             "The library's folder, with everything it has downloaded, moves to the Trash. \
              Data that a service has since deleted cannot be downloaded again.",
+            "Move to Trash",
         )
+    };
+    let confirmed = app
+        .dialog()
+        .message(message)
         .title(format!("Delete the library “{name}”?"))
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Move to Trash".into(),
+            button.into(),
             "Cancel".into(),
         ))
         .blocking_show();
@@ -318,10 +504,39 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
     if let Some(refusal) = in_use() {
         return Err(refusal);
     }
-    move_to_trash(&root).map_err(|e| format!("Could not move {name} to the Trash: {e}"))?;
     let home = home_dir(&app).ok_or("No home directory.")?;
-    launcher::forget_recent(&launcher::recents_file(&home), &root).map_err(|e| e.to_string())?;
+    let recents = launcher::recents_file(&home);
+    if is_protected {
+        let real_root = root
+            .canonicalize()
+            .map_err(|e| format!("Could not find {name}: {e}"))?;
+        std::fs::remove_dir_all(&real_root).map_err(|e| format!("Could not delete {name}: {e}"))?;
+        launcher::forget_recent(&recents, &root).map_err(|e| e.to_string())?;
+        delete_keychain_item(&real_root).map_err(|item_error| {
+            format!(
+                "{name} is deleted, but its keychain item could not be removed ({item_error}). \
+                 Remove “Datalib Latchkey - {folder_name}” in Keychain Access."
+            )
+        })?;
+    } else {
+        move_to_trash(&root).map_err(|e| format!("Could not move {name} to the Trash: {e}"))?;
+        launcher::forget_recent(&recents, &root).map_err(|e| e.to_string())?;
+    }
     Ok(true)
+}
+
+fn delete_keychain_item(root: &Path) -> Result<(), String> {
+    let output = Command::new(protected::SECURITY_TOOL)
+        .args(protected::delete_keychain_item_args(root))
+        .env_clear()
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if protected::keychain_item_is_gone(output.status.code()) {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
 }
 
 // The `trash` crate's macOS default scripts Finder, which makes macOS ask
@@ -344,11 +559,14 @@ fn move_to_trash(path: &Path) -> Result<(), trash::Error> {
 #[tauri::command]
 fn launcher_open_folder(app: AppHandle, path: String) -> Result<(), String> {
     let root = PathBuf::from(&path);
-    if !launcher::is_data_root(&root) {
+    if !launcher::is_library(&root) {
         return Err(format!("{} is not a library.", root.display()));
     }
+    refuse_if_protected(&app, &root, "Finder")?;
+    // Named, since a `.datalib` folder left to the OS opens in Datalib.
+    let file_manager = cfg!(target_os = "macos").then_some("Finder");
     app.opener()
-        .open_path(path, None::<&str>)
+        .open_path(path, file_manager)
         .map_err(|e| e.to_string())
 }
 
@@ -365,7 +583,7 @@ fn library_menu(app: AppHandle) -> serde_json::Value {
         .clone();
     let home = home_dir(&app).unwrap_or_default();
     let others: Vec<serde_json::Value> =
-        launcher::libraries(&launcher::recents_file(&home), &libraries_dir(&app))
+        launcher::libraries(&launcher::recents_file(&home), &libraries_dirs(&app))
             .into_iter()
             .filter(|l| Some(&l.path) != current.as_ref())
             .map(|l| {
@@ -377,7 +595,8 @@ fn library_menu(app: AppHandle) -> serde_json::Value {
             })
             .collect();
     serde_json::json!({
-        "current": current.map(|p| p.to_string_lossy().into_owned()),
+        "current": current.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        "current_name": current.as_deref().map(launcher::display_name),
         "others": others,
     })
 }
@@ -386,11 +605,11 @@ fn library_menu(app: AppHandle) -> serde_json::Value {
 #[tauri::command]
 fn library_switch(app: AppHandle, path: String) -> Result<(), String> {
     let root = PathBuf::from(path);
-    if !launcher::is_data_root(&root) {
+    if !launcher::is_library(&root) {
         return Err(format!("{} is no longer a data library.", root.display()));
     }
     leave_library(&app).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn(boot(app, root, false));
+    tauri::async_runtime::spawn(boot(app, root, false, None));
     Ok(())
 }
 
@@ -419,8 +638,183 @@ fn leave_library(app: &AppHandle) -> tauri::Result<()> {
         let _ = c.kill();
         let _ = c.wait();
     }
-    *app.state::<DataRoot>().0.lock().expect("data root lock") = None;
+    let left = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .take();
+    if let Some(library) = left.filter(|l| launcher::is_encrypted_library(l)) {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = lock_encrypted(&app, &library) {
+                let name = launcher::display_name(&library);
+                tell(&app, &format!("“{name}” is still unlocked"), e);
+            }
+        });
+    }
     Ok(())
+}
+
+// --- An encrypted library (src/encrypted.rs) -------------------------------
+
+/// A Touch ID prompt the person canceled: the library stays locked.
+#[derive(Debug)]
+struct StillLocked;
+
+impl std::fmt::Display for StillLocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the library is still locked")
+    }
+}
+
+impl std::error::Error for StillLocked {}
+
+/// Make `library` an encrypted one: a new passphrase, sealed to a new
+/// Secure Enclave key, and the volume made and attached with it. Returns
+/// the passphrase, which is the recovery key. Blocking.
+#[cfg(target_os = "macos")]
+fn make_encrypted(app: &AppHandle, library: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut random = [0u8; encrypted::RECOVERY_KEY_BYTES];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut random))
+        .map_err(|e| format!("no random bytes: {e}"))?;
+    let passphrase = encrypted::recovery_key(&random);
+    let unlock = secure_enclave::seal_with_new_key(passphrase.as_bytes())?;
+    let volume = library.join(launcher::ENCRYPTED_VOLUME);
+    let made = run_hdiutil(&encrypted::create_args(&volume), passphrase.as_bytes())
+        .and_then(|out| match out.status.success() {
+            true => Ok(()),
+            false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        })
+        .and_then(|()| {
+            std::fs::create_dir_all(library.join(launcher::ENCRYPTED_DATA))
+                .map_err(|e| e.to_string())
+        })
+        // Written last: with it the folder is an encrypted library.
+        .and_then(|()| {
+            std::fs::write(library.join(launcher::UNLOCK_FILE), unlock.to_json())
+                .map_err(|e| e.to_string())
+        });
+    if let Err(e) = made {
+        let _ = std::fs::remove_dir_all(&volume);
+        let _ = std::fs::remove_dir(library.join(launcher::ENCRYPTED_DATA));
+        return Err(e);
+    }
+    let ops = app.state::<VolumeOps>();
+    let _held = ops.0.lock().expect("volume ops lock");
+    attach_encrypted(library, passphrase.as_bytes())?;
+    Ok(passphrase)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn make_encrypted(_app: &AppHandle, _library: &Path) -> Result<String, String> {
+    Err("An encrypted library needs macOS.".into())
+}
+
+/// Attach `library`'s volume at its data folder, asking for Touch ID
+/// unless it is attached already (a crash leaves it so). Blocking.
+#[cfg(target_os = "macos")]
+fn unlock_encrypted(app: &AppHandle, library: &Path) -> anyhow::Result<()> {
+    let ops = app.state::<VolumeOps>();
+    let _held = ops.0.lock().expect("volume ops lock");
+    if encrypted::is_attached(&launcher::server_root(library)) {
+        return Ok(());
+    }
+    let file = library.join(launcher::UNLOCK_FILE);
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| anyhow::anyhow!("read {}: {e}", file.display()))?;
+    let unlock = encrypted::Unlock::from_json(&text)
+        .map_err(|e| anyhow::anyhow!("{} cannot be used: {e}", file.display()))?;
+    let name = launcher::display_name(library);
+    let passphrase = secure_enclave::unseal(&unlock, &format!("open the library “{name}”"))
+        .map_err(|e| match e {
+            secure_enclave::UnsealError::Canceled => anyhow::Error::new(StillLocked),
+            secure_enclave::UnsealError::Failed(why) => anyhow::anyhow!(
+                "could not unlock it with this Mac's Secure Enclave: {why}. A library \
+                 made on another Mac opens with its recovery key: in Finder, Control-click \
+                 the library, choose Show Package Contents, double-click {} and type the \
+                 key.",
+                launcher::ENCRYPTED_VOLUME
+            ),
+        })?;
+    attach_encrypted(library, &passphrase).map_err(|e| anyhow::anyhow!(e))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unlock_encrypted(_app: &AppHandle, _library: &Path) -> anyhow::Result<()> {
+    anyhow::bail!("An encrypted library opens only on macOS.")
+}
+
+fn attach_encrypted(library: &Path, passphrase: &[u8]) -> Result<(), String> {
+    let data = launcher::server_root(library);
+    std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+    let volume = library.join(launcher::ENCRYPTED_VOLUME);
+    let out = run_hdiutil(&encrypted::attach_args(&volume, &data), passphrase)?;
+    encrypted::attach_outcome(out.status.code(), &String::from_utf8_lossy(&out.stderr)).map_err(
+        |e| match e {
+            encrypted::AttachError::WrongPassphrase => {
+                "its volume did not take the passphrase in its unlock file".to_string()
+            }
+            encrypted::AttachError::Failed(why) => why,
+        },
+    )
+}
+
+/// Detach `library`'s volume once nothing holds the library: its server
+/// has been stopped, and its runner and their steps exit soon after.
+/// Nothing to do if it was opened again meanwhile. Blocking.
+fn lock_encrypted(app: &AppHandle, library: &Path) -> Result<(), String> {
+    const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+    let ops = app.state::<VolumeOps>();
+    let _held = ops.0.lock().expect("volume ops lock");
+    let open = app.state::<DataRoot>().0.lock().expect("data root lock").clone();
+    let data = launcher::server_root(library);
+    if open.as_deref() == Some(library) || !encrypted::is_attached(&data) {
+        return Ok(());
+    }
+    let started = std::time::Instant::now();
+    loop {
+        if !launcher::in_use(&data) {
+            let out = run_hdiutil(&encrypted::detach_args(&data), b"")?;
+            match encrypted::detach_outcome(
+                out.status.code(),
+                &String::from_utf8_lossy(&out.stderr),
+            ) {
+                Ok(()) => return Ok(()),
+                Err(encrypted::DetachError::Busy) => {}
+                Err(encrypted::DetachError::Failed(why)) => return Err(why),
+            }
+        }
+        if started.elapsed() > GIVE_UP_AFTER {
+            return Err(
+                "A program still has a file in it open, so it could not be locked. Quit that \
+                 program, then open the library and close it again."
+                    .into(),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// `hdiutil` with `stdin` as its standard input, which is closed after.
+fn run_hdiutil(
+    args: &[std::ffi::OsString],
+    stdin: &[u8],
+) -> Result<std::process::Output, String> {
+    use std::io::Write;
+    let mut child = Command::new(encrypted::HDIUTIL)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}: {e}", encrypted::HDIUTIL))?;
+    let written = child.stdin.take().expect("piped stdin").write_all(stdin);
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    written.map_err(|e| format!("could not hand hdiutil its passphrase: {e}"))?;
+    Ok(out)
 }
 
 // --- Check a chosen path can be read (src/read_access.rs) ------------------
@@ -445,7 +839,8 @@ fn open_raw_store(app: AppHandle, path: String) -> Result<String, String> {
         .expect("data root lock")
         .clone()
         .ok_or("No data library is open.")?;
-    let store = raw_store::check_store(&root, Path::new(&path))?;
+    refuse_if_protected(&app, &root, "another app")?;
+    let store = raw_store::check_store(&launcher::server_root(&root), Path::new(&path))?;
     match raw_store::choose(default_handler(&store)) {
         raw_store::Launch::DbBrowser { app: db_browser } => {
             spawn_open(&raw_store::db_browser_args(&db_browser, &store))?;
@@ -528,12 +923,108 @@ fn libraries_dir(app: &AppHandle) -> PathBuf {
     launcher::libraries_dir(&home)
 }
 
+/// The folders whose libraries the screen lists whether or not they were
+/// opened: `~/Datalib`, and on macOS the protected one.
+fn libraries_dirs(app: &AppHandle) -> Vec<PathBuf> {
+    let mut dirs = vec![libraries_dir(app)];
+    if let Some(container) = protected_container(app) {
+        dirs.push(protected::libraries_dir(&container));
+    }
+    dirs
+}
+
+/// Before any web view opens, and only for someone who has protected
+/// libraries.
+fn clear_old_web_cache(app: &AppHandle) {
+    let (Some(container), Some(home)) = (protected_container(app), home_dir(app)) else {
+        return;
+    };
+    if !container.is_dir() {
+        return;
+    }
+    let cache = protected::web_cache(&home);
+    if let Err(e) = std::fs::remove_dir_all(&cache) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("could not clear the web cache {}: {e}", cache.display());
+        }
+    }
+}
+
+/// Where the protected folder is, whether or not it exists yet. `None`
+/// off macOS, which has no such folder.
+fn protected_container(app: &AppHandle) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    Some(protected::container(&home_dir(app)?))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_guards_the_container() -> bool {
+    let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    protected::macos_guards_the_container(version.majorVersion)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_guards_the_container() -> bool {
+    false
+}
+
+/// Ask macOS for the protected folder, which it makes the first time.
+#[cfg(target_os = "macos")]
+fn make_protected_container() -> Result<PathBuf, String> {
+    use objc2_foundation::{NSFileManager, NSString};
+    if !macos_guards_the_container() {
+        return Err(
+            "A protected library needs macOS 15 or later. On this version, \
+                    macOS does not keep other apps out of the folder."
+                .into(),
+        );
+    }
+    let url = NSFileManager::defaultManager()
+        .containerURLForSecurityApplicationGroupIdentifier(&NSString::from_str(protected::GROUP_ID))
+        .ok_or("macOS gave Datalib no protected folder. Only a copy of Datalib signed by Imbue has one.")?;
+    let path = url
+        .path()
+        .ok_or("macOS named a protected folder that is not on disk.")?;
+    Ok(PathBuf::from(path.to_string()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn make_protected_container() -> Result<PathBuf, String> {
+    Err("A protected library is only built for macOS.".into())
+}
+
+/// A protected library is opened by Datalib alone. Handing it to Finder
+/// or Terminal would make macOS ask the person to let that app in, and a
+/// yes lasts as long as the app runs: for Finder, until the next log out.
+fn refuse_if_protected(app: &AppHandle, root: &Path, who: &str) -> Result<(), String> {
+    match protected_container(app) {
+        Some(container) if protected::is_protected(root, &container) => Err(format!(
+            "This library is in Datalib's protected folder, so {who} cannot open it \
+             without macOS asking you to let it in, and keeping it in afterwards."
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn main() {
+    // The release runs this on the signed app before shipping it: macOS
+    // refuses to start a program whose entitlements its signature cannot
+    // back, and that refusal happens here, before any window.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("Datalib {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     #[cfg(target_os = "macos")]
     inherit_shell_path();
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // `datalib:` links from other apps (`src/deep_link.rs`). macOS
+        // learns the scheme from the bundle's Info.plist, which the
+        // plugin's `tauri.conf.json` entry writes.
+        .plugin(tauri_plugin_deep_link::init())
         // Backs two things: the grid's "Reveal in Finder" action, and
         // handing an off-origin link to the OS browser (the `↗`
         // outlink and any link inside a rendered document). The webview
@@ -569,6 +1060,7 @@ fn main() {
             launcher_state,
             launcher_resolve,
             launcher_create,
+            launcher_open_new,
             launcher_choose_folder,
             launcher_open,
             launcher_pick,
@@ -584,20 +1076,32 @@ fn main() {
         ])
         .manage(HttpChild(Mutex::new(None)))
         .manage(DataRoot(Mutex::new(None)))
+        .manage(VolumeOps(Mutex::new(())))
         .manage(AppOrigin(Mutex::new(None)))
         .manage(PageZoom(Mutex::new(zoom::ACTUAL)))
         .on_menu_event(|app, event| match event.id().as_ref() {
             ZOOM_IN => change_zoom(app, zoom::zoom_in),
             ZOOM_OUT => change_zoom(app, zoom::zoom_out),
             ZOOM_ACTUAL => change_zoom(app, |_| zoom::ACTUAL),
+            CLOSE_WINDOW => close_focused_window(app),
             _ => {}
         })
         .setup(|app| {
             let handle = app.handle().clone();
+            clear_old_web_cache(&handle);
             if let Some(file) = zoom_file(&handle) {
                 *handle.state::<PageZoom>().0.lock().unwrap() = zoom::load(&file);
             }
             handle.set_menu(app_menu(&handle)?)?;
+            let links = handle.clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    open_url(&links, &url);
+                }
+            });
+            // What the app was launched to open reaches the plugin before
+            // this listener exists, so it is only kept, not handed on.
+            let launched_with = app.deep_link().get_current().ok().flatten();
             // A data root supplied non-interactively (positional arg or
             // `$DATALIB_DATA_ROOT`) skips the launcher and boots
             // straight into it — mirrors `datalib_http_bin <root>`
@@ -605,14 +1109,17 @@ fn main() {
             // libraries screen asks which library to open.
             match explicit_data_root() {
                 Some(root) => {
-                    tauri::async_runtime::spawn(boot(handle, root, false));
+                    tauri::async_runtime::spawn(boot(handle.clone(), root, false, None));
                 }
                 None => show_launcher(&handle)?,
+            }
+            for url in launched_with.unwrap_or_default() {
+                open_url(&handle, &url);
             }
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building datalib tauri app");
+        .expect("error while building the Datalib app");
 
     app.run(|app, event| {
         // The backend child must not outlive the window: an orphaned
@@ -628,19 +1135,31 @@ fn main() {
                 let _ = c.kill();
                 let _ = c.wait();
             }
+            let open = app
+                .state::<DataRoot>()
+                .0
+                .lock()
+                .expect("data root lock")
+                .take();
+            if let Some(library) = open.filter(|l| launcher::is_encrypted_library(l)) {
+                if let Err(e) = lock_encrypted(app, &library) {
+                    eprintln!("could not lock {}: {e}", library.display());
+                }
+            }
         }
     });
 }
 
 /// Apps launched from Finder/Dock inherit launchd's minimal PATH
 /// (`/usr/bin:/bin:/usr/sbin:/sbin`), which lacks the Homebrew / nvm
-/// directories where node and npx live. The backend normally runs
-/// latchkey/qmd via the bundled runtime under `Resources/runtime/`
-/// (see `datalib_core::node_runtime`) and doesn't need host node —
-/// but its `npx` fallback (unstaged version pins, dev-ish setups) still
-/// does. Capture the user's login-shell PATH so that fallback keeps
-/// working (the spawned `datalib-http` child inherits it), the same
-/// trick as the `fix-path-env` crate, without the extra dependency.
+/// directories where a person's own programs live. The backend runs
+/// latchkey from the bundled runtime under `Resources/runtime/` and
+/// needs no host Node, but a step's command is looked up on the host's
+/// PATH after the binaries' own directory (`datalib_config::step_path`),
+/// so a custom step that runs a program from Homebrew or nvm needs the
+/// login shell's. Capture it (the spawned `datalib-http` child inherits
+/// it), the same trick as the `fix-path-env` crate, without the extra
+/// dependency.
 #[cfg(target_os = "macos")]
 fn inherit_shell_path() {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -723,7 +1242,7 @@ const MIN_WINDOW_HEIGHT: f64 = 480.0;
 fn main_window(app: &AppHandle, url: WebviewUrl) -> WebviewWindowBuilder<'_, Wry, AppHandle> {
     app_window(
         WebviewWindowBuilder::new(app, MAIN_WINDOW, url)
-            .title("Data Liberation")
+            .title("Datalib")
             .inner_size(1280.0, 800.0)
             .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT),
         app,
@@ -749,10 +1268,12 @@ fn resolve_bundled(app: &AppHandle, name: &str, env: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Start `root`'s server and show it in the main window. `init` writes
-/// the starter config first, for a library just created.
-async fn boot(app: AppHandle, root: PathBuf, init: bool) {
+/// Start `root`'s server and show it in the main window, at `then` when
+/// a link asked for it. `init` writes the starter config first, for a
+/// library just created.
+async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link::Link>) {
     remember(&app, &root);
+    let name = launcher::display_name(&root);
     let url = match tauri::async_runtime::spawn_blocking({
         let app = app.clone();
         move || start_backend(&app, root, init)
@@ -760,14 +1281,17 @@ async fn boot(app: AppHandle, root: PathBuf, init: bool) {
     .await
     {
         Ok(Ok(url)) => url,
+        Ok(Err(e)) if e.is::<StillLocked>() => return still_locked(&app, &name),
         Ok(Err(e)) => return boot_failed(&app, format!("could not start the backend: {e:#}")),
         Err(e) => return boot_failed(&app, format!("backend startup task panicked: {e}")),
     };
-    let Ok(url) = url.parse::<Url>() else {
+    let Ok(launch) = url.parse::<Url>() else {
         return boot_failed(&app, format!("backend produced an unusable URL: {url}"));
     };
-    *app.state::<AppOrigin>().0.lock().expect("app origin lock") =
-        Some(url.origin().ascii_serialization());
+    *app.state::<AppOrigin>().0.lock().expect("app origin lock") = Some(launch.clone());
+    let url = then
+        .and_then(|link| link_address(&launch, &link))
+        .unwrap_or(launch);
     let shown = match app.get_webview_window(MAIN_WINDOW) {
         Some(window) => window.navigate(url),
         None => main_window(&app, WebviewUrl::External(url))
@@ -777,6 +1301,167 @@ async fn boot(app: AppHandle, root: PathBuf, init: bool) {
     if let Err(e) = shown {
         boot_failed(&app, format!("could not open the library: {e}"));
     }
+}
+
+// --- `datalib:` links from other apps (src/deep_link.rs) -----------------
+
+/// On macOS the deep-link plugin hands on every URL the app is asked to
+/// open: a `datalib:` link, and a `file:` URL for a `.datalib` folder
+/// double-clicked in Finder (`fileAssociations` in `tauri.conf.json`).
+fn open_url(app: &AppHandle, url: &Url) {
+    match url.to_file_path() {
+        // macOS names a folder with a trailing `/`, which collecting the
+        // components drops, so the path matches the recent list's.
+        Ok(folder) => open_folder(app, folder.components().collect()),
+        Err(()) => open_link(app, url.as_str()),
+    }
+}
+
+/// Show `raw` in the open library, or in the one it names once the person
+/// agrees to open it. Any app or page can hand the OS a `datalib:` link,
+/// so a link never closes or opens a library unasked.
+fn open_link(app: &AppHandle, raw: &str) {
+    let Some(link) = deep_link::read(raw) else {
+        return tell(
+            app,
+            "Datalib cannot open that link",
+            format!("{raw} is not a link Datalib opens."),
+        );
+    };
+    let open = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .clone();
+    let home = home_dir(app).unwrap_or_default();
+    let known: Vec<PathBuf> =
+        launcher::libraries(&launcher::recents_file(&home), &libraries_dirs(app))
+            .into_iter()
+            .filter(|l| l.found)
+            .map(|l| launcher::server_root(&l.path))
+            .collect();
+    let open_server_root = open.as_deref().map(launcher::server_root);
+    match deep_link::plan(&link, open_server_root.as_deref(), &known) {
+        deep_link::Plan::Here => show_link(app, &link),
+        deep_link::Plan::Open(root) => {
+            ask_to_open(app, launcher::library_of(&root), open, Some(link))
+        }
+        deep_link::Plan::NoSuchLibrary => tell(
+            app,
+            "That link is for another library",
+            "No library on this computer has the id the link names. It may be on another \
+             computer, or deleted."
+                .into(),
+        ),
+        deep_link::Plan::NoneOpen => tell(
+            app,
+            "Open a library first",
+            "The link does not say which library it is from. Open that library, then open \
+             the link again."
+                .into(),
+        ),
+    }
+}
+
+fn show_link(app: &AppHandle, link: &deep_link::Link) {
+    let (Some(launch), Some(window)) = (app_origin(app), app.get_webview_window(MAIN_WINDOW))
+    else {
+        return tell(
+            app,
+            "Datalib is still opening the library",
+            "Open the link again in a moment.".into(),
+        );
+    };
+    if let Some(url) = link_address(&launch, link) {
+        let _ = window.navigate(url);
+        let _ = window.set_focus();
+    }
+}
+
+/// Open `folder`, a library double-clicked in Finder. One library is open
+/// at a time, so closing another asks first.
+fn open_folder(app: &AppHandle, folder: PathBuf) {
+    let open = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .clone();
+    match launcher::opening(&folder, open.as_deref()) {
+        launcher::Opening::AlreadyOpen => {
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.set_focus();
+            }
+        }
+        launcher::Opening::Open if open.is_some() => ask_to_open(app, folder, open, None),
+        launcher::Opening::Open => {
+            tauri::async_runtime::spawn(boot(app.clone(), folder, false, None));
+        }
+        launcher::Opening::NotAFolder => tell(
+            app,
+            "Datalib cannot open that",
+            format!("{} is not a library folder.", folder.display()),
+        ),
+    }
+}
+
+/// Close the open library, if any, and open `root`, at `link` when one
+/// asked for it, once the person says so.
+fn ask_to_open(
+    app: &AppHandle,
+    root: PathBuf,
+    open: Option<PathBuf>,
+    link: Option<deep_link::Link>,
+) {
+    let name = launcher::display_name(&root);
+    let from = link
+        .as_ref()
+        .map(|_| format!("The link is from the library “{name}”. "))
+        .unwrap_or_default();
+    let message = match &open {
+        Some(open) => format!(
+            "{from}Opening it closes “{}”, whose syncing stops until you open it again.",
+            launcher::display_name(open)
+        ),
+        None => from.trim_end().to_string(),
+    };
+    let app = app.clone();
+    app.dialog()
+        .message(message)
+        .title(format!("Open the library “{name}”?"))
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Open".into(),
+            "Cancel".into(),
+        ))
+        .show(move |yes| {
+            if !yes {
+                return;
+            }
+            if open.is_some() {
+                if let Err(e) = leave_library(&app) {
+                    return tell(
+                        &app,
+                        "Datalib could not close the open library",
+                        e.to_string(),
+                    );
+                }
+            }
+            tauri::async_runtime::spawn(boot(app, root, false, link));
+        });
+}
+
+/// Where `link` opens at the server `launch` started.
+fn link_address(launch: &Url, link: &deep_link::Link) -> Option<Url> {
+    deep_link::address(launch.as_str(), link)?.parse().ok()
+}
+
+fn tell(app: &AppHandle, title: &str, message: String) {
+    app.dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Info)
+        .show(|_| {});
 }
 
 /// A boot that did not show its library. The main window is still on
@@ -792,6 +1477,16 @@ fn boot_failed(app: &AppHandle, msg: String) {
         .title("Datalib could not open that data library")
         .kind(MessageDialogKind::Error)
         .show(|_| {});
+}
+
+/// The person canceled the Touch ID prompt: the libraries screen stays,
+/// saying so, with its buttons back.
+fn still_locked(app: &AppHandle, name: &str) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let said = serde_json::Value::from(format!("“{name}” is still locked."));
+    let _ = window.eval(format!("setBusy(false); fail({said});"));
 }
 
 /// Add `root` to the launcher's recent list. Best-effort: a home
@@ -826,20 +1521,21 @@ fn under_title_bar<'a>(
     builder
 }
 
-/// The two rules every window of the app follows.
+/// The two rules every window of the app follows (`navigation.rs`).
 ///
-/// **A window shows the app, never someone else's website.** Rendered
+/// **A window shows the app, never someone else's page.** Rendered
 /// documents carry links we did not author — the `↗` outlink, and every
 /// `<a>` that came out of the source content (a "Sent via Superhuman"
 /// footer, a newsletter's tracking link). Following one in place would
 /// replace the whole UI with a marketing page and leave no chrome to
-/// come back from, so an off-origin navigation goes to the OS browser.
+/// come back from, so a web, mail or phone link goes to the OS, and any
+/// other scheme nowhere.
 ///
 /// **A `target="_blank"` link opens a window.** A webview has no tab
 /// strip, so without this the card chrome's "open this card alone" ↗
-/// and the grid's double-click were dead in the app. Same origin gets a
-/// second window of the app, under the same rules; anything else goes
-/// to the OS browser, as above.
+/// and the grid's double-click would do nothing in the app. A page of the app
+/// gets a second window of the app, under the same rules; anything else
+/// goes where a navigation to it would.
 ///
 /// The app's origin is read at each navigation, not fixed when the
 /// window opens: the main window moves between the libraries screen and
@@ -854,7 +1550,7 @@ fn app_window<'a>(
     under_title_bar(builder)
         // Tauri's file-drop handler claims every drag over the webview,
         // so WebKit never fires a page's own dragover or drop: the grids'
-        // drag-a-column-to-group bar (SortableJS) did nothing. Nothing
+        // drag-a-column-to-group bar (SortableJS) would do nothing. Nothing
         // here listens for Tauri's drop events. Without it, a file
         // dropped from Finder is WebKit's to open: see `on_navigation`.
         .disable_drag_drop_handler()
@@ -865,23 +1561,28 @@ fn app_window<'a>(
                 let _ = window.set_zoom(page_zoom(&zoom_app));
             }
         })
+        // A file dropped on the window is a `file:` navigation, which goes
+        // nowhere: WebKit would show it in place of the app.
         .on_navigation(move |next| {
-            // A file dropped on the window: WebKit would show it in place
-            // of the app, with no way back.
-            if next.scheme() == "file" {
-                return false;
+            match navigation::navigation(next, app_origin(&nav_app).as_ref(), &launcher_page_url())
+            {
+                Destination::App => true,
+                Destination::Os => {
+                    open_externally(&nav_app, next);
+                    false
+                }
+                Destination::Nowhere => {
+                    eprintln!("refused to navigate to {next}");
+                    false
+                }
             }
-            if !leaves_the_app(next, &nav_app) {
-                return true;
-            }
-            open_externally(&nav_app, next);
-            false
         })
         .on_new_window(move |url, _features: NewWindowFeatures| {
-            if leaves_the_app(&url, &new_app) {
-                open_externally(&new_app, &url);
-            } else {
-                open_card_window(&new_app, url);
+            match navigation::new_window(&url, app_origin(&new_app).as_ref(), &launcher_page_url())
+            {
+                Destination::App => open_card_window(&new_app, url),
+                Destination::Os => open_externally(&new_app, &url),
+                Destination::Nowhere => eprintln!("refused to open a window at {url}"),
             }
             NewWindowResponse::Deny
         })
@@ -891,8 +1592,8 @@ fn app_window<'a>(
 /// back to WebKit as the answer to `window.open`. That answer must use
 /// the opener's configuration, scripts included, and Tauri's script
 /// naming the window (`__TAURI_INTERNALS__.metadata`) cannot be
-/// redefined, so the opener's runs first and wins: the new window
-/// believed it was `main`, and dragging its toolbar moved the main
+/// redefined, so the opener's runs first and wins: a window built that
+/// way believes it is `main`, and dragging its toolbar moves the main
 /// window. Both windows use the default website data store, so they
 /// still share the session cookie. Built on a task, not in the
 /// callback: Tauri warns that building a window from a synchronous
@@ -903,7 +1604,7 @@ fn open_card_window(app: &AppHandle, url: Url) {
         let label = format!("card-{}", OPENED_WINDOWS.fetch_add(1, Ordering::Relaxed));
         let built = app_window(
             WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.clone()))
-                .title("Data Liberation")
+                .title("Datalib")
                 .inner_size(1100.0, 760.0)
                 .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT),
             &app,
@@ -921,31 +1622,18 @@ fn open_externally(app: &AppHandle, url: &Url) {
     }
 }
 
-/// The libraries screen's own page counts as the app: on Windows it is
-/// served from `http://tauri.localhost`.
-fn leaves_the_app(next: &Url, app: &AppHandle) -> bool {
-    let origin = next.origin().ascii_serialization();
-    let app_origin = app
-        .state::<AppOrigin>()
+fn app_origin(app: &AppHandle) -> Option<Url> {
+    app.state::<AppOrigin>()
         .0
         .lock()
         .expect("app origin lock")
-        .clone();
-    let launcher_origin = launcher_page_url().origin().ascii_serialization();
-    match next.scheme() {
-        "http" | "https" => Some(&origin) != app_origin.as_ref() && origin != launcher_origin,
-        "mailto" | "tel" => true,
-        _ => false,
-    }
+        .clone()
 }
 
 /// Spawn the bundled `datalib-http` against `root` on an ephemeral
-/// localhost port and wait (≤15s) for it to announce its URL via
-/// `--url-file`. The child's output goes to a log file in the temp dir
-/// so startup failures can quote it in the error dialog (a
-/// Finder-launched app has no terminal). Blocking: run on a worker
-/// thread, not the event loop.
-fn start_backend(app: &AppHandle, root: PathBuf, init: bool) -> anyhow::Result<String> {
+/// localhost port and wait for it to print its URL. Blocking: run on a
+/// worker thread, not the event loop.
+fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Result<String> {
     let http_bin = resolve_bundled(app, "datalib-http", "DATALIB_HTTP_BIN").ok_or_else(|| {
         anyhow::anyhow!(
             "datalib-http binary not found (no bundled copy and \
@@ -953,34 +1641,17 @@ fn start_backend(app: &AppHandle, root: PathBuf, init: bool) -> anyhow::Result<S
         )
     })?;
 
-    let tmp = std::env::temp_dir();
-    let pid = std::process::id();
-    let url_file = tmp.join(format!("datalib-http-{pid}.url"));
-    let log_file = tmp.join(format!("datalib-http-{pid}.log"));
-    // Remove a stale url-file from a recycled PID so we can't read a
-    // dead server's address.
-    let _ = std::fs::remove_file(&url_file);
-
-    let log = std::fs::File::create(&log_file)
-        .map_err(|e| anyhow::anyhow!("create backend log {}: {e}", log_file.display()))?;
-    // The backend announces its launch URL — which carries the API
-    // token — on stderr, and that lands in this file, in a temp dir
-    // that is shared between users on Linux. Owner-only. (The url-file
-    // itself is tightened by the backend for the same reason.)
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&log_file, std::fs::Permissions::from_mode(0o600));
+    if launcher::is_encrypted_library(&library) {
+        unlock_encrypted(app, &library)?;
     }
-    let log_err = log
-        .try_clone()
-        .map_err(|e| anyhow::anyhow!("clone backend log handle: {e}"))?;
+    let root = launcher::server_root(&library);
+    backend_output::remove_left_behind(&std::env::temp_dir());
+    let protected_env = protected_server_env(app, &root, &library)?;
 
     let mut child = Command::new(&http_bin)
         .arg(&root)
         .arg("--no-open")
-        .arg("--url-file")
-        .arg(&url_file)
+        .arg("--url-stdout")
         .args(init.then_some("--init"))
         .env("DATALIB_BIND", "127.0.0.1:0")
         // The backend exits when this pipe hits EOF, which the kernel
@@ -988,55 +1659,44 @@ fn start_backend(app: &AppHandle, root: PathBuf, init: bool) -> anyhow::Result<S
         // the ways it can still run code, this is for the ones it
         // can't. `child` keeps the write end; never `take()` it.
         .env("DATALIB_PARENT_PIPE", "0")
+        .envs(protected_env)
         .stdin(Stdio::piped())
-        .stdout(Stdio::from(log))
-        .stderr(Stdio::from(log_err))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| anyhow::anyhow!("spawn {}: {e}", http_bin.display()))?;
 
-    // Poll for the URL announcement, watching for an early child death
-    // so a bad data root fails with the backend's own message instead
-    // of a timeout.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    let url = loop {
-        if let Ok(url) = std::fs::read_to_string(&url_file) {
-            let url = url.trim().to_string();
-            if !url.is_empty() {
-                break url;
-            }
-        }
-        if let Ok(Some(status)) = child.try_wait() {
-            anyhow::bail!(
-                "datalib-http exited during startup ({status}):\n{}",
-                log_tail(&log_file)
-            );
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!(
-                "datalib-http did not announce its URL within 15s \
-                 (log: {}):\n{}",
-                log_file.display(),
-                log_tail(&log_file)
-            );
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
-    let _ = std::fs::remove_file(&url_file);
+    let url = backend_output::await_url(&mut child, &root, std::time::Duration::from_secs(15))
+        .map_err(|e| anyhow::anyhow!(e))?;
 
     *app.state::<HttpChild>().0.lock().expect("http child lock") = Some(child);
-    *app.state::<DataRoot>().0.lock().expect("data root lock") = Some(root);
+    *app.state::<DataRoot>().0.lock().expect("data root lock") = Some(library);
     Ok(url)
 }
 
-fn log_tail(path: &std::path::Path) -> String {
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return String::from("(no backend log captured)");
+/// What keeps a protected library's sign-ins and temp files in its folder;
+/// nothing for any other library, which uses latchkey's and the OS's defaults.
+fn protected_server_env(
+    app: &AppHandle,
+    root: &Path,
+    library: &Path,
+) -> anyhow::Result<Vec<(&'static str, std::ffi::OsString)>> {
+    let Some(container) = protected_container(app) else {
+        return Ok(Vec::new());
     };
-    let lines: Vec<&str> = content.lines().collect();
-    let start = lines.len().saturating_sub(20);
-    lines[start..].join("\n")
+    if !protected::is_protected(root, &container) {
+        return Ok(Vec::new());
+    }
+    let real_root = root
+        .canonicalize()
+        .map_err(|e| anyhow::anyhow!("follow {}: {e}", root.display()))?;
+    let temp_dir = protected::temp_dir(&real_root);
+    std::fs::create_dir_all(&temp_dir)
+        .map_err(|e| anyhow::anyhow!("create {}: {e}", temp_dir.display()))?;
+    let real_library = library
+        .canonicalize()
+        .map_err(|e| anyhow::anyhow!("follow {}: {e}", library.display()))?;
+    Ok(protected::server_env(&real_root, &real_library))
 }
 
 fn fatal(app: &AppHandle, msg: String) {

@@ -14,13 +14,11 @@
 # actions and the broken cache never healed. Routing the cache through
 # BuildBuddy instead sidesteps the GHA-cache-shape mismatch entirely.
 #
-# Why the devcontainer image: `bazel test //...` needs the full Bazel
-# build toolchain — lld, perl, pkg-config, libssl-dev — that the
-# prod image deliberately omits. The
-# devcontainer image carries that toolchain on top of the prod image's
-# qmd model cache, latchkey, doltlite CLI, etc. Re-installing it via apt
-# at the start of each job (the pattern `release.yml`'s build matrix
-# uses) would add ~3 min of apt + cold qmd model download to every run;
+# Why the devcontainer image: `bazel test //...` needs what Bazel does
+# not bring itself — a C/C++ toolchain, the libraries two build scripts
+# link, Playwright's browsers (`.devcontainer/Dockerfile` lists them).
+# Installing that via apt at the start of each job (the pattern
+# `release.yml`'s build matrix uses) would add minutes to every run;
 # pulling the pre-built image is closer to ~30s.
 #
 # The devcontainer image is published by `devcontainer.yml` — on every
@@ -41,9 +39,9 @@ on:
         description: >
           Tag of ghcr.io/imbue-ai/datalib_devcontainer to run in, e.g. a
           `sha-<commit>` that `devcontainer.yml` just built, to try an
-          image before it becomes `latest`.
+          image before CI is pinned to it. Empty: the pinned image.
         type: string
-        default: latest
+        default: ""
       remote_execution:
         description: >
           Run the test job on BuildBuddy remote execution instead of on the
@@ -71,8 +69,8 @@ permissions:
 # while the previous merge's run was still going cancelled the run in
 # between, before it started a single job. 25 of the 98 completed main
 # runs between 2026-09-18 and 2026-09-22 went that way, each one a
-# commit whose actions never reached the release cache a tag build
-# replays — and `warm-contributor-cache` (#672) would have inherited
+# commit whose actions never reached the cache `main`'s next run
+# reads — and `warm-contributor-cache` (#672) would have inherited
 # the same hole. `github.run_id` is unique per run, so a main push and
 # a dispatch are now each alone in their group and simply queue for a
 # runner.
@@ -80,8 +78,8 @@ concurrency:
   group: test-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Three bazel jobs gate a merge, deliberately (`deny` is a fourth job, a
-# one-minute lockfile scan with no bazel in it; `e2e` has its reason
+# Three bazel jobs gate a merge, deliberately (`deny` and `npm-audit`
+# are one-minute lockfile scans with no bazel in them; `e2e` has its reason
 # above its definition). `bazel-test` and `musl-dist` share nothing at
 # execution time — different configurations, disjoint action sets — so
 # running them in sequence just parked the musl build (~80s, of which
@@ -91,7 +89,8 @@ concurrency:
 # The costs are a second container pull and a second analysis phase, and
 # both are compute rather than wall clock: the jobs run concurrently on
 # separate runners. No job is a `needs:` of another, and all three are
-# merge gates, so a musl regression doesn't mask a test failure.
+# merge gates, so a musl regression doesn't mask a test failure. `e2e`
+# itself runs as three jobs, one per part, behind `e2e-gate`.
 #
 # Their common setup — the BuildBuddy key — lives in
 # `.github/actions/prepare-bazel` so the jobs cannot drift apart.
@@ -159,6 +158,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install cargo-deny (pinned)
         env:
@@ -180,8 +181,68 @@ jobs:
       - name: cargo deny check (tauri shell)
         run: cd datalib/tauri && cargo deny check
 
+  # The same for every npm tree in the repo, each directory holding a
+  # `pnpm-lock.yaml`, found with `git ls-files` so a new tree is audited
+  # without editing this job. devDependencies are included: vite and
+  # the Vue plugin build the UI bundle, esbuild builds `<vs-tree>`,
+  # and `datalib/tauri` is the Tauri CLI the signing job runs. A high or
+  # critical advisory against any package in any of them fails this job;
+  # the fix is a bump, or a pnpm `overrides` entry in that tree's
+  # pnpm-workspace.yaml. Only when no fixed release exists, an
+  # `auditConfig.ignoreGhsas` entry there skips the one advisory, with a
+  # comment saying when to take it out. `pnpm audit` reads the lockfile
+  # and asks the registry; nothing is installed.
+  npm-audit:
+    name: pnpm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: datalib/ui/package.json
+
+      - name: pnpm audit --audit-level high
+        run: |
+          set -uo pipefail
+          failed=""
+          trees=$(git ls-files '*pnpm-lock.yaml' | xargs -n1 dirname)
+          if [ -z "$trees" ]; then
+            echo "::error::git ls-files found no pnpm-lock.yaml"
+            exit 1
+          fi
+          for tree in $trees; do
+            echo "::group::$tree"
+            (cd "$tree" && pnpm audit --audit-level high) || failed="$failed $tree"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::advisories at high or above in:$failed"
+            exit 1
+          fi
+
+  # `bazel test //...` less the e2e suite, split over one runner per shard
+  # (`tools/ci_test_shard.sh` names each shard's targets; the shards add
+  # up to the whole tree). On one 4-vCPU runner the job was bound by CPU,
+  # compiling and running tests, and took 15 to 30 minutes on a PR
+  # that touched a shared crate (docs/dev/ci.md § "The test job's
+  # shards"). `bazel-test-gate` below carries the check name the merge
+  # ruleset requires.
   bazel-test:
-    name: bazel test //...
+    name: bazel test //... (${{ matrix.shard }})
+    strategy:
+      # A red shard does not cancel the others: each one's failures are
+      # their own diagnosis.
+      fail-fast: false
+      matrix:
+        shard: [providers-a, providers-b, fixtures, etl, rest]
+    # Only `main` may use this environment, and only it holds the release
+    # org's key, so a workflow edited on a branch cannot name the key
+    # (docs/dev/ci.md § "Two caches"). Everything else runs with no environment.
+    environment: ${{ github.event_name == 'push' && 'main-ci' || '' }}
     runs-on: ubuntu-latest
     # A cold run's test step has reached 51 minutes; a wedged one would
     # otherwise hold a runner for GitHub's default of six hours.
@@ -192,6 +253,8 @@ jobs:
     # so every step below that names the flags has to carry it too.
     env:
       PR_TESTS: ${{ github.event_name != 'push' && '--config=pr-tests' || '' }}
+      SHARD: ${{ matrix.shard }}
+      REMOTE_EXECUTION: ${{ inputs.remote_execution }}
 
     # GitHub Actions defaults `run:` steps to `sh` (dash) when the job
     # runs inside a container, which rejects `set -o pipefail` and `[[ ]]`.
@@ -200,19 +263,35 @@ jobs:
       run:
         shell: bash
 
-    # `:latest` is moved by `devcontainer.yml` only after the new image
-    # has analysed the tree from its baked output base without fetching
-    # anything, so a broken image cannot become the one every PR pulls.
+    # By digest, because a push to `main` runs here holding the write key and
+    # a workflow on any branch can probably move an image tag. pin_release.py
+    # moves all of these, and the PR that does it is what tries the new image.
     # A dispatch can name a `sha-<commit>` tag to try one first.
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer:${{ inputs.devcontainer_tag || 'latest' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:45e0a1c539d87a09b4ba68e4b528ac02d7914f126d941d00166a6e31e3d95adb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # Bazel runs each test under `linux-sandbox`, which makes namespaces
+      # and mounts that Docker's default seccomp and AppArmor profiles
+      # refuse; refused, bazel falls back to `processwrapper-sandbox`, which
+      # cannot take a test's network away (`.bazelrc`'s
+      # `--sandbox_default_allow_network=false`, and
+      # `//tools:network_blocked_test`, which fails when that happens). The
+      # job's code already runs as root on a VM of its own, and a PR can
+      # edit this file, so the flag gives that code nothing it lacked.
+      options: --privileged
+      # The runner's preinstalls this image never uses, mounted so
+      # `prepare-bazel` can delete them: see its "Free the runner's disk".
+      volumes:
+        - /usr/local/lib/android:/runner-unused/android
+        - /usr/share/dotnet:/runner-unused/dotnet
+        - /opt/ghc:/runner-unused/ghc
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # `tools/workspace_status.sh` runs `git describe --tags`; the
           # default shallow clone has no tag history, so describe would
           # always fall back to a bare sha. We pass `--nostamp` now (see
@@ -222,21 +301,18 @@ jobs:
           fetch-depth: 0
 
       # A push here is a commit on `main` (see `on:`), i.e. PR-gated
-      # code: it writes the release group's cache, which is what the
-      # tag build replays. Everything else — PRs, dispatches — uses the
-      # contributor group, which laptops write too and releases never
-      # read. `.bazelrc`'s BuildBuddy block has the reasoning.
-      - uses: ./.github/actions/prepare-bazel
+      # code: it uses the group only those runs write. Everything else —
+      # PRs, dispatches — uses the contributor group, which laptops write
+      # too. No release reads either. `.bazelrc`'s BuildBuddy block has
+      # the reasoning.
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
 
       # `-c opt --config=release` mirrors the build mode `release.yml`'s
-      # dist build uses. On a `push` to main that warms exactly the
-      # entries a tag-time release build will hit, because a main push
-      # writes the *release* BuildBuddy org (see docs/dev/ci.md § "Two
-      # caches"), and the tests run against the same binaries we ship,
-      # so an opt-mode-only bug reds `main`. A PR run writes the
+      # dist build uses, so on a `push` to main the tests run against
+      # the binaries we ship and an opt-mode-only bug reds `main`. A PR run writes the
       # contributor org, which the release never reads, and adds
       # `pr-tests` (above), so our own crates build at opt-level 1: a
       # PR's tests check correctness, not the shipped binaries.
@@ -250,8 +326,9 @@ jobs:
       # enumerate every file in the repo via git, which is exactly what a
       # sandbox denies. Kept as a plain step so `bazel test //...` stays
       # fully hermetic. Runs before the build because it is ~instant and
-      # its failures are cheap to fix.
+      # its failures are cheap to fix. One shard runs it for all.
       - name: repo hygiene lints
+        if: matrix.shard == 'rest'
         run: |
           # This job runs in a container as root, while the checkout is
           # owned by the runner's uid. git refuses to touch a repo it
@@ -260,7 +337,7 @@ jobs:
           # RUNNER's git config, not the container's — so `git ls-files`
           # inside lint_repo.py exits 128. Mark it safe here too.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          python3 scripts/lint_repo.py
+          bazel run //:lint_repo
 
       # This step is the merge gate: a non-zero `bazel test` exit must
       # fail the job. It previously carried `continue-on-error: true` to
@@ -268,11 +345,12 @@ jobs:
       # `precommit_test` shelling out to a host `cargo` the devcontainer
       # doesn't ship, since replaced by the hermetic `//:lint` suite);
       # the suppression is removed and real failures gate merges again.
-      - name: bazel test //...
+      - name: bazel test (this shard's part of //...)
         run: |
-          # Everything but `//datalib/ui:e2e_test`, which the `e2e` job
-          # below runs. The two patterns are complements — `//...` less
-          # one label, and that label — so a new test lands in this job
+          # This shard's part of everything but `//datalib/ui:e2e_test`,
+          # which the `e2e` job below runs. The shards' patterns and that
+          # label (a `test_suite`, whose tests the minus takes out with
+          # it) are complements, so a new test lands in some shard
           # without anyone choosing.
           #
           # `--test_env=PLAYWRIGHT_BROWSERS_PATH` stays although only the
@@ -282,41 +360,44 @@ jobs:
           # miss the entries those write.
           #
           # Remote execution is opt-in per dispatch (see the workflow
-          # inputs). `inputs.remote_execution` is empty on push and
+          # inputs). `REMOTE_EXECUTION` is empty on push and
           # pull_request, so those take the local branch.
           #
           # `--jobs` is set by `--config=remote` (80, the free tier's
           # core ceiling). A command-line `--jobs` beats an rc file, so
           # the local branch is the only one that may pass it.
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
           fi
+          mapfile -t targets < <(tools/ci_test_shard.sh "${SHARD}")
+          echo "shard ${SHARD}: ${targets[*]}"
           bazel test -c opt --config=release --config=ci --nostamp ${PR_TESTS} "${mode[@]}" \
             --build_metadata=ROLE=CI \
             --test_env=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright \
-            -- //... -//datalib/ui:e2e_test
+            -- "${targets[@]}"
 
       # No crate compiled twice: a Rust binary in a genrule's `tools` is
       # built again for the exec configuration, with everything under it,
       # and nothing else fails when that happens — CI just gets slower.
       # Analysis only, and the test step above has already done it with
-      # these flags.
+      # these flags for its own part of the tree. One shard runs it for all.
       - name: No crate built a second time for a tool
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 'rest' }}
         run: |
           set -euo pipefail
           bazel aquery -c opt --config=release --config=ci --nostamp ${PR_TESTS} \
             --output=jsonproto 'mnemonic("Rustc", deps(//...))' > aquery.json
-          python3 tools/check_tool_crates.py aquery.json
+          bazel run -c opt --config=release --config=ci --nostamp //tools:check_tool_crates -- \
+            "$PWD/aquery.json"
 
       # The fixture pipeline's full output, when the run is red. The test
       # log keeps each pipeline run's last 40 lines of stderr, to stay
       # under the 1 MB bazel prints (docs/dev/ci.md § Reading a run);
       # every line of every run is in its `outputs.zip`.
       - name: Keep the ingested_tng_test outputs
-        if: failure()
+        if: failure() && matrix.shard == 'fixtures'
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
@@ -340,13 +421,14 @@ jobs:
       # it is how to get a current Linux build of a PR without cutting
       # a tag, e.g. to build the docker image locally against binaries
       # newer than the last release (docs/dev/docker.md). Three days
-      # covers a review.
+      # covers a review. The `fixtures` shard builds every binary for
+      # its tests, so it stages them.
       - name: Stage the build as a tarball
-        if: success()
+        if: success() && matrix.shard == 'fixtures'
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
@@ -358,17 +440,39 @@ jobs:
           version="$(sed -n -E 's/^version = "([^"]+)"$/\1/p' datalib/backend/Cargo.toml)"
           stage="datalib-${version}-x86_64-unknown-linux-gnu"
           mkdir -p "artifact/${stage}"
-          cp -L "${bindir}"/* "artifact/${stage}/"
+          cp -RL "${bindir}/." "artifact/${stage}/"
+          chmod -R u+w "artifact/${stage}"
           chmod +x "artifact/${stage}"/*
           tar -C artifact -czf "artifact/datalib-x86_64-unknown-linux-gnu.tar.gz" "${stage}"
           ls -la artifact
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success()
+        if: success() && matrix.shard == 'fixtures'
         with:
           name: datalib-x86_64-unknown-linux-gnu
           path: artifact/datalib-x86_64-unknown-linux-gnu.tar.gz
           retention-days: 3
+
+      - uses: $/.github/actions/disk-low-point
+        if: ${{ !cancelled() }}
+
+  # The check the merge ruleset requires, under the name the test job had
+  # before it became shards: green only when every shard is. `!cancelled()`
+  # so that a red shard makes this red rather than skipped, which a
+  # ruleset would leave pending.
+  bazel-test-gate:
+    name: bazel test //...
+    needs: bazel-test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.bazel-test.result }}
+        run: |
+          echo "bazel test shards: ${RESULT}"
+          [[ "${RESULT}" == "success" ]]
 
   # The Playwright suite, on a runner of its own. It is tagged `cpu:4`
   # (datalib/ui/BUILD.bazel), the whole runner, so inside `bazel-test`
@@ -376,13 +480,30 @@ jobs:
   # It builds what the suite runs — the backend binaries, the fixture
   # root, the UI bundle — and nothing else. On a run where those are
   # not cached yet both jobs compile them: neither waits for the other.
+  # The Playwright suite, one runner per part (`DATALIB_TEST_E2E_PART`,
+  # datalib/ui/BUILD.bazel): each part is `cpu:4`, so on one runner they
+  # ran one after another and the job took their sum, ~11 min. Apart,
+  # the job takes the slowest part. `e2e-gate` below carries the check
+  # name the merge ruleset requires.
   e2e:
-    name: bazel test //datalib/ui:e2e_test
+    name: e2e ${{ matrix.part }}
+    strategy:
+      # A red part does not cancel the others: each one's report is the
+      # diagnosis, and a flake in one says nothing about the rest.
+      fail-fast: false
+      matrix:
+        part: [chromium, sandboxes, webkit]
+    # Only `main` may use this environment, and only it holds the release
+    # org's key, so a workflow edited on a branch cannot name the key
+    # (docs/dev/ci.md § "Two caches"). Everything else runs with no environment.
+    environment: ${{ github.event_name == 'push' && 'main-ci' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
     env:
       PR_TESTS: ${{ github.event_name != 'push' && '--config=pr-tests' || '' }}
+      REMOTE_EXECUTION: ${{ inputs.remote_execution }}
+      PART: ${{ matrix.part }}
 
     # Same shell, image, checkout depth and cache as `bazel-test` above,
     # for the reasons documented there.
@@ -391,22 +512,29 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer:${{ inputs.devcontainer_tag || 'latest' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:45e0a1c539d87a09b4ba68e4b528ac02d7914f126d941d00166a6e31e3d95adb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # The runner's preinstalls this image never uses, mounted so
+      # `prepare-bazel` can delete them: see its "Free the runner's disk".
+      volumes:
+        - /usr/local/lib/android:/runner-unused/android
+        - /usr/share/dotnet:/runner-unused/dotnet
+        - /opt/ghc:/runner-unused/ghc
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
 
-      - name: bazel test //datalib/ui:e2e_test
+      - name: bazel test //datalib/ui:e2e_${{ matrix.part }}_test
         run: |
           # `//datalib/ui:e2e_test` (Playwright) IS in this gate. The image
           # bakes both browsers with their OS libraries (the
@@ -414,9 +542,9 @@ jobs:
           # `.devcontainer/Dockerfile`), and two things the suite needs
           # are arranged here:
           #
-          #   1. The qmd GGUFs are not in the image; they are bazel
-          #      inputs (`//third-party/qmd_models`), so the suite brings
-          #      its own.
+          #   1. The embedding model is not in the image; it is a bazel
+          #      input (`//third-party/embedding_models`), so the suite
+          #      brings its own (below).
           #   2. `HOME=/github/home`, which GitHub forces for container
           #      steps, points every cache lookup away from the `/root`
           #      the image bakes into. That matters for Playwright's
@@ -438,7 +566,8 @@ jobs:
           # the step after this one uploads when the run is red; see
           # datalib/ui/tests/e2e/README-artifacts.md.
           #
-          # It is `no-sandbox` + `requires-network` and takes ~4 min, so
+          # It is `no-sandbox` + `requires-network` and each part takes
+          # 2.5–5 min, so
           # it lands on the critical path rather than being a cache
           # replay like the rest of a warm `main` run. That is the price
           # of gating UI regressions; see `docs/dev/testing.md`.
@@ -458,22 +587,11 @@ jobs:
           # which it could only do by ignoring the flag. Redirecting the
           # specific lookup is the mechanism that actually works.
           #
-          # qmd models: nothing to arrange here any more, and the
-          # steps that used to arrange it are gone. The GGUFs are
-          # fetched by `//third-party/qmd_models` and reach their two
-          # consumers as bazel inputs: the
-          # `//tests/fixtures:ingested_tng_qmd` genrule and
-          # `//tests/fixtures:materialize_tng_root_embed_only`, which
-          # the e2e suite runs — the embedding model only, in both
-          # cases. Neither reads a host cache, so neither cares that
-          # the devcontainer image carries no `/root/.cache/qmd/models`.
-          #
-          # What this replaced: a `Cache the qmd models` + `Populate the
-          # qmd models` pair of steps that filled that directory from the
-          # GitHub Actions cache, plus a `qmd pull` on a cache miss. They
-          # existed because the two consumers downloaded models
-          # themselves, and on 2026-09-03 one of those downloads drew a
-          # 429 from HuggingFace and failed a merge-gating build.
+          # The embedding model reaches its consumers as a bazel input:
+          # the `//tests/fixtures:ingested_tng_vectors` genrule and
+          # `//tests/fixtures:materialize_tng_root`, which the e2e suite
+          # runs. Neither reads a host cache, so nothing here aims them
+          # at one.
           #
           # The fetch is a remote-cached build action. A run whose e2e
           # test is a cache hit never moves the bytes; one that executes
@@ -481,15 +599,7 @@ jobs:
           # action cache, before it can start — the reason the suite
           # carries one model and not three. HuggingFace is reached
           # only when that cache has lost them, with retries on a 429.
-          #
-          # Three flags went with those steps:
-          # `--sandbox_add_mount_pair=/root/.cache/qmd/models`,
-          # `--action_env=CLAUDE_MIRROR_HOST_HOME=/root` and
-          # `--test_env=CLAUDE_MIRROR_HOST_HOME=/root` — between them
-          # what aimed the genrule and the e2e materializer at the
-          # image's cache, GitHub having forced HOME=/github/home for
-          # container steps. Nothing reads that variable now.
-          if [[ "${{ inputs.remote_execution }}" == "true" ]]; then
+          if [[ "${REMOTE_EXECUTION}" == "true" ]]; then
               mode=(--config=remote)
           else
               mode=(--jobs=16)
@@ -497,7 +607,7 @@ jobs:
           bazel test -c opt --config=release --config=ci --nostamp ${PR_TESTS} "${mode[@]}" \
             --build_metadata=ROLE=CI \
             --test_env=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright \
-            //datalib/ui:e2e_test
+            "//datalib/ui:e2e_${PART}_test"
 
       # The e2e suite's Playwright report, when the run is red: a trace
       # per failed test, scrubbable action by action with the DOM before
@@ -511,25 +621,33 @@ jobs:
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
-          zip="$(bazel info bazel-testlogs "${flags[@]}")/datalib/ui/e2e_test/test.outputs/outputs.zip"
+          testlogs="$(bazel info bazel-testlogs "${flags[@]}")"
+          mkdir -p e2e-report
+          zip="${testlogs}/datalib/ui/e2e_${PART}_test/test.outputs/outputs.zip"
           if [[ -f "${zip}" ]]; then
-            mkdir -p e2e-report && cp -L "${zip}" e2e-report/playwright-report.zip
+            cp -L "${zip}" "e2e-report/playwright-report-${PART}.zip"
+            # Each failure's error and the page as it stood, here in the
+            # job's log, readable without downloading the artifact.
+            echo "::group::e2e ${PART}: each failure and the page it left"
+            unzip -p "${zip}" 'playwright-report/data/*.md' || true
+            echo "::endgroup::"
           else
-            echo "no e2e outputs at ${zip} — the suite did not run, or passed"
+            echo "no e2e outputs at ${zip} — the part did not run, or passed"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && hashFiles('e2e-report/playwright-report.zip') != ''
+        if: failure() && hashFiles('e2e-report/playwright-report-*.zip') != ''
         with:
-          name: e2e-playwright-report
-          path: e2e-report/playwright-report.zip
+          name: e2e-playwright-report-${{ matrix.part }}
+          path: e2e-report/playwright-report-*.zip
           retention-days: 7
 
       # The suite's console log, green or red: Playwright's list of every
       # test with its duration, and the specs' own `[e2e]` lines. This is
       # the only record of what the suite spends its minutes on when it
-      # passes — bazel prints one wall-clock number for the whole target.
-      # When the test step says `(cached) PASSED` for the target, the
-      # suite did not run here and this log is the run's that did.
+      # passes — bazel prints one wall-clock number per part. One
+      # artifact per part, `e2e-test-log-<part>` holding `<part>.log`.
+      # When the test step says `(cached) PASSED`, the part did not run
+      # here and its log is the run's that did.
       # `!cancelled()`, not `always()`: on a cancelled run the bazel
       # server is still winding down the build, `bazel info` queues
       # behind it, and the job then holds its concurrency group — and
@@ -539,18 +657,41 @@ jobs:
         run: |
           set -euo pipefail
           flags=(-c opt --config=release --config=ci --nostamp ${PR_TESTS})
-          log="$(bazel info bazel-testlogs "${flags[@]}")/datalib/ui/e2e_test/test.log"
+          testlogs="$(bazel info bazel-testlogs "${flags[@]}")"
+          mkdir -p e2e-report
+          log="${testlogs}/datalib/ui/e2e_${PART}_test/test.log"
           if [[ -f "${log}" ]]; then
-            mkdir -p e2e-report && cp -L "${log}" e2e-report/test.log
+            cp -L "${log}" "e2e-report/${PART}.log"
           else
-            echo "no e2e log at ${log} — the suite did not run"
+            echo "no e2e log at ${log} — the part did not run"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && hashFiles('e2e-report/test.log') != '' }}
+        if: ${{ !cancelled() && hashFiles('e2e-report/*.log') != '' }}
         with:
-          name: e2e-test-log
-          path: e2e-report/test.log
+          name: e2e-test-log-${{ matrix.part }}
+          path: e2e-report/*.log
           retention-days: 14
+
+      - uses: $/.github/actions/disk-low-point
+        if: ${{ !cancelled() }}
+
+  # The check the merge ruleset requires, under the name the e2e job had
+  # before it became three: green only when every part is. `!cancelled()`
+  # so that a red part makes this red rather than skipped, which a
+  # ruleset would leave pending.
+  e2e-gate:
+    name: bazel test //datalib/ui:e2e_test
+    needs: e2e
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every e2e part passed
+        env:
+          RESULT: ${{ needs.e2e.result }}
+        run: |
+          echo "e2e parts: ${RESULT}"
+          [[ "${RESULT}" == "success" ]]
 
   # Fill the *contributor* cache with main's tree, after the merge.
   #
@@ -589,21 +730,30 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer:${{ inputs.devcontainer_tag || 'latest' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:45e0a1c539d87a09b4ba68e4b528ac02d7914f126d941d00166a6e31e3d95adb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # `--privileged` for `linux-sandbox`, as in `bazel-test` above.
+      options: --privileged
+      # The runner's preinstalls this image never uses, mounted so
+      # `prepare-bazel` can delete them: see its "Free the runner's disk".
+      volumes:
+        - /usr/local/lib/android:/runner-unused/android
+        - /usr/share/dotnet:/runner-unused/dotnet
+        - /opt/ghc:/runner-unused/ghc
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # The contributor key unconditionally — that is the whole point of
       # this job, and the reason it cannot just be a flag on `bazel-test`.
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
-          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}
+          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}  # zizmor: ignore[secrets-outside-env] the contributor key, which every laptop and PR run holds (ci.md)
           buildbuddy-config: buildbuddy
 
       # The same two commands the PR jobs run, in the same modes, so the
@@ -625,20 +775,28 @@ jobs:
             --build_metadata=ROLE=CACHE \
             //datalib/backend:dist
 
+      - uses: $/.github/actions/disk-low-point
+        if: ${{ !cancelled() }}
+
   # PR-time gate for the fully-static musl release leg. The musl dist
   # build only otherwise runs at tag time (release.yml), and this repo
   # has been burned before by release-only build paths rotting between
   # tags (see the incident notes in release.yml). Building `:dist` under
   # `--config=musl-x86_64` here catches musl-only breakage — a new crate
   # that links a system library, a native build script that mishandles
-  # the musl toolchain — on every PR instead of at the next release. It
-  # also warms BuildBuddy with the exact opt-mode musl actions the
-  # tag-time release build will replay. The static-ness assertion mirrors
+  # the musl toolchain — on every PR instead of at the next release. The
+  # static-ness assertion mirrors
   # release.yml's: no PT_INTERP, no DT_NEEDED. (This runs on the x86_64
-  # runner only; the aarch64-musl leg differs by arch, not by build
-  # logic, and stays tag-time-only.)
+  # runner only and the aarch64-musl leg stays tag-time-only, though
+  # arch alone can break it: blake3's NEON kernel links only there, and
+  # once clashed with doltlite's own copy of blake3. Cross-build it
+  # from a mac with `--config=musl-aarch64` after touching either.)
   musl-dist:
     name: bazel build :dist (musl static)
+    # Only `main` may use this environment, and only it holds the release
+    # org's key, so a workflow edited on a branch cannot name the key
+    # (docs/dev/ci.md § "Two caches"). Everything else runs with no environment.
+    environment: ${{ github.event_name == 'push' && 'main-ci' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -649,22 +807,29 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer:${{ inputs.devcontainer_tag || 'latest' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:45e0a1c539d87a09b4ba68e4b528ac02d7914f126d941d00166a6e31e3d95adb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # The runner's preinstalls this image never uses, mounted so
+      # `prepare-bazel` can delete them: see its "Free the runner's disk".
+      volumes:
+        - /usr/local/lib/android:/runner-unused/android
+        - /usr/share/dotnet:/runner-unused/dotnet
+        - /opt/ghc:/runner-unused/ghc
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # A push here is a commit on `main` (see `on:`), i.e. PR-gated
-      # code: it writes the release group's cache, which is what the
-      # tag build replays. Everything else — PRs, dispatches — uses the
-      # contributor group, which laptops write too and releases never
-      # read. `.bazelrc`'s BuildBuddy block has the reasoning.
-      - uses: ./.github/actions/prepare-bazel
+      # code: it uses the group only those runs write. Everything else —
+      # PRs, dispatches — uses the contributor group, which laptops write
+      # too. No release reads either. `.bazelrc`'s BuildBuddy block has
+      # the reasoning.
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
@@ -676,7 +841,7 @@ jobs:
             --build_metadata=ROLE=CI \
             //datalib/backend:dist
           for bin in \
-              bazel-bin/datalib/backend/dag/datalib_dag_bin \
+              bazel-bin/datalib/backend/dag/datalib_pipeline_bin \
               bazel-bin/datalib/backend/datalib_step/datalib_step \
               bazel-bin/datalib/backend/http/datalib_http_bin \
               bazel-bin/third-party/latchkey-curl-shims/latchkey-curl-router \
@@ -710,5 +875,8 @@ jobs:
           DATALIB_BIN_DIR="$(bazel info bazel-bin "${flags[@]}")/datalib/backend/bin" \
           DATALIB_VCF_DIR="datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng" \
               datalib/backend/doltlite_link_test.sh
+
+      - uses: $/.github/actions/disk-low-point
+        if: ${{ !cancelled() }}
 
 

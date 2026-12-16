@@ -8,8 +8,9 @@ use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat};
 /// Bumped when the hashing rule changes — a different traversal, a
 /// different strip list, a different encoding. Stored values from a
 /// previous rule are not comparable with values from this one, so the
-/// version rides *inside* the hash rather than beside it: an old row
-/// and a new row simply never match, instead of matching wrongly.
+/// version is hashed in with the content rather than stored beside it:
+/// an old row and a new row simply never match, instead of matching
+/// wrongly.
 const HASH_RULE_VERSION: &[u8] = b"datalib.pdf.content.v1\n";
 
 /// The key stripped from every dictionary before hashing: the XMP
@@ -25,7 +26,7 @@ const MAX_DEPTH: u32 = 64;
 /// cannot read honestly: unparseable bytes, an encrypted document, or a
 /// file with no reachable catalog.
 pub fn compute(bytes: &[u8]) -> Option<String> {
-    let doc = Document::load_mem(bytes).ok()?;
+    let doc = super::expansion::load(bytes).ok()?;
     from_doc(&doc)
 }
 
@@ -211,10 +212,10 @@ fn push_bytes(out: &mut Vec<u8>, b: &[u8]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn build(objects: &[Vec<u8>], trailer_extra: &str) -> Vec<u8> {
+    pub(crate) fn build(objects: &[Vec<u8>], trailer_extra: &str) -> Vec<u8> {
         let mut out: Vec<u8> = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
         let mut offsets = Vec::new();
         for (i, body) in objects.iter().enumerate() {
@@ -247,7 +248,12 @@ mod tests {
         .into_bytes()
     }
 
-    fn doc(body: &str, title: &str, doc_id: &str, xmp_instance: Option<&str>) -> Vec<u8> {
+    pub(crate) fn doc(
+        body: &str,
+        title: &str,
+        doc_id: &str,
+        xmp_instance: Option<&str>,
+    ) -> Vec<u8> {
         let mut catalog = String::from("<< /Type /Catalog /Pages 2 0 R");
         if xmp_instance.is_some() {
             catalog.push_str(" /Metadata 5 0 R");
@@ -348,7 +354,8 @@ mod tests {
         // An incremental update that writes the new Info under a *fresh*
         // object number leaves the old one live in the xref but
         // unreferenced. Hashing "every object except the metadata ones"
-        // would fold that corpse in as content; reachability drops it.
+        // would hash that unreferenced object as content; hashing only
+        // what is reachable from the catalog leaves it out.
         let base = doc("body", "Old Title", "01", Some("uuid:i1"));
         let before = compute(&base).unwrap();
 

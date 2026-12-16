@@ -12,12 +12,13 @@ use tracing::{debug, warn};
 
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, parse_retry_after, percent_encode, HttpError,
+    json_api_retryability, latchkey_curl_classified, parse_retry_after, percent_encode, HttpError,
     HttpRequest, HttpResponse, HttpService, LatchkeySettings, Retryability,
 };
 
 /// Playback key. `HttpService::Gmail.impersonates()` is false — Google
-/// does not front the API with a JA3 wall.
+/// does not refuse a request by its TLS fingerprint (JA3), so the API
+/// needs no Chrome-impersonating curl.
 pub const HTTP_SERVICE: HttpService = HttpService::Gmail;
 
 const BASE: &str = "https://gmail.googleapis.com/gmail/v1/users";
@@ -36,7 +37,7 @@ pub const UNITS_GET_PROFILE: u32 = 1;
 
 /// What every request carries: the latchkey identity to send as, and the
 /// counter the retry classifier bumps on each rate-limit response so the
-/// [`QuotaThrottle`] that minted it can hear about it.
+/// [`QuotaThrottle`] that created it can read the count.
 #[derive(Debug, Clone)]
 pub struct Client {
     latchkey: LatchkeySettings,
@@ -64,7 +65,7 @@ fn bucket_capacity(units_per_minute: u32) -> f64 {
 /// Client-side quota throttle: a leaky bucket over Gmail's per-user
 /// "quota units per minute" limit. Google's own answer is the authority:
 /// a request it rate-limits lowers the ceiling for the rest of the run,
-/// so a long backfill settles under the real limit instead of bumping
+/// so a long backfill runs below the real limit instead of bumping
 /// into it once a minute.
 #[derive(Debug)]
 pub struct QuotaThrottle {
@@ -135,7 +136,7 @@ impl QuotaThrottle {
     }
 
     /// One cut per rate-limited *request*, however many attempts it took,
-    /// and an empty bucket: the request the chokepoint just retried went
+    /// and an empty bucket: the request the HTTP layer just retried went
     /// out at the old rate, and the next one must not be another burst.
     fn absorb_rate_limits(&mut self) {
         let seen = self.rate_limited.load(Ordering::Relaxed);
@@ -199,7 +200,7 @@ fn gmail_retryability(resp: &HttpResponse) -> Retryability {
     if resp.status == 500 {
         return Retryability::Retry { retry_after: None };
     }
-    default_retryability(resp)
+    json_api_retryability(resp)
 }
 
 fn is_rate_limited(resp: &HttpResponse) -> bool {
@@ -278,11 +279,14 @@ fn api_error(url: &str, resp: &HttpResponse) -> anyhow::Error {
         );
         return anyhow::Error::new(Upstream::CredentialRefused).context(GmailApiError::Refused(
             format!(
-                "Gmail API {url} → HTTP {}: {body}\n\
-             If this says ACCESS_TOKEN_SCOPE_INSUFFICIENT, re-run \
-             `latchkey auth browser google-gmail` and approve every scope. \
-             If it says the credential is missing, run that command for the first time.",
+                "Gmail API {url} → HTTP {}: {body}\n{}.",
                 resp.status,
+                datalib_etl_web::latchkey::sign_in_advice(&format!(
+                    "If this says ACCESS_TOKEN_SCOPE_INSUFFICIENT, re-run \
+                     `{}` and approve every scope. \
+                     If it says the credential is missing, run that command for the first time",
+                    datalib_runtime::latchkey_login::browser_login_command("google-gmail")
+                )),
             ),
         ));
     }
@@ -386,14 +390,28 @@ fn messages_list_url(
     label_id: Option<&str>,
     after: Option<i64>,
 ) -> String {
+    // A `since` before 1970 would be negative seconds, which Gmail's
+    // `after:` is not known to accept (Slack's API answered them with
+    // nothing, #1048). No mail is older than the epoch, so 0 loses none.
+    let q = after.map(|secs| format!("after:{}", secs.max(0)));
+    search_url(user_id, page_token, page_size, label_id, q.as_deref())
+}
+
+fn search_url(
+    user_id: &str,
+    page_token: Option<&str>,
+    page_size: u32,
+    label_id: Option<&str>,
+    q: Option<&str>,
+) -> String {
     let mut url = format!("{BASE}/{user_id}/messages?maxResults={page_size}&includeSpamTrash=true");
     if let Some(id) = label_id {
         url.push_str("&labelIds=");
         url.push_str(&percent_encode(id));
     }
-    if let Some(secs) = after {
+    if let Some(q) = q {
         url.push_str("&q=");
-        url.push_str(&percent_encode(&format!("after:{secs}")));
+        url.push_str(&percent_encode(q));
     }
     if let Some(token) = page_token {
         url.push_str("&pageToken=");
@@ -415,8 +433,25 @@ pub async fn list_messages(
         client,
     )
     .await?;
+    Ok(message_page(&v))
+}
+
+/// A page of the messages of the muted threads. Muting is no label: it is
+/// absent from `labels.list` and `labelIds=MUTED` is refused, so a search
+/// is the one way to ask.
+pub async fn list_muted(
+    user_id: &str,
+    client: &Client,
+    page_token: Option<&str>,
+    page_size: u32,
+) -> Result<MessagePage> {
+    let url = search_url(user_id, page_token, page_size, None, Some("is:muted"));
+    Ok(message_page(&get_json(&url, client).await?))
+}
+
+fn message_page(v: &Value) -> MessagePage {
     let messages = v.get("messages").and_then(Value::as_array);
-    Ok(MessagePage {
+    MessagePage {
         ids: messages
             .map(|a| a.iter().filter_map(|m| str_field(m, "id")).collect())
             .unwrap_or_default(),
@@ -427,9 +462,9 @@ pub async fn list_messages(
                     .collect()
             })
             .unwrap_or_default(),
-        next_page_token: str_field(&v, "nextPageToken"),
+        next_page_token: str_field(v, "nextPageToken"),
         result_size_estimate: v.get("resultSizeEstimate").and_then(Value::as_u64),
-    })
+    }
 }
 
 pub async fn get_message_raw(user_id: &str, client: &Client, id: &str) -> Result<GmailMessage> {
@@ -467,8 +502,15 @@ pub struct GmailMessage {
     /// `internalDate`, epoch **milliseconds** as a string.
     pub internal_date_ms: Option<i64>,
     pub size_estimate: Option<u64>,
+    /// Gmail's `snippet` as plain text; `None` when it had nothing to say.
+    pub preview: Option<String>,
     /// The decoded RFC 5322 source.
     pub raw: Vec<u8>,
+}
+
+/// Gmail's `snippet` is HTML-escaped (`it&#39;s`), though it is no HTML.
+fn snippet_as_text(snippet: &str) -> Option<String> {
+    Some(mail_parser::html_to_text(snippet).trim().to_string()).filter(|text| !text.is_empty())
 }
 
 impl GmailMessage {
@@ -490,6 +532,7 @@ impl GmailMessage {
             history_id: str_field(v, "historyId"),
             internal_date_ms: str_field(v, "internalDate").and_then(|s| s.parse().ok()),
             size_estimate: v.get("sizeEstimate").and_then(Value::as_u64),
+            preview: str_field(v, "snippet").as_deref().and_then(snippet_as_text),
             id,
         })
     }
@@ -633,6 +676,41 @@ mod tests {
     /// their intersection. Configs name several labels meaning "any of",
     /// and that request answers a different question.
     #[test]
+    fn asks_for_the_muted_messages_by_a_search() {
+        assert_eq!(
+            search_url("me", None, 500, None, Some("is:muted")),
+            format!("{BASE}/me/messages?maxResults=500&includeSpamTrash=true&q=is%3Amuted")
+        );
+    }
+
+    /// On a real account 7 of 25 snippets carried an entity. A list of
+    /// mail showing `&#39;` is the bug.
+    #[test]
+    fn a_snippet_is_stored_as_the_text_it_stands_for() {
+        let v = json!({
+            "id": "1", "threadId": "1",
+            "snippet": "Captain&#39;s log: tea &amp; biscuits &lt;hot&gt;",
+        });
+        assert_eq!(
+            GmailMessage::from_json(&v).unwrap().preview.as_deref(),
+            Some("Captain's log: tea & biscuits <hot>")
+        );
+    }
+
+    /// An empty snippet is no answer: the preview is then made from the
+    /// message.
+    #[test]
+    fn an_empty_or_absent_snippet_is_no_preview() {
+        for v in [
+            json!({ "id": "1", "snippet": "" }),
+            json!({ "id": "1", "snippet": " " }),
+            json!({ "id": "1" }),
+        ] {
+            assert_eq!(GmailMessage::from_json(&v).unwrap().preview, None, "{v}");
+        }
+    }
+
+    #[test]
     fn asks_for_at_most_one_label_per_request() {
         let filtered = messages_list_url("me", None, 500, Some("Label_7"), None);
         assert_eq!(filtered.matches("labelIds=").count(), 1, "{filtered}");
@@ -665,6 +743,14 @@ mod tests {
             "{url}"
         );
         assert!(!messages_list_url("me", None, 500, None, None).contains("q="));
+    }
+
+    /// A `since` before 1970 asks from the epoch, as Slack's does, rather
+    /// than sending a negative `after:`.
+    #[test]
+    fn a_window_from_before_the_epoch_asks_from_the_epoch() {
+        let url = messages_list_url("me", None, 500, None, Some(-2_208_988_800));
+        assert!(url.ends_with("&q=after%3A0"), "{url}");
     }
 
     #[test]
@@ -898,8 +984,9 @@ mod tests {
         "details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
 
     /// Google's per-user rate limit arrives as a 403 as often as a 429,
-    /// and a 403 read as an auth failure held the cursor and walked on —
-    /// the run "succeeded" with every remaining message marked failed.
+    /// and a 403 read as an auth failure left the cursor where it was and
+    /// went on: the run "succeeded" with every remaining message marked
+    /// failed.
     #[test]
     fn retries_the_403_that_is_really_a_rate_limit() {
         assert!(matches!(
@@ -968,7 +1055,7 @@ mod tests {
         );
 
         // One cut per rate-limited request, however many attempts the
-        // chokepoint made, and never below the floor.
+        // HTTP layer made, and never below the floor.
         client.rate_limited.fetch_add(5, Ordering::Relaxed);
         t.acquire(0).await;
         assert_eq!(t.units_per_minute(), 3_840);

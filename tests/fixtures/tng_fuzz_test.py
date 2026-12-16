@@ -24,7 +24,6 @@ Args: the doltlite shell, then `run_sync_pipeline.py`'s own arguments
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import random
@@ -62,13 +61,6 @@ KILL_DELAYS = [0.0, 0.02, 0.1, 0.3]
 # `source_cursors` is the index's note of its last pass per source, with
 # that pass's document count.
 RUN_HISTORY_TABLES = {"sync_runs", "_datalib_meta", "sqlite_sequence", "source_cursors"}
-# What datalib measures of its own stores on disk — the storage page, its
-# grid rows and the measurements behind them. A reset keeps a store's
-# history, so the file is bigger after one than before.
-SELF_MEASUREMENT_TABLES = {"source_measurements"}
-SELF_MEASUREMENT_PROVIDER = "datalib"
-# The `markdowns.kind` of the storage page.
-SELF_MEASUREMENT_KIND = "storage"
 # Columns that hold churn by construction.
 VOLATILE_COLUMNS = {"volatile_payload"}
 # A `*_bookkeeping` row counts the attempts at a record across runs.
@@ -230,28 +222,16 @@ def children(pid: int) -> list[int]:
 
 
 def snapshot(doltlite: str, workspace: Path) -> dict[str, object]:
-    """Every store's content, masked, plus every document's hash."""
+    """Every store's content, masked: a document is its render store's
+    `sections`, `folds` and `node_renders` rows."""
     shot: dict[str, object] = {}
-    storage_pages: set[str] = set()
     for db in sorted(workspace.glob("*/*/*.doltlite_db")):
         rel = str(db.relative_to(workspace))
         tables = query(
             doltlite, db, "SELECT name FROM sqlite_master WHERE type='table'"
         )
-        if any(r["name"] == "markdowns" for r in tables):
-            storage_pages |= {
-                r["md_path"]
-                for r in query(
-                    doltlite,
-                    db,
-                    "SELECT md_path FROM markdowns "
-                    f"WHERE kind = '{SELF_MEASUREMENT_KIND}'",
-                )
-            }
         for t in sorted(r["name"] for r in tables):
-            if t in RUN_HISTORY_TABLES | SELF_MEASUREMENT_TABLES or t.startswith(
-                "sqlite_"
-            ):
+            if t in RUN_HISTORY_TABLES or t.startswith("sqlite_"):
                 continue
             dropped = VOLATILE_COLUMNS | (
                 RUN_COUNT_COLUMNS if t.endswith("_bookkeeping") else set()
@@ -259,15 +239,8 @@ def snapshot(doltlite: str, workspace: Path) -> dict[str, object]:
             rows = [
                 {k: mask(v) for k, v in row.items() if k not in dropped}
                 for row in query(doltlite, db, f'SELECT * FROM "{t}"')
-                if row.get("provider") != SELF_MEASUREMENT_PROVIDER
             ]
             shot[f"{rel}:{t}"] = sorted(json.dumps(r, sort_keys=True) for r in rows)
-    for md in sorted(workspace.glob("*/render_markdown/**/*.md")):
-        if str(md.relative_to(workspace)) in storage_pages:
-            continue
-        shot[str(md.relative_to(workspace))] = hashlib.sha256(
-            mask(md.read_text()).encode()  # type: ignore[union-attr]
-        ).hexdigest()
     return shot
 
 
@@ -330,7 +303,9 @@ class FuzzTest(unittest.TestCase):
             argv[6] = str(Path(tmp) / "ws")
             fx = prepare(argv)
             assert fx.http_bin, "the fuzzer drives a server: pass datalib-http"
-            driver = HttpDriver(fx.http_bin, fx.workspace, fx.bindir, fx.now, fx.env)
+            driver = HttpDriver(
+                fx.http_bin, fx.dag_bin, fx.workspace, fx.bindir, fx.now, fx.env
+            )
             try:
                 config_text = fx.config_texts({})[0]
                 driver.build_config([config_text])

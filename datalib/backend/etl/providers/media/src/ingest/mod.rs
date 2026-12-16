@@ -12,12 +12,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use datalib_etl::download_problems::{RecordProblem, SkippedRecord};
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
+use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan;
 use datalib_etl_files::fswalk;
+
+use datalib_problems::{Problem, Reason, Severity};
 
 pub use db::{db_path_for, RawDb, WriteBatch};
 use kind::{Container, MediaClass};
@@ -103,21 +106,37 @@ pub struct FetchSummary {
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
+    fetch_with(opts, identify).await
+}
+
+/// What reads one file's bytes into its rows: [`identify`], or in a
+/// test, one that panics.
+type Identify = fn(&Path, i64, &str, &FetchOptions) -> Result<Identified>;
+
+async fn fetch_with(opts: FetchOptions, identify: Identify) -> Result<FetchSummary> {
     let pool = opts.db.pool().clone();
     // The scan has no stop to honour, so it always covers the whole tree.
     let never_stops = StopFlag::new();
-    run_problems::collecting(&pool, &never_stops, |found| scan_tree(opts, found)).await
-}
-
-async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let mut summary = FetchSummary::default();
     let now = datalib_time::parse_strict(&opts.now)
         .with_context(|| format!("parse the run's now {:?}", opts.now))?;
+    run_problems::collecting(&pool, &never_stops, &now, |found| {
+        scan_tree(opts, found, identify)
+    })
+    .await
+}
+
+async fn scan_tree(
+    opts: FetchOptions,
+    found: RunProblems,
+    identify: Identify,
+) -> Result<FetchSummary> {
+    let mut summary = FetchSummary::default();
+    let now = found.now().clone();
 
     // The rescan cache, read once so the walk never touches the
-    // database. Nothing is deleted here: stale rows are swept at the
+    // database. Nothing is deleted here: stale rows are deleted at the
     // *end* of the scan, which is what lets an interrupted run leave
-    // usable cursors behind (see `RawDb::sweep_unseen`).
+    // usable cursors behind (see the reconcile at the end of this function).
     let mut prev = opts.db.load_prev().await.context("load rescan cache")?;
 
     // Written before the walk, so an interrupted scan still leaves a
@@ -126,7 +145,7 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
         .write_scan_meta(
             &MediaScanMetaRow {
                 id: opts.source_id.clone(),
-                abs_root: opts.root.to_string_lossy().to_string(),
+                root: opts.root.to_string_lossy().to_string(),
             },
             &now,
         )
@@ -139,19 +158,20 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
     // an mtime, and touching a byte silently pulls the whole thing back
     // over the network.
     let dataless = std::sync::Mutex::new(Vec::new());
-    let scan = fsscan::scan_with(
+    let scan = file_changes_scan::scan_with(
         &opts.cache,
         &opts.root,
-        &fsscan::ScanOptions {
+        &file_changes_scan::ScanOptions {
             ignore: opts.ignore.clone(),
             max_bytes: opts.max_bytes,
+            progress: opts.progress.clone(),
             ..Default::default()
         },
         kind::accept,
-        |path, meta| {
-            if opts.skip_dataless && is_dataless(meta) {
-                tracing::info!(path = %path.display(), "media_skipped_dataless");
-                dataless.lock().unwrap().push(path.to_path_buf());
+        |walked| {
+            if opts.skip_dataless && is_dataless(walked) {
+                tracing::info!(path = %walked.path.display(), "media_skipped_dataless");
+                dataless.lock().unwrap().push(walked.rel.clone());
                 return false;
             }
             true
@@ -160,7 +180,9 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
     .await?;
     summary.errors += scan.errors.len();
     scan.report_problems(&found, "files");
-    summary.dataless_skipped = dataless.into_inner().unwrap().len();
+    let dataless = dataless.into_inner().unwrap();
+    summary.dataless_skipped = dataless.len();
+    found.skipped("cloud_placeholders", cloud_placeholders(&dataless));
     // A file the scan found and did not read — evicted to the cloud, or
     // over `max_bytes` — is still there, so its rows stay.
     let declined = scan.present_unread.clone();
@@ -169,7 +191,7 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
         prev.playlists.remove(rel);
     }
     summary.entries_scanned = scan.files.len();
-    summary.too_large = scan.stats.too_large;
+    summary.too_large = scan.over_max_bytes.len();
     summary.hashed = scan.stats.hashed;
     summary.reused = scan.stats.reused;
     opts.progress.set_length(Some(scan.files.len() as u64));
@@ -196,7 +218,10 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
 
         // ── Identify, once per distinct content ──────────────────────
         if !prev.known_items.contains(&hash_hex) && !seen_items.contains(&hash_hex) {
-            match identify(&f.path, f.size, &hash_hex, &opts) {
+            // The parsers are third-party code reading untrusted bytes,
+            // so a panic in one is this file's failure, not the scan's.
+            let read = || identify(&f.path, f.size, &hash_hex, &opts);
+            match run_problems::catching_panics(read) {
                 Ok(id) => {
                     seen_items.insert(hash_hex.clone());
                     summary.items += 1;
@@ -280,26 +305,39 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
     Ok(summary)
 }
 
+/// The one warning on every file the scan left in the cloud. One, because a
+/// library evicted to iCloud is most of a library. The file it names is the
+/// first by path, so an unchanged tree says the same thing and writes nothing.
+fn cloud_placeholders(dataless: &[String]) -> Option<SkippedRecord> {
+    let first = dataless.iter().min()?;
+    let count = match dataless.len() {
+        1 => "1 file is".to_string(),
+        n => format!("{n} files are"),
+    };
+    Some(SkippedRecord {
+        entry: "cloud_placeholders".to_string(),
+        problem: Problem::explained(
+            Reason::DeliberateLoss,
+            None,
+            &format!("{count} in the cloud and not on this computer, so not read. One is {first}"),
+        )
+        .severity(Severity::Warning),
+    })
+}
+
 /// A cloud placeholder: the file has a size but no allocated blocks, so its
 /// bytes are not here.
 ///
 /// Reading one asks Dropbox or iCloud to materialize the file, so a first scan
 /// of an evicted library would try to pull the whole thing down. Consulted
-/// through [`fsscan::scan_with`]'s admit hook, the only place that sees a stat
+/// through [`file_changes_scan::scan_with`]'s admit hook, the only place that sees a stat
 /// *before* anything reads.
 ///
 /// A heuristic: a filesystem reporting no block counts at all looks entirely
 /// evicted, which is why `skip_dataless` can be turned off. iCloud's `.icloud`
 /// markers need no handling — `kind::accept` never visits them.
-#[cfg(unix)]
-fn is_dataless(md: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    md.blocks() == 0 && md.size() > 0
-}
-
-#[cfg(not(unix))]
-fn is_dataless(_md: &std::fs::Metadata) -> bool {
-    false
+fn is_dataless(walked: &datalib_etl_files::fswalk::WalkedFile) -> bool {
+    walked.no_blocks && walked.stat.size > 0
 }
 
 /// What one distinct item's worth of bytes turned out to be.
@@ -329,7 +367,7 @@ fn identify(path: &Path, size: i64, blake3: &str, opts: &FetchOptions) -> Result
     let m = meta::extract(path, class, container);
     let item = MediaItemRow {
         blake3: blake3.to_string(),
-        size,
+        size_bytes: size,
         media_class: class,
         container,
         codec: m.codec.clone(),
@@ -368,7 +406,7 @@ fn read_head(path: &Path) -> Result<Vec<u8>> {
 async fn scan_playlists(
     opts: &FetchOptions,
     now: &datalib_time::IsoOffsetTimestamp,
-    files: &[fsscan::ScannedFile],
+    files: &[file_changes_scan::ScannedFile],
     prev: &mut db::PrevCache,
     summary: &mut FetchSummary,
     found: &RunProblems,
@@ -378,7 +416,16 @@ async fn scan_playlists(
 
     for f in files {
         let size = f.size as u64;
-        if size == 0 || size > MAX_PLAYLIST_BYTES {
+        if size == 0 {
+            continue;
+        }
+        if size > MAX_PLAYLIST_BYTES {
+            prev.playlists.remove(&f.rel);
+            found.records_failed([RecordProblem::over_size_limit(
+                "media_playlists",
+                &f.rel,
+                format!("over {MAX_PLAYLIST_BYTES} bytes, so it was not read as a playlist"),
+            )]);
             continue;
         }
         // Seen, whatever we decide about it below — an HLS manifest we
@@ -396,15 +443,22 @@ async fn scan_playlists(
             }
         };
 
-        let parsed = playlist::parse(&bytes);
+        let parsed = match run_problems::catching_panics(|| Ok(playlist::parse(&bytes))) {
+            Ok(p) => p,
+            Err(e) => {
+                summary.errors += 1;
+                found.record_failed("media_playlists", &f.rel, format!("{e:#}"));
+                continue;
+            }
+        };
         if parsed.is_hls {
             // A stream manifest, not something a person made. Counted
             // so a corpus full of them is visible rather than puzzling.
             summary.hls_skipped += 1;
             tracing::debug!(path = %f.rel, "media_playlist_is_hls");
             // A file that *became* an HLS manifest since the last scan
-            // must lose its old playlist row, which the cache-consuming
-            // pass above would otherwise have spared.
+            // must lose its old playlist row. Its path was taken out of
+            // `prev.playlists` above, so the reconcile would keep it.
             opts.db
                 .delete_playlists(std::slice::from_ref(&f.rel))
                 .await?;
@@ -458,4 +512,106 @@ async fn scan_playlists(
     }
     opts.db.write_playlists(&rows, &entries, now).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meta::tests::jpeg_with_date_time_original;
+
+    use datalib_sql::{test_sql, Sql};
+    fn panics_on_red_alert(
+        path: &Path,
+        size: i64,
+        blake3: &str,
+        opts: &FetchOptions,
+    ) -> Result<Identified> {
+        if path.ends_with("red_alert.jpg") {
+            panic!("a parser met bytes it did not expect");
+        }
+        identify(path, size, blake3, opts)
+    }
+
+    async fn scan(root: &Path, raw: &Path, db: &RawDb, identify: Identify) -> FetchSummary {
+        let cache = FingerprintCache::open(&raw.join("fingerprints.sqlite"))
+            .await
+            .unwrap();
+        let summary = fetch_with(
+            FetchOptions {
+                db: db.clone(),
+                source_id: "tng_media".into(),
+                root: root.to_path_buf(),
+                ignore: vec![],
+                cache: cache.clone(),
+                max_bytes: None,
+                payload_max_bytes: None,
+                playlists: true,
+                skip_dataless: false,
+                now: "2364-04-13T08:45:00-07:00".into(),
+                progress: Progress::noop(),
+            },
+            identify,
+        )
+        .await
+        .unwrap();
+        cache.pool().close().await;
+        summary
+    }
+
+    async fn column(db: &RawDb, sql: Sql) -> Vec<String> {
+        sql.query_scalar().fetch_all(db.pool()).await.unwrap()
+    }
+
+    /// A parser that panicked on one file ended the whole scan, and the
+    /// file was never stored, so every later run met it again and the
+    /// source never synced another file.
+    #[tokio::test]
+    async fn a_file_whose_parser_panics_costs_only_that_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, raw) = (dir.path().join("photos"), dir.path().join("raw"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&raw).unwrap();
+        for (name, time) in [
+            ("bridge.jpg", "2364:04:13 08:45:00"),
+            ("red_alert.jpg", "2364:04:13 08:46:00"),
+            ("ten_forward.jpg", "2364:04:13 08:47:00"),
+        ] {
+            std::fs::write(
+                root.join(name),
+                jpeg_with_date_time_original(time.as_bytes()),
+            )
+            .unwrap();
+        }
+        let db = RawDb::open(&db_path_for(&raw)).await.unwrap();
+
+        let summary = scan(&root, &raw, &db, panics_on_red_alert).await;
+        assert_eq!((summary.items, summary.errors), (2, 1));
+        assert_eq!(
+            column(&db, test_sql!("SELECT id FROM media_files ORDER BY id")).await,
+            ["bridge.jpg", "ten_forward.jpg"]
+        );
+        let problems: Vec<(String, String)> = test_sql!("SELECT scope_key, sample FROM problems")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            problems,
+            [(
+                "media_files:red_alert.jpg".to_string(),
+                "panicked: a parser met bytes it did not expect".to_string()
+            )]
+        );
+
+        scan(&root, &raw, &db, identify).await;
+        assert_eq!(
+            column(&db, test_sql!("SELECT id FROM media_files ORDER BY id")).await,
+            ["bridge.jpg", "red_alert.jpg", "ten_forward.jpg"],
+            "the next run tries the file again"
+        );
+        assert!(column(&db, test_sql!("SELECT scope_key FROM problems"))
+            .await
+            .is_empty());
+        db.pool().close().await;
+    }
 }

@@ -1,0 +1,53 @@
+# CodeQL code scanning, in place of GitHub's default setup, so that a pull
+# request skips Rust. Rust is the slow one: about 9 minutes of a 9 to 14
+# minute run, the other languages 1 to 2 each, because CodeQL reads the
+# whole workspace with no cache. A pull request scans everything else;
+# `main` and the weekly run scan Rust as well, so a Rust finding shows
+# once its PR has merged. Same languages, `build-mode: none` and
+# categories as the default setup, so its alerts carry over. GitHub
+# refuses this workflow's results while the default setup is on
+# (Settings → Code security → CodeQL analysis).
+name: CodeQL
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels its older run; every other run runs alone.
+concurrency:
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write  # upload the results to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(github.event_name == 'pull_request' && '["actions","c-cpp","javascript-typescript","python"]' || '["actions","c-cpp","javascript-typescript","python","rust"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

@@ -1,7 +1,5 @@
 //! The one label vocabulary, shared by every download mode.
 
-use sha2::{Digest, Sha256};
-
 /// How one label maps into the raw schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabelMap {
@@ -9,7 +7,8 @@ pub enum LabelMap {
     Mailbox { role: Option<&'static str> },
     /// A JMAP keyword on the email, not a mailbox of its own.
     Keyword(&'static str),
-    /// Explicitly *not* seen — modeled as the absence of `$seen`.
+    /// Explicitly *not* seen: the absence of `$seen`, which the store
+    /// keeps as a read mark.
     Unread,
     /// Carries no information we store.
     Drop,
@@ -32,10 +31,9 @@ const SYSTEM: &[(&str, &str, LabelKind)] = &[
     ("opened", "Opened", LabelKind::Keyword("$seen")),
     ("read", "Opened", LabelKind::Keyword("$seen")),
     ("unread", "Unread", LabelKind::Unread),
-    // "Archived" in Takeout means *absence* of Inbox, not a label; Gmail's
-    // `\Muted` has no JMAP counterpart.
+    // "Archived" in Takeout means *absence* of Inbox, not a label.
     ("archived", "Archived", LabelKind::Drop),
-    ("muted", "Muted", LabelKind::Drop),
+    ("muted", "Muted", LabelKind::Keyword("$muted")),
     // Gmail's inbox categories. Takeout spells them "Category Promotions";
     // the API spells them CATEGORY_PROMOTIONS.
     (
@@ -110,7 +108,8 @@ fn system_entry(label: &str) -> Option<(&'static str, LabelKind)> {
 /// The spelling to store for `label`, whatever spelling it arrived in.
 ///
 /// User labels pass through untouched — their name *is* the user's, and
-/// all three modes report it identically (`Work/Projects`).
+/// every spelling a label arrives in (a Takeout mbox's, the Gmail API's,
+/// the backslashed one) writes it identically (`Work/Projects`).
 pub fn canonical_name(label: &str) -> String {
     match system_entry(label) {
         Some((canonical, _)) => canonical.to_string(),
@@ -140,14 +139,15 @@ pub fn gmail_mailbox_prefix(account_id: &str) -> String {
     format!("gmail:{account_id}:")
 }
 
-/// The Gmail labels the keywords stand for, the one that is an absence
-/// aside: no `$seen` is `UNREAD`.
+/// The Gmail labels the keywords stand for. `UNREAD` is none of them:
+/// it is a read mark.
 const KEYWORD_LABELS: &[(&str, &str)] = &[("$flagged", "STARRED"), ("$important", "IMPORTANT")];
 
 /// A Gmail message's label ids as the API spells them, sorted, read back
 /// from where the row files them: its mailboxes, and the keywords
-/// `STARRED`, `IMPORTANT` and `UNREAD` became. `None` when a mailbox is
-/// not one of the account's Gmail labels (a Takeout's, keyed by name).
+/// `STARRED` and `IMPORTANT` became. `UNREAD` is left out, as the row
+/// leaves out `$seen`. `None` when a mailbox is not one of the account's
+/// Gmail labels (a Takeout's, keyed by name).
 pub fn gmail_label_ids<'a>(
     account_id: &str,
     mailbox_ids: impl IntoIterator<Item = &'a str>,
@@ -163,9 +163,6 @@ pub fn gmail_label_ids<'a>(
             out.push(label.to_string());
         }
     }
-    if !keywords.contains(&"$seen") {
-        out.push("UNREAD".to_string());
-    }
     out.sort();
     out.dedup();
     Some(out)
@@ -175,18 +172,109 @@ pub fn gmail_label_ids<'a>(
 /// `mbox-`. Where the store already has a row for the name, with Gmail's
 /// real id, the mbox download files the message there instead.
 pub fn mailbox_id(account_id: &str, label: &str) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"mbox:");
+    h.update(account_id.as_bytes());
+    h.update(b":");
+    h.update(label.trim().as_bytes());
+    format!("{NAME_KEYED_PREFIX}{}", &h.finalize().to_hex()[..24])
+}
+
+/// [`mailbox_id`] as the builds before blake3 spelled it, from the
+/// sha256 of the same text. Only the rung that rekeys those rows calls it
+/// ([`rekey_name_keyed_mailboxes`]).
+#[allow(clippy::disallowed_types)] // reads ids an older build wrote
+fn sha256_mailbox_id(account_id: &str, label: &str) -> String {
+    use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(b"mbox:");
     h.update(account_id.as_bytes());
     h.update(b":");
     h.update(label.trim().as_bytes());
-    let digest = h.finalize();
-    let mut out = String::with_capacity(29);
-    out.push_str(NAME_KEYED_PREFIX);
-    for b in digest.iter().take(12) {
-        out.push_str(&format!("{:02x}", b));
+    let hex: String = h.finalize()[..12]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{NAME_KEYED_PREFIX}{hex}")
+}
+
+/// `(old, new)` for each name-keyed `mailboxes` row, given as `(id,
+/// account_id, name)`, whose id is the sha256 recipe's for its account
+/// and name. A row whose id is not that recipe's is left as it is: nothing
+/// says what it was made from.
+pub fn name_keyed_rekeys(rows: &[(String, String, Option<String>)]) -> Vec<(String, String)> {
+    rows.iter()
+        .filter_map(|(id, account, name)| {
+            let name = name.as_deref()?;
+            (sha256_mailbox_id(account, name) == *id)
+                .then(|| (id.clone(), mailbox_id(account, name)))
+        })
+        .collect()
+}
+
+/// The rung that moves every name-keyed mailbox from its sha256 id to its
+/// blake3 one: the row, its bookkeeping, every email filed under it and
+/// each email's `mailboxIds`. The label's entity uuid is minted from the
+/// id, so it moves with it.
+pub async fn rekey_name_keyed_mailboxes(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    use datalib_sql::sql;
+    use sqlx::Row;
+    let rows: Vec<(String, String, Option<String>)> = sql!(
+        "email.migrate_mailbox_blake3.read_name_keyed",
+        "SELECT id, account_id, name FROM mailboxes WHERE id LIKE 'mbox-%'"
+    )
+    .query()
+    .fetch_all(&mut *conn)
+    .await?
+    .iter()
+    .map(|r| {
+        Ok((
+            r.try_get("id")?,
+            r.try_get("account_id")?,
+            r.try_get("name")?,
+        ))
+    })
+    .collect::<Result<_, sqlx::Error>>()?;
+    let rekeys = name_keyed_rekeys(&rows);
+    if rekeys.len() < rows.len() {
+        tracing::warn!(
+            kept = rows.len() - rekeys.len(),
+            "name-keyed mailboxes whose id is not the sha256 of their name keep it"
+        );
     }
-    out
+    for (old, new) in &rekeys {
+        for statement in [
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_mailbox",
+                "UPDATE mailboxes SET id = ?2, payload = jsonb_set(payload, '$.id', ?2) WHERE id = ?1"
+            ),
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_mailbox_bookkeeping",
+                "UPDATE mailboxes_bookkeeping SET id = ?2 WHERE id = ?1"
+            ),
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_email_payloads",
+                "UPDATE emails SET payload = jsonb(json(jsonb_set(
+                     jsonb_remove(payload, '$.mailboxIds.\"' || ?1 || '\"'),
+                     '$.mailboxIds.\"' || ?2 || '\"', json('true'))))
+                 WHERE id IN (SELECT email_id FROM email_mailboxes \
+                   INDEXED BY email_mailboxes_by_mailbox WHERE mailbox_id = ?1)"
+            ),
+            sql!(
+                "email.migrate_mailbox_blake3.rekey_email_mailboxes",
+                "UPDATE email_mailboxes INDEXED BY email_mailboxes_by_mailbox \
+                 SET id = email_id || '#' || ?2, mailbox_id = ?2 WHERE mailbox_id = ?1"
+            ),
+        ] {
+            statement
+                .query()
+                .bind(old)
+                .bind(new)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 pub fn split_gmail_labels(value: &str) -> Vec<String> {
@@ -256,8 +344,8 @@ mod tests {
     }
 
     /// Every label the checked-in Takeout fixture actually carries must
-    /// canonicalize to itself — that is what makes this refactor a no-op
-    /// for raw stores already on disk (and why `jmap_mbox` still passes).
+    /// canonicalize to itself — that is what leaves raw stores already on
+    /// disk unchanged (and keeps `jmap_mbox` passing).
     #[test]
     fn leaves_the_takeout_fixtures_own_labels_untouched() {
         for label in [
@@ -282,7 +370,7 @@ mod tests {
         );
         assert_eq!(map_label("\\Starred"), LabelMap::Keyword("$flagged"));
         assert_eq!(map_label("UNREAD"), LabelMap::Unread);
-        assert_eq!(map_label("\\Muted"), LabelMap::Drop);
+        assert_eq!(map_label("\\Muted"), LabelMap::Keyword("$muted"));
         assert_eq!(map_label("Archived"), LabelMap::Drop);
     }
 
@@ -306,6 +394,30 @@ mod tests {
         // Nesting under a system-sounding word is still a user label.
         assert_eq!(canonical_name("Archive/Inbox"), "Archive/Inbox");
         assert_eq!(map_label("Archive/Inbox"), LabelMap::Mailbox { role: None });
+    }
+
+    /// A name-keyed id is blake3's lowercase hex, cut to 24 characters,
+    /// behind `mbox-`; and the rung rekeys exactly the rows an older build
+    /// keyed by the sha256 of the same text.
+    #[test]
+    fn a_name_keyed_id_is_blake3_and_the_sha256_ones_are_rekeyed() {
+        let mut h = blake3::Hasher::new();
+        h.update(b"mbox:acct:Inbox");
+        let want = format!("mbox-{}", &h.finalize().to_hex()[..24]);
+        assert_eq!(mailbox_id("acct", "Inbox"), want);
+        // `printf 'mbox:acct:Inbox' | shasum -a 256`, its first 12 bytes:
+        // the id builds before blake3 wrote.
+        let old = "mbox-9376d808614d6eb45ab4a088".to_string();
+        let rows = vec![
+            (old.clone(), "acct".to_string(), Some("Inbox".to_string())),
+            (
+                "mbox-0000".to_string(),
+                "acct".to_string(),
+                Some("Work".to_string()),
+            ),
+            (sha256_mailbox_id("acct", "Sent"), "acct".to_string(), None),
+        ];
+        assert_eq!(name_keyed_rekeys(&rows), vec![(old, want)]);
     }
 
     /// Different accounts must not share mailbox ids, or two mirrors in
@@ -348,20 +460,15 @@ mod tests {
         let away = gmail_mailbox_id("a@x", "Label_7");
         assert_eq!(
             gmail_label_ids("a@x", [away.as_str(), inbox.as_str()], &["$flagged"]),
-            Some(vec![
-                "INBOX".into(),
-                "Label_7".into(),
-                "STARRED".into(),
-                "UNREAD".into()
-            ])
+            Some(vec!["INBOX".into(), "Label_7".into(), "STARRED".into()])
         );
         assert_eq!(
-            gmail_label_ids("a@x", [inbox.as_str()], &["$important", "$seen"]),
+            gmail_label_ids("a@x", [inbox.as_str()], &["$important"]),
             Some(vec!["IMPORTANT".into(), "INBOX".into()])
         );
         let by_name = mailbox_id("a@x", "Inbox");
-        assert_eq!(gmail_label_ids("a@x", [by_name.as_str()], &["$seen"]), None);
-        assert_eq!(gmail_label_ids("b@x", [inbox.as_str()], &["$seen"]), None);
+        assert_eq!(gmail_label_ids("a@x", [by_name.as_str()], &[]), None);
+        assert_eq!(gmail_label_ids("b@x", [inbox.as_str()], &[]), None);
     }
 
     #[test]

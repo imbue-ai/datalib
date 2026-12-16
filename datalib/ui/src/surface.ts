@@ -1,40 +1,50 @@
-// What the chrome can ask of the card surface — reveal a card, open a
-// search — without knowing which layout is showing. CardsView
-// registers the active layout here; off the card surface (the gates)
-// the toolbar navigates to a stack that holds the card instead.
+// What the chrome and the chips can ask of the browser — show a card,
+// show a thing where it lives in the Library — without reaching into it.
+// BrowserView registers itself here. The toolbar is there before it: the
+// browser mounts only once the app has read its config, behind a
+// first-run screen not at all, so what is asked for sooner waits for it.
 import { ref } from "vue";
-import router, { MANAGE_STACK } from "@/router";
-import { encodeColumns } from "@/router/columns";
-import { searchSource } from "@/cards/cardSources";
+import { SOURCES_CARD } from "@/cards/sourcesAsk";
 
-export const SOURCES_CARD = "sourcesView()";
+export { SOURCES_CARD };
 export const LOG_CARD = "logView()";
+export const SEARCH_CARD = "searchView()";
 
 export type SurfaceCommands = {
-  // A new gallery card, revealed.
-  addCard(): void;
-  // Reveal the card whose source is `source`; open one if none is showing.
+  // Show `source`: the tab showing exactly it, else a new tab in front.
   showCard(source: string): void;
+  // Show what the `datalib:` name `name` names where it lives in the
+  // Library tree, and open it in this tab.
+  locate(name: string): void;
 };
 
 export const surface = ref<SurfaceCommands | null>(null);
 
+const waiting: ((s: SurfaceCommands) => void)[] = [];
+
+/// Called by BrowserView once its tabs are in place, and as it unmounts.
+/// What was asked for before then is done then.
+export function registerSurface(commands: SurfaceCommands | null) {
+  surface.value = commands;
+  if (commands) for (const ask of waiting.splice(0)) ask(commands);
+}
+
+function ask(f: (s: SurfaceCommands) => void) {
+  if (surface.value) f(surface.value);
+  else waiting.push(f);
+}
+
 export function showDataSources() {
-  if (surface.value) surface.value.showCard(SOURCES_CARD);
-  else void router.push(MANAGE_STACK);
+  showCard(SOURCES_CARD);
 }
 
 /// Show the card `source` names, opening it where none is: a chip in
 /// the chrome double-clicked, or one of its menu's entries.
 export function showCard(source: string) {
-  if (surface.value) surface.value.showCard(source);
-  else void router.push(encodeColumns([{ code: source, size: null, state: "" }]));
+  ask((s) => s.showCard(source));
 }
 
-/// The toolbar's search box: a search card on `q`, beside whatever is
-/// showing.
-export function searchFor(q: string) {
-  const source = searchSource(q);
-  if (surface.value) surface.value.showCard(source);
-  else void router.push(encodeColumns([{ code: source, size: null, state: "" }]));
+/// "Show in canonical location".
+export function locate(name: string) {
+  ask((s) => s.locate(name));
 }

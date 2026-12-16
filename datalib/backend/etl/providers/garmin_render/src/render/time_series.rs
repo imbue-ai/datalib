@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::BlobCas;
 use datalib_etl_render::inputs::RawRange;
 use datalib_id::{composite_key, entity_id_str, IdNamespace};
-use datalib_time_series_schema::{day_number, Points, TimeKind, TimeSeries, Unit};
+use datalib_time_series_schema::{day_number, Points, TimeKind, TimeSeries, Unit, Unreadable};
 
 use super::daily::{DayValue, Days, Family, Field, Show, FIELDS};
 use super::fit::{self, Scale, RECORD_FIELDS};
@@ -57,7 +57,7 @@ pub struct Read {
     pub time_series: Vec<TimeSeries>,
     /// An activity whose FIT file is held but could not be read, and
     /// why. Its time series are left out; the rest are not.
-    pub unreadable: Vec<(String, String)>,
+    pub unreadable: Vec<Unreadable>,
 }
 
 /// The charts a family's page draws: one per quantity among its number
@@ -121,16 +121,20 @@ pub fn read(raw_path: &Path, source_id: &str, pin: Option<&str>) -> Result<Read>
         let Some(blake3) = &a.fit_blake3 else {
             continue;
         };
+        let cannot = |why: String| Unreadable {
+            record: a.id.clone(),
+            node_uuid: activity_uuid(source_id, &a.id, a.start_gmt_ms()),
+            why,
+        };
         let Some(bytes) = fits.get(blake3) else {
-            unreadable.push((
-                a.id.clone(),
-                format!("its FIT file {blake3} is not in the blob store"),
-            ));
+            unreadable.push(cannot(format!(
+                "its FIT file {blake3} is not in the blob store"
+            )));
             continue;
         };
         match fit::records(bytes) {
             Ok(records) => all.extend(activity_series(source_id, a, &records)),
-            Err(e) => unreadable.push((a.id.clone(), format!("{e:#}"))),
+            Err(e) => unreadable.push(cannot(format!("{e:#}"))),
         }
     }
     Ok(Read {

@@ -1,35 +1,54 @@
 //! `datalib-applet datalib_contacts` — the contacts app: the one writer of
 //! `datalib_curated/datalib_contacts/`, serving what a chip needs to resolve a
-//! handle, what its popover needs to create or link a contact, the
+//! handle, what its page needs to create or link a contact, the
 //! photo a person put on one, the draft a contact is edited through
 //! on its card, the table of every contact the app's Browse opens, and
-//! the review of what agents proposed (`review.rs`).
+//! the review of what agents proposed (`review.rs`). `GET /` lists every
+//! route (`route_list.rs`). A contact's labels are the Annotations app's;
+//! the table reads them from its store, read-only.
 
 mod review;
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{DefaultBodyLimit, Extension, Path, Query, State},
+    handler::Handler,
     http::{header, HeaderMap, StatusCode},
     middleware,
     response::{IntoResponse, Json, Response},
-    routing::{get, post},
     Router,
 };
 use datalib_columns::{Chip, ChipKind, ColumnSpec, ColumnType, Identity};
 use datalib_contact_schema::{Medium, NormalizedContact};
+use datalib_contacts::add_people::{AddedPeople, NewPerson};
 use datalib_contacts::drafts::ContactEdit;
-use datalib_contacts::{ContactKind, Store};
+use datalib_contacts::{HandleFrom, Store, WhenHeld};
 use datalib_handle::Handle;
 use serde::Deserialize;
 use serde_json::json;
 
-const DATA_ROOT_ENV: &str = datalib_env::DATALIB_DAG_DATA_ROOT;
+use crate::route_list::{About, Api, RouteKind, Verb};
+
+const ABOUT: About = About {
+    about: "The contacts app: a person's own record of who a handle is. A contact holds \
+            handles (an email address, a number, a Slack id), and every chip and \
+            `with:contact:<id>` search follows those links at once, with no re-render. It also \
+            holds what a person turned down. Labels on people and senders, `real` among them, \
+            are the Annotations app's (`datalib-step help annotations-app`).",
+    mount: "/applet/datalib_contacts/",
+    for_agents: "To link handles to contacts, send them to `POST /proposals`, not `POST /link`. \
+                 Read `GET /review/items` and `GET /not_linked` first.",
+    guide: "datalib-step help contacts-app",
+};
+
+type ContactsApi = Api<Arc<Store>>;
+
+const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 const SEARCH_LIMIT: u32 = 20;
 /// What the photo route reads of a body: the gateway's own cap. axum's
 /// default (2 MB) sits under `PHOTO_MAX_BYTES`, so without this a photo
@@ -37,7 +56,7 @@ const SEARCH_LIMIT: u32 = 20;
 /// store can say why in its own words.
 const PHOTO_BODY_LIMIT: usize = 8 * 1024 * 1024;
 
-pub fn serve(port: u16) -> Result<()> {
+pub fn serve(socket: PathBuf) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -56,55 +75,206 @@ pub fn serve(port: u16) -> Result<()> {
             .await
             .with_context(|| format!("open {}", path.display()))?;
         let store = Arc::new(store);
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("bind {addr}"))?;
-        let bound = listener.local_addr().context("read the bound address")?;
-        let gate = Arc::new(crate::gate::Gate::from_env(bound.port())?);
-        let app = routes(store).layer(middleware::from_fn_with_state(
+        let listener = crate::listen(&socket)?;
+        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        let app = routes(store, &root).layer(middleware::from_fn_with_state(
             gate,
-            crate::unified_document_index::require_gateway,
+            crate::gate::require_gateway,
         ));
-        tracing::info!(address = %bound, "listening");
-        crate::announce_port(bound.port());
+        tracing::info!(socket = %socket.display(), "listening");
+        crate::print_ready();
         axum::serve(listener, app).await.context("serve")
     })
 }
 
-/// Every route, over an open store; `serve` puts the gateway's check in
-/// front of them.
-fn routes(store: Arc<Store>) -> Router {
-    Router::new()
-        .route("/resolve", post(resolve))
-        .route("/search", get(search))
-        .route("/contacts", get(list).post(create))
-        .route("/contact/{contact_id}", get(contact).delete(delete))
-        .route("/merge", post(merge))
-        .route("/link", post(link))
-        .route("/unlink", post(unlink))
-        .route("/stopped_working", post(stopped_working))
-        .route("/rename", post(rename))
-        .route("/me", post(set_me))
-        .route("/contact/{contact_id}/edit", get(edit_of))
-        .route(
-            "/contact/{contact_id}/draft",
-            post(open_draft)
-                .get(draft_view)
-                .put(autosave)
-                .delete(discard),
-        )
-        .route("/contact/{contact_id}/draft/save", post(save))
-        .route(
-            "/photo/{contact_id}",
-            get(photo)
-                .put(put_photo)
-                .delete(delete_photo)
-                .layer(DefaultBodyLimit::max(PHOTO_BODY_LIMIT)),
-        )
-        .route("/health", get(|| async { Json(json!({"ok": true})) }))
-        .merge(review::routes())
+/// Every route, over an open store of the root; `serve` puts the
+/// gateway's check in front of them.
+fn routes(store: Arc<Store>, root: &std::path::Path) -> Router {
+    api()
+        .into_router()
         .with_state(store)
+        .layer(Extension(Root(Arc::new(root.to_path_buf()))))
+}
+
+/// The data root, for what the table reads from the Annotations store.
+#[derive(Clone)]
+struct Root(Arc<PathBuf>);
+
+/// What `datalib-applet datalib_contacts --help` prints after its flags.
+pub fn routes_help() -> String {
+    api().help_text()
+}
+
+fn api() -> ContactsApi {
+    use RouteKind::{Person, Read};
+    use Verb::{Delete, Get, Post, Put};
+    let one = "/contact/{contact_id}";
+    let its_draft = "/contact/{contact_id}/draft";
+    let its_photo = "/photo/{contact_id}";
+    let api = Api::new(ABOUT)
+        .add(
+            Post,
+            "/resolve",
+            Read,
+            "`{handles}`: `{resolved: {<handle>: [contact]}}`, the contacts each handle is on, by \
+             name; a handle nobody holds is absent",
+            resolve,
+        )
+        .add(
+            Get,
+            "/search",
+            Read,
+            "`?q=`: the contacts whose name contains it",
+            search,
+        )
+        .add(
+            Get,
+            "/contacts",
+            Read,
+            "every contact, by name, as a typed table (`columns`, `rows`)",
+            list,
+        )
+        .add(
+            Post,
+            "/contacts",
+            Person,
+            "`{name, handles?}`: make a contact, linking the handles at once",
+            create,
+        )
+        .add(
+            Post,
+            "/contacts/add",
+            Person,
+            "`{people: [{name, handles, held?, said?}]}`: each a contact, in one commit; one \
+             whose handle is on a contact of the same name is that contact, which gets the rest, \
+             and one on a contact of another name is skipped. `held`, `{<handle>: \"share\" | \
+             \"move\"}`, names handles other contacts have that are theirs too or theirs alone; \
+             `said`, `{<handle>: {label?, copied_from?}}`, what the card each came from said of \
+             it. Answers `{created, added_to, already, skipped: [{what, why}]}`",
+            add_people,
+        )
+        .add(
+            Get,
+            one,
+            Read,
+            "one contact, working handles first; a merged-away id answers as its survivor",
+            contact,
+        )
+        .add(
+            Delete,
+            one,
+            Person,
+            "delete the contact and every contact merged into it",
+            delete,
+        )
+        .add(
+            Post,
+            "/merge",
+            Person,
+            "`{from, into}`: `into` survives and takes what `from` held",
+            merge,
+        )
+        .add(
+            Post,
+            "/link",
+            Person,
+            "`{handle, contact_id, held?, label?, copied_from?}`: link a handle to a contact, \
+             as the person's own link. One another contact has is refused unless `held` is \
+             `share` (both have it) or `move` (it comes off the others as not theirs). `label` \
+             and `copied_from` (`{source_id, key}`) are what the card it came from said",
+            link,
+        )
+        .add(
+            Post,
+            "/handle_label",
+            Person,
+            "`{handle, contact_id, label}`: label a handle of the contact (\"work\", \"cell\"); \
+             `label: null` clears it",
+            handle_label,
+        )
+        .add(
+            Post,
+            "/unlink",
+            Person,
+            "`{handle, contact_id}`: take a handle off the contact, remembering it is not \
+             theirs; anyone else who has it keeps it",
+            unlink,
+        )
+        .add(
+            Post,
+            "/stopped_working",
+            Person,
+            "`{handle, contact_id, by}`: the date by which it stopped working for the contact; \
+             `by: null`, it works again",
+            stopped_working,
+        )
+        .add(
+            Post,
+            "/rename",
+            Person,
+            "`{contact_id, name}`: rename a contact at once",
+            rename,
+        )
+        .add(
+            Post,
+            "/me",
+            Person,
+            "`{contact_id, me}`: say the contact is the person whose library this is, or stop",
+            set_me,
+        )
+        .add(
+            Get,
+            "/contact/{contact_id}/edit",
+            Read,
+            "the contact's name, note and fields, as published",
+            edit_of,
+        )
+        .add(
+            Post,
+            its_draft,
+            Person,
+            "open the draft the contact's card edits, cut now if there is none",
+            open_draft,
+        )
+        .add(Get, its_draft, Read, "the contact's draft", draft_view)
+        .add(
+            Put,
+            its_draft,
+            Person,
+            "autosave the whole edit onto the draft, uncommitted",
+            autosave,
+        )
+        .add(Delete, its_draft, Person, "discard the draft", discard)
+        .add(
+            Post,
+            "/contact/{contact_id}/draft/save",
+            Person,
+            "`{seen, held?}`, the published commit the card last showed: publish the draft, \
+             each email and number in it becoming a handle of the contact. Answers `saved`; \
+             `stale`, with the view, when the contact moved since `seen`; or `held`, `[{handle, \
+             by}]`, for a handle other contacts have that `held` (`{<handle>: \"share\" | \
+             \"move\"}`) says nothing of. Only `saved` saved anything",
+            save,
+        )
+        .add(Get, its_photo, Read, "the contact's photo, as bytes", photo)
+        .add(
+            Put,
+            its_photo,
+            Person,
+            "the body is the image, its `Content-Type` png, jpeg, gif or webp, at most 4 MB",
+            put_photo.layer(DefaultBodyLimit::max(PHOTO_BODY_LIMIT)),
+        )
+        .add(
+            Delete,
+            its_photo,
+            Person,
+            "drop the contact's photo",
+            delete_photo,
+        )
+        .add(Get, "/health", Read, "`{ok: true}`", || async {
+            Json(json!({"ok": true}))
+        });
+    review::add_routes(api)
 }
 
 type AppState = State<Arc<Store>>;
@@ -134,11 +304,9 @@ fn refused(e: anyhow::Error) -> ApiError {
         "two fields share",
         "merged into itself",
         "already merged",
-        "can be merged",
-        "only a person",
         "not a handle or a contact",
-        "is not a label",
         "names its agent",
+        "labels moved to the Annotations app",
     ]
     .iter()
     .any(|m| msg.contains(m));
@@ -150,9 +318,12 @@ fn refused(e: anyhow::Error) -> ApiError {
     }
 }
 
+fn not_a_handle(s: &str) -> String {
+    format!("{s:?} is not a handle: {}", datalib_handle::SPELLING)
+}
+
 fn handle(s: &str) -> Result<Handle, ApiError> {
-    Handle::parse(s)
-        .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, format!("{s:?} is not a handle")))
+    Handle::parse(s).ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, not_a_handle(s)))
 }
 
 #[derive(Deserialize)]
@@ -192,30 +363,68 @@ async fn search(
     Ok(Json(json!({ "contacts": contacts })))
 }
 
-async fn list(State(store): AppState) -> Result<Json<serde_json::Value>, ApiError> {
+async fn list(
+    State(store): AppState,
+    Extension(root): Extension<Root>,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let contacts = store.list().await.map_err(refused)?;
-    Ok(Json(contacts_table(&contacts)))
+    let labels = labels_of_contacts(&store, &root.0).await?;
+    Ok(Json(contacts_table(&contacts, &labels)))
+}
+
+/// Each contact's labels, by its id, read from the Annotations store at
+/// its head without being its writer: those a person gave it or said Yes
+/// to, as paths from the top, but a label with a role (`real`), which
+/// says something else. A merged-away contact's are its survivor's. None
+/// on a root without an Annotations store.
+async fn labels_of_contacts(
+    store: &Store,
+    root: &std::path::Path,
+) -> Result<BTreeMap<String, Vec<String>>, ApiError> {
+    let reader = datalib_annotations::read::AnnotationsReader::open(root)
+        .await
+        .map_err(refused)?;
+    let Some(reader) = reader else {
+        return Ok(BTreeMap::new());
+    };
+    let said = reader.said().await;
+    reader.close().await;
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (target, paths) in said.map_err(refused)?.labels_of_targets() {
+        let Some(datalib_uri::Name::Contact { id }) = datalib_uri::Name::parse(&target) else {
+            continue;
+        };
+        let Some(now) = store.contact(&id).await.map_err(refused)? else {
+            continue;
+        };
+        let theirs = out.entry(now.key).or_default();
+        theirs.extend(paths.iter().map(|p| p.join(" › ")));
+        theirs.sort();
+        theirs.dedup();
+    }
+    Ok(out)
 }
 
 /// Every contact as a typed table (docs/dev/cards.md § "Typed tables"),
-/// in the address book's columns: the person as a chip, the first
-/// address and number, how many handles, the note, the kind and when it
-/// last changed. A contact is keyed by its id, and the chip by the
-/// handle the grid's Contact column would draw it by: its first working
-/// address, else number, else any handle; one with none is a chip for
-/// the contact itself.
-fn contacts_table(contacts: &[NormalizedContact]) -> serde_json::Value {
+/// in the address book's columns: the contact as a chip, the first
+/// working address and number, how many handles, the note, and when it
+/// last changed. The chip is the contact itself, not one of its
+/// handles: a handle may be shared, and its chip then names everyone
+/// who has it.
+fn contacts_table(
+    contacts: &[NormalizedContact],
+    labels: &BTreeMap<String, Vec<String>>,
+) -> serde_json::Value {
     let columns = vec![
-        ColumnSpec::new("contact_ref", "Contact", ColumnType::Identity),
-        ColumnSpec::new("me", "Me", ColumnType::Chips).describe(
-            "Whether you said the contact is you: `from:me` finds what its handles wrote.",
-        ),
+        ColumnSpec::new("contact_ref", "Contact", ColumnType::Identity).width(200),
         ColumnSpec::new("email", "Email", ColumnType::Text),
         ColumnSpec::new("phone", "Phone", ColumnType::Text),
+        ColumnSpec::new("labels", "Labels", ColumnType::Chips)
+            .describe("The labels you gave the contact, in the Annotations app.")
+            .width(160),
         ColumnSpec::new("handles", "Handles", ColumnType::Count)
             .describe("How many handles are linked to the contact."),
         ColumnSpec::new("note", "Note", ColumnType::Text),
-        ColumnSpec::new("kind", "Type", ColumnType::Text),
         ColumnSpec::new("updated_at", "Changed", ColumnType::Timestamp),
     ];
     let rows: Vec<serde_json::Value> = contacts
@@ -228,31 +437,25 @@ fn contacts_table(contacts: &[NormalizedContact]) -> serde_json::Value {
                     .find(|h| h.medium == m && h.stopped_working_by.is_none())
                     .or_else(|| c.handles.iter().find(|h| h.medium == m))
             };
-            let chip = working(Medium::Email)
-                .or_else(|| working(Medium::Phone))
-                .or_else(|| c.handles.first())
-                .and_then(|h| h.handle.as_ref());
             let contact_ref = Identity {
-                id: chip.map_or_else(|| datalib_contacts::contact_uri(&c.key), Handle::to_uri),
+                id: datalib_uri::Name::Contact { id: c.key.clone() }.write(),
                 label: name.to_string(),
-                icon: chip.map(|h| {
-                    crate::unified_document_index::columns::handle_mark(h.kind()).to_string()
-                }),
-                detail: chip.map(|h| h.describe(name)),
+                icon: None,
+                detail: None,
                 entity: None,
+                group: None,
+                step: None,
             };
             json!({
                 "key": c.key,
                 "contact_ref": contact_ref,
-                "me": me_chip(c.account),
+                "labels": labels.get(&c.key).map_or_else(Vec::new, |ls| {
+                    ls.iter().map(|l| label_chip(l)).collect()
+                }),
                 "email": working(Medium::Email).map(|h| h.value.clone()),
                 "phone": working(Medium::Phone).map(|h| h.value.clone()),
                 "handles": c.handles.len(),
                 "note": c.note,
-                "kind": match c.kind {
-                    ContactKind::Person => "Contact",
-                    ContactKind::Group => "Contact group",
-                },
                 "updated_at": c.modified_at,
             })
         })
@@ -260,22 +463,18 @@ fn contacts_table(contacts: &[NormalizedContact]) -> serde_json::Value {
     json!({ "columns": columns, "rows": rows, "row_key": "key" })
 }
 
-fn me_chip(me: bool) -> Vec<Chip> {
-    if !me {
-        return Vec::new();
-    }
-    vec![Chip {
+/// A label of yours, drawn with the mark that tells it from a source's.
+fn label_chip(label: &str) -> Chip {
+    Chip {
         kind: ChipKind::Metric,
-        text: "me".to_string(),
-        title: "You: `from:me` finds what this contact's handles wrote".to_string(),
-    }]
+        text: format!("{} {label}", datalib_annotations::MARK),
+        title: format!("Your label {label}"),
+    }
 }
 
 #[derive(Deserialize)]
 struct CreateBody {
     name: String,
-    #[serde(default)]
-    kind: Option<String>,
     #[serde(default)]
     handles: Vec<String>,
 }
@@ -284,25 +483,54 @@ async fn create(
     State(store): AppState,
     Json(body): Json<CreateBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let kind = match body.kind.as_deref() {
-        None => ContactKind::Person,
-        Some(k) => ContactKind::parse(k).ok_or_else(|| {
-            ApiError(
-                StatusCode::BAD_REQUEST,
-                format!("{k:?} is not a contact kind"),
-            )
-        })?,
-    };
     let handles = body
         .handles
         .iter()
         .map(|h| handle(h))
         .collect::<Result<Vec<_>, _>>()?;
-    let contact_id = store
-        .create(&body.name, kind, &handles)
-        .await
-        .map_err(refused)?;
+    let contact_id = store.create(&body.name, &handles).await.map_err(refused)?;
     Ok(Json(json!({ "contact_id": contact_id })))
+}
+
+#[derive(Deserialize)]
+struct AddBody {
+    people: Vec<PersonBody>,
+}
+
+#[derive(Deserialize)]
+struct PersonBody {
+    name: String,
+    handles: Vec<String>,
+    #[serde(default)]
+    held: std::collections::BTreeMap<String, WhenHeld>,
+    #[serde(default)]
+    said: std::collections::BTreeMap<String, HandleFrom>,
+}
+
+async fn add_people(
+    State(store): AppState,
+    Json(body): Json<AddBody>,
+) -> Result<Json<AddedPeople>, ApiError> {
+    let people = body
+        .people
+        .into_iter()
+        .map(|p| {
+            let handles = p.handles.iter().map(|h| handle(h));
+            let held = p.held.iter().map(|(h, when)| Ok((handle(h)?, *when)));
+            let said = p
+                .said
+                .iter()
+                .map(|(h, s)| Ok((handle(h)?.as_str().into(), s.clone())));
+            Ok(NewPerson {
+                name: p.name,
+                handles: handles.collect::<Result<_, ApiError>>()?,
+                held: held.collect::<Result<_, ApiError>>()?,
+                said: said.collect::<Result<_, ApiError>>()?,
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    let added = store.add_people(&people).await.map_err(refused)?;
+    Ok(Json(added))
 }
 
 async fn contact(
@@ -352,6 +580,10 @@ async fn merge(
 struct LinkBody {
     handle: String,
     contact_id: String,
+    #[serde(default)]
+    held: WhenHeld,
+    #[serde(flatten)]
+    from: HandleFrom,
 }
 
 async fn link(
@@ -359,23 +591,51 @@ async fn link(
     Json(body): Json<LinkBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     store
-        .link(&handle(&body.handle)?, &body.contact_id)
+        .link(
+            &handle(&body.handle)?,
+            &body.contact_id,
+            body.held,
+            &body.from,
+        )
         .await
         .map_err(refused)?;
     Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
-struct HandleBody {
+struct HandleLabelBody {
     handle: String,
+    contact_id: String,
+    label: Option<String>,
+}
+
+async fn handle_label(
+    State(store): AppState,
+    Json(body): Json<HandleLabelBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let found = store
+        .set_handle_label(
+            &handle(&body.handle)?,
+            &body.contact_id,
+            body.label.as_deref(),
+        )
+        .await
+        .map_err(refused)?;
+    Ok(Json(json!({ "found": found })))
+}
+
+#[derive(Deserialize)]
+struct UnlinkBody {
+    handle: String,
+    contact_id: String,
 }
 
 async fn unlink(
     State(store): AppState,
-    Json(body): Json<HandleBody>,
+    Json(body): Json<UnlinkBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let was_linked = store
-        .unlink(&handle(&body.handle)?)
+        .unlink(&handle(&body.handle)?, &body.contact_id)
         .await
         .map_err(refused)?;
     Ok(Json(json!({ "was_linked": was_linked })))
@@ -384,6 +644,7 @@ async fn unlink(
 #[derive(Deserialize)]
 struct StoppedBody {
     handle: String,
+    contact_id: String,
     by: Option<String>,
 }
 
@@ -392,7 +653,7 @@ async fn stopped_working(
     Json(body): Json<StoppedBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let found = store
-        .set_stopped_working(&handle(&body.handle)?, body.by.as_deref())
+        .set_stopped_working(&handle(&body.handle)?, &body.contact_id, body.by.as_deref())
         .await
         .map_err(refused)?;
     Ok(Json(json!({ "found": found })))
@@ -528,18 +789,21 @@ async fn autosave(
 struct SaveBody {
     /// The published commit the card last showed.
     seen: String,
+    #[serde(default)]
+    held: std::collections::BTreeMap<String, WhenHeld>,
 }
 
-/// `{"outcome": "saved", "commit"}`, or `{"outcome": "stale", "view"}`
-/// when the contact moved since `seen`: nothing was saved, and the card
-/// shows what changed.
+/// `{"outcome": "saved", "commit"}`; `{"outcome": "stale", "view"}` when
+/// the contact moved since `seen`, and the card shows what changed; or
+/// `{"outcome": "held", "held"}` when a handle in the draft is another
+/// contact's, and the card asks. Only the first saved anything.
 async fn save(
     State(store): AppState,
     Path(contact_id): Path<String>,
     Json(body): Json<SaveBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     Ok(Json(json!(store
-        .save(&contact_id, &body.seen)
+        .save(&contact_id, &body.seen, &body.held)
         .await
         .map_err(refused)?)))
 }
@@ -602,12 +866,193 @@ mod tests {
         (status, serde_json::from_slice(&body).unwrap_or_default())
     }
 
-    /// Browse on the contacts app: every contact as a row keyed by its id,
-    /// drawn as the chip of its first working address (a stopped one is
-    /// still listed beside it), a group as a group, and a contact with no
-    /// handle as its name alone.
+    fn listed<'a>(about: &'a serde_json::Value, method: &str, path: &str) -> &'a serde_json::Value {
+        about["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["method"] == method && r["path"] == path)
+            .unwrap_or_else(|| panic!("{method} {path} is not listed: {about}"))
+    }
+
+    /// An agent with only the running app can learn what it serves, and that
+    /// the route named for its job is not the one to call. The rest of the
+    /// answer comes from the same calls that build the router.
     #[tokio::test]
-    async fn every_contact_is_a_row_drawn_by_its_working_address() {
+    async fn get_slash_says_what_the_app_serves_and_which_routes_are_a_persons() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&datalib_contacts::store_path(dir.path()))
+            .await
+            .unwrap();
+        let store = Arc::new(store);
+        let app = routes(store.clone(), dir.path());
+
+        let (status, about) = call(&app, "GET", "/", json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{about}");
+        assert_eq!(listed(&about, "POST", "/proposals")["kind"], "propose");
+        assert_eq!(listed(&about, "POST", "/link")["kind"], "person");
+        assert_eq!(listed(&about, "POST", "/review/confirm")["kind"], "person");
+        assert_eq!(listed(&about, "GET", "/review/items")["kind"], "read");
+        assert_eq!(listed(&about, "POST", "/contacts")["kind"], "person");
+        assert_eq!(listed(&about, "GET", "/contacts")["kind"], "read");
+        for kind in ["read", "propose", "person"] {
+            assert!(about["kinds"][kind].is_string(), "{about}");
+        }
+        for r in about["routes"].as_array().unwrap() {
+            if r["method"] == "GET" {
+                assert_eq!(r["kind"], "read", "a GET changes nothing: {r}");
+            }
+        }
+
+        drop(app);
+        Arc::try_unwrap(store)
+            .ok()
+            .expect("the router is gone")
+            .close()
+            .await;
+    }
+
+    /// What the list says the kinds mean: a `person` route's link never
+    /// waits for review and names no agent, and a `propose` route's does.
+    #[tokio::test]
+    async fn a_link_through_link_skips_review_and_one_through_proposals_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&datalib_contacts::store_path(dir.path()))
+            .await
+            .unwrap();
+        let store = Arc::new(store);
+        let app = routes(store.clone(), dir.path());
+
+        let (_, made) = call(&app, "POST", "/contacts", json!({"name": "Deanna Troi"})).await;
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/link",
+            json!({"handle": "email:troi@enterprise.org", "contact_id": made["contact_id"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, review) = call(&app, "GET", "/review/items", json!(null)).await;
+        assert_eq!(review["items"], json!([]), "nothing waits on a person");
+
+        let (_, got) = call(
+            &app,
+            "POST",
+            "/proposals",
+            json!({"agent": "claude-test", "contacts": [{
+                "name": "Will Riker", "handles": ["email:riker@enterprise.org"],
+            }]}),
+        )
+        .await;
+        assert_eq!(got["linked"], 1, "{got}");
+        let (_, review) = call(&app, "GET", "/review/items", json!(null)).await;
+        let link = &review["items"][0]["links"][0];
+        assert_eq!(link["decided_how"], "agent", "{review}");
+        assert_eq!(link["agent"], "claude-test", "{review}");
+        assert_eq!(link["reviewed_at_utc"], json!(null), "{review}");
+
+        drop(app);
+        Arc::try_unwrap(store)
+            .ok()
+            .expect("the router is gone")
+            .close()
+            .await;
+    }
+
+    /// Search takes a bare address and these routes do not, so each refusal
+    /// says how to spell one.
+    #[tokio::test]
+    async fn a_bare_address_is_refused_with_how_to_spell_a_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&datalib_contacts::store_path(dir.path()))
+            .await
+            .unwrap();
+        let store = Arc::new(store);
+        let app = routes(store.clone(), dir.path());
+
+        let (_, made) = call(&app, "POST", "/contacts", json!({"name": "Deanna Troi"})).await;
+        let (status, err) = call(
+            &app,
+            "POST",
+            "/link",
+            json!({"handle": "troi@enterprise.org", "contact_id": made["contact_id"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+        assert!(err["error"].as_str().unwrap().contains("email:"), "{err}");
+
+        let (status, got) = call(
+            &app,
+            "POST",
+            "/proposals",
+            json!({"agent": "claude-test", "contacts": [{
+                "name": "Will Riker", "handles": ["riker@enterprise.org"],
+            }]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{got}");
+        assert_eq!(got["skipped"][0]["what"], "riker@enterprise.org", "{got}");
+        assert!(
+            got["skipped"][0]["why"]
+                .as_str()
+                .unwrap()
+                .contains("email:"),
+            "{got}"
+        );
+
+        drop(app);
+        Arc::try_unwrap(store)
+            .ok()
+            .expect("the router is gone")
+            .close()
+            .await;
+    }
+
+    /// `help people` is the reference for these routes, so a route added
+    /// here has to be added to its table. `{id}` is the table's spelling.
+    #[test]
+    fn every_route_is_in_the_reference_table() {
+        let text = datalib_agent_docs::doc("people").unwrap().text;
+        let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("| ")).collect();
+        let api = api();
+        let mut missing = Vec::new();
+        for r in api.routes() {
+            let path = r.path.replace("{contact_id}", "{id}");
+            let method: &'static str = r.method.into();
+            let named = rows.iter().any(|row| {
+                row.contains(&format!("`{method}"))
+                    && row
+                        .split('`')
+                        .any(|span| span.split(['?', ' ']).any(|word| word == path))
+            });
+            if !named {
+                missing.push(format!("{method} {path}"));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "not in docs/dev/contacts.md: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn serde_and_strum_agree_on_the_route_vocabulary() {
+        use strum::VariantArray;
+        for k in RouteKind::VARIANTS {
+            let name: &'static str = k.into();
+            assert_eq!(json!(k), json!(name));
+        }
+        for v in [Verb::Get, Verb::Post, Verb::Put, Verb::Delete] {
+            let name: &'static str = v.into();
+            assert_eq!(json!(v), json!(name));
+        }
+    }
+
+    /// Browse on the contacts app: every contact as a row keyed by its id,
+    /// drawn as the contact's own chip, with its first working address (a
+    /// stopped one is still listed beside it), and a group as a group.
+    #[tokio::test]
+    async fn every_contact_is_a_row_drawn_as_itself_with_its_working_address() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&datalib_contacts::store_path(dir.path()))
             .await
@@ -616,20 +1061,33 @@ mod tests {
         let work = Handle::email("riker@enterprise.org").unwrap();
         let tel = Handle::tel("+15550123456").unwrap();
         let will = store
-            .create(
-                "Will Riker",
-                ContactKind::Person,
-                &[old.clone(), work.clone(), tel],
-            )
+            .create("Will Riker", &[old.clone(), work.clone(), tel])
             .await
             .unwrap();
-        store.set_stopped_working(&old, Some("2369")).await.unwrap();
-        store.create("Q", ContactKind::Person, &[]).await.unwrap();
         store
-            .create("Away team", ContactKind::Group, &[])
+            .set_stopped_working(&old, &will, Some("2369"))
             .await
             .unwrap();
-        let app = routes(Arc::new(store));
+        let q = store.create("Q", &[]).await.unwrap();
+        let annotations = datalib_annotations::Store::open(dir.path()).await.unwrap();
+        let of_q = [format!("datalib:contact/{q}")];
+        for (label, role, applies) in [
+            (Some("continuum"), None, true),
+            (None, Some(datalib_annotations::Role::Real), false),
+        ] {
+            let by = datalib_annotations::LabelRef {
+                label: label.map(str::to_string),
+                role,
+                label_uuid: None,
+            };
+            annotations
+                .file(&of_q, &by, Some(applies), None)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        annotations.close().await;
+        let app = routes(Arc::new(store), dir.path());
 
         let (status, body) = call(&app, "GET", "/contacts", json!(null)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -639,21 +1097,23 @@ mod tests {
             .iter()
             .map(|r| r["contact_ref"]["label"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["Away team", "Q", "Will Riker"]);
-        let riker = &rows[2];
+        assert_eq!(names, ["Q", "Will Riker"]);
+        assert_eq!(
+            rows[0]["labels"][0]["text"], "\u{270a} continuum",
+            "a label of the Annotations app's shows, marked as yours; `real` is no label of the \
+             list's"
+        );
+        assert_eq!(rows[0]["labels"].as_array().unwrap().len(), 1);
+        let riker = &rows[1];
         assert_eq!(riker["key"], will.as_str());
-        assert_eq!(riker["contact_ref"]["id"], "mailto:riker@enterprise.org");
-        assert_eq!(riker["contact_ref"]["icon"], "email");
+        assert_eq!(
+            riker["contact_ref"]["id"],
+            format!("datalib:contact/{will}"),
+            "the contact, not a handle another contact may share"
+        );
         assert_eq!(riker["email"], "riker@enterprise.org");
         assert_eq!(riker["phone"], "+15550123456");
         assert_eq!(riker["handles"], 3);
-        let q = rows[1]["key"].as_str().unwrap();
-        assert_eq!(
-            rows[1]["contact_ref"]["id"],
-            datalib_contacts::contact_uri(q),
-            "no handle, so a chip for the contact itself"
-        );
-        assert_eq!(rows[0]["kind"], "Contact group");
         let fields: Vec<&str> = body["columns"]
             .as_array()
             .unwrap()
@@ -667,16 +1127,17 @@ mod tests {
         }
     }
 
-    /// An agent's batch lands as one call; the review table puts each
-    /// subject on a row with its importance and labels, a person's
-    /// confirm and label land, and a bad subject is the person's to fix.
+    /// An agent's batch lands as one call; the suggestions list each
+    /// subject; a person's Yes lands; a batch still carrying labels is
+    /// refused, naming where they go now; and a bad subject is the
+    /// person's to fix.
     #[tokio::test]
     async fn an_agents_batch_is_reviewed_through_the_routes() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&datalib_contacts::store_path(dir.path()))
             .await
             .unwrap();
-        let app = routes(Arc::new(store));
+        let app = routes(Arc::new(store), dir.path());
         let (status, got) = call(
             &app,
             "POST",
@@ -687,52 +1148,38 @@ mod tests {
                     "name": "Deanna Troi",
                     "handles": ["email:troi@enterprise.org"],
                     "reason": "same name on Slack",
-                    "labels": [{"label": "real", "reason": "wrote back"}, {"label": "crew"}],
-                }],
-                "handles": [{
-                    "handle": "email:offers@ferengi.test",
-                    "labels": [{"label": "real", "applies": false, "reason": "one-way offers"}],
                 }],
             }),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{got}");
-        assert_eq!(
-            (got["contacts_created"].as_u64(), got["labelled"].as_u64()),
-            (Some(1), Some(3))
-        );
-
-        let (_, table) = call(&app, "GET", "/review", json!(null)).await;
-        let rows = table["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 2);
-        let troi = &rows[0];
-        assert_eq!(troi["who"]["id"], "mailto:troi@enterprise.org");
-        assert_eq!(
-            troi["label:real"],
-            json!({"applies": true, "proposed": true, "title": "claude-test proposed it; you have not looked: wrote back"})
-        );
-        assert_eq!(troi["real"], true);
-        assert_eq!(troi["labels"][0]["text"], "crew?");
-        assert_eq!(troi["status"], "waiting for you");
-        assert_eq!(rows[1]["label:real"]["applies"], false);
-        assert_eq!(
-            rows[1]["label:crew"],
-            json!(null),
-            "no column for a label nobody asked to see"
-        );
-        let fields: Vec<&str> = table["columns"]
-            .as_array()
+        assert_eq!(got["contacts_created"].as_u64(), Some(1));
+        let (status, refused) = call(
+            &app,
+            "POST",
+            "/proposals",
+            json!({
+                "agent": "claude-test",
+                "handles": [{"handle": "email:offers@ferengi.test", "labels": [{"label": "real"}]}],
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert!(refused["error"]
+            .as_str()
             .unwrap()
-            .iter()
-            .map(|c| c["field"].as_str().unwrap())
-            .collect();
-        for r in rows {
-            for f in &fields {
-                assert!(r.get(*f).is_some(), "row lacks {f}: {r}");
-            }
-        }
+            .contains("/applet/datalib_annotations/proposals"));
 
-        let subject = troi["key"].clone();
+        let (_, waiting) = call(&app, "GET", "/suggestions", json!(null)).await;
+        let waiting = waiting["suggestions"].as_array().unwrap();
+        assert_eq!(waiting.len(), 1, "{waiting:?}");
+        let troi = waiting
+            .iter()
+            .find(|s| s["name"] == "Deanna Troi")
+            .expect("Troi waits");
+        assert_eq!(troi["new_contact"], true);
+        assert_eq!(troi["handles"], json!(["email:troi@enterprise.org"]));
+        let subject = troi["subject"].clone();
         let (_, done) = call(
             &app,
             "POST",
@@ -740,34 +1187,9 @@ mod tests {
             json!({"subjects": [subject]}),
         )
         .await;
-        assert_eq!(done["confirmed"], 3);
-        let (_, done) = call(
-            &app,
-            "POST",
-            "/label",
-            json!({"subjects": ["email:offers@ferengi.test"], "label": "real", "applies": true}),
-        )
-        .await;
-        assert_eq!(done["changed"], 1);
-        let (_, table) = call(&app, "GET", "/review", json!(null)).await;
-        let statuses: Vec<&str> = table["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["status"].as_str().unwrap())
-            .collect();
-        assert_eq!(statuses, ["you confirmed", "you overrode the agent"]);
-
-        let (_, table) = call(&app, "GET", "/review?label=Crew", json!(null)).await;
-        let fields: Vec<&str> = table["columns"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["field"].as_str().unwrap())
-            .collect();
-        assert!(fields.contains(&"label:crew"), "{fields:?}");
-        assert_eq!(table["rows"][0]["label:crew"]["applies"], true);
-
+        assert_eq!(done["confirmed"], 1);
+        let (_, waiting) = call(&app, "GET", "/suggestions", json!(null)).await;
+        assert_eq!(waiting["suggestions"], json!([]), "nothing waits");
         let (status, err) = call(
             &app,
             "POST",
@@ -778,43 +1200,25 @@ mod tests {
         assert_eq!(status, StatusCode::CONFLICT, "{err}");
     }
 
-    /// The card's switch: a person marked as me answers as the account and
-    /// wears the chip in the table; a group is refused as the person's to
+    /// The card's switch: a contact marked as me answers as the account,
+    /// which its chip is drawn by; one the store lacks is the person's to
     /// fix.
     #[tokio::test]
-    async fn a_contact_is_marked_as_me_and_the_table_says_so() {
+    async fn a_contact_is_marked_as_me() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&datalib_contacts::store_path(dir.path()))
             .await
             .unwrap();
-        let picard = store
-            .create("Picard", ContactKind::Person, &[])
-            .await
-            .unwrap();
-        let crew = store
-            .create("Bridge crew", ContactKind::Group, &[])
-            .await
-            .unwrap();
+        let picard = store.create("Picard", &[]).await.unwrap();
         let store = Arc::new(store);
-        let app = routes(store.clone());
+        let app = routes(store.clone(), dir.path());
 
         let mark = |id: &str, me: bool| json!({"contact_id": id, "me": me});
         let (status, body) = call(&app, "POST", "/me", mark(&picard, true)).await;
         assert_eq!((status, &body["changed"]), (StatusCode::OK, &json!(true)));
         let (_, contact) = call(&app, "GET", &format!("/contact/{picard}"), json!(null)).await;
         assert_eq!(contact["account"], true);
-        let (_, table) = call(&app, "GET", "/contacts", json!(null)).await;
-        let chips: Vec<serde_json::Value> = table["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["me"].clone())
-            .collect();
-        assert_eq!(chips[0], json!([]), "the crew is not me");
-        assert_eq!(chips[1][0]["text"], "me");
 
-        let (status, body) = call(&app, "POST", "/me", mark(&crew, true)).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
         let (status, _) = call(&app, "POST", "/me", mark("no-such", true)).await;
         assert_eq!(status, StatusCode::CONFLICT);
         let (_, body) = call(&app, "POST", "/me", mark(&picard, false)).await;
@@ -838,15 +1242,12 @@ mod tests {
             .unwrap();
         let tel = Handle::tel("+15550123456").unwrap();
         let keep = store
-            .create("Data", ContactKind::Person, std::slice::from_ref(&tel))
+            .create("Data", std::slice::from_ref(&tel))
             .await
             .unwrap();
-        let dup = store
-            .create("Data", ContactKind::Person, &[])
-            .await
-            .unwrap();
+        let dup = store.create("Data", &[]).await.unwrap();
         let store = Arc::new(store);
-        let app = routes(store.clone());
+        let app = routes(store.clone(), dir.path());
 
         let (status, body) = call(&app, "POST", "/merge", json!({"from": dup, "into": keep})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -870,6 +1271,149 @@ mod tests {
             .await;
     }
 
+    /// A handle keeps the label and the card it came with, by every way in;
+    /// its label changes at once; and a number typed into a draft that
+    /// another contact has is asked about, not taken, until the save says
+    /// both have it.
+    #[tokio::test]
+    async fn a_handle_keeps_its_label_and_card_and_a_save_asks_before_sharing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&datalib_contacts::store_path(dir.path()))
+            .await
+            .unwrap();
+        let store = Arc::new(store);
+        let app = routes(store.clone(), dir.path());
+        let card = json!({"source_id": "contacts", "key": "tng-riker"});
+        let work = "email:riker@enterprise.org";
+        let (status, body) = call(
+            &app,
+            "POST",
+            "/contacts/add",
+            json!({"people": [{"name": "Will Riker", "handles": [work],
+                    "said": {work: {"label": "work", "copied_from": card}}}]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, will) = call(&app, "POST", "/resolve", json!({"handles": [work]})).await;
+        let will = &will["resolved"][work][0];
+        let id = will["key"].as_str().unwrap().to_string();
+        assert_eq!(will["handles"][0]["label"], "work");
+
+        let home = "email:will@risa.test";
+        let body = json!({"handle": home, "contact_id": id, "label": "home", "copied_from": card});
+        let (status, body) = call(&app, "POST", "/link", body).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let body = json!({"handle": work, "contact_id": id, "label": "Enterprise"});
+        let (_, body) = call(&app, "POST", "/handle_label", body).await;
+        assert_eq!(body["found"], true);
+        let (_, will) = call(&app, "GET", &format!("/contact/{id}"), json!(null)).await;
+        let labels: Vec<(&str, &str)> = will["handles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| (h["handle"].as_str().unwrap(), h["label"].as_str().unwrap()))
+            .collect();
+        assert_eq!(labels, [(work, "Enterprise"), (home, "home")]);
+
+        let tel = "tel:+15550123456";
+        call(
+            &app,
+            "POST",
+            "/contacts",
+            json!({"name": "Deanna Troi", "handles": [tel]}),
+        )
+        .await;
+        let draft = format!("/contact/{id}/draft");
+        let (_, view) = call(&app, "POST", &draft, json!(null)).await;
+        let seen = view["published_commit"].as_str().unwrap().to_string();
+        let edit = json!({"name": "Will Riker", "note": null,
+            "fields": [{"field_id": "f1", "kind": "phone", "label": "cell",
+                        "value": "+1 555 012 3456", "copied_from": null}]});
+        call(&app, "PUT", &draft, edit).await;
+        let save = format!("{draft}/save");
+        let (_, body) = call(&app, "POST", &save, json!({ "seen": seen })).await;
+        assert_eq!(body["outcome"], "held", "{body}");
+        assert_eq!(
+            body["held"],
+            json!([{"handle": tel, "by": ["Deanna Troi"]}])
+        );
+        let (_, body) = call(
+            &app,
+            "POST",
+            &save,
+            json!({"seen": seen, "held": {tel: "share"}}),
+        )
+        .await;
+        assert_eq!(body["outcome"], "saved", "{body}");
+        let (_, both) = call(&app, "POST", "/resolve", json!({"handles": [tel]})).await;
+        assert_eq!(both["resolved"][tel].as_array().unwrap().len(), 2, "{both}");
+
+        drop(app);
+        Arc::try_unwrap(store)
+            .ok()
+            .expect("the router is gone")
+            .close()
+            .await;
+    }
+
+    /// The page's "This is on Robert Picard. Both or Move it here": a
+    /// handle another contact has is refused until the person says which,
+    /// and once both have it each is named for it.
+    #[tokio::test]
+    async fn a_held_handle_is_refused_until_the_person_says_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&datalib_contacts::store_path(dir.path()))
+            .await
+            .unwrap();
+        let store = Arc::new(store);
+        let app = routes(store.clone(), dir.path());
+        let vineyard = "email:vineyard@labarre.earth";
+        call(
+            &app,
+            "POST",
+            "/contacts",
+            json!({"name": "Robert Picard", "handles": [vineyard]}),
+        )
+        .await;
+        let (_, marie) = call(&app, "POST", "/contacts", json!({"name": "Marie Picard"})).await;
+        let link = |held: Option<&str>| {
+            let mut body = json!({"handle": vineyard, "contact_id": marie["contact_id"]});
+            if let Some(h) = held {
+                body["held"] = json!(h);
+            }
+            body
+        };
+        let (status, err) = call(&app, "POST", "/link", link(None)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{err}");
+        assert!(
+            err["error"].as_str().unwrap().contains("Robert Picard"),
+            "{err}"
+        );
+        let (status, body) = call(&app, "POST", "/link", link(Some("share"))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, body) = call(&app, "POST", "/resolve", json!({"handles": [vineyard]})).await;
+        let names: Vec<&str> = body["resolved"][vineyard]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["names"][0].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Marie Picard", "Robert Picard"]);
+        let (status, _) = call(&app, "POST", "/link", link(Some("both"))).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a word that is not one of the three"
+        );
+
+        drop(app);
+        Arc::try_unwrap(store)
+            .ok()
+            .expect("the router is gone")
+            .close()
+            .await;
+    }
+
     /// The card's whole round: open a draft, autosave, find the save
     /// refused after a rename it had not seen, save again having seen it.
     #[tokio::test]
@@ -878,12 +1422,9 @@ mod tests {
         let store = Store::open(&datalib_contacts::store_path(dir.path()))
             .await
             .unwrap();
-        let id = store
-            .create("William Riker", ContactKind::Person, &[])
-            .await
-            .unwrap();
+        let id = store.create("William Riker", &[]).await.unwrap();
         let store = Arc::new(store);
-        let app = routes(store.clone());
+        let app = routes(store.clone(), dir.path());
         let draft = format!("/contact/{id}/draft");
 
         let (status, _) = call(&app, "GET", &draft, json!(null)).await;
@@ -945,12 +1486,9 @@ mod tests {
         let store = Store::open(&datalib_contacts::store_path(dir.path()))
             .await
             .unwrap();
-        let id = store
-            .create("Will Riker", ContactKind::Person, &[])
-            .await
-            .unwrap();
+        let id = store.create("Will Riker", &[]).await.unwrap();
         let store = Arc::new(store);
-        let app = routes(store.clone());
+        let app = routes(store.clone(), dir.path());
 
         let (status, body) = put(&app, &id, 3 * 1024 * 1024).await;
         assert_eq!(status, StatusCode::OK, "{body}");

@@ -11,6 +11,7 @@ use sqlx::SqliteConnection;
 
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{RawTable, WirePayloadRow};
+use datalib_sql::{sql, sql_id, Sql};
 
 pub const DATA_TABLES: &[&str] = &[
     "garmin_account",
@@ -114,34 +115,32 @@ pub struct ActivityDetailRow {
 }
 
 /// `garmin_activity_files` — an activity's original FIT file in the CAS;
-/// `file_kind` is `fit`. `blake3` is NULL when Garmin answered with no
+/// `owner_id` is the activity's id and `name` is `fit`. `blake3` is NULL when Garmin answered with no
 /// file, or with one that could not be read.
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "garmin_activity_files",
-    index = "garmin_activity_files_by_activity_id:activity_id",
-    index = "garmin_activity_files_by_file_kind:file_kind,blake3"
+    index = "garmin_activity_files_by_owner_id:owner_id"
 )]
 pub struct ActivityFileRow {
     pub id: String,
-    pub activity_id: String,
-    pub file_kind: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
 /// `garmin_wellness_files` — one row per calendar day the wellness
-/// bundle was asked for: the zip in the CAS (`blake3` set), or no bundle
-/// that day (`blake3` NULL).
+/// bundle was asked for, `owner_id` being the day: the zip in the CAS
+/// (`blake3` set), or no bundle that day (`blake3` NULL).
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "garmin_wellness_files",
-    index = "garmin_wellness_files_by_calendar_date:calendar_date",
-    index = "garmin_wellness_files_by_file_kind:file_kind,blake3"
+    index = "garmin_wellness_files_by_owner_id:owner_id"
 )]
 pub struct WellnessFileRow {
     pub id: String,
-    pub calendar_date: String,
-    pub file_kind: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -177,13 +176,106 @@ impl ItemRow {
     }
 }
 
+/// `garmin_kept_values` — what the download works out once and keeps
+/// for good: `default_since`, and `shared_hash_repair:<table>`
+/// ([`super::db::RawDb::repair_shared_file_hashes`]). Not in
+/// `sync_scope_state`, whose rows a schema change deletes as cursors.
+pub const KEPT_VALUES_DDL: &str = "CREATE TABLE IF NOT EXISTS garmin_kept_values (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+)";
+
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what a row is held for moves to its bookkeeping sidecar",
-    apply: |conn| Box::pin(held_versions_to_the_sidecar(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what a row is held for moves to its bookkeeping sidecar",
+        apply: |conn| Box::pin(held_versions_to_the_sidecar(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "the default window and the repair record move to garmin_kept_values",
+        apply: |conn| Box::pin(kept_values_out_of_scope_state(conn)),
+    },
+    Migration {
+        version: 3,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 4,
+        name: "a file names its activity or day owner_id and its kind name",
+        apply: |conn| {
+            Box::pin(async move {
+                for (table, owner) in [
+                    ("garmin_activity_files", "activity_id"),
+                    ("garmin_wellness_files", "calendar_date"),
+                ] {
+                    dr::rename_columns(conn, table, &[(owner, "owner_id"), ("file_kind", "name")])
+                        .await?;
+                }
+                Ok(())
+            })
+        },
+    },
+];
+
+/// Rung 2. The table is made here rather than left to the DDL: a table
+/// the DDL adds to a store that has others deletes every
+/// `sync_scope_state` row, these two among them, before they could be
+/// moved.
+async fn kept_values_out_of_scope_state(conn: &mut SqliteConnection) -> Result<()> {
+    Sql::ddl(
+        sql_id!("garmin.migrate.create_kept_values"),
+        KEPT_VALUES_DDL,
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    let has_scope_state: bool = sql!(
+        "garmin.migrate.has_sync_scope_state",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+         WHERE type = 'table' AND name = 'sync_scope_state')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !has_scope_state {
+        return Ok(());
+    }
+    sql!(
+        "garmin.migrate.copy_kept_values_from_scope_state",
+        "INSERT INTO garmin_kept_values (name, value) \
+         SELECT substr(scope, length('garmin:') + 1), token FROM sync_scope_state \
+         WHERE token IS NOT NULL AND (scope = 'garmin:default_since' \
+            OR scope LIKE 'garmin:shared!_hash!_repair:%' ESCAPE '!')"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    sql!(
+        "garmin.migrate.delete_kept_values_from_scope_state",
+        "DELETE FROM sync_scope_state WHERE scope = 'garmin:default_since' \
+            OR scope LIKE 'garmin:shared!_hash!_repair:%' ESCAPE '!'"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Rung 3.
+const UNREAD_INDEXES: [dr::Statement; 2] = [
+    dr::Statement {
+        what: "dropping garmin_activity_files_by_file_kind",
+        sql: "DROP INDEX IF EXISTS garmin_activity_files_by_file_kind",
+    },
+    dr::Statement {
+        what: "dropping garmin_wellness_files_by_file_kind",
+        sql: "DROP INDEX IF EXISTS garmin_wellness_files_by_file_kind",
+    },
+];
 
 /// The columns an earlier build kept the held version in, by table.
 const HELD_COLUMNS: &[(&str, &str)] = &[
@@ -195,7 +287,7 @@ const HELD_COLUMNS: &[(&str, &str)] = &[
 
 /// Each held column's values go to its table's sidecar as they are,
 /// and the column goes. A day's `fetched_on` is not the date the day
-/// settled, which is what the sidecar holds from now on; a day fetched
+/// settled, which is what the sidecar holds; a day fetched
 /// on the day it settled matches and is not fetched again, one fetched
 /// later is fetched once more. The rung cannot do better: the settle
 /// date depends on `refresh_days`, which is in the config, not the
@@ -208,9 +300,11 @@ async fn held_versions_to_the_sidecar(conn: &mut SqliteConnection) -> Result<()>
         let sidecar = format!("{table}_bookkeeping");
         if !has_column(conn, &sidecar, "held_version").await? {
             // Audited: `sidecar` is built from a literal of HELD_COLUMNS.
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "ALTER TABLE {sidecar} ADD COLUMN held_version TEXT NULL"
-            )))
+            Sql::dynamic(
+                sql_id!("garmin.migrate.add_held_version_to_sidecar"),
+                format!("ALTER TABLE {sidecar} ADD COLUMN held_version TEXT NULL"),
+            )
+            .query()
             .execute(&mut *conn)
             .await?;
         }
@@ -222,7 +316,8 @@ async fn held_versions_to_the_sidecar(conn: &mut SqliteConnection) -> Result<()>
             ),
             format!("ALTER TABLE {table} DROP COLUMN {column}"),
         ] {
-            sqlx::query(sqlx::AssertSqlSafe(sql))
+            Sql::dynamic(sql_id!("garmin.migrate.move_held_column_to_sidecar"), sql)
+                .query()
                 .execute(&mut *conn)
                 .await?;
         }
@@ -231,11 +326,15 @@ async fn held_versions_to_the_sidecar(conn: &mut SqliteConnection) -> Result<()>
 }
 
 async fn has_column(conn: &mut SqliteConnection, table: &str, column: &str) -> Result<bool> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?")
-        .bind(table)
-        .bind(column)
-        .fetch_one(&mut *conn)
-        .await?;
+    let n: i64 = sql!(
+        "garmin.migrate.has_column",
+        "SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?"
+    )
+    .query_scalar()
+    .bind(table)
+    .bind(column)
+    .fetch_one(&mut *conn)
+    .await?;
     Ok(n > 0)
 }
 
@@ -249,6 +348,7 @@ pub fn full_ddl() -> Vec<String> {
         ACTIVITIES_BY_START_INDEX_DDL.to_string(),
         ActivityDetailRow::ddl(),
         datalib_etl_web::coverage::DDL.to_string(),
+        KEPT_VALUES_DDL.to_string(),
     ];
     out.extend(DailyRow::all_ddl());
     out.extend(ItemRow::all_ddl());

@@ -28,30 +28,20 @@ static RESOLVED: OnceLock<Option<PathBuf>> = OnceLock::new();
 )]
 pub struct CurlRouterNotFound;
 
-/// Ensure `LATCHKEY_CURL` points at the bundled router curl and return
-/// its resolved path. Idempotent — the first call resolves and caches;
-/// later calls are a `OnceLock` read.
-pub fn ensure_curl_router() -> Result<PathBuf, CurlRouterNotFound> {
-    match RESOLVED.get_or_init(resolve) {
-        Some(path) => {
-            if should_export_curl_router(
-                std::env::var_os(CURL_ENV_VAR).as_deref(),
-                std::env::var_os(GATEWAY_ENV_VAR).as_deref(),
-            ) {
-                std::env::set_var(CURL_ENV_VAR, path);
-            }
-            Ok(path.clone())
-        }
-        None => Err(CurlRouterNotFound),
-    }
+/// The bundled router curl, resolved once per process.
+pub fn curl_router() -> Result<PathBuf, CurlRouterNotFound> {
+    RESOLVED
+        .get_or_init(resolve)
+        .clone()
+        .ok_or(CurlRouterNotFound)
 }
 
 fn is_gateway_mode(gateway: Option<&OsStr>) -> bool {
     matches!(gateway, Some(value) if !value.is_empty())
 }
 
-/// Whether [`ensure_curl_router`] should point `LATCHKEY_CURL` at the
-/// router curl it resolved. Two reasons not to:
+/// Whether [`latchkey_command`] should point `LATCHKEY_CURL` at the
+/// router curl. Two reasons not to:
 fn should_export_curl_router(existing_curl: Option<&OsStr>, gateway: Option<&OsStr>) -> bool {
     existing_curl.is_none() && !is_gateway_mode(gateway)
 }
@@ -118,19 +108,21 @@ fn which_on_path(bin: &str) -> Option<PathBuf> {
 /// Re-exports of the ONE canonical latchkey pin and the user-facing
 /// invocation hint (`datalib_runtime::node_runtime`) — re-exports
 /// rather than literals so this crate and the provider crates cannot
-/// drift from the hint text / staged tree (same discipline as the qmd
-/// pin).
+/// drift from the hint text / staged tree (same discipline as the model
+/// pins).
 pub use datalib_runtime::node_runtime::{latchkey_cli_hint, LATCHKEY_VERSION};
 
 /// `std::process::Command` for `latchkey` from the staged runtime tree
 /// (`datalib_runtime::node_runtime::latchkey_command` decides; the
-/// error says where it looked). Sets `LATCHKEY_CURL` to the router on
-/// first call. If the router can't be found, logs a warning and returns
-/// the `Command` anyway — callers may still succeed against non-CF
-/// endpoints.
+/// error says where it looked), with `LATCHKEY_CURL` set on it to the
+/// router. Set on the command, never on this process: `set_var` is not
+/// safe while other threads read the environment. If the router can't be
+/// found, logs a warning and returns the `Command` anyway — callers may
+/// still succeed against non-CF endpoints.
 pub fn latchkey_command() -> anyhow::Result<std::process::Command> {
-    warn_if_missing();
-    Ok(datalib_runtime::node_runtime::latchkey_command()?)
+    let mut cmd = datalib_runtime::node_runtime::latchkey_command()?;
+    point_at_curl_router(&mut cmd);
+    Ok(cmd)
 }
 
 pub fn latchkey_tokio_command() -> anyhow::Result<tokio::process::Command> {
@@ -140,12 +132,40 @@ pub fn latchkey_tokio_command() -> anyhow::Result<tokio::process::Command> {
 pub fn latchkey_curl_command(
     settings: &datalib_source_common::LatchkeySettings,
 ) -> anyhow::Result<tokio::process::Command> {
-    let mut cmd = latchkey_tokio_command()?;
+    Ok(curl_subcommand(latchkey_tokio_command()?, settings))
+}
+
+fn curl_subcommand(
+    mut cmd: tokio::process::Command,
+    settings: &datalib_source_common::LatchkeySettings,
+) -> tokio::process::Command {
     if let Some(account) = settings.account() {
         cmd.arg("--account").arg(account);
     }
     cmd.arg("curl");
-    Ok(cmd)
+    cmd
+}
+
+const GATEWAY_SIGN_IN: &str = "Sign in again where the latchkey gateway that holds the \
+                               credential is managed";
+
+/// What an error should tell a person to do about a refused credential:
+/// `local`, the commands for a latchkey on this machine, unless a gateway
+/// holds the credentials. It ends without a full stop, for the caller's own.
+pub fn sign_in_advice(local: &str) -> String {
+    advice_for(
+        is_gateway_mode(std::env::var_os(GATEWAY_ENV_VAR).as_deref()),
+        local,
+    )
+    .to_string()
+}
+
+fn advice_for(gateway: bool, local: &str) -> &str {
+    if gateway {
+        GATEWAY_SIGN_IN
+    } else {
+        local
+    }
 }
 
 /// Runs `latchkey auth browser <service>` for a service whose credential
@@ -170,7 +190,7 @@ pub async fn renew_by_browser_login(
     if let Some(account) = settings.account() {
         cmd.arg("--account").arg(account);
     }
-    cmd.args(["auth", "browser", service])
+    cmd.args(datalib_runtime::latchkey_login::browser_login_args(service))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = match tokio::time::timeout(limit, cmd.output()).await {
@@ -191,20 +211,116 @@ pub async fn renew_by_browser_login(
     Ok(())
 }
 
-fn warn_if_missing() {
+/// How long `latchkey services info` may take; it reads only the store.
+const SERVICES_INFO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The name of the latchkey account `settings` sends `service`'s requests
+/// as: the one it names, else the one credential latchkey holds for the
+/// service, as `latchkey services info <service> --offline` lists them. A
+/// service whose browser sign-in names its accounts names them by the
+/// address that signed in. `None` when latchkey holds none or several
+/// (every request is then refused), and in a replayed download, which
+/// runs no latchkey.
+pub async fn account_in_use(
+    service: &str,
+    settings: &datalib_source_common::LatchkeySettings,
+) -> anyhow::Result<Option<String>> {
+    if let Some(account) = settings.account() {
+        return Ok(Some(account.to_string()));
+    }
+    if crate::playback::current().is_some() {
+        return Ok(None);
+    }
+    let mut cmd = latchkey_tokio_command()?;
+    cmd.args(["services", "info", service, "--offline"])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = match tokio::time::timeout(SERVICES_INFO_TIMEOUT, cmd.output()).await {
+        Ok(output) => output?,
+        Err(_) => anyhow::bail!(
+            "latchkey services info {service} did not answer within {}s",
+            SERVICES_INFO_TIMEOUT.as_secs()
+        ),
+    };
+    if !output.status.success() {
+        anyhow::bail!(
+            "latchkey services info {service} exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let info: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| anyhow::anyhow!("latchkey services info {service}: not JSON: {e}"))?;
+    Ok(only_account(&info))
+}
+
+/// The one account `services info` lists credentials for, if it lists
+/// exactly one with a name.
+fn only_account(info: &serde_json::Value) -> Option<String> {
+    let accounts = info.get("credentials")?.as_object()?;
+    let mut names = accounts.keys();
+    match (names.next(), names.next()) {
+        (Some(one), None) if !one.trim().is_empty() => Some(one.clone()),
+        _ => None,
+    }
+}
+
+fn point_at_curl_router(cmd: &mut std::process::Command) {
+    let gateway = std::env::var_os(GATEWAY_ENV_VAR);
     // In gateway mode the gateway supplies its own router curl, so a
     // missing local one costs nothing and the warning would be misleading.
-    if is_gateway_mode(std::env::var_os(GATEWAY_ENV_VAR).as_deref()) {
+    if is_gateway_mode(gateway.as_deref()) {
         return;
     }
-    if let Err(e) = ensure_curl_router() {
-        tracing::warn!(error = %e, "running latchkey without the bundled curl router; Cloudflare-protected endpoints will likely 403");
+    match curl_router() {
+        Ok(path) => {
+            if should_export_curl_router(
+                std::env::var_os(CURL_ENV_VAR).as_deref(),
+                gateway.as_deref(),
+            ) {
+                cmd.env(CURL_ENV_VAR, path);
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "running latchkey without the bundled curl router; Cloudflare-protected endpoints will likely 403");
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `services info`'s `credentials`, as latchkey 3.33.0 writes them:
+    /// keyed by the account's name, the default account's being empty.
+    #[test]
+    fn the_account_in_use_is_the_one_credential_listed() {
+        let info = |accounts: &[&str]| {
+            let credentials: serde_json::Map<String, serde_json::Value> = accounts
+                .iter()
+                .map(|a| {
+                    (
+                        a.to_string(),
+                        serde_json::json!({"credentialType": "oauth"}),
+                    )
+                })
+                .collect();
+            serde_json::json!({"type": "built-in", "credentials": credentials})
+        };
+        let picard = "picard@enterprise.starfleet";
+        assert_eq!(only_account(&info(&[picard])).as_deref(), Some(picard));
+        assert_eq!(
+            only_account(&info(&[picard, "riker@enterprise.starfleet"])),
+            None
+        );
+        assert_eq!(only_account(&info(&[])), None);
+        assert_eq!(
+            only_account(&info(&[""])),
+            None,
+            "the default account has no name"
+        );
+        assert_eq!(only_account(&serde_json::json!({"type": "built-in"})), None);
+    }
 
     fn os(value: &str) -> &OsStr {
         OsStr::new(value)
@@ -229,9 +345,7 @@ mod tests {
         let settings = datalib_source_common::LatchkeySettings {
             account: Some("thad@imbue.com".to_string()),
         };
-        // SAFETY: the test reads the env for no other reason.
-        unsafe { std::env::set_var(datalib_runtime::node_runtime::ALLOW_NPX_ENV, "1") };
-        let cmd = latchkey_curl_command(&settings).expect("npx fallback enabled above");
+        let cmd = curl_subcommand(tokio::process::Command::new("latchkey"), &settings);
         let args: Vec<String> = cmd
             .as_std()
             .get_args()
@@ -253,10 +367,10 @@ mod tests {
     /// so latchkey resolves the single stored credential itself.
     #[test]
     fn no_account_configured_passes_no_selector() {
-        // SAFETY: the test reads the env for no other reason.
-        unsafe { std::env::set_var(datalib_runtime::node_runtime::ALLOW_NPX_ENV, "1") };
-        let cmd = latchkey_curl_command(&datalib_source_common::LatchkeySettings::default())
-            .expect("npx fallback enabled above");
+        let cmd = curl_subcommand(
+            tokio::process::Command::new("latchkey"),
+            &datalib_source_common::LatchkeySettings::default(),
+        );
         let args: Vec<String> = cmd
             .as_std()
             .get_args()
@@ -264,6 +378,26 @@ mod tests {
             .collect();
         assert!(!args.iter().any(|a| a == "--account"), "{args:?}");
         assert!(args.iter().any(|a| a == "curl"), "{args:?}");
+    }
+
+    /// The router reached latchkey through `set_var` on this process,
+    /// which races every thread reading the environment.
+    #[test]
+    fn the_router_is_set_on_the_command_not_on_this_process() {
+        assert!(
+            std::env::var_os(CURL_ENV_VAR).is_none()
+                && !is_gateway_mode(std::env::var_os(GATEWAY_ENV_VAR).as_deref()),
+            "the test's environment names a curl or a gateway already"
+        );
+        let router = curl_router().expect("the router is in this test's runfiles");
+        let mut cmd = std::process::Command::new("latchkey");
+        point_at_curl_router(&mut cmd);
+        let set = cmd
+            .get_envs()
+            .find(|(name, _)| *name == CURL_ENV_VAR)
+            .and_then(|(_, value)| value);
+        assert_eq!(set, Some(router.as_os_str()));
+        assert_eq!(std::env::var_os(CURL_ENV_VAR), None);
     }
 
     /// A caller's explicit `LATCHKEY_CURL` always wins.
@@ -286,6 +420,17 @@ mod tests {
             None,
             Some(os("http://127.0.0.1:9"))
         ));
+    }
+
+    /// An error named `latchkey auth browser` behind a gateway too, where
+    /// the credentials are not this machine's to change.
+    #[test]
+    fn the_sign_in_advice_follows_where_the_credential_lives() {
+        let local = "Sign in with `latchkey auth browser slack`";
+        assert_eq!(advice_for(false, local), local);
+        let behind = advice_for(true, local);
+        assert!(behind.contains("gateway"), "{behind}");
+        assert!(!behind.contains("latchkey auth"), "{behind}");
     }
 
     /// A replayed download must never open a real browser: a test that

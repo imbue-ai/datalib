@@ -8,17 +8,27 @@ use std::path::{Path, PathBuf};
 /// stanza lives under here.
 pub const SYSTEM_DIR: &str = "system";
 
-/// The top-level tree holding every search index. Owned end to end by
-/// the `unified_document_index` applet and the two steps that write it; nothing
-/// in `datalib-http` or `datalib-dag` reads what is under here.
-pub const UNIFIED_DOCUMENT_INDEX_DIR: &str = "unified_document_index";
-/// What [`UNIFIED_DOCUMENT_INDEX_DIR`] was called before the index was
-/// named for what it indexes. A launch moves it to the new name.
-pub const RETIRED_UNIFIED_INDEX_DIR: &str = "unified_index";
-/// The `grid_index` step's tree (grid_rows + markdowns + edges), relative
-/// to [`UNIFIED_DOCUMENT_INDEX_DIR`]. Named after the step's function, like every
-/// tree a step writes.
-pub const GRID_DIR: &str = "grid_index";
+/// A folder under a source's `render_markdown/`: a document filed here is
+/// in the grid and opens like any other, and free-text search skips it,
+/// because each source's part of the search index ignores this folder.
+pub const UNINDEXED_DIR: &str = "unindexed";
+
+/// The top-level tree holding the grid index and the search index. Owned
+/// end to end by the `unified_grid_and_search_index` applet and the steps
+/// that write it; nothing in `datalib-http` or `datalib-pipeline` reads what is
+/// under here.
+pub const UNIFIED_GRID_AND_SEARCH_INDEX_DIR: &str = "unified_grid_and_search_index";
+/// What [`UNIFIED_GRID_AND_SEARCH_INDEX_DIR`] was called before, newest
+/// first. A launch moves the one it finds to the current name.
+pub const RETIRED_INDEX_DIRS: [&str; 2] = ["unified_document_index", "unified_index"];
+/// The `unified_grid_and_search_index` step's tree (the grid index's
+/// file), relative to [`UNIFIED_GRID_AND_SEARCH_INDEX_DIR`]. Named after the
+/// step's function, like every tree a step writes, and so the group's name
+/// twice.
+pub const INDEX_STEP_DIR: &str = "unified_grid_and_search_index";
+/// What [`INDEX_STEP_DIR`] was called while the step's function was
+/// `grid_index`. A launch moves it to the current name.
+pub const RETIRED_INDEX_STEP_DIR: &str = "grid_index";
 /// The top-level tree holding the time-series index, beside the
 /// document indexes. Owned by the `time_series_index` step that writes
 /// it and the time-series applet that reads it.
@@ -33,15 +43,13 @@ pub const TIME_SERIES_DB: &str = "time_series.doltlite_db";
 /// directory per app (`datalib_contacts/`). Nothing can rebuild it, and no
 /// reset or removal of a source touches it.
 pub const CURATED_DIR: &str = "datalib_curated";
-/// The doltlite database file inside [`GRID_DIR`].
-pub const GRID_DB: &str = "db.doltlite_db";
-/// The grid's terms index, beside its store.
-pub const SEARCH_TERMS_DB: &str = "search_terms.sqlite";
-/// The qmd index's directory, relative to [`UNIFIED_DOCUMENT_INDEX_DIR`]: the
-/// `qmd_aggregator` step's tree, so its size is counted against that
-/// step. Every qmd step writes the one index under it, which qmd lays
-/// out as `qmd/index.sqlite` — see `crate::qmd::qmd_cache_home`.
-pub const QMD_DIR: &str = "qmd_aggregator";
+/// The grid index inside [`INDEX_STEP_DIR`]: plain SQLite, in WAL mode.
+pub const GRID_DB: &str = "db.sqlite";
+/// The inference cache's directory, relative to
+/// [`UNIFIED_GRID_AND_SEARCH_INDEX_DIR`]: every source's `embed` writes it,
+/// and `unified_grid_and_search_index` deletes the vectors no chunk names.
+/// The search index's tables are in the grid index's file.
+pub const SEARCH_INDEX_DIR: &str = "search_index";
 
 /// A download step's raw store, inside its tree: entity tables,
 /// per-provider CAS edge tables and the shared sync bookkeeping.
@@ -50,23 +58,22 @@ pub const ENTITIES_DB: &str = "entities.doltlite_db";
 /// `cas_objects` table keyed by blake3 hash, in a plain SQLite file.
 pub const BLOBS_DB: &str = "blobs.sqlite";
 
-/// Directory of server-served attachment bytes, relative to `system/`.
-pub const MEDIA_DIR: &str = "media";
-/// Filed feedback, relative to `system/`. Its own file because it has a
-/// different writer from every other store and, unlike the indexes, it
-/// cannot be regenerated.
-pub const FEEDBACK_DB: &str = "feedback.doltlite_db";
 /// The disk timeseries — bytes under each tree of the root, and the free
 /// space on its disk — relative to `system/`. Plain SQLite: nothing ever
 /// committed it, so doltlite's history bought it nothing, and a stock
 /// `sqlite3` reads it.
 pub const DISK_STATS_DB: &str = "disk_stats.sqlite";
-/// Where [`DISK_STATS_DB`]'s rows lived before it, as doltlite. The next
-/// open copies them over and removes it (`datalib_core::app_store`).
-pub const LEGACY_USAGE_DB: &str = "usage.doltlite_db";
 pub const REMOTE_MEDIA_DB: &str = "remote_media.doltlite_db";
-/// The download CAS: one file per fetched URL, named by its sha256.
+/// What the server's retired remote-media proxy kept: one file per URL it
+/// fetched, named by its sha256. Nothing writes it; a download reads it.
 pub const REMOTE_MEDIA_DIR: &str = "remote_media";
+/// The map tiles the places map drew, as OpenStreetMap served them:
+/// `<z>/<x>/<y>.png`. The server fetches one again once its copy is a
+/// week old.
+pub const MAP_TILES_DIR: &str = "map_tiles";
+/// Whether the places map may fetch those tiles at all: `{"on": bool}`,
+/// beside the tiles so that deleting them keeps it.
+pub const MAP_TILES_SETTING: &str = "map_tiles.json";
 /// The run store's own directory, relative to `system/`: the store and
 /// the WAL SQLite keeps beside it are then one tree to whatever
 /// measures disk, and one watch to whatever watches it.
@@ -79,14 +86,20 @@ pub const RUNS_DB: &str = "runs.sqlite";
 pub const RUNS_DIR_REL: &str = "system/runs";
 /// The supervisor's store, relative to `system/`: open requests, the
 /// steps turned off, and what the loop decided about them. Plain SQLite,
-/// and the mailbox through which the UI and the CLI steer one root at
-/// once (`docs/dev/plans/supervisor.md` §2.8).
+/// and the UI and the CLI steer one root at once by writing rows into
+/// its `requests`, `turned_off` and `jobs` tables (`dag/README.md`
+/// §"The record").
 pub const SUPERVISOR_DB: &str = "supervisor.sqlite";
 /// The server's exclusive claim on this root, relative to `system/`.
 /// Held with `flock(2)` for the life of the process; its contents are
 /// advisory, naming the holder so a refused server can say where the
 /// running one is.
 pub const LOCK_FILE: &str = "lock";
+/// This library's id, relative to `system/`: one uuid on one line,
+/// minted the first time a server opens the library and never changed.
+/// A copied `datalib:` link carries it (`datalib/backend/uri/README.md`),
+/// and the desktop app reads it to find which library a link is for.
+pub const LIBRARY_ID_FILE: &str = "library-id";
 /// The packages this root's config lists, unpacked, relative to the
 /// data root: one directory per package, named by its pinned manifest
 /// hash (`docs/dev/packages.md`).
@@ -106,13 +119,11 @@ pub fn package_dir_rel(manifest_sha256: &str) -> String {
     format!("{PACKAGES_DIR_REL}/{short}")
 }
 
-// Stanza names a source may not take live with the code that enforces
-// them: `datalib_dag::config::RESERVED_STANZA_NAMES`, checked by
-// `validate_steps` on the path every entry point already takes. A
-// constant here had no callers at all, so nothing stopped a source
-// named `system`. `datalib-dag` deliberately doesn't depend on this
-// crate, so the policy lives where it is applied and the path constants
-// stay here.
+// The top-level directories no step may write live with the code that
+// enforces them: `datalib_config::RESERVED_DIRS`, checked on the
+// path every entry point already takes. `datalib-pipeline` deliberately
+// doesn't depend on this crate, so the policy lives where it is applied
+// and the path constants stay here.
 
 pub fn system_dir(data_root: &Path) -> PathBuf {
     data_root.join(SYSTEM_DIR)
@@ -122,28 +133,20 @@ pub fn curated_dir(data_root: &Path) -> PathBuf {
     data_root.join(CURATED_DIR)
 }
 
-pub fn unified_document_index_dir(data_root: &Path) -> PathBuf {
-    data_root.join(UNIFIED_DOCUMENT_INDEX_DIR)
+pub fn unified_grid_and_search_index_dir(data_root: &Path) -> PathBuf {
+    data_root.join(UNIFIED_GRID_AND_SEARCH_INDEX_DIR)
 }
 
-pub fn grid_index_dir(data_root: &Path) -> PathBuf {
-    unified_document_index_dir(data_root).join(GRID_DIR)
+pub fn index_step_dir(data_root: &Path) -> PathBuf {
+    unified_grid_and_search_index_dir(data_root).join(INDEX_STEP_DIR)
 }
 
-/// `data_root/unified_document_index/grid_index/db.doltlite_db` — the
-/// grid_rows/markdowns/edges index. Resolved from `data_root` alone by
+/// `data_root/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: the
+/// datalib_nodes/documents/edges index. Resolved from `data_root` alone by
 /// both the step that writes it and the applet that reads it, so this
 /// helper is the contract between them.
 pub fn grid_index_db(data_root: &Path) -> PathBuf {
-    grid_index_dir(data_root).join(GRID_DB)
-}
-
-/// `data_root/unified_document_index/grid_index/search_terms.sqlite` — every id, person,
-/// title and name a grid row answers to, as a full-text index. Plain
-/// SQLite: written by the `grid_index` step after each pass, read by the
-/// applet beside its grid commit.
-pub fn search_terms_db(data_root: &Path) -> PathBuf {
-    grid_index_dir(data_root).join(SEARCH_TERMS_DB)
+    index_step_dir(data_root).join(GRID_DB)
 }
 
 pub fn unified_time_series_index_dir(data_root: &Path) -> PathBuf {
@@ -159,24 +162,18 @@ pub fn time_series_index_db(data_root: &Path) -> PathBuf {
         .join(TIME_SERIES_DB)
 }
 
-pub fn qmd_dir(data_root: &Path) -> PathBuf {
-    unified_document_index_dir(data_root).join(QMD_DIR)
-}
-
-pub fn media_dir(data_root: &Path) -> PathBuf {
-    system_dir(data_root).join(MEDIA_DIR)
-}
-
-pub fn feedback_db(data_root: &Path) -> PathBuf {
-    system_dir(data_root).join(FEEDBACK_DB)
+/// The inference cache: each chunk's vector, in a file of its own so it
+/// outlives the search index and the grid index it shares a file with.
+/// The vectors themselves are in the vectors file beside it
+/// (`datalib_search_index::vector_file`).
+pub fn inference_cache_db(data_root: &Path) -> PathBuf {
+    unified_grid_and_search_index_dir(data_root)
+        .join(SEARCH_INDEX_DIR)
+        .join("inference_cache.sqlite")
 }
 
 pub fn disk_stats_db(data_root: &Path) -> PathBuf {
     system_dir(data_root).join(DISK_STATS_DB)
-}
-
-pub fn legacy_usage_db(data_root: &Path) -> PathBuf {
-    system_dir(data_root).join(LEGACY_USAGE_DB)
 }
 
 pub fn remote_media_db(data_root: &Path) -> PathBuf {
@@ -185,6 +182,18 @@ pub fn remote_media_db(data_root: &Path) -> PathBuf {
 
 pub fn remote_media_dir(data_root: &Path) -> PathBuf {
     system_dir(data_root).join(REMOTE_MEDIA_DIR)
+}
+
+pub fn map_tiles_dir(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(MAP_TILES_DIR)
+}
+
+pub fn map_tiles_setting(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(MAP_TILES_SETTING)
+}
+
+pub fn library_id_file(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(LIBRARY_ID_FILE)
 }
 
 pub fn lock_file(data_root: &Path) -> PathBuf {
@@ -217,8 +226,7 @@ mod runs_layout_tests {
 
 /// Create `data_root` readable by its owner only, if it does not exist.
 /// Missing parents are created with the process's default mode: they
-/// are not ours to restrict, and only the root holds
-/// the mirror. The mode is not re-applied to a root that already exists.
+/// are not ours to restrict, and only the root holds the mirror. The mode is not re-applied to a root that already exists.
 pub fn create_data_root(data_root: &Path) -> std::io::Result<()> {
     if data_root.is_dir() {
         return Ok(());
@@ -252,29 +260,39 @@ pub fn restrict_data_root(data_root: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Body of the `CACHEDIR.TAG` files we drop into derived directories. The
-/// first line is the spec-mandated magic that `restic`/`borg`/`tar
-/// --exclude-caches` (and others) recognize; see <https://bford.info/cachedir/>.
-/// The rest is a human hint. Only the per-group `ingest/` stores are
-/// precious — everything tagged here is 100% derived and rebuilt from them
-/// by re-running the pipeline (`datalib-dag`).
+/// Body of the `CACHEDIR.TAG` file in a cache outside every library (the
+/// bundled runtime's). The first line is the spec's magic, which `restic`,
+/// `borg` and `tar --exclude-caches` recognize; see
+/// <https://bford.info/cachedir/>. Nothing inside a library is tagged: a
+/// library put back without a tree that the loop's store
+/// (`system/supervisor.sqlite`) says is up to date stays without it
+/// (`docs/user/backing_up.md`).
 pub const CACHEDIR_TAG_BODY: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
-    # This directory holds derived, rebuildable data (not a backup source).\n\
-    # datalib regenerates it from the sibling/per-group ingest/ stores by\n\
-    # re-running the pipeline (datalib-dag). Safe for backups to skip.\n\
+    # This directory is a cache: datalib fetches what it holds again when\n\
+    # it is missing. Safe for backups to skip.\n\
     # See https://bford.info/cachedir/\n";
 
+pub const CACHEDIR_TAG: &str = "CACHEDIR.TAG";
+
 /// Drop a `CACHEDIR.TAG` into `dir` (if `dir` exists and the tag is absent),
-/// marking it and everything below as derived cache so `--exclude-caches`
-/// backups skip it. Best-effort: a write failure is swallowed — the tag is a
-/// backup hint, never load-bearing for the pipeline.
-pub fn mark_derived_cache(dir: &Path) {
+/// so `--exclude-caches` backups skip it. Best-effort: the tag is a backup
+/// hint, never load-bearing.
+pub fn mark_cache(dir: &Path) {
     if !dir.is_dir() {
         return;
     }
-    let tag = dir.join("CACHEDIR.TAG");
+    let tag = dir.join(CACHEDIR_TAG);
     if !tag.exists() {
         let _ = std::fs::write(&tag, CACHEDIR_TAG_BODY);
+    }
+}
+
+/// Remove the `CACHEDIR.TAG` an earlier build put in `dir`, a tree inside
+/// a library.
+pub fn unmark_cache(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join(CACHEDIR_TAG)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -331,16 +349,16 @@ mod tests {
     }
 
     #[test]
-    fn mark_derived_cache_writes_tag_once_and_skips_missing() {
+    fn mark_cache_writes_tag_once_and_skips_missing() {
         let td = tempfile::tempdir().unwrap();
         let derived = td.path().join("render_markdown");
 
         // Missing dir: no-op, no panic, nothing created.
-        mark_derived_cache(&derived);
+        mark_cache(&derived);
         assert!(!derived.exists());
 
         std::fs::create_dir_all(&derived).unwrap();
-        mark_derived_cache(&derived);
+        mark_cache(&derived);
         let tag = derived.join("CACHEDIR.TAG");
         assert!(tag.is_file());
         assert!(std::fs::read_to_string(&tag)
@@ -349,7 +367,7 @@ mod tests {
 
         // Idempotent: a second call doesn't clobber a user-edited tag.
         std::fs::write(&tag, "custom").unwrap();
-        mark_derived_cache(&derived);
+        mark_cache(&derived);
         assert_eq!(std::fs::read_to_string(&tag).unwrap(), "custom");
     }
 }

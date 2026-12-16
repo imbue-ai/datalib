@@ -5,7 +5,10 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_google_takeout_config::GoogleTakeoutRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
 /// Render wave: always present (renders whatever is in the raw store).
@@ -37,7 +40,7 @@ impl SourceRender for GoogleTakeoutRender {
     /// A message or activity row is its own row; an attachment is its
     /// message's or prompt's. Looked up rather than minted: an item's
     /// uuid carries its date, which the raw key does not.
-    fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {
+    fn nodes_of_record(&self, _source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
         use crate::ids::*;
         use datalib_etl::blob_cas::CasEdgeRow;
         use datalib_etl::bulk::BulkUpsertable;
@@ -49,41 +52,54 @@ impl SourceRender for GoogleTakeoutRender {
             MapsPhotoRow, MapsReviewRow, MapsSavedPlaceRow, YoutubeSubscriptionRow,
             YoutubeWatchRow,
         };
-        let (kind, message) = match table {
-            t if t == ChatMessageRow::TABLE => (KIND_MESSAGE, id),
+        let named = match table {
+            t if t == ChatMessageRow::TABLE => (KIND_MESSAGE, Some(id)),
             t if t == ChatAttachmentRow::TABLE => {
-                (KIND_MESSAGE, ChatAttachmentRow::owning_id_of(id)?)
+                (KIND_MESSAGE, ChatAttachmentRow::owner_id_of(id))
             }
-            t if t == VoiceMessageRow::TABLE => (KIND_VOICE_MESSAGE, id),
+            t if t == VoiceMessageRow::TABLE => (KIND_VOICE_MESSAGE, Some(id)),
             t if t == VoiceAttachmentRow::TABLE => {
-                (KIND_VOICE_MESSAGE, VoiceAttachmentRow::owning_id_of(id)?)
+                (KIND_VOICE_MESSAGE, VoiceAttachmentRow::owner_id_of(id))
             }
-            t if t == GeminiActivityRow::TABLE => (KIND_GEMINI_PROMPT, id),
+            t if t == GeminiActivityRow::TABLE => (KIND_GEMINI_PROMPT, Some(id)),
             t if t == GeminiAttachmentRow::TABLE => {
-                (KIND_GEMINI_PROMPT, GeminiAttachmentRow::owning_id_of(id)?)
+                (KIND_GEMINI_PROMPT, GeminiAttachmentRow::owner_id_of(id))
             }
-            t if t == YoutubeWatchRow::TABLE => (KIND_YOUTUBE_WATCH, id),
-            t if t == YoutubeSubscriptionRow::TABLE => (KIND_YOUTUBE_SUBSCRIPTION, id),
-            t if t == MapsReviewRow::TABLE => (KIND_MAPS_REVIEW, id),
-            t if t == MapsSavedPlaceRow::TABLE => (KIND_MAPS_SAVED_PLACE, id),
-            t if t == MapsPhotoRow::TABLE => (KIND_MAPS_PHOTO, id),
-            _ => return None,
+            t if t == YoutubeWatchRow::TABLE => (KIND_YOUTUBE_WATCH, Some(id)),
+            t if t == YoutubeSubscriptionRow::TABLE => (KIND_YOUTUBE_SUBSCRIPTION, Some(id)),
+            t if t == MapsReviewRow::TABLE => (KIND_MAPS_REVIEW, Some(id)),
+            t if t == MapsSavedPlaceRow::TABLE => (KIND_MAPS_SAVED_PLACE, Some(id)),
+            t if t == MapsPhotoRow::TABLE => (KIND_MAPS_PHOTO, Some(id)),
+            _ => return Vec::new(),
         };
-        Some((kind, message.to_string()))
+        let (kind, record) = named;
+        record
+            .map(|record| NodeName::Upstream(kind, record.to_string()))
+            .into_iter()
+            .collect()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         let mut on_doc = |md| ctx.emit_doc(md);
         let outcome = crate::render::render(
             raw_path,
-            ctx.root,
             ctx.name,
             ctx.progress,
             &mut on_doc,
             ctx.raw_range(),
             ctx.page_size.bytes,
         )?;
-        ctx.finish(&outcome.buckets, outcome.new_head.as_deref())?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: crate::render::PRODUCTS_RENDER_UNIT,
+                reads: crate::render::PRODUCTS_READ,
+                provider: Provider::GoogleTakeout,
+                source_label: crate::render::SOURCE_LABEL,
+                render_version: crate::render::RENDER_VERSION,
+            },
+            || Ok(outcome.products.clone()),
+        )?;
+        ctx.finish(&outcome.render_units, outcome.new_head.as_deref())?;
         Ok("rendered".into())
     }
 }

@@ -1,14 +1,16 @@
-//! The render wave for the apple_messages source: its planner and the
+//! The render step's processor for the apple_messages source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use datalib_etl::periodize::Period;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_apple_messages_config::AppleMessagesRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
 
 pub fn plan_render(
     ctx: PlanContext,
@@ -36,22 +38,38 @@ impl SourceRender for AppleMessagesRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        let period = Period::from_config(None).context("default apple_messages period")?;
-        let mut on_doc = |md| ctx.emit_doc(md);
-        let outcome = crate::render::render(
+        let rendered = crate::render::render(
             raw_path,
-            ctx.root,
             ctx.name,
-            period,
             ctx.progress,
             ctx.raw_range(),
-            &mut on_doc,
+            ctx.page_size,
+            &mut |md| ctx.emit_doc(md),
+            &mut |units| ctx.declare_render_units(units),
         )
         .context("apple_messages render")?;
-        ctx.finish(&outcome.buckets, outcome.new_head.as_deref())?;
+        let rows: Vec<ProblemRow> = rendered
+            .dropped
+            .iter()
+            .map(|d| {
+                ProblemRow::new(
+                    ctx.name,
+                    Stage::Parse,
+                    Scope::Entity(&d.entity_id()),
+                    None,
+                    Outcome::Dropped,
+                    d.problem(),
+                    Some(self.render_version()),
+                )
+            })
+            .collect();
+        ctx.report_entity_problems(&ReadScope::Whole(vec![crate::render::DROPPED_FROM]), &rows)?;
+        if let Some(head) = &rendered.new_head {
+            ctx.consumed(head);
+        }
         Ok(format!(
             "rendered={} skipped={}",
-            outcome.rendered, outcome.skipped
+            rendered.rendered, rendered.skipped
         ))
     }
 }

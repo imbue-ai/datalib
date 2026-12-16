@@ -17,6 +17,7 @@ use datalib_etl_web::playback;
 
 use crate::playback::TABLES;
 use crate::tape::{self, Edition};
+use datalib_sql::test_sql;
 
 struct Drive {
     playback: PathBuf,
@@ -61,6 +62,7 @@ impl Rig for Drive {
                 ..Default::default()
             },
             sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         });
         playback::scope(&self.playback, download).await.map(|_| ())
     }
@@ -74,10 +76,11 @@ impl Rig for Drive {
     async fn contents(&self, dir: &Path) -> Result<String> {
         let db = self.open(dir).await?;
         let mut out = dump_tables(db.pool(), TABLES).await?;
-        let held: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+        let held: Vec<(String, bool, Option<String>)> = test_sql!(
             "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-             FROM files_bookkeeping ORDER BY id",
+             FROM files_bookkeeping ORDER BY id"
         )
+        .query_as()
         .fetch_all(db.pool())
         .await?;
         for (id, fetched, version) in held {
@@ -104,7 +107,8 @@ async fn a_first_sync_cut_off_at_any_request_resumes_to_the_same_store() {
 }
 
 /// From an empty store nothing is ever *changed*; a download that read
-/// a stored file as done whatever its version passes the test above and
+/// a stored file as done whatever its version passes
+/// `a_first_sync_cut_off_at_any_request_resumes_to_the_same_store` and
 /// fails this one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_later_sync_cut_off_at_any_request_resumes_to_the_same_store() {

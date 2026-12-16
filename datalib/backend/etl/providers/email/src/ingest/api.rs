@@ -154,7 +154,7 @@ pub async fn download_bytes(
     url: &str,
     timeout: Duration,
     latchkey: &LatchkeySettings,
-) -> Result<(Vec<u8>, Option<String>)> {
+) -> Result<Vec<u8>> {
     let req = HttpRequest::get(HttpService::Jmap, url)
         .latchkey(latchkey.clone())
         .timeout(timeout);
@@ -168,6 +168,5 @@ pub async fn download_bytes(
         }
         .into());
     }
-    let content_type = resp.header("content-type").map(str::to_string);
-    Ok((resp.body, content_type))
+    Ok(resp.body)
 }

@@ -1,22 +1,29 @@
 // The sources card: one row per group with its steps under it, and the one
 // dialog that creates and edits them.
-import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Page, type Route } from "@playwright/test";
 import { openAdvanced, reviewToml } from "./wizard-helpers";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import {
+  fillConfigEditor,
+  GRID,
   savedConfig,
   nameCell,
   expandGroup,
   groupRow,
   pickRowMenu,
+  pickRowMenuAndConfirm,
   pipelineRow as row,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   TABLE_ROWS,
+  expectSyncEverything,
+  showSidebar,
+  sidebarEntry,
+  SAVE_ANSWERED,
 } from "./grid-helpers";
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
 }
 
 const wizard = (page: Page) => page.getByRole("dialog");
@@ -26,11 +33,11 @@ const wizard = (page: Page) => page.getByRole("dialog");
 const field = (page: Page, caption: string) =>
   wizard(page).locator(`.wiz-field:has(> .wiz-label:text-is("${caption}")) .wiz-input`);
 const nameField = (page: Page) => field(page, "Name");
-/// The Rendering section's own toggle: whether this source writes a
-/// `render_markdown` step at all.
 /// A Rendering tickbox, by its caption. They sit in Advanced options.
 const toggle = (page: Page, caption: string) =>
   wizard(page).locator(".wiz-section .wiz-choice", { hasText: caption }).locator("input.wiz-bool");
+/// The Rendering section's own toggle: whether this source writes a
+/// `render_markdown` step at all.
 const renderToggle = (page: Page) => toggle(page, "Render this source into markdown");
 const keywordToggle = (page: Page) => toggle(page, "Keyword-index the markdown");
 const embedToggle = (page: Page) => toggle(page, "Embed it for search by meaning");
@@ -38,24 +45,33 @@ const embedToggle = (page: Page) => toggle(page, "Embed it for search by meaning
 /// The `inputs` one fan-in declares, read out of the config text.
 function fanInInputs(config: string, fn: string): string[] {
   const table = new RegExp(
-    `\\[\\[steps\\]\\]\\ngroup = "unified_document_index"\\nfunction = "${fn}"\\n(?:command = "[^"]*"\\n)?inputs = \\[([^\\]]*)\\]`,
+    `\\[\\[steps\\]\\]\\nid = "unified_grid_and_search_index/${fn}"\\n(?:(?!inputs )[a-z_]+ = [^\\n]*\\n)*inputs = \\[([^\\]]*)\\]`,
   ).exec(config);
-  if (!table) throw new Error(`no unified_document_index/${fn} step in the config`);
+  if (!table) throw new Error(`no unified_grid_and_search_index/${fn} step in the config`);
   return table[1]
     .split(",")
     .map((t) => t.trim().replace(/^"|"$/g, ""))
     .filter(Boolean);
 }
-/// A step's own table in the config text. Its id is never written — it is
-/// composed from these two keys — so the id alone appears only where
-/// another step names it as an input.
-const stepBlock = (group: string, fn: string) =>
-  new RegExp(`group = "${group}"\nfunction = "${fn}"\n`);
+/// Whether the fan-in reads `id`, by its id or by a pattern
+/// (`*/render_markdown`) that names it.
+function fanInReads(config: string, fn: string, id: string): boolean {
+  const own = id.split("/")[1];
+  return fanInInputs(config, fn).some((i) => i === id || i === `*/${own}`);
+}
+/// The sources the `unified_grid_and_search_index` step keeps out of search.
+function notSearched(config: string): string[] {
+  const listed = /not_searched = \[([^\]]*)\]/.exec(config);
+  return listed
+    ? listed[1]
+        .split(",")
+        .map((t) => t.trim().replace(/^"|"$/g, ""))
+        .filter(Boolean)
+    : [];
+}
+/// A step's own table in the config text: its `id` line.
+const stepBlock = (group: string, fn: string) => new RegExp(`id = "${group}/${fn}"\n`);
 const idField = (page: Page) => field(page, "ID");
-/// The step-role mark. It leads the name, where a group's brand mark
-/// sits — there is no Step column any more — and `aria-label` is the
-/// only place the word survives, which is also what a person gets by
-/// hovering it.
 /// A step's Name is its chip, whose accessible name carries its phase.
 const stepChip = (page: Page, id: string) => nameCell(page, id).locator("a.chip");
 
@@ -73,11 +89,12 @@ test.beforeEach(async ({ page, request }) => {
 });
 
 test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
   if (!original) return;
   await openManager(page);
-  await page.locator(".m2-editor").fill(original);
+  await fillConfigEditor(page, original);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 });
 
 test("one dialog writes a group and two steps: one row, with two under it", async ({ page }) => {
@@ -106,17 +123,17 @@ test("one dialog writes a group and two steps: one row, with two under it", asyn
   await expect(wizard(page).locator(".wiz-section")).toContainText("no settings of its own");
   await reviewToml(page);
   const preview = wizard(page).locator(".wiz-review pre");
-  // The name lands on the group; the two steps are written as
-  // `group` + `function` and carry none.
+  // The name lands on the group; the two steps are written by `id`
+  // and carry none.
   await expect(preview).toContainText('id = "personal-claude"');
   await expect(preview).toContainText('name = "Personal Claude"');
   await expect(preview).toContainText('type = "claude"');
-  await expect(preview).toContainText('function = "ingest"');
-  await expect(preview).toContainText('function = "render_markdown"');
+  await expect(preview).toContainText('id = "personal-claude/ingest"');
+  await expect(preview).toContainText('id = "personal-claude/render_markdown"');
   await expect(preview).toContainText('inputs = ["personal-claude/ingest"]');
 
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Personal Claude.")).toBeVisible();
+  await expect(page.getByText("Added Personal Claude.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // One row for the source: the group's name, its id only on hover.
   // The steps are under it, and folded until asked for — which is the
@@ -158,9 +175,9 @@ test("one dialog writes a group and two steps: one row, with two under it", asyn
   // wiring is covered in source_steps.test.ts against a config that has
   // fan-ins. The editor is its own card and reloads on the write; wait
   // for the entry before reading.
-  await expect(editor).toHaveValue(/group = "personal-claude"/);
+  await expect(editor).toHaveValue(/id = "personal-claude\/ingest"/);
   const text = await editor.inputValue();
-  expect(text.match(/group = "personal-claude"\nfunction = "render_markdown"/g)).toHaveLength(1);
+  expect(text.match(/id = "personal-claude\/render_markdown"/g)).toHaveLength(1);
 
   // Edit from the group's row: the same one dialog, over the source.
   // Name free, id fixed, and renaming leaves the id alone — the
@@ -172,7 +189,7 @@ test("one dialog writes a group and two steps: one row, with two under it", asyn
   await nameField(page).fill("Claude Archive");
   await expect(wizard(page).locator(".wiz-fixed-id")).toContainText("personal-claude/");
   await wizard(page).getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Saved Claude Archive.")).toBeVisible();
+  await expect(page.getByText("Saved Claude Archive.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // The name belongs to the group, so the group row renames and the
   // steps under it — labelled by what they do — do not. Saving rewrote
@@ -182,8 +199,8 @@ test("one dialog writes a group and two steps: one row, with two under it", asyn
   await expect(editor).toHaveValue(/name = "Claude Archive"/);
   await expect(editor).not.toHaveValue(/Personal Claude/);
   const saved = await editor.inputValue();
-  expect(saved.match(/group = "personal-claude"\nfunction = "ingest"/g)).toHaveLength(1);
-  expect(saved.match(/group = "personal-claude"\nfunction = "render_markdown"/g)).toHaveLength(1);
+  expect(saved.match(/id = "personal-claude\/ingest"/g)).toHaveLength(1);
+  expect(saved.match(/id = "personal-claude\/render_markdown"/g)).toHaveLength(1);
 });
 
 test("a step's Edit opens its source, and Rendering brings a hand-removed render step back", async ({
@@ -193,33 +210,34 @@ test("a step's Edit opens its source, and Rendering brings a hand-removed render
   await pickClaude(page);
   await nameField(page).fill("Fetch Only");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Fetch Only.")).toBeVisible();
+  await expect(page.getByText("Added Fetch Only.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // Take the render step out by hand, the way a config edited in an
   // editor might lack one — including the reference to it that adding
-  // the source put on `grid_index`. Both halves, because a step id that
-  // names nothing is an invalid config and the save would be refused:
+  // the source put on `unified_grid_and_search_index`. Both, because a
+  // step id that names nothing is an invalid config and the save would
+  // be refused:
   // the index fans in from every source's render step, so removing one
   // means removing it from two places. That is the edit a person doing
   // this by hand actually has to make.
-  await expect(editor).toHaveValue(/group = "fetch-only"/);
+  await expect(editor).toHaveValue(/id = "fetch-only\/ingest"/);
   const text = await editor.inputValue();
   const without = text
     .replace(
-      /\n\[\[steps\]\]\ngroup = "fetch-only"\nfunction = "render_markdown"\ncommand = "datalib-step"\ninputs = \["fetch-only\/ingest"\]\n/,
+      /\n\[\[steps\]\]\nid = "fetch-only\/render_markdown"\ncommand = "[^"]*"\nnetwork = "any"\ninputs = \["fetch-only\/ingest"\]\nreads = "pinned"\n/,
       "\n",
     )
     .replace(/"fetch-only\/render_markdown"(,\s*)?/g, "");
   expect(without).not.toBe(text);
   expect(without).not.toContain("fetch-only/render_markdown");
-  await editor.fill(without);
+  await fillConfigEditor(page, without);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expandGroup(page, "fetch-only");
   await expect(row(page, "fetch-only/ingest")).toBeVisible();
   await expect(
-    page.locator('.tg-grid .slick-row:not([data-pinned])[data-key="fetch-only/render_markdown"]'),
+    page.locator('.tg-grid .slick-row[data-key="fetch-only/render_markdown"]'),
   ).toHaveCount(0);
 
   // A step under a group edits its source: the step row's button opens
@@ -236,12 +254,12 @@ test("a step's Edit opens its source, and Rendering brings a hand-removed render
   await expect(wizard(page)).toContainText("This source is missing");
   await expect(wizard(page)).toContainText("fetch-only/render_markdown");
   await wizard(page).getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Saved Fetch Only.")).toBeVisible();
+  await expect(page.getByText("Saved Fetch Only.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(row(page, "fetch-only/render_markdown")).toBeVisible();
   await expect(editor).toHaveValue(/inputs = \["fetch-only\/ingest"\]/);
   const after = await editor.inputValue();
-  expect(after.match(/group = "fetch-only"\nfunction = "ingest"/g)).toHaveLength(1);
+  expect(after.match(/id = "fetch-only\/ingest"/g)).toHaveLength(1);
 });
 
 test("editing a source keeps what the form has no field for", async ({ page }) => {
@@ -249,26 +267,26 @@ test("editing a source keeps what the form has no field for", async ({ page }) =
   await pickClaude(page);
   await nameField(page).fill("Hand Tuned");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Hand Tuned.")).toBeVisible();
+  await expect(page.getByText("Added Hand Tuned.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // A key and a comment written by hand, which no field of the form owns.
-  await expect(editor).toHaveValue(/group = "hand-tuned"/);
+  await expect(editor).toHaveValue(/id = "hand-tuned\/ingest"/);
   const text = await editor.inputValue();
   const tuned = text.replace(
-    'group = "hand-tuned"\nfunction = "ingest"\n',
-    'group = "hand-tuned"\nfunction = "ingest"\n# pinned by hand\ncode_version = "7"\n',
+    'id = "hand-tuned/ingest"\n',
+    'id = "hand-tuned/ingest"\n# pinned by hand\ncode_version = "7"\n',
   );
   expect(tuned).not.toBe(text);
-  await editor.fill(tuned);
+  await fillConfigEditor(page, tuned);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expandGroup(page, "hand-tuned");
   await pickRowMenu(page, row(page, "hand-tuned/ingest"), "Edit settings…", wizard(page));
   await expect(wizard(page)).toContainText("This form has no field for code_version");
   await nameField(page).fill("Hand Tuned Too");
   await wizard(page).getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Saved Hand Tuned Too.")).toBeVisible();
+  await expect(page.getByText("Saved Hand Tuned Too.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(editor).toHaveValue(/name = "Hand Tuned Too"/);
   await expect(editor).toHaveValue(/# pinned by hand\ncode_version = "7"\n/);
@@ -280,7 +298,7 @@ test("clearing Rendering removes the render step and its index edge", async ({ p
   await nameField(page).fill("No Render");
   await expect(renderToggle(page)).toBeChecked();
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added No Render.")).toBeVisible();
+  await expect(page.getByText("Added No Render.")).toBeVisible({ timeout: SAVE_ANSWERED });
   await expect(editor).toHaveValue(/inputs = \["no-render\/ingest"\]/);
 
   await expandGroup(page, "no-render");
@@ -290,20 +308,20 @@ test("clearing Rendering removes the render step and its index edge", async ({ p
   // Saving takes the step out, so the dialog says so before it does.
   await expect(wizard(page)).toContainText("Rendering is off under Advanced options");
   await wizard(page).getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Saved No Render.")).toBeVisible();
+  await expect(page.getByText("Saved No Render.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(
-    page.locator('.tg-grid .slick-row:not([data-pinned])[data-key="no-render/render_markdown"]'),
+    page.locator('.tg-grid .slick-row[data-key="no-render/render_markdown"]'),
   ).toHaveCount(0);
   // The fan-ins must lose it too: an input naming a step that no longer
   // exists is a config the loader refuses outright.
   await expect(editor).not.toHaveValue(/no-render\/render_markdown/);
   const after = await editor.inputValue();
   expect(after).not.toContain("no-render/render_markdown");
-  expect(after).toContain('group = "no-render"');
+  expect(after).toContain('id = "no-render/ingest"');
 });
 
-test("free-text search is a choice, and only the qmd steps feel it", async ({ page }) => {
+test("free-text search is a choice, and only the search feels it", async ({ page }) => {
   // Embedding is the slow part of a sync, so a source can be rendered
   // and gridded without being embedded. The grid index is not a
   // choice — a source missing from it is missing from the table.
@@ -314,24 +332,27 @@ test("free-text search is a choice, and only the qmd steps feel it", async ({ pa
   await expect(embedToggle(page)).toBeChecked();
   await openAdvanced(page);
   await keywordToggle(page).uncheck();
-  // The embeddings read the keyword index, so they cannot be kept alone.
+  // The embeddings are of what the keyword pass cut, so they cannot be
+  // kept alone.
   await expect(embedToggle(page)).toBeDisabled();
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Rows Only.")).toBeVisible();
+  await expect(page.getByText("Added Rows Only.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
-  await expect(editor).toHaveValue(/rows-only\/render_markdown/);
+  await expect(editor).toHaveValue(/rows-only\/render_markdown|group = "rows-only"/);
+  await expect(editor).toHaveValue(/not_searched = \[[^\]]*"rows-only"/);
   const added = await editor.inputValue();
-  expect(fanInInputs(added, "grid_index")).toContain("rows-only/render_markdown");
-  expect(fanInInputs(added, "qmd_aggregator")).not.toContain("rows-only/keyword_index");
-  expect(added).not.toMatch(stepBlock("rows-only", "keyword_index"));
+  expect(fanInReads(added, "unified_grid_and_search_index", "rows-only/render_markdown")).toBe(
+    true,
+  );
+  expect(notSearched(added)).toContain("rows-only");
+  expect(added).not.toMatch(stepBlock("rows-only", "embed"));
 
   // Reopening reads the answer back off the config, not off a default.
   await expandGroup(page, "rows-only");
   await pickRowMenu(page, row(page, "rows-only/ingest"), "Edit settings…", wizard(page));
   await expect(keywordToggle(page)).not.toBeChecked();
   // Rendering off leaves nothing to index, so the question cannot be
-  // answered — and answering it would write an input naming a step
-  // that no longer exists.
+  // answered.
   await openAdvanced(page);
   await renderToggle(page).uncheck();
   await expect(keywordToggle(page)).toBeDisabled();
@@ -339,18 +360,17 @@ test("free-text search is a choice, and only the qmd steps feel it", async ({ pa
   await openAdvanced(page);
   await renderToggle(page).check();
 
-  // Keyword search alone: the keyword index, and no embed step.
+  // Keyword search alone: off the not-searched list, and no embed step.
   await openAdvanced(page);
   await keywordToggle(page).check();
   await openAdvanced(page);
   await embedToggle(page).uncheck();
   await wizard(page).getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Saved Rows Only.")).toBeVisible();
-  await expect(editor).toHaveValue(stepBlock("rows-only", "keyword_index"));
+  await expect(page.getByText("Saved Rows Only.")).toBeVisible({ timeout: SAVE_ANSWERED });
+  await expect(editor).not.toHaveValue(/not_searched = \[[^\]]*"rows-only"/);
   const keywordOnly = await editor.inputValue();
+  expect(notSearched(keywordOnly)).not.toContain("rows-only");
   expect(keywordOnly).not.toMatch(stepBlock("rows-only", "embed"));
-  expect(fanInInputs(keywordOnly, "qmd_aggregator")).toContain("rows-only/keyword_index");
-  expect(fanInInputs(keywordOnly, "qmd_aggregator")).not.toContain("rows-only/embed");
 
   await expandGroup(page, "rows-only");
   await pickRowMenu(page, row(page, "rows-only/ingest"), "Edit settings…", wizard(page));
@@ -360,85 +380,159 @@ test("free-text search is a choice, and only the qmd steps feel it", async ({ pa
   await embedToggle(page).check();
   await wizard(page).getByRole("button", { name: "Save changes" }).click();
   // Not the toast: the first save's may still be on screen.
-  await expect(editor).toHaveValue(stepBlock("rows-only", "embed"));
+  await expect(editor).toHaveValue(stepBlock("rows-only", "embed"), { timeout: SAVE_ANSWERED });
   const saved = await editor.inputValue();
-  expect(fanInInputs(saved, "qmd_aggregator")).toEqual(
-    expect.arrayContaining(["rows-only/keyword_index", "rows-only/embed"]),
-  );
   expect(saved).toContain(
-    'group = "rows-only"\nfunction = "keyword_index"\ncommand = "datalib-step"\ninputs = ["rows-only/render_markdown"]',
+    'id = "rows-only/embed"\ncommand = "datalib-step run embed claude"\nnetwork = "any"\n' +
+      'inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]\n' +
+      'reads = "files"\nlocks = ["embedder"]',
   );
-  expect(saved).toContain(
-    'group = "rows-only"\nfunction = "embed"\ncommand = "datalib-step"\ninputs = ["rows-only/keyword_index"]',
-  );
-  // Added once, however many times the source is saved: in the grid
-  // index and as the keyword index's input.
-  expect(saved.match(/"rows-only\/render_markdown"/g)).toHaveLength(2);
+  // Added once, however many times the source is saved.
+  expect(saved.match(/id = "rows-only\/embed"\n/g)).toHaveLength(1);
 });
 
 test("a provider with render options writes them on the render step, from the one form", async ({
   page,
 }) => {
-  // Signal's render step has a `period` option. Before the one-dialog
-  // wizard it came as a second dialog, and the remount between the two
-  // once wrote the render step under the group's id instead of its own
-  // — a config `datalib-dag` refuses with "a step writes only the tree
-  // its id names". One dialog has no second mount to get wrong; the
-  // assertion on the composed id stays because that is the config bug
-  // it would catch.
+  // Apple Mail's render step has an option, the mailboxes it renders.
+  // The assertion on the composed id catches a render step written under
+  // the group's id instead of its own — a config `datalib-pipeline`
+  // refuses with "a step writes only the tree its id names".
   const editor = page.locator(".m2-editor");
   await page.getByRole("button", { name: "Add source" }).click();
   await wizard(page)
-    .locator(".wiz-tile", { hasText: "Decrypt and copy an Android Signal backup" })
+    .locator(".wiz-tile", {
+      hasText: "Copy the accounts of the Mail app on this Mac, from its own files.",
+    })
     .click();
-  await nameField(page).fill("Signal Work");
-  await wizard(page).locator("input.wiz-path").fill("/tmp/SignalBackups");
-  await expect(idField(page)).toHaveValue("signal-work");
+  await nameField(page).fill("Mac Mail");
+  await wizard(page).locator("input.wiz-path").fill("/tmp/Library/Mail");
+  await expect(idField(page)).toHaveValue("mac-mail");
 
-  // The render option sits under the Rendering heading, in this form.
-  const section = wizard(page).locator(".wiz-section");
-  await expect(section).toContainText("signal-work/render_markdown");
-  await expect(field(page, "Document span")).toHaveValue("month");
+  await openAdvanced(page);
+  await wizard(page)
+    .locator(
+      '.wiz-field:has(> .wiz-label:text-is("Render only these mailboxes")) .wiz-listfield > .wiz-input',
+    )
+    .fill("Inbox");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Signal Work.")).toBeVisible();
+  await expect(page.getByText("Added Mac Mail.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
-  await expandGroup(page, "signal-work");
-  await expect(row(page, "signal-work/render_markdown")).toBeVisible();
-  await expect(stepChip(page, "signal-work/render_markdown")).toHaveAttribute(
+  await expandGroup(page, "mac-mail");
+  await expect(row(page, "mac-mail/render_markdown")).toBeVisible();
+  await expect(stepChip(page, "mac-mail/render_markdown")).toHaveAttribute(
     "aria-label",
     /, Render step/,
   );
 
-  await expect(editor).toHaveValue(/group = "signal-work"/);
+  await expect(editor).toHaveValue(/id = "mac-mail\/ingest"/);
   const text = await editor.inputValue();
-  expect(text).toContain('group = "signal-work"\nfunction = "render_markdown"');
-  expect(text).toContain('inputs = ["signal-work/ingest"]');
-  expect(text).toContain('period = "month"');
+  expect(text).toContain('id = "mac-mail/render_markdown"');
+  expect(text).toContain('inputs = ["mac-mail/ingest"]');
+  expect(text).toContain('only_render_labels = ["Inbox"]');
+  expect(text.indexOf("only_render_labels")).toBeGreaterThan(
+    text.indexOf('id = "mac-mail/render_markdown"'),
+  );
   // One group, written once.
-  expect(text.match(/id = "signal-work"/g)).toHaveLength(1);
+  expect(text.match(/id = "mac-mail"/g)).toHaveLength(1);
 });
 
-test("a download-only source gets its render step, and no Rendering section", async ({ page }) => {
-  // Lightroom renders no documents, but its render step is what carries
-  // the storage report and the download's problems into the index, so
-  // the form writes it without asking — and offers none of the render
-  // or search choices.
+test("a Lightroom source is searched by words and meaning, and offers the Photos card", async ({
+  page,
+}) => {
+  // Each photo is a document listing its title, caption, people, keywords
+  // and places, so a new Lightroom source gets its search steps as any
+  // other source does, embedding included. It also offers the Photos
+  // card, on for a new source; the TNG library has it on already, so the
+  // entry it has stays the one.
   const editor = page.locator(".m2-editor");
   await page.getByRole("button", { name: "Add source" }).click();
   await wizard(page).locator(".wiz-tile", { hasText: "Copy a Lightroom Classic catalog" }).click();
   await nameField(page).fill("Photos");
   // The catalog; the backups folder below it stays empty.
   await wizard(page).locator("input.wiz-path").first().fill("/tmp/cat.lrcat");
-  await expect(wizard(page).locator(".wiz-section-head")).toHaveCount(0);
+  await expect(
+    wizard(page).getByRole("checkbox", { name: /Turn on the Photos card/ }),
+  ).toBeChecked();
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Photos.")).toBeVisible();
+  await expect(page.getByText("Added Photos.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
-  await expect(editor).toHaveValue(/group = "photos"\nfunction = "render_markdown"/);
+  await expect(editor).toHaveValue(/id = "photos\/render_markdown"/);
   const text = await editor.inputValue();
-  expect(text).toContain('group = "photos"\nfunction = "ingest"');
-  expect(text).not.toContain('group = "photos"\nfunction = "keyword_index"');
+  expect(text).toContain('id = "photos/ingest"');
+  expect(text).toContain('id = "photos/embed"');
+  expect(text.match(/\[\[applets\]\]\nid = "photos"\n/g)).toHaveLength(1);
   await expandGroup(page, "photos");
   await expect(row(page, "photos/render_markdown")).toBeVisible();
+});
+
+/// The Sources tab, with `answer` deciding what every read of the config
+/// gets from then on. The tab is opened from the search so that the app's
+/// own first read has already passed.
+async function openSourcesWhileReading(page: Page, answer: (route: Route) => Promise<void>) {
+  await page.goto(GRID);
+  await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 15_000 });
+  await page.route("**/api/config", async (r) => {
+    if (r.request().method() === "GET") await answer(r);
+    else await r.fallback();
+  });
+  await showSidebar(page, true);
+  await sidebarEntry(page, "Manage").click();
+}
+
+async function fillInPhotos(page: Page) {
+  await wizard(page).locator(".wiz-tile", { hasText: "Copy a Lightroom Classic catalog" }).click();
+  await nameField(page).fill("Photos");
+  await wizard(page).locator("input.wiz-path").first().fill("/tmp/cat.lrcat");
+}
+
+/// The form opened before the card had read the config: added to the text
+/// it held then, which was none, the new source became the whole file, and
+/// the id it suggested could turn out to be taken once the read landed.
+test("Add source waits for the config, and what it adds keeps the rest", async ({
+  page,
+  request,
+}) => {
+  let letReadLand!: () => void;
+  const readMayLand = new Promise<void>((land) => (letReadLand = land));
+  await openSourcesWhileReading(page, async (r) => {
+    await readMayLand;
+    await r.fallback();
+  });
+  await page.getByRole("button", { name: "Add source" }).click();
+  await expect(wizard(page)).toHaveCount(0);
+  letReadLand();
+  await fillInPhotos(page);
+  await wizard(page).getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText("Added Photos.")).toBeVisible({ timeout: SAVE_ANSWERED });
+  const saved = await savedConfig(request);
+  expect(saved).toContain('id = "photos/ingest"');
+  for (const [entry] of original.matchAll(/^id = "[^"]+"$/gm)) expect(saved).toContain(entry);
+});
+
+test("Add source says so when the config cannot be read, and opens nothing", async ({
+  page,
+  request,
+}) => {
+  await openSourcesWhileReading(page, (r) => r.fulfill({ status: 500, body: "disk trouble" }));
+  await page.getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText(/could not be read, so nothing was changed/)).toBeVisible();
+  await expect(wizard(page)).toHaveCount(0);
+  expect(await savedConfig(request)).toBe(original);
+});
+
+test("a source submitted while the config cannot be read changes nothing", async ({
+  page,
+  request,
+}) => {
+  let reads = (r: Route) => r.fallback();
+  await openSourcesWhileReading(page, (r) => reads(r));
+  await page.getByRole("button", { name: "Add source" }).click();
+  await fillInPhotos(page);
+  reads = (r) => r.fulfill({ status: 500, body: "disk trouble" });
+  await wizard(page).getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText(/could not be read, so nothing was changed/)).toBeVisible();
+  expect(await savedConfig(request)).toBe(original);
 });
 
 test("deleting a fetch step takes its render step with it", async ({ page }) => {
@@ -446,31 +540,25 @@ test("deleting a fetch step takes its render step with it", async ({ page }) => 
   await pickClaude(page);
   await nameField(page).fill("Doomed");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Doomed.")).toBeVisible();
+  await expect(page.getByText("Added Doomed.")).toBeVisible({ timeout: SAVE_ANSWERED });
   await expandGroup(page, "doomed");
   await expect(row(page, "doomed/render_markdown")).toBeVisible();
 
   // A render step whose input is gone is a config datalib refuses to
-  // load, so delete offers both or neither. `on`, not `once`: the click
-  // is retried, and a retry that reaches the confirm needs answering.
-  page.on("dialog", (d) => {
-    expect(d.message()).toContain("Doomed (render markdown)");
-    void d.accept();
-  });
-  await pickRowMenu(
+  // load, so delete offers both or neither.
+  const asked = await pickRowMenuAndConfirm(
     page,
     row(page, "doomed/ingest"),
     /^Remove from config$/,
-    page.getByText("Removed Doomed."),
   );
+  expect(asked).toContain("Doomed (render markdown)");
+  await expect(page.getByText("Removed Doomed.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // The group went with its last step, so its row is gone too.
-  await expect(
-    page.locator('.tg-grid .slick-row:not([data-pinned])[data-key="doomed/ingest"]'),
-  ).toHaveCount(0);
-  await expect(
-    page.locator('.tg-grid .slick-row:not([data-pinned])[data-key="doomed/render_markdown"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('.tg-grid .slick-row[data-key="doomed/ingest"]')).toHaveCount(0);
+  await expect(page.locator('.tg-grid .slick-row[data-key="doomed/render_markdown"]')).toHaveCount(
+    0,
+  );
   await expect(groupRow(page, "doomed")).toHaveCount(0);
   // Including the fan-in references, or the config would not load.
   await expect(editor).not.toHaveValue(/doomed/);
@@ -481,27 +569,25 @@ test("deleting the group takes every step under it", async ({ page }) => {
   await pickClaude(page);
   await nameField(page).fill("Whole Group");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText("Added Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
   await expect(groupRow(page, "whole-group")).toBeVisible();
-  await expect(editor).toHaveValue(/group = "whole-group"\nfunction = "render_markdown"/);
+  await expect(editor).toHaveValue(/id = "whole-group\/render_markdown"/);
 
   // The confirm says what goes: the group and the four steps under it —
-  // ingest, render, and the source's keyword index and embeddings.
-  page.on("dialog", (d) => {
-    expect(d.message()).toContain("Whole Group");
-    expect(d.message()).toContain("4 steps");
-    void d.accept();
-  });
-  await pickRowMenu(
+  // ingest, render, and the embeddings of the source's text and of its
+  // pictures.
+  await expect(editor).toHaveValue(/id = "whole-group\/embed_images"/);
+  const asked = await pickRowMenuAndConfirm(
     page,
     groupRow(page, "whole-group"),
     "Remove from config, with everything under it",
-    page.getByText("Removed Whole Group."),
   );
+  expect(asked).toContain("Whole Group");
+  expect(asked).toContain("4 steps");
+  await expect(page.getByText("Removed Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(groupRow(page, "whole-group")).toHaveCount(0);
-  await expect(
-    page.locator('.tg-grid .slick-row:not([data-pinned])[data-key^="whole-group/"]'),
-  ).toHaveCount(0);
+  await expect(page.locator('.tg-grid .slick-row[data-key^="whole-group/"]')).toHaveCount(0);
   // The `[[groups]]` entry, its `[[steps]]`, and any fan-in reference:
   // nothing of it is left in the file.
   await expect(editor).not.toHaveValue(/whole-group/);
@@ -552,7 +638,7 @@ test("dragging a group by its grip moves it, with every step under it, in the co
   expect(groupOrder(after).slice(0, 2)).toEqual([second, first]);
   expect([...groupOrder(after)].sort()).toEqual([...groupOrder(original)].sort());
   const firstAt = after.indexOf(`[[groups]]\nid = "${first}"`);
-  const filedUnder = new RegExp(`\\]\\]\\ngroup = "${second}"\\n`, "g");
+  const filedUnder = new RegExp(`\\]\\]\\nid = "${second}/`, "g");
   const filed = [...after.matchAll(filedUnder)];
   expect(filed.length).toBeGreaterThan(0);
   expect(filed.length).toBe([...original.matchAll(filedUnder)].length);
@@ -574,12 +660,13 @@ async function addComparison(page: Page, root: string, id: string, name: string)
   await page
     .locator(".m2-editor")
     .fill(
-      `${original}\n[[groups]]\nid = "${id}"\nname = "${name}"\ntype = "diff"\nsource = "slack"\n\n` +
-        `[[steps]]\ngroup = "${id}"\nfunction = "render_markdown"\n\n` +
+      `${original}\n[[groups]]\nid = "${id}"\nname = "${name}"\ntype = "diff"\n\n` +
+        `[[steps]]\nid = "${id}/render_markdown"\n` +
+        `command = "datalib-step run render_markdown diff --source-type slack"\n\n` +
         `[steps.params.diff]\nfrom = "a"\nto = "b"\n`,
     );
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
   await openManager(page);
 }
 

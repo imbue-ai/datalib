@@ -20,9 +20,8 @@ rust_library(
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",
-        "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
-        "//datalib/backend/time:datalib_time",
+        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
@@ -34,4 +33,8 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_claude_code_render",
     edition = "2021",
+    deps = [
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
 )

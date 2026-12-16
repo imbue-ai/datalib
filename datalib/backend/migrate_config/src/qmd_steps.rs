@@ -3,8 +3,9 @@
 //! keyword-indexed and embedded every source itself, or registered the
 //! collections that each source's `keyword_index`, reading it, then filled.
 //!
-//! Now each source's `keyword_index` reads only its render, its `embed`
-//! reads that, and `qmd_aggregator` reads both, downstream of them all.
+//! In the shape this rewrite writes, each source's `keyword_index` reads
+//! only its render, its `embed` reads that, and `qmd_aggregator` reads
+//! both, downstream of them all.
 //! The rewrite renames the step, points it at the per-source steps, adds
 //! any a source lacks (both of them, in the first shape, which embedded
 //! everything), and points the embedding map at the aggregator.
@@ -13,7 +14,7 @@
 //! values are replaced where they stand, down to how an `inputs` array was
 //! laid out, and every comment, lock and key the file holds survives. The
 //! missing steps are added and the file put back in the order data flows
-//! (`datalib_dag::config_order`), so each lands below the render it reads
+//! (`datalib_config::order`), so each lands below the render it reads
 //! and the aggregator below them all.
 
 use std::collections::BTreeSet;
@@ -22,9 +23,9 @@ use std::ops::Range;
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
 
-use datalib_dag::config::names_datalib_step;
-use datalib_dag::config_array::edit_string_array;
-use datalib_dag::config_order::sort_config;
+use crate::retired::names_datalib_step;
+use datalib_config::array::edit_string_array;
+use datalib_config::order::sort_config;
 
 #[derive(Deserialize)]
 struct View {
@@ -65,6 +66,17 @@ impl StepView {
     fn inputs(&self) -> &[String] {
         self.inputs.as_ref().map_or(&[], |s| s.get_ref())
     }
+}
+
+/// The ids of the `qmd_index` steps the rewrite turns into the aggregator.
+pub fn retired_ids(text: &str) -> Result<BTreeSet<String>> {
+    let view: View = toml::from_str(text).context("parse the config")?;
+    Ok(view
+        .steps
+        .iter()
+        .filter(|s| s.is_builtin("qmd_index"))
+        .filter_map(StepView::id)
+        .collect())
 }
 
 pub fn is_retired(text: &str) -> Result<bool> {
@@ -312,7 +324,7 @@ inputs = [\"mail/embed\"]
     }
 
     fn loads_clean(text: &str) {
-        let check = datalib_dag::config::check_text(text);
+        let check = crate::check_as_current(text);
         assert!(check.is_clean(), "{:?}\n{text}", check.diagnostics);
     }
 

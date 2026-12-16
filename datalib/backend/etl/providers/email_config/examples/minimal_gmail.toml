@@ -1,19 +1,20 @@
-# Gmail over the Gmail API, signed in through latchkey (`latchkey auth
-# browser google-gmail`). An empty `gmail` table mirrors the whole mailbox.
+# Gmail over the Gmail API, signed in through latchkey. An empty `gmail` table
+# mirrors the whole mailbox.
 [[groups]]
 id = "email"
 name = "Gmail"
 type = "email"
 
 [[steps]]
-group = "email"
-function = "ingest"
-command = "datalib-step"
+id = "email/ingest"
+command = "datalib-step run ingest email"
+network = "any"
 
 [steps.params.gmail]
 
 [[steps]]
-group = "email"
-function = "render_markdown"
-command = "datalib-step"
+id = "email/render_markdown"
+command = "datalib-step run render_markdown email"
+network = "any"
 inputs = ["email/ingest"]
+reads = "pinned"

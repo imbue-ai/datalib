@@ -2,7 +2,15 @@
 // account row's check, and each label picker's own list.
 import { test, expect, type Page } from "@playwright/test";
 import { openAdvanced, reviewToml, row, showSignIn } from "./wizard-helpers";
-import { expandGroup, pickRowMenu, MANAGE_WITH_CONFIG, savedConfig } from "./grid-helpers";
+import {
+  fillConfigEditor,
+  expandGroup,
+  pickRowMenu,
+  gotoManageWithConfig,
+  savedConfig,
+  expectSyncEverything,
+  SAVE_ANSWERED,
+} from "./grid-helpers";
 import { probeAsk, probeDone, reportFor, type ProbeAsk } from "./probe-stub";
 
 const wizard = (page: Page) => page.getByRole("dialog");
@@ -149,8 +157,8 @@ async function stubBackend(page: Page) {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
 }
 
 /// Opens the account box's list and picks a stored name from it.
@@ -184,9 +192,9 @@ test.beforeEach(async ({ page, request }) => {
 test.afterEach(async ({ page }) => {
   if (!original) return;
   await openManager(page);
-  await page.locator(".m2-editor").fill(original);
+  await fillConfigEditor(page, original);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 });
 
 test("Gmail and Fastmail are separate tiles over one step type", async ({ page }) => {
@@ -313,10 +321,10 @@ test("the render filter is offered folders, never flags", async ({ page }) => {
 
   await tick(page, "Render only these labels", "Inbox");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Bridge mail.")).toBeVisible();
+  await expect(page.getByText("Added Bridge mail.")).toBeVisible({ timeout: SAVE_ANSWERED });
   await expandGroup(page, "bridge-mail");
   await expect(
-    page.locator('.tg-grid .slick-row:not([data-pinned])[data-key="bridge-mail/render_markdown"]'),
+    page.locator('.tg-grid .slick-row[data-key="bridge-mail/render_markdown"]'),
   ).toBeVisible();
   // The outlink is a preset: a Gmail source's webmail links are
   // Gmail's, and there is no second answer to ask about.
@@ -325,7 +333,7 @@ test("the render filter is offered folders, never flags", async ({ page }) => {
   // ...and it landed on the render step, not the ingest step.
   const text = await page.locator(".m2-editor").inputValue();
   expect(text.indexOf("only_render_labels")).toBeGreaterThan(
-    text.indexOf('function = "render_markdown"'),
+    text.indexOf('id = "bridge-mail/render_markdown"'),
   );
 });
 
@@ -370,13 +378,13 @@ test("the account follows the login, not the box", async ({ page }) => {
   let connectBody: { ephemeral_browser?: boolean } | null = null;
   await page.route("**/api/latchkey/fastmail/connect", (route) => {
     connectBody = route.request().postDataJSON();
-    return route.fulfill({ json: { id: "c1", status: "running", account: null, output: "" } });
+    return route.fulfill({ json: { id: "c1", status: "running", account: null, detail: "" } });
   });
   // What `auth browser` reports for an OAuth service: a different
   // address from the one selected above, because that is who signed in.
   await page.route("**/api/latchkey/connect/c1/status", (route) =>
     route.fulfill({
-      json: { id: "c1", status: "ok", account: "crusher@enterprise.gov", output: "Done." },
+      json: { id: "c1", status: "ok", account: "crusher@enterprise.gov", detail: "" },
     }),
   );
 
@@ -395,7 +403,7 @@ test("an existing source reopens on the form that wrote it", async ({ page }) =>
   await pickTile(page, "fastmail", "Copy a Fastmail mailbox over JMAP.");
   await field(page, "Name").fill("Personal mail");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
-  await expect(page.getByText("Added Personal mail.")).toBeVisible();
+  await expect(page.getByText("Added Personal mail.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // Not "Email (mbox or JMAP)": the ingest step's own params say
   // which variant it is, and a preset with no field — on either step —
@@ -404,9 +412,7 @@ test("an existing source reopens on the form that wrote it", async ({ page }) =>
   await expandGroup(page, "personal-mail");
   await pickRowMenu(
     page,
-    page.locator(
-      '.tg-grid .slick-row:not([data-pinned])[data-key="personal-mail/render_markdown"]',
-    ),
+    page.locator('.tg-grid .slick-row[data-key="personal-mail/render_markdown"]'),
     "Edit settings…",
     wizard(page),
   );

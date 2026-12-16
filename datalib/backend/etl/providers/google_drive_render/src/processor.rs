@@ -1,4 +1,4 @@
-//! The render wave for the google_drive source: its planner and the
+//! The render step for the google_drive source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use std::path::Path;
@@ -6,12 +6,21 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
+use datalib_etl_contact_common::{
+    account_directory, emit_directory, Account, AccountIds, ContactRenderProfile,
+    PEOPLE_RENDER_UNIT,
+};
+use datalib_etl_google_drive::ingest::schema_raw::{DATA_TABLES, DRIVES, FILES, FOLDERS};
 use datalib_etl_google_drive::ingest::{db_path_for, RawDb};
 use datalib_etl_google_drive_config::GoogleDriveRenderConfig;
-use datalib_etl_render::inputs::{Bucket, Inputs};
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::inputs::{Inputs, RenderUnit};
+use datalib_etl_render::pages::RenderUnitPages;
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 
-use crate::render::{render_doc, DocInput, RENDER_VERSION};
+use crate::render::{render_file, FileInput, RENDER_VERSION, SOURCE_LABEL};
 use crate::{ids, store};
 
 pub fn plan_render(
@@ -35,14 +44,16 @@ impl SourceRender for GoogleDriveRender {
         RENDER_VERSION
     }
 
-    /// A fetch problem names a file by its id; it belongs on that file's
-    /// document.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        (table == "files").then(|| ids::file(source_id, id).uuid)
-    }
-
-    fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {
-        (table == "files").then(|| (ids::KIND_FILE, id.to_string()))
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        // Each table but `folders` and `drives` keys its rows by the
+        // file's id, alone or before a `#`.
+        let file = id.split('#').next().unwrap_or(id);
+        match table {
+            FOLDERS => vec![ids::folder(source_id, id).into()],
+            DRIVES => vec![ids::drive(source_id, id).into()],
+            t if DATA_TABLES.contains(&t) => vec![ids::file(source_id, file).into()],
+            _ => Vec::new(),
+        }
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -51,14 +62,15 @@ impl SourceRender for GoogleDriveRender {
             return Ok("no store yet".to_string());
         }
         // On this thread rather than as part of the `Send` future
-        // `async_trait` builds: the blob loader's future is not one rustc
-        // can prove `Send` for every lifetime.
+        // `async_trait` builds: the store's loader's future is not one
+        // rustc can prove `Send` for every lifetime.
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
                 let Some(db) = RawDb::open_reader(&db_path, ctx.raw_range().pin).await? else {
                     return Ok("nothing committed yet".to_string());
                 };
-                let result = render_all(&db, ctx).await;
+                let blob_step = datalib_etl::blob_cas::step_of_tree(raw_path);
+                let result = render_all(&db, ctx, &blob_step).await;
                 db.close().await;
                 result
             })
@@ -66,58 +78,114 @@ impl SourceRender for GoogleDriveRender {
     }
 }
 
-async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
+/// The render unit every folder and drive is emitted under. Which folders
+/// a file is in comes from all of these, so a change to any names it.
+const FOLDERS_RENDER_UNIT: &str = "folders";
+const FOLDERS_READ: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
+
+/// The account's card under the source's `People`. Any file may name
+/// the account, so the card reads every listing entry.
+fn emit_people(ctx: &RenderCtx<'_>, account: Option<&Account>) -> Result<()> {
+    emit_directory(
+        ctx,
+        &Containers {
+            render_unit_key: PEOPLE_RENDER_UNIT,
+            reads: &[FILES],
+            provider: Provider::GoogleDrive,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        &ContactRenderProfile {
+            provider: Provider::GoogleDrive,
+            source_label: SOURCE_LABEL.to_string(),
+            contact_kind: datalib_etl_contact_common::kinds::CONTACT,
+            contact_entity_kind: ids::KIND_USER,
+            render_version: RENDER_VERSION,
+        },
+        || {
+            Ok(account_directory(account, ctx.name, |handle| AccountIds {
+                people: ids::people(ctx.name).uuid,
+                card: ids::user(ctx.name, handle.as_str()).uuid,
+            }))
+        },
+    )
+}
+
+/// The folders and the account's card, then the files a page at a time,
+/// each page's render units declared before the next is read.
+async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;
-    let mut work: Vec<(String, store::Capture)> = listing
-        .captures
-        .iter()
-        .map(|(file, capture)| (file.clone(), capture.clone()))
+    ctx.progress
+        .set_length(Some(listing.documents.len() as u64));
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: FOLDERS_RENDER_UNIT,
+            reads: FOLDERS_READ,
+            provider: Provider::GoogleDrive,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        || Ok(listing.places.containers(ctx.name, &listing.all_documents)),
+    )?;
+    emit_people(ctx, store::account(db).await?.as_ref())?;
+    let mut rendered = 0;
+    let mut pages = RenderUnitPages::listed(
+        listing.documents.iter().cloned(),
+        ctx.page_size.render_units,
+    );
+    while let Some(files) = pages.next(db.pool()).await? {
+        let page = store::load_page(db, &files).await?;
+        let mut render_units: Vec<RenderUnit> = Vec::with_capacity(files.len());
+        for file_id in files {
+            ctx.progress.inc(1);
+            let (Some(entry), Some(capture)) =
+                (page.entries.get(&file_id), page.captures.get(&file_id))
+            else {
+                anyhow::bail!("{file_id} is a captured file at this commit and read without its entry or capture");
+            };
+            let native = store::native(db, &file_id, capture).await?;
+            let inputs = Inputs::default();
+            let comments: &[(String, serde_json::Value)] =
+                page.comments.get(&file_id).map_or(&[], Vec::as_slice);
+            let md = render_file(
+                ctx.name,
+                &FileInput {
+                    file_id: &file_id,
+                    entry,
+                    capture,
+                    native: native.as_ref(),
+                    blob_step,
+                    comments,
+                    places: &listing.places,
+                },
+                &inputs,
+            )?;
+            ctx.emit_doc(md)
+                .with_context(|| format!("store the document for {file_id}"))?;
+            render_units.push(RenderUnit {
+                key: file_id,
+                inputs: inputs.declared(),
+            });
+        }
+        ctx.declare_render_units(&render_units)?;
+        rendered += render_units.len();
+    }
+    let unrendered: Vec<_> = listing
+        .unrendered_row(ctx.name, RENDER_VERSION)
+        .into_iter()
         .collect();
-    work.sort_by(|a, b| a.0.cmp(&b.0));
-    ctx.progress.set_length(Some(listing.docs.len() as u64));
-
-    let mut buckets: Vec<Bucket> = Vec::new();
-    for (file_id, capture) in work {
-        ctx.progress.inc(1);
-        let native = store::native(db, &capture).await?;
-        let images = store::images(db, &capture).await?;
-        let inputs = Inputs::default();
-        let comments: &[(String, serde_json::Value)] = match listing.comments.get(&file_id) {
-            Some(c) => c,
-            None => &[],
-        };
-        let md = render_doc(
-            ctx.root,
-            ctx.name,
-            &DocInput {
-                file_id: &file_id,
-                entry: &listing.docs[&file_id],
-                capture: &capture,
-                native: native.as_ref(),
-                images: &images,
-                comments,
-            },
-            &inputs,
-        )?;
-        ctx.emit_doc(md)
-            .with_context(|| format!("store the document for {file_id}"))?;
-        buckets.push(Bucket {
-            key: file_id,
-            inputs: inputs.declared(),
-        });
+    ctx.report_entity_problems(
+        &ReadScope::Whole(vec![crate::store::UNRENDERED]),
+        &unrendered,
+    )?;
+    // A file that does not render, or one with no capture, renders nothing,
+    // and is excluded so that whatever document it had is deleted.
+    for id in &listing.others {
+        ctx.exclude_render_unit(id)?;
     }
-    // A file that is not a Doc, or a Doc with no capture, renders nothing
-    // and is known to: whatever document it had goes.
-    let no_capture = listing
-        .docs
-        .keys()
-        .filter(|id| !listing.captures.contains_key(*id));
-    for id in listing.others.iter().chain(no_capture) {
-        ctx.exclude_bucket(id)?;
-    }
-    // A file whose listing entry is gone: its document goes once its rows
-    // have, which the driver reads from the diff.
+    // A file whose listing entry is gone: its document is deleted once its
+    // raw rows are, which the driver reads from the diff.
     let gone: Vec<&String> = listing
         .render
         .iter()
@@ -125,7 +193,8 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>) -> Result<String> {
         .filter(|id| !listing.listed.contains(*id))
         .collect();
     ctx.declare_empty(gone.iter().map(|s| s.as_str()))?;
-    let rendered = buckets.len();
-    ctx.finish(&buckets, head.as_deref())?;
-    Ok(format!("rendered {rendered} Doc(s)"))
+    if let Some(head) = &head {
+        ctx.consumed(head);
+    }
+    Ok(format!("rendered {rendered} file(s)"))
 }

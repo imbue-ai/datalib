@@ -15,6 +15,7 @@ use std::time::Duration;
 use datalib_runs::StorePart;
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::Serialize;
+use strum::VariantArray;
 use tokio::sync::broadcast;
 use tokio::time::Instant;
 
@@ -27,11 +28,12 @@ pub const HEARTBEAT: Duration = Duration::from_secs(10);
 pub struct Timing {
     /// How long to hold a burst of filesystem events before publishing.
     pub debounce: Duration,
-    /// The least time between two `manage.rows` frames. While a step runs
-    /// the runner records its progress several times a second, and every
-    /// frame is a refetch by every Manage card open; a row redrawn once a
-    /// second is live enough.
-    pub manage_rows_every: Duration,
+    /// The least time between two frames of a dataset that carries a
+    /// step's progress (`manage.rows`, `requests`). While a step runs the
+    /// runner records its progress several times a second, and every frame
+    /// is a refetch by every reader holding the stream; once a second is
+    /// live enough.
+    pub progress_every: Duration,
     pub heartbeat: Duration,
 }
 
@@ -39,7 +41,7 @@ impl Default for Timing {
     fn default() -> Self {
         Timing {
             debounce: Duration::from_millis(300),
-            manage_rows_every: Duration::from_secs(1),
+            progress_every: Duration::from_secs(1),
             heartbeat: HEARTBEAT,
         }
     }
@@ -61,10 +63,10 @@ async fn until(at: Option<Instant>) {
     }
 }
 
-/// A dataset the UI fetches, named by what serves it. A card subscribes
-/// to the ones it reads and refetches those; a change to anything else
-/// never reaches it. The UI's `LiveTable` is generated from it
-/// (`ui_mirror.rs`).
+/// A dataset a reader fetches, named by the route that serves it. A card
+/// subscribes to the ones it reads and refetches those, and so does an
+/// app built on datalib; a change to anything else never reaches it. The
+/// UI's `LiveTable` is generated from it (`ui_mirror.rs`).
 #[derive(
     Debug,
     Clone,
@@ -78,12 +80,12 @@ async fn until(at: Option<Instant>) {
     strum::VariantArray,
 )]
 pub enum Table {
-    /// `GET /api/dag`: the loop's record, in `system/supervisor.sqlite`,
+    /// `GET /api/dag`: the loop's store, `system/supervisor.sqlite`,
     /// written on every step state change, whoever runs the loop.
     #[serde(rename = "dag")]
     #[strum(serialize = "dag")]
     Dag,
-    /// `GET /api/manage/rows`: the join over the config, the record,
+    /// `GET /api/manage/rows`: the join over the config, the loop's store,
     /// the run store's runs, steps, metrics and the run's own log
     /// lines, and the storage samples. Not the server's log lines: a
     /// row never reads those, and a refetch that logged a line would
@@ -95,6 +97,12 @@ pub enum Table {
     #[serde(rename = "runs")]
     #[strum(serialize = "runs")]
     Runs,
+    /// `GET /api/requests` and `GET /api/requests/{id}`: the loop's
+    /// store and each step's progress in its current run. What an app
+    /// waiting on the sync it asked for reads again.
+    #[serde(rename = "requests")]
+    #[strum(serialize = "requests")]
+    Requests,
     /// `GET /api/processes`: a process started or ended — a step's new
     /// attempt, a runner, a page. Not a step's progress, which moves
     /// several times a second while it runs.
@@ -116,8 +124,8 @@ pub enum Table {
     #[strum(serialize = "disk")]
     Disk,
     /// What a person curated: a store under `datalib_curated/` (the
-    /// contacts app's) published a new commit. A draft's autosave is no
-    /// commit, so it sends none.
+    /// contacts app's, the problem mutes) published a new commit. A
+    /// draft's autosave is no commit, so it sends none.
     #[serde(rename = "curated")]
     #[strum(serialize = "curated")]
     Curated,
@@ -144,19 +152,26 @@ pub enum RootEvent {
     /// A component appeared, changed or vanished under
     /// `system/frontend/`.
     FrontendChanged,
-    /// The grid index (`unified_document_index/grid_index/db.doltlite_db`) has a
-    /// new HEAD. Under streaming that happens many times per sync -- a
-    /// `grid_index` pass per checkpoint -- and it is how rows reach the
-    /// grid while the download that produced them is still running. The
-    /// commit, not the file: the applet reads at HEAD, so a write that
-    /// has not committed is not something a reader can fetch yet.
+    /// The grid index
+    /// (`unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`)
+    /// has a new generation. The index step raises it once per transaction
+    /// that changes what a reader sees: one for each source whose rows it
+    /// changed, one for each source no longer among its inputs, and one
+    /// for the people the search terms name when any of those happened
+    /// (`etl/render/src/grid_index.rs`). Under streaming the step runs
+    /// again as the renders before it seal, so this happens many times per
+    /// sync, and it is how rows reach the grid while the download that
+    /// produced them is still running. The generation, not the file: a write in a transaction that has
+    /// not committed is not something a reader can fetch yet.
     IndexChanged,
     /// The time-series index
     /// (`unified_time_series_index/time_series_index/time_series.doltlite_db`)
     /// has a new HEAD: the time series, or their points, moved.
     TimeSeriesIndexChanged,
-    /// The launch's migrate pass moved: `/api/config`'s `upgrade` is new.
-    UpgradeChanged,
+    /// The loop's store moved, which the prepare pass, a compaction or
+    /// collection (freeing disk space) and the steps left to re-run are
+    /// all read from: `/api/config`'s `upgrade` or `compaction` may be new.
+    PassChanged,
     /// Nothing changed; the stream is open. See [`HEARTBEAT`].
     Heartbeat,
 }
@@ -188,8 +203,8 @@ pub type RootTx = broadcast::Sender<RootFrame>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Moved {
     Config,
-    /// The loop's record and its mailbox, `system/supervisor.sqlite`:
-    /// heard by [`watch_record`], not seen by the filesystem.
+    /// The loop's store, `system/supervisor.sqlite`: heard by
+    /// [`watch_supervisor_store`], not seen by the filesystem.
     Supervisor,
     RunStore,
     Frontend,
@@ -229,7 +244,7 @@ fn classify(root: &Path, path: &Path) -> Option<Moved> {
     {
         return Some(Moved::RunStore);
     }
-    if path.parent() == Some(datalib_core::layout::grid_index_dir(root).as_path())
+    if path.parent() == Some(datalib_core::layout::index_step_dir(root).as_path())
         && name.starts_with(datalib_core::layout::GRID_DB)
     {
         return Some(Moved::GridIndex);
@@ -252,9 +267,9 @@ const STORE_SUFFIX: &str = ".doltlite_db";
 /// The datasets a part of the run store feeds.
 fn tables_of(part: StorePart) -> &'static [Table] {
     match part {
-        StorePart::Runs | StorePart::StepRuns => &[Table::Runs, Table::ManageRows],
-        StorePart::Metrics => &[Table::ManageRows],
-        StorePart::RunLog => &[Table::Log, Table::ManageRows],
+        StorePart::Invocations => &[Table::Runs, Table::ManageRows, Table::Requests],
+        StorePart::Metrics => &[Table::ManageRows, Table::Requests],
+        StorePart::InvocationLog => &[Table::Log, Table::ManageRows],
         StorePart::ProcessLog => &[Table::Log],
         StorePart::Processes => &[Table::Processes],
     }
@@ -264,6 +279,15 @@ fn tables_of(part: StorePart) -> &'static [Table] {
 /// write counters. `seen` is updated in place. A store that was
 /// replaced — a schema bump remakes the file — reads as every part
 /// moving, which is right: everything a reader held is gone.
+/// The run store's write counters; `None`, said in the log, when they
+/// could not be read.
+async fn run_store_versions(root: &Path) -> Option<BTreeMap<StorePart, i64>> {
+    datalib_runs::versions(root)
+        .await
+        .inspect_err(|e| tracing::warn!("read the run store's write counters: {e:#}"))
+        .ok()
+}
+
 fn moved_parts(
     now: &BTreeMap<StorePart, i64>,
     seen: &mut BTreeMap<StorePart, i64>,
@@ -282,44 +306,23 @@ fn moved_parts(
 struct Seen {
     /// The run store's write counters as of the last burst.
     runs: BTreeMap<StorePart, i64>,
-    /// The grid index's HEAD as of the last burst.
+    /// The grid index's generation as of the last burst.
     index_head: Option<String>,
     /// The time-series index's HEAD as of the last burst.
     time_series_head: Option<String>,
     /// Each curated store's `main` as of the last burst.
     curated_heads: BTreeMap<PathBuf, String>,
-    /// The last log line read for its chain.
-    log_seq: i64,
 }
 
 impl Seen {
     async fn now(root: &Path) -> Seen {
         Seen {
-            runs: datalib_runs::versions(root).await,
+            runs: run_store_versions(root).await.unwrap_or_default(),
             index_head: index_head(root).await.unwrap_or(None),
             time_series_head: time_series_head(root).await.unwrap_or(None),
             curated_heads: curated_heads(root).await,
-            log_seq: datalib_runs::last_log_seq(root).await,
         }
     }
-}
-
-/// More server lines than this in one burst is not a page echoing
-/// itself, and not worth reading to find out.
-const CHAIN_READ_LIMIT: i64 = 500;
-
-/// The chain the server's own new lines continue, and the cursor moved
-/// past them.
-async fn server_log_chain(root: &Path, seen: &mut Seen) -> Option<u32> {
-    let lines = datalib_runs::process_log_after(root, seen.log_seq, CHAIN_READ_LIMIT).await;
-    if lines.len() as i64 >= CHAIN_READ_LIMIT {
-        seen.log_seq = datalib_runs::last_log_seq(root).await;
-        return None;
-    }
-    if let Some(last) = lines.last() {
-        seen.log_seq = last.seq;
-    }
-    crate::loop_guard::burst_chain(&lines)
 }
 
 /// A burst's frames. What moved outside the server's own log goes out
@@ -347,8 +350,8 @@ fn frames(
 fn min_interval(event: RootEvent, timing: &Timing) -> Option<Duration> {
     match event {
         RootEvent::TableChanged {
-            table: Table::ManageRows,
-        } => Some(timing.manage_rows_every),
+            table: Table::ManageRows | Table::Requests,
+        } => Some(timing.progress_every),
         _ => None,
     }
 }
@@ -425,14 +428,20 @@ fn merge_chain(a: Option<u32>, b: Option<u32>) -> Option<u32> {
     Some(a?.max(b?))
 }
 
-/// The grid index's HEAD, or `None` when there is no store or nothing
-/// committed in it; `Err` when there is a store and its head could not be
-/// read, which says nothing about whether it moved. Opened read-only for
-/// the look and closed again: a handle held across a rebuild would point
-/// at a file that is gone. A read-only open beside the live `grid_index`
-/// writer is measured safe by `doltlite_two_process_test`.
+/// The grid index's generation, or `None` when there is no index or its
+/// writer has yet to make the row; `Err` when there is an index and its
+/// generation could not be read, which says nothing about whether it
+/// moved. Opened read-only for the look and closed again: a handle held
+/// across a rebuild would point at a file that is gone.
 async fn index_head(root: &Path) -> anyhow::Result<Option<String>> {
-    store_head(&datalib_core::layout::grid_index_db(root)).await
+    let path = datalib_core::layout::grid_index_db(root);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let pool = datalib_pin::open_reader(&path).await?;
+    let generation = datalib_pin::generation(&pool).await;
+    pool.close().await;
+    Ok(generation?)
 }
 
 async fn time_series_head(root: &Path) -> anyhow::Result<Option<String>> {
@@ -508,7 +517,12 @@ fn curated_moved(now: BTreeMap<PathBuf, String>, seen: &mut BTreeMap<PathBuf, St
 }
 
 /// The frames one debounced burst of file moves becomes.
-async fn expand(root: &Path, moved: &HashSet<Moved>, seen: &mut Seen) -> HashSet<RootFrame> {
+async fn expand(
+    root: &Path,
+    moved: &HashSet<Moved>,
+    seen: &mut Seen,
+    echoes: &crate::loop_guard::Echoes,
+) -> HashSet<RootFrame> {
     let mut out = HashSet::new();
     let mut server_log = HashSet::new();
     let table = |t: Table| RootEvent::TableChanged { table: t };
@@ -518,13 +532,27 @@ async fn expand(root: &Path, moved: &HashSet<Moved>, seen: &mut Seen) -> HashSet
                 out.insert(RootEvent::ConfigChanged);
                 out.insert(table(Table::Dag));
                 out.insert(table(Table::ManageRows));
+                out.insert(table(Table::Requests));
             }
+            // A request opening or closing is a run starting or ending in
+            // the Runs list.
             Moved::Supervisor => {
                 out.insert(table(Table::Dag));
                 out.insert(table(Table::ManageRows));
+                out.insert(table(Table::Requests));
+                out.insert(table(Table::Runs));
+                out.insert(RootEvent::PassChanged);
             }
             Moved::RunStore => {
-                for part in moved_parts(&datalib_runs::versions(root).await, &mut seen.runs) {
+                let parts = match run_store_versions(root).await {
+                    Some(now) => moved_parts(&now, &mut seen.runs),
+                    // Every reader asks again, and says what it could not read.
+                    None => {
+                        seen.runs.clear();
+                        StorePart::VARIANTS.to_vec()
+                    }
+                };
+                for part in parts {
                     let into = if part == StorePart::ProcessLog {
                         &mut server_log
                     } else {
@@ -540,6 +568,9 @@ async fn expand(root: &Path, moved: &HashSet<Moved>, seen: &mut Seen) -> HashSet
                 Ok(head) if head != seen.index_head => {
                     seen.index_head = head;
                     out.insert(RootEvent::IndexChanged);
+                    // A row's count leaves out the muted problems the
+                    // index holds, which this may have changed.
+                    out.insert(table(Table::ManageRows));
                 }
                 Ok(_) => {}
                 Err(e) => tracing::debug!("watch: the grid index's head is unreadable now: {e:#}"),
@@ -557,6 +588,8 @@ async fn expand(root: &Path, moved: &HashSet<Moved>, seen: &mut Seen) -> HashSet
             Moved::Curated => {
                 if curated_moved(curated_heads(root).await, &mut seen.curated_heads) {
                     out.insert(table(Table::Curated));
+                    // The mutes store is curated, and a mute moves a count.
+                    out.insert(table(Table::ManageRows));
                 }
             }
             Moved::Ready => {}
@@ -565,13 +598,13 @@ async fn expand(root: &Path, moved: &HashSet<Moved>, seen: &mut Seen) -> HashSet
     let chain = if server_log.is_empty() {
         None
     } else {
-        server_log_chain(root, seen).await
+        echoes.take()
     };
     frames(out, server_log, chain)
 }
 
 /// Resolves once the watch reports: its watcher has delivered its own
-/// marker and the loop's record is being listened to. Never, if the
+/// marker and it listens for the loop store's announcements. Never, if the
 /// watcher could not be made (which it logs).
 pub struct Ready(tokio::sync::oneshot::Receiver<()>);
 
@@ -583,12 +616,12 @@ impl Ready {
     }
 }
 
-pub fn spawn(root: PathBuf, tx: RootTx) -> Nudge {
-    start(root, tx, Timing::default(), Ears::Os).2
+pub fn spawn(root: PathBuf, tx: RootTx, echoes: crate::loop_guard::Echoes) -> Nudge {
+    start(root, tx, Timing::default(), Ears::Os, echoes).2
 }
 
 pub fn spawn_with(root: PathBuf, tx: RootTx, timing: Timing) -> Ready {
-    start(root, tx, timing, Ears::Os).0
+    start(root, tx, timing, Ears::Os, Default::default()).0
 }
 
 /// Tells the watch that something may have published a commit the
@@ -608,8 +641,9 @@ impl Nudge {
         let _ = self.0.send(Moved::Curated);
     }
 
-    /// A run-store writer in this process wrote: the server's own log,
-    /// or the loop's runs (`datalib_runs::after_every_write`).
+    /// A run-store writer wrote: the server's own log
+    /// (`datalib_runs::after_every_write`), or the runner, as its
+    /// `run_store_written` event says.
     pub fn the_run_store_moved(&self) {
         let _ = self.0.send(Moved::RunStore);
     }
@@ -621,8 +655,13 @@ impl Nudge {
 /// frame) is then tested without depending on when, or whether, the OS
 /// delivers it; fseventsd has held events back for over a minute on a
 /// busy disk.
-pub fn spawn_fed(root: PathBuf, tx: RootTx, timing: Timing) -> (Ready, Feed) {
-    let (ready, feed, _) = start(root, tx, timing, Ears::Fed);
+pub fn spawn_fed(
+    root: PathBuf,
+    tx: RootTx,
+    timing: Timing,
+    echoes: crate::loop_guard::Echoes,
+) -> (Ready, Feed) {
+    let (ready, feed, _) = start(root, tx, timing, Ears::Fed, echoes);
     (ready, feed.expect("a fed watch has a feed"))
 }
 
@@ -638,7 +677,6 @@ enum Ears {
 /// Tells a [`spawn_fed`] watch that a file moved.
 pub struct Feed {
     root: PathBuf,
-    listeners: PathBuf,
     raw_tx: tokio::sync::mpsc::UnboundedSender<Moved>,
 }
 
@@ -657,24 +695,39 @@ impl Feed {
             _ => path.to_path_buf(),
         };
         if let Some(moved) = classify(&self.root, &resolved) {
-            hear(moved, &self.listeners, &self.raw_tx);
+            hear(moved, &self.root, &self.raw_tx);
         }
     }
 }
 
+/// Announce to the loop, which re-reads its config when told to, that the
+/// config under `root` changed. Every function here that writes the config
+/// calls this: the OS can report a write late, or never.
+pub(crate) fn announce_config(root: &Path) {
+    use datalib_supervisor_store::announce::{
+        announce, listeners_dir, CONFIG_CHANGED, FROM_SERVER,
+    };
+    announce(&listeners_dir(root), FROM_SERVER, CONFIG_CHANGED);
+}
+
 /// One move heard, from the OS or a [`Feed`]. A config change is also
-/// announced to the loop, which re-reads its config when told to.
-fn hear(moved: Moved, listeners: &Path, raw_tx: &tokio::sync::mpsc::UnboundedSender<Moved>) {
+/// announced to the loop: it may be someone else's write.
+fn hear(moved: Moved, root: &Path, raw_tx: &tokio::sync::mpsc::UnboundedSender<Moved>) {
     if moved == Moved::Config {
-        use datalib_dag::supervisor::announce::{announce, CONFIG_CHANGED, FROM_SERVER};
-        announce(listeners, FROM_SERVER, CONFIG_CHANGED);
+        announce_config(root);
     }
     let _ = raw_tx.send(moved);
 }
 
 type MakeWatcher = Box<dyn Fn() -> notify::Result<notify::RecommendedWatcher> + Send>;
 
-fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Option<Feed>, Nudge) {
+fn start(
+    root: PathBuf,
+    tx: RootTx,
+    timing: Timing,
+    ears: Ears,
+    echoes: crate::loop_guard::Echoes,
+) -> (Ready, Option<Feed>, Nudge) {
     let (ready_tx, ready) = tokio::sync::oneshot::channel();
     let heartbeat_tx = tx.clone();
     tokio::spawn(async move {
@@ -705,10 +758,10 @@ fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Optio
     let system = std::fs::canonicalize(&system).unwrap_or(system);
     let frontend = std::fs::canonicalize(&frontend).unwrap_or(frontend);
     let runs = std::fs::canonicalize(&runs).unwrap_or(runs);
-    // Not created here: `unified_document_index/` belongs to the steps and the
+    // Not created here: `unified_grid_and_search_index/` belongs to the steps and the
     // applet, and a root that has never synced has none. Watched once it
     // exists — see the debounce loop below.
-    let grid_index = datalib_core::layout::grid_index_dir(&root);
+    let index_step_dir = datalib_core::layout::index_step_dir(&root);
     let time_series_index = time_series_index_dir(&root);
     // Likewise `datalib_curated/`, which exists once an app made it; its
     // own watcher is recursive, since each app keeps a directory of its
@@ -720,8 +773,11 @@ fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Optio
     let (raw_tx, mut raw_rx) = tokio::sync::mpsc::unbounded_channel::<Moved>();
     let nudge = Nudge(raw_tx.clone());
     let (listening_tx, listening) = tokio::sync::oneshot::channel();
-    tokio::spawn(watch_record(root.clone(), raw_tx.clone(), listening_tx));
-    let listeners = datalib_dag::supervisor::announce::listeners_dir(&root);
+    tokio::spawn(watch_supervisor_store(
+        root.clone(),
+        raw_tx.clone(),
+        listening_tx,
+    ));
 
     let mut feed = None;
     let mut make_watcher: Option<MakeWatcher> = None;
@@ -733,14 +789,13 @@ fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Optio
         Ears::Fed => {
             feed = Some(Feed {
                 root: root.clone(),
-                listeners,
                 raw_tx,
             });
         }
         Ears::Os => {
             let make: MakeWatcher = {
                 let (root, raw_tx) = (root.clone(), raw_tx.clone());
-                Box::new(move || watcher_for(root.clone(), listeners.clone(), raw_tx.clone()))
+                Box::new(move || watcher_for(root.clone(), raw_tx.clone()))
             };
             let mut w = match make() {
                 Ok(w) => w,
@@ -766,7 +821,7 @@ fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Optio
                     tracing::warn!("watch: {} ({e})", dir.display());
                 }
             }
-            index_watcher = watch_dir(&grid_index, RecursiveMode::NonRecursive, &*make);
+            index_watcher = watch_dir(&index_step_dir, RecursiveMode::NonRecursive, &*make);
             time_series_watcher =
                 watch_dir(&time_series_index, RecursiveMode::NonRecursive, &*make);
             curated_watcher = watch_dir(&curated, RecursiveMode::Recursive, &*make);
@@ -844,7 +899,7 @@ fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Optio
             // does: on macOS every `watch` call restarts the watcher's
             // stream, and a restarted stream loses what lands meanwhile.
             if let (None, Some(make)) = (&index_watcher, &make_watcher) {
-                index_watcher = watch_dir(&grid_index, RecursiveMode::NonRecursive, &**make);
+                index_watcher = watch_dir(&index_step_dir, RecursiveMode::NonRecursive, &**make);
             }
             if let (None, Some(make)) = (&time_series_watcher, &make_watcher) {
                 time_series_watcher =
@@ -863,7 +918,7 @@ fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Optio
                 }
             }
             let now = Instant::now();
-            let fresh = expand(&root, &pending, &mut seen).await;
+            let fresh = expand(&root, &pending, &mut seen, &echoes).await;
             let mut sent: Vec<RootFrame> = fresh
                 .into_iter()
                 .filter_map(|f| throttle.offer(f, now))
@@ -880,7 +935,6 @@ fn start(root: PathBuf, tx: RootTx, timing: Timing, ears: Ears) -> (Ready, Optio
 /// A watcher reporting what [`classify`] names under `root`.
 fn watcher_for(
     root: PathBuf,
-    listeners: PathBuf,
     raw_tx: tokio::sync::mpsc::UnboundedSender<Moved>,
 ) -> notify::Result<notify::RecommendedWatcher> {
     notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -892,7 +946,7 @@ fn watcher_for(
             );
         }
         for moved in moved_by(&root, &ev) {
-            hear(moved, &listeners, &raw_tx);
+            hear(moved, &root, &raw_tx);
         }
     })
 }
@@ -936,17 +990,17 @@ fn watch_dir(
     Some(watcher)
 }
 
-/// The loop's record moves on a commit, and every commit to it is
+/// The loop's store moves on a commit, and every commit to it is
 /// announced; the filesystem would report writes, and none at all to a
 /// file already held open. The lock and the config have announcements of
-/// their own that are not the record moving.
-async fn watch_record(
+/// their own that are not the store moving.
+async fn watch_supervisor_store(
     root: PathBuf,
     moved: tokio::sync::mpsc::UnboundedSender<Moved>,
     listening: tokio::sync::oneshot::Sender<()>,
 ) {
-    use datalib_dag::supervisor::announce::{Listener, CONFIG_CHANGED, RUNNER_LOCK_RELEASED};
-    let store = match datalib_dag::supervisor::store::Store::open(&root).await {
+    use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED, RUNNER_LOCK_RELEASED};
+    let store = match datalib_supervisor_store::store::Store::open(&root).await {
         Ok(store) => store,
         Err(e) => {
             tracing::warn!(
@@ -972,8 +1026,9 @@ async fn watch_record(
 mod tests {
     use super::*;
 
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     #[test]
-    fn the_config_and_the_runner_record_are_told_apart() {
+    fn the_config_and_the_supervisor_store_are_told_apart() {
         let root = Path::new("/data");
         assert_eq!(
             classify(root, &root.join("config.toml")),
@@ -988,18 +1043,19 @@ mod tests {
             Some(Moved::Frontend)
         );
         assert_eq!(classify(root, &root.join("system/frontend")), None);
-        // A writer taking or releasing its lock is not the index moving.
         assert_eq!(
             classify(
                 root,
-                &root.join("unified_document_index/grid_index/db.doltlite_db.lock")
+                &root.join(
+                    "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite-wal"
+                )
             ),
-            None
+            Some(Moved::GridIndex)
         );
         assert_eq!(
             classify(
                 root,
-                &root.join("unified_document_index/grid_index/db.doltlite_db")
+                &root.join("unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite")
             ),
             Some(Moved::GridIndex)
         );
@@ -1087,7 +1143,7 @@ mod tests {
             table: Table::ManageRows,
         };
         let t0 = Instant::now();
-        let every = Timing::default().manage_rows_every;
+        let every = Timing::default().progress_every;
         let later = t0 + every;
         let mut throttle = Throttle::default();
         throttle.offer(rows.into(), t0);
@@ -1127,7 +1183,6 @@ mod tests {
     /// The wire spelling is what `ui/src/live.ts` switches on.
     #[test]
     fn table_names_agree_between_strum_and_serde() {
-        use strum::VariantArray;
         for &t in Table::VARIANTS {
             assert_eq!(
                 serde_json::to_string(&t).unwrap(),
@@ -1159,12 +1214,41 @@ mod tests {
         assert_eq!(seen, now, "the look is remembered");
 
         // A run's line is both a log line and an input to the rows.
-        let now = BTreeMap::from([(StorePart::ProcessLog, 4), (StorePart::RunLog, 1)]);
+        let now = BTreeMap::from([(StorePart::ProcessLog, 4), (StorePart::InvocationLog, 1)]);
         let tables: HashSet<Table> = moved_parts(&now, &mut seen)
             .into_iter()
             .flat_map(|p| tables_of(p).iter().copied())
             .collect();
         assert_eq!(tables, HashSet::from([Table::Log, Table::ManageRows]));
+    }
+
+    /// An app waiting on its own sync reads `GET /api/requests/{id}` again
+    /// on `requests`, so a step's progress moving must send one, as it
+    /// sends `manage.rows` to the Manage screen.
+    #[test]
+    fn a_progress_tick_wakes_the_requests() {
+        let mut seen = BTreeMap::from([(StorePart::Metrics, 7)]);
+        let now = BTreeMap::from([(StorePart::Metrics, 8)]);
+        let tables: HashSet<Table> = moved_parts(&now, &mut seen)
+            .into_iter()
+            .flat_map(|p| tables_of(p).iter().copied())
+            .collect();
+        assert!(tables.contains(&Table::Requests), "{tables:?}");
+    }
+
+    #[test]
+    fn requests_frames_are_throttled_like_the_manage_rows() {
+        let requests = RootFrame::from(RootEvent::TableChanged {
+            table: Table::Requests,
+        });
+        let t0 = Instant::now();
+        let mut throttle = Throttle::default();
+        assert_eq!(throttle.offer(requests, t0), Some(requests));
+        assert_eq!(throttle.offer(requests, t0), None);
+        assert_eq!(
+            throttle.next_due(),
+            Some(t0 + Timing::default().progress_every)
+        );
     }
 
     /// A step's progress tick is a `step_runs` write, about once a
@@ -1173,15 +1257,15 @@ mod tests {
     /// process starting or ending must.
     #[test]
     fn a_step_progress_tick_does_not_wake_the_process_list() {
-        let mut seen = BTreeMap::from([(StorePart::StepRuns, 3), (StorePart::Processes, 2)]);
-        let now = BTreeMap::from([(StorePart::StepRuns, 4), (StorePart::Processes, 2)]);
+        let mut seen = BTreeMap::from([(StorePart::Invocations, 3), (StorePart::Processes, 2)]);
+        let now = BTreeMap::from([(StorePart::Invocations, 4), (StorePart::Processes, 2)]);
         let tables: HashSet<Table> = moved_parts(&now, &mut seen)
             .into_iter()
             .flat_map(|p| tables_of(p).iter().copied())
             .collect();
         assert!(!tables.contains(&Table::Processes), "{tables:?}");
 
-        let now = BTreeMap::from([(StorePart::StepRuns, 4), (StorePart::Processes, 3)]);
+        let now = BTreeMap::from([(StorePart::Invocations, 4), (StorePart::Processes, 3)]);
         let tables: HashSet<Table> = moved_parts(&now, &mut seen)
             .into_iter()
             .flat_map(|p| tables_of(p).iter().copied())
@@ -1191,13 +1275,13 @@ mod tests {
 
     /// The reason the directory watch filters by name at all: `system/`
     /// holds stores no frame is about, and reporting their writes as
-    /// `DagChanged` would make every reader refetch the loop's record
+    /// `DagChanged` would make every reader refetch the loop's store
     /// for nothing.
     #[test]
-    fn the_stores_beside_the_runner_record_are_not_the_runner_record() {
+    fn the_stores_beside_the_supervisor_store_are_not_the_supervisor_store() {
         let root = Path::new("/data");
         for quiet in [
-            "system/feedback.doltlite_db",
+            "system/remote_media.doltlite_db",
             "system/disk_stats.sqlite",
             "system/disk_stats.sqlite-journal",
             "system/api-token",
@@ -1253,7 +1337,7 @@ mod tests {
     fn at_once() -> Timing {
         Timing {
             debounce: Duration::ZERO,
-            manage_rows_every: Duration::ZERO,
+            progress_every: Duration::ZERO,
             heartbeat: Duration::from_secs(3600),
         }
     }
@@ -1273,7 +1357,7 @@ mod tests {
     /// OS's own delivery is `tests/http_tests/watch_os.rs`'s business.
     async fn watching(root: &Path) -> (broadcast::Receiver<RootFrame>, Feed) {
         let (tx, rx) = broadcast::channel(1024);
-        let (ready, feed) = spawn_fed(root.to_path_buf(), tx, at_once());
+        let (ready, feed) = spawn_fed(root.to_path_buf(), tx, at_once(), Default::default());
         within("readiness", ready.wait()).await;
         (rx, feed)
     }
@@ -1327,9 +1411,9 @@ mod tests {
     /// it hears so.
     #[tokio::test]
     async fn an_external_config_write_reaches_a_subscriber_and_the_loop() {
-        use datalib_dag::supervisor::announce::{Listener, CONFIG_CHANGED};
+        use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
         let td = tempfile::tempdir().unwrap();
-        let store = datalib_dag::supervisor::store::Store::open(td.path())
+        let store = datalib_supervisor_store::store::Store::open(td.path())
             .await
             .unwrap();
         let mut the_loop = Listener::new(&store, "test");
@@ -1345,19 +1429,47 @@ mod tests {
         assert!(heard.iter().any(|l| l == CONFIG_CHANGED), "{heard:?}");
     }
 
-    /// The same for the loop's record, whoever runs the loop. The store is
+    /// The same for the loop's store, whoever runs the loop. The store is
     /// opened before the watch starts, as a running loop's is: its file
     /// appearing once is not what a subscriber needs to hear, its every
     /// commit is.
     #[tokio::test]
-    async fn a_terminal_loops_record_write_reaches_a_subscriber() {
+    async fn a_terminal_loops_supervisor_store_write_reaches_a_subscriber() {
         let td = tempfile::tempdir().unwrap();
-        let store = datalib_dag::supervisor::store::Store::open(td.path())
+        let store = datalib_supervisor_store::store::Store::open(td.path())
             .await
             .unwrap();
         let (mut rx, _feed) = watching(td.path()).await;
         store.turn_off("a/raw", "loop").await.unwrap();
-        until(&mut rx, RootEvent::TableChanged { table: Table::Dag }).await;
+        let requests = RootEvent::TableChanged {
+            table: Table::Requests,
+        };
+        let got = until(&mut rx, RootEvent::TableChanged { table: Table::Dag }).await;
+        if !got.contains(&requests) {
+            until(&mut rx, requests).await;
+        }
+    }
+
+    /// The toolbar's "to re-run" pill stayed after its step had run
+    /// again: the step's success cleared `needs_rerun` in the record, and
+    /// only a wipe's announcements told the page to read `/api/config`.
+    #[tokio::test]
+    async fn a_re_run_mark_clearing_tells_the_page_to_read_its_pass_again() {
+        let td = tempfile::tempdir().unwrap();
+        let store = datalib_supervisor_store::store::Store::open(td.path())
+            .await
+            .unwrap();
+        let unmarked = store.load_state().await.unwrap();
+        let mut marked = unmarked.clone();
+        marked
+            .steps
+            .entry("idx/index".into())
+            .or_default()
+            .needs_rerun = true;
+        store.save_state(&unmarked, &marked).await.unwrap();
+        let (mut rx, _feed) = watching(td.path()).await;
+        store.save_state(&marked, &unmarked).await.unwrap();
+        until(&mut rx, RootEvent::PassChanged).await;
     }
 
     /// A data root reached through a symlink still reports.
@@ -1456,25 +1568,59 @@ mod tests {
         until(&mut rx, RootEvent::TableChanged { table: Table::Log }).await;
     }
 
-    /// A commit to the grid index, the way the `grid_index` step makes
+    /// A commit to the grid index, the way the `unified_grid_and_search_index` step makes
     /// one: its own process, opening and closing the store around it.
     async fn write_index(db: &Path, id: i64, commit: bool) {
         let writer = datalib_core::store::open_pool(db).await.unwrap();
-        sqlx::query("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+        test_sql!("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+            .query()
             .execute(&writer)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO t VALUES (?)")
+        test_sql!("INSERT INTO t VALUES (?)")
+            .query()
             .bind(id)
             .execute(&writer)
             .await
             .unwrap();
         if commit {
-            let hash: Option<String> = sqlx::query_scalar("SELECT dolt_commit('-Am', 'rows')")
+            let hash: Option<String> = test_sql!("SELECT dolt_commit('-Am', 'rows')")
+                .query_scalar()
                 .fetch_one(&writer)
                 .await
                 .unwrap();
             hash.expect("doltlite linked");
+        }
+        writer.close().await;
+    }
+
+    /// The grid index's writer: a plain file whose transaction raises the
+    /// generation when `seal`, and writes a row without raising it when not.
+    async fn write_grid_index(db: &Path, id: i64, seal: bool) {
+        let writer = datalib_core::store::open_plain_pool(db).await.unwrap();
+        for sql in [
+            datalib_pin::GENERATION_DDL,
+            "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)",
+            "INSERT INTO store_generation VALUES (1, 'f', 0) ON CONFLICT (id) DO NOTHING",
+        ] {
+            Sql::dynamic(test_sql_id!(), sql)
+                .query()
+                .execute(&writer)
+                .await
+                .unwrap();
+        }
+        test_sql!("INSERT INTO t VALUES (?)")
+            .query()
+            .bind(id)
+            .execute(&writer)
+            .await
+            .unwrap();
+        if seal {
+            test_sql!("UPDATE store_generation SET generation = generation + 1")
+                .query()
+                .execute(&writer)
+                .await
+                .unwrap();
         }
         writer.close().await;
     }
@@ -1504,36 +1650,34 @@ mod tests {
         until(&mut rx, RootEvent::TimeSeriesIndexChanged).await;
     }
 
-    /// The grid index reports when its HEAD moves and not when its file
-    /// does. The step writes the file throughout a pass — the working set
-    /// lives in it — and commits once at the end; a grid told to refetch
-    /// on the writes would fetch the same HEAD again each time, and be
-    /// told nothing when the rows it can read actually changed.
+    /// The grid index reports when its generation moves and not when its
+    /// file does. The step writes the file throughout a run and raises
+    /// the generation only in a transaction that changed what a reader
+    /// sees; a grid told to refetch on every write would fetch the same
+    /// rows again each time.
     #[tokio::test]
-    async fn the_grid_index_reports_its_commits_and_not_its_writes() {
+    async fn the_grid_index_reports_its_seals_and_not_its_writes() {
         let td = tempfile::tempdir().unwrap();
-        // The applet creates the directory at boot, before the first
-        // pass; the watch is armed on it from the start here too.
+        // The applet creates the directory at boot, before the step
+        // first runs; the watch is armed on it from the start here too.
         let db = datalib_core::layout::grid_index_db(td.path());
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         let (mut rx, feed) = watching(td.path()).await;
 
-        // A store is born with a commit, so a first write moves the head
-        // twice; the barrier takes whatever it reported.
-        write_index(&db, 1, true).await;
+        write_grid_index(&db, 1, true).await;
         feed.moved(&db);
         until(&mut rx, RootEvent::IndexChanged).await;
         barrier(td.path(), &feed, &mut rx).await;
         for i in 100..110 {
-            write_index(&db, i, false).await;
+            write_grid_index(&db, i, false).await;
             feed.moved(&db);
         }
         let got = barrier(td.path(), &feed, &mut rx).await;
         assert!(
             !got.contains(&RootEvent::IndexChanged),
-            "a write the step has not committed was reported as an index change: {got:?}"
+            "a write that raised no generation was reported as an index change: {got:?}"
         );
-        write_index(&db, 200, true).await;
+        write_grid_index(&db, 200, true).await;
         feed.moved(&db);
         until(&mut rx, RootEvent::IndexChanged).await;
     }
@@ -1611,7 +1755,7 @@ mod tests {
         let db = datalib_core::layout::grid_index_db(td.path());
         std::fs::create_dir_all(db.parent().unwrap()).unwrap();
         let (mut rx, feed) = watching(td.path()).await;
-        write_index(&db, 1, true).await;
+        write_grid_index(&db, 1, true).await;
         feed.moved(&db);
         until(&mut rx, RootEvent::IndexChanged).await;
         barrier(td.path(), &feed, &mut rx).await;

@@ -38,7 +38,7 @@ defineProps<{ d: Dashboard }>();
         :src="iconUrl(doc.source_ref?.icon)!"
         alt=""
       />
-      <strong class="recent-title">{{ doc.conversation_name || doc.kind }}</strong>
+      <strong class="recent-title">{{ doc.name || doc.kind }}</strong>
       <span class="recent-snippet">{{ doc.snippet }}</span>
       <span class="muted">{{ d.when(doc.touched_at) }}</span>
     </div>

@@ -1,5 +1,5 @@
-//! Locate the Node runtime + npm package trees `latchkey` and `qmd` run
-//! from, so neither needs any Node/npm on the host. Three places, in
+//! Locate the Node runtime and the npm package tree `latchkey` runs
+//! from, so it needs no Node/npm on the host. Three places, in
 //! order: `$DATALIB_RUNTIME_DIR`; `runtime/` beside the binaries (the
 //! docker image, and the .app one level up); and the runtime a release
 //! tarball names in a manifest beside its binaries, which is fetched
@@ -8,12 +8,9 @@
 //! dependencies, on purpose); a binary that wants it installs a
 //! [`RuntimeFetcher`] through [`enable_fetch`].
 //!
-//! The `npx -y <pkg>@<v>` fallback is a supply-chain hole — only the
-//! top-level version is pinned, ~170 transitive packages float, and
-//! their install scripts run — so it is off unless [`ALLOW_NPX_ENV`] is
-//! set, and it announces itself on stderr when it fires.
+//! There is no other way to run a tool: no `npx` and no `latchkey` on the
+//! host's `PATH`, whose packages would be unpinned.
 
-use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,27 +19,44 @@ use std::sync::OnceLock;
 pub use crate::runtime_manifest::{AssetKind, Manifest, RuntimeAsset, MANIFEST_FILE};
 
 /// Relative path of the Node executable inside `runtime/`.
-const NODE_REL: &str = "node/bin/node";
+pub const NODE_REL: &str = "node/bin/node";
 
-/// Points at a staged `runtime/` tree, overriding the sibling lookup.
+/// Every bundled tool starts with this. Without it, any program running
+/// as the same user can send Node `SIGUSR1`, which opens its debugger on
+/// localhost, and read a running latchkey's decrypted sign-ins out of
+/// its memory (#1515). `scripts/latchkey-wrapper.sh` passes it too.
+const DISABLE_DEBUG_SIGNAL: &str = "--disable-sigusr1";
+
+/// Points at a staged `runtime/` tree, overriding the sibling lookup: for
+/// a checkout build, which has no runtime beside it, and for a test that
+/// stages one of its own. No install sets it, so a child is handed it only
+/// where `DATALIB_CHILD_ENV` names it.
 pub const RUNTIME_DIR_ENV: &str = "DATALIB_RUNTIME_DIR";
 
-/// Set to `1` to let a tool that has no staged tree run through
-/// `npx -y` from the live registry. A dev convenience, never a default.
-pub const ALLOW_NPX_ENV: &str = "DATALIB_ALLOW_NPX";
-
 /// Entry script of the `latchkey` npm package inside a staged tree (its
-/// package.json `bin` target), equivalent to what `npx latchkey` execs.
+/// package.json `bin` target): what the `latchkey` command runs.
 pub const LATCHKEY_ENTRY_REL: &str = "node_modules/latchkey/dist/src/cli.js";
 
-/// The ONE canonical latchkey version pin (see the qmd twin,
-/// `DEFAULT_QMD_VERSION` in [`crate::qmd`]): used for the `npx` fallback
-/// spec, as the key into the staged `runtime/latchkey/<version>/` tree,
-/// and re-exported by `datalib_etl_web::latchkey`.
+/// The ONE canonical latchkey version pin: the key into the staged
+/// `runtime/latchkey/<version>/` tree, re-exported by
+/// `datalib_etl_web::latchkey`.
 /// `scripts/stage_runtime.sh` greps this constant to decide
 /// what to stage — keep the `LATCHKEY_VERSION` name and string-literal
 /// shape.
-pub const LATCHKEY_VERSION: &str = "3.19.3";
+pub const LATCHKEY_VERSION: &str = "3.33.0";
+
+/// The Modal SDK pin: the staged `runtime/modal/<version>/` tree the
+/// `embed` step's Modal driver imports. `scripts/stage_runtime.sh` greps
+/// this constant, and `//tools:version_pins_test` holds it equal to
+/// `third-party/modal/runtime/package.json`.
+pub const MODAL_SDK_VERSION: &str = "0.12.0";
+
+/// The SDK's ES module entry inside `runtime/modal/<version>/`.
+pub const MODAL_SDK_ENTRY_REL: &str = "node_modules/modal/dist/index.js";
+
+/// Left unset, latchkey pings its own usage counter once a day from any run.
+/// `scripts/latchkey-wrapper.sh` sets it too, for a `latchkey` run by hand.
+pub const LATCHKEY_DISABLE_COUNTING: &str = "LATCHKEY_DISABLE_COUNTING";
 
 /// The latchkey invocation to show in user-facing instructions and
 /// error messages: the app-bundled launcher when present (the
@@ -61,7 +75,7 @@ pub fn latchkey_cli_hint() -> String {
             }
         }
     }
-    format!("npx -y latchkey@{LATCHKEY_VERSION}")
+    format!("{LATCHKEY_DISABLE_COUNTING}=1 npx -y latchkey@{LATCHKEY_VERSION}")
 }
 
 /// Single-quote `s` for POSIX shells unless it's plainly safe. Good
@@ -76,7 +90,23 @@ pub fn shell_quote(s: &str) -> String {
 
 /// Resolve the runtime root, or `None` when there is none to run from.
 pub fn runtime_root() -> Option<PathBuf> {
-    resolve_root().ok()
+    resolve_root(&RuntimeEnv::current()).ok()
+}
+
+/// What the resolver reads from the environment, read once per lookup: a
+/// test builds one rather than setting the variables on its process.
+#[derive(Debug, Clone, Default)]
+struct RuntimeEnv {
+    /// [`RUNTIME_DIR_ENV`].
+    runtime_dir: Option<PathBuf>,
+}
+
+impl RuntimeEnv {
+    fn current() -> Self {
+        RuntimeEnv {
+            runtime_dir: std::env::var_os(RUNTIME_DIR_ENV).map(PathBuf::from),
+        }
+    }
 }
 
 /// Where the lookup went and why it missed, for the error message.
@@ -108,9 +138,8 @@ pub enum FetchOutcome {
     Failed { asset: String, reason: String },
 }
 
-fn resolve_root() -> Result<PathBuf, Miss> {
-    if let Some(dir) = std::env::var_os(RUNTIME_DIR_ENV) {
-        let dir = PathBuf::from(dir);
+fn resolve_root(env: &RuntimeEnv) -> Result<PathBuf, Miss> {
+    if let Some(dir) = env.runtime_dir.clone() {
         // An explicitly-set override that doesn't exist is a
         // misconfiguration; still just miss (the caller reports where it
         // looked) but keep the check so we never return a dangling root.
@@ -180,7 +209,7 @@ pub fn manifest() -> Result<&'static Manifest, FetchOutcome> {
 }
 
 /// Where fetched runtimes live: `runtime/` in the machine cache
-/// ([`crate::cache`]), beside qmd's model cache. A cache directory rather
+/// ([`crate::cache`]). A cache directory rather
 /// than the data root so two roots on one machine share one copy and the
 /// `latchkey` launcher can find it with no data root in hand.
 pub fn runtime_cache_dir() -> Option<PathBuf> {
@@ -204,7 +233,7 @@ pub trait RuntimeFetcher: Send + Sync {
 static FETCHER: OnceLock<Box<dyn RuntimeFetcher>> = OnceLock::new();
 
 /// Let a miss fetch. Called once, early, by the binaries that run
-/// `qmd` or `latchkey` from a release tarball; a second call is
+/// `latchkey` from a release tarball; a second call is
 /// ignored. Must precede the first resolution: the result is cached.
 pub fn enable_fetch(fetcher: Box<dyn RuntimeFetcher>) {
     let _ = FETCHER.set(fetcher);
@@ -250,8 +279,7 @@ fn fetched_root() -> Result<&'static PathBuf, FetchOutcome> {
         .map_err(Clone::clone)
 }
 
-/// No staged tree holds `<kind>@<version>`, and the npx fallback is not
-/// enabled. The message says where the lookup went and how to fix it,
+/// No staged tree holds `<kind>@<version>`. The message says where the lookup went and how to fix it,
 /// because it is the first thing a tarball user sees when the runtime
 /// could not be fetched.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,27 +328,33 @@ impl fmt::Display for MissingRuntime {
         }
         write!(
             f,
-            ". Ship the `runtime/` tree beside the binaries (the .app and the \
-             docker image carry it; `scripts/stage_runtime.sh` builds one from \
-             a checkout), point {RUNTIME_DIR_ENV} at a staged tree, or set \
-             {ALLOW_NPX_ENV}=1 to fetch {}@{} through `npx -y` from the npm \
-             registry — unpinned below the top level, install scripts on.",
-            self.kind, self.version
+            ". The .app and the docker image carry a `runtime/` tree beside \
+             the binaries, and a release tarball fetches the one its manifest \
+             names; in a checkout, `scripts/stage_runtime.sh` builds one and \
+             {RUNTIME_DIR_ENV} names it."
         )
     }
 }
 
 impl std::error::Error for MissingRuntime {}
 
-/// The one resolution every Node-based tool goes through: the staged
-/// tree, else — only with [`ALLOW_NPX_ENV`] set — `npx -y <pkg_spec>`.
+/// The one resolution every Node-based tool goes through: `entry_rel` of
+/// the staged `<kind>/<version>` tree, run with the tree's Node.
 pub fn tool_command(
     kind: &'static str,
     version: &str,
     entry_rel: &str,
-    pkg_spec: &str,
 ) -> Result<Command, MissingRuntime> {
-    let miss = match resolve_root() {
+    tool_command_in(&RuntimeEnv::current(), kind, version, entry_rel)
+}
+
+fn tool_command_in(
+    env: &RuntimeEnv,
+    kind: &'static str,
+    version: &str,
+    entry_rel: &str,
+) -> Result<Command, MissingRuntime> {
+    let miss = match resolve_root(env) {
         Ok(root) => match command_in(&root, kind, version, entry_rel) {
             Some(cmd) => return Ok(cmd),
             None => Miss {
@@ -330,53 +364,20 @@ pub fn tool_command(
         },
         Err(miss) => miss,
     };
-    if !npx_allowed() {
-        return Err(MissingRuntime {
-            kind,
-            version: version.to_string(),
-            looked_in: miss.looked_in,
-            fetch: miss.fetch,
-        });
-    }
-    warn_npx_once(pkg_spec);
-    Ok(npx_command(pkg_spec))
+    Err(MissingRuntime {
+        kind,
+        version: version.to_string(),
+        looked_in: miss.looked_in,
+        fetch: miss.fetch,
+    })
 }
 
-fn npx_allowed() -> bool {
-    matches!(
-        std::env::var(ALLOW_NPX_ENV).ok().as_deref(),
-        Some("1") | Some("true")
-    )
-}
-
-/// Once per process per package: the fallback must be visible in every
-/// step log, and a `latchkey curl` fan-out would otherwise print it a
-/// thousand times. Raw stderr because this crate links nothing (see
-/// BUILD.bazel); a step's stderr is captured into its run log anyway.
-#[allow(clippy::disallowed_macros)]
-fn warn_npx_once(pkg_spec: &str) {
-    static WARNED: OnceLock<std::sync::Mutex<Vec<String>>> = OnceLock::new();
-    let warned = WARNED.get_or_init(Default::default);
-    let mut warned = warned.lock().unwrap_or_else(|e| e.into_inner());
-    if warned.iter().any(|w| w == pkg_spec) {
-        return;
-    }
-    warned.push(pkg_spec.to_string());
-    eprintln!(
-        "WARNING: no bundled runtime for {pkg_spec}; running it through `npx -y` \
-         because {ALLOW_NPX_ENV} is set. Its transitive packages are unpinned and \
-         their install scripts run — not a configuration to ship."
-    );
-}
-
-/// `latchkey` at the ONE pin, through [`tool_command`].
+/// `latchkey` at the ONE pin, through [`tool_command`], with its usage
+/// count off.
 pub fn latchkey_command() -> Result<Command, MissingRuntime> {
-    tool_command(
-        "latchkey",
-        LATCHKEY_VERSION,
-        LATCHKEY_ENTRY_REL,
-        &format!("latchkey@{LATCHKEY_VERSION}"),
-    )
+    let mut cmd = tool_command("latchkey", LATCHKEY_VERSION, LATCHKEY_ENTRY_REL)?;
+    cmd.env(LATCHKEY_DISABLE_COUNTING, "1");
+    Ok(cmd)
 }
 
 /// `Command` running `entry_rel` (a path under the staged tree, e.g.
@@ -384,91 +385,40 @@ pub fn latchkey_command() -> Result<Command, MissingRuntime> {
 /// `<kind>/<version>` package with the bundled Node. `None` unless both
 /// the Node binary and the entry file are staged.
 pub fn bundled_command(kind: &str, version: &str, entry_rel: &str) -> Option<Command> {
-    command_in(&runtime_root()?, kind, version, entry_rel)
+    bundled_command_in(&RuntimeEnv::current(), kind, version, entry_rel)
 }
 
-/// A staged tool's Node binary and package directory, for a caller that
-/// runs its own script *against* the package rather than running the
-/// package's own entry point.
-///
-/// `None` under the `npx` fallback. There the package is unpacked into
-/// an npm cache under a name npm chooses, so there is no path a script
-/// could import from — a caller that needs one runs the CLI instead.
-pub fn staged_package(kind: &str, version: &str, pkg_rel: &str) -> Option<(PathBuf, PathBuf)> {
-    let root = runtime_root()?;
-    let node = root.join(NODE_REL);
-    let pkg = root.join(kind).join(version).join(pkg_rel);
-    (node.is_file() && pkg.is_dir()).then_some((node, pkg))
+fn bundled_command_in(
+    env: &RuntimeEnv,
+    kind: &str,
+    version: &str,
+    entry_rel: &str,
+) -> Option<Command> {
+    command_in(&resolve_root(env).ok()?, kind, version, entry_rel)
 }
 
-fn command_in(root: &Path, kind: &str, version: &str, entry_rel: &str) -> Option<Command> {
+/// The Node of the tree at `root`, as every tool there is run with.
+/// `None` when the tree has none.
+pub fn node_in(root: &Path) -> Option<Command> {
     let node = root.join(NODE_REL);
-    let entry = root.join(kind).join(version).join(entry_rel);
-    if !node.is_file() || !entry.is_file() {
+    if !node.is_file() {
         return None;
     }
     let mut cmd = Command::new(node);
-    cmd.arg(entry);
+    cmd.arg(DISABLE_DEBUG_SIGNAL);
     Some(cmd)
 }
 
-/// `npx -y <pkg_spec>`, unguarded: reach it through [`tool_command`].
-/// Honors `$NPX_BIN` as a runtime override (handy outside bazel; bazel
-/// actions rely on the pinned `PATH` from `.bazelrc` instead).
-fn npx_command(pkg_spec: &str) -> Command {
-    let npx = std::env::var_os("NPX_BIN").unwrap_or_else(|| "npx".into());
-    let mut cmd = Command::new(&npx);
-    if let Some(cache) = npx_cache_dir(&npx) {
-        cmd.env("npm_config_cache", cache);
+/// [`bundled_command`] against a tree the caller names rather than the
+/// one the resolver would find.
+pub fn command_in(root: &Path, kind: &str, version: &str, entry_rel: &str) -> Option<Command> {
+    let entry = root.join(kind).join(version).join(entry_rel);
+    if !entry.is_file() {
+        return None;
     }
-    cmd.arg("-y").arg(pkg_spec);
-    cmd
-}
-
-fn npx_cache_dir(npx: &OsStr) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(cache_dir_for(Path::new(&home), &node_abi(npx)?))
-}
-
-fn cache_dir_for(home: &Path, abi: &str) -> PathBuf {
-    home.join(".cache").join("datalib").join("npx").join(abi)
-}
-
-/// `process.versions.modules` of the Node that `npx` runs under.
-///
-/// Probed once per process — it is a subprocess, every caller wants the
-/// same answer, and `$NPX_BIN` does not change under a running process.
-fn node_abi(npx: &OsStr) -> Option<String> {
-    static ABI: OnceLock<Option<String>> = OnceLock::new();
-    ABI.get_or_init(|| {
-        let out = Command::new(node_beside(npx))
-            .arg("-p")
-            .arg("process.versions.modules")
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| parse_abi(&String::from_utf8_lossy(&out.stdout)))?
-    })
-    .clone()
-}
-
-/// The ABI as a path-safe token, or `None` if Node printed anything but
-/// a bare number. Validated rather than trusted: this becomes a
-/// directory name.
-fn parse_abi(stdout: &str) -> Option<String> {
-    let s = stdout.trim();
-    (!s.is_empty() && s.chars().all(|c| c.is_ascii_digit())).then(|| s.to_string())
-}
-
-fn node_beside(npx: &OsStr) -> OsString {
-    let dir = Path::new(npx)
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty());
-    match dir.map(|d| d.join("node")) {
-        Some(node) if node.is_file() => node.into_os_string(),
-        _ => "node".into(),
-    }
+    let mut cmd = node_in(root)?;
+    cmd.arg(entry);
+    Some(cmd)
 }
 
 pub fn display_command(cmd: &Command) -> String {
@@ -480,77 +430,14 @@ pub fn display_command(cmd: &Command) -> String {
     s
 }
 
-pub fn is_bundled(cmd: &Command) -> bool {
-    runtime_root().is_some_and(|root| Path::new(cmd.get_program()).starts_with(root))
-}
-
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
-    /// Owns the process environment while a test changes it.
-    ///
-    /// A test binary runs its tests as threads of one process, so an
-    /// environment variable is shared state twice over: `set_var` races
-    /// another thread's read of it, and a variable left set outlives
-    /// the test that set it. Every test here that touches one goes
-    /// through this guard, which serializes them and puts the previous
-    /// values back on drop — a panicking test included.
-    struct EnvGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        restore: Vec<(&'static str, Option<OsString>)>,
-    }
-
-    impl EnvGuard {
-        fn new() -> Self {
-            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            Self {
-                // A test that panicked poisons the lock, and its
-                // variables were restored on the way out: that panic
-                // must not fail every test after it.
-                _lock: LOCK.lock().unwrap_or_else(|e| e.into_inner()),
-                restore: Vec::new(),
-            }
-        }
-
-        fn set(&mut self, key: &'static str, value: &OsStr) {
-            self.swap(key, Some(value));
-        }
-
-        fn unset(&mut self, key: &'static str) {
-            self.swap(key, None);
-        }
-
-        fn swap(&mut self, key: &'static str, value: Option<&OsStr>) {
-            self.restore.push((key, std::env::var_os(key)));
-            write_env(key, value);
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            while let Some((key, previous)) = self.restore.pop() {
-                write_env(key, previous.as_deref());
-            }
-        }
-    }
-
-    /// SAFETY: the caller holds [`EnvGuard`]'s lock, so no other test is
-    /// in the environment. That is as far as a test binary can get —
-    /// `set_var` is only unconditionally safe before a process has a
-    /// second thread — and it rules out the collision that actually
-    /// bites: two tests disagreeing about one variable.
-    fn write_env(key: &str, value: Option<&OsStr>) {
-        unsafe {
-            match value {
-                Some(v) => std::env::set_var(key, v),
-                None => std::env::remove_var(key),
-            }
-        }
-    }
-
-    /// End-to-end resolution against a synthetic staged tree, driven
-    /// through `$DATALIB_RUNTIME_DIR`.
+    /// End-to-end resolution against a synthetic staged tree, named as
+    /// `$DATALIB_RUNTIME_DIR` would name it.
     #[test]
     fn bundled_command_resolves_staged_tree() {
         let dir = tempfile::tempdir().unwrap();
@@ -562,42 +449,49 @@ mod tests {
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
         std::fs::write(&entry, b"// cli\n").unwrap();
 
-        let mut env = EnvGuard::new();
-        env.set(RUNTIME_DIR_ENV, base.as_os_str());
+        let env = RuntimeEnv {
+            runtime_dir: Some(base.clone()),
+        };
 
-        let cmd = bundled_command("latchkey", "1.2.3", "node_modules/latchkey/dist/src/cli.js")
-            .expect("staged tree should resolve");
+        let cmd = bundled_command_in(
+            &env,
+            "latchkey",
+            "1.2.3",
+            "node_modules/latchkey/dist/src/cli.js",
+        )
+        .expect("staged tree should resolve");
         assert_eq!(cmd.get_program(), node.as_os_str());
         let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args, vec![entry.as_os_str()]);
-        assert!(is_bundled(&cmd));
+        assert_eq!(
+            args,
+            vec![OsStr::new("--disable-sigusr1"), entry.as_os_str()]
+        );
         assert_eq!(
             display_command(&cmd),
-            format!("{} {}", node.display(), entry.display())
+            format!("{} --disable-sigusr1 {}", node.display(), entry.display())
         );
 
         // Version not staged → miss.
-        assert!(
-            bundled_command("latchkey", "9.9.9", "node_modules/latchkey/dist/src/cli.js").is_none()
-        );
-        // Entry file absent → miss.
-        assert!(bundled_command("latchkey", "1.2.3", "node_modules/latchkey/nope.js").is_none());
-
-        // A miss with the fallback off is an error that names the
-        // override directory, not a silent `npx`.
-        env.unset(ALLOW_NPX_ENV);
-        let err = tool_command(
+        assert!(bundled_command_in(
+            &env,
             "latchkey",
             "9.9.9",
-            "node_modules/latchkey/nope.js",
-            "latchkey@9.9.9",
+            "node_modules/latchkey/dist/src/cli.js"
         )
-        .expect_err("no tree and no opt-in must not spawn npx");
+        .is_none());
+        // Entry file absent → miss.
+        assert!(
+            bundled_command_in(&env, "latchkey", "1.2.3", "node_modules/latchkey/nope.js")
+                .is_none()
+        );
+
+        // A miss is an error that names the directory it looked in.
+        let err = tool_command_in(&env, "latchkey", "9.9.9", "node_modules/latchkey/nope.js")
+            .expect_err("a tool not in the tree does not run");
         assert_eq!(err.looked_in, vec![base.clone()]);
         assert_eq!(err.fetch, FetchOutcome::NotInTree);
         let text = err.to_string();
         assert!(text.contains("latchkey@9.9.9"), "{text}");
-        assert!(text.contains(ALLOW_NPX_ENV), "{text}");
     }
 
     #[test]
@@ -611,87 +505,5 @@ mod tests {
             "'/Users/a b/Datalib.app/latchkey'"
         );
         assert_eq!(shell_quote("a'b"), r"'a'\''b'");
-    }
-
-    #[test]
-    fn npx_command_honors_npx_bin() {
-        // Default program is `npx` (don't set NPX_BIN here — the other
-        // test owns DATALIB_RUNTIME_DIR; this one only reads).
-        let cmd = npx_command("latchkey@1.2.3");
-        let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args, vec!["-y", "latchkey@1.2.3"]);
-    }
-
-    /// The env var actually lands on the command. Both branches assert:
-    /// with a Node on the host the cache must be set AND ABI-scoped;
-    /// without one it must be absent, so npm's default still applies.
-    /// Written this way because a plain `if node exists` test would pass
-    /// vacuously on a host without Node — which is most sandboxes.
-    #[test]
-    fn npx_command_scopes_the_cache_by_abi() {
-        let cmd = npx_command("latchkey@1.2.3");
-        let cache = cmd
-            .get_envs()
-            .find(|(k, _)| *k == OsStr::new("npm_config_cache"))
-            .and_then(|(_, v)| v)
-            .map(PathBuf::from);
-
-        // Both inputs are required; `$HOME` is absent in some sandboxes.
-        let abi = node_abi(OsStr::new("npx")).filter(|_| std::env::var_os("HOME").is_some());
-        match abi {
-            Some(abi) => {
-                let cache = cache.expect("with node and $HOME, the cache must be scoped");
-                assert_eq!(cache.file_name().unwrap(), OsStr::new(&abi));
-                assert_eq!(cache.parent().unwrap().file_name().unwrap(), "npx");
-            }
-            None => assert_eq!(cache, None, "without an ABI, leave npm's default alone"),
-        }
-    }
-
-    /// The ABI is a directory name, so anything that isn't a bare
-    /// number has to be rejected rather than pasted into a path.
-    #[test]
-    fn parse_abi_takes_only_bare_numbers() {
-        assert_eq!(parse_abi("127\n").as_deref(), Some("127"));
-        assert_eq!(parse_abi("  147  ").as_deref(), Some("147"));
-        assert_eq!(parse_abi(""), None);
-        assert_eq!(parse_abi("\n"), None);
-        assert_eq!(parse_abi("v22.22.0"), None);
-        assert_eq!(parse_abi("../../etc"), None);
-        assert_eq!(parse_abi("127 128"), None);
-    }
-
-    /// Different ABIs must not land in one directory — that collision is
-    /// the entire bug this scoping exists to prevent.
-    #[test]
-    fn cache_dir_separates_abis() {
-        let home = Path::new("/home/u");
-        let a = cache_dir_for(home, "127");
-        let b = cache_dir_for(home, "147");
-        assert_ne!(a, b);
-        assert_eq!(a, Path::new("/home/u/.cache/datalib/npx/127"));
-    }
-
-    /// `$NPX_BIN` pointing at a real directory means the Node beside it
-    /// is the one npx will use; a bare `npx` (or a path with no sibling
-    /// node) falls back to PATH resolution.
-    #[test]
-    fn node_beside_prefers_the_npx_sibling() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().to_path_buf();
-        std::fs::write(base.join("node"), b"#!/bin/sh\n").unwrap();
-        std::fs::write(base.join("npx"), b"#!/bin/sh\n").unwrap();
-
-        assert_eq!(
-            node_beside(base.join("npx").as_os_str()),
-            base.join("node").into_os_string()
-        );
-        // Bare program name — nothing to sit beside.
-        assert_eq!(node_beside(OsStr::new("npx")), OsString::from("node"));
-        // Real directory, but no node in it.
-        assert_eq!(
-            node_beside(base.join("sub/npx").as_os_str()),
-            OsString::from("node")
-        );
     }
 }

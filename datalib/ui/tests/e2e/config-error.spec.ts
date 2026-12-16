@@ -10,7 +10,14 @@
 // no reload. `watch.rs` reports the write as `config_changed`; `App.vue`
 // re-checks on it.
 import { test, expect, type Page } from "@playwright/test";
-import { MENU_DISABLED, cardOf, nameCell, rowMenuEntry } from "./grid-helpers";
+import {
+  MENU_DISABLED,
+  cardOf,
+  expectSyncEverything,
+  nameCell,
+  rowMenuEntry,
+  SAVE_ANSWERED,
+} from "./grid-helpers";
 import { readFileSync, writeFileSync } from "node:fs";
 
 // Declared locally rather than pulling in @types/node — same reason as
@@ -72,19 +79,20 @@ test("a broken entry costs that entry, and nothing else", async ({ page, request
   expect(cfg.diagnostics[0].entry.id).toBe("broken/ingest");
   expect(cfg.diagnostics[0].message).toContain("title");
 
-  // The applet the whole app runs on is untouched — the assertion that
-  // would have failed before #209, and the one that matters most.
-  const search = await request.get("/applet/unified_document_index/search?q=&limit=1");
+  // The applet the whole app runs on is untouched: one broken entry costs
+  // that entry, not the app. The assertion that matters most.
+  const search = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=1");
   expect(search.status()).toBe(200);
 
   await page.goto("/data_sources");
+  await expectSyncEverything(page);
   // No gate, and the app is fully navigable.
   await expect(gate(page)).toHaveCount(0);
   await expect(toolbar(page)).toBeVisible();
 
   // The dropped entry is on its own row, saying why — not missing, and
   // not wearing a status from some earlier run.
-  const row = page.locator('.tg-grid .slick-row:not([data-pinned])[data-key="broken/ingest"]');
+  const row = page.locator('.tg-grid .slick-row[data-key="broken/ingest"]');
   await expect(row).toBeVisible();
   await expect(row.locator('[col-id="status"] .tg-status')).toHaveAttribute(
     "title",
@@ -97,11 +105,12 @@ test("a broken entry costs that entry, and nothing else", async ({ page, request
 
 test("a config warning drops nothing, and the System row counts it", async ({ page }) => {
   // A group with nothing under it loads, with a warning. No entry's row
-  // is dropped, so before the System row carried the count the app
-  // never showed it.
+  // is dropped, so the System row's count is the only place the warning
+  // shows.
   writeConfig(`${original}\n[[groups]]\nid = "lonely"\n`);
 
   await page.goto("/data_sources");
+  await expectSyncEverything(page);
   await expect(gate(page)).toHaveCount(0);
   const warning = nameCell(page, "system").locator(".tg-chip-warning");
   await expect(warning).toHaveText("1");
@@ -116,16 +125,17 @@ test("a config warning drops nothing, and the System row counts it", async ({ pa
 
 test("a step naming a group the config lacks says so on its Edit button", async ({ page }) => {
   // Only reachable by writing the file: the PUT refuses a config that
-  // drops an entry. The step has a `group`, so it must not be told it
-  // is "outside a group" — the declared groups are what it is missing
+  // drops an entry. The step's id names a group, so it must not be told
+  // it is "outside a group" — the declared groups are what it is missing
   // from, and that is what the disabled button has to say.
-  writeConfig(`${original}\n[[steps]]\ngroup = "ghost"\nfunction = "ingest"\n`);
+  writeConfig(`${original}\n[[steps]]\nid = "ghost/ingest"\ncommand = "datalib-step run ingest"\n`);
 
   await page.goto("/data_sources");
+  await expectSyncEverything(page);
   await expect(gate(page)).toHaveCount(0);
   const edit = await rowMenuEntry(
     page,
-    page.locator('.tg-grid .slick-row:not([data-pinned])[data-key="ghost/ingest"]'),
+    page.locator('.tg-grid .slick-row[data-key="ghost/ingest"]'),
     "Edit settings…",
   ).open();
   await expect(edit).toHaveClass(MENU_DISABLED);
@@ -140,6 +150,7 @@ test("a file that is not a config blocks the app, and unblocks it live", async (
   request,
 }) => {
   await page.goto("/data_sources");
+  await expectSyncEverything(page);
   await expect(toolbar(page)).toBeVisible();
   await expect(gate(page)).toHaveCount(0);
   // The Manage table's element, marked: the cards wait behind the gate
@@ -176,7 +187,7 @@ test("a file that is not a config blocks the app, and unblocks it live", async (
   // which does not wait for the file watcher to report the write. This
   // direction is the one that is easy to get wrong: the cards behind the
   // gate have to come back as they were.
-  await expect(gate(page)).toHaveCount(0);
+  await expect(gate(page)).toHaveCount(0, { timeout: SAVE_ANSWERED });
   await expect(toolbar(page)).toBeVisible();
   await expect(
     page.locator(".tg-grid[data-probe]"),
@@ -184,8 +195,12 @@ test("a file that is not a config blocks the app, and unblocks it live", async (
   ).toBeVisible();
 });
 
-test("a config with no unified_document_index applet blocks too", async ({ page, request }) => {
+test("a config with no unified_grid_and_search_index applet blocks too", async ({
+  page,
+  request,
+}) => {
   await page.goto("/data_sources");
+  await expectSyncEverything(page);
   await expect(toolbar(page)).toBeVisible();
 
   // Valid TOML, a valid config, and useless: every view in the app is
@@ -197,7 +212,7 @@ test("a config with no unified_document_index applet blocks too", async ({ page,
 
   await expect(gate(page)).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "This config declares no Document Index" }),
+    page.getByRole("heading", { name: "This config declares no Grid and Search Index" }),
   ).toBeVisible();
   await expect(toolbar(page)).toHaveCount(0);
 

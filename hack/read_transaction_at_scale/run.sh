@@ -1,5 +1,5 @@
 #!/bin/bash
-# Step 1 of docs/dev/plans/paged_grids.md, at full size: does a reader
+# At full size: does a reader
 # holding a read transaction as its snapshot cost the writer anything on
 # a real-sized store?
 #
@@ -21,7 +21,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(git rev-parse --show-toplevel)"
 
-STORE="${1:-$HOME/datalib/stay_alive_1/unified_document_index/grid_index/db.doltlite_db}"
+STORE="${1:-$HOME/datalib/stay_alive_1/unified_grid_and_search_index/unified_grid_and_search_index/db.doltlite_db}"
 SEALS="${SEALS:-40}"
 ROWS="${ROWS:-1000}"
 HOLD_MS="${HOLD_MS:-200}"

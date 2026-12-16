@@ -5,18 +5,12 @@
 //! else leaves `listing:` rows there. This replays that sequence here,
 //! where a change to what the download asks for is seen at once.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb};
 
-use crate::support::{fetch_into, serve, stored_ts};
-
-fn first_capture() -> PathBuf {
-    match std::env::var("SLACK_FIXTURE_DIR") {
-        Ok(d) => PathBuf::from(d),
-        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slack_api"),
-    }
-}
+use crate::support::{fetch_into, first_capture, serve, stored_ts};
+use datalib_sql::{test_sql, Sql};
 
 async fn sync(playback: &Path, out: &Path) {
     fetch_into(playback, out, |o| FetchOptions {
@@ -30,15 +24,19 @@ async fn sync(playback: &Path, out: &Path) {
     .unwrap();
 }
 
-async fn column(out: &Path, sql: &'static str) -> Vec<String> {
+async fn column(out: &Path, sql: Sql) -> Vec<String> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let rows = sqlx::query_scalar(sql).fetch_all(db.pool()).await.unwrap();
+    let rows = sql.query_scalar().fetch_all(db.pool()).await.unwrap();
     db.close().await;
     rows
 }
 
 async fn problems(out: &Path) -> Vec<String> {
-    column(out, "SELECT scope_key FROM problems ORDER BY scope_key").await
+    column(
+        out,
+        test_sql!("SELECT scope_key FROM problems ORDER BY scope_key"),
+    )
+    .await
 }
 
 const WORFS_FOURTH_REPLY: &str = "12604001100.001100";
@@ -83,7 +81,7 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
     assert_eq!(
         column(
             &out,
-            "SELECT scope || ' ' || hi FROM coverage ORDER BY scope"
+            test_sql!("SELECT scope || ' ' || hi FROM coverage ORDER BY scope")
         )
         .await,
         [
@@ -98,20 +96,67 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
     assert_eq!(
         column(
             &out,
-            "SELECT id || ' ' || held_version FROM threads_bookkeeping ORDER BY id"
+            test_sql!("SELECT id || ' ' || held_version FROM threads_bookkeeping ORDER BY id")
         )
         .await,
         [
-            "T_NCC1701D#C_BRIDGE#12604000100.000100 12604001100.001100",
-            "T_NCC1701D#C_TENFWD#12604000600.000600 12604000700.000700",
+            "T_NCC1701D#C_BRIDGE#12604000100.000100 12604001100.001100/3",
+            "T_NCC1701D#C_TENFWD#12604000600.000600 12604000700.000700/1",
         ]
     );
     assert_eq!(
         column(
             &out,
-            "SELECT file_id || ' ' || COALESCE(blake3, 'no bytes') FROM slack_attachments"
+            test_sql!("SELECT name || ' ' || COALESCE(blake3, 'no bytes') FROM slack_attachments")
         )
         .await,
         ["F_DELTA_SHIELD no bytes"]
+    );
+    // The workspace's custom emoji, each image an edge the step fetches
+    // after the walk, an alias none.
+    assert_eq!(
+        column(
+            &out,
+            test_sql!(
+                "SELECT id || ' ' || COALESCE(alias_for, 'image') FROM custom_emoji ORDER BY id"
+            )
+        )
+        .await,
+        [
+            "gold-pressed-latinum latinum",
+            "latinum image",
+            "qapla muscle",
+            "tribble image",
+        ]
+    );
+    assert_eq!(
+        column(
+            &out,
+            test_sql!("SELECT owner_id FROM custom_emoji_images ORDER BY owner_id")
+        )
+        .await,
+        ["latinum", "tribble"]
+    );
+}
+
+/// `custom_emoji = false` sends no `emoji.list`: the run lists no emoji
+/// and reports nothing missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_emoji_off_lists_none() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("out_raw");
+    let playback = d.path().join("playback");
+    serve(&first_capture(), &playback);
+    fetch_into(&playback, &out, |o| FetchOptions {
+        dms: true,
+        custom_emoji: false,
+        ..o
+    })
+    .await
+    .unwrap();
+    assert_eq!(problems(&out).await, [] as [&str; 0]);
+    assert_eq!(
+        column(&out, test_sql!("SELECT id FROM custom_emoji")).await,
+        [] as [&str; 0]
     );
 }

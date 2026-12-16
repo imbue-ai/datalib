@@ -6,17 +6,7 @@
 #
 #   bazel run //datalib/ui:e2e_auth [-- <playwright args>]   source tree, edit and re-run
 #   bazel test //datalib/ui:e2e_auth_test                     runfiles, as CI runs it
-set -eo pipefail
-
-# --- bazel runfiles bootstrap ---
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
+set -euo pipefail
 
 need_runfile() { # rlocationpath, test flag
   local out=""
@@ -57,13 +47,14 @@ fi
 
 DATALIB_HTTP_BIN="$(need_runfile "$DATALIB_TEST_AUTH_HTTP_BIN_RLOC" -x)"
 DATALIB_STEP_BIN="$(need_runfile "$DATALIB_TEST_AUTH_STEP_BIN_RLOC" -x)"
-export DATALIB_HTTP_BIN DATALIB_STEP_BIN
+DATALIB_PIPELINE_BIN="$(need_runfile "$DATALIB_TEST_AUTH_PIPELINE_BIN_RLOC" -x)"
+export DATALIB_HTTP_BIN DATALIB_STEP_BIN DATALIB_PIPELINE_BIN
 DATALIB_TEST_AUTH_CURL_ROUTER="$(need_runfile "$DATALIB_TEST_AUTH_ROUTER_RLOC" -x)"
 export DATALIB_TEST_AUTH_CURL_ROUTER
 DATALIB_TEST_AUTH_GARMIN_PLUGIN="$(dirname "$(need_runfile "$DATALIB_TEST_AUTH_GARMIN_PLUGIN_RLOC" -f)")"
 export DATALIB_TEST_AUTH_GARMIN_PLUGIN
 
-# The runtime the release ships — Node, qmd, latchkey — staged the way
+# The runtime the release ships — Node and latchkey — staged the way
 # the dev launchers stage it, then with its `node` swapped for the
 # stand-in in tests/e2e_auth/fake_node.mjs.
 unset DATALIB_RUNTIME_DIR
@@ -74,13 +65,15 @@ FAKE_NODE_JS="$UI_DIR/tests/e2e_auth/fake_node.mjs"
 rm "$DATALIB_RUNTIME_DIR/node/bin/node"
 cat > "$DATALIB_RUNTIME_DIR/node/bin/node" <<EOF
 #!/bin/sh
+flag=""
+if [ "\$1" = --disable-sigusr1 ]; then flag="\$1"; shift; fi
 case "\$1" in
   */latchkey/dist/src/cli.js) ;;
-  *) exec '$REAL_NODE' "\$@" ;;
+  *) exec '$REAL_NODE' \$flag "\$@" ;;
 esac
 '$REAL_NODE' '$FAKE_NODE_JS' "\$@"
 rc=\$?
-[ "\$rc" -eq 0 ] && exec '$REAL_NODE' "\$@"
+[ "\$rc" -eq 0 ] && exec '$REAL_NODE' \$flag "\$@"
 [ "\$rc" -eq 100 ] && exit 0
 exit "\$rc"
 EOF

@@ -1,19 +1,17 @@
 # Claude Code: ingest
 
 The `claude_code` source mirrors the transcripts Claude Code keeps on
-this machine — every session run in the terminal, the desktop app or
-an IDE extension — into a raw store, and renders each one as a document.
-It has one ingest method today:
-
-| method table               | reads                                          | needs credentials |
-|----------------------------|------------------------------------------------|-------------------|
-| `[steps.params.sessions]`  | `~/.claude/projects`, or its `path`            | no                |
+this machine into a raw store, through one ingest method, the
+`[steps.params.sessions]` table. Where it reads, what is left out and
+each table's columns are on the source's page,
+[`docs/user/sources/claude_code.md`](../../../../../docs/user/sources/claude_code.md)
+(`datalib-step help claude_code`); this file is how the read works. How
+a session reads is in
+[`TRANSLATE.md`](../claude_code_render/TRANSLATE.md).
 
 A `cloud` table for sessions run on claude.ai is the planned second
 method; `docs/dev/plans/agent_sessions.md` has what is known about that
-route. It will share this store and this renderer, the way `claude`'s
-`api` and `export` do, because `claude --teleport` writes a cloud
-session's records into this same local layout.
+route.
 
 ## What is on disk
 
@@ -27,14 +25,15 @@ session's records into this same local layout.
 ```
 
 A transcript is append-only: Claude Code adds a line per event and
-never rewrites one. Every content-bearing line — `user`, `assistant`,
-`system` — carries a `uuid`, a `parentUuid`, a `sessionId`, a
-`timestamp`, the `cwd` and `gitBranch` at the time, and the Claude Code
-`version` that wrote it. A `user` record is either something the person
-typed or a tool result (a `tool_result` block, with the structured
-result beside it as `toolUseResult`), and either may be marked `isMeta`
-when the harness injected it. An `assistant` record's `message.content`
-is the API's block list: `text`, `thinking`, `tool_use`.
+never rewrites one. The content-bearing lines are `user`, `assistant`
+and `system` (the page says what each holds); a `user` line may be
+marked `isMeta` when the harness injected it.
+
+An image is base64 inside the record: a picture the person pasted is an
+`image` block in `message.content`, and one a tool returned (`Read` of
+an image file, a browser screenshot) is an `image` block in the
+`tool_result`'s `content`. `Read` keeps the same bytes a second time in
+`toolUseResult.file.base64`.
 
 The other line types describe the session rather than carry content:
 `custom-title` and `ai-title` (the name, rewritten as it changes),
@@ -49,48 +48,38 @@ record plus its own `agentId`, and `isSidechain: true`.
 
 ## What the store holds
 
-Two tables, both `WirePayloadRow`, neither with a bookkeeping sidecar
-(a live session's file is re-read whole on every sync, and stamping
-thousands of unchanged rows each time would churn the store for
-nothing — the same call `airvisual` and `fsindex` made):
+Neither content table has a bookkeeping sidecar: a live session's file
+is re-read whole on every sync, and stamping thousands of unchanged
+rows each time would churn the store for nothing. `records` is keyed
+by `(transcript_id, id)`: `id` is unique on its own (`records_by_id`),
+and leading the key with `transcript_id` puts a transcript's records
+next to each other in the file, so they are read as one range.
+Everything a reader wants beyond `transcript_id` is read off the
+payload.
 
-- **`transcripts`** — one row per file. The id is the session id, or
-  `<session_id>#<agent_id>` for a subagent. Promoted columns:
-  `session_id`, `agent_id`, `cwd`, `git_branch`, `title`, `started_at`,
-  `updated_at`, `rel_path`. The payload is what the file says about
-  itself: the title and where it came from (`custom`, `ai`, `agent`, or
-  the first `prompt` when nobody named it), the first prompt, the
-  versions and models seen, the cloud session id and org, the PR
-  links, and a count of every line type.
-- **`records`** — one row per content record, keyed by the `uuid`
-  Claude Code gave it, with one promoted column, `transcript_id`: the
-  writer composes it and the render's diff buckets on it. The payload
-  is the line as written, and everything else a reader wants —
-  `sessionId`, `type`, `timestamp`, `parentUuid`, `isSidechain` — is
-  read off it (`payload->>'$.type'`). Nothing in the tree queries
-  those in SQL, so there is no index over them; when a query needs one,
-  add an expression index over `payload->>'$.…'`, not a stored copy.
+**An image's bytes are in the blob store**, not in its record
+(`datalib/backend/etl/README.md` §"Blob CAS and per-provider edge
+tables"). The download decodes each one, takes its base64 out of the
+record and writes a `datalib_ref` in its place, which `record_blobs`
+maps to the bytes. The bytes commit to the blob store before the
+records that name them commit, so a reader never finds a ref without
+its bytes. `ingest/images.rs` is the one place that knows where images
+are. `record_remote_media` is the shared remote-media table
+([`etl/README.md`](../../README.md#a-documents-remote-media)).
 
-The bookkeeping lines fold into the transcript row and are not rows of
-their own; `attachment` records are counted and dropped. A content
-record with no `uuid` cannot be keyed and is counted as `unkeyed`. A
-line that is not JSON is counted as `malformed` and stepped over.
+The bookkeeping lines fold into the transcript row. A content record
+with no `uuid` is counted as `unkeyed`, and a line that is not JSON as
+`malformed`.
 
 ## Incrementality
 
-`fsscan` over the root for `*.jsonl`, with `file_checkpoint` holding
-each file's hash under the `claude_code/sessions` scope. A file whose
-hash moved is re-read whole and every row upserted; a row whose payload
-did not change is no change to doltlite
-([doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)), so
-`dolt_diff_records` names only the lines that are actually new, and
-render re-draws only the transcripts they belong to. A file the host
-cache can vouch for costs a `stat`.
-
-**A transcript that vanishes keeps its rows.** Claude Code deletes old
-sessions on its own schedule (`cleanupPeriodDays`), and outliving that
-is half the point of a mirror. A reset (`datalib-dag --reset`) is the
-way to drop them.
+`file_changes_scan` over the root for `*.jsonl`, with `file_checkpoint`
+holding each file's hash under the `claude_code/sessions` scope. A file
+whose hash moved is re-read whole and every row upserted; a row whose
+payload did not change is no change to doltlite ([doltlite.md §
+Diffs](/docs/dev/doltlite.md#diffs)), so `dolt_diff_records` names only
+the lines that are actually new. A file the host cache can vouch for
+costs a `stat`.
 
 ## When part of a read fails
 
@@ -98,83 +87,25 @@ What a sync could not read is a `problems` row, and the rest of the
 sync goes on (the shared walk in `datalib_etl_agent_sessions`, which
 `codex` uses too):
 
-- **Lines stepped over inside a file** — not JSON, no `type`, a
-  content record with no `uuid` — are one row for the file, keyed
-  `file:claude_code/sessions:<path>`, saying how many and which came
-  first. The file is stamped, so the row stands until the file changes
-  and is read again, or is gone from a walk that read the whole tree
-  (its stamp goes then too; the rows read from it stay). **The last line is never counted**: a transcript is
-  only ever appended to, so a torn last line is the ordinary case for a
-  session that is open right now, and the read after it is finished
-  keeps it. Bytes that are not UTF-8 are read as U+FFFD and said in the
-  same row, so one stray byte does not cost the whole file.
-- **A file that could not be opened** is
-  `record:claude_code/sessions:<path>` when the walk could not open it
-  to hash it, and `record:transcripts:<path>` when the walk could and the
-  read after it failed.
-  It is left unstamped, so every sync tries it again and the row goes
-  when one reads it. A sync that cannot see the file at all — it is under
-  an entry the walk could not read, or the root is missing — keeps the
-  row, since nothing tried it.
-- **An entry the walk could not read** (a folder it may not list, a
-  dangling link) is `listing:claude_code/sessions`. The walk is
-  repeated every sync, so the row goes with the first clean one.
-- **The root is not a directory**: the sync fails if nothing was ever
-  read from it; otherwise what is stored stands and the root is
-  `listing:claude_code/sessions`.
-
-## Render
-
-One document per transcript, through chat-common. A person's prompt is
-a `User Input` item; the assistant's text an `LLM Response` (authored
-by the model name); a non-empty `thinking` block an `LLM Thinking`
-aside; each `tool_use` block a `Tool Call` aside and each `tool_result`
-block a `Tool Result` aside, so chat-common folds every run of tool
-traffic into one collapsed block. An `isMeta` user record is a
-`Harness Message` aside. A `system` record is a `System` item only when
-it carries hook output or errors; the usual empty stop-hook summary
-adds nothing. An assistant record whose only blocks are tool calls adds
-no empty response.
-
-A tool result's text is cut at the render step's
-`max_tool_result_bytes` (default 16 KiB) with a marker saying how much
-was cut; the raw store keeps all of it, and raising the limit and
-re-rendering backfills. The same cut applies to a tool call's input.
-A tool result names only the `tool_use_id` it answers; the tool's name
-comes from the matching call in the same transcript.
-
-A subagent's transcript is its own document, titled
-`<its title> — subagent of <parent title>`. No `edges` row links it to
-the parent's `Agent` call.
-
-The grid's `project` column is the last component of the session's
-`cwd` — what a person would call the project. A session bridged to a
-cloud session gets `https://claude.ai/code/<cse_id>` as its link.
-
-## Identity
-
-Every key is one Claude Code minted and mints unique across machines,
-so they are the keys under `IdNamespace::ClaudeCode`, with no account:
-`session` on the session id, `agent_transcript` on
-`<session_id>#<agent_id>`, `record` on the record uuid, and
-`tool_use` / `tool_result` / `thinking_block` on
-`<record_uuid>#<tool_use_id or block index>` — the same recipe as
-`claude_render/src/render/ids.rs`.
-
-## Secrets
-
-Transcripts contain whatever the tools saw: the output of `env`, a
-pasted token, the contents of a `.env` file. The raw store keeps the
-record as Claude Code wrote it; the rendered document and
-`grid_rows.text` carry the same bytes, cut at the limit above. Nothing
-here redacts. Treat a mirror of this source as sensitive as the
-sessions themselves.
+- **Lines stepped over inside a file** are one row for the file. The
+  file is stamped, so the row stands until the file changes and is
+  read again, or is gone from a walk that read the whole tree (its
+  stamp goes then too; the rows read from it stay). The last line is
+  never counted: a transcript is only ever appended to, so a torn last
+  line is the ordinary case for an open session. Bytes that are not
+  UTF-8 are replaced rather than failing the file, so one stray byte
+  does not cost the whole file.
+- **A file that could not be opened** is left unstamped, so every sync
+  tries it again and the row goes when one reads it. A sync that cannot
+  see the file at all — it is under an entry the walk could not read,
+  or the root is missing — keeps the row, since nothing tried it.
+- **An entry the walk could not read**: the walk is repeated every
+  sync, so the row goes with the first clean one.
 
 ## Sample data
 
 `tests/fixtures/claude_code_tng/` is a `~/.claude/projects` tree with
 two TNG-themed sessions and one subagent transcript, generated by
 `tests/fixtures/make_claude_code_fixtures.py` from record shapes copied
-off Claude Code 2.1.270. `tests/fixture_e2e.rs` ingests and renders
-it; the central pipeline at `//tests/fixtures:ingested_tng` runs it
-beside every other source.
+off Claude Code 2.1.270. The second session holds a pasted screenshot
+and an image `Read` returned.

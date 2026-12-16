@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use datalib_etl::run_problems::noting_give_up;
+use datalib_etl::run_problems::noting_run_end;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_chatgpt::ingest::{db_path_for, fetch, FetchOptions, FetchSummary, RawDb};
 use datalib_etl_chatgpt::synthesize::ChatgptSynth;
@@ -14,6 +14,7 @@ use datalib_etl_web::http::{fixture_key, HttpRequest, HttpResponse, HttpService}
 use datalib_etl_web::playback;
 use datalib_etl_web::retry::{self, RetryGuard};
 use datalib_etl_web::synthesize::{write_fixture, Synthesizer};
+use datalib_sql::{test_sql, Sql};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -105,10 +106,12 @@ impl Account {
     }
 
     async fn stored_conversations(&self) -> usize {
-        self.query("SELECT id, id FROM conversations").await.len()
+        self.query(test_sql!("SELECT id, id FROM conversations"))
+            .await
+            .len()
     }
 
-    fn forget(&self, req: &HttpRequest) {
+    fn delete_recorded_response(&self, req: &HttpRequest) {
         let path = self
             .playback
             .join(HttpService::Chatgpt.as_str())
@@ -120,16 +123,25 @@ impl Account {
         self.run_noting(conv_uuids).await.0
     }
 
+    async fn run_with(&self, tweak: impl FnOnce(&mut FetchOptions)) -> FetchSummary {
+        self.run_inner(tweak).await.unwrap()
+    }
+
     /// A run, and the give-up it said to the step, which ends the step
     /// `incomplete`.
     async fn run_noting(
         &self,
         conv_uuids: &[&str],
     ) -> (anyhow::Result<FetchSummary>, Option<String>) {
-        noting_give_up(self.run_inner(conv_uuids)).await
+        let named: Vec<String> = conv_uuids.iter().map(|s| s.to_string()).collect();
+        let (ran, end) = noting_run_end(self.run_inner(|o| o.conv_uuids = named)).await;
+        (ran, end.gave_up)
     }
 
-    async fn run_inner(&self, conv_uuids: &[&str]) -> anyhow::Result<FetchSummary> {
+    async fn run_inner(
+        &self,
+        tweak: impl FnOnce(&mut FetchOptions),
+    ) -> anyhow::Result<FetchSummary> {
         let db = RawDb::open(&db_path_for(&self.raw)).await.unwrap();
         let control = datalib_etl::control::DownloadControl::default();
         // One failure is the give-up: a 429 ends as `RateLimited` at once.
@@ -141,14 +153,12 @@ impl Account {
             fast,
             control.stop.clone(),
         );
-        let download = retry::scope(
-            guard,
-            fetch(FetchOptions {
-                conv_uuids: conv_uuids.iter().map(|s| s.to_string()).collect(),
-                control,
-                ..FetchOptions::new(db.clone())
-            }),
-        );
+        let mut o = FetchOptions {
+            control,
+            ..FetchOptions::new(db.clone())
+        };
+        tweak(&mut o);
+        let download = retry::scope(guard, fetch(o));
         let s = playback::scope(&self.playback, download).await;
         // As the processor does: a failed run commits nothing.
         if s.is_ok() {
@@ -160,13 +170,15 @@ impl Account {
 
     /// `(scope_key, detail)` of every `problems` row.
     async fn problems(&self) -> Vec<(String, String)> {
-        self.query("SELECT scope_key, sample FROM problems ORDER BY scope_key")
-            .await
+        self.query(test_sql!(
+            "SELECT scope_key, sample FROM problems ORDER BY scope_key"
+        ))
+        .await
     }
 
-    async fn query(&self, sql: &'static str) -> Vec<(String, String)> {
+    async fn query(&self, sql: Sql) -> Vec<(String, String)> {
         let db = RawDb::open(&db_path_for(&self.raw)).await.unwrap();
-        let rows = sqlx::query_as(sql).fetch_all(db.pool()).await.unwrap();
+        let rows = sql.query_as().fetch_all(db.pool()).await.unwrap();
         db.close().await;
         rows
     }
@@ -230,14 +242,16 @@ async fn a_failed_listing_page_keeps_the_pages_before_it_and_prunes_nothing() {
     let first = acct.run(&[]).await.unwrap();
     assert_eq!(first.fetched, 101);
 
-    acct.forget(&listing_page(100));
+    acct.delete_recorded_response(&listing_page(100));
     let (s, gave_up) = acct.run_noting(&[]).await;
     let s = s.expect("the first page listed");
     assert_eq!(gave_up, None, "what was listed was all fetched");
     assert_eq!(s.listing, 100, "page 1 is kept: {s:?}");
     assert_eq!(s.pruned, 0, "an incomplete listing deletes nothing");
     let stored = acct
-        .query("SELECT id, id FROM conversations WHERE id = 'c-100'")
+        .query(test_sql!(
+            "SELECT id, id FROM conversations WHERE id = 'c-100'"
+        ))
         .await;
     assert_eq!(stored.len(), 1, "the conversation on the lost page stays");
     assert_eq!(acct.keys().await, ["listing:conversations"]);
@@ -269,7 +283,7 @@ async fn a_rate_limited_listing_ends_the_step_incomplete() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_first_listing_page_that_fails_with_nothing_stored_fails_the_step() {
     let acct = Account::new(&[conversation("c-a", 1.0)]);
-    acct.forget(&listing_page(0));
+    acct.delete_recorded_response(&listing_page(0));
     let err = acct.run(&[]).await.expect_err("nothing to fall back on");
     assert!(format!("{err:#}").contains("list conversations"), "{err:#}");
 }
@@ -446,7 +460,9 @@ async fn a_failed_attachment_says_why_and_is_tried_again_while_unchanged() {
         "but its attachment is tried again: {s:?}"
     );
     let attempts = acct
-        .query("SELECT id, CAST(attempt_count AS TEXT) FROM chatgpt_attachments_bookkeeping")
+        .query(test_sql!(
+            "SELECT id, CAST(attempt_count AS TEXT) FROM chatgpt_attachments_bookkeeping"
+        ))
         .await;
     assert_eq!(attempts, [("c-a#file-1".to_string(), "2".to_string())]);
 }
@@ -473,7 +489,9 @@ async fn a_file_chatgpt_no_longer_has_is_not_asked_for_again() {
     acct.answer(&file_metadata(), 404);
     acct.run(&[]).await.unwrap();
     let rows = acct
-        .query("SELECT scope_key, reason FROM problems ORDER BY scope_key")
+        .query(test_sql!(
+            "SELECT scope_key, reason FROM problems ORDER BY scope_key"
+        ))
         .await;
     assert_eq!(
         rows,
@@ -519,4 +537,68 @@ async fn a_rate_limit_keeps_the_config_rows_it_did_not_recheck() {
         acct.keys().await,
         ["config:conv_uuids:c-gone", "phase:conversations"]
     );
+}
+
+/// Beside `conv_uuids` no listing runs, so every listing setting did
+/// nothing and nothing said so. Each is a warning row; the wait, which a
+/// named fetch keeps, is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_listing_settings_beside_named_conversations_are_warnings() {
+    let acct = Account::new(&[conversation("c-a", 1.0)]);
+    let s = acct
+        .run_with(|o| {
+            o.conv_uuids = vec!["c-a".into()];
+            o.since = Some("2369-01-01".into());
+            o.max_listing_pages = Some(1);
+            o.max_conversations_per_run = Some(5);
+            o.refetch_newest_conversations = Some(2);
+            o.wait_between_requests = Duration::from_millis(1);
+        })
+        .await;
+    assert_eq!(s.fetched, 1, "{s:?}");
+    assert_eq!(
+        acct.keys().await,
+        [
+            "config:max_conversations_per_run:5",
+            "config:max_listing_pages:1",
+            "config:refetch_newest_conversations:2",
+            "config:since:2369-01-01",
+        ]
+    );
+}
+
+/// A run fetches at most `max_conversations_per_run`, and the next run
+/// the rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_fetches_at_most_its_cap() {
+    let acct = Account::new(&[
+        conversation("c-a", 3.0),
+        conversation("c-b", 2.0),
+        conversation("c-c", 1.0),
+    ]);
+    let capped = |o: &mut FetchOptions| o.max_conversations_per_run = Some(2);
+    assert_eq!(acct.run_with(capped).await.fetched, 2);
+    assert_eq!(acct.run_with(capped).await.fetched, 1);
+    assert_eq!(acct.stored_conversations().await, 3);
+}
+
+/// `refetch_newest_conversations` fetches the newest again though the
+/// copy here is at the version listed, and only those: the others'
+/// details are gone from the tape, so asking for one would be an error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_newest_conversations_are_fetched_again_every_run() {
+    let acct = Account::new(&[
+        conversation("c-b", 2.0),
+        conversation("c-a", 3.0),
+        conversation("c-c", 1.0),
+    ]);
+    assert_eq!(acct.run_with(|_| {}).await.fetched, 3);
+    assert_eq!(acct.run_with(|_| {}).await.fetched, 0);
+
+    acct.delete_recorded_response(&conversation_request("c-b"));
+    acct.delete_recorded_response(&conversation_request("c-c"));
+    let s = acct
+        .run_with(|o| o.refetch_newest_conversations = Some(1))
+        .await;
+    assert_eq!((s.fetched, s.errors), (1, 0), "{s:?}");
 }

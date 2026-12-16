@@ -24,6 +24,9 @@ impl SourceDocs {
 pub fn source_docs(t: SourceType) -> SourceDocs {
     use SourceType as T;
     match t {
+        T::BabyConnect => docs::<datalib_etl_baby_connect_config::BabyConnectConfig>(
+            datalib_etl_baby_connect_config::EXAMPLES,
+        ),
         T::Airvisual => docs::<datalib_etl_airvisual_config::AirvisualConfig>(
             datalib_etl_airvisual_config::EXAMPLES,
         ),
@@ -54,15 +57,24 @@ pub fn source_docs(t: SourceType) -> SourceDocs {
         T::Contacts => docs::<datalib_etl_contacts_config::ContactsConfig>(
             datalib_etl_contacts_config::EXAMPLES,
         ),
+        T::Discord => {
+            docs::<datalib_etl_discord_config::DiscordConfig>(datalib_etl_discord_config::EXAMPLES)
+        }
+        T::GoogleChat => docs::<datalib_etl_google_chat_config::GoogleChatConfig>(
+            datalib_etl_google_chat_config::EXAMPLES,
+        ),
         T::Email => {
             docs::<datalib_etl_email_config::EmailConfig>(datalib_etl_email_config::EXAMPLES)
+        }
+        T::Granola => {
+            docs::<datalib_etl_granola_config::GranolaConfig>(datalib_etl_granola_config::EXAMPLES)
         }
         T::Facebook => docs::<datalib_etl_facebook_config::FacebookConfig>(
             datalib_etl_facebook_config::EXAMPLES,
         ),
-        T::Fsindex => {
-            docs::<datalib_etl_fsindex_config::FsindexConfig>(datalib_etl_fsindex_config::EXAMPLES)
-        }
+        T::FileInventory => docs::<datalib_etl_file_inventory_config::FileInventoryConfig>(
+            datalib_etl_file_inventory_config::EXAMPLES,
+        ),
         T::Garmin => {
             docs::<datalib_etl_garmin_config::GarminConfig>(datalib_etl_garmin_config::EXAMPLES)
         }
@@ -93,6 +105,9 @@ pub fn source_docs(t: SourceType) -> SourceDocs {
         T::Notion => {
             docs::<datalib_etl_notion_config::NotionConfig>(datalib_etl_notion_config::EXAMPLES)
         }
+        T::Markdown => docs::<datalib_etl_markdown_config::MarkdownConfig>(
+            datalib_etl_markdown_config::EXAMPLES,
+        ),
         T::Pdf => docs::<datalib_etl_pdf_config::PdfConfig>(datalib_etl_pdf_config::EXAMPLES),
         T::Perseus => {
             docs::<datalib_etl_perseus_config::PerseusConfig>(datalib_etl_perseus_config::EXAMPLES)
@@ -280,9 +295,9 @@ fn kind_of(root: &Value, node: &Value) -> String {
 }
 
 /// An example stanza with its group renamed: the `id` of its `[[groups]]`
-/// entry, the `group` of each step, and every step id naming the group,
-/// in an input or in a comment's backticks. The `type` stays, which is
-/// why this is not a plain replace.
+/// entry, and every step id naming the group, its own or an input's or in
+/// a comment's backticks. The `type`, in the group and at the end of each
+/// step's `command`, stays, which is why this is not a plain replace.
 pub fn with_group_id(toml: &str, from: &str, to: &str) -> String {
     let quoted = format!("\"{from}\"");
     let step_prefix = format!("\"{from}/");
@@ -310,6 +325,7 @@ mod tests {
     use strum::VariantArray;
 
     use super::*;
+    use crate::function::Function;
     use crate::methods::{held, ingest_methods};
 
     /// Every dotted path a params tree writes, in the spelling [`Field::path`]
@@ -356,25 +372,68 @@ mod tests {
     // checked-in config, and hands back what the checks below look at.
     fn load(name: &str, toml: &str, dir: &Path) -> Loaded {
         let path = dir.join(format!("{}.toml", name.replace('/', "_")));
+        let locks: String = crate::step_entry::LOCKS
+            .iter()
+            .filter_map(|(n, _)| crate::step_entry::locks_entry(n))
+            .collect::<Vec<_>>()
+            .join("\n");
+        // In a new library's config, as `examples --append` puts it: its
+        // `embed` reads the `unified_grid_and_search_index` step.
         std::fs::write(
             &path,
-            format!("data_root = \"{}\"\n\n{toml}", dir.join("root").display()),
+            format!(
+                "data_root = \"{}\"\n\n{}\n{locks}\n{toml}\n\n{}",
+                dir.join("root").display(),
+                crate::step_entry::programs_entry(),
+                crate::append::unified_index_block()
+            ),
         )
         .unwrap();
         crate::config_examples_test::validate_config(name, &path);
-        let (cfg, _) = datalib_dag::config::load(&path).unwrap();
-        assert_eq!(
-            cfg.groups.len(),
-            1,
-            "{name}: one [[groups]] entry per example"
-        );
-        let group = &cfg.groups[0];
-        let ingest = cfg
+        let (cfg, _) = datalib_config::load(&path).unwrap();
+        let sources: Vec<_> = cfg.groups.iter().filter(|g| g.r#type.is_some()).collect();
+        assert_eq!(sources.len(), 1, "{name}: one [[groups]] entry per example");
+        let group = sources[0];
+        let own: Vec<&datalib_config::StepEntry> = cfg
             .steps
             .iter()
-            .find(|s| s.function.as_deref() == Some("ingest"))
+            .filter(|s| s.group() == Some(group.id.as_str()))
+            .collect();
+        let function_of = |s: &datalib_config::StepEntry| {
+            crate::step_entry::run_args(&s.command)
+                .unwrap_or_else(|| panic!("{name}: {} does not run datalib-step", s.id))
+                .unwrap_or_else(|e| panic!("{name}: {}: {e}", s.id))
+                .function
+        };
+        // Each step's command says what the examples promise: the group's
+        // type, and the reads and locks datalib-step needs.
+        for s in &own {
+            let args = crate::step_entry::run_args(&s.command).unwrap().unwrap();
+            let f = Function::parse(&args.function).unwrap();
+            assert_eq!(s.id, format!("{}/{f}", group.id), "{name}");
+            assert_eq!(args.group_type, group.r#type, "{name}: {}", s.id);
+            let ty = group.r#type.as_deref();
+            assert_eq!(
+                s.reads.map(|r| r.as_str()),
+                crate::step_entry::reads(f, ty),
+                "{name}: {}'s reads",
+                s.id
+            );
+            let locks = s.locks.as_ref().map(|l| l.held()).unwrap_or_default();
+            let names: Vec<&str> = locks.iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(
+                names,
+                crate::step_entry::lock(f, ty)
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                "{name}: {}'s locks",
+                s.id
+            );
+        }
+        let ingest = own
+            .iter()
+            .find(|s| function_of(s) == "ingest")
             .unwrap_or_else(|| panic!("{name}: no ingest step"));
-        assert_eq!(ingest.group.as_deref(), Some(group.id.as_str()), "{name}");
         Loaded {
             group_id: group.id.clone(),
             group_type: group.r#type.clone(),
@@ -383,11 +442,7 @@ mod tests {
                 .as_ref()
                 .map(|p| serde_json::to_value(p).unwrap())
                 .unwrap_or(Value::Null),
-            functions: cfg
-                .steps
-                .iter()
-                .filter_map(|s| s.function.clone())
-                .collect(),
+            functions: own.iter().map(|s| function_of(s)).collect(),
         }
     }
 
@@ -412,11 +467,13 @@ mod tests {
             for m in methods {
                 for &kind in ExampleKind::VARIANTS {
                     let Some(example) = docs.example(kind, m.path) else {
-                        missing.push(format!(
-                            "{t}: no {} example for `{}`",
-                            kind.as_str(),
-                            m.path
-                        ));
+                        if kind != ExampleKind::Sections {
+                            missing.push(format!(
+                                "{t}: no {} example for `{}`",
+                                kind.as_str(),
+                                m.path
+                            ));
+                        }
                         continue;
                     };
                     let name = format!("{t}/{}_{}", kind.as_str(), m.path);
@@ -435,7 +492,7 @@ mod tests {
                         ExampleKind::Minimal => {
                             assert_eq!(holds, [m.path], "{name}: holds the method it is named for")
                         }
-                        ExampleKind::Complete => assert!(
+                        ExampleKind::Complete | ExampleKind::Sections => assert!(
                             holds.contains(&m.path),
                             "{name}: holds the method it is named for, not only {holds:?}"
                         ),
@@ -454,7 +511,7 @@ mod tests {
                             missing.push(format!("{name}: declares no `{needed}` step"));
                         }
                     }
-                    if kind == ExampleKind::Complete {
+                    if kind != ExampleKind::Minimal {
                         written
                             .entry(m.path)
                             .or_default()
@@ -517,11 +574,15 @@ mod tests {
     #[test]
     fn a_group_id_is_renamed_and_the_type_kept() {
         let toml = "[[groups]]\nid = \"slack\"\ntype = \"slack\"\n\n[[steps]]\n\
-                    group = \"slack\"\nfunction = \"render_markdown\"\ninputs = [\"slack/ingest\"]\n";
+                    id = \"slack/render_markdown\"\n\
+                    command = \"datalib-step run render_markdown slack\"\n\
+                    inputs = [\"slack/ingest\"]\n";
         assert_eq!(
             with_group_id(toml, "slack", "work"),
             "[[groups]]\nid = \"work\"\ntype = \"slack\"\n\n[[steps]]\n\
-             group = \"work\"\nfunction = \"render_markdown\"\ninputs = [\"work/ingest\"]\n"
+             id = \"work/render_markdown\"\n\
+             command = \"datalib-step run render_markdown slack\"\n\
+             inputs = [\"work/ingest\"]\n"
         );
     }
 

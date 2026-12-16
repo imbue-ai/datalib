@@ -14,6 +14,7 @@ use crate::support::{
     gmail_get_url, gmail_history_url, gmail_list_url, gmail_message, inbox_label, put_gmail,
     put_gmail_account, Mirror,
 };
+use datalib_sql::test_sql;
 
 const OLDER: &str = "18c9f2a1b2c3d601";
 const NEWER: &str = "18c9f2a1b2c3d602";
@@ -67,7 +68,8 @@ async fn the_account_row_carries_the_profiles_address() {
     h.run(&[], None).await;
     let address: Option<String> =
         h.0.read(|db| async move {
-            sqlx::query_scalar("SELECT email_address FROM accounts")
+            test_sql!("SELECT email_address FROM accounts")
+                .query_scalar()
                 .fetch_one(db.pool())
                 .await
                 .unwrap()
@@ -106,12 +108,19 @@ async fn a_message_the_filter_dropped_is_listed_again_after_the_upgrade() {
         "the bug: never owed again"
     );
 
-    // A store that build left is one rung below this one's top.
+    // A store that build left is at rung 4, with the `emails.blob_id`
+    // rung 13 drops and the listing names rung 16 changes.
     h.0.read(|db| async move {
-        sqlx::query("UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'")
-            .execute(db.pool())
-            .await
-            .unwrap();
+        for sql in [
+            test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
+            test_sql!("ALTER TABLE listed_messages RENAME COLUMN version TO stamp"),
+            test_sql!("ALTER TABLE messages_listings RENAME TO listed_whole"),
+            test_sql!("ALTER TABLE listed_whole RENAME COLUMN id TO scope"),
+            test_sql!("UPDATE emails SET blob_id = payload ->> '$.blobId'"),
+            test_sql!("UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'"),
+        ] {
+            sql.query().execute(db.pool()).await.unwrap();
+        }
     })
     .await;
     let upgraded = h.run(&["INBOX"], None).await;
@@ -137,7 +146,9 @@ impl Harness {
         self.0
             .run(|db| {
                 let mut opts = FetchOptions::new(db);
-                opts.only_labels = labels.iter().map(|s| s.to_string()).collect();
+                opts.sections = vec![gmail_api::Section::labels(
+                    labels.iter().map(|s| s.to_string()).collect(),
+                )];
                 opts.config.message_budget = budget;
                 gmail_api::fetch(opts)
             })

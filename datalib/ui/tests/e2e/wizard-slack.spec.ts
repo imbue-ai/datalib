@@ -3,7 +3,13 @@
 // email and Claude forms use.
 import { test, expect, type Page } from "@playwright/test";
 import { reviewToml, row, wizardOf } from "./wizard-helpers";
-import { MANAGE_WITH_CONFIG, savedConfig } from "./grid-helpers";
+import {
+  fillConfigEditor,
+  gotoManageWithConfig,
+  savedConfig,
+  expectSyncEverything,
+  SAVE_ANSWERED,
+} from "./grid-helpers";
 import { probeAsk, probeDone, reportFor, type ProbeAsk } from "./probe-stub";
 
 const wizard = wizardOf;
@@ -104,8 +110,8 @@ async function stubBackend(page: Page) {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
 }
 
 async function pickSlack(page: Page) {
@@ -128,9 +134,9 @@ test.beforeEach(async ({ page, request }) => {
 test.afterEach(async ({ page }) => {
   if (!original) return;
   await openManager(page);
-  await page.locator(".m2-editor").fill(original);
+  await fillConfigEditor(page, original);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 });
 
 test("choosing channels loads the picker, and ticking rows writes `channels`", async ({ page }) => {

@@ -12,7 +12,7 @@ use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem};
 use datalib_etl_google_takeout::ingest::schema_raw::{
     MapsSavedListRow, MyMapsPlacemarkRow, PlayBooksAnnotationRow,
 };
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, em, strong, text, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
 use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
@@ -61,17 +61,13 @@ pub fn saved_lists(source_id: &str, rows: &[FileRow]) -> Vec<NormalizedChat> {
             let name = str_of(first, "list").unwrap_or("Saved list").to_string();
             let mut items = Vec::new();
             if let Some(d) = str_of(first, "description") {
-                items.push(feeds::description_item(
-                    source_id,
-                    &chat_id,
-                    escape_md_block(d),
-                ));
+                items.push(feeds::description_item(source_id, &chat_id, typed(d)));
             }
             for r in rows {
                 inputs.read(MapsSavedListRow::TABLE, &r.row.id);
                 items.push(saved_list_item(source_id, &r.row));
             }
-            feeds::whole(source_id, &chat_id, &name, items, inputs)
+            feeds::feed_chat(source_id, &chat_id, &name, items, inputs)
         })
         .collect()
 }
@@ -84,23 +80,18 @@ fn saved_list_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     let title = str_of(&cells, "Title");
     let url = str_of(&cells, "URL");
     let heading = match (title, url) {
-        (Some(t), Some(u)) => Some(format!(
-            "**[{}]({})**",
-            escape_md_inline(t),
-            md_link_dest(u)
-        )),
-        (Some(t), None) => Some(format!("**{}**", escape_md_inline(t))),
-        (None, Some(u)) => Some(format!("[{}]({})", escape_md_inline(u), md_link_dest(u))),
+        (Some(t), Some(u)) => Some(Inline::Strong(vec![blocks::link(u, vec![text(t)])])),
+        (Some(t), None) => Some(strong(t)),
+        (None, Some(u)) => Some(blocks::url(u)),
         (None, None) => None,
     };
-    let mut parts: Vec<String> = heading.into_iter().collect();
+    let mut parts: Vec<Block> = Vec::new();
+    parts.extend(heading.map(|h| Block::Para(vec![h])));
     for key in ["Note", "Comment"] {
-        if let Some(t) = str_of(&cells, key) {
-            parts.push(escape_md_block(t));
-        }
+        parts.extend(feeds::words(str_of(&cells, key)));
     }
     if let Some(tags) = str_of(&cells, "Tags") {
-        parts.push(format!("Tags: {}", escape_md_inline(tags)));
+        parts.push(Block::Para(vec![text(format!("Tags: {tags}"))]));
     }
     if parts.is_empty() {
         problems.push(noted(
@@ -111,10 +102,10 @@ fn saved_list_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     let mut item = feeds::own_item(
         ids::feed_item(source_id, ids::KIND_SAVED_LIST_ITEM, &row.id, None),
         None,
-        "Google Maps Saved Item",
+        crate::kinds::GOOGLE_MAPS_SAVED_ITEM,
         problems,
     );
-    item.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    item.text = parts;
     item.source_url = url.map(str::to_string);
     item
 }
@@ -147,11 +138,7 @@ pub fn my_maps(source_id: &str, rows: &[FileRow]) -> Vec<NormalizedChat> {
             let name = str_of(map, "name").unwrap_or("My Maps map").to_string();
             let mut items = Vec::new();
             if let Some(d) = str_of(map, "description") {
-                items.push(feeds::description_item(
-                    source_id,
-                    &chat_id,
-                    feeds::html_markdown(d),
-                ));
+                items.push(feeds::description_item(source_id, &chat_id, feeds::html(d)));
             }
             for (i, r) in rows.iter().enumerate() {
                 inputs.read(MyMapsPlacemarkRow::TABLE, &r.row.id);
@@ -162,7 +149,7 @@ pub fn my_maps(source_id: &str, rows: &[FileRow]) -> Vec<NormalizedChat> {
                 }
                 items.push(item);
             }
-            feeds::whole(source_id, &chat_id, &name, items, inputs)
+            feeds::feed_chat(source_id, &chat_id, &name, items, inputs)
         })
         .collect()
 }
@@ -177,21 +164,17 @@ fn placemark_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     let pm = &p["placemark"];
     problems.extend(unread_keys(pm, PLACEMARK_KEYS, "/placemark"));
 
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<Block> = Vec::new();
     if let Some(name) = str_of(pm, "name") {
-        parts.push(format!("**{}**", escape_md_inline(name)));
+        parts.push(Block::Para(vec![strong(name)]));
     }
     if let Some(d) = str_of(pm, "description") {
-        parts.push(feeds::html_markdown(d));
+        parts.extend(feeds::html(d));
     }
     let (kind_label, place) = geometry(pm, &mut problems);
     parts.extend(place);
     for url in media_links(pm, &mut problems) {
-        parts.push(format!(
-            "🖼 [{}]({})",
-            escape_md_inline(&url),
-            md_link_dest(&url)
-        ));
+        parts.push(feeds::marked_link("🖼", &url, &url));
     }
     if parts.is_empty() {
         problems.push(noted(
@@ -205,7 +188,7 @@ fn placemark_item(source_id: &str, row: &Row) -> NormalizedChatItem {
         kind_label,
         problems,
     );
-    item.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    item.text = parts;
     item.labels = folder
         .and_then(|f| str_of(f, "name"))
         .map(|n| vec![n.to_string()])
@@ -215,11 +198,14 @@ fn placemark_item(source_id: &str, row: &Row) -> NormalizedChatItem {
 
 /// What the placemark is, and a line saying where: a pin links to its
 /// spot, a line or a shape says how many points it has.
-fn geometry(pm: &Value, problems: &mut Vec<Problem>) -> (&'static str, Option<String>) {
+fn geometry(
+    pm: &Value,
+    problems: &mut Vec<Problem>,
+) -> (datalib_schema::kinds::Kind, Option<Block>) {
     for (key, label) in [
-        ("Point", "My Maps Pin"),
-        ("LineString", "My Maps Line"),
-        ("Polygon", "My Maps Shape"),
+        ("Point", crate::kinds::MY_MAPS_PIN),
+        ("LineString", crate::kinds::MY_MAPS_LINE),
+        ("Polygon", crate::kinds::MY_MAPS_SHAPE),
     ] {
         let Some(g) = pm.get(key) else { continue };
         problems.extend(unread_keys(g, GEOMETRY_KEYS, &format!("/placemark/{key}")));
@@ -234,14 +220,17 @@ fn geometry(pm: &Value, problems: &mut Vec<Problem>) -> (&'static str, Option<St
                 let mut it = p.split(',');
                 let (lon, lat) = (it.next()?, it.next()?);
                 let url = format!("https://www.google.com/maps/search/?api=1&query={lat},{lon}");
-                Some(format!("📍 [{lat}, {lon}]({})", md_link_dest(&url)))
+                Some(feeds::marked_link("📍", &url, &format!("{lat}, {lon}")))
             })
         } else {
-            Some(format!("〰 {} points", points.len()))
+            Some(Block::Para(vec![text(format!(
+                "〰 {} points",
+                points.len()
+            ))]))
         };
         return (label, line);
     }
-    ("My Maps Placemark", None)
+    (crate::kinds::MY_MAPS_PLACEMARK, None)
 }
 
 /// `ExtendedData`'s `gx_media_links`: the pictures attached to a pin, as
@@ -309,7 +298,7 @@ pub fn play_books(source_id: &str, rows: &[FileRow]) -> Vec<NormalizedChat> {
                 }
                 items.push(item);
             }
-            let mut chat = feeds::whole(source_id, &chat_id, &title, items, inputs);
+            let mut chat = feeds::feed_chat(source_id, &chat_id, &title, items, inputs);
             chat.source_url = book
                 .get("links")
                 .and_then(Value::as_array)
@@ -330,10 +319,10 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
     let note = str_of(&fields, "annotation-text");
     let position = str_of(&fields, "document-position-text");
     let kind_label = match (str_of(p, "section"), note) {
-        (Some("My notes"), Some(_)) => "Play Books Note",
-        (Some("My notes"), None) => "Play Books Highlight",
-        (Some("My bookmarks"), _) => "Play Books Bookmark",
-        (Some("Listening History"), _) => "Play Books Listening Position",
+        (Some("My notes"), Some(_)) => crate::kinds::PLAY_BOOKS_NOTE,
+        (Some("My notes"), None) => crate::kinds::PLAY_BOOKS_HIGHLIGHT,
+        (Some("My bookmarks"), _) => crate::kinds::PLAY_BOOKS_BOOKMARK,
+        (Some("Listening History"), _) => crate::kinds::PLAY_BOOKS_LISTENING_POSITION,
         (section, _) => {
             problems.push(noted(
                 "section",
@@ -345,25 +334,13 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
                     ))
                 ),
             ));
-            "Play Books Entry"
+            crate::kinds::PLAY_BOOKS_ENTRY
         }
     };
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(q) = quote {
-        parts.push(
-            escape_md_block(q)
-                .lines()
-                .map(|l| format!("> {l}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
-    }
-    if let Some(n) = note {
-        parts.push(escape_md_block(n));
-    }
-    if let Some(at) = position {
-        parts.push(format!("*{}*", escape_md_inline(at)));
-    }
+    let mut parts: Vec<Block> = Vec::new();
+    parts.extend(quote.map(|q| Block::Quote(typed(q))));
+    parts.extend(feeds::words(note));
+    parts.extend(position.map(|at| Block::Para(vec![em(at)])));
     let raw = str_of(&fields, "last-modified-date").map(|s| s.replace('\n', " "));
     let row_for_stamp = Row {
         when: row.when.clone().or(raw),
@@ -376,7 +353,7 @@ fn entry_item(source_id: &str, row: &Row) -> NormalizedChatItem {
         kind_label,
         problems,
     );
-    item.text = (!parts.is_empty()).then(|| parts.join("\n\n"));
+    item.text = parts;
     item.source_url = str_of(&fields, "link").map(str::to_string);
     item
 }
@@ -421,16 +398,19 @@ mod tests {
             panic!("one list")
         };
         assert_eq!(chat.display, "Shore leave");
-        let items = &chat.buckets[0].items;
+        let items = &chat.render_units[0].items;
         assert_eq!(items[0].kind, ItemKind::Text, "searched with the rest");
-        assert_eq!(items[0].text.as_deref(), Some("Where the crew unwinds"));
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("**[Risa](https://www.google.com/maps/place/risa)**")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "Where the crew unwinds"
         );
         assert_eq!(
-            items[2].text.as_deref(),
-            Some("**[Ten Forward](https://www.google.com/maps/place/tf)**\n\nAsk Guinan")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "**[Risa](https://www.google.com/maps/place/risa)**"
+        );
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[2].text).trim_end(),
+            "**[Ten Forward](https://www.google.com/maps/place/tf)**\n\nAsk Guinan"
         );
         let unread: Vec<&str> = items[1]
             .problems
@@ -462,21 +442,24 @@ mod tests {
             ),
         ];
         let chats = my_maps("gt", &rows);
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(chats[0].display, "Away missions");
         assert_eq!(items[0].labels, ["Shore leave"]);
-        assert_eq!(items[0].kind_label.as_deref(), Some("My Maps Pin"));
-        let text = items[0].text.as_deref().unwrap();
+        assert_eq!(
+            items[0].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("My Maps Pin")
+        );
+        let text = datalib_etl_render::blocks::draw(&items[0].text);
         assert!(text.starts_with("**Risa**\n\nHorga'hn optional."), "{text}");
         assert!(text.contains("📍 [37.8, -122.4]("), "{text}");
         assert!(
-            text.ends_with(
+            text.trim_end().ends_with(
                 "🖼 [https://memory-alpha.example/risa.jpg](https://memory-alpha.example/risa.jpg)"
             ),
             "{text}"
         );
         assert!(items[0].problems.is_empty(), "{:?}", items[0].problems);
-        assert!(items[1].text.as_deref().unwrap().ends_with("〰 2 points"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).ends_with("〰 2 points\n\n"));
         let unread: Vec<&str> = items[1]
             .problems
             .iter()
@@ -505,15 +488,21 @@ mod tests {
             ),
         ];
         let chats = play_books("gt", &rows);
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(chats[0].display, "The Art of Diplomacy");
         assert_eq!(items[0].system_note.as_deref(), Some("By Jean-Luc Picard"));
-        assert_eq!(items[1].kind_label.as_deref(), Some("Play Books Note"));
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("> Make it so.\n\nThe captain's motto.")
+            items[1].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Play Books Note")
         );
-        assert_eq!(items[2].kind_label.as_deref(), Some("Play Books Highlight"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "> Make it so.\n\nThe captain's motto."
+        );
+        assert_eq!(
+            items[2].kind_label.map(datalib_schema::kinds::Kind::label),
+            Some("Play Books Highlight")
+        );
         assert!(items[1].date_ms < items[2].date_ms);
     }
 }

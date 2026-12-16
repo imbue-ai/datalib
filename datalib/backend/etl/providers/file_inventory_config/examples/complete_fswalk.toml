@@ -1,0 +1,26 @@
+# An index of a local directory tree, with every option set. Nothing to
+# sign in to; with `stamp` off the scan only reads the folder `path` names.
+[[groups]]
+id = "file_inventory"
+name = "Local files"
+type = "file_inventory"
+
+[[steps]]
+id = "file_inventory/ingest"
+command = "datalib-step run ingest file_inventory"
+network = "any"
+
+[steps.params]
+stamp = false  # true writes `.file_inventory.toml` UUID breadcrumbs into each directory
+               # that opts in with `stamp_me_with_uuid`; default false
+
+[steps.params.fswalk]
+path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
+
+# Renders no documents; counts the files for the Manage screen. No options.
+[[steps]]
+id = "file_inventory/render_markdown"
+command = "datalib-step run render_markdown file_inventory"
+network = "any"
+inputs = ["file_inventory/ingest"]
+reads = "pinned"

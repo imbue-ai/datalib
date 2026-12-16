@@ -1,4 +1,4 @@
-//! The render wave for the airvisual source: its planner and the
+//! The render step's processor for the airvisual source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use anyhow::{Context, Result};
@@ -42,9 +42,9 @@ impl SourceRender for AirvisualRender {
         }
         let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("airvisual parse {}", raw_path.display()))?;
-        ctx.declare_bucket(&page, &inputs())?;
+        ctx.declare_render_unit(&page, &inputs())?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let s = render_all(&parsed, ctx.root, ctx.name, ctx.progress, &mut on_doc)
+        let s = render_all(&parsed, ctx.name, ctx.progress, &mut on_doc)
             .context("airvisual render_all")?;
         if let Some(head) = parsed.head.as_deref() {
             ctx.consumed(head);

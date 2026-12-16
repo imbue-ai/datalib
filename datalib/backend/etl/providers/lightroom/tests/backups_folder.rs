@@ -14,6 +14,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_lightroom::ingest::sync::{self, SyncRun};
 use datalib_etl_lightroom::ingest::{mirror, unpack, MirrorOptions};
+use datalib_sql::{test_sql, test_sql_id, Sql};
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -99,6 +100,7 @@ impl Fixture {
             options,
             &Progress::noop(),
             &StopFlag::default(),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
             "lightroom",
         )
         .await;
@@ -123,7 +125,8 @@ async fn write_catalog(path: &Path, edits: &[&str]) {
     let pool = mirror::open_sqlite(path, false).await.unwrap();
     for e in edits {
         // Test: `edits` are literal catalog edits written by the test.
-        sqlx::query(sqlx::AssertSqlSafe(*e))
+        Sql::dynamic(test_sql_id!(), *e)
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -148,9 +151,10 @@ fn options() -> MirrorOptions {
 /// `(message, date)` of every commit, oldest first, without the store's
 /// initialization commit.
 async fn log(pool: &SqlitePool) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT message, date FROM dolt_log WHERE message != 'Initialize data repository'",
+    let mut rows: Vec<(String, String)> = test_sql!(
+        "SELECT message, date FROM dolt_log WHERE message NOT LIKE 'Initialize data repository%'"
     )
+    .query_as()
     .fetch_all(pool)
     .await
     .unwrap();
@@ -159,14 +163,26 @@ async fn log(pool: &SqlitePool) -> Vec<(String, String)> {
 }
 
 async fn head(pool: &SqlitePool) -> String {
-    sqlx::query_scalar("SELECT commit_hash FROM dolt_log LIMIT 1")
+    test_sql!("SELECT commit_hash FROM dolt_log LIMIT 1")
+        .query_scalar()
         .fetch_one(pool)
         .await
         .unwrap()
 }
 
+/// The tables whose rows moved since `before`. A sync with nothing new
+/// commits its own `sync_runs` row and nothing else.
+async fn changed_since(f: &Fixture, before: &str) -> Vec<String> {
+    let pool = f.read().await;
+    let after = head(&pool).await;
+    let changed = dr::tables_changed(&pool, before, &after).await.unwrap();
+    pool.close().await;
+    changed
+}
+
 async fn rating_of_picard(pool: &SqlitePool) -> Option<i64> {
-    sqlx::query_scalar("SELECT rating FROM Adobe_images WHERE id_global = 'IMAGE-0101-PICARD'")
+    test_sql!("SELECT rating FROM Adobe_images WHERE id_global = 'IMAGE-0101-PICARD'")
+        .query_scalar()
         .fetch_one(pool)
         .await
         .unwrap()
@@ -246,28 +262,30 @@ async fn each_backup_is_a_commit_dated_when_it_was_taken() -> Result<()> {
         ]
     );
 
-    let history: Vec<(String, Option<i64>)> = sqlx::query_as(
+    let history: Vec<(String, Option<i64>)> = test_sql!(
         "SELECT commit_date, rating FROM dolt_history_Adobe_images \
-          WHERE id_global = 'IMAGE-0101-PICARD' ORDER BY commit_date",
+          WHERE id_global = 'IMAGE-0101-PICARD' ORDER BY commit_date"
     )
+    .query_as()
     .fetch_all(&pool)
     .await?;
     let ratings: Vec<Option<i64>> = history.iter().map(|(_, r)| *r).collect();
     assert_eq!(ratings.first(), Some(&Some(5)), "{history:?}");
     assert_eq!(ratings.last(), Some(&Some(1)), "{history:?}");
 
-    let keywords: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'",
+    let keywords: i64 = test_sql!(
+        "SELECT count(*) FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'"
     )
+    .query_scalar()
     .fetch_one(&pool)
     .await?;
     assert_eq!(keywords, 1, "HEAD is the newest backup");
 
-    let ledger: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT snapshot, taken_at, file FROM lightroom_snapshots ORDER BY taken_at",
-    )
-    .fetch_all(&pool)
-    .await?;
+    let ledger: Vec<(String, String, String)> =
+        test_sql!("SELECT snapshot, taken_at, file FROM lightroom_snapshots ORDER BY taken_at")
+            .query_as()
+            .fetch_all(&pool)
+            .await?;
     assert_eq!(
         ledger,
         [
@@ -293,9 +311,9 @@ async fn each_backup_is_a_commit_dated_when_it_was_taken() -> Result<()> {
 }
 
 /// A second sync over the same folder mirrors the newest backup again,
-/// which changes nothing, so it commits nothing.
+/// which changes nothing, so it commits only its run's row.
 #[tokio::test]
-async fn a_folder_with_nothing_new_commits_nothing() -> Result<()> {
+async fn a_folder_with_nothing_new_commits_only_its_run() -> Result<()> {
     let f = Fixture::new();
     f.backup(
         "2021-03-01 0900",
@@ -311,7 +329,7 @@ async fn a_folder_with_nothing_new_commits_nothing() -> Result<()> {
     assert!(run.mirrored.is_empty());
     assert!(run.last.is_some(), "the newest is mirrored again");
     assert_eq!(run.backups_found, 1);
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
     Ok(())
 }
 
@@ -393,10 +411,11 @@ async fn an_older_backup_is_replayed_and_the_newest_put_back_on_top() -> Result<
              mirrored again to put the newest back on top",
         ]
     );
-    let keyword_history: Vec<String> = sqlx::query_scalar(
+    let keyword_history: Vec<String> = test_sql!(
         "SELECT diff_type FROM dolt_diff_AgLibraryKeyword \
-          WHERE coalesce(to_id_global, from_id_global) = 'KEYWORD-9001-HOLODECK'",
+          WHERE coalesce(to_id_global, from_id_global) = 'KEYWORD-9001-HOLODECK'"
     )
+    .query_scalar()
     .fetch_all(&pool)
     .await?;
     assert_eq!(
@@ -404,9 +423,10 @@ async fn an_older_backup_is_replayed_and_the_newest_put_back_on_top() -> Result<
         2,
         "added, then removed: {keyword_history:?}"
     );
-    let keywords: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'",
+    let keywords: i64 = test_sql!(
+        "SELECT count(*) FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'"
     )
+    .query_scalar()
     .fetch_one(&pool)
     .await?;
     assert_eq!(keywords, 0, "HEAD is the 2022 backup again");
@@ -456,11 +476,11 @@ async fn a_backup_is_mirrored_with_the_keys_its_catalog_declares() -> Result<()>
     f.sync(&options()).await?;
 
     let pool = f.read().await;
-    let key: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM pragma_table_info('SyncedPayload') WHERE pk > 0 ORDER BY pk",
-    )
-    .fetch_all(&pool)
-    .await?;
+    let key: Vec<String> =
+        test_sql!("SELECT name FROM pragma_table_info('SyncedPayload') WHERE pk > 0 ORDER BY pk")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await?;
     assert_eq!(key, ["image", "payloadKey"]);
     pool.close().await;
     Ok(())
@@ -502,7 +522,11 @@ async fn a_changed_filter_mirrors_the_newest_backup_again() -> Result<()> {
 
     let run = f.sync(&narrowed).await?;
     assert!(run.mirrored.is_empty(), "{:?}", run.mirrored);
-    assert_eq!(head(&f.read().await).await, before, "nothing new to commit");
+    assert_eq!(
+        changed_since(&f, &before).await,
+        ["sync_runs"],
+        "nothing new to commit"
+    );
     Ok(())
 }
 
@@ -516,7 +540,8 @@ async fn a_folder_with_no_backups_fails_the_run() {
 
 async fn problem_keys(f: &Fixture) -> Vec<String> {
     let pool = f.read().await;
-    let keys = sqlx::query_scalar("SELECT scope_key FROM problems ORDER BY scope_key")
+    let keys = test_sql!("SELECT scope_key FROM problems ORDER BY scope_key")
+        .query_scalar()
         .fetch_all(&pool)
         .await
         .unwrap();
@@ -552,7 +577,7 @@ async fn a_backup_that_will_not_mirror_holds_up_no_other() -> Result<()> {
     assert_eq!(run.mirrored, ["2021-03-01 0900", "2022-06-15 1400"]);
     assert_eq!(
         problem_keys(&f).await,
-        ["record:lightroom_snapshots:2023-01-02 0800"],
+        ["lightroom_snapshots:2023-01-02 0800"],
         "one row, though HEAD's turn would have tried it again"
     );
     let pool = f.read().await;
@@ -598,7 +623,7 @@ async fn a_newest_that_cannot_go_back_on_top_is_retried_until_it_does() -> Resul
 
     let run = f.sync(&options()).await?;
     assert_eq!(run.mirrored, ["2020-01-01 0000"]);
-    let newest = ["record:lightroom_snapshots:2022-06-15 1400"];
+    let newest = ["lightroom_snapshots:2022-06-15 1400"];
     assert_eq!(problem_keys(&f).await, newest);
     let run = f.sync(&options()).await?;
     assert!(run.mirrored.is_empty());
@@ -613,8 +638,8 @@ async fn a_newest_that_cannot_go_back_on_top_is_retried_until_it_does() -> Resul
     pool.close().await;
     f.sync(&options()).await?;
     assert_eq!(
-        head(&f.read().await).await,
-        before,
+        changed_since(&f, &before).await,
+        ["sync_runs"],
         "and nothing more to commit"
     );
     Ok(())
@@ -647,7 +672,7 @@ async fn a_deleted_newest_backup_leaves_head_where_it_is() -> Result<()> {
     assert!(run.mirrored.is_empty(), "{:?}", run.mirrored);
     assert_eq!(
         problem_keys(&f).await,
-        ["record:lightroom_snapshots:2022-06-15 1400"]
+        ["lightroom_snapshots:2022-06-15 1400"]
     );
     let pool = f.read().await;
     assert_eq!(rating_of_picard(&pool).await, Some(1), "HEAD is still 2022");
@@ -683,7 +708,7 @@ async fn a_stopped_run_leaves_the_last_runs_problems() -> Result<()> {
     std::fs::write(bad.join("TngCatalog.zip"), b"not a zip")?;
     f.sync(&options()).await?;
     let before = problem_keys(&f).await;
-    assert_eq!(before, ["record:lightroom_snapshots:2022-06-15 1400"]);
+    assert_eq!(before, ["lightroom_snapshots:2022-06-15 1400"]);
 
     let pool = mirror::open_mirror(&f.store()).await?;
     let cache = FingerprintCache::open(&f.dir.path().join("fingerprints.sqlite")).await?;
@@ -700,6 +725,7 @@ async fn a_stopped_run_leaves_the_last_runs_problems() -> Result<()> {
         &options(),
         &Progress::noop(),
         &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
         "lightroom",
     )
     .await?;
@@ -711,13 +737,12 @@ async fn a_stopped_run_leaves_the_last_runs_problems() -> Result<()> {
 }
 
 async fn table_exists(pool: &SqlitePool, name: &str) -> bool {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-    )
-    .bind(name)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    test_sql!("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .query_scalar::<i64>()
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .unwrap()
         == 1
 }
 
@@ -764,19 +789,20 @@ async fn the_live_catalog_lands_on_top_of_the_backups() -> Result<()> {
         })
         .collect();
     assert_eq!(order, ["backup", "backup", "catalog"], "{messages:?}");
-    let keywords: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'",
+    let keywords: i64 = test_sql!(
+        "SELECT count(*) FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'"
     )
+    .query_scalar()
     .fetch_one(&pool)
     .await?;
     assert_eq!(keywords, 1, "HEAD is the live catalog");
     let before = head(&pool).await;
     pool.close().await;
 
-    // Nothing new anywhere: no commit.
+    // Nothing new anywhere: only the run's row is committed.
     let run = f.sync_with(&options(), Some(&live)).await?;
     assert!(run.mirrored.is_empty());
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
     Ok(())
 }
 
@@ -815,11 +841,11 @@ async fn late_backups_replay_under_the_live_catalog() -> Result<()> {
     assert!(run.live.is_some(), "the unchanged catalog goes back on top");
 
     let pool = f.read().await;
-    let name: String = sqlx::query_scalar(
-        "SELECT name FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'",
-    )
-    .fetch_one(&pool)
-    .await?;
+    let name: String =
+        test_sql!("SELECT name FROM AgLibraryKeyword WHERE id_global = 'KEYWORD-9001-HOLODECK'")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await?;
     assert_eq!(name, "Holodeck", "the live catalog, not a backup, is HEAD");
     assert_eq!(rating_of_picard(&pool).await, Some(5));
     pool.close().await;
@@ -853,10 +879,10 @@ async fn a_changed_filter_reaches_head_through_the_live_catalog() -> Result<()> 
     Ok(())
 }
 
-/// The catalog is mirrored on every sync; unchanged, it commits nothing.
-/// An edit, or a changed filter, lands.
+/// The catalog is mirrored on every sync; unchanged, it commits only
+/// its run's row. An edit, or a changed filter, lands.
 #[tokio::test]
-async fn an_unchanged_catalog_commits_nothing() -> Result<()> {
+async fn an_unchanged_catalog_commits_only_its_run() -> Result<()> {
     let f = Fixture::new();
     let live = f.live(&[]).await;
     let run = f.sync_catalog(&options(), &live).await?;
@@ -865,7 +891,7 @@ async fn an_unchanged_catalog_commits_nothing() -> Result<()> {
 
     let run = f.sync_catalog(&options(), &live).await?;
     assert!(run.live.is_some(), "mirrored again: {run:?}");
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
 
     let live = f.live(&[RERATE]).await;
     let run = f.sync_catalog(&options(), &live).await?;
@@ -879,6 +905,32 @@ async fn an_unchanged_catalog_commits_nothing() -> Result<()> {
     let run = f.sync_catalog(&narrowed, &live).await?;
     assert!(run.live.is_some(), "a changed filter is mirrored");
     assert!(!table_exists(&f.read().await, "AgOzSpaceIds").await);
+    Ok(())
+}
+
+/// A live catalog the mirror refuses — here, a table named like the
+/// store's own `problems` — leaves HEAD as it was and is a problem on
+/// its Manage row, rather than failing the step with nothing there.
+#[tokio::test]
+async fn a_live_catalog_the_mirror_refuses_is_a_problem() -> Result<()> {
+    let f = Fixture::new();
+    let live = f.live(&[]).await;
+    let run = f.sync_catalog(&options(), &live).await?;
+    assert!(run.live.is_some(), "a clean catalog mirrors");
+    assert!(problem_keys(&f).await.is_empty());
+
+    let live = f
+        .live(&["CREATE TABLE Problems (id INTEGER PRIMARY KEY, what TEXT)"])
+        .await;
+    let run = f.sync_catalog(&options(), &live).await?;
+    assert!(run.live.is_none(), "{run:?}");
+    assert_eq!(problem_keys(&f).await, ["phase:source"]);
+    let pool = f.read().await;
+    assert!(
+        table_exists(&pool, "Adobe_images").await,
+        "the mirror kept the catalog"
+    );
+    pool.close().await;
     Ok(())
 }
 
@@ -915,7 +967,7 @@ async fn backups_are_known_by_their_bytes() -> Result<()> {
         run.mirrored.is_empty() && run.problems.is_empty(),
         "{run:?}"
     );
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
 
     std::fs::remove_dir_all(f.backups().join("2021-03-01 0900 - first backup"))?;
     f.backup(

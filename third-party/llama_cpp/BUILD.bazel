@@ -1,0 +1,9 @@
+# Built by llama_cpp.BUILD; see README.md.
+exports_files([
+    "embed_metal.py",
+    "ggml_barrier_sleeps.patch",
+    "ggml_exports.dynlist",
+    "llama_cpp.BUILD",
+    "mtmd_gemma_image_size.patch",
+    "shared_libraries.bzl",
+])

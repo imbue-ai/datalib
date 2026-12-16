@@ -1,0 +1,110 @@
+{
+  "picard@enterprise.starfleet": {
+    "kind": "calendar#events",
+    "etag": "\"fake1701events\"",
+    "summary": "picard@enterprise.starfleet",
+    "description": "",
+    "updated": "2026-04-14T18:00:00.000Z",
+    "timeZone": "America/Los_Angeles",
+    "accessRole": "owner",
+    "defaultReminders": [
+      {
+        "method": "popup",
+        "minutes": 10
+      }
+    ],
+    "nextSyncToken": "fake1701eventstoken",
+    "items": [
+      {
+        "kind": "calendar#event",
+        "etag": "\"fake1701briefing\"",
+        "id": "fake1701briefing",
+        "status": "confirmed",
+        "htmlLink": "https://www.google.com/calendar/event?eid=ZmFrZTE3MDFicmllZmluZw",
+        "created": "2026-04-10T16:00:00.000Z",
+        "updated": "2026-04-14T18:00:00.000Z",
+        "summary": "Senior staff briefing: the Risa survey",
+        "description": "Assign the away team and review the survey plan before we reach orbit.",
+        "location": "Observation lounge",
+        "creator": {
+          "email": "picard@enterprise.starfleet",
+          "self": true
+        },
+        "organizer": {
+          "email": "picard@enterprise.starfleet",
+          "self": true
+        },
+        "start": {
+          "dateTime": "2026-04-16T09:00:00-07:00",
+          "timeZone": "America/Los_Angeles"
+        },
+        "end": {
+          "dateTime": "2026-04-16T10:00:00-07:00",
+          "timeZone": "America/Los_Angeles"
+        },
+        "iCalUID": "fake1701briefing@google.com",
+        "sequence": 0,
+        "attendees": [
+          {
+            "email": "picard@enterprise.starfleet",
+            "organizer": true,
+            "self": true,
+            "responseStatus": "accepted"
+          },
+          {
+            "email": "riker@enterprise.starfleet",
+            "displayName": "William Riker",
+            "responseStatus": "accepted"
+          },
+          {
+            "email": "data@enterprise.starfleet",
+            "displayName": "Data",
+            "responseStatus": "needsAction"
+          },
+          {
+            "email": "laforge@enterprise.starfleet",
+            "displayName": "Geordi La Forge",
+            "optional": true,
+            "responseStatus": "tentative"
+          }
+        ],
+        "reminders": {
+          "useDefault": true
+        },
+        "eventType": "default"
+      },
+      {
+        "kind": "calendar#event",
+        "etag": "\"fake1701holiday\"",
+        "id": "fake1701holiday",
+        "status": "confirmed",
+        "htmlLink": "https://www.google.com/calendar/event?eid=ZmFrZTE3MDFob2xpZGF5",
+        "created": "2026-04-12T20:00:00.000Z",
+        "updated": "2026-04-12T20:00:00.000Z",
+        "summary": "Captain's holiday",
+        "location": "Risa",
+        "creator": {
+          "email": "picard@enterprise.starfleet",
+          "self": true
+        },
+        "organizer": {
+          "email": "picard@enterprise.starfleet",
+          "self": true
+        },
+        "start": {
+          "date": "2026-08-03"
+        },
+        "end": {
+          "date": "2026-08-10"
+        },
+        "transparency": "transparent",
+        "iCalUID": "fake1701holiday@google.com",
+        "sequence": 0,
+        "reminders": {
+          "useDefault": false
+        },
+        "eventType": "default"
+      }
+    ]
+  }
+}

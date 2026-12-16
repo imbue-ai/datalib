@@ -14,9 +14,12 @@ sh_binary(
         # `:bin` is that whole set under their public dash-separated names
         # in one directory; serve_dev.sh exports it as $DATALIB_BINARY_DIR.
         "//datalib/backend:bin",
+        # The Library card's tree, which Vite's dev server takes from
+        # here (DATALIB_VS_TREE; datalib/ui/vite.config.ts).
+        "//third-party/vscode-tree:dist/vs-tree.js",
     ] + DEV_RUNTIME_DATA,
     env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Full dev: backend + Vite UI, browser opens at the Vite URL. Both Vite
@@ -36,13 +39,13 @@ sh_binary(
         "//datalib/backend:bin",
     ] + DEV_RUNTIME_DATA,
     env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Same as :serve, but materializes a one-shot data root from the
 # checked-in TNG fixtures (`//tests/fixtures:ingested_tng`), with the
 # contacts app, into a tmpdir and points the backend at it. Useful for
-# eyeballing the grid without needing a real on-disk datalib root. The
+# eyeballing the grid without needing a real on-disk Datalib root. The
 # packaged `datalib_http_bin` serves both the embedded SPA and `/api/*`,
 # so we go through serve_dev.sh (no Vite dev server). The ingest
 # genrule links doltlite statically (via
@@ -55,9 +58,13 @@ sh_binary(
         ":serve",
         "//datalib/backend/applets:datalib_applet",
         "//tests/fixtures:materialize_tng_root",
+        "//tests/fixtures/curated:tng",
+        "//third-party/embedding_models:embeddinggemma",
     ] + DEV_RUNTIME_DATA,
-    env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    env = DEV_RUNTIME_ENV | {
+        "DEV_TNG_EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
+    },
+    use_bash_launcher = True,
 )
 
 # Same shape as :dev_tng, but bootstraps a one-shot data root from the
@@ -76,5 +83,5 @@ sh_binary(
         "//datalib/backend/etl/providers/perseus:tiny_fixture",
     ] + DEV_RUNTIME_DATA,
     env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )

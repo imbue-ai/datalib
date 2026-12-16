@@ -1,6 +1,6 @@
 //! Re-reading one Codex home must move no content table. The bug this
 //! guards is a stamp the store itself mints landing in a content row:
-//! the live bake found exactly that on `pdf`, `media` and `fsindex`
+//! the live bake found exactly that on `pdf`, `media` and `file_inventory`
 //! (imbue-ai/datalib#671), where every row then read as modified on
 //! every sync and the render re-rendered everything.
 //!
@@ -18,6 +18,7 @@ use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_codex::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_sql::test_sql;
 
 fn fixture_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CODEX_FIXTURE_DIR") {
@@ -34,6 +35,7 @@ async fn scan_and_commit(raw_path: &std::path::Path, cache: &FingerprintCache) -
         cache: cache.clone(),
         progress: Progress::default(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await
     .unwrap();
@@ -60,17 +62,18 @@ async fn a_second_scan_of_one_home_moves_no_content_table() {
     std::env::set_var("DATALIB_DAG_NOW", "2364-04-11T10:00:00+00:00");
     let first = scan_and_commit(&raw_path, &cache).await;
 
-    // Forget which files were read, so the second pass opens every one
+    // Delete the file cursor's rows, so the second scan opens every one
     // of them again and rewrites every row from the same bytes.
     let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
-    sqlx::query("DELETE FROM ingested_files")
+    test_sql!("DELETE FROM ingested_files")
+        .query()
         .execute(db.pool())
         .await
         .unwrap();
     datalib_etl::doltlite_raw::commit_run(db.pool(), "forget the cursor")
         .await
         .unwrap();
-    let forgotten = datalib_etl::doltlite_raw::head_commit(db.pool())
+    let cursor_deleted = datalib_etl::doltlite_raw::head_commit(db.pool())
         .await
         .unwrap()
         .expect("the delete committed");
@@ -81,10 +84,12 @@ async fn a_second_scan_of_one_home_moves_no_content_table() {
     let second = scan_and_commit(&raw_path, &cache).await;
 
     let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
-    let changed = datalib_etl::doltlite_raw::content_tables_changed(db.pool(), &forgotten, &second)
-        .await
-        .unwrap();
-    let read_again: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ingested_files")
+    let changed =
+        datalib_etl::doltlite_raw::content_tables_changed(db.pool(), &cursor_deleted, &second)
+            .await
+            .unwrap();
+    let read_again: i64 = test_sql!("SELECT COUNT(*) FROM ingested_files")
+        .query_scalar()
         .fetch_one(db.pool())
         .await
         .unwrap();

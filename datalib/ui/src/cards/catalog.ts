@@ -1,5 +1,5 @@
 // What every card kind says about itself: a title and description for
-// the gallery, the icon the layouts draw beside its name, and whether
+// the gallery, the icon drawn beside its name, and whether
 // it is a developer tool. A builtin declares it here; a custom
 // component declares the same fields in its `<name>.json` (api.ts
 // `Meta`, where the last is spelled `dev_tool`). `cardMeta` answers for either,
@@ -14,15 +14,11 @@ export type CardMeta = {
   // A token cards/icons.ts resolves; null draws the default glyph.
   icon: string | null;
   // A tool for working on the library or on datalib itself — its logs,
-  // its config, its pipeline, its components — or a building block of
-  // a composite that is rarely wanted alone, such as a Dashboard
-  // section, rather than a view of the data. The gallery lists these
+  // its config, its pipeline, its components — or a section of the
+  // Dashboard, which is rarely wanted alone, rather than a view of the
+  // data. The gallery lists these
   // apart, under "Developer tools".
   devTool?: boolean;
-  // Draws its own title bar across its top, so the layout floats its
-  // buttons over that bar's right end instead of drawing a header of its
-  // own (views/ContainerNode.vue).
-  titleBar?: boolean;
 };
 
 type BuiltinMeta = CardMeta & {
@@ -49,7 +45,7 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
   // Not in the gallery: it needs the url of the table to show.
   gridView: {
     title: "Grid",
-    description: "A table over any endpoint that pages, sorts and groups the way the search does.",
+    description: "A table over the problems, which page, sort and group the way the search does.",
     icon: "table",
   },
   umapView: {
@@ -58,6 +54,13 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
       "Every document placed by what it says, so like sits near like. Filter, colour by type or source, hover to preview.",
     icon: "map",
     gallery: "umapView()",
+  },
+  placesView: {
+    title: "Places",
+    description:
+      "Where a search's rows are: every row with a location counted in hexagons on a map. Zoom in, double-click a hexagon to search it.",
+    icon: "map",
+    gallery: "placesView()",
   },
   logView: {
     title: "Logs",
@@ -102,7 +105,7 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
   },
   tableView: {
     title: "Table",
-    description: "Any endpoint that declares its columns, drawn as a typed table.",
+    description: "One of the app's own tables that declare their columns, drawn as a typed table.",
     icon: "table",
     devTool: true,
     gallery: 'tableView({ url: "/api/manage/rows" })',
@@ -118,7 +121,6 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     title: "Document",
     description: "One rendered document.",
     icon: "document",
-    titleBar: true,
   },
   galleryView: {
     title: "New card",
@@ -146,10 +148,16 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "person",
   },
   contactsView: {
-    title: "Your contacts",
-    description: "Every contact you have made, live from the contacts app: filter, open, link.",
+    title: "Contacts",
+    description: "The people you have added to your contacts: filter, open, merge.",
     icon: "contacts",
     gallery: "contactsView()",
+  },
+  annotationsView: {
+    title: "Annotations",
+    description: "Your labels, and the stars, thumbs and comments you gave anything.",
+    icon: "label",
+    gallery: "annotationsView()",
   },
   timeSeriesView: {
     title: "Time series",
@@ -157,15 +165,30 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "chart",
     gallery: "timeSeriesView()",
   },
+  // Not in the gallery: it is the sidebar's.
+  libraryTreeView: {
+    title: "Library",
+    description:
+      "Your library as a tree, like an editor's file panel: each source with its steps, accounts, labels, channels and folders; your applets; and Manage.",
+    icon: "book",
+  },
+  // Not in the gallery: it needs the node to show, which the Library opens.
+  nodeView: {
+    title: "Library node",
+    description: "What is directly in one place of your library, read beside a preview.",
+    icon: "book",
+  },
   sourceView: {
     title: "Source",
-    description: "One source: its status and actions, its documents, and its sync.",
+    description: "One source: its status and actions, its steps, charts over the run, and its log.",
     icon: "dashboard",
   },
-  syncDashboardView: {
-    title: "Sync dashboard",
-    description: "One source's card on its Sync tab: its steps, charts over the run, and its log.",
+  dashboardView: {
+    title: "Dashboard",
+    description:
+      "What needs you, how big your library is, each source's state, and the newest documents.",
     icon: "dashboard",
+    gallery: "dashboardView()",
   },
   syncStatusView: {
     title: "Dashboard: Sync",

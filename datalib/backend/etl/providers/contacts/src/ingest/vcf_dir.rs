@@ -9,12 +9,12 @@ use tracing::warn;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
+use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan;
 
 use super::api::{split_vcards, vcard_fn, vcard_n_family_given, vcard_rev, vcard_uid};
-use super::db::{addressbook_pk, RawDb};
+use super::db::{addressbook_pk, AccountRow, RawDb};
 use super::schema_raw::{synthesized_name_uid_nth, ContactRow};
 
 pub struct FetchOptions {
@@ -31,6 +31,8 @@ pub struct FetchOptions {
     pub account_id_override: Option<String>,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -56,7 +58,8 @@ const CHECKPOINT_SCOPE: &str = "contacts/vcf";
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_folder(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_folder(opts, found)).await
 }
 
 async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -66,18 +69,26 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         .account_id_override
         .clone()
         .unwrap_or_else(|| "local".to_string());
-    let server_url = format!("file://{}", opts.input_path.display());
-    db.upsert_account(&account_id, &server_url, None, None)
-        .await?;
+    db.upsert_account(
+        &AccountRow {
+            id: account_id.clone(),
+            server_url: datalib_uri::file_link(&opts.input_path),
+            ..Default::default()
+        },
+        found.now(),
+    )
+    .await?;
 
-    // One scan answers both questions at once: which `.vcf` files are
-    // there, and which have changed since this source last finished
-    // with them. The walk, the hashing, and the decision not to re-hash
-    // what the host cache can vouch for all live in the utility.
-    let scan = fsscan::scan(
+    // One listing answers both questions at once: which `.vcf` files are
+    // there, and which may have changed since this source last finished
+    // with them.
+    let scan = file_changes_scan::list(
         &opts.cache,
         &opts.input_path,
-        &fsscan::ScanOptions::default(),
+        &file_changes_scan::ScanOptions {
+            progress: opts.progress.clone(),
+            ..Default::default()
+        },
         |p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vcf")),
     )
     .await?;
@@ -89,21 +100,36 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     }
 
     let prev = file_checkpoint::load_cursor(db.pool(), CHECKPOINT_SCOPE).await?;
-    let changes = scan.changes_since(&prev);
-    summary.files_skipped = changes.unchanged;
+    let changes = scan.changes_since(&prev, |_| true);
     opts.progress.set_length(Some(scan.files.len() as u64));
-    opts.progress.inc(changes.unchanged as u64);
+    opts.progress.inc(changes.unchanged() as u64);
 
     let mut read: BTreeSet<&str> = BTreeSet::new();
     scan.report_problems(&found, "files");
-    for f in changes.needs_reading_by_path() {
+    for &f in changes.to_read() {
         opts.progress
             .set_message(&format!("ingesting {}", f.path.display()));
+        let file = match changes.read_if_changed_by_path(f).await {
+            Ok(Some(file)) => file,
+            Ok(None) => {
+                opts.progress.inc(1);
+                continue;
+            }
+            // Not stamped, so the next run reads it again.
+            Err(e) => {
+                summary.errors += 1;
+                found.listing(&format!("vcf {}", f.rel), format!("{e:#}"));
+                opts.progress.inc(1);
+                continue;
+            }
+        };
         match ingest_one(
             &db,
             &scan.given_resolved,
             &f.path,
+            &file.bytes,
             &account_id,
+            found.now(),
             &mut summary,
         )
         .await
@@ -111,7 +137,13 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
             Ok(()) => {
                 // Stamp only after a clean ingest, so a crash mid-file
                 // leaves no cursor and the next run re-ingests it.
-                file_checkpoint::record_file_pool(db.pool(), CHECKPOINT_SCOPE, f).await?;
+                file_checkpoint::record_file_pool(
+                    db.pool(),
+                    CHECKPOINT_SCOPE,
+                    &file.file,
+                    found.now(),
+                )
+                .await?;
                 read.insert(f.rel.as_str());
             }
             // Not stamped, so the next run reads it again.
@@ -133,6 +165,8 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
             .await?;
         summary.files_removed += 1;
     }
+    summary.files_skipped = changes.unchanged();
+    scan.finish().await?;
     Ok(summary)
 }
 
@@ -140,48 +174,34 @@ async fn ingest_one(
     db: &RawDb,
     root: &Path,
     file: &Path,
+    bytes: &[u8],
     account_id: &str,
+    now: &datalib_time::IsoOffsetTimestamp,
     summary: &mut FetchSummary,
 ) -> Result<()> {
-    let body = std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
-    let cards = whole_cards(&body)?;
+    let body = std::str::from_utf8(bytes).with_context(|| format!("read {}", file.display()))?;
     let label = addressbook_label(file);
     let book_href = relative_href(root, file);
     let book_id = addressbook_pk(account_id, &book_href);
-    db.upsert_addressbook(account_id, &book_href, Some(&label), None, None)
+    // The parse is ours, but it reads whatever the file holds, so a
+    // panic in it is this file's failure, not the run's.
+    let rows =
+        run_problems::catching_panics(|| card_rows(file, &label, &book_href, &book_id, body))?;
+    db.upsert_addressbook(account_id, &book_href, Some(&label), None, None, now)
         .await?;
     summary.addressbooks += 1;
 
     let existing = db.contact_uids(&book_id).await?;
     let mut seen: HashSet<String> = HashSet::new();
-    let mut rows: Vec<ContactRow> = Vec::new();
-    // How many cards of each synthesized name this file has had so far,
-    // so a second "John Smith" gets an id of his own.
-    let mut synth_seen: HashMap<String, usize> = HashMap::new();
-    for (idx, block) in cards.into_iter().enumerate() {
-        let href = if idx == 0 {
-            book_href.clone()
-        } else {
-            format!("{book_href}#{idx}")
-        };
-        let uid = contact_uid(file, &label, idx, &block, &mut synth_seen);
-        seen.insert(uid.clone());
-        if existing.contains(&uid) {
+    for row in &rows {
+        seen.insert(row.uid.clone());
+        if existing.contains(&row.uid) {
             summary.contacts_updated += 1;
         } else {
             summary.contacts_new += 1;
         }
-        rows.push(ContactRow::new(
-            book_id.clone(),
-            uid,
-            href,
-            None,
-            vcard_fn(&block),
-            vcard_rev(&block),
-            &block,
-        ));
     }
-    db.upsert_contacts(&rows).await?;
+    db.upsert_contacts(&rows, now).await?;
     // A `.vcf` file is the whole address book: a card it no longer
     // carries was deleted, and the mirror says so.
     let mut gone: Vec<String> = existing.difference(&seen).cloned().collect();
@@ -189,6 +209,40 @@ async fn ingest_one(
     summary.contacts_deleted += gone.len();
     db.delete_contacts_by_uid(&book_id, &gone).await?;
     Ok(())
+}
+
+fn card_rows(
+    file: &Path,
+    label: &str,
+    book_href: &str,
+    book_id: &str,
+    body: &str,
+) -> Result<Vec<ContactRow>> {
+    // How many cards of each synthesized name this file has had so far,
+    // so a second "John Smith" gets an id of his own.
+    let mut synth_seen: HashMap<String, usize> = HashMap::new();
+    let cards = whole_cards(body)?;
+    Ok(cards
+        .into_iter()
+        .enumerate()
+        .map(|(idx, block)| {
+            let href = if idx == 0 {
+                book_href.to_string()
+            } else {
+                format!("{book_href}#{idx}")
+            };
+            let uid = contact_uid(file, label, idx, &block, &mut synth_seen);
+            ContactRow::new(
+                book_id.to_string(),
+                uid,
+                href,
+                None,
+                vcard_fn(&block),
+                vcard_rev(&block),
+                &block,
+            )
+        })
+        .collect())
 }
 
 /// The file's cards, or why it cannot stand for its whole address book.
@@ -272,6 +326,7 @@ fn relative_href(root: &Path, file: &Path) -> String {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
     /// A fingerprint cache in a throwaway directory, so no test ever
     /// touches — or is influenced by — the host's real one. The temp
     /// dir is leaked deliberately: its lifetime should be the test
@@ -292,14 +347,49 @@ mod tests {
             account_id_override: None,
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 
     async fn contact_count(db: &RawDb) -> i64 {
-        sqlx::query_scalar("SELECT COUNT(*) FROM contacts")
+        test_sql!("SELECT COUNT(*) FROM contacts")
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .unwrap()
+    }
+
+    /// Guards the account's address for a folder the config names from
+    /// the library's root (`sources/contacts`): it was `file://` and the
+    /// path as written, which reads `sources` as a host.
+    #[tokio::test]
+    async fn a_folder_named_from_the_library_is_linked_as_a_library_file() {
+        // A relative path is relative to the data root, a step's working
+        // directory. A test's is its runfiles root, where the fixture is.
+        let input = Path::new("datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng");
+        assert!(
+            input.is_dir(),
+            "no {} under {:?}",
+            input.display(),
+            std::env::current_dir()
+        );
+        let store = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&store.path().join("c.doltlite_db"))
+            .await
+            .unwrap();
+        fetch(options(&db, input, test_cache().await))
+            .await
+            .unwrap();
+        let server_url: Option<String> = test_sql!("SELECT server_url FROM accounts")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            server_url.as_deref(),
+            Some("datalib:file/datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng")
+        );
+        db.close().await;
     }
 
     #[tokio::test]
@@ -385,14 +475,16 @@ mod tests {
          BEGIN:VCARD\nVERSION:3.0\nUID:hugh\nFN:Hugh\nEND:VCARD\n";
 
     async fn uids(db: &RawDb) -> Vec<String> {
-        sqlx::query_scalar("SELECT uid FROM contacts ORDER BY uid")
+        test_sql!("SELECT uid FROM contacts ORDER BY uid")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap()
     }
 
     async fn addressbook_hrefs(db: &RawDb) -> Vec<String> {
-        sqlx::query_scalar("SELECT href FROM addressbooks ORDER BY href")
+        test_sql!("SELECT href FROM addressbooks ORDER BY href")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap()
@@ -420,7 +512,8 @@ mod tests {
         assert_eq!(uids(&db).await, vec!["picard"]);
         assert_eq!(addressbook_hrefs(&db).await, vec!["Bridge.vcf"]);
 
-        // The file's cursor entry went with it, so it is not removed twice.
+        // The file's `ingested_files` row went with it, so it is not
+        // removed twice.
         let third = fetch(opts()).await.unwrap();
         assert_eq!(third.files_removed, 0);
         assert_eq!(third.files_skipped, 1);
@@ -480,7 +573,8 @@ mod tests {
         let second = fetch(opts()).await.unwrap();
         assert_eq!(second.contacts_deleted, 0);
         assert_eq!(uids(&db).await, vec!["hugh", "locutus", "picard"]);
-        let problems: Vec<String> = sqlx::query_scalar("SELECT scope_key FROM problems")
+        let problems: Vec<String> = test_sql!("SELECT scope_key FROM problems")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -491,7 +585,8 @@ mod tests {
         let third = fetch(opts()).await.unwrap();
         assert_eq!(third.contacts_deleted, 2);
         assert_eq!(uids(&db).await, vec!["picard"]);
-        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM problems")
+        let left: i64 = test_sql!("SELECT COUNT(*) FROM problems")
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -499,10 +594,10 @@ mod tests {
         db.close().await;
     }
 
-    // Google's vCard export carries no `UID:` — identity rides the
-    // first+last name instead. An edit to a *non-name* field must keep
-    // the same row (the ship-of-Theseus property the synthesized id
-    // buys us), not fork into a new contact.
+    // Google's vCard export carries no `UID:`, so the id is made from
+    // the first+last name instead. An edit to a *non-name* field must
+    // keep the same row, since the name and so the id are unchanged, not
+    // make a new contact.
     #[tokio::test]
     async fn synthesized_name_id_survives_field_edit_for_uidless_cards() {
         let dir = tempfile::tempdir().unwrap();
@@ -537,8 +632,9 @@ mod tests {
         db.close().await;
     }
 
-    /// Two UID-less cards sharing a first+last name used to collapse onto
-    /// one synthesized id, and one of the two people was lost.
+    /// Guards against two UID-less cards sharing a first+last name
+    /// collapsing onto one synthesized id, which lost one of the two
+    /// people.
     #[tokio::test]
     async fn same_name_uidless_cards_stay_two_rows() {
         let dir = tempfile::tempdir().unwrap();
@@ -574,7 +670,8 @@ mod tests {
         let opts = || options(&db, input.path(), cache.clone());
         fetch(opts()).await.unwrap();
         let problems = || async {
-            sqlx::query_scalar::<_, String>("SELECT scope_key FROM problems")
+            test_sql!("SELECT scope_key FROM problems")
+                .query_scalar::<String>()
                 .fetch_all(db.pool())
                 .await
                 .unwrap()
@@ -617,7 +714,8 @@ mod tests {
             let s = fetch(opts()).await.unwrap();
             assert_eq!(s.contacts_deleted, 0, "{what} deleted contacts");
             assert_eq!(uids(&db).await, vec!["hugh", "locutus"], "{what}");
-            let problems: Vec<String> = sqlx::query_scalar("SELECT scope_key FROM problems")
+            let problems: Vec<String> = test_sql!("SELECT scope_key FROM problems")
+                .query_scalar()
                 .fetch_all(db.pool())
                 .await
                 .unwrap();

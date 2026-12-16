@@ -66,9 +66,9 @@ describe("the Slack attachment cap", () => {
     expect(out).toContain('blob_size_limit_bytes = "5 MB"');
   });
 
-  // The regression that matters. Before the create-only rule, opening
+  // The regression that matters: without the create-only rule, opening
   // an uncapped source's form to change an unrelated field and saving
-  // would have silently imposed 5 MB on it.
+  // would silently impose 5 MB on it.
   it("leaves an existing uncapped source uncapped", () => {
     const existing = step({ api: { media: true, channels: ["general"] } });
     const seeded = seedFieldValues(SLACK, { ingest: existing });
@@ -120,26 +120,26 @@ describe("seedFieldValues", () => {
   // and an ingest field the ingest step's, so a knob with the same
   // spelling on both sides could never be read off the wrong one.
   it("reads each phase's fields off its own step", () => {
-    const SIGNAL = catalogFor("signal")!;
+    const BEEPER = catalogFor("beeper")!;
     const ingest: ConfiguredStep = {
-      ...step({ backup: { path: "~/backups" } }),
-      id: "signal/ingest",
-      group: "signal",
-      type: "signal",
+      ...step({ texts: { path: "~/BeeperTexts" } }),
+      id: "beeper/ingest",
+      group: "beeper",
+      type: "beeper",
     };
     const render: ConfiguredStep = {
       ...ingest,
-      id: "signal/render_markdown",
+      id: "beeper/render_markdown",
       function: "render_markdown",
       phase: "render",
-      inputs: ["signal/ingest"],
-      params: { period: "year" },
+      inputs: ["beeper/ingest"],
+      params: { networks: ["signal"] },
     };
-    const seeded = seedFieldValues(SIGNAL, { ingest, render });
-    expect(seeded["backup.path"]).toBe("~/backups");
-    expect(seeded["period"]).toBe("year");
-    // With no render step yet, the render field takes its default.
-    expect(seedFieldValues(SIGNAL, { ingest })["period"]).toBe("month");
+    const seeded = seedFieldValues(BEEPER, { ingest, render });
+    expect(seeded["texts.path"]).toBe("~/BeeperTexts");
+    expect(seeded["networks"]).toEqual(["signal"]);
+    // With no render step yet, the render field starts empty.
+    expect(seedFieldValues(BEEPER, { ingest })["networks"]).toEqual([]);
   });
 
   it("keeps an int a person cleared out of the form empty", () => {
@@ -178,6 +178,33 @@ describe("a path field left empty", () => {
   });
 });
 
+describe("a secret's variable left empty", () => {
+  it.each([
+    ["whatsapp", "backup.key_env_var", "key_env_var", "WHATSAPP_BACKUP_DECRYPTION_KEY"],
+    ["signal", "backup.aep_env_var", "aep_env_var", "SIGNAL_BACKUP_PASSPHRASE"],
+  ])("names %s's default variable, which is all the step is handed", (type, target, key, name) => {
+    const entry = catalogFor(type)!;
+    const out = buildStep({
+      entry,
+      group: type,
+      phase: "download",
+      values: { "backup.path": "/backups", [target]: "" },
+    });
+    expect(out).toContain(`${key} = "${name}"`);
+  });
+
+  it("names the variable typed in its place", () => {
+    const out = buildStep({
+      entry: catalogFor("whatsapp")!,
+      group: "whatsapp",
+      phase: "download",
+      values: { "backup.path": "/backups", "backup.key_env_var": "WORK_PHONE_KEY" },
+    });
+    expect(out).toContain('key_env_var = "WORK_PHONE_KEY"');
+    expect(out).not.toContain("WHATSAPP_BACKUP_DECRYPTION_KEY");
+  });
+});
+
 describe("buildDiffSource", () => {
   /// What "Compare…" writes reads back as a diff group with its one
   /// render step reading the source's ingest tree, and the fan-ins name
@@ -188,22 +215,21 @@ id = "slack"
 type = "slack"
 
 [[steps]]
-group = "slack"
-function = "ingest"
+id = "slack/ingest"
 params.api = {}
 
 [[groups]]
-id = "unified_document_index"
+id = "unified_grid_and_search_index"
 
 [[steps]]
-group = "unified_document_index"
-function = "grid_index"
+id = "unified_grid_and_search_index/unified_grid_and_search_index"
 inputs = ["slack/render_markdown"]
 `;
     const built = buildDiffSource({
       id: "slack-diff",
       name: "Slack, this week",
       source: "slack",
+      sourceType: "slack",
       from: "aaa",
       to: "bbb",
       maxDocuments: 50,
@@ -217,9 +243,13 @@ inputs = ["slack/render_markdown"]
     const step = listSteps(next).find((s) => s.id === "slack-diff/render_markdown")!;
     expect(step.inputs).toEqual(["slack/ingest"]);
     expect(step.params).toEqual({ diff: { from: "aaa", to: "bbb", max_documents: 50 } });
-    const fanIn = listSteps(next).find((s) => s.id === "unified_document_index/grid_index")!;
+    const fanIn = listSteps(next).find(
+      (s) => s.id === "unified_grid_and_search_index/unified_grid_and_search_index",
+    )!;
     expect(fanIn.inputs).toContain("slack-diff/render_markdown");
-    expect(next).toContain('source = "slack"');
+    expect(next).not.toContain('source = "slack"');
+    expect(step.command).toBe("datalib-step run render_markdown diff --source-type slack");
+    expect(next).toContain('reads = "pinned"');
   });
 });
 

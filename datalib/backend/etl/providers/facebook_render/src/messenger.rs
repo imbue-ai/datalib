@@ -1,19 +1,19 @@
-//! Messenger: one conversation per chat, one document per year of it.
+//! Messenger: one conversation per chat, one document.
 //! People are names here, and an account deleted since is `Facebook user`
 //! or no name at all; `People` decides who each name is.
 
 use std::collections::BTreeMap;
 
-use datalib_etl_chat_common::period::by_year;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_facebook::ingest::schema_raw::{MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE};
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, text, typed, Block};
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
 use serde_json::Value;
 
 use datalib_schema::problems::{Problem, Reason, Severity};
@@ -27,11 +27,12 @@ use crate::processor::Owner;
 pub fn messenger_profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::MESSENGER_STAMP_PRECISION,
+        layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
         ..profile(
-            "Facebook Conversation",
-            "Facebook Message",
+            crate::kinds::FACEBOOK_CONVERSATION,
+            crate::kinds::FACEBOOK_MESSAGE,
             ids::KIND_CONVERSATION,
-            TextFormat::Markdown,
         )
     }
 }
@@ -180,38 +181,29 @@ fn conversation(
     }
     note_senders_not_listed(&mut items, &participants);
 
-    let buckets = by_year(items)
-        .into_iter()
-        .map(|(period_key, items)| {
-            let doc = ids::conversation_year(&owner.source_id, row_id, &period_key);
-            NormalizedDoc {
-                markdown_uuid: doc.uuid,
-                source_ref: Some(UpstreamRef::new(doc.entity_kind, doc.natural_key)),
-                items,
-                period_key,
-                orphan_reactions: Vec::new(),
-            }
-        })
-        .collect();
-
     let chat = ids::conversation(&owner.source_id, row_id);
+    let folder = str_field(t, "folder").unwrap_or("inbox");
     NormalizedChat {
         named_after: named_after(thread, &participants, owner, &people),
-        contacts: owner.contact().into_iter().collect(),
+        account_handles: owner.account_handles(),
         inputs: inputs.declared(),
         id: format!("conversation:{row_id}"),
-        chat_uuid: chat.uuid,
+        containers: vec![inbox_node(&owner.source_id, folder)],
+        filed_under: Vec::new(),
+        kind: None,
+        chat_uuid: chat.uuid.clone(),
         display: display(row_id, thread, &participants, owner),
         title: None,
         author: None,
-        account: owner.account.clone(),
-        project: Some(folder_label(str_field(t, "folder").unwrap_or("inbox"))),
         external_id: Some(chat.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
-        buckets,
+        render_units: vec![NormalizedDoc {
+            document_uuid: chat.uuid,
+            source_ref: None,
+            items,
+            orphan_reactions: Vec::new(),
+        }],
     }
 }
 
@@ -329,6 +321,17 @@ fn named_after(
         .collect()
 }
 
+/// The Messenger folder a conversation is filed in, as Facebook's own
+/// inboxes: a place a person opens, emitted once
+/// (`processor::places`).
+fn inbox_node(source_id: &str, folder: &str) -> DataNodeRow {
+    let id = ids::inbox(source_id, folder);
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::FACEBOOK_INBOX)
+        .named(Some(folder_label(folder)))
+        .upstream(id.entity_kind, id.natural_key, None)
+        .place()
+}
+
 fn folder_label(folder: &str) -> String {
     match folder {
         "inbox" => "Messenger",
@@ -384,19 +387,16 @@ fn message(
     let author = people.who(m.get("sender_name").and_then(Value::as_str).unwrap_or(""));
 
     let content = str_field(m, "content");
-    let mut parts: Vec<String> = content.map(escape_md_block).into_iter().collect();
+    let mut body = content.map(typed).unwrap_or_default();
     if let Some(share) = m.get("share") {
         problems.extend(unread_keys(share, SHARE_KEYS, "/message/share"));
-        let text = str_field(share, "share_text");
-        let link = str_field(share, "link");
-        match (text, link) {
-            (Some(t), Some(l)) => {
-                parts.push(format!("🔗 [{}]({})", escape_md_inline(t), md_link_dest(l)))
-            }
+        let shared = |link| Block::Para(vec![text("🔗 "), link]);
+        match (str_field(share, "share_text"), str_field(share, "link")) {
+            (Some(t), Some(l)) => body.push(shared(blocks::link(l, vec![text(t)]))),
             (None, Some(l)) if !content.is_some_and(|c| c.contains(l)) => {
-                parts.push(format!("🔗 <{}>", md_link_dest(l)))
+                body.push(shared(blocks::url(l)))
             }
-            (Some(t), None) => parts.push(escape_md_block(t)),
+            (Some(t), None) => body.extend(typed(t)),
             _ => {}
         }
     }
@@ -423,11 +423,10 @@ fn message(
     }
 
     let unsent = m.get("is_unsent").and_then(Value::as_bool) == Some(true);
-    if unsent && !(parts.is_empty() && attachments.is_empty()) {
-        parts.push("*Unsent*".to_string());
+    if unsent && !(body.is_empty() && attachments.is_empty()) {
+        body.push(Block::Para(vec![blocks::em("Unsent")]));
     }
-    let text = (!parts.is_empty()).then(|| parts.join("\n\n"));
-    let empty = text.is_none() && attachments.is_empty();
+    let empty = body.is_empty() && attachments.is_empty();
     if empty && !unsent {
         problems.push(noted(
             "message",
@@ -435,7 +434,7 @@ fn message(
         ));
     }
     let id = ids::message(&owner.source_id, row_id, date_ms);
-    let mut item = chat_item(id, author, date_ms, text, attachments);
+    let mut item = chat_item(id, author, date_ms, body, attachments);
     // A message the export carries nothing of still happened: say so
     // rather than draw a bare header.
     if empty {
@@ -477,11 +476,13 @@ fn reaction(
     let id = ids::message_reaction(&owner.source_id, message_row_id, actor, emoji, date_ms);
     let (reactor_display, reactor_handle, reactor_kind) = people.who(actor);
     Some(NormalizedReaction {
+        count: 1,
         reaction_uuid: id.uuid,
         reactor_handle,
         reactor_kind,
         reactor_display,
         emoji: emoji.to_string(),
+        image: None,
         date_ms,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
     })
@@ -522,7 +523,7 @@ mod tests {
     }
 
     fn authors(chat: &NormalizedChat) -> Vec<(String, Option<String>)> {
-        chat.buckets
+        chat.render_units
             .iter()
             .flat_map(|b| &b.items)
             .map(|i| {
@@ -604,8 +605,10 @@ mod tests {
         assert_eq!(a[2].1.as_deref(), Some("facebook:name/Worf"));
     }
 
+    /// A conversation is one document under the conversation's own uuid,
+    /// not a document per year under a uuid minted from the year.
     #[test]
-    fn messages_read_oldest_first_and_split_by_year() {
+    fn a_conversation_spanning_two_years_is_one_document_oldest_first() {
         // 2369-01-01 and 2370-01-01, roughly, in ms.
         let y1 = 12_600_000_000_000;
         let y2 = y1 + 366 * 86_400_000;
@@ -637,19 +640,17 @@ mod tests {
             ],
             &owner(),
         );
-        let years: Vec<(&str, Vec<&str>)> = chats[0]
-            .buckets
+        let [doc] = chats[0].render_units.as_slice() else {
+            panic!("one document: {:?}", chats[0].render_units)
+        };
+        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
+        assert!(doc.source_ref.is_none());
+        let texts: Vec<String> = doc
+            .items
             .iter()
-            .map(|b| {
-                (
-                    b.period_key.as_str(),
-                    b.items.iter().filter_map(|i| i.text.as_deref()).collect(),
-                )
-            })
+            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
             .collect();
-        assert_eq!(years.len(), 2, "{years:?}");
-        assert_eq!(years[0].1, ["Engage.", "Now."]);
-        assert_eq!(years[1].1, ["later"]);
+        assert_eq!(texts, ["Engage.", "Now.", "later"]);
     }
 
     #[test]
@@ -687,10 +688,10 @@ mod tests {
             ],
             &owner(),
         );
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some("Look\n\n🔗 [Risa](https://risa.example/)")
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            "Look\n\n🔗 [Risa](https://risa.example/)"
         );
         assert_eq!(items[1].kind, ItemKind::System);
         assert_eq!(items[1].system_note.as_deref(), Some("Unsent"));

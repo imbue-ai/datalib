@@ -6,6 +6,9 @@
 //! defaults to `"0" * 64` (the fixture AEP) so the extractor sees a
 //! real backup it can decrypt with a known-public passphrase.
 
+// Signal's backup format is HMAC-SHA256 and SHA-256 (AGENTS.md §"Hashes").
+#![allow(clippy::disallowed_types)]
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -96,8 +99,8 @@ fn write(
         out_dir,
         &SnapshotInput {
             aep,
-            // Deterministic: a "make-it-so" pun is the right choice
-            // when the AEP is also a known constant.
+            // A fixed id, so the fixture is the same bytes every build;
+            // the AEP is a known constant too.
             backup_id: b"makeitsomakeitso",
             metadata_iv: &[0u8; 12],
             main_iv: &[0u8; 16],

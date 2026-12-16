@@ -1,15 +1,5 @@
 import { test, expect } from "@playwright/test";
-import {
-  EVERY_ROW,
-  SEARCH_MENU,
-  cardOf,
-  gridSettled,
-  inDocFrame,
-  searchAndSettle,
-  searchMenuItem,
-  openRowByUuid,
-  stubClipboard,
-} from "./grid-helpers";
+import { SEARCH_MENU, cardOf, searchMenuItem, stubClipboard, entryChip } from "./grid-helpers";
 
 // The search grid's Author cell is the same chip a document draws
 // (docs/dev/chips.md § "In a grid"): a link with the handle, the
@@ -22,7 +12,7 @@ type Row = { uuid: string; author_handle: string | null; author_ref: { id: strin
 
 // Slack's authors all carry a handle, and the grid draws only the rows in
 // view, so the grid is opened on Slack rather than on everything.
-const SLACK_ROWS = "/searchView()::q%3Dsource_id%3Aslack";
+const SLACK_ROWS = "/searchView()::q%3Dsource%3Aslack";
 
 async function anAuthorChip(page: import("@playwright/test").Page) {
   await page.goto(SLACK_ROWS);
@@ -34,7 +24,7 @@ async function anAuthorChip(page: import("@playwright/test").Page) {
 
 test("an author with a handle is drawn as a chip link", async ({ page, request }) => {
   const resp = await request.get(
-    "/applet/unified_document_index/search?q=source_id%3Aslack&limit=200",
+    "/applet/unified_grid_and_search_index/search?q=source%3Aslack&limit=200",
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
@@ -64,14 +54,14 @@ test("right-click on the chip offers its copies, and a double-click opens the pe
     .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))
     .toBe(value);
 
-  const bar = page.locator('[data-testid="search-input"]');
-  const query = (await bar.getAttribute("data-query")) ?? "";
+  const grid = page.locator(".grid-wrap").first();
+  const query = (await grid.getAttribute("data-shown-query")) ?? "";
   await chip.dblclick();
   const card = page.locator(".person");
   await expect(card.locator(".person-name")).not.toHaveText("", { timeout: 10_000 });
   await expect(card.locator(".person-section").first()).toHaveClass(/person-seen-here/);
   // The grid's own search is left as it was.
-  await expect(bar).toHaveAttribute("data-query", query);
+  await expect(grid).toHaveAttribute("data-shown-query", query);
 });
 
 /// The Source cell is a group chip (docs/dev/chips.md): datalib-http
@@ -82,9 +72,7 @@ test("a row's Source is a group chip that resolves, copies its id and opens its 
 }) => {
   await page.goto(SLACK_ROWS);
   await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 10_000 });
-  const chip = page
-    .locator('.grid-box .slick-cell a.chip[data-entity="datalib:group/slack"]')
-    .first();
+  const chip = page.locator(`.grid-box .slick-cell ${entryChip("slack")}`).first();
   await expect(chip).toBeVisible({ timeout: 10_000 });
   // Resolved: the hover goes past the name to what the group is and its
   // status, which only `/api/entities` knows.
@@ -100,56 +88,6 @@ test("a row's Source is a group chip that resolves, copies its id and opens its 
 
   await chip.dblclick();
   await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible({
-    timeout: 10_000,
-  });
-});
-
-/// A source's storage report names its group in its heading and each
-/// store's step in its own column, as chips: they resolve to what the
-/// config calls them now, and a double-click opens the group's dashboard
-/// or the step's log.
-test("a storage report's group and step are chips that open their cards", async ({
-  page,
-  request,
-}) => {
-  const resp = await request.get(
-    `/applet/unified_document_index/search?q=${encodeURIComponent("source:datalib")}&limit=500`,
-  );
-  expect(resp.ok()).toBeTruthy();
-  const { rows } = (await resp.json()) as {
-    rows: { uuid: string; markdown_uuid: string | null; conversation_name: string }[];
-  };
-  const report = rows.find((r) => r.conversation_name === "slack storage" && r.markdown_uuid);
-  expect(report, "the fixture must have the slack storage report").toBeTruthy();
-  await page.goto(EVERY_ROW);
-  await searchAndSettle(page, "source:datalib");
-  await gridSettled(page);
-  await openRowByUuid(page, report!.uuid);
-
-  const group = (await inDocFrame(page, 'a.chip[data-entity="datalib:group/slack"]')).first();
-  await expect(group).toHaveAttribute("title", /\(slack\)\n.+/, { timeout: 10_000 });
-  // The report names the step its store sits under, `slack/ingest`. This
-  // fixture root declares its sources render-only, so no such step is in
-  // its config and the chip stays as written: the step's name and id,
-  // nothing resolved. It still opens.
-  const step = (await inDocFrame(page, 'a.chip[data-entity="datalib:step/slack/ingest"]')).first();
-  await expect(step).toHaveAttribute("title", "ingest (slack/ingest)");
-
-  // The document's right-click menu on a group chip is the chip's.
-  await stubClipboard(page);
-  await group.click({ button: "right" });
-  await page.locator(".chip-menu .chip-menu-item", { hasText: /^Copy slack$/ }).click();
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))
-    .toBe("slack");
-
-  await group.dblclick();
-  await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible({
-    timeout: 10_000,
-  });
-  // A step opens its group's dashboard, at the step's own section.
-  await step.dblclick();
-  await expect(cardOf(page, 'sourceView({"group":"slack","step":"slack/ingest"})')).toBeVisible({
     timeout: 10_000,
   });
 });

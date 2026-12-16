@@ -2,21 +2,25 @@
 
 use clap::Parser;
 use datalib_cli_help::Example;
-use datalib_http::{router, ApiToken, FrameAncestors};
-use std::io::IsTerminal;
-use std::path::PathBuf;
+use datalib_http::{router, AllowedHosts, ApiToken, FrameAncestors};
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
 
 const DEFAULT_BIND: &str = "127.0.0.1:8731";
 
 const LONG_ABOUT: &str = "\
-Serve the datalib app for one data root: the web UI, its API, and the \
-sync loop, which runs the root's config.toml the way datalib-dag does.
+Serve the Datalib app for one data root: the web UI, its API, and the \
+sync loop, which runs the root's config.toml the way datalib-pipeline does.
 
 It listens on 127.0.0.1:8731, or DATALIB_BIND (127.0.0.1:0 lets the OS \
 pick a port). Every route needs the API token it writes to \
 <data_root>/system/api-token on each start, sent as \
 `Authorization: Bearer <token>`; DATALIB_TOKEN pins it instead. The \
-guides <origin>/agent/config.md and <origin>/agent/cards.md need no token.";
+guides <origin>/agent/config.md and <origin>/agent/cards.md need no token. \
+A request that carries the token is answered whatever name it was sent to; \
+one that does not only when sent to localhost, a name under .localhost, \
+127.0.0.1, [::1] or a name DATALIB_ALLOWED_HOSTS lists \
+(`datalib.lan *.proxy.example`).";
 
 const EXAMPLES: &[Example] = &[
     Example {
@@ -24,7 +28,7 @@ const EXAMPLES: &[Example] = &[
         command: "datalib-http ~/datalib",
     },
     Example {
-        what: "serve a new root, writing its starter config first (`datalib-dag init` writes it without a server)",
+        what: "serve a new root, writing its starter config first (`datalib-pipeline init` writes it without a server)",
         command: "datalib-http ~/datalib --init",
     },
     Example {
@@ -37,7 +41,8 @@ const EXAMPLES: &[Example] = &[
 #[command(
     name = "datalib-http",
     bin_name = "datalib-http",
-    about = "Serve the datalib app (web UI, API and sync loop) for one data root.",
+    version = datalib_runtime::build_id::DATALIB_VERSION,
+    about = "Serve the Datalib app (web UI, API and sync loop) for one data root.",
     long_about = LONG_ABOUT,
     after_help = datalib_cli_help::render(EXAMPLES),
 )]
@@ -52,16 +57,22 @@ struct Args {
     #[arg(long)]
     no_open: bool,
 
-    /// After binding, write the base URL (e.g. `http://127.0.0.1:53829`)
-    /// to this file. With `DATALIB_BIND=127.0.0.1:0` this is the
-    /// race-free way for a parent process (the Tauri shell, scripts) to
-    /// learn the ephemeral port: poll for the file instead of parsing
-    /// log output or pre-allocating a port.
+    /// After binding, write the launch URL, token included, to this file.
+    /// With `DATALIB_BIND=127.0.0.1:0` this is the race-free way for a
+    /// script to learn the ephemeral port: poll for the file instead of
+    /// parsing log output or pre-allocating a port. Any process of the same
+    /// user can read the file while it exists, whatever its mode.
     #[arg(long)]
     url_file: Option<PathBuf>,
 
+    /// After binding, write the launch URL, token included, as the first
+    /// line of stdout, for a parent holding the other end of a pipe (the
+    /// desktop app). Nothing lands on disk, so no other process can read it.
+    #[arg(long)]
+    url_stdout: bool,
+
     /// Run every sync as if it were this instant (RFC 3339, with an
-    /// offset) rather than the clock's, as `datalib-dag --now` does for
+    /// offset) rather than the clock's, as `datalib-pipeline --now` does for
     /// one run: for building fixtures, never for a person's root.
     #[arg(long, value_parser = rfc3339)]
     now: Option<String>,
@@ -69,14 +80,14 @@ struct Args {
     /// Write the starter `config.toml` first, when the root has none, so
     /// the app opens on the Dashboard rather than the first-run screen.
     /// The desktop app passes it for a library it has just created.
-    /// From a script, `datalib-dag init <data_root>` writes the same config
+    /// From a script, `datalib-pipeline init <data_root>` writes the same config
     /// without starting a server.
     #[arg(long)]
     init: bool,
 }
 
 fn rfc3339(s: &str) -> Result<String, String> {
-    chrono::DateTime::parse_from_rfc3339(s)
+    datalib_time::parse_strict(s)
         .map(|_| s.to_string())
         .map_err(|e| format!("not RFC 3339 with an offset: {e}"))
 }
@@ -84,7 +95,12 @@ fn rfc3339(s: &str) -> Result<String, String> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let root = args.data_root;
+    datalib_sql_work::install();
+    // Absolute before anything uses it: a step and an applet run with the
+    // root as their working directory, and would resolve a relative one a
+    // second time.
+    let root = std::path::absolute(&args.data_root)
+        .map_err(|e| anyhow::anyhow!("data root {}: {e}", args.data_root.display()))?;
     // The connect flow runs `latchkey`; from a release tarball that
     // ships no `runtime/`, the first one fetches the manifest's.
     datalib_fetch::enable_runtime_fetch();
@@ -121,8 +137,9 @@ async fn main() -> anyhow::Result<()> {
 
     // Dropped at the very end of `main`: that drop is the final flush.
     let _log = datalib_http::logging::init(&root);
+    datalib_http::boot::clear_protected_temp(&root);
 
-    if args.init && datalib_dag::starter::write_starter_config(&root)? {
+    if args.init && datalib_http::starter::write_starter_config(&root)? {
         tracing::info!("wrote the starter config");
     }
 
@@ -133,8 +150,9 @@ async fn main() -> anyhow::Result<()> {
     } else {
         tracing::info!("data root: {}", root.display());
     }
+    datalib_http::connect::log_latchkey_setup();
 
-    // Minted before the announcement below because the announced URL
+    // Minted before the URL is written out below, because the URL
     // carries it: the browser (and the Tauri webview) authenticate by
     // loading `<url>?token=…` once, then ride the session cookie.
     let api_token = ApiToken::mint(&root)?;
@@ -147,6 +165,14 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    let allowed_hosts = AllowedHosts::from_env()?;
+    if !allowed_hosts.names().is_empty() {
+        tracing::info!(
+            "answers to {} without a token, besides the loopback names",
+            allowed_hosts.names().join(" ")
+        );
+    }
+
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     let base_url = format!("http://{}", listener.local_addr()?);
     // The app opens on the Dashboard (`/`, `dashboardView()`): what
@@ -155,28 +181,31 @@ async fn main() -> anyhow::Result<()> {
     let url = format!("{base_url}/?token={}", api_token.value());
     // Record where we ended up, so a later would-be owner's refusal can
     // point at this server instead of just saying "taken".
-    root_lock.announce(&base_url);
+    root_lock.write_url(&base_url);
     tracing::info!("datalib-http listening on {base_url}");
     tracing::info!("api token: {}", api_token.token_file().display());
-    // The one line that stays off the record: the URL carries the token,
-    // and the store is readable by anything that can read the root. A
-    // person at a terminal still gets it to click; there are no bars in
-    // this process for it to collide with.
-    #[allow(clippy::disallowed_macros)]
-    {
-        eprintln!("open: {url}");
+    // Only to a terminal, for a person to click. Stderr anywhere else may be
+    // kept (a supervisor's log, a file), and what keeps it is readable by
+    // any process of this user, however tight its mode: that is a way to
+    // the library that a protected folder does not guard. There are no bars
+    // in this process for it to collide with.
+    if std::io::stderr().is_terminal() {
+        #[allow(clippy::disallowed_macros)]
+        {
+            eprintln!("open: {url}");
+        }
     }
 
-    // Announce the bound URL to a waiting parent process as soon as it
-    // is known — before the (potentially slow) backend assembly below,
+    // Write the bound URL to `--url-file` or stdout, for a waiting parent
+    // process, as soon as it is known — before the (potentially slow) backend assembly below,
     // so the parent can point a webview/browser at it and let requests
     // queue in the listen backlog until `axum::serve` starts.
     if let Some(url_file) = &args.url_file {
-        std::fs::write(url_file, &url)
-            .map_err(|e| anyhow::anyhow!("write --url-file {}: {e}", url_file.display()))?;
-        // The URL now carries the API token, and this file usually
-        // lands in a shared /tmp. Same 0600 the token file gets.
-        datalib_http::auth::restrict_to_owner(url_file)?;
+        write_url_file(url_file, &url)?;
+    }
+    if args.url_stdout {
+        writeln!(std::io::stdout(), "{url}")
+            .map_err(|e| anyhow::anyhow!("write the url to stdout: {e}"))?;
     }
 
     if !args.no_open && std::io::stdout().is_terminal() {
@@ -188,7 +217,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    // Everything root-derived (the feedback and job stores, the config
+    // Everything root-derived (the app stores, the config
     // path, the supervisor loop) is assembled by the bootstrap shared with
     // the Tauri shell — see `datalib_http::boot`.
     let state = datalib_http::build_state(
@@ -197,6 +226,7 @@ async fn main() -> anyhow::Result<()> {
         args.now.clone(),
         api_token,
         frame_ancestors,
+        allowed_hosts,
     )
     .await?;
 
@@ -322,13 +352,59 @@ async fn terminated(mut signals: ShutdownSignals, parent_gone: tokio::sync::ones
     });
 }
 
+/// The URL carries the API token, and this file usually lands in a
+/// shared /tmp, where someone else may have left a link at its path.
+fn write_url_file(path: &Path, url: &str) -> anyhow::Result<()> {
+    datalib_runtime::atomic::write_owner_only(path, url.as_bytes())
+        .map_err(|e| anyhow::anyhow!("write --url-file {}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
+
+    /// The URL went through a link left at the path, into whatever file
+    /// it named, and was readable by others until a chmod after it.
+    #[cfg(unix)]
+    #[test]
+    fn the_url_file_is_owner_only_and_never_written_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "untouched").unwrap();
+        let path = dir.path().join("url");
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+
+        super::write_url_file(&path, "http://127.0.0.1:1/?token=t").unwrap();
+
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "untouched");
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        assert!(meta.file_type().is_file(), "{meta:?}");
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "http://127.0.0.1:1/?token=t"
+        );
+    }
 
     #[test]
     fn the_help_examples_parse() {
         super::Args::command().debug_assert();
         datalib_cli_help::assert_examples_parse(super::Args::command(), super::EXAMPLES);
+    }
+
+    #[test]
+    fn the_commands_the_docs_show_parse() {
+        let commands = datalib_agent_docs::commands_running("datalib-http");
+        assert!(!commands.is_empty(), "no doc runs datalib-http");
+        datalib_cli_help::assert_argvs_parse(super::Args::command(), &commands);
+    }
+
+    #[test]
+    fn version_flag_prints_the_workspace_version() {
+        datalib_cli_help::assert_version_flag_prints(
+            super::Args::command(),
+            datalib_runtime::build_id::DATALIB_VERSION,
+        );
     }
 }

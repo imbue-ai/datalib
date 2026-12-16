@@ -4,20 +4,17 @@
 //! `anchor` is an id only the editor can resolve), but it does say what
 //! text was selected, so a thread follows the first block quoting it.
 
-use datalib_etl_render::html::{escape_md_block, escape_text};
+use datalib_etl_render::blocks::{self, typed};
 use datalib_etl_render::message::MessageHeader;
-use datalib_etl_render::section::{msg_div_open, Section, MSG_DIV_CLOSE};
-use std::collections::BTreeMap;
+use datalib_etl_render::section::{msg_class, Section};
 
-use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact, Seen};
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::providers::Provider;
-use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 
-use crate::doc::Block;
 use crate::ids;
+use datalib_etl_doc_common::Block;
 
 #[derive(Debug, Clone)]
 pub struct Thread {
@@ -77,7 +74,7 @@ pub fn threads(source_id: &str, rows: &[(String, Value)], me: Option<&Handle>) -
                 quote: c
                     .pointer("/quotedFileContent/value")
                     .and_then(Value::as_str)
-                    .map(decode_entities)
+                    .map(|q| datalib_html_entities::decode(q).into_owned())
                     .filter(|q| !q.trim().is_empty()),
                 resolved: c.get("resolved").and_then(Value::as_bool) == Some(true),
                 messages,
@@ -139,7 +136,7 @@ const EDITED_QUOTE_MIN_CHARS: usize = 24;
 /// comment, the one holding the longest opening of it. `None` for a
 /// thread with no quote, or one whose text is no longer there.
 pub fn place(threads: &[Thread], blocks: &[Block]) -> Vec<Option<usize>> {
-    let texts: Vec<String> = blocks.iter().map(|b| squash(&b.text)).collect();
+    let texts: Vec<String> = blocks.iter().map(|b| squash(&b.text())).collect();
     threads
         .iter()
         .map(|t| {
@@ -182,7 +179,7 @@ fn squash(s: &str) -> String {
 
 /// One thread, collapsed, its quote first: an opener and a closer around
 /// one keyed section per message, so each message is its own anchor and
-/// grid row.
+/// node.
 pub fn sections(t: &Thread) -> Vec<Section> {
     let n = t.messages.len();
     let mut summary = format!("💬 {n} comment{}", if n == 1 { "" } else { "s" });
@@ -195,128 +192,37 @@ pub fn sections(t: &Thread) -> Vec<Section> {
         let ellipsis = if cut.len() < q.len() { "…" } else { "" };
         summary.push_str(&format!(" on “{cut}{ellipsis}”"));
     }
-    let mut open = format!(
-        "<details class=\"comment-thread\">\n<summary>{}</summary>\n\n",
-        escape_text(&summary)
-    );
-    if let Some(q) = &t.quote {
-        open.push_str(&format!(
-            "> {}\n\n",
-            escape_md_block(q.trim()).replace('\n', "\n> ")
-        ));
-    }
-    let mut out = vec![Section::unkeyed(open)];
+    let quote = t.quote.as_deref().map(|q| blocks::Block::Quote(typed(q)));
+    let open = Section::fold_open("comment-thread", &summary).then(Vec::from_iter(quote));
+    let mut out = vec![open];
     for m in &t.messages {
-        let mut s = msg_div_open(&m.id.uuid, Provider::GoogleDrive);
-        s.push_str("\n\n");
-        s.push_str(
-            &MessageHeader {
-                author: &m.author,
-                handle: m.handle.as_ref(),
-                date_ms: m.created.as_deref().and_then(datalib_time::record_stamp_ms),
-                source_url: None,
-            }
-            .render(),
-        );
-        s.push_str("\n\n");
-        if !m.text.is_empty() {
-            s.push_str(&escape_md_block(&m.text));
-            s.push_str("\n\n");
-        }
-        if let Some(note) = m.note {
-            s.push_str(&format!("*{note}*\n\n"));
-        }
-        s.push_str(MSG_DIV_CLOSE);
-        s.push_str("\n\n");
-        out.push(Section::keyed(&m.id.uuid, s));
-    }
-    out.push(Section::unkeyed("</details>\n\n".to_string()));
-    out
-}
-
-/// Each comment author with a handle, as this file's comments describe
-/// them: the names they showed, how many messages they wrote and when
-/// the newest was — what chat-common's baseline says of a chat's authors.
-pub fn authors(source_id: &str, threads: &[Thread], me: Option<&Handle>) -> Vec<NormalizedContact> {
-    let mut by_handle: BTreeMap<&str, (NormalizedContact, Option<i64>)> = BTreeMap::new();
-    for m in threads.iter().flat_map(|t| &t.messages) {
-        let Some(handle) = &m.handle else { continue };
-        let (c, last) = by_handle.entry(handle.as_str()).or_insert_with(|| {
-            let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
-            c.handles = vec![ContactHandle::of(handle.clone())];
-            c.account = Some(handle) == me;
-            (c, None)
-        });
-        if !c.names.contains(&m.author) {
-            c.names.push(m.author.clone());
-        }
-        let items = c.seen.as_ref().map_or(0, |s| s.items) + 1;
-        *last = (*last).max(m.created.as_deref().and_then(datalib_time::record_stamp_ms));
-        c.seen = Some(Seen {
-            items,
-            last_at: last
-                .and_then(IsoOffsetTimestamp::from_unix_millis)
-                .map(|t| t.to_rfc3339_secs()),
-        });
-    }
-    by_handle.into_values().map(|(c, _)| c).collect()
-}
-
-/// A quote as Drive sends it, HTML-escaped, back to the text it was.
-fn decode_entities(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        let Some(end) = rest[..rest.len().min(12)].find(';') else {
-            out.push('&');
-            rest = &rest[1..];
-            continue;
+        let created = m.created.as_deref();
+        let header = MessageHeader {
+            author: &m.author,
+            handle: m.handle.as_ref(),
+            date_ms: created.and_then(datalib_time::record_stamp_ms),
+            offset_secs: created.and_then(datalib_time::written_offset_secs),
+            source_url: None,
+            ..Default::default()
         };
-        let name = &rest[1..end];
-        let decoded = match name {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
-            _ => name
-                .strip_prefix("#x")
-                .or_else(|| name.strip_prefix("#X"))
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-                .or_else(|| name.strip_prefix('#').and_then(|d| d.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match decoded {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
+        let mut says = vec![header.block()];
+        says.extend(typed(&m.text));
+        says.extend(m.note.map(blocks::note));
+        let class = msg_class(Provider::GoogleDrive, &[]);
+        out.push(Section::in_box(&m.id.uuid, class, says));
     }
-    out.push_str(rest);
+    out.push(Section::fold_close());
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::BlockKind;
     use datalib_etl_render::section::join;
     use serde_json::json;
 
     fn block(text: &str) -> Block {
-        Block {
-            md: text.to_string(),
-            text: text.to_string(),
-            kind: BlockKind::Plain,
-        }
+        Block::Para(vec![datalib_etl_doc_common::Inline::plain(text)])
     }
 
     fn thread_rows() -> Vec<(String, Value)> {
@@ -457,49 +363,6 @@ mod tests {
         assert!(
             md.contains("&lt;script&gt;x&lt;/script&gt; &amp; co\n\\# not a heading"),
             "{md}"
-        );
-    }
-
-    #[test]
-    fn each_author_with_a_handle_is_a_source_contact() {
-        let me = Handle::email("picard@enterprise.test").unwrap();
-        let contacts = authors("src", &threads("src", &thread_rows(), Some(&me)), Some(&me));
-        let mine: Vec<&str> = contacts
-            .iter()
-            .filter(|c| c.account)
-            .map(|c| c.key.as_str())
-            .collect();
-        assert_eq!(mine, ["email:picard@enterprise.test"], "the account's own");
-        let got: Vec<(String, Vec<String>, u64)> = contacts
-            .iter()
-            .map(|c| {
-                let seen = c.seen.as_ref().map_or(0, |s| s.items);
-                (c.key.clone(), c.names.clone(), seen)
-            })
-            .collect();
-        assert_eq!(
-            got,
-            vec![
-                (
-                    "email:picard@enterprise.test".to_string(),
-                    vec!["Jean-Luc Picard".to_string()],
-                    2
-                ),
-                (
-                    "google:name/Geordi La Forge".to_string(),
-                    vec!["Geordi La Forge".to_string()],
-                    1
-                ),
-                ("google:name/Worf".to_string(), vec!["Worf".to_string()], 1),
-            ]
-        );
-    }
-
-    #[test]
-    fn entities_decode_and_a_stray_ampersand_stays() {
-        assert_eq!(
-            decode_entities("a &amp; b &#39;c&#x27; &lt;d&gt; & e &bogus; f"),
-            "a & b 'c' <d> & e &bogus; f"
         );
     }
 }

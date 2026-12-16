@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use app_schema::runs::{Process, ProcessRow};
-use datalib_dag::memory::TreeMemory;
+use datalib_process_memory::TreeMemory;
 use datalib_runs::ProcessLogWriter;
 
 /// The run store's floor between two samples of a step's series, kept here
@@ -114,7 +114,7 @@ impl AppletMemory {
     /// Records how the applet ended, and returns its last reading for the
     /// line that says it is gone. `status` is `None` where the server never
     /// learned it.
-    pub fn forget(&self, id: &str, status: Option<ExitStatus>) -> Option<Reading> {
+    pub fn mark_ended(&self, id: &str, status: Option<ExitStatus>) -> Option<Reading> {
         let gone = self.lock().remove(id)?;
         let finished_at_utc = datalib_runs::store::now_split().0;
         write(&self.store, ended(gone.row, finished_at_utc, status));
@@ -241,6 +241,7 @@ mod tests {
             writer.flush().await;
             datalib_runs::processes(td.path(), None, Some("applet"), 10)
                 .await
+                .unwrap()
                 .into_iter()
                 .next()
         };
@@ -259,7 +260,7 @@ mod tests {
         }
         child.kill().unwrap();
         let status = child.wait().unwrap();
-        memory.forget("search", Some(status));
+        memory.mark_ended("search", Some(status));
 
         let ended = row().await.expect("the applet's row");
         assert_eq!(ended.applet.as_deref(), Some("search"));

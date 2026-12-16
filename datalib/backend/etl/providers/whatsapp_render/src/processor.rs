@@ -1,15 +1,21 @@
-//! The render wave for the whatsapp source: its planner and the
+//! The render step for the whatsapp source: its planner and the
 //! [`RenderProcessor`] it plans.
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use datalib_etl::periodize::Period;
 use datalib_etl::processor::PlanContext;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+};
 use datalib_etl_whatsapp_config::WhatsappRenderConfig;
+use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
-/// Render wave: always present (renders whatever is in the raw store).
+use crate::render::people::{directory, people_profile, PEOPLE_READ};
+
+/// One render processor, always: it renders whatever is in the raw store.
 pub fn plan_render(
     ctx: PlanContext,
     config: WhatsappRenderConfig,
@@ -21,8 +27,8 @@ pub fn plan_render(
     ))
 }
 
-/// WhatsApp's render processor — reads the raw store and emits rendered
-/// markdown through the fused-Load callback.
+/// WhatsApp's render processor — reads the raw store and emits each
+/// rendered document through `RenderCtx::emit_doc`.
 struct WhatsappRender;
 
 #[async_trait]
@@ -38,29 +44,54 @@ impl SourceRender for WhatsappRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::{parse, render_all};
-        // WhatsApp doesn't expose a `period` knob on its sync block today —
-        // default to month bucketing, same as signal.
-        let period = Period::from_config(None).context("default whatsapp period")?;
-        let parsed = parse(raw_path, period, ctx.name, ctx.raw_range())
-            .with_context(|| format!("whatsapp parse {}", raw_path.display()))?;
-        let Some(parsed) = parsed else {
-            return Ok("no msgstore mirrored yet".into());
-        };
-        let mut on_doc = |md| ctx.emit_doc(md);
-        let (consumed, buckets) = render_all(
-            &parsed.chats,
-            &parsed.commit,
+        let rendered = crate::render::render(
             raw_path,
-            ctx.root,
             ctx.name,
             ctx.progress,
             ctx.raw_range(),
-            ctx.page_size.bytes,
-            &mut on_doc,
+            ctx.page_size,
+            &mut |md| ctx.emit_doc(md),
+            &mut |units| ctx.declare_render_units(units),
         )
-        .context("whatsapp render_all")?;
-        ctx.finish(&buckets, consumed.as_deref())?;
-        Ok("rendered".into())
+        .with_context(|| format!("whatsapp render {}", raw_path.display()))?;
+        let Some(rendered) = rendered else {
+            return Ok("no msgstore mirrored yet".into());
+        };
+        let dropped: Vec<ProblemRow> = rendered
+            .dropped
+            .iter()
+            .map(|d| {
+                ProblemRow::new(
+                    ctx.name,
+                    Stage::Parse,
+                    Scope::Entity(&d.entity_id()),
+                    None,
+                    Outcome::Dropped,
+                    d.problem.clone(),
+                    Some(self.render_version()),
+                )
+            })
+            .collect();
+        ctx.report_entity_problems(
+            &ReadScope::Whole(crate::render::parse::READ_WHOLE.to_vec()),
+            &dropped,
+        )?;
+        emit_directory(
+            ctx,
+            &Containers {
+                render_unit_key: PEOPLE_RENDER_UNIT,
+                reads: PEOPLE_READ,
+                provider: Provider::Whatsapp,
+                source_label: crate::render::render::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            &people_profile(),
+            || Ok(directory(ctx.name, &rendered.people)),
+        )?;
+        ctx.consumed(&rendered.new_head);
+        Ok(format!(
+            "rendered={} skipped={}",
+            rendered.rendered, rendered.skipped
+        ))
     }
 }

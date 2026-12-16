@@ -197,11 +197,22 @@ describe("photoDrop", () => {
     });
   });
 
-  it("takes an image dragged from the app itself, as a path on its origin", () => {
+  it("takes an image dragged from the app itself, as an address on its origin", () => {
     const uri = `${ORIGIN}/data/slack/ingest/blob/abc?x=1`;
     expect(
       photoDrop(dropped([], { "text/uri-list": `# comment\r\n${uri}` }), ORIGIN, TYPES),
-    ).toEqual({ url: "/data/slack/ingest/blob/abc?x=1" });
+    ).toEqual({ url: uri });
+  });
+
+  /** A path starting `//` once passed the origin check, then was fetched from the host it named. */
+  it("fetches a path that starts with two slashes from the app's origin", () => {
+    const got = photoDrop(
+      dropped([], { "text/uri-list": `${ORIGIN}//example.org/troi.png` }),
+      ORIGIN,
+      TYPES,
+    );
+    if (!got || !("url" in got)) throw new Error(`wanted a url, got ${JSON.stringify(got)}`);
+    expect(new URL(got.url, ORIGIN).origin).toBe(ORIGIN);
   });
 
   it("refuses an image on another site rather than fetching it", () => {

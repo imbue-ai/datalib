@@ -2,18 +2,20 @@
 // sequence it produces.
 //
 //   * **A sync of one source must not touch another's history.** Every
-//     run walks the whole graph to publish output versions, and it used
-//     to write `not_selected` into the steps it walked past — so a
-//     source that succeeded yesterday came back as "not selected",
-//     stamped with the time of a run that never touched it.
-//   * **The row must show the sync happening.** "Running" only reached
-//     the runner's record when a step *finished*, so pressing Sync looked
-//     like nothing had happened until it was over.
+//     run walks the whole graph to publish output versions; writing
+//     `not_selected` into the steps it walks past would show a source
+//     that succeeded yesterday as "not selected", stamped with the time
+//     of a run that never touched it.
+//   * **The row must show the sync happening.** The tick that starts a
+//     step writes `running` into the loop's store (`run_steps` in
+//     `system/supervisor.sqlite`) before the step ends; were it written
+//     only when the step finished, pressing Sync would look like
+//     nothing happened until it was over.
 //
 // `pdf` is the local-only provider that has *both* halves, which is why
 // it carries most of this spec: an `ingest -> render_markdown` edge is
 // what makes "everything downstream is queued too" a real assertion
-// about the DAG rather than a contrived one. `fsindex` (download-only)
+// about the DAG rather than a contrived one. `file_inventory` (download-only)
 // is the unrelated second source — the one whose history must not move.
 // Watching a run in flight needs a run that cannot finish before it is
 // seen, so that test syncs a replayed ChatGPT download instead, held
@@ -22,29 +24,35 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { rmSync, writeFileSync } from "node:fs";
 import {
+  fillConfigEditor,
   expandGroup,
   groupRow,
   LAST_UPDATE_AT,
   lastSuccessOf,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   nameCell,
   pickRowMenu,
+  pickRowMenuAndConfirm,
   pipelineRow as row,
   recordStatuses,
   savedConfig,
-  settle,
-  settleRow,
-  settleRunner,
+  untilRowFinishesAndSyncIdle,
+  untilRowFinishesNewRun,
+  untilNoSyncThenReload,
   showColumn,
   shownCards,
+  shownTabName,
   stampOf as lastSyncedOf,
   stampsBefore,
   statusLog,
   statusOf,
   statusWord,
   TABLE_ROWS,
-  TERMINAL,
   untilTheSecondTurns,
+  expectSyncEverything,
+  RESET_ANSWERED,
+  SAVE_ANSWERED,
+  entryChip,
 } from "./grid-helpers";
 import { expectSanePaints, watchPaints } from "./paint-watch";
 
@@ -76,16 +84,15 @@ id = "${TAPED}"
 type = "chatgpt"
 
 [[steps]]
-group = "${TAPED}"
-function = "ingest"
-command = "'${STEP_BIN}'"
+id = "${TAPED}/ingest"
+command = "'${STEP_BIN}' run ingest chatgpt"
 [steps.params.api]
 
 [[steps]]
-group = "${TAPED}"
-function = "render_markdown"
-command = "'${STEP_BIN}'"
+id = "${TAPED}/render_markdown"
+command = "'${STEP_BIN}' run render_markdown chatgpt"
 inputs = ["${TAPED_UP}"]
+reads = "pinned"
 `;
 
 /// This spec's own data root, asked of the backend rather than read
@@ -101,18 +108,18 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 const syncBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: "Sync now" });
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
-  await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
+  await gotoManageWithConfig(page);
+  await expectSyncEverything(page);
 }
 
 async function writeConfig(page: Page, text: string) {
   await openManager(page);
-  await page.locator(".m2-editor").fill(text);
+  await fillConfigEditor(page, text);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved the config.")).toBeVisible();
+  await expect(page.getByText("Saved the config.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // Reload, so the rows this test then watches were painted from the
-  // config *and* the runner's record together.
+  // config *and* the loop's store together.
   //
   // Without this the sequence sampler below recorded
   // `["Queued", "Never run", "Succeeded"]` and failed the monotonicity
@@ -133,7 +140,8 @@ async function writeConfig(page: Page, text: string) {
 
 /// The step rows this file drives live under groups, and a group's
 /// steps have rows only while it is open. Opened once per test; the
-/// grid remembers across the remounts `settle` does.
+/// grid remembers across the remounts `untilRowFinishesAndSyncIdle`
+/// does.
 async function writeConfigAndOpenGroups(page: Page, text: string) {
   await writeConfig(page, text);
   for (const id of ["pdfs", "docs", "unsynced"]) await expandGroup(page, id);
@@ -154,9 +162,9 @@ test.afterEach(async ({ page }) => {
 });
 
 test.describe("a real sync, driven from the grid", () => {
-  // Each test writes the config, runs a real `datalib-dag`, and waits
-  // for it to settle. Playwright's 30 s default is not enough headroom
-  // for that on a cold action cache.
+  // Each test writes the config, runs a real `datalib-pipeline`, and waits
+  // for the rows it drives to finish. Playwright's 30 s default is not
+  // enough headroom for that on a cold action cache.
   test.setTimeout(120_000);
 
   test.skip(
@@ -182,33 +190,35 @@ test.describe("a real sync, driven from the grid", () => {
 
   const config = () => `data_root = "${dataRoot}"
 
+[[programs]]
+command = "${STEP_BIN}"
+verbs = ["reset", "prepare", "compact", "collect", "check"]
+
 [[groups]]
 id = "pdfs"
 type = "pdf"
 
 [[steps]]
-group = "pdfs"
-function = "ingest"
-command = "'${STEP_BIN}'"
+id = "pdfs/ingest"
+command = "'${STEP_BIN}' run ingest pdf"
 [steps.params.fswalk]
 path = "${PDF_DIR}"
 
 [[steps]]
-group = "pdfs"
-function = "render_markdown"
-command = "'${STEP_BIN}'"
+id = "pdfs/render_markdown"
+command = "'${STEP_BIN}' run render_markdown pdf"
 inputs = ["pdfs/ingest"]
+reads = "pinned"
 
 [[groups]]
 id = "docs"
-type = "fsindex"
+type = "file_inventory"
 
 [[steps]]
-group = "docs"
-function = "ingest"
-command = "'${STEP_BIN}'"
+id = "docs/ingest"
+command = "'${STEP_BIN}' run ingest file_inventory"
 [steps.params.fswalk]
-path = "${dataRoot}/fsindex_scan"
+path = "${dataRoot}/file_inventory_scan"
 
 # Declared and never synced by any test in this file, so "never run" is
 # a state the grid can be observed handling — a Status with no time, and
@@ -218,14 +228,13 @@ path = "${dataRoot}/fsindex_scan"
 # correctly as text.
 [[groups]]
 id = "unsynced"
-type = "fsindex"
+type = "file_inventory"
 
 [[steps]]
-group = "unsynced"
-function = "ingest"
-command = "'${STEP_BIN}'"
+id = "unsynced/ingest"
+command = "'${STEP_BIN}' run ingest file_inventory"
 [steps.params.fswalk]
-path = "${dataRoot}/fsindex_scan"
+path = "${dataRoot}/file_inventory_scan"
 ${applets()}`;
 
   test("syncing one source leaves another source's history untouched", async ({ page }) => {
@@ -234,16 +243,16 @@ ${applets()}`;
     // Give docs a real history to protect.
     const docsWas = await lastSyncedOf(page, "docs/ingest");
     await syncBtn(page, "docs/ingest").click();
-    expect(await settle(page, "docs/ingest", docsWas)).toBe("Succeeded");
+    expect(await untilRowFinishesAndSyncIdle(page, "docs/ingest", docsWas)).toBe("Succeeded");
     const docsStatus = await statusOf(page, "docs/ingest");
     const docsSynced = await lastSyncedOf(page, "docs/ingest");
     expect(docsSynced, "a synced row should carry an exact stamp").toBeTruthy();
 
-    // Now sync the *other* source. A run that walked docs/raw used to
-    // write "not selected" over its record.
+    // Now sync the *other* source. A run that walks docs/raw must not
+    // write "not selected" over docs' row.
     const pdfsWas = await lastSyncedOf(page, "pdfs/ingest");
     await syncBtn(page, "pdfs/ingest").click();
-    expect(await settle(page, "pdfs/ingest", pdfsWas)).toBe("Succeeded");
+    expect(await untilRowFinishesAndSyncIdle(page, "pdfs/ingest", pdfsWas)).toBe("Succeeded");
 
     expect(
       await statusOf(page, "docs/ingest"),
@@ -270,8 +279,8 @@ ${applets()}`;
     for (const id of [TAPED, "docs"]) await expandGroup(page, id);
 
     // Watch the row the way the grid paints it, from before the click
-    // until it settles. This is the real sequence — the unit suite
-    // replays a synthetic one through the same state machine.
+    // until it shows a terminal status. This is the real sequence — the
+    // unit suite replays a synthetic one through the same state machine.
     await recordStatuses(page, [TAPED_UP, TAPED_DOWN]);
     // Whatever the rows say before the click. The recorder seeds itself
     // with the current value, so this is 1 for a row with a status and
@@ -301,7 +310,7 @@ ${applets()}`;
       })
       .toContain("Running");
 
-    // Syncing a source takes on everything downstream of it, so the
+    // Syncing a source also runs everything downstream of it, so the
     // render is in flight too: Queued behind its download, Running on
     // what the download has published, since the download streams, or
     // Waiting for its next seal.
@@ -325,13 +334,22 @@ ${applets()}`;
     expect(await statusOf(page, TAPED_UP), "the download finished while its tape was held").toBe(
       "Running",
     );
+    // The group's own row names the step it is running and how many of
+    // the two steps this sync reaches are done.
+    await expect
+      .poll(() => statusOf(page, `group:${TAPED}`), {
+        timeout: 10_000,
+        message: `${TAPED}'s row never named its running step`,
+      })
+      .toBe("Running: Download · 0/2 complete");
 
     release();
-    // `settleRow`, not `settle`: the log lives in the page, and
-    // `settle` remounts, which would throw it away. The before-stamp is
-    // still passed — a terminal status on its own is answerable by the
-    // *previous* run's frame, which is what #237 fixed.
-    await settleRow(page, TAPED_UP, was[TAPED_UP]);
+    // `untilRowFinishesNewRun`, not `untilRowFinishesAndSyncIdle`: the
+    // log lives in the page, and `untilRowFinishesAndSyncIdle` reloads
+    // it, which would throw the log away. The before-stamp is still
+    // passed — a terminal status on its own is matched by the
+    // *previous* run's frame.
+    await untilRowFinishesNewRun(page, TAPED_UP, was[TAPED_UP]);
     const seen = await since(TAPED_UP, beforeUp);
     expect(
       seen.length,
@@ -339,8 +357,8 @@ ${applets()}`;
     ).toBeGreaterThan(0);
 
     // What the sequence must contain: a frame from before the run was
-    // over, which used to be missing entirely — the click produced no
-    // visible change until the whole run was done.
+    // over. Without one, the click shows no visible change until the
+    // whole run is done.
     expect(statusWord(seen[0]), `sequence was ${JSON.stringify(seen)}`).toMatch(
       /^(Queued|Running)$/,
     );
@@ -351,8 +369,8 @@ ${applets()}`;
     // The sequence must be monotonic. A status going backwards reads as
     // "about to run again", which is worse than a stale one.
     // Total over the whole vocabulary, on purpose. An unranked status
-    // used to make this crash with "received value must be a number"
-    // and no hint as to which status it choked on — a test that fails
+    // would make this crash with "received value must be a number" and
+    // no hint as to which status it choked on — a test that fails
     // uninformatively about the one thing it exists to describe.
     //
     // "Never run" ranks *below* Queued: it is the absence of history,
@@ -385,7 +403,9 @@ ${applets()}`;
     // The render step follows the download it depends on: it may not
     // reach a terminal state before its input does. The download is
     // already terminal here, so waiting on the render is bounded.
-    expect(await settleRow(page, TAPED_DOWN, was[TAPED_DOWN])).toMatch(/^(Succeeded|Up to date)$/);
+    expect(await untilRowFinishesNewRun(page, TAPED_DOWN, was[TAPED_DOWN])).toMatch(
+      /^(Succeeded|Up to date)$/,
+    );
     const downstreamFinal = await since(TAPED_DOWN, beforeDown);
     expect(
       statusWord(downstreamFinal[downstreamFinal.length - 1]),
@@ -394,9 +414,10 @@ ${applets()}`;
     expectSanePaints(await paints(), "the Pipeline table, through a sync");
 
     // The run itself has to be over before the next test writes a
-    // config into this root — the half of `settleRows` that `settleRow`
-    // leaves out. Cheap here: every row is already terminal.
-    await settleRunner(page);
+    // config into this root — the wait `untilRowsFinishAndSyncIdle`
+    // does after the rows and `untilRowFinishesNewRun` leaves out.
+    // Cheap here: every row is already terminal.
+    await untilNoSyncThenReload(page);
   });
 
   test("Status's time holds still under a minute, then crosses to 1 minute ago", async ({
@@ -405,11 +426,11 @@ ${applets()}`;
     // What only a browser can answer about this column. The arithmetic
     // — every unit boundary, a stamp in another UTC offset, one in the
     // future — is in src/config/timeFormat.test.ts, because provoking
-    // "6 days ago" from a live backend would mean forging the runner's
-    // state file. What that unit test cannot show is any of the below:
-    // that the column is wired to the relative form at all, that the
-    // absolute stamp survives as the hover, and what the repaint loop
-    // does to a cell nobody has touched.
+    // "6 days ago" from a live backend would mean forging the loop's
+    // store, `system/supervisor.sqlite`. What that unit test cannot show
+    // is any of the below: that the column is wired to the relative form
+    // at all, that the absolute stamp survives as the hover, and what the
+    // repaint loop does to a cell nobody has touched.
     //
     // That loop is `setInterval(tickRelative, 1000)` in TableGrid.ce.vue,
     // and it is driven here by a fake clock rather than by waiting —
@@ -422,7 +443,7 @@ ${applets()}`;
     await writeConfigAndOpenGroups(page, config());
     const countUpWas = await lastSyncedOf(page, "pdfs/ingest");
     await syncBtn(page, "pdfs/ingest").click();
-    expect(await settle(page, "pdfs/ingest", countUpWas)).toBe("Succeeded");
+    expect(await untilRowFinishesAndSyncIdle(page, "pdfs/ingest", countUpWas)).toBe("Succeeded");
 
     const cell = row(page, "pdfs/ingest").locator(LAST_UPDATE_AT);
     await expect(cell).toHaveText("seconds ago");
@@ -452,16 +473,15 @@ ${applets()}`;
 
     // ...and it stays put. `runFor` fires every timer due in the
     // window, so this is four real turns of the repaint loop with
-    // nothing else happening. Against the per-second countup this
-    // column used to do, they would have read 3, 4, 5 — this is the
-    // assertion that fails if the countup ever comes back.
+    // nothing else happening. A column counting up each second would
+    // read 3, 4, 5 — this is the assertion that fails if it does.
     await page.clock.runFor(4000);
     await expect(cell, "Status ticked while nothing happened").toHaveText("seconds ago");
 
     // The crossing to "1 minute ago" — the only self-repaint this
-    // column does, and the reason the loop exists. It went untested
-    // while this spec waited on the wall clock, because catching it
-    // meant spending a real minute in a suite that runs in about 40s.
+    // column does, and the reason the loop exists. On the wall clock,
+    // catching it would mean spending a real minute in a suite that runs
+    // in about 40s.
     //
     // The stamp is a real instant from the run above, so the delta at
     // this point is 60s, plus the second skipped at the pause, plus
@@ -507,37 +527,41 @@ ${applets()}`;
       "pdfs/render_markdown",
     ]);
     await syncBtn(page, "docs/ingest").click();
-    expect(await settle(page, "docs/ingest", sortWas["docs/ingest"])).toBe("Succeeded");
-    await syncBtn(page, "pdfs/ingest").click();
-    expect(await settle(page, "pdfs/ingest", sortWas["pdfs/ingest"])).toBe("Succeeded");
-    expect(await settle(page, "pdfs/render_markdown", sortWas["pdfs/render_markdown"])).toMatch(
-      /^(Succeeded|Up to date)$/,
+    expect(await untilRowFinishesAndSyncIdle(page, "docs/ingest", sortWas["docs/ingest"])).toBe(
+      "Succeeded",
     );
+    await syncBtn(page, "pdfs/ingest").click();
+    expect(await untilRowFinishesAndSyncIdle(page, "pdfs/ingest", sortWas["pdfs/ingest"])).toBe(
+      "Succeeded",
+    );
+    expect(
+      await untilRowFinishesAndSyncIdle(
+        page,
+        "pdfs/render_markdown",
+        sortWas["pdfs/render_markdown"],
+      ),
+    ).toMatch(/^(Succeeded|Up to date)$/);
 
     /// Rows top to bottom, each with the exact stamp it claims — read
     /// off `title`, so the check is against instants rather than the
     /// prose the cell renders — and its depth in the tree, off the
-    /// `slick-tree-level-N` class on the tree cell. The tree cell is in
-    /// the pinned half of each row and the stamp in the other, so the
-    /// halves are joined on their row index.
+    /// `slick-tree-level-N` class on the tree cell.
     type Seen = { id: string; level: number; stamp: string | null };
     const ordering = async (): Promise<Seen[]> =>
-      page.locator(".tg-grid .slick-row[data-key]").evaluateAll((halves, at) => {
-        const byRow = new Map<number, Seen>();
-        for (const half of halves) {
-          const n = Number(half.getAttribute("data-row"));
-          const seen = byRow.get(n) ?? {
-            id: half.getAttribute("data-key") ?? "",
-            level: 0,
-            stamp: null,
-          };
-          const tree = half.querySelector(".tg-tree");
-          if (tree) seen.level = Number(/slick-tree-level-(\d+)/.exec(tree.className)?.[1] ?? "0");
-          seen.stamp ??= half.querySelector(at)?.getAttribute("title") ?? null;
-          byRow.set(n, seen);
-        }
-        return [...byRow].sort(([a], [b]) => a - b).map(([, seen]) => seen);
-      }, LAST_UPDATE_AT);
+      page.locator(".tg-grid .slick-row[data-key]").evaluateAll(
+        (rows, at) =>
+          rows
+            .sort((a, b) => Number(a.getAttribute("data-row")) - Number(b.getAttribute("data-row")))
+            .map((row) => {
+              const tree = row.querySelector(".tg-tree");
+              return {
+                id: row.getAttribute("data-key") ?? "",
+                level: Number(/slick-tree-level-(\d+)/.exec(tree?.className ?? "")?.[1] ?? "0"),
+                stamp: row.querySelector(at)?.getAttribute("title") ?? null,
+              };
+            }),
+        LAST_UPDATE_AT,
+      );
 
     /// The sets a tree sort actually orders: the top-level rows, and
     /// each open group's children, keyed by the group. A sort is total
@@ -626,8 +650,7 @@ id = "flaky"
 type = "pdf"
 
 [[steps]]
-group = "flaky"
-function = "ingest"
+id = "flaky/ingest"
 command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too many requests >&2; exit 1'"
 `;
     await writeConfig(page, flaky);
@@ -635,7 +658,7 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
 
     const was = await lastSyncedOf(page, "flaky/ingest");
     await syncBtn(page, "flaky/ingest").click();
-    expect(await settle(page, "flaky/ingest", was)).toBe("Failed");
+    expect(await untilRowFinishesAndSyncIdle(page, "flaky/ingest", was)).toBe("Failed");
     await expandGroup(page, "flaky");
 
     const cell = row(page, "flaky/ingest").locator('[col-id="status"] .tg-status');
@@ -649,22 +672,20 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
     ).toHaveAttribute("title", "Failed — flaky/ingest: double-click to open the log at the error");
 
     await cell.dblclick();
-    // The log is the column after the Manage card.
+    // The log opens in the tab.
     const dialog = shownCards(page).filter({ has: page.locator(".rl-panel") });
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".ct-card-title")).toHaveText("Log · flaky/ingest");
-    // Opened on the step's attempt — a process of the run, with how it
-    // ended in its name — and on the whole of it: the step's own words
-    // and the runner's about it.
-    const which = dialog.getByLabel("Which process of the run");
-    await expect(which.locator("option:checked")).toHaveText(
-      /^flaky\/ingest · attempt 1 · exited 1$/,
-    );
+    await expect(shownTabName(page)).toHaveText("Log · flaky/ingest");
+    // Opened on the step's invocation in the sync — with how it ended in
+    // its name — and on the whole of it: the step's own words and the
+    // runner's about it.
+    const which = dialog.getByLabel("Which invocation of the run");
+    await expect(which.locator("option:checked")).toHaveText(/^flaky\/ingest · .+ · failed$/);
     // The pickers write what they pick into the query, which is the
     // whole of what the panel shows.
     await expect(dialog.locator(".rl-search")).toHaveAttribute(
       "data-query",
-      /(^| )run:\S+ step:flaky\/ingest attempt:1$/,
+      /(^| )run:\S+ invocation:\S+$/,
     );
     // The line the panel opened on is the runner's word on how the step
     // ended, marked, with the step's own last words above it.
@@ -682,7 +703,7 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
     // name carries the group's, so the Group column starts hidden.
     const line = dialog.locator(".rl-grid .slick-row:has(.rl-jumped)");
     const stepChip = line.locator('[col-id="step"] a.chip');
-    await expect(stepChip).toHaveAttribute("data-entity", "datalib:step/flaky/ingest");
+    await expect(stepChip).toHaveAttribute("data-entity", /^datalib:node\/flaky-ingest-00000000-/);
     await expect(stepChip).toHaveClass(/entity-failed/, { timeout: 10_000 });
     await expect(line.locator('[col-id="group_id"]')).toHaveCount(0);
   });
@@ -701,15 +722,12 @@ id = "chipped"
 type = "pdf"
 
 [[steps]]
-group = "chipped"
-function = "ingest"
+id = "chipped/ingest"
 command = "/bin/true"
 `,
     );
     await expandGroup(page, "chipped");
-    const chip = nameCell(page, "chipped/ingest").locator(
-      'a.chip[data-entity="datalib:step/chipped/ingest"]',
-    );
+    const chip = nameCell(page, "chipped/ingest").locator(entryChip("chipped/ingest"));
     await expect(chip).toBeVisible();
     await expect(chip).not.toContainText(" · ");
     await expect(chip).toHaveAttribute("title", /^.+ · .+ \(chipped\/ingest\)/, {
@@ -737,12 +755,11 @@ name = "Named PDFs"
 type = "pdf"
 
 [[steps]]
-group = "named"
-function = "ingest"
+id = "named/ingest"
 command = "/bin/true"
 `,
     );
-    const chip = nameCell(page, "group:named").locator('a.chip[data-entity="datalib:group/named"]');
+    const chip = nameCell(page, "group:named").locator(entryChip("named"));
     await expect(chip).toHaveText("Named PDFs");
     // Each click of the double-click is cancelled, so the chip's href is
     // never followed: in the desktop app, following it cancelled the
@@ -754,7 +771,7 @@ command = "/bin/true"
     });
     await chip.dblclick();
     const dash = shownCards(page).filter({ has: page.locator(".sd") });
-    await expect(dash.locator('.sd-group a.chip[data-entity="datalib:group/named"]')).toBeVisible();
+    await expect(dash.locator(`.sd-group ${entryChip("named")}`)).toBeVisible();
     await expect(page.locator(".tg-grid input.editor-text")).toHaveCount(0);
     const clicks = await page.evaluate(
       () => (window as Window & { chipClicks?: boolean[] }).chipClicks,
@@ -776,8 +793,7 @@ id = "soured"
 type = "pdf"
 
 [[steps]]
-group = "soured"
-function = "ingest"
+id = "soured/ingest"
 command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo upstream went away >&2; exit 1; fi; touch ${once}'"
 `;
     await writeConfig(page, soured);
@@ -785,20 +801,18 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     expect(await lastSuccessOf(page, "soured/ingest")).toBeNull();
 
     await syncBtn(page, "soured/ingest").click();
-    expect(await settle(page, "soured/ingest", null)).toBe("Succeeded");
+    expect(await untilRowFinishesAndSyncIdle(page, "soured/ingest", null)).toBe("Succeeded");
     await expandGroup(page, "soured");
     const succeeded = await lastSyncedOf(page, "soured/ingest");
     expect(succeeded).not.toBeNull();
     expect(await lastSuccessOf(page, "soured/ingest")).toBe(succeeded);
 
-    // The step's log, left open beside the table: its Step chip says the
+    // The step's log, opened beside the table (⌥): its Step chip says the
     // step succeeded, and follows the next sync's failure without a
     // reload (the chip's answer is asked again on each live frame).
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
-    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log);
-    const stepChip = log
-      .locator('.rl-grid a.chip[data-entity="datalib:step/soured/ingest"]')
-      .first();
+    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log, ["Alt"]);
+    const stepChip = log.locator(`.rl-grid ${entryChip("soured/ingest")}`).first();
     await expect(stepChip).toBeVisible({ timeout: 10_000 });
     // Resolved and held: the hover carries the step's status.
     await expect(stepChip).toHaveAttribute("title", /\nSucceeded/, { timeout: 10_000 });
@@ -806,10 +820,11 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
 
     await untilTheSecondTurns();
     await syncBtn(page, "soured/ingest").click();
-    // Before `settle`, which reloads the page and would ask afresh: this
-    // is the chip drawn before the sync, following it.
+    // Before `untilRowFinishesAndSyncIdle`, which reloads the page and
+    // would ask afresh: this is the chip drawn before the sync,
+    // following it.
     await expect(stepChip).toHaveClass(/entity-failed/, { timeout: 30_000 });
-    expect(await settle(page, "soured/ingest", succeeded)).toBe("Failed");
+    expect(await untilRowFinishesAndSyncIdle(page, "soured/ingest", succeeded)).toBe("Failed");
     await expandGroup(page, "soured");
     const failed = await lastSyncedOf(page, "soured/ingest");
     expect(failed).not.toBe(succeeded);
@@ -835,29 +850,27 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
 
     const was = await stampsBefore(page, ["pdfs/ingest", render]);
     await syncBtn(page, "pdfs/ingest").click();
-    await settleRow(page, "pdfs/ingest", was["pdfs/ingest"]);
-    await settleRow(page, render, was[render]);
+    await untilRowFinishesNewRun(page, "pdfs/ingest", was["pdfs/ingest"]);
+    await untilRowFinishesNewRun(page, render, was[render]);
     await expect.poll(items, { message: "the sync counted no items" }).not.toMatch(/^0?$/);
 
     // The confirm says what a reset does, and the history is why it can
     // be a menu entry at all.
-    let asked = "";
-    page.on("dialog", (d) => {
-      asked = d.message();
-      void d.accept();
-    });
     const rendered = await stampsBefore(page, [render]);
-    await pickRowMenu(page, groupRow(page, "pdfs"), "Reset…", page.getByText("Reset pdfs."));
+    const asked = await pickRowMenuAndConfirm(page, groupRow(page, "pdfs"), "Reset…");
     expect(asked).toContain("Every row goes, and the history keeps them");
+    await expect(page.getByText("Reset pdfs.")).toBeVisible({ timeout: RESET_ANSWERED });
 
     // Nothing more to click: the render catches up on the emptied store
     // by itself and takes its documents out.
-    expect(await settleRow(page, render, rendered[render])).toMatch(/^(Succeeded|Up to date)$/);
+    expect(await untilRowFinishesNewRun(page, render, rendered[render])).toMatch(
+      /^(Succeeded|Up to date)$/,
+    );
     await expect.poll(items, { message: "the items stayed after a reset" }).toBe("0");
     // The download keeps no history of its own: its next Sync starts from
     // nothing.
     expect(await statusOf(page, "pdfs/ingest")).toBe("Never run");
-    await settleRunner(page);
+    await untilNoSyncThenReload(page);
   });
 
   test("Reset on a render renders its items again at once", async ({ page }) => {
@@ -870,20 +883,22 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
 
     const was = await stampsBefore(page, ["pdfs/ingest", render]);
     await syncBtn(page, "pdfs/ingest").click();
-    await settleRow(page, "pdfs/ingest", was["pdfs/ingest"]);
-    await settleRow(page, render, was[render]);
+    await untilRowFinishesNewRun(page, "pdfs/ingest", was["pdfs/ingest"]);
+    await untilRowFinishesNewRun(page, render, was[render]);
     await expect.poll(items, { message: "the sync counted no items" }).not.toMatch(/^0?$/);
     const counted = await items();
 
-    page.on("dialog", (d) => void d.accept());
     const rendered = await stampsBefore(page, [render]);
-    await pickRowMenu(page, row(page, render), "Reset…", page.getByText("Reset Render markdown."));
+    await pickRowMenuAndConfirm(page, row(page, render), "Reset…");
+    await expect(page.getByText("Reset Render markdown.")).toBeVisible({
+      timeout: RESET_ANSWERED,
+    });
     // Rebuilt from what is downloaded, with nothing more to click; the
     // download itself is untouched.
-    expect(await settleRow(page, render, rendered[render])).toBe("Succeeded");
+    expect(await untilRowFinishesNewRun(page, render, rendered[render])).toBe("Succeeded");
     await expect.poll(items).toBe(counted);
     expect(await statusOf(page, "pdfs/ingest")).toBe("Succeeded");
-    await settleRunner(page);
+    await untilNoSyncThenReload(page);
   });
 
   test("a render whose code_version moved syncs on its own, and not while up to date", async ({
@@ -895,9 +910,9 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
 
     const was = await stampsBefore(page, ["pdfs/ingest", render]);
     await syncBtn(page, "pdfs/ingest").click();
-    await settleRow(page, "pdfs/ingest", was["pdfs/ingest"]);
-    await settleRow(page, render, was[render]);
-    await settleRunner(page);
+    await untilRowFinishesNewRun(page, "pdfs/ingest", was["pdfs/ingest"]);
+    await untilRowFinishesNewRun(page, render, was[render]);
+    await untilNoSyncThenReload(page);
     // Up to date, a Sync of it would do nothing, so it is disabled and
     // says so.
     await expect(btn).toBeDisabled();
@@ -916,8 +931,8 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     const before = await stampsBefore(page, ["pdfs/ingest", render]);
     expect(before["pdfs/ingest"], "the download ran above").not.toBeNull();
     await btn.click();
-    await settleRow(page, render, before[render]);
-    await settleRunner(page);
+    await untilRowFinishesNewRun(page, render, before[render]);
+    await untilNoSyncThenReload(page);
     expect(await lastSyncedOf(page, "pdfs/ingest"), "the download ran too").toBe(
       before["pdfs/ingest"],
     );

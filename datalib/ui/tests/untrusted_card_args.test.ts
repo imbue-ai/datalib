@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The document card is never mounted here: what its components import (a
+// chart library, the frame's stylesheets) does not load under jsdom.
+vi.mock("../src/cards/DocCard.ce.vue", () => ({ default: {} }));
+vi.mock("../src/cards/ChatBody.ce.vue", () => ({ default: {} }));
 import { agentSeedView } from "../src/cards/libs/agentSeedView";
+import { documentView } from "../src/cards/libs/documentView";
 import { logLineView } from "../src/cards/libs/logLineView";
+import { tableView } from "../src/cards/libs/tableView";
+import { GRID_TABLES, listedTable } from "../src/cards/tableUrls";
 import type { CardCtx, CardRender } from "../src/cards/types";
 
 /// A card's arguments come from whoever wrote its source, which may be a
@@ -18,7 +26,7 @@ const ctx = {
   setTitle: () => {},
   setHelp: () => {},
   bus: { publish: () => {}, subscribe: () => () => {} },
-  host: { setState: () => {}, openCards: () => {}, setSource: () => {} },
+  host: { setState: () => {}, open: () => {}, setSource: () => {} },
 } as unknown as CardCtx;
 
 /// What the app's own streams need to exist; nothing here reads them.
@@ -128,6 +136,59 @@ describe("the Slack applet's card", () => {
   });
 });
 
+describe("the photos applet's card", () => {
+  const COMPONENT = decodeURIComponent(
+    new URL("../../backend/applets/src/photos/component.js", import.meta.url).pathname,
+  );
+
+  async function photos(): Promise<(appletId: unknown, uuid?: unknown) => CardRender> {
+    return (await import(/* @vite-ignore */ COMPONENT)).default;
+  }
+
+  /// Both arguments land in a path: the applet's id under `/applet/`,
+  /// the photo's under `/photo/`. Neither may climb out of its segment.
+  it("asks only its own applet for only one photo, whatever its arguments", async () => {
+    const factory = await photos();
+    const hostile = ["../api/manage/rows?refresh=1&x=", "photos/../../api/config#", "%2e%2e/api"];
+    for (const id of hostile) {
+      for (const uuid of [undefined, "abc", ...hostile]) {
+        const seen = await requestsDuring(async () => {
+          try {
+            factory(id, uuid)(shadow(), ctx);
+          } catch {
+            // Refusing the argument is one right answer.
+          }
+        });
+        for (const path of seen)
+          expect(path, `${id} ${uuid}`).toMatch(/^\/applet\/[A-Za-z0-9_-]+\//);
+      }
+    }
+    for (const uuid of hostile) {
+      const seen = await requestsDuring(async () => {
+        try {
+          factory("photos", uuid)(shadow(), ctx);
+        } catch {
+          // Refusing the argument is one right answer.
+        }
+      });
+      for (const path of seen)
+        expect(path, uuid).toMatch(/^\/applet\/photos\/photo\/[A-Za-z0-9-]+$/);
+    }
+  });
+
+  it("still asks its own applet for the contact sheet and for one photo", async () => {
+    const factory = await photos();
+    const sheet = await requestsDuring(async () => {
+      factory("photos")(shadow(), ctx);
+    });
+    expect(sheet).toEqual(["/applet/photos/photos?offset=0"]);
+    const one = await requestsDuring(async () => {
+      factory("photos", "abc-1")(shadow(), ctx);
+    });
+    expect(one).toEqual(["/applet/photos/photo/abc-1"]);
+  });
+});
+
 describe("the agent seed card", () => {
   /// `agentSeedView(name)` put its argument into the prompt it copies,
   /// and that prompt tells a coding agent to read the API token and run
@@ -156,5 +217,80 @@ describe("the agent seed card", () => {
     await Promise.resolve();
     expect(copied).toHaveLength(1);
     expect(copied[0]).toContain("`card_1x2y3z`");
+  });
+});
+
+describe("a grid or table card", () => {
+  /// `gridView({url})` and `tableView({url})` fetched any path a link
+  /// named, and drew its answer as columns, rows and an "Open source"
+  /// link: a blob a stranger sent, served under `/data/`, became a table
+  /// the link chose.
+  const hostile = [
+    "/data/0123abcd",
+    "/applet/unified_grid_and_search_index/chat/x",
+    "/applet/unified_grid_and_search_index/doc/x",
+    "/applet/unified_grid_and_search_index/problems/../../../data/x",
+    "/applet/unified_grid_and_search_index/problems?q=x",
+    "/api/manage/rows/../../data/x",
+    "/api/remote_media?url=https://attacker.example/x.json",
+    "//attacker.example/api/manage/rows",
+    "https://attacker.example/api/manage/rows",
+    "",
+    7,
+  ];
+
+  it("refuses a table it does not know, and asks for nothing", async () => {
+    for (const url of hostile) {
+      // `gridView` itself asks this; GridCard does not load under jsdom.
+      expect(() => listedTable("gridView", url, GRID_TABLES), String(url)).toThrow(/gridView/);
+      expect(() => loose(tableView)({ url }), String(url)).toThrow(/tableView/);
+      const seen = await requestsDuring(() => openCard(() => loose(tableView)({ url })));
+      expect(seen, String(url)).toEqual([]);
+    }
+  });
+
+  it("still opens each table the app itself opens", () => {
+    for (const url of [
+      "/applet/unified_grid_and_search_index/problems",
+      "/applet/unified_grid_and_search_index/search",
+    ]) {
+      expect(listedTable("gridView", url, GRID_TABLES), url).toBe(url);
+    }
+    for (const url of [
+      "/api/manage/rows",
+      "/api/remote_media/allow",
+      "/applet/unified_grid_and_search_index/problems",
+    ]) {
+      expect(() => tableView({ url }), url).not.toThrow();
+    }
+  });
+});
+
+describe("a document card", () => {
+  /// `documentView(uuid)` put its argument into
+  /// `/applet/unified_grid_and_search_index/doc/${uuid}` unchecked.
+  const UUID = "0192f6a0-1111-7000-8000-00000000abcd";
+  const hostile = [
+    "../../api/manage/rows?refresh=1&",
+    `${UUID}/../../../api/config`,
+    "%2e%2e/api/config",
+    `${UUID}?x=1`,
+    "",
+    7,
+    {},
+  ];
+
+  it("refuses anything but a uuid, for the document and for its message", () => {
+    for (const id of hostile) {
+      expect(() => loose(documentView)(id), String(id)).toThrow(/documentView/);
+      const withSection = documentView as (a: unknown, b: unknown) => CardRender;
+      expect(() => withSection(UUID, id), String(id)).toThrow(/documentView/);
+    }
+  });
+
+  it("still opens a document, at a message or not, and the empty card", () => {
+    expect(() => documentView(UUID, UUID.toUpperCase())).not.toThrow();
+    expect(() => documentView(UUID, null)).not.toThrow();
+    expect(() => documentView()).not.toThrow();
   });
 });

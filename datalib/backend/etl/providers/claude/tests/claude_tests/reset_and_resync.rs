@@ -14,6 +14,7 @@ use datalib_etl_claude::ingest::{db::db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_claude::synthesize::ClaudeSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
+use datalib_sql::{test_sql, test_sql_id, Sql};
 use serde_json::json;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::Row;
@@ -38,7 +39,8 @@ async fn snapshot_table(
     // Fetch the column list so we know which need json() unwrapping.
     // Test snapshot helper: `table` is a literal at every callsite, and
     // `select_list` is built from the columns just introspected.
-    let cols: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
+    let cols: Vec<String> = Sql::dynamic(test_sql_id!(), format!("PRAGMA table_info({table})"))
+        .query()
         .fetch_all(pool)
         .await?
         .into_iter()
@@ -55,13 +57,14 @@ async fn snapshot_table(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let sql = format!("SELECT {select_list} FROM {table} ORDER BY id");
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .fetch_all(pool)
-        .await?;
+    let sql = Sql::dynamic(
+        test_sql_id!(),
+        format!("SELECT {select_list} FROM {table} ORDER BY id"),
+    );
+    let rows = sql.query().fetch_all(pool).await?;
     let mut out = BTreeMap::new();
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id").unwrap();
         // Concatenate every column's value (text representation) so
         // diffs surface non-payload column drift too.
         let mut row_repr = Vec::with_capacity(cols.len());
@@ -151,8 +154,8 @@ async fn a_reset_and_resync_preserves_data_tables() {
     let db = RawDb::open(&db_path_for(&out_db)).await.unwrap();
     let download = fetch(FetchOptions {
         export_dir: Some(api.clone()),
-        overlap: 0,
-        sleep_between: Duration::ZERO,
+        refetch_newest_conversations: None,
+        wait_between_requests: Duration::ZERO,
         conv_uuids: Vec::new(),
         ..FetchOptions::new(db.clone())
     });
@@ -168,6 +171,7 @@ async fn a_reset_and_resync_preserves_data_tables() {
         datalib_etl::doltlite_raw::head_commit(db.pool())
             .await
             .unwrap()
+            .expect("this build links doltlite, so the first seal is a commit")
     };
     db.close().await;
     let s1 = s1.unwrap();
@@ -204,8 +208,8 @@ async fn a_reset_and_resync_preserves_data_tables() {
     let db = RawDb::open(&db_path_for(&out_db)).await.unwrap();
     let download = fetch(FetchOptions {
         export_dir: Some(api.clone()),
-        overlap: 0,
-        sleep_between: Duration::ZERO,
+        refetch_newest_conversations: None,
+        wait_between_requests: Duration::ZERO,
         conv_uuids: Vec::new(),
         ..FetchOptions::new(db.clone())
     });
@@ -270,20 +274,18 @@ async fn a_reset_and_resync_preserves_data_tables() {
         }
     }
 
-    // Second commit + dolt_log assertion. Only meaningful when the
-    // build is actually linked against doltlite (stock libsqlite3
-    // returns NULL from dolt_commit).
-    if let Some(first_hash) = first_hash {
+    // Second commit + dolt_log assertion.
+    {
         configure_committer(&pool).await;
         let second_hash: Option<String> =
             datalib_etl::doltlite_raw::commit_run(&pool, "reset-test: second")
                 .await
                 .unwrap();
-        let messages: Vec<String> =
-            sqlx::query_scalar("SELECT message FROM dolt_log() ORDER BY date ASC")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+        let messages: Vec<String> = test_sql!("SELECT message FROM dolt_log() ORDER BY date ASC")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
         assert!(
             messages.iter().any(|m| m.contains("reset-test: first")),
             "first commit message missing from dolt_log: {messages:?}"
@@ -328,19 +330,16 @@ async fn a_reset_and_resync_preserves_data_tables() {
                 );
             }
         }
-    } else {
-        eprintln!(
-            "[reset_and_resync_test] dolt extensions not linked — \
-             skipped dolt_log assertions (data-equality already verified)"
-        );
     }
 }
 
 async fn configure_committer(pool: &sqlx::SqlitePool) {
-    let _ = sqlx::query("SELECT dolt_config('user.name', 'reset-test')")
+    let _ = test_sql!("SELECT dolt_config('user.name', 'reset-test')")
+        .query()
         .execute(pool)
         .await;
-    let _ = sqlx::query("SELECT dolt_config('user.email', 'reset-test@datalib.local')")
+    let _ = test_sql!("SELECT dolt_config('user.email', 'reset-test@datalib.local')")
+        .query()
         .execute(pool)
         .await;
 }

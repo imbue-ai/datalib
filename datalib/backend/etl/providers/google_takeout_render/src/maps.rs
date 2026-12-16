@@ -1,13 +1,13 @@
 //! Google Maps: the places the account reviewed, saved and photographed,
-//! one feed with a document per year.
+//! one feed in one document.
 
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
-use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem};
+use datalib_etl_chat_common::types::{FileKey, NormalizedChat, NormalizedChatItem};
 use datalib_etl_google_takeout::ingest::schema_raw::{
-    MapsPhotoRow, MapsReviewRow, MapsSavedPlaceRow,
+    MapsPhotoFileRow, MapsPhotoRow, MapsReviewRow, MapsSavedPlaceRow,
 };
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_link_dest};
+use datalib_etl_render::blocks::{self, strong, text, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
 use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
@@ -33,25 +33,27 @@ pub fn build(
             .get("five_star_rating_published")
             .and_then(Value::as_u64)
             .map(stars);
-        let heading = [place(props), stars]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
+        let mut heading: Vec<Inline> = place(props).into_iter().collect();
+        if let Some(stars) = stars {
+            let gap = if heading.is_empty() { "" } else { " " };
+            heading.push(text(format!("{gap}{stars}")));
+        }
         let mut problems = feature_findings(&row.payload, REVIEW_KEYS);
         let comment = comment(props, &mut problems);
-        let text = paragraphs([
-            Some(heading.join(" ")),
-            address(props),
-            feeds::str_at(props, "/review_text_published").map(escape_md_block),
-            answers(props, &mut problems),
-            comment,
-        ]);
+        let mut said: Vec<Block> = match heading.is_empty() {
+            true => Vec::new(),
+            false => vec![Block::Para(heading)],
+        };
+        said.extend(address(props));
+        said.extend(feeds::words(feeds::str_at(props, "/review_text_published")));
+        said.extend(answers(props, &mut problems));
+        said.extend(comment);
         let mut item = place_item(
             source_id,
             row,
             ids::KIND_MAPS_REVIEW,
-            "Google Maps Review",
-            text,
+            crate::kinds::GOOGLE_MAPS_REVIEW,
+            said,
             props,
         );
         item.problems.extend(problems);
@@ -62,13 +64,14 @@ pub fn build(
         let props = &row.payload["properties"];
         let mut problems = feature_findings(&row.payload, SAVED_KEYS);
         let comment = comment(props, &mut problems);
-        let text = paragraphs([place(props), address(props), comment]);
+        let place = place(props).map(|p| Block::Para(vec![p]));
+        let said = place.into_iter().chain(address(props)).chain(comment);
         let mut item = place_item(
             source_id,
             row,
             ids::KIND_MAPS_SAVED_PLACE,
-            "Google Maps Saved Place",
-            text,
+            crate::kinds::GOOGLE_MAPS_SAVED_PLACE,
+            said.collect(),
             props,
         );
         item.problems.extend(problems);
@@ -86,17 +89,22 @@ pub fn build(
         let item = feeds::own_item(
             ids::feed_item(source_id, ids::KIND_MAPS_PHOTO, &row.id, date_ms),
             date_ms,
-            "Google Maps Photo",
+            crate::kinds::GOOGLE_MAPS_PHOTO,
             problems,
         );
-        let caption = feeds::str_at(&row.payload, "/description").map(escape_md_block);
+        let caption = feeds::words(feeds::str_at(&row.payload, "/description"));
         let name = feeds::str_at(&row.payload, "/title").unwrap_or(&row.id);
         items.push(feeds::with_attachments(
             feeds::with_text(item, caption),
-            vec![feeds::attachment(row.id.clone(), name, &row.id)],
+            vec![feeds::attachment(
+                row.id.clone(),
+                name,
+                &row.id,
+                FileKey::of::<MapsPhotoFileRow>(row.id.clone()),
+            )],
         ));
     }
-    vec![feeds::yearly(
+    vec![feeds::timeline(
         source_id,
         feeds::MAPS,
         "Google Maps",
@@ -164,22 +172,24 @@ fn feature_findings(feature: &Value, read: &[&str]) -> Vec<Problem> {
 /// `Comment` is the sentence Google writes where it has no location for
 /// the place: a note on the record, not text. Anything else there would
 /// be something written about the place, and is drawn.
-fn comment(props: &Value, problems: &mut Vec<Problem>) -> Option<String> {
-    let c = feeds::str_at(props, "/Comment")?;
+fn comment(props: &Value, problems: &mut Vec<Problem>) -> Vec<Block> {
+    let Some(c) = feeds::str_at(props, "/Comment") else {
+        return Vec::new();
+    };
     if NO_LOCATION.contains(&c) {
         problems.push(noted("Comment", "Google has no location for this place"));
-        return None;
+        return Vec::new();
     }
     problems.push(noted(
         "Comment",
         "a Comment that is not Google's no-location sentence",
     ));
-    Some(escape_md_block(c))
+    typed(c)
 }
 
 /// The questions Maps asked after the review, each with what was
 /// answered: stars, a choice, choices, or words.
-fn answers(props: &Value, problems: &mut Vec<Problem>) -> Option<String> {
+fn answers(props: &Value, problems: &mut Vec<Problem>) -> Option<Block> {
     let questions = props.get("questions")?.as_array()?;
     let mut lines = Vec::new();
     for (i, q) in questions.iter().enumerate() {
@@ -194,31 +204,24 @@ fn answers(props: &Value, problems: &mut Vec<Problem>) -> Option<String> {
             said.push(stars(n));
         }
         if let Some(choice) = feeds::str_at(q, "/selected_option") {
-            said.push(escape_md_inline(choice));
+            said.push(choice.to_string());
         }
         if let Some(choices) = q.get("selected_options").and_then(Value::as_array) {
-            let picked: Vec<String> = choices
-                .iter()
-                .filter_map(Value::as_str)
-                .map(escape_md_inline)
-                .collect();
+            let picked: Vec<&str> = choices.iter().filter_map(Value::as_str).collect();
             if !picked.is_empty() {
                 said.push(picked.join("; "));
             }
         }
         if let Some(words) = feeds::str_at(q, "/text_answer") {
-            said.push(escape_md_inline(words));
+            said.push(words.to_string());
         }
         if said.is_empty() {
             continue;
         }
-        lines.push(format!(
-            "- **{}:** {}",
-            escape_md_inline(question),
-            said.join(" · ")
-        ));
+        let question = strong(format!("{question}:"));
+        lines.push(vec![question, text(format!(" {}", said.join(" · ")))]);
     }
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    (!lines.is_empty()).then(|| blocks::bullets(lines))
 }
 
 fn stars(n: u64) -> String {
@@ -230,8 +233,8 @@ fn place_item(
     source_id: &str,
     row: &Row,
     kind: &'static str,
-    kind_label: &str,
-    text: Option<String>,
+    kind_label: datalib_schema::kinds::Kind,
+    text: Vec<Block>,
     props: &Value,
 ) -> NormalizedChatItem {
     let mut problems = Vec::new();
@@ -249,35 +252,25 @@ fn place_item(
 
 /// The place's name, linked to it on Maps, in bold. A pin dropped on an
 /// address has no name; its `q=` query is the address it was dropped on.
-fn place(props: &Value) -> Option<String> {
+fn place(props: &Value) -> Option<Inline> {
     let url = feeds::str_at(props, "/google_maps_url");
     let name = feeds::str_at(props, "/location/name")
         .map(str::to_string)
         .or_else(|| url.and_then(address_query))?;
-    let name = escape_md_inline(&name);
     Some(match url {
-        Some(url) => format!("**[{name}]({})**", md_link_dest(url)),
-        None => format!("**{name}**"),
+        Some(url) => Inline::Strong(vec![blocks::link(url, vec![text(name)])]),
+        None => strong(name),
     })
 }
 
-fn address(props: &Value) -> Option<String> {
-    feeds::str_at(props, "/location/address").map(escape_md_inline)
+fn address(props: &Value) -> Vec<Block> {
+    feeds::words(feeds::str_at(props, "/location/address"))
 }
 
 fn address_query(url: &str) -> Option<String> {
     let query = url::Url::parse(url).ok()?;
     let (_, q) = query.query_pairs().find(|(k, _)| k == "q")?;
     Some(q.into_owned()).filter(|q| !q.trim().is_empty())
-}
-
-fn paragraphs<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
-    let text: Vec<String> = parts
-        .into_iter()
-        .flatten()
-        .filter(|p| !p.is_empty())
-        .collect();
-    (!text.is_empty()).then(|| text.join("\n\n"))
 }
 
 #[cfg(test)]
@@ -294,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn reviews_saved_places_and_photos_share_one_feed_by_year() {
+    fn reviews_saved_places_and_photos_share_one_feed_document() {
         let reviews = [row(
             "r1",
             "2364-06-03T19:30:00Z",
@@ -315,39 +308,40 @@ mod tests {
         )];
         let photos = [row(
             "2364-06-04-tenfwd.jpg",
-            "12446854200",
+            "2364-06-04T19:30:00Z",
             json!({"title": "Ten Forward bar", "description": "View from the bar"}),
         )];
         let chats = build("gt", &reviews, &saved, &photos);
         let [chat] = chats.as_slice() else {
             panic!("one feed")
         };
-        let years: Vec<&str> = chat.buckets.iter().map(|b| b.period_key.as_str()).collect();
-        assert_eq!(years, ["2364", "2365"]);
-
-        let review = &chat.buckets[0].items[0];
+        // Two years, one document, oldest first.
+        let [doc] = chat.render_units.as_slice() else {
+            panic!("one document: {:?}", chat.render_units)
+        };
+        assert_eq!(doc.document_uuid, chat.chat_uuid);
+        let [review, photo, pin] = doc.items.as_slice() else {
+            panic!("{:?}", doc.items)
+        };
         assert_eq!(
-            review.text.as_deref(),
-            Some(
-                "**[Ten Forward](https://www.google.com/maps/place/Ten+Forward)** ★★★★☆\n\n\
+            datalib_etl_render::blocks::draw(&review.text).trim_end(),
+            "**[Ten Forward](https://www.google.com/maps/place/Ten+Forward)** ★★★★☆\n\n\
                  Deck 10, USS Enterprise-D\n\nSynthehol is *acceptable*."
-            )
         );
-        let pin = &chat.buckets[1].items[0];
         assert!(
-            pin.text
-                .as_deref()
-                .unwrap()
+            datalib_etl_render::blocks::draw(&pin.text)
                 .starts_with("**[Quark's Bar, Deep Space Nine]("),
             "{pin:?}"
         );
         assert!(
-            !pin.text.as_deref().unwrap().contains("No location"),
+            !datalib_etl_render::blocks::draw(&pin.text).contains("No location"),
             "Google's sentence is a note, not text: {pin:?}"
         );
         assert_eq!(pin.problems.len(), 1, "{:?}", pin.problems);
-        let photo = &chat.buckets[0].items[1];
-        assert_eq!(photo.text.as_deref(), Some("View from the bar"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&photo.text).trim_end(),
+            "View from the bar"
+        );
         assert_eq!(
             photo.attachments[0].ref_id.as_deref(),
             Some("2364-06-04-tenfwd.jpg")
@@ -384,10 +378,10 @@ mod tests {
             }}),
         )];
         let chats = build("gt", &reviews, &[], &[]);
-        let item = &chats[0].buckets[0].items[0];
-        let text = item.text.as_deref().unwrap();
+        let item = &chats[0].render_units[0].items[0];
+        let text = datalib_etl_render::blocks::draw(&item.text);
         assert!(
-            text.ends_with(
+            text.trim_end().ends_with(
                 "- **Food:** ★★★★☆\n\
              - **Price per person:** Replicated, free\n\
              - **Recommended dishes:** Gagh; Tea, Earl Grey\n\

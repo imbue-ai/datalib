@@ -29,6 +29,10 @@ pub const PLAYBACK_HOLD_ENV: &str = "DATALIB_HTTP_PLAYBACK_HOLD";
 /// ([`Playback::hold_sealed`]).
 pub const PLAYBACK_HOLD_SEALED_ENV: &str = "DATALIB_HTTP_PLAYBACK_HOLD_SEALED";
 
+/// A file whose presence makes every replayed request fail as an offline
+/// machine's does ([`Playback::offline`]).
+pub const PLAYBACK_OFFLINE_ENV: &str = "DATALIB_HTTP_PLAYBACK_OFFLINE";
+
 const HOLD_POLL: Duration = Duration::from_millis(50);
 
 /// Where replayed requests are answered from, and how they are paced.
@@ -38,6 +42,35 @@ pub struct Playback {
     delay: Duration,
     hold: Option<PathBuf>,
     hold_sealed: Option<PathBuf>,
+    offline: Option<PathBuf>,
+    meet: Option<std::sync::Arc<Meet>>,
+    max_bytes: Option<u64>,
+    asked: Option<Asked>,
+}
+
+/// The URL of every request a [`Playback`] was asked, in order
+/// ([`Playback::asked`]).
+#[derive(Debug, Clone, Default)]
+pub struct Asked(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl Asked {
+    /// How many requests went to a URL containing `part`.
+    pub fn count(&self, part: &str) -> usize {
+        let urls = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        urls.iter().filter(|u| u.contains(part)).count()
+    }
+
+    fn push(&self, url: &str) {
+        let mut urls = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        urls.push(url.to_string());
+    }
+}
+
+/// Requests held until every one named has arrived ([`Playback::meet`]).
+#[derive(Debug)]
+struct Meet {
+    names: Vec<String>,
+    arrived: tokio::sync::watch::Sender<std::collections::BTreeSet<usize>>,
 }
 
 impl Playback {
@@ -47,7 +80,16 @@ impl Playback {
             delay: Duration::ZERO,
             hold: None,
             hold_sealed: None,
+            offline: None,
+            meet: None,
+            max_bytes: None,
+            asked: None,
         }
+    }
+
+    /// The directory the recorded answers are read from.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Wait this long before answering each request. A fixture answers
@@ -69,9 +111,47 @@ impl Playback {
         self
     }
 
+    /// Each request whose URL contains one of `names` waits until one
+    /// for every name has arrived. A test that says some calls go out
+    /// together checks it this way rather than by timing them: calls made
+    /// one after another never all arrive, and the test's own deadline
+    /// fails it. A stop ends the wait as `Interrupted`.
+    pub fn meet(mut self, names: &[&str]) -> Self {
+        self.meet = Some(std::sync::Arc::new(Meet {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            arrived: tokio::sync::watch::Sender::new(Default::default()),
+        }));
+        self
+    }
+
+    /// While `file` exists every request fails the way it does on a
+    /// machine with no network: curl exit 6, could not resolve the host.
+    /// A test takes the network away at a moment it chooses, such as
+    /// after the first unit is stored, and can give it back.
+    pub fn offline(mut self, file: impl Into<PathBuf>) -> Self {
+        self.offline = Some(file.into());
+        self
+    }
+
+    /// A plain request whose taped body is longer than `max_bytes`, or
+    /// than its own `max_bytes`, fails as curl does past
+    /// `--max-filesize`. A test sets it low rather than taping a body of
+    /// the real cap's size.
+    pub fn max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = Some(max_bytes);
+        self
+    }
+
+    /// Add every request's URL to `asked` as it arrives, answered or
+    /// not, so a test can say a call went out, or did not, by count.
+    pub fn asked(mut self, asked: Asked) -> Self {
+        self.asked = Some(asked);
+        self
+    }
+
     /// Like [`Playback::hold`], but a request waits only once its process
     /// has sealed a checkpoint, so a download publishes something before
-    /// it parks.
+    /// it waits.
     pub fn hold_sealed(mut self, file: impl Into<PathBuf>) -> Self {
         self.hold_sealed = Some(file.into());
         self
@@ -88,6 +168,10 @@ impl Playback {
             delay: delay_from_env(),
             hold: path_in(PLAYBACK_HOLD_ENV),
             hold_sealed: path_in(PLAYBACK_HOLD_SEALED_ENV),
+            offline: path_in(PLAYBACK_OFFLINE_ENV),
+            meet: None,
+            max_bytes: None,
+            asked: None,
         })
     }
 
@@ -101,8 +185,11 @@ impl Playback {
     ) -> Result<HttpResponse, HttpError> {
         let interrupted = || HttpError::Interrupted {
             service: req.service,
-            url: req.url.clone(),
+            url: crate::http::ShownUrl::of(req),
         };
+        if let Some(asked) = &self.asked {
+            asked.push(&req.url);
+        }
         if !self.delay.is_zero() {
             tokio::time::sleep(self.delay).await;
         }
@@ -115,9 +202,53 @@ impl Playback {
                 return Err(interrupted());
             }
         }
+        if let Some(meet) = &self.meet {
+            if !meet.arrive(&req.url, stop).await {
+                return Err(interrupted());
+            }
+        }
+        if self.offline.as_ref().is_some_and(|f| f.exists()) {
+            return Err(HttpError::curl_exit(
+                req.service,
+                &req.url,
+                6,
+                "curl: (6) Could not resolve host",
+            ));
+        }
         match crate::interrupt::before_request().await {
             Some(crate::interrupt::Strike::Interrupted) => Err(interrupted()),
-            None => lookup(req, &self.root).await,
+            None => {
+                let resp = lookup(req, &self.root).await?;
+                let cap = self.max_bytes.unwrap_or(u64::MAX).min(req.max_bytes);
+                if req.bypass_latchkey && resp.body.len() as u64 > cap {
+                    return Err(crate::http::too_large(req, cap));
+                }
+                Ok(resp)
+            }
+        }
+    }
+}
+
+impl Meet {
+    /// Waits, if `url` names one of the requests to meet, until all have
+    /// arrived. `false` when a stop ended the wait.
+    async fn arrive(&self, url: &str, stop: &datalib_etl::stop::StopFlag) -> bool {
+        let Some(i) = self.names.iter().position(|n| url.contains(n.as_str())) else {
+            return true;
+        };
+        self.arrived.send_modify(|arrived| {
+            arrived.insert(i);
+        });
+        let mut rx = self.arrived.subscribe();
+        let all = self.names.len();
+        loop {
+            if rx.borrow_and_update().len() == all {
+                return true;
+            }
+            if stop.requested() {
+                return false;
+            }
+            let _ = tokio::time::timeout(HOLD_POLL, rx.changed()).await;
         }
     }
 }

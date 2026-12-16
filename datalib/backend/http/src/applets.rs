@@ -1,17 +1,19 @@
 //! Applets: config-declared servers that contribute endpoints, and
 //! that write their frontend components into the store.
 //!
-//! An applet is run **once**, as
-//! `<command> -p 0 --frontend-dir <root>/system/frontend/<id> [--params-file …]`,
-//! and owes three things in that order: write its components, bind a port,
-//! then print `DATALIB_APPLET_PORT=<port>` to stdout. The gateway waits for
-//! that line and only then scans the store, so **the line is the signal that
-//! the write finished** — announcing first would race the scan.
+//! An applet is run **once**, as `<command> --socket <path> --frontend-dir
+//! <root>/system/frontend/<id>`, its params in `DATALIB_DAG_PARAMS`, and
+//! owes three things in that order: write its components, listen on the
+//! unix socket at `<path>`, then print `DATALIB_APPLET_READY` to stdout.
+//! The gateway waits for that line and only then scans the store, so **the
+//! line is the signal that the write finished** — printing it first would
+//! race the scan.
 //!
-//! The port travels child→gateway because that is the only spelling that ties
-//! readiness to *this* child: picking one here means binding it, dropping it,
-//! and racing the child for it, after which "something accepts on that port"
-//! cannot tell the applet apart from whoever won.
+//! The socket is a unix one, in a directory only this user can enter, so
+//! an applet whose `network` is `"none"` can serve: it opens no internet
+//! socket at all (`datalib_step_sandbox`). Each start gets a directory of
+//! its own under `/tmp`, removed when the applet stops; a path under the
+//! data root can be longer than the 104 bytes a socket's path may be.
 //!
 //! Applets are started eagerly and kept running, because the write and the
 //! serve are one invocation — a lazily started applet's components would only
@@ -26,13 +28,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use datalib_dag::config::AppletEntry;
+use datalib_config::AppletEntry;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -48,22 +50,34 @@ pub const ENV_APPLET_ID: &str = datalib_env::DATALIB_APPLET_ID;
 /// than assuming the mount layout.
 pub const ENV_APPLET_BASE: &str = datalib_env::DATALIB_APPLET_BASE;
 
-/// The secret an applet requires on every request, carried in
-/// [`APPLET_SECRET_HEADER`]. The gateway mints one per process, hands it
-/// to each applet in this variable at spawn, and sends it on everything
-/// it forwards. Without it the applet's loopback port is a second door to
-/// the data the gateway keeps behind the API token, open to any local
-/// process and to a web page that resolves its own hostname to 127.0.0.1.
-pub const ENV_APPLET_SECRET: &str = datalib_env::DATALIB_APPLET_SECRET;
-pub const APPLET_SECRET_HEADER: &str = "X-Datalib-Applet-Secret";
+/// The file holding the secret an applet requires on every request, carried
+/// in [`APPLET_SECRET_HEADER`]. The gateway mints one per process, keeps it
+/// in [`secret_file`], names that to each applet in this variable, and sends
+/// it on everything it forwards. Without it the applet's socket is a second
+/// door to the data the gateway keeps behind the API token, open to any
+/// process of the same user. The secret itself stays out of the applet's
+/// environment:
+/// `datalib_env::secret_file` says why.
+pub const ENV_APPLET_SECRET_FILE: &str = datalib_env::DATALIB_APPLET_SECRET_FILE;
+pub const APPLET_SECRET_HEADER: &str = datalib_env::APPLET_SECRET_HEADER;
 
-/// The prefix of the one line an applet prints to **stdout** once it
-/// has written its components and bound its port: the readiness
-/// signal, carrying the port the gateway proxies to.
-pub const APPLET_PORT_LINE: &str = "DATALIB_APPLET_PORT=";
+fn secret_file(data_root: &Path) -> PathBuf {
+    datalib_runtime::layout::system_dir(data_root).join("applet-secret")
+}
 
-/// How long an applet gets to write its components, bind its port, and
-/// report it.
+/// The one line an applet prints to **stdout** once it has written its
+/// components and listens on its socket: the readiness signal.
+pub const APPLET_READY_LINE: &str = "DATALIB_APPLET_READY";
+
+/// What an applet printed when it listened on a TCP port, which the
+/// gateway no longer reads. Seeing it fails the start at once, saying why,
+/// rather than after the whole wait.
+const RETIRED_PORT_LINE: &str = "DATALIB_APPLET_PORT=";
+
+/// The directory each start's socket goes in: short, so the path fits.
+const SOCKET_PARENT: &str = "/tmp";
+
+/// How long an applet gets to write its components, listen, and say so.
 pub const START_TIMEOUT: Duration = Duration::from_secs(20);
 
 // Discovery
@@ -81,12 +95,28 @@ fn split_command(id: &str, command: &str) -> anyhow::Result<Vec<String>> {
     Ok(argv)
 }
 
+/// `DATALIB_STEP_SANDBOX`, read once per process; the first read logs a
+/// warning when it turns the holds off.
+fn holds() -> Result<datalib_step_sandbox::Holds, String> {
+    static HOLDS: std::sync::OnceLock<Result<datalib_step_sandbox::Holds, String>> =
+        std::sync::OnceLock::new();
+    HOLDS
+        .get_or_init(|| {
+            let holds = datalib_step_sandbox::Holds::from_env();
+            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+                tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
+            }
+            holds
+        })
+        .clone()
+}
+
+/// The applet's command, and the sandbox hold to watch once it runs.
 fn base_command(
     entry: &AppletEntry,
     data_root: &Path,
     binary_dir: Option<&Path>,
-    secret: &str,
-) -> anyhow::Result<Command> {
+) -> anyhow::Result<(Command, datalib_step_sandbox::Hold)> {
     let argv = split_command(&entry.id, &entry.command)?;
     // A relative path with a `/` in it (a package's program) is relative
     // to the data root, as a step's is.
@@ -94,8 +124,17 @@ fn base_command(
         p if argv[0].contains('/') && p.is_relative() => data_root.join(p),
         p => p.to_path_buf(),
     };
+    let holds = holds().map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
+    let hold = datalib_step_sandbox::Hold::new(
+        entry.network,
+        datalib_step_sandbox::Outer::from_env(),
+        holds,
+    )
+    .map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
+    let (program, args) = hold.argv(program.into_os_string(), &argv[1..]);
     let mut cmd = Command::new(program);
-    cmd.args(&argv[1..]);
+    cmd.args(args);
+    hold.apply(&mut cmd);
     cmd.current_dir(data_root);
     let library_bin = data_root.join(datalib_runtime::layout::BIN_DIR_REL);
     if let Some(path) = child_path(binary_dir, Some(library_bin))
@@ -109,24 +148,28 @@ fn base_command(
     // Tauri shell reads it as the user's chosen root, so an applet
     // under a Tauri-hosted gateway would see it set by two unrelated
     // mechanisms.
-    cmd.env(datalib_dag::subprocess::ENV_DATA_ROOT, data_root);
+    cmd.env(datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT, data_root);
     cmd.env(ENV_APPLET_ID, &entry.id);
     cmd.env(ENV_APPLET_BASE, format!("/applet/{}/", entry.id));
-    cmd.env(ENV_APPLET_SECRET, secret);
+    cmd.env(ENV_APPLET_SECRET_FILE, secret_file(data_root));
+    if let Some(models) = datalib_runtime::models::models_dir() {
+        cmd.env(datalib_runtime::models::MODELS_DIR_ENV, models);
+    }
     for (k, v) in &entry.env {
         cmd.env(k, v);
     }
-    Ok(cmd)
+    datalib_env::inherit_only(&mut cmd, datalib_env::Child::Applet, &[]);
+    Ok((cmd, hold))
 }
 
 fn frontend_root(data_root: &Path) -> anyhow::Result<PathBuf> {
     let root = crate::frontend::frontend_dir(data_root);
     std::fs::create_dir_all(&root)
         .map_err(|e| anyhow::anyhow!("create {}: {e}", root.display()))?;
-    // Everything under here is reproducible by restarting the applets,
-    // so cache-aware backups may skip it — except `user`, which is not.
-    // Marking the parent is close enough: the tag is advisory.
-    datalib_core::layout::mark_derived_cache(&root);
+    // `user/` below is what a person or an agent wrote, so nothing here
+    // may tell a backup to skip it.
+    datalib_core::layout::unmark_cache(&root)
+        .map_err(|e| anyhow::anyhow!("remove the cache tag in {}: {e}", root.display()))?;
     Ok(root)
 }
 
@@ -140,7 +183,7 @@ fn prune_namespaces(root: &Path, keep: &BTreeSet<String>) {
             continue;
         }
         match path.file_name().and_then(|s| s.to_str()) {
-            Some(crate::frontend::USER_NAMESPACE) | None => continue,
+            Some(datalib_config::RESERVED_APPLET_ID) | None => continue,
             Some(name) if keep.contains(name) => continue,
             Some(_) => {
                 let _ = std::fs::remove_dir_all(&path);
@@ -226,7 +269,7 @@ pub struct AppletRegistry {
     /// reconcile from the same baseline and kill what the first started.
     reload: Mutex<()>,
     supervisor: Supervisor,
-    /// See [`ENV_APPLET_SECRET`]. One per registry, so every applet this
+    /// See [`ENV_APPLET_SECRET_FILE`]. One per registry, so every applet this
     /// process starts answers to the same one.
     secret: String,
     /// Told after every write this gateway forwards: see [`crate::watch::Nudge`].
@@ -243,8 +286,8 @@ fn mint_secret() -> String {
 }
 
 struct RegistryState {
-    /// The applet list as of the last start — the record a config
-    /// reload diffs against to decide what has to restart.
+    /// The applet list as of the last start — what a config reload
+    /// diffs against to decide what has to restart.
     entries: Vec<AppletEntry>,
     /// The directory the last start resolved commands against. Kept
     /// alongside `entries` because it is half of what an entry means:
@@ -263,7 +306,7 @@ struct RegistryState {
     /// the config stamp because the two trigger different work: a
     /// config change re-runs every applet, while a file appearing in
     /// the store only needs a rescan. Conflating them would make a
-    /// `PUT /api/lib` wipe and rewrite every applet namespace.
+    /// `PUT /api/lib` delete and rewrite every applet namespace.
     store_stamp: crate::frontend::StoreStamp,
 }
 
@@ -271,7 +314,7 @@ struct RegistryState {
 /// Size *and* mtime, because a same-size same-second rewrite is
 /// plausible for a small hand-edited file.
 fn config_stamp_of(data_root: &Path) -> Option<(u64, std::time::SystemTime)> {
-    let path = datalib_dag::config::root_config_path(data_root);
+    let path = datalib_config::root_config_path(data_root);
     let md = std::fs::metadata(path).ok()?;
     Some((md.len(), md.modified().ok()?))
 }
@@ -300,6 +343,11 @@ impl AppletRegistry {
     ) -> Self {
         let supervisor = Supervisor::bounded(start_timeout);
         let secret = mint_secret();
+        // Without the file each applet refuses to start, which is what a
+        // person sees; this says why.
+        if let Err(e) = datalib_env::secret_file::write(&secret_file(&data_root), &secret) {
+            tracing::error!("could not write the applets' secret: {e}");
+        }
         // Nothing is running yet, so every entry starts and every
         // applet namespace is rebuilt.
         let errors = reconcile(
@@ -308,7 +356,6 @@ impl AppletRegistry {
             &entries,
             &data_root,
             binary_dir.as_deref(),
-            &secret,
         );
         let store = crate::frontend::FrontendStore::scan(&data_root);
         let config_stamp = config_stamp_of(&data_root);
@@ -344,10 +391,10 @@ impl AppletRegistry {
         Self::from_data_root_bounded(data_root, binary_dir, START_TIMEOUT)
     }
 
-    /// [`from_data_root`](Self::from_data_root) with the start bound
-    /// named. A test that drives an applet which never announces should
-    /// pass a short one: the production bound is 20s, and waiting it out
-    /// proves nothing the short one does not.
+    /// [`from_data_root`](Self::from_data_root) with the start bound named.
+    /// A test that drives an applet which never prints its port should pass
+    /// a short one: the production bound is 20s, and waiting it out proves
+    /// nothing the short one does not.
     pub fn from_data_root_bounded(
         data_root: &Path,
         binary_dir: Option<PathBuf>,
@@ -400,7 +447,6 @@ impl AppletRegistry {
             &entries,
             &self.data_root,
             binary_dir.as_deref(),
-            &self.secret,
         );
         let store = crate::frontend::FrontendStore::scan(&self.data_root);
 
@@ -467,8 +513,8 @@ impl AppletRegistry {
     ) -> Result<ProxyResponse, ProxyError> {
         // Configured but not running is a different failure from not
         // configured at all, and the message says which.
-        let port = match self.supervisor.port(id) {
-            Some(p) => p,
+        let socket = match self.supervisor.socket(id) {
+            Some(s) => s,
             None if self.entry(id).is_some() => {
                 let why = self
                     .state
@@ -479,10 +525,10 @@ impl AppletRegistry {
                 return Err(ProxyError::Failed(format!("applet {id:?}: {why}")));
             }
             // Not in the list. That has two very different causes, and
-            // they used to produce the same message: the applet really
+            // they must not produce the same message: the applet really
             // isn't configured, or the config could not be read at all
             // — which yields an empty list and so reports every applet
-            // as missing. Saying "no applet \"unified_document_index\"" when the
+            // as missing. Saying "no applet \"unified_grid_and_search_index\"" when the
             // truth is "your config.toml has a syntax error" sends
             // people looking in exactly the wrong place.
             None => {
@@ -490,7 +536,7 @@ impl AppletRegistry {
                     match config_load_error(&self.data_root, id) {
                         Some(why) => format!(
                             "applet {id:?} is unavailable because {} could not be loaded: {why}",
-                            datalib_dag::config::root_config_path(&self.data_root).display()
+                            datalib_config::root_config_path(&self.data_root).display()
                         ),
                         None => format!("no applet {id:?}"),
                     },
@@ -500,7 +546,7 @@ impl AppletRegistry {
         // A write the browser gave up on still lands whole: cut off
         // halfway, it could leave a store's uncommitted rows behind.
         let answer = forward_within(
-            port,
+            &socket,
             method,
             path_and_query,
             content_type,
@@ -509,6 +555,9 @@ impl AppletRegistry {
             APPLET_READ_TIMEOUT,
             (!is_write(method)).then_some(hangup),
         );
+        if let Ok(r) = &answer {
+            self.supervisor.note_sql_work(id, r.sql_work.as_deref());
+        }
         if answer.is_ok() && is_write(method) {
             if let Some(nudge) = self.after_writes.get() {
                 nudge.an_applet_wrote();
@@ -544,16 +593,15 @@ fn reconcile(
     next: &[AppletEntry],
     data_root: &Path,
     binary_dir: Option<&Path>,
-    secret: &str,
 ) -> BTreeMap<String, String> {
-    // `port` is also the liveness check, and it reaps: an applet that
+    // `socket` is also the liveness check, and it reaps: an applet that
     // died since it was started reports gone here and gets started
-    // again, rather than being kept with a port nothing is listening
+    // again, rather than being kept with a socket nothing is listening
     // on. That also means a config edit retries an applet that failed
     // to start last time.
     let keep: BTreeSet<String> = next
         .iter()
-        .filter(|e| prev.contains(e) && supervisor.port(&e.id).is_some())
+        .filter(|e| prev.contains(e) && supervisor.socket(&e.id).is_some())
         .map(|e| e.id.clone())
         .collect();
 
@@ -582,7 +630,7 @@ fn reconcile(
                 scope.spawn(move || {
                     (
                         entry.id.clone(),
-                        supervisor.start(entry, data_root, binary_dir, &dir, secret),
+                        supervisor.start(entry, data_root, binary_dir, &dir),
                     )
                 })
             })
@@ -602,11 +650,11 @@ fn reconcile(
 /// isn't there yet, which is the normal state of a fresh root rather
 /// than an error.
 fn config_load_error(data_root: &Path, id: &str) -> Option<String> {
-    let path = datalib_dag::config::root_config_path(data_root);
+    let path = datalib_config::root_config_path(data_root);
     if !path.exists() {
         return None;
     }
-    let (checked, _) = datalib_dag::config::load_graded(&path).ok()?;
+    let (checked, _) = datalib_step_graph::config_check::load_graded(&path).ok()?;
     if let Some(d) = checked
         .diagnostics
         .iter()
@@ -626,18 +674,19 @@ fn load_entries(
     data_root: &Path,
     binary_dir: Option<PathBuf>,
 ) -> (Vec<AppletEntry>, Option<PathBuf>) {
-    let cfg_path = datalib_dag::config::root_config_path(data_root);
-    match datalib_dag::config::load_graded(&cfg_path) {
+    let cfg_path = datalib_config::root_config_path(data_root);
+    match datalib_step_graph::config_check::load_graded(&cfg_path) {
         Ok((checked, _)) => {
             // Resolve `binary_dir` exactly the way the DAG runner does,
             // so `command = "datalib-applet slack"` finds the same binary
             // whether a step or an applet names it.
-            let dir = datalib_dag::config::resolve_binary_dir(&checked.cfg, binary_dir.as_deref());
+            let dir =
+                datalib_config::resolve_binary_dir(&checked.cfg, binary_dir.as_deref(), data_root);
             // `checked.cfg.applets` is already only the entries that
             // loaded: a bad entry costs its own applet and no other.
             for d in checked.diagnostics.iter().filter(|d| {
-                d.entry.as_ref().map(|e| e.kind) == Some(datalib_dag::EntryKind::Applet)
-                    || d.severity == datalib_dag::Severity::Fatal
+                d.entry.as_ref().map(|e| e.kind) == Some(datalib_config::EntryKind::Applet)
+                    || d.severity == datalib_config::Severity::Fatal
             }) {
                 tracing::warn!("applets: {}", d.describe());
             }
@@ -658,11 +707,19 @@ fn load_entries(
 // Supervision
 
 struct Running {
-    port: u16,
+    socket: PathBuf,
+    /// Holds the socket's directory, which goes when this does.
+    _socket_dir: tempfile::TempDir,
     child: Child,
-    /// The applet's params, in a file only this user can read. Kept
-    /// for as long as the child runs; dropping it deletes the file.
-    _params_file: Option<tempfile::NamedTempFile>,
+    _watch: Option<datalib_step_sandbox::Watch>,
+}
+
+/// What an applet's stdout said about its start.
+enum Ready {
+    Listening,
+    /// It printed [`RETIRED_PORT_LINE`]: it was written for a gateway that
+    /// proxied to a TCP port.
+    OnATcpPort,
 }
 
 /// The applet servers, all of them, started at boot and kept running.
@@ -671,6 +728,10 @@ pub struct Supervisor {
     /// [`START_TIMEOUT`], except where a caller narrowed it.
     start_timeout: Duration,
     memory: crate::applet_memory::AppletMemory,
+    /// What each applet's statements did, by applet and name, summed from
+    /// the [`datalib_sql_work::SQL_WORK_HEADER`] of every answer since the
+    /// server started.
+    sql_work: Mutex<BTreeMap<String, datalib_sql_work::ByTag>>,
 }
 
 impl Default for Supervisor {
@@ -685,7 +746,16 @@ impl Supervisor {
             running: Mutex::new(BTreeMap::new()),
             start_timeout,
             memory: Default::default(),
+            sql_work: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    fn note_sql_work(&self, id: &str, header: Option<&str>) {
+        let Some(worked) = header.and_then(|h| serde_json::from_str(h).ok()) else {
+            return;
+        };
+        let mut all = self.sql_work.lock().unwrap_or_else(|e| e.into_inner());
+        datalib_sql_work::merge_into(all.entry(id.to_string()).or_default(), &worked);
     }
 
     fn start(
@@ -694,37 +764,33 @@ impl Supervisor {
         data_root: &Path,
         binary_dir: Option<&Path>,
         frontend_dir: &Path,
-        secret: &str,
-    ) -> Result<u16, String> {
-        let mut cmd = base_command(entry, data_root, binary_dir, secret)
+    ) -> Result<PathBuf, String> {
+        let (mut cmd, hold) = base_command(entry, data_root, binary_dir)
             .map_err(|e| format!("applet {:?}: {e:#}", entry.id))?;
-        // `0` means "any port": the child asks the OS for one and
-        // reports what it got.
-        cmd.arg("-p")
-            .arg("0")
+        let socket_dir = tempfile::Builder::new()
+            .prefix("datalib-")
+            .tempdir_in(SOCKET_PARENT)
+            .map_err(|e| format!("applet {:?}: make its socket's directory: {e}", entry.id))?;
+        let socket = socket_dir.path().join("s");
+        cmd.arg("--socket")
+            .arg(&socket)
             .arg("--frontend-dir")
             .arg(frontend_dir);
-        // Params go in an owner-only file, the same way the runner hands
-        // a step its params: they can hold tokens, and argv is public.
-        let params_file = match entry
+        // In the environment, as the runner hands a step its params:
+        // they can hold tokens, and argv is readable by every user.
+        match entry
             .params_json()
             .map_err(|e| format!("applet {:?}: params: {e:#}", entry.id))?
         {
             Some(params) => {
                 let json = serde_json::to_string(&params)
                     .map_err(|e| format!("applet {:?}: params → JSON: {e}", entry.id))?;
-                let file = datalib_dag::subprocess::write_params_file(
-                    data_root,
-                    &format!("applet_{}", entry.id),
-                    &json,
-                )
-                .map_err(|e| format!("applet {:?}: params file: {e:#}", entry.id))?;
-                cmd.arg(datalib_dag::subprocess::PARAMS_FILE_FLAG)
-                    .arg(file.path());
-                Some(file)
+                cmd.env(datalib_step_protocol::env::DATALIB_DAG_PARAMS, json);
             }
-            None => None,
-        };
+            None => {
+                cmd.env_remove(datalib_step_protocol::env::DATALIB_DAG_PARAMS);
+            }
+        }
         // stdin is not an input channel — nothing is ever written to it. It is
         // a liveness pipe: whatever ends us, including a SIGKILL that runs no
         // code at all, the kernel closes the write end and the applet's read
@@ -745,6 +811,7 @@ impl Supervisor {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("applet {:?}: spawn {:?}: {e}", entry.id, entry.command))?;
+        let watch = watch_sandbox(hold, &entry.id);
 
         // Drain stderr on a detached thread that both forwards each
         // line and keeps the tail in a shared buffer.
@@ -770,25 +837,30 @@ impl Supervisor {
         }
 
         // Read stdout on its own detached thread, for the same reason,
-        // and forward the first `DATALIB_APPLET_PORT=` line here. The
+        // and forward the first `DATALIB_APPLET_READY` line here. The
         // thread keeps draining afterwards: a chatty applet that filled
         // the pipe would otherwise block on its own logging forever.
-        let (ready_tx, ready) = std::sync::mpsc::channel::<Option<u16>>();
+        let (ready_tx, ready) = std::sync::mpsc::channel::<Option<Ready>>();
         if let Some(stdout) = child.stdout.take() {
             let id = entry.id.clone();
             std::thread::spawn(move || {
                 let reader = std::io::BufReader::new(stdout);
                 let mut announced = false;
                 for line in reader.lines().map_while(Result::ok) {
-                    let port = (!announced)
-                        .then(|| line.trim().strip_prefix(APPLET_PORT_LINE))
-                        .flatten()
-                        .and_then(|p| p.trim().parse::<u16>().ok())
-                        .filter(|p| *p != 0);
-                    match port {
-                        Some(port) => {
+                    let said = line.trim();
+                    let ready = if announced {
+                        None
+                    } else if said == APPLET_READY_LINE {
+                        Some(Ready::Listening)
+                    } else if said.starts_with(RETIRED_PORT_LINE) {
+                        Some(Ready::OnATcpPort)
+                    } else {
+                        None
+                    };
+                    match ready {
+                        Some(ready) => {
                             announced = true;
-                            let _ = ready_tx.send(Some(port));
+                            let _ = ready_tx.send(Some(ready));
                         }
                         // Anything else on stdout is just output. An
                         // applet is not required to keep it clean.
@@ -801,9 +873,9 @@ impl Supervisor {
             });
         }
 
-        let port = match ready.recv_timeout(self.start_timeout) {
-            Ok(Some(port)) => port,
-            // `None` is EOF with nothing announced — the applet
+        match ready.recv_timeout(self.start_timeout) {
+            Ok(Some(Ready::Listening)) => {}
+            // `None` is EOF with no ready line printed — the applet
             // exited, or closed stdout, before it was ready. Either
             // way it is not something this gateway can proxy to.
             // `Err` is the timeout, or the reader thread going away.
@@ -834,11 +906,16 @@ impl Supervisor {
                     format!("; stderr: {}", tail_lines(&collected, 20))
                 };
                 let why = match outcome {
+                    Ok(Some(Ready::OnATcpPort)) => format!(
+                        "printed `{RETIRED_PORT_LINE}…`: it listens on a TCP port, and the \
+                         gateway now reaches an applet only on the unix socket `--socket` \
+                         names, once it prints `{APPLET_READY_LINE}` (docs/dev/applets.md)"
+                    ),
                     Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        "exited without reporting a listening port".to_string()
+                        format!("exited without printing {APPLET_READY_LINE}")
                     }
                     _ => format!(
-                        "did not report a listening port within {:?}",
+                        "did not print {APPLET_READY_LINE} within {:?}",
                         self.start_timeout
                     ),
                 };
@@ -851,22 +928,23 @@ impl Supervisor {
             map.insert(
                 entry.id.clone(),
                 Running {
-                    port,
+                    socket: socket.clone(),
+                    _socket_dir: socket_dir,
                     child,
-                    _params_file: params_file,
+                    _watch: watch,
                 },
             );
         }
-        Ok(port)
+        Ok(socket)
     }
 
-    fn port(&self, id: &str) -> Option<u16> {
+    fn socket(&self, id: &str) -> Option<PathBuf> {
         let mut map = self.running.lock().ok()?;
         let r = map.get_mut(id)?;
-        // A child that exited leaves a stale port that would
-        // connection-refuse on every request; reap it and report gone.
+        // A child that exited leaves a socket nothing answers on; reap it
+        // and report gone.
         match r.child.try_wait() {
-            Ok(None) => Some(r.port),
+            Ok(None) => Some(r.socket.clone()),
             _ => {
                 if let Some(mut dead) = map.remove(id) {
                     let waited = dead.child.wait();
@@ -875,7 +953,7 @@ impl Supervisor {
                         .map_or_else(|e| format!("wait failed: {e}"), |s| s.to_string());
                     let peak_rss_bytes = self
                         .memory
-                        .forget(id, waited.ok())
+                        .mark_ended(id, waited.ok())
                         .map(|r| r.peak_rss_bytes);
                     tracing::error!(
                         applet = %id,
@@ -907,7 +985,10 @@ impl Supervisor {
                 // Reap: `kill` only signals, and an unwaited child stays
                 // a zombie until its parent exits.
                 let waited = r.child.wait().ok();
-                let peak_rss_bytes = self.memory.forget(&id, waited).map(|r| r.peak_rss_bytes);
+                let peak_rss_bytes = self
+                    .memory
+                    .mark_ended(&id, waited)
+                    .map(|r| r.peak_rss_bytes);
                 tracing::info!(applet = %id, peak_rss_bytes, "stopped the applet");
             }
         }
@@ -926,6 +1007,15 @@ impl AppletRegistry {
     pub fn memory(&self) -> BTreeMap<String, crate::applet_memory::Reading> {
         self.supervisor.memory.readings()
     }
+
+    /// What each applet's statements have done since the server started.
+    pub fn sql_work(&self) -> BTreeMap<String, datalib_sql_work::ByTag> {
+        self.supervisor
+            .sql_work
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
 }
 
 impl Drop for Supervisor {
@@ -934,8 +1024,13 @@ impl Drop for Supervisor {
     }
 }
 
-// `Drop` alone was never enough, and the two gaps needed different
-// answers (#238):
+// `Drop` alone does not stop the applets in two cases, each with its
+// own answer (#238):
+//
+// 1. a signal that ends the process without unwinding: the shutdown
+//    handler in `main` stops them;
+// 2. SIGKILL, which runs no code: each applet's stdin is a liveness
+//    pipe the kernel closes (see the spawn above).
 
 // The proxy
 
@@ -943,6 +1038,12 @@ impl Drop for Supervisor {
 pub struct ProxyResponse {
     pub status: u16,
     pub content_type: String,
+    /// What the applet says it read to answer, in
+    /// [`datalib_sql_work::ROWS_READ_HEADER`].
+    pub rows_read: Option<u64>,
+    /// What its statements did to answer, as JSON by name, in
+    /// [`datalib_sql_work::SQL_WORK_HEADER`].
+    pub sql_work: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -1010,7 +1111,7 @@ pub struct Hangup(Arc<Mutex<Line>>);
 
 #[derive(Default)]
 struct Line {
-    stream: Option<TcpStream>,
+    stream: Option<UnixStream>,
     hung_up: bool,
 }
 
@@ -1024,7 +1125,7 @@ impl Hangup {
     }
 
     /// Keeps `stream` to hang up on; false when the caller already has.
-    fn hold(&self, stream: &TcpStream) -> std::io::Result<bool> {
+    fn hold(&self, stream: &UnixStream) -> std::io::Result<bool> {
         let mut line = self.0.lock().unwrap_or_else(|p| p.into_inner());
         if line.hung_up {
             return Ok(false);
@@ -1050,7 +1151,7 @@ impl Drop for HangUpOnDrop {
 const APPLET_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn forward(
-    port: u16,
+    socket: &Path,
     method: &str,
     path_and_query: &str,
     content_type: Option<&str>,
@@ -1058,7 +1159,7 @@ pub fn forward(
     secret: Option<&str>,
 ) -> Result<ProxyResponse, ProxyError> {
     forward_within(
-        port,
+        socket,
         method,
         path_and_query,
         content_type,
@@ -1071,7 +1172,7 @@ pub fn forward(
 
 #[allow(clippy::too_many_arguments)]
 fn forward_within(
-    port: u16,
+    socket: &Path,
     method: &str,
     path_and_query: &str,
     content_type: Option<&str>,
@@ -1091,9 +1192,8 @@ fn forward_within(
             "refusing to forward a malformed target {path_and_query:?}"
         )));
     }
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
-        .map_err(|e| failed(format!("connect 127.0.0.1:{port}: {e}")))?;
+    let mut stream = UnixStream::connect(socket)
+        .map_err(|e| failed(format!("connect {}: {e}", socket.display())))?;
     stream
         .set_read_timeout(Some(read_timeout))
         .map_err(|e| failed(e.to_string()))?;
@@ -1103,9 +1203,8 @@ fn forward_within(
         }
     }
 
-    let mut req = format!(
-        "{method} {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
-    );
+    let mut req =
+        format!("{method} {path_and_query} HTTP/1.1\r\nHost: applet\r\nConnection: close\r\n");
     if let Some(secret) = secret {
         req.push_str(&format!("{APPLET_SECRET_HEADER}: {secret}\r\n"));
     }
@@ -1169,17 +1268,25 @@ fn parse_response(raw: &[u8]) -> Result<ProxyResponse, String> {
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| format!("applet response has no status: {status_line:?}"))?;
     let mut content_type = "application/octet-stream".to_string();
+    let mut rows_read = None;
+    let mut sql_work = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let k = k.trim();
             if k.eq_ignore_ascii_case("content-type") {
                 content_type = v.trim().to_string();
+            } else if k.eq_ignore_ascii_case(datalib_sql_work::ROWS_READ_HEADER) {
+                rows_read = v.trim().parse().ok();
+            } else if k.eq_ignore_ascii_case(datalib_sql_work::SQL_WORK_HEADER) {
+                sql_work = Some(v.trim().to_string());
             }
         }
     }
     Ok(ProxyResponse {
         status,
         content_type,
+        rows_read,
+        sql_work,
         body,
     })
 }
@@ -1187,9 +1294,40 @@ fn parse_response(raw: &[u8]) -> Result<ProxyResponse, String> {
 /// Logs one line an applet wrote as this server's line about it, the way
 /// the runner relays a step's: a tracing-JSON line at its own level, with
 /// the applet's target and fields beside it; anything else at `info`.
+/// Log each thing the applet tried and its sandbox refused, as an error.
+/// An applet has no step folder, so no problem row: the log is the record.
+fn watch_sandbox(
+    hold: datalib_step_sandbox::Hold,
+    id: &str,
+) -> Option<datalib_step_sandbox::Watch> {
+    let applet = id.to_string();
+    let watched = hold.watch(move |a| {
+        tracing::error!(
+            applet = %applet,
+            pid = a.pid,
+            program = %a.program,
+            what = %a.what,
+            "the sandbox refused {} (pid {}) {}: this applet may not reach the network",
+            a.program,
+            a.pid,
+            a.what
+        );
+    });
+    match watched {
+        Ok(watch) => Some(watch),
+        Err(e) => {
+            tracing::error!(
+                applet = %id,
+                "cannot watch the applet's sandbox, so what it refuses goes unreported: {e}"
+            );
+            None
+        }
+    }
+}
+
 fn relay_applet_line(id: &str, line: &str) {
-    use datalib_dag::events::LogLevel;
-    let Some(e) = datalib_dag::subprocess::parse_envelope(line) else {
+    use app_schema::runs::LogLevel;
+    let Some(e) = datalib_step_protocol::parse_envelope(line) else {
         tracing::info!(applet = %id, "{line}");
         return;
     };
@@ -1297,8 +1435,7 @@ mod tests {
     /// read timeout would hold it open for 30 s, through the whole search.
     #[test]
     fn hanging_up_closes_the_connection_to_the_applet() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let (_dir, socket, listener) = listening();
         let (asked_tx, asked) = std::sync::mpsc::channel();
         let (closed_tx, closed) = std::sync::mpsc::channel();
         let applet = std::thread::spawn(move || {
@@ -1312,9 +1449,10 @@ mod tests {
         let hangup = Hangup::default();
         let gateway = {
             let hangup = hangup.clone();
+            let socket = socket.clone();
             std::thread::spawn(move || {
                 forward_within(
-                    port,
+                    &socket,
                     "GET",
                     "/search",
                     None,
@@ -1336,9 +1474,9 @@ mod tests {
         assert!(gateway.join().unwrap().is_err());
         applet.join().unwrap();
 
-        let idle = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (_idle_dir, idle, _idle) = listening();
         let err = forward_within(
-            idle.local_addr().unwrap().port(),
+            &idle,
             "GET",
             "/search",
             None,
@@ -1353,18 +1491,38 @@ mod tests {
 
     #[test]
     fn forward_refuses_an_unencoded_target() {
-        let err = match forward(1, "GET", "/x\r\nEvil: 1", None, b"", None) {
+        let err = match forward(
+            Path::new("/nowhere"),
+            "GET",
+            "/x\r\nEvil: 1",
+            None,
+            b"",
+            None,
+        ) {
             Err(e) => e.to_string(),
             Ok(_) => panic!("a target with CR/LF in it was forwarded"),
         };
         assert!(err.contains("malformed"), "{err}");
     }
 
+    /// A unix socket listening in a directory of its own, which the
+    /// caller keeps for as long as it needs the socket.
+    fn listening() -> (tempfile::TempDir, PathBuf, std::os::unix::net::UnixListener) {
+        let dir = tempfile::Builder::new()
+            .prefix("datalib-")
+            .tempdir_in(SOCKET_PARENT)
+            .unwrap();
+        let socket = dir.path().join("s");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        (dir, socket, listener)
+    }
+
     /// An applet that accepts and then says nothing. The request is read
     /// before anything is written, so the gateway's write never fails.
-    fn silent_applet(prefix: &'static [u8]) -> (u16, std::thread::JoinHandle<()>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+    fn silent_applet(
+        prefix: &'static [u8],
+    ) -> (tempfile::TempDir, PathBuf, std::thread::JoinHandle<()>) {
+        let (dir, socket, listener) = listening();
         let handle = std::thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
             let mut buf = [0u8; 1024];
@@ -1373,7 +1531,7 @@ mod tests {
             // Hold the socket open until the gateway hangs up.
             let _ = sock.read(&mut buf);
         });
-        (port, handle)
+        (dir, socket, handle)
     }
 
     /// The error that reached the grid as "read response: Resource
@@ -1381,9 +1539,9 @@ mod tests {
     /// timeout, which must say so and be told apart from a failure.
     #[test]
     fn a_silent_applet_is_a_timeout_that_says_how_long() {
-        let (port, applet) = silent_applet(b"");
+        let (_dir, socket, applet) = silent_applet(b"");
         let err = forward_within(
-            port,
+            &socket,
             "GET",
             "/search",
             None,
@@ -1402,9 +1560,9 @@ mod tests {
 
     #[test]
     fn an_applet_that_stalls_mid_answer_says_how_far_it_got() {
-        let (port, applet) = silent_applet(b"HTTP/1.1 200 OK\r\n");
+        let (_dir, socket, applet) = silent_applet(b"HTTP/1.1 200 OK\r\n");
         let err = forward_within(
-            port,
+            &socket,
             "GET",
             "/search",
             None,
@@ -1437,7 +1595,7 @@ mod tests {
 
     /// A running applet's memory is read from its whole process tree:
     /// the shell here holds a megabyte or two, the `dd` below it a 64 MiB
-    /// buffer. Stopping the applet forgets its reading.
+    /// buffer. Stopping the applet drops its reading.
     #[cfg(unix)]
     #[test]
     fn a_running_applets_memory_counts_what_it_spawned() {
@@ -1451,7 +1609,7 @@ mod tests {
         let script = format!(
             "dd if=/dev/zero of=/dev/null bs=67108864 count=1000000 2>/dev/null & d=$!; \
              (sleep 60; kill $d) >/dev/null 2>&1 & \
-             echo $d > '{}'; echo {APPLET_PORT_LINE}1; wait $d",
+             echo $d > '{}'; echo {APPLET_READY_LINE}; wait $d",
             holder_pid.display(),
         );
         let entry = AppletEntry {
@@ -1460,6 +1618,7 @@ mod tests {
             command: format!("/bin/sh -c {}", shlex::try_quote(&script).unwrap()),
             params: None,
             env: BTreeMap::new(),
+            network: datalib_config::Network::None,
         };
         // A stopped applet's children are not in a group the gateway
         // signals, so the test ends the holder itself, on every path out.
@@ -1470,16 +1629,18 @@ mod tests {
                     .ok()
                     .and_then(|p| p.trim().parse().ok())
                 {
-                    // Safety: plain kill(2) on the dd this test started.
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    // The dd this test started.
+                    if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+                    }
                 }
             }
         }
         let _holder = KillHolder(holder_pid);
         let supervisor = Supervisor::default();
         supervisor
-            .start(&entry, root.path(), None, root.path(), "secret")
-            .expect("the applet announced its port");
+            .start(&entry, root.path(), None, root.path())
+            .expect("the applet said it was ready");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let rss = || supervisor.memory.readings().get("mem").map(|r| r.rss_bytes);
@@ -1494,5 +1655,74 @@ mod tests {
         supervisor.stop_all();
 
         assert_eq!(rss(), None, "a stopped applet keeps no reading");
+    }
+
+    /// An applet written for the gateway that proxied to a TCP port is
+    /// refused as soon as it prints its port, saying what changed, rather
+    /// than after the whole wait.
+    #[cfg(unix)]
+    #[test]
+    fn an_applet_that_prints_a_port_is_refused_at_once_saying_why() {
+        let root = tempfile::tempdir().unwrap();
+        let entry = AppletEntry {
+            id: "old".into(),
+            group: None,
+            command: "/bin/sh -c 'echo DATALIB_APPLET_PORT=4321; sleep 30'".into(),
+            params: None,
+            env: BTreeMap::new(),
+            network: datalib_config::Network::None,
+        };
+        let supervisor = Supervisor::bounded(Duration::from_secs(20));
+        let started = std::time::Instant::now();
+        let err = supervisor
+            .start(&entry, root.path(), None, root.path())
+            .expect_err("a port is not a socket");
+        assert!(started.elapsed() < Duration::from_secs(10), "{err}");
+        assert!(err.contains("--socket"), "{err}");
+    }
+
+    /// An applet's `params` reach it as JSON in `DATALIB_DAG_PARAMS`, as
+    /// a step's do, and nothing names them on its command line.
+    #[cfg(unix)]
+    #[test]
+    fn an_applets_params_arrive_in_the_environment() {
+        let root = tempfile::tempdir().unwrap();
+        let seen = root.path().join("seen.txt");
+        let script = format!(
+            "printf '%s|%s' \"$*\" \"${{DATALIB_DAG_PARAMS-unset}}\" > '{}'; \
+             echo {APPLET_READY_LINE}; sleep 30",
+            seen.display(),
+        );
+        let entry = AppletEntry {
+            id: "p".into(),
+            group: None,
+            command: format!("/bin/sh -c {} sh", shlex::try_quote(&script).unwrap()),
+            params: Some(
+                serde_json::from_value(serde_json::json!({"workspace": "enterprise"})).unwrap(),
+            ),
+            env: BTreeMap::new(),
+            network: datalib_config::Network::None,
+        };
+        let supervisor = Supervisor::default();
+        let socket = supervisor
+            .start(&entry, root.path(), None, root.path())
+            .expect("the applet said it was ready");
+        supervisor.stop_all();
+        assert!(
+            !socket.parent().unwrap().exists(),
+            "a stopped applet's socket directory is removed"
+        );
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        let (args, params) = seen.split_once('|').unwrap();
+        assert!(!args.contains("enterprise"), "params on argv: {args}");
+        assert!(!args.contains("--params-file"), "{args}");
+        assert!(
+            args.contains(&format!("--socket {}", socket.display())),
+            "{args}"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(params).unwrap(),
+            serde_json::json!({"workspace": "enterprise"})
+        );
     }
 }

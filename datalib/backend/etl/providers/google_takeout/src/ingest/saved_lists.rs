@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
-use datalib_etl_files::fsscan;
+use datalib_etl_files::file_changes_scan;
 use serde_json::{json, Map, Value};
 
 use super::db::RawDb;
@@ -23,6 +23,7 @@ pub const FEED: Feed = Feed {
 };
 
 impl FromFile for MapsSavedListRow {
+    const BY_FILE_INDEX: &'static str = super::schema_raw::MAPS_SAVED_LISTS_BY_FILE;
     fn file(&self) -> &str {
         &self.file
     }
@@ -30,7 +31,7 @@ impl FromFile for MapsSavedListRow {
 
 pub async fn ingest(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Listing,
     progress: &Progress,
     found: &RunProblems,
 ) -> Result<Counts> {

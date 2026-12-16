@@ -8,7 +8,6 @@ import { type SyncRequest } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import { changed, subscribeLive } from "@/live";
 import { showCard, showDataSources } from "@/surface";
-import { uriFromEntity } from "@/cards/chipLinks";
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
 import EntityChip from "@/cards/EntityChip.ce.vue";
 import { adoptStyles } from "@/cards/documentStyles";
@@ -85,8 +84,8 @@ onBeforeUnmount(() => (open.value = false));
 
 onMounted(() => {
   void load();
-  // The requests live beside the loop's record, and a change to either
-  // is a `dag` frame.
+  // The requests are a table in the loop's store, beside the step
+  // states, and a change to either is a `dag` frame.
   unsubscribe = subscribeLive({
     root: (e) => {
       if (changed(e, "dag")) void load();
@@ -118,7 +117,7 @@ onUnmounted(() => {
         <li v-for="g in groups" :key="g.id" class="sync-row">
           <span class="sync-name">
             <EntityChip
-              :uri="uriFromEntity('group', g.id)"
+              :uri="g.node ?? undefined"
               :shown="g.name"
               quiet
               :open-card="openFromChip"

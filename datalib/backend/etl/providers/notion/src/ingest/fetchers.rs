@@ -1,7 +1,7 @@
 //! What each loop fetches and how a flush of it is stored, one
-//! [`Fetcher`] per kind: in roots mode a page's object; a page's body,
-//! an attachment's bytes, a page's comments listed whole, a commented
-//! block, a parent in the tree, a user. Each is one request
+//! [`Fetcher`] per kind: in roots mode a page's object; a page that left
+//! the trash; a page's body, an attachment's bytes, a page's comments
+//! listed whole, a commented block, a parent in the tree, a user. Each is one request
 //! per record; the loop (`datalib_etl_web::owed`) owns the stop, the
 //! failure budget, the flush and what each outcome means for the
 //! record's sidecar.
@@ -18,19 +18,20 @@ use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
 use super::db::{
-    CommentAnchorUpsert, CommentUpsert, KnownUser, PageMarkdownUpsert, PageUpsert, TreeUpsert,
+    CommentAnchorUpsert, CommentUpsert, KnownUser, PageMarkdownUpsert, PageUpsert, Placed,
+    TreeUpsert,
 };
+use super::listing::Listing;
 use super::official::NotionOfficialError;
 use super::schema_raw::{split_edge_key, TreeKind};
 use super::{markdown, run_over, slots, Ctx};
 
-/// Follow-up fetches for subtrees the markdown response was too large to
-/// inline, appended to the body in the order the holes appeared.
-///
-/// Only `alt`-less holes are followed: an `alt`-bearing one names a
-/// block type markdown cannot express, and fetching it returns a stub
-/// carrying the same id — an infinite regress. The cap bounds the pass
-/// so a single pathological page (one measured page wanted ~1,385 of
+/// Follow-up requests for one body's holes. An `alt`-less hole is a
+/// subtree the response was too large to inline, asked for as markdown,
+/// and what comes back goes where the hole was. An `alt`-bearing one is a
+/// block type markdown cannot express, asked for as a block, since as
+/// markdown it returns a stub carrying the same id. The cap bounds the
+/// pass so a single pathological page (one measured page wanted ~1,385 of
 /// these) cannot dominate a run.
 pub const MAX_HOLE_FOLLOWUPS: usize = 64;
 
@@ -80,7 +81,7 @@ impl Fetcher<PageUpsert> for Objects<'_> {
                         // Its body and comments join the queue before
                         // this object is counted done, so the queue
                         // never reads empty with them still to come.
-                        self.ctx.foresee_pages(1);
+                        self.ctx.expect_bodies_and_comments(1);
                         Outcome::Got(row)
                     }
                     None => Outcome::Failed("the page object has no id".into()),
@@ -111,7 +112,10 @@ impl Fetcher<PageUpsert> for Objects<'_> {
                 _ => None,
             })
             .collect();
-        self.ctx.db.store_pages(tx, &rows).await?;
+        self.ctx
+            .db
+            .store_pages(tx, &rows, self.ctx.found.now())
+            .await?;
         for row in &rows {
             let count = if self.had.contains(&row.id) {
                 &self.updated
@@ -120,6 +124,88 @@ impl Fetcher<PageUpsert> for Objects<'_> {
             };
             count.fetch_add(1, Ordering::Relaxed);
         }
+        Ok(())
+    }
+}
+
+// ── pages a complete trash listing left out ────────────────────────────
+
+/// What asking for a page the trash listing left out came to.
+pub enum LeftTrash {
+    /// Its object: out of the trash, or in it at a new stamp.
+    Object(PageUpsert),
+    /// In the trash at the stamp the store holds: the listing has not
+    /// caught up, and there is nothing to write.
+    StillThere,
+    /// Notion no longer shows it: deleted for good, or no longer shared.
+    Unseen,
+}
+
+/// Each page the store has in the trash that a complete trash listing
+/// left out. Only the page's own object can say which way it went.
+pub(crate) struct LeftTrashPages<'a> {
+    pub(crate) ctx: &'a Ctx<'a>,
+    pub(crate) listing: Listing,
+    pub(crate) restored: AtomicUsize,
+}
+
+#[async_trait]
+impl Fetcher<LeftTrash> for LeftTrashPages<'_> {
+    async fn fetch(&self, batch: Vec<Listed>) -> Result<Vec<Fetched<LeftTrash>>, BatchError> {
+        let mut out = Vec::with_capacity(batch.len());
+        for listed in batch {
+            self.ctx.bar.doing(&listed.key);
+            let (held_at, answer) = match self.ctx.client.get_page(&listed.key).await {
+                Ok(obj) => match PageUpsert::from_object(&obj) {
+                    Some(row) if row.in_trash && row.last_edited_time == listed.version => {
+                        (listed.version, Ok(Outcome::Got(LeftTrash::StillThere)))
+                    }
+                    // Held at the stamp the object carries, which may
+                    // have moved since the store last saw the page.
+                    Some(row) => (
+                        row.last_edited_time.clone(),
+                        Ok(Outcome::Got(LeftTrash::Object(row))),
+                    ),
+                    None => (
+                        listed.version,
+                        Ok(Outcome::Failed("the page object has no id".into())),
+                    ),
+                },
+                Err(NotionOfficialError::NotFound(_) | NotionOfficialError::Forbidden(_)) => {
+                    (listed.version, Ok(Outcome::Got(LeftTrash::Unseen)))
+                }
+                Err(e) => (listed.version, Err(e)),
+            };
+            out.push(Fetched {
+                outcome: outcome(self.ctx, answer)?,
+                listed: Listed {
+                    key: listed.key,
+                    version: held_at,
+                },
+            });
+            self.ctx.bar.did(1);
+        }
+        Ok(out)
+    }
+
+    async fn store(
+        &self,
+        tx: &mut Transaction<'static, Sqlite>,
+        batch: &[Fetched<LeftTrash>],
+    ) -> Result<()> {
+        let mut rows: Vec<PageUpsert> = Vec::new();
+        for f in batch {
+            match &f.outcome {
+                Outcome::Got(LeftTrash::Object(row)) => rows.push(row.clone()),
+                Outcome::Got(LeftTrash::Unseen) => {
+                    self.ctx.db.no_longer_in_trash(tx, &f.listed.key).await?
+                }
+                _ => {}
+            }
+        }
+        self.ctx.store_held_pages(tx, &rows, self.listing).await?;
+        let restored = rows.iter().filter(|r| !r.in_trash).count();
+        self.restored.fetch_add(restored, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -202,21 +288,17 @@ impl Bodies<'_> {
             Err(e) => return Err(e),
         };
         let mut body = markdown::parse(&resp);
-        let holes = if body.truncated {
-            self.fill_holes(&mut body).await?
-        } else {
-            Holes::default()
-        };
+        let holes = self.fill_holes(&mut body).await?;
         if let Some((block, e)) = holes.failed.first() {
             return Ok(Outcome::Failed(format!(
-                "{} truncated subtree(s) did not fetch, so the body is incomplete; \
+                "{} hole(s) did not fetch, so the body is incomplete; \
                  first: block {block}: {e}",
                 holes.failed.len()
             )));
         }
         let permanent = body.permanent_holes();
         if !permanent.is_empty() {
-            tracing::info!(
+            tracing::debug!(
                 event = "notion_unrepresentable_blocks",
                 page = pid,
                 count = permanent.len(),
@@ -247,22 +329,35 @@ impl Bodies<'_> {
                     .then(|| serde_json::to_string(&unresolved).unwrap_or_default()),
             },
             slots,
-            complete: holes.over_cap.is_none(),
+            complete: !body.is_missing_text(),
         };
-        Ok(match holes.over_cap {
-            Some(wanted) => {
-                ctx.counts
-                    .pages_left_incomplete
-                    .fetch_add(1, Ordering::Relaxed);
-                Outcome::Unusable(
-                    fetched,
+        if let Some(wanted) = holes.over_cap {
+            ctx.counts
+                .pages_left_incomplete
+                .fetch_add(1, Ordering::Relaxed);
+            return Ok(Outcome::Unusable(
+                fetched,
+                datalib_problems::Outcome::Nulled,
+                vec![datalib_problems::Problem::explained(
                     datalib_problems::Reason::DeliberateLoss,
-                    format!(
-                        "the body has {wanted} truncated subtrees and one run follows \
+                    None,
+                    &format!(
+                        "the body has {wanted} holes and one run follows \
                          {MAX_HOLE_FOLLOWUPS}, so the rest is missing"
                     ),
-                )
-            }
+                )],
+            ));
+        }
+        Ok(match body.what_is_lost() {
+            Some(said) => Outcome::Unusable(
+                fetched,
+                datalib_problems::Outcome::Nulled,
+                vec![datalib_problems::Problem::explained(
+                    datalib_problems::Reason::DeliberateLoss,
+                    None,
+                    &said,
+                )],
+            ),
             None => Outcome::Got(fetched),
         })
     }
@@ -271,58 +366,75 @@ impl Bodies<'_> {
         &self,
         body: &mut markdown::PageBody,
     ) -> Result<Holes, NotionOfficialError> {
-        let ctx = self.ctx;
         let mut holes = Holes::default();
-        let databases: Vec<(String, String)> = body
-            .fetchable_holes()
-            .filter_map(|u| {
-                let title = self.databases.get(&u.block_id)?;
-                Some((u.block_id.clone(), title.clone().unwrap_or_default()))
-            })
-            .collect();
-        for (id, title) in &databases {
-            body.link_database(id, title);
+        let mut asked: HashSet<String> = HashSet::new();
+        loop {
+            let mut open = body
+                .unresolved
+                .iter()
+                .filter(|u| !u.loses_nothing() && !asked.contains(&u.block_id));
+            let Some(hole) = open.next().cloned() else {
+                return Ok(holes);
+            };
+            let also_open = open.count();
+            if let Some(title) = self.databases.get(&hole.block_id) {
+                body.link_database(&hole.block_id, title.as_deref().unwrap_or_default());
+                continue;
+            }
+            if asked.len() == MAX_HOLE_FOLLOWUPS {
+                holes.over_cap = Some(asked.len() + 1 + also_open);
+                return Ok(holes);
+            }
+            asked.insert(hole.block_id.clone());
+            self.fill_hole(body, &hole, &mut holes).await?;
         }
-        let todo: Vec<String> = body
-            .fetchable_holes()
-            .map(|u| u.block_id.clone())
-            .take(MAX_HOLE_FOLLOWUPS)
-            .collect();
-        if todo.is_empty() {
-            return Ok(holes);
-        }
-        let total_fetchable = body.fetchable_holes().count();
-        if total_fetchable > MAX_HOLE_FOLLOWUPS {
-            holes.over_cap = Some(total_fetchable);
-        }
-        for id in todo {
-            match ctx.client.get_page_markdown(&id).await {
-                Ok(resp) => {
-                    let part = markdown::parse(&resp);
-                    if part.markdown.is_empty() {
-                        continue;
-                    }
-                    body.markdown.push('\n');
-                    body.markdown.push_str(&part.markdown);
+    }
+
+    /// Ask for one hole. One that answers nothing useful stays a hole, and
+    /// `PageBody::what_is_lost` then says so. An error here is the body's,
+    /// unless it ends the run.
+    async fn fill_hole(
+        &self,
+        body: &mut markdown::PageBody,
+        hole: &markdown::Unresolved,
+        holes: &mut Holes,
+    ) -> Result<(), NotionOfficialError> {
+        let ctx = self.ctx;
+        let id = hole.block_id.as_str();
+        let answer = if hole.is_fetchable() {
+            ctx.client.get_page_markdown(id).await
+        } else {
+            ctx.client.get_block(id).await
+        };
+        match answer {
+            Ok(resp) if hole.is_fetchable() => {
+                let part = markdown::parse(&resp);
+                body.fill(id, part);
+                ctx.counts.hole_followups.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(block) => {
+                if let Some(link) = markdown::link_of_block(&block) {
+                    body.link_block(id, &link);
                     ctx.counts.hole_followups.fetch_add(1, Ordering::Relaxed);
                 }
-                // The block went since the body was read.
-                Err(NotionOfficialError::NotFound(_)) => {}
-                Err(e) if e.ends_the_run() || ctx.stop().requested() => return Err(e),
-                Err(e) => holes.failed.push((id, e.to_string())),
             }
+            // Gone since the body was read, or a block this credential
+            // cannot see; Notion answers the same for both.
+            Err(NotionOfficialError::NotFound(_)) => {}
+            Err(e) if e.ends_the_run() || ctx.stop().requested() => return Err(e),
+            Err(e) => holes.failed.push((id.to_string(), e.to_string())),
         }
-        Ok(holes)
+        Ok(())
     }
 }
 
-/// What the follow-ups for a truncated body could not fill.
+/// What asking for a body's holes could not do.
 #[derive(Default)]
 struct Holes {
     /// `(block id, error)` for each follow-up that failed.
     failed: Vec<(String, String)>,
-    /// How many follow-ups the body wanted, when that was more than
-    /// one run follows.
+    /// How many follow-ups the body was seen to want, when that was more
+    /// than one run follows.
     over_cap: Option<usize>,
 }
 
@@ -399,7 +511,7 @@ impl Fetcher<Blob> for Attachments<'_> {
                     };
                     self.0.db.store_blob(tx, &f.listed.key, blake3).await?;
                 }
-                Outcome::Gone => self.0.db.forget_attachment(tx, &f.listed.key).await?,
+                Outcome::Gone => self.0.db.delete_attachment_edge(tx, &f.listed.key).await?,
                 Outcome::Failed(_) | Outcome::Skipped(..) => {}
             }
         }
@@ -443,6 +555,10 @@ impl Attachments<'_> {
             Ok(resp) if matches!(resp.status, 404 | 410) => Ok(Outcome::Gone),
             Ok(resp) => Ok(Outcome::Failed(format!("HTTP {}", resp.status))),
             Err(e @ HttpError::GaveUp { .. }) => Err(NotionOfficialError::GaveUp(e.to_string())),
+            Err(e @ HttpError::TooLarge { .. }) => Ok(Outcome::Skipped(
+                datalib_problems::Reason::OverSizeLimit,
+                e.to_string(),
+            )),
             Err(e) => Err(NotionOfficialError::Transport(e.to_string(), e.upstream())),
         }
     }
@@ -526,7 +642,10 @@ impl Fetcher<Vec<CommentUpsert>> for Comments<'_> {
     ) -> Result<()> {
         for f in batch {
             if let Outcome::Got(rows) | Outcome::Unusable(rows, ..) = &f.outcome {
-                self.0.db.store_comments(tx, &f.listed.key, rows).await?;
+                self.0
+                    .db
+                    .store_comments(tx, &f.listed.key, rows, self.0.found.now())
+                    .await?;
                 self.0
                     .counts
                     .comments
@@ -659,8 +778,8 @@ pub(crate) struct Ancestors<'a> {
 }
 
 #[async_trait]
-impl Fetcher<TreeUpsert> for Ancestors<'_> {
-    async fn fetch(&self, batch: Vec<Listed>) -> Result<Vec<Fetched<TreeUpsert>>, BatchError> {
+impl Fetcher<Placed> for Ancestors<'_> {
+    async fn fetch(&self, batch: Vec<Listed>) -> Result<Vec<Fetched<Placed>>, BatchError> {
         let mut out = Vec::with_capacity(batch.len());
         for listed in batch {
             let id = listed.key.as_str();
@@ -669,14 +788,14 @@ impl Fetcher<TreeUpsert> for Ancestors<'_> {
                     .client
                     .get_database(id)
                     .await
-                    .map(|db| TreeUpsert::from_database(id, &db))
+                    .map(|db| Placed::Other(TreeUpsert::from_database(id, &db)))
                     .or_else(|e| unseen(e, id, TreeKind::Database))
             } else {
                 self.ctx
                     .client
                     .get_block(id)
                     .await
-                    .map(|b| TreeUpsert::from_block(id, &b))
+                    .map(|b| Placed::from_block(id, &b))
                     .or_else(|e| unseen(e, id, TreeKind::Block))
             };
             out.push(Fetched {
@@ -691,16 +810,19 @@ impl Fetcher<TreeUpsert> for Ancestors<'_> {
     async fn store(
         &self,
         tx: &mut Transaction<'static, Sqlite>,
-        batch: &[Fetched<TreeUpsert>],
+        batch: &[Fetched<Placed>],
     ) -> Result<()> {
-        let rows: Vec<TreeUpsert> = batch
+        let rows: Vec<Placed> = batch
             .iter()
             .filter_map(|f| match &f.outcome {
                 Outcome::Got(row) | Outcome::Unusable(row, ..) => Some(row.clone()),
                 _ => None,
             })
             .collect();
-        self.ctx.db.store_tree(tx, &rows).await?;
+        self.ctx
+            .db
+            .store_placed(tx, &rows, self.ctx.found.now())
+            .await?;
         self.ctx
             .counts
             .ancestors_resolved
@@ -711,14 +833,10 @@ impl Fetcher<TreeUpsert> for Ancestors<'_> {
 
 /// A parent this credential may not see is the top of what it can: a
 /// page shared on its own has a parent that answers 404 or 403.
-fn unseen(
-    e: NotionOfficialError,
-    id: &str,
-    kind: TreeKind,
-) -> Result<TreeUpsert, NotionOfficialError> {
+fn unseen(e: NotionOfficialError, id: &str, kind: TreeKind) -> Result<Placed, NotionOfficialError> {
     match e {
         NotionOfficialError::NotFound(_) | NotionOfficialError::Forbidden(_) => {
-            Ok(TreeUpsert::unknown(id, kind))
+            Ok(Placed::Other(TreeUpsert::unknown(id, kind)))
         }
         e => Err(e),
     }

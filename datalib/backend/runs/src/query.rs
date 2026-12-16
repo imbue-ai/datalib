@@ -8,8 +8,9 @@ use datalib_query::Token;
 use sqlx::Row;
 use strum::VariantArray;
 
-use crate::runs_path;
-use crate::store::{log_line_from, open_existing, LogLine, LOG_LINE_COLUMNS};
+use crate::store::{log_line_from, open_reader, LogLine, LOG_LINE_COLUMNS};
+use anyhow::Context;
+use datalib_sql::{sql_id, Sql};
 
 /// Which lines of the log a read wants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +25,8 @@ pub enum LogCursor {
 }
 
 /// One read of the log. `q` is the search, the panel's pickers included
-/// (`run:`, `process_id:`, `step:`, `attempt:`); `cursor` is where in the
-/// log.
+/// (`run:`, `invocation:`, `process_id:`, `step:`, `attempt:`); `cursor`
+/// is where in the log.
 pub struct LogQuery<'a> {
     pub q: &'a str,
     pub cursor: LogCursor,
@@ -36,6 +37,8 @@ pub struct LogQuery<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryError(pub String);
 
+impl std::error::Error for QueryError {}
+
 impl std::fmt::Display for QueryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -45,17 +48,17 @@ impl std::fmt::Display for QueryError {
 /// The keys a log query understands, each the column it names — on the
 /// line (`l`), or on the process that wrote it (`p`).
 const KEYS: &[(&str, &str)] = &[
-    ("run", "l.run_id"),
+    ("invocation", "l.invocation_id"),
     ("process", "p.process"),
     // One process's lines, by its id: a launch of the server, a page of
-    // the app, or a run's runner.
+    // the app, the runner, or one attempt of an invocation.
     ("process_id", "l.process_id"),
     ("step", "l.step"),
     // Every step of one `[[groups]]` entry: a source's ingest, render and
     // index steps together.
     ("group", "l.group_id"),
-    // With `step:`, the lines about one attempt of it: what came out of
-    // the attempt, and what the runner said about it.
+    // With `invocation:`, the lines about one attempt of it: what came
+    // out of the attempt, and what the runner said about it.
     ("attempt", "l.attempt"),
     ("level", "l.level"),
     ("stream", "l.stream"),
@@ -68,6 +71,18 @@ const KEYS: &[(&str, &str)] = &[
 /// names one. Not in [`KEYS`]: a prefix, not a column's text.
 const COMMIT_KEY: &str = "commit";
 
+/// `run:<id>` — the lines of one request's or job's invocations, or of
+/// one run an older build recorded: what the app calls a run. Not in
+/// [`KEYS`]: a line names its invocation, and the request is one of the
+/// several that invocation may have served.
+const RUN_KEY: &str = "run";
+
+/// `IFNULL`, because a line has a run or an invocation and not both: the
+/// other side is NULL, and `NOT NULL` would drop every line from a
+/// negated `-run:`.
+const RUN_CLAUSE: &str = "IFNULL(l.run_id = ? OR l.invocation_id IN (SELECT invocation_id \
+     FROM invocation_requests INDEXED BY invocation_requests_by_request WHERE request_id = ?), 0)";
+
 /// `min_level:warn` — this level and above. Not in [`KEYS`]: its value
 /// is a rank, not a column's text. A level word this build does not
 /// know ranks above every known one, so a line from a newer build is
@@ -76,8 +91,9 @@ const MIN_LEVEL_KEY: &str = "min_level";
 
 /// Every key a log query reads, for the search bar to offer.
 pub fn key_names() -> Vec<&'static str> {
-    KEYS.iter()
-        .map(|(k, _)| *k)
+    [RUN_KEY]
+        .into_iter()
+        .chain(KEYS.iter().map(|(k, _)| *k))
         .chain([COMMIT_KEY, MIN_LEVEL_KEY])
         .collect()
 }
@@ -139,6 +155,15 @@ fn compile(q: &LogQuery<'_>) -> Result<Compiled, QueryError> {
                     escape_like(&t.value.to_ascii_lowercase())
                 )));
             }
+            Token::Term(t) if t.key == RUN_KEY => {
+                c.clauses.push(if t.negate {
+                    format!("NOT {RUN_CLAUSE}")
+                } else {
+                    RUN_CLAUSE.to_string()
+                });
+                c.binds.push(Bound::Text(t.value.clone()));
+                c.binds.push(Bound::Text(t.value));
+            }
             Token::Term(t) if t.key == MIN_LEVEL_KEY => {
                 let Some(level) = LogLevel::parse(&t.value) else {
                     return Err(QueryError(format!(
@@ -157,7 +182,7 @@ fn compile(q: &LogQuery<'_>) -> Result<Compiled, QueryError> {
                 let Some((_, col)) = KEYS.iter().find(|(k, _)| *k == t.key) else {
                     let known: Vec<&str> = KEYS.iter().map(|(k, _)| *k).collect();
                     return Err(QueryError(format!(
-                        "`{}:` is not something a log line has; try one of {}, {COMMIT_KEY}, {MIN_LEVEL_KEY}",
+                        "`{}:` is not something a log line has; try one of {RUN_KEY}, {}, {COMMIT_KEY}, {MIN_LEVEL_KEY}",
                         t.key,
                         known.join(", ")
                     )));
@@ -203,15 +228,11 @@ fn escape_like(s: &str) -> String {
 }
 
 /// Log lines matching `q`, at most `limit` of them at the cursor, oldest
-/// first. Empty when the store does not exist yet; an error only for a
+/// first. Empty when the store does not exist yet; a [`QueryError`] for a
 /// query the vocabulary cannot read.
-pub async fn log_query(data_root: &Path, q: &LogQuery<'_>) -> Result<Vec<LogLine>, QueryError> {
+pub async fn log_query(data_root: &Path, q: &LogQuery<'_>) -> anyhow::Result<Vec<LogLine>> {
     let compiled = compile(q)?;
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let Ok(pool) = open_existing(&path).await else {
+    let Some(pool) = open_reader(data_root).await? else {
         return Ok(Vec::new());
     };
     // Newest and Before read back from their end of the log, and turn
@@ -225,26 +246,26 @@ pub async fn log_query(data_root: &Path, q: &LogQuery<'_>) -> Result<Vec<LogLine
     } else {
         format!("WHERE {}", compiled.clauses.join(" AND "))
     };
-    let sql = format!(
-        "SELECT {LOG_LINE_COLUMNS} FROM log l LEFT JOIN processes p USING (process_id) \
+    let sql = Sql::dynamic(
+        sql_id!("runs.query_log_lines"),
+        format!(
+            "SELECT {LOG_LINE_COLUMNS} FROM log l LEFT JOIN processes p USING (process_id) \
          {filter} ORDER BY l.seq {order} LIMIT ?"
+        ),
     );
     // Audited: every clause is assembled from the `&'static str` column
     // names in KEYS and FREE_TEXT_COLUMNS with `?` placeholders; every
     // value the user typed is bound below, never interpolated.
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut query = sql.query();
     for b in &compiled.binds {
         query = match b {
             Bound::Text(s) => query.bind(s),
             Bound::Int(n) => query.bind(*n),
         };
     }
-    let rows = query
-        .bind(q.limit)
-        .fetch_all(&pool)
-        .await
-        .unwrap_or_default();
+    let rows = query.bind(q.limit).fetch_all(&pool).await;
     pool.close().await;
+    let rows = rows?;
     let mut lines: Vec<LogLine> = rows.iter().map(log_line_from).collect();
     if newest_first {
         lines.reverse();
@@ -264,7 +285,7 @@ pub async fn log_values(
     q: &str,
     key: &str,
     typed: &str,
-) -> Result<Vec<(String, Option<u64>)>, QueryError> {
+) -> anyhow::Result<Vec<(String, Option<u64>)>> {
     if key == MIN_LEVEL_KEY {
         let typed = typed.to_lowercase();
         return Ok(LogLevel::VARIANTS
@@ -276,6 +297,9 @@ pub async fn log_values(
     }
     let col = if key == COMMIT_KEY {
         "p.git_hash"
+    } else if key == RUN_KEY {
+        // A run's id is offered by the panel's picker, from the runs list.
+        return Ok(Vec::new());
     } else {
         match KEYS.iter().find(|(k, _)| *k == key) {
             Some((_, col)) => *col,
@@ -294,21 +318,20 @@ pub async fn log_values(
         "%{}%",
         escape_like(&typed.to_lowercase())
     )));
-    let path = runs_path(data_root);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let Ok(pool) = open_existing(&path).await else {
+    let Some(pool) = open_reader(data_root).await? else {
         return Ok(Vec::new());
     };
-    let sql = format!(
+    let sql = Sql::dynamic(
+        sql_id!("runs.count_log_values"),
+        format!(
         "SELECT CAST({col} AS TEXT), count(*) FROM log l LEFT JOIN processes p USING (process_id) \
          WHERE {col} IS NOT NULL AND {col} != '' AND {} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ?",
         compiled.clauses.join(" AND ")
+    ),
     );
     // Audited: as `log_query`; `col` is one of the `&'static str` names
     // in KEYS.
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut query = sql.query();
     for b in &compiled.binds {
         query = match b {
             Bound::Text(s) => query.bind(s),
@@ -317,7 +340,7 @@ pub async fn log_values(
     }
     let rows = query.bind(MAX_VALUES).fetch_all(&pool).await;
     pool.close().await;
-    let rows = rows.map_err(|e| QueryError(format!("suggest values: {e}")))?;
+    let rows = rows.context("suggest values")?;
     Ok(rows
         .iter()
         .map(|r| (r.get::<String, _>(0), Some(r.get::<i64, _>(1) as u64)))
@@ -389,19 +412,41 @@ mod tests {
         assert_eq!(c.clauses[1], "p.process = ?");
     }
 
-    /// What the panel's pickers write: a process by its id, and a step's
-    /// attempt, each one column.
+    /// What the panel's pickers write: a process by its id, and an
+    /// invocation's attempt, each one column.
     #[test]
     fn the_pickers_terms_are_columns() {
-        let c = compile(&q("process_id:p-1 step:slack/ingest attempt:2")).unwrap();
+        let c = compile(&q(
+            "process_id:p-1 invocation:i-1 step:slack/ingest attempt:2",
+        ))
+        .unwrap();
         assert_eq!(
             c.clauses,
             [
                 "l.seq > ?",
                 "l.process_id = ?",
+                "l.invocation_id = ?",
                 "l.step = ?",
                 "l.attempt = ?"
             ]
+        );
+    }
+
+    /// `run:` is what a person types and the app's links write, for a
+    /// request now and for an older build's run before: one term, both
+    /// kinds of id.
+    #[test]
+    fn a_run_is_an_old_run_or_a_requests_invocations() {
+        let c = compile(&q("run:r-1")).unwrap();
+        assert_eq!(c.clauses[1], RUN_CLAUSE);
+        assert!(
+            matches!(&c.binds[1..], [Bound::Text(a), Bound::Text(b)] if a == "r-1" && b == "r-1")
+        );
+        let c = compile(&q("-run:r-1")).unwrap();
+        assert!(
+            c.clauses[1].starts_with("NOT IFNULL(l.run_id"),
+            "{}",
+            c.clauses[1]
         );
     }
 
@@ -418,7 +463,7 @@ mod tests {
         let e = compile(&q("author:thad")).unwrap_err();
         assert!(e.0.contains("`author:`"), "{e}");
         assert!(
-            e.0.contains("run, process, process_id, step, group, attempt, level"),
+            e.0.contains("run, invocation, process, process_id, step, group, attempt, level"),
             "{e}"
         );
         assert!(e.0.ends_with("min_level"), "{e}");

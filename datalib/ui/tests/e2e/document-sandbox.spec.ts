@@ -21,21 +21,23 @@ import { readFileSync } from "node:fs";
 
 declare const process: { env: Record<string, string | undefined> };
 
-async function openADocument(page: Page): Promise<void> {
-  const resp = await page.request.get("/applet/unified_document_index/search?q=&limit=2000");
+/// Opens an email and answers its document's uuid.
+async function openADocument(page: Page): Promise<string> {
+  const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { markdown_uuid: string | null; provider: string }[];
+    rows: { document_uuid: string | null; provider: string }[];
   };
   // An email: the content this frame is most for.
-  const pick = rows.find((r) => r.markdown_uuid && r.provider === "email");
+  const pick = rows.find((r) => r.document_uuid && r.provider === "email");
   expect(pick, "fixture must have an email").toBeTruthy();
-  await page.goto(`/chat/${pick!.markdown_uuid}`);
+  await page.goto(`/chat/${pick!.document_uuid}`);
   // The copy button is the app's decoration, so the body is painted and
   // the app's code has been in the frame.
   await expect(
-    page.frameLocator("iframe.doc-frame").locator("button.copy-uuid").first(),
+    page.frameLocator("iframe.doc-frame").locator("button.copy-link").first(),
   ).toBeAttached({ timeout: 10_000 });
+  return pick!.document_uuid!;
 }
 
 test("a document's frame runs no inline script", async ({ page }) => {
@@ -112,13 +114,113 @@ test("a document cannot cover the app's own controls", async ({ page }) => {
 });
 
 test("the app's own controls still work inside the frame", async ({ page }) => {
+  // What the app writes to the clipboard, kept to read: a headless
+  // browser's own clipboard may refuse the write.
+  await page.addInitScript(() => {
+    const w = window as unknown as { copied: string[] };
+    w.copied = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (t: string) => void w.copied.push(t) },
+    });
+  });
   await openADocument(page);
   const body = page.frameLocator("iframe.doc-frame").locator("body.chat-body");
-  // A listener of the app's, on the frame's document, answers the click:
-  // the button reports the copy, or that the clipboard refused it.
-  const copy = body.locator("button.copy-uuid").first();
+  // A listener of the app's, on the frame's document, answers the click,
+  // and a message's 🔗 copies a link to that message's node, the email's
+  // subject written before the message's id and the library the link is
+  // in after it.
+  const copy = body.locator("[data-section-uuid] button.copy-link").first();
+  const message = await copy.getAttribute("data-uuid");
+  // A message's actions show while the pointer is over it.
+  await expect(copy).toBeHidden();
+  await body.locator(`div[data-section-uuid="${message}"]`).hover();
   await copy.click();
-  await expect(copy).toHaveClass(/copied|copy-failed/);
+  await expect(copy).toHaveClass(/copied/);
+  const copied = await page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+  expect(copied).toHaveLength(1);
+  const library = await page.evaluate(
+    async () => ((await (await fetch("/api/health")).json()) as { library_id: string }).library_id,
+  );
+  expect(library).toMatch(/^[0-9a-f-]{36}$/);
+  expect(copied[0]).toMatch(
+    new RegExp(`^datalib:node/[A-Za-z0-9-]+-${message}\\?library=${library}$`),
+  );
+});
+
+// A link need not be an `<a>`: an image map's `<area>` and SVG's `<a>` are links
+// too, and with `target=_top` one takes the whole app's tab. Two guards stand
+// between a body's and a click: the sanitizer drops the `<area>` and any target
+// but `_blank` (`sanitize.test.ts` holds it to that), and the frame cancels
+// every click the app did not take itself (`finishFrameClick`). These write the
+// links in past the sanitizer; the second turns the frame's guard off too, and
+// checks each link then really takes the tab.
+
+const OTHER_LINKS =
+  `<map name="p-map"><area id="p-area" shape="rect" coords="0,0,200,40" href="/?hijacked=area" target="_top"></map>` +
+  `<img id="p-map-img" usemap="#p-map" width="200" height="40" style="display:block;width:200px;height:40px;background:#08f" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">` +
+  `<svg id="p-svg" width="200" height="40" style="display:block;margin-top:20px">` +
+  `<a xlink:href="/?hijacked=svg" target="_top"><rect width="200" height="40" fill="#f80"/></a></svg>`;
+
+/** Where each link is clicked — the image its map covers, the SVG link's
+ *  shape — and the element the click lands on. */
+const OTHER_LINK_SPOTS = [
+  { name: "area", at: "#p-map-img", target: "p-area" },
+  { name: "svg", at: "#p-svg rect", target: "rect" },
+];
+
+async function writeOtherLinks(page: Page): Promise<void> {
+  await openADocument(page);
+  await page.locator("iframe.doc-frame").evaluate((el: HTMLIFrameElement, html: string) => {
+    const host = el.contentDocument!.createElement("div");
+    host.innerHTML = html;
+    el.contentDocument!.body.prepend(host);
+    // The control: the test's own listener, last on the frame's window, sees
+    // each click after every listener of the app's.
+    const seen: string[] = [];
+    (window as unknown as { __clicks: string[] }).__clicks = seen;
+    el.contentWindow!.addEventListener("click", (ev) => {
+      const t = ev.target as Element;
+      seen.push(`${t.id || t.localName}: ${ev.defaultPrevented ? "cancelled" : "followed"}`);
+    });
+  }, OTHER_LINKS);
+}
+
+/** The clicks the frame saw; null once a link has taken the tab, with the page that held them. */
+const clicksSeen = (page: Page) =>
+  page.evaluate(() => {
+    const seen = (window as unknown as { __clicks?: string[] }).__clicks;
+    return seen ? [...seen] : null;
+  });
+
+test("a link of another shape in a body cannot take the app's tab", async ({ page }) => {
+  await writeOtherLinks(page);
+  const before = page.url();
+  const frame = page.frameLocator("iframe.doc-frame");
+  const expected: string[] = [];
+  for (const { at, target } of OTHER_LINK_SPOTS) {
+    await frame.locator(at).click({ position: { x: 10, y: 10 } });
+    expected.push(`${target}: cancelled`);
+    await expect.poll(() => clicksSeen(page)).toEqual(expected);
+  }
+  expect(page.url()).toBe(before);
+});
+
+test.describe("with the frame's click guard turned off", () => {
+  for (const { name, at } of OTHER_LINK_SPOTS) {
+    test(`the ${name} link takes the app's tab`, async ({ page }) => {
+      await writeOtherLinks(page);
+      // The guard is the app's listener on the frame's document; a capturing
+      // listener on the frame's window runs first and keeps every click from it.
+      await page.locator("iframe.doc-frame").evaluate((el: HTMLIFrameElement) => {
+        el.contentWindow!.addEventListener("click", (ev) => ev.stopImmediatePropagation(), true);
+      });
+      await page
+        .frameLocator("iframe.doc-frame")
+        .locator(at)
+        .click({ position: { x: 10, y: 10 } });
+      await page.waitForURL(new RegExp(`hijacked=${name}`), { timeout: 10_000 });
+    });
+  }
 });
 
 // Quark's prize email in the TNG fixture carries every trick the audits found in a
@@ -153,14 +255,16 @@ function quarksHtml(): string {
 }
 
 async function quarksUuid(page: Page): Promise<string> {
-  const resp = await page.request.get("/applet/unified_document_index/search?q=&limit=2000");
+  const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { markdown_uuid: string | null; conversation_name: string }[];
+    rows: { document_uuid: string | null; name: string | null; above: { name: string | null }[] }[];
   };
-  const prize = rows.find((r) => r.markdown_uuid && /holosuite/i.test(r.conversation_name));
+  const prize = rows.find(
+    (r) => r.document_uuid && /holosuite/i.test(r.name ?? r.above.at(-1)?.name ?? ""),
+  );
   expect(prize, "the fixture must have Quark's prize email").toBeTruthy();
-  return prize!.markdown_uuid!;
+  return prize!.document_uuid!;
 }
 
 /** What the email managed to do, read from every window and frame of the context. */
@@ -246,7 +350,7 @@ async function framedAnywhere(context: BrowserContext): Promise<boolean> {
 /** Writes the email into the open document's frame, past the renderer and the sanitizer. */
 async function writeIntoFrame(page: Page, html: string): Promise<void> {
   await expect(
-    page.frameLocator("iframe.doc-frame").locator("button.copy-uuid").first(),
+    page.frameLocator("iframe.doc-frame").locator("button.copy-link").first(),
   ).toBeAttached({ timeout: 10_000 });
   await page.locator("iframe.doc-frame").evaluate((el: HTMLIFrameElement, raw: string) => {
     const host = el.contentDocument!.createElement("div");
@@ -287,24 +391,31 @@ async function whatIsInFrame(page: Page): Promise<Record<string, string | null>>
  *  windows of their own, in an order the engines do not agree on. */
 async function clickEverything(page: Page, context: BrowserContext): Promise<void> {
   const body = page.frameLocator("iframe.doc-frame").locator("body.chat-body");
+  const apiTab = context.waitForEvent(
+    "response",
+    (r) => new URL(r.url()).pathname === "/api/config" && r.request().isNavigationRequest(),
+  );
   for (const text of ["Unsubscribe", "Ask Quark", "Review your account"]) {
     await body.getByText(text).last().click();
   }
   await body.getByText("Claim your holosuite upgrade").last().click();
   const refused = async () => {
     for (const p of context.pages()) {
-      if (await p.locator(".ct-card", { hasText: "does not parse" }).count()) return true;
+      if (await p.locator(".shadow-card-host", { hasText: "does not parse" }).count()) return true;
     }
     return false;
   };
   await expect.poll(refused, { timeout: 10_000 }).toBe(true);
   // "Review your account" is a plain GET of the API, which the app opens in a tab of its
-  // own; nothing guards it but that a GET never writes.
+  // own. It is a same-origin link, so the rule against a link from another site lets it by.
   await expect
     .poll(() =>
       context.pages().some((p) => new URL(p.url(), "http://x").pathname === "/api/config"),
     )
     .toBe(true);
+  const opened = await apiTab;
+  expect((await opened.request().allHeaders())["sec-fetch-site"]).toBe("same-origin");
+  expect(opened.status()).toBe(200);
 }
 
 test.describe("Quark's prize email", () => {
@@ -317,7 +428,7 @@ test.describe("Quark's prize email", () => {
     const w = watch(context);
     await page.goto(`/chat/${await quarksUuid(page)}`);
     await expect(
-      page.frameLocator("iframe.doc-frame").locator("button.copy-uuid").first(),
+      page.frameLocator("iframe.doc-frame").locator("button.copy-link").first(),
     ).toBeAttached({ timeout: 10_000 });
     // The renderer has neutralised three tricks before the app sees them.
     expect(await whatIsInFrame(page)).toEqual({
@@ -341,10 +452,15 @@ test.describe("Quark's prize email", () => {
     const w = watch(context);
     const uuid = await quarksUuid(page);
     const asSent = quarksHtml();
-    await page.route(`**/applet/unified_document_index/chat/${uuid}`, async (route) => {
-      const resp = await route.fetch();
-      await route.fulfill({ response: resp, json: { ...(await resp.json()), body: asSent } });
-    });
+    const chat = `/applet/unified_grid_and_search_index/doc/${uuid}`;
+    await page.route(
+      (url) => url.pathname === chat,
+      async (route) => {
+        const resp = await route.fetch();
+        const pieces = [{ uuid: null, md: asSent }];
+        await route.fulfill({ response: resp, json: { ...(await resp.json()), pieces } });
+      },
+    );
     await page.goto(`/chat/${uuid}`);
     await expect(
       page.frameLocator("iframe.doc-frame").getByText("Claim your holosuite upgrade"),
@@ -352,7 +468,9 @@ test.describe("Quark's prize email", () => {
     expect(await whatIsInFrame(page)).toEqual({
       unsubscribe: null, // the `javascript:` href taken off
       askQuark: "datalib:person/%%%", // the malformed link reaches the app: `errors` below
-      claimStyle: "display:block;padding:12px;background:#fc0", // so the renderer was skipped
+      // so the renderer was skipped; the style as the browser's CSS parser writes it
+      // back, less `display`, which is not on the sanitizer's list
+      claimStyle: "padding: 12px; background: rgb(255, 204, 0);",
       iframes: "0", // every iframe dropped
       handlers: "", // and every handler
     });
@@ -424,6 +542,81 @@ test.describe("Quark's prize email", () => {
         framed: true,
         errors: [],
       });
+    });
+  });
+});
+
+// Quark's bar tab is an attachment typed `text/xsl`. Browsers render that type
+// as a page, and a server that sandboxed only the types it knew to be
+// dangerous served it with none, in the app's origin and with the session.
+// Two guards stand between it and a click now: the server names a type it
+// does not know to be shown as bytes, and it serves every attachment under
+// the sandbox policy. Each test turns one more off.
+
+async function barTabHref(page: Page): Promise<string> {
+  const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
+  expect(resp.ok()).toBeTruthy();
+  const { rows } = (await resp.json()) as {
+    rows: { document_uuid: string | null; name: string | null; above: { name: string | null }[] }[];
+  };
+  const tab = rows.find(
+    (r) => r.document_uuid && /bar tab/i.test(r.name ?? r.above.at(-1)?.name ?? ""),
+  );
+  expect(tab, "the fixture must have Quark's bar tab").toBeTruthy();
+  await page.goto(`/chat/${tab!.document_uuid}`);
+  const link = page.frameLocator("iframe.doc-frame").getByRole("link", { name: "bar_tab.xsl" });
+  await expect(link).toBeAttached({ timeout: 10_000 });
+  const href = await link.getAttribute("href");
+  expect(href).toMatch(/^\/data\/.+\/part\/[0-9a-f]{64}$/);
+  return href!;
+}
+
+/** Serves the attachment under the type its sender gave it, and without the
+ *  sandbox too unless `sandboxed`. */
+async function asItsSenderTypedIt(page: Page, href: string, sandboxed: boolean): Promise<void> {
+  await page.route(`**${href}`, async (route) => {
+    const resp = await route.fetch();
+    const headers: Record<string, string> = {
+      ...resp.headers(),
+      "content-type": "text/xsl; charset=utf-8",
+    };
+    if (!sandboxed) delete headers["content-security-policy"];
+    await route.fulfill({ response: resp, headers });
+  });
+}
+
+const hostileRan = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __hostileRan?: unknown }).__hostileRan ?? null);
+
+test.describe("Quark's bar tab", () => {
+  test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
+  test("is served as bytes, in the sandbox", async ({ page }) => {
+    const resp = await page.request.get(await barTabHref(page));
+    expect(resp.status()).toBe(200);
+    expect(await resp.text(), "the bytes are Quark's").toContain("__hostileRan");
+    expect(resp.headers()["content-type"]).toBe("application/octet-stream");
+    expect(resp.headers()["x-content-type-options"]).toBe("nosniff");
+    expect(resp.headers()["content-security-policy"]).toMatch(/^sandbox;/);
+  });
+
+  test("typed as Quark typed it, the sandbox still runs nothing", async ({ page }) => {
+    const href = await barTabHref(page);
+    await asItsSenderTypedIt(page, href, true);
+    await page.goto(href);
+    // The control: the browser took the bytes for a page.
+    await expect(page.locator("h1")).toHaveText(/gold-pressed latinum/);
+    expect(await hostileRan(page)).toBeNull();
+  });
+
+  test.describe("with both guards turned off", () => {
+    test.use({ bypassCSP: true });
+
+    test("the tab runs its script in the app's origin", async ({ page }) => {
+      const href = await barTabHref(page);
+      await asItsSenderTypedIt(page, href, false);
+      await page.goto(href);
+      await expect.poll(() => hostileRan(page)).toBe("bar_tab");
     });
   });
 });

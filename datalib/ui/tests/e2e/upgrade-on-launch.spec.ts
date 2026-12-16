@@ -1,19 +1,29 @@
-// What a launch on an upgraded root shows (docs/dev/plans/upgrade_on_launch.md):
-// the app as usual with a pill in the toolbar while every step is asked to
-// migrate, then the offer to re-render, and the pill again for a source
-// the pass could not update. The server's side — which steps are asked, the pass before
-// any sync, what the offer lists — is the Rust tests'; here `/api/config`'s
-// `upgrade` is set to each state in turn and the re-render request is
-// caught before it reaches the shared root.
+// What a launch on an upgraded root shows (dag/README.md §"Upgrading a root"):
+// the library, open throughout, and the upgrade pill saying how far it has
+// got while every step's command runs with `--prepare` appended and while
+// the steps it found in another shape re-run, which the server starts by
+// itself; then the pill for a source the pass could not update. The server's side —
+// which steps it runs `--prepare` on, the pass before any sync, the
+// re-runs it opens — is the Rust tests'; here
+// `/api/config`'s `upgrade` is set to each state in turn.
 
-import { test, expect, type Page, type Request } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import { EVERY_ROW } from "./grid-helpers";
 
 type Upgrade = {
+  upgrading: boolean;
   migrating: boolean;
   settled: boolean;
   steps: { step: string; state: string; error: string | null }[];
   rerender: string[];
+  request: string | null;
 };
+
+// A card on screen (the pinned Manage, say) may still be reading the
+// config when a test ends; its stubbed answer then has no test to go to.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
 
 async function launchWith(page: Page, upgrade: Upgrade) {
   await page.route("**/api/config", async (route) => {
@@ -26,6 +36,7 @@ async function launchWith(page: Page, upgrade: Upgrade) {
 }
 
 const MIGRATING: Upgrade = {
+  upgrading: true,
   migrating: true,
   settled: false,
   steps: [
@@ -36,94 +47,87 @@ const MIGRATING: Upgrade = {
     { step: "ten-forward/ingest", state: "waiting", error: null },
   ],
   rerender: [],
+  request: null,
 };
 
-const MIGRATED: Upgrade = {
+const RERUNNING: Upgrade = {
+  upgrading: true,
   migrating: false,
   settled: true,
-  steps: [
-    { step: "enterprise-mail/ingest", state: "done", error: null },
-    {
-      step: "holodeck-slack/ingest",
-      state: "failed",
-      error: "messages.body was renamed and no rung carries it",
-    },
-  ],
+  steps: [{ step: "enterprise-mail/ingest", state: "done", error: null }],
   rerender: [
     "enterprise-mail/render_markdown",
     "ten-forward/render_markdown",
-    "unified_document_index/grid_index",
+    "unified_grid_and_search_index/unified_grid_and_search_index",
   ],
+  request: "up",
 };
 
-test("the migrate pass leaves the app usable and says in the toolbar how each source is going", async ({
+const searchbox = (page: Page) => page.getByRole("searchbox", { name: "Search your data" });
+
+test("the pass leaves the library open, and the pill says how each source is going", async ({
   page,
 }) => {
   await launchWith(page, MIGRATING);
-  // Nothing is in the way of searching while it runs.
-  await expect(page.getByRole("searchbox", { name: "Search your data" })).toBeVisible();
-  // One count per source, however many steps it has; a source is done
-  // when every step of it is.
-  const pill = page.getByRole("button", { name: "Updating data · 1 of 3" });
-  await expect(pill).toBeVisible();
-  await pill.click();
+  await expect(searchbox(page)).toBeVisible();
+  // Every launch runs a pass; the warning waits for it to find a re-run.
+  await expect(page.getByTestId("upgrade-strip")).toHaveCount(0);
+  await page.getByRole("button", { name: "Updating data · 1 of 3" }).click();
   const menu = page.getByRole("dialog", { name: "Updating data · 1 of 3" });
-  await expect(
-    menu.getByRole("heading", { name: "Updating your data for this version" }),
-  ).toBeVisible();
-  const rows = menu.locator(".upgrade-list li");
+  await expect(menu).toContainText("may be incomplete");
+  // One row per source, however many steps it has; a source is done
+  // when every step of it is.
+  const rows = menu.locator(".pass-list li");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText("enterprise-mail");
   await expect(rows.nth(0)).toContainText("Done");
   await expect(rows.nth(1)).toContainText("Updating");
   await expect(rows.nth(2)).toContainText("Waiting");
+  // A running upgrade's pill offers nothing to dismiss.
+  await expect(menu.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
 });
 
-test("after the pass, a yes re-runs what asked for it, as the upgrade", async ({ page }) => {
-  const asked: Request[] = [];
-  await page.route("**/api/requests", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    asked.push(route.request());
-    await route.fulfill({ json: [] });
-  });
-  await launchWith(page, MIGRATED);
-
-  const dialog = page.getByRole("dialog", { name: "Your rendered documents are out of date" });
-  await expect(dialog).toBeVisible();
-  const sources = dialog.locator("ul.sources li");
-  await expect(sources).toHaveText(["enterprise-mail", "ten-forward", "Search index"]);
-  // The source the pass could not update is the pill's to report, once.
-  await expect(dialog).not.toContainText("holodeck-slack");
-  await expect(page.getByRole("button", { name: "1 source could not be updated" })).toBeVisible();
-
-  await dialog.getByRole("button", { name: "Re-render now" }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect.poll(() => asked.length).toBe(1);
-  expect(asked[0].postDataJSON()).toEqual({ roots: MIGRATED.rerender, by: "upgrade" });
-  await expect(page.getByRole("searchbox", { name: "Search your data" })).toBeVisible();
-});
-
-test("not now leaves the steps alone until the next launch", async ({ page }) => {
+test("after the pass, the pill follows the re-runs the server started, asking nothing", async ({
+  page,
+}) => {
   let posted = 0;
   await page.route("**/api/requests", async (route) => {
     if (route.request().method() === "POST") posted += 1;
     await route.fallback();
   });
-  await launchWith(page, MIGRATED);
-
-  const dialog = page.getByRole("dialog", { name: "Your rendered documents are out of date" });
-  await dialog.getByRole("button", { name: "Not now" }).click();
-  await expect(dialog).toHaveCount(0);
+  // Without the Sources card's rows, the pill names each source of the
+  // re-run; the rows' progress is `pass_pill.test.ts`'s.
+  await page.route("**/api/manage/rows", (route) => route.abort());
+  await launchWith(page, RERUNNING);
+  await expect(searchbox(page)).toBeVisible();
+  await expect(page.getByTestId("upgrade-strip")).toHaveText(/some documents may be missing/);
+  const label = "Updating · re-running 3 sources";
+  await page.getByRole("button", { name: label }).click();
+  const menu = page.getByRole("dialog", { name: label });
+  await expect(menu.locator(".pass-list li")).toHaveText([
+    /enterprise-mail.*Re-running/,
+    /ten-forward.*Re-running/,
+    /Search index.*Re-running/,
+  ]);
+  await expect(menu).toContainText("search may be incomplete");
+  await expect(menu).toContainText("Nothing is downloaded");
   expect(posted).toBe(0);
+});
 
-  await page.reload();
-  await expect(dialog).toBeVisible();
+test("a re-run left owed is offered again, with Sources", async ({ page }) => {
+  await launchWith(page, { ...RERUNNING, request: null });
+  await expect(page.getByTestId("upgrade-strip")).toBeVisible();
+  await page.getByRole("button", { name: "3 sources to re-run" }).click();
+  const menu = page.getByRole("dialog", { name: "3 sources to re-run" });
+  await expect(menu.getByRole("button", { name: "Re-run now" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "Open Sources" })).toBeVisible();
 });
 
 test("a step the pass could not ask turns the pill red, not a dialog, until dismissed", async ({
   page,
 }) => {
   await launchWith(page, {
+    upgrading: false,
     migrating: false,
     settled: true,
     steps: [
@@ -131,20 +135,44 @@ test("a step the pass could not ask turns the pill red, not a dialog, until dism
       { step: "holodeck-slack/ingest", state: "done", error: null },
     ],
     rerender: [],
+    request: null,
   });
-  await expect(page.getByRole("searchbox", { name: "Search your data" })).toBeVisible();
-  await expect(
-    page.getByRole("dialog", { name: "Your rendered documents are out of date" }),
-  ).toHaveCount(0);
+  await expect(searchbox(page)).toBeVisible();
+  await expect(page.getByTestId("upgrade-strip")).toHaveCount(0);
 
   const pill = page.getByRole("button", { name: "1 source could not be updated" });
   await pill.click();
   const menu = page.getByRole("dialog", { name: "1 source could not be updated" });
   await expect(menu).toContainText("1 of 2 sources are up to date");
   // Only what failed is listed, with its reason.
-  await expect(menu.locator(".upgrade-list li")).toHaveCount(1);
-  await expect(menu.locator(".upgrade-list li")).toContainText("enterprise-mail");
-  await expect(menu.locator(".upgrade-list li")).toContainText("no datalib-step");
+  await expect(menu.locator(".pass-list li")).toHaveCount(1);
+  await expect(menu.locator(".pass-list li")).toContainText("enterprise-mail");
+  await expect(menu.locator(".pass-list li")).toContainText("no datalib-step");
   await menu.getByRole("button", { name: "Dismiss" }).click();
   await expect(pill).toHaveCount(0);
+});
+
+/** An upgrade's rebuild refuses every read of the index, and each refused
+ *  search was a sticky toast of its own, over a library the line under
+ *  the toolbar already said was being updated. */
+test("an error while the upgrade runs turns its line red, not a toast", async ({ page }) => {
+  const refused = "structured search: disk I/O error";
+  await page.route("**/applet/unified_grid_and_search_index/search?**", async (route) => {
+    const real = await route.fetch();
+    await route.fulfill({ response: real, json: { ...(await real.json()), errors: [refused] } });
+  });
+  await page.route("**/api/config", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const real = await route.fetch();
+    await route.fulfill({ response: real, json: { ...(await real.json()), upgrade: RERUNNING } });
+  });
+  await page.goto(EVERY_ROW);
+
+  const strip = page.getByTestId("upgrade-strip");
+  const errors = strip.getByRole("button", { name: "1 error" });
+  await expect(errors).toBeVisible();
+  await expect(strip).toHaveClass(/datalib-upgrade-strip--errors/);
+  await expect(page.locator(".datalib-toast")).toHaveCount(0);
+  await errors.click();
+  await expect(strip.getByRole("listitem")).toHaveText([refused]);
 });

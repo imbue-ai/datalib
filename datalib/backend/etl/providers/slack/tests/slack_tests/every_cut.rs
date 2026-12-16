@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::stop::StopFlag;
 use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_slack::ingest::{db_path_for, fetch, FetchOptions, RawDb};
+use datalib_etl_slack::ingest::{db_path_for, fetch, FetchOptions, RawDb, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{record_auth, record_call, DEFAULT_SINCE_TS};
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
@@ -23,6 +23,7 @@ use datalib_etl_web::synthesize::write_fixture;
 use serde_json::{json, Value};
 
 use crate::support::Tree;
+use datalib_sql::test_sql;
 
 const DM_TYPES: &str = "public_channel,private_channel,im,mpim";
 const HISTORY_PAGE: usize = 3;
@@ -116,7 +117,7 @@ fn record_history(api: &Path, channel: &str, newest_first: &[Value], bounds: &[S
                         "channel": channel,
                         "include_all_metadata": "true",
                         "inclusive": if inclusive { "true" } else { "false" },
-                        "limit": "200",
+                        "limit": MESSAGES_PER_PAGE,
                         "oldest": oldest,
                     });
                     if let Some(latest) = latest {
@@ -182,7 +183,7 @@ fn record_workspace(api: &Path) {
     )
     .unwrap();
 
-    let list = json!({"exclude_archived": "true", "limit": "1000", "types": DM_TYPES});
+    let list = json!({"exclude_archived": "false", "limit": "1000", "types": DM_TYPES});
     record_call(
         api,
         "conversations.list",
@@ -257,7 +258,7 @@ fn record_workspace(api: &Path) {
     let riker = vec![said(81, "U1", "Agreed."), said(80, "U2", "Poker tonight?")];
     record_history(api, "D_RIKER", &riker, &bounds(&[&riker]));
 
-    let thread = json!({"channel": "C_BRIDGE", "ts": ts(THREAD), "limit": "200"});
+    let thread = json!({"channel": "C_BRIDGE", "ts": ts(THREAD), "limit": MESSAGES_PER_PAGE});
     record_call(
         api,
         "conversations.replies",
@@ -316,11 +317,12 @@ const MIRRORED: &[&str] = &[
     "threads",
     "slack_attachments",
     "channel_read_states",
+    "read_marks",
     "bookmarks",
     "saved_items",
 ];
 
-struct Slack;
+pub struct Slack;
 
 #[async_trait]
 impl Rig for Slack {
@@ -357,10 +359,11 @@ impl Rig for Slack {
         let db = self.open(dir).await?;
         let out = async {
             let mut out = dump_tables(db.pool(), MIRRORED).await?;
-            let held: Vec<String> = sqlx::query_scalar(
+            let held: Vec<String> = test_sql!(
                 "SELECT id || ' ' || held_version FROM threads_bookkeeping \
-                 WHERE held_version IS NOT NULL ORDER BY id",
+                 WHERE held_version IS NOT NULL ORDER BY id"
             )
+            .query_scalar()
             .fetch_all(db.pool())
             .await?;
             out.push_str("== held threads\n");

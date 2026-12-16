@@ -6,11 +6,15 @@
 //! § "Merging a branch"; why a store wants drafts is
 //! docs/dev/plans/contact_editing.md.
 
+use std::future::Future;
+use std::pin::Pin;
+
 use anyhow::{bail, Context, Result};
 use sqlx::pool::PoolConnection;
 use sqlx::{Sqlite, SqliteConnection, SqlitePool};
 
-use crate::doltlite_raw::{self, WRITER_BRANCH};
+use crate::doltlite_raw::{self, quote_ident, WRITER_BRANCH};
+use datalib_sql::{sql, sql_id, Sql};
 
 /// The branch the draft of `key` lives on.
 pub fn branch_of(key: &str) -> String {
@@ -18,20 +22,28 @@ pub fn branch_of(key: &str) -> String {
 }
 
 pub async fn exists(pool: &SqlitePool, branch: &str) -> Result<bool> {
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM dolt_branches WHERE name = ?")
-        .bind(branch)
-        .fetch_one(pool)
-        .await
-        .context("list the store's branches")?;
+    let n: i64 = sql!(
+        "etl.draft.count_branches_named",
+        "SELECT count(*) FROM dolt_branches WHERE name = ?"
+    )
+    .query_scalar()
+    .bind(branch)
+    .fetch_one(pool)
+    .await
+    .context("list the store's branches")?;
     Ok(n > 0)
 }
 
 /// Every draft branch in the store.
 pub async fn all(pool: &SqlitePool) -> Result<Vec<String>> {
-    sqlx::query_scalar("SELECT name FROM dolt_branches WHERE name LIKE 'draft/%' ORDER BY name")
-        .fetch_all(pool)
-        .await
-        .context("list the store's drafts")
+    sql!(
+        "etl.draft.list_draft_branches",
+        "SELECT name FROM dolt_branches WHERE name LIKE 'draft/%' ORDER BY name"
+    )
+    .query_scalar()
+    .fetch_all(pool)
+    .await
+    .context("list the store's drafts")
 }
 
 /// Cut `branch` from the writer's last seal, unless it is there already.
@@ -40,7 +52,8 @@ pub async fn cut(pool: &SqlitePool, branch: &str) -> Result<bool> {
     if exists(pool, branch).await? {
         return Ok(false);
     }
-    sqlx::query("SELECT dolt_branch(?)")
+    sql!("etl.draft.create_draft_branch", "SELECT dolt_branch(?)")
+        .query()
         .bind(branch)
         .execute(pool)
         .await
@@ -50,17 +63,22 @@ pub async fn cut(pool: &SqlitePool, branch: &str) -> Result<bool> {
 
 /// The commit `branch` was cut from, or last took the writer's work at.
 pub async fn base(pool: &SqlitePool, branch: &str) -> Result<String> {
-    sqlx::query_scalar("SELECT dolt_merge_base(?, ?)")
-        .bind(branch)
-        .bind(WRITER_BRANCH)
-        .fetch_one(pool)
-        .await
-        .with_context(|| format!("find where the draft {branch} was cut"))
+    sql!(
+        "etl.draft.find_draft_merge_base",
+        "SELECT dolt_merge_base(?, ?)"
+    )
+    .query_scalar()
+    .bind(branch)
+    .bind(WRITER_BRANCH)
+    .fetch_one(pool)
+    .await
+    .with_context(|| format!("find where the draft {branch} was cut"))
 }
 
 /// The writer's last seal: what every reader sees.
 pub async fn published(pool: &SqlitePool) -> Result<String> {
-    sqlx::query_scalar("SELECT dolt_hashof(?)")
+    sql!("etl.draft.read_writer_head", "SELECT dolt_hashof(?)")
+        .query_scalar()
         .bind(WRITER_BRANCH)
         .fetch_one(pool)
         .await
@@ -85,11 +103,15 @@ impl OnDraft {
             .await
             .context("take the store's connection")?;
         let mut on = OnDraft { conn, left: false };
-        sqlx::query("SELECT dolt_connect_branch(?)")
-            .bind(branch)
-            .execute(&mut *on.conn)
-            .await
-            .with_context(|| format!("move onto the draft {branch}"))?;
+        sql!(
+            "etl.draft.connect_draft_branch",
+            "SELECT dolt_connect_branch(?)"
+        )
+        .query()
+        .bind(branch)
+        .execute(&mut *on.conn)
+        .await
+        .with_context(|| format!("move onto the draft {branch}"))?;
         Ok(on)
     }
 
@@ -98,12 +120,17 @@ impl OnDraft {
     }
 
     pub async fn leave(mut self) -> Result<()> {
-        sqlx::query("SELECT dolt_connect_branch(?)")
-            .bind(WRITER_BRANCH)
-            .execute(&mut *self.conn)
-            .await
-            .context("move back onto the writer's branch")?;
-        let active: String = sqlx::query_scalar("SELECT active_branch()")
+        sql!(
+            "etl.draft.connect_back_to_writer",
+            "SELECT dolt_connect_branch(?)"
+        )
+        .query()
+        .bind(WRITER_BRANCH)
+        .execute(&mut *self.conn)
+        .await
+        .context("move back onto the writer's branch")?;
+        let active: String = sql!("etl.draft.verify_back_on_writer", "SELECT active_branch()")
+            .query_scalar()
             .fetch_one(&mut *self.conn)
             .await
             .context("read the branch back")?;
@@ -124,12 +151,28 @@ impl Drop for OnDraft {
     }
 }
 
+/// What a save does on the writer's branch once the draft is merged in
+/// and before the one commit, so it lands in that commit: work that has
+/// to see the merged rows. An error saves nothing and keeps the draft.
+pub type Finish = Box<
+    dyn for<'c> FnOnce(
+            &'c mut SqliteConnection,
+        ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'c>>
+        + Send,
+>;
+
 /// Merge `branch` into the writer's branch as one commit with `message`,
 /// publish it, and delete the branch. Where the draft and the writer
 /// both changed a cell, the draft's value is kept, and every other
-/// change on either side survives. `None` when the draft changed
-/// nothing; the branch goes either way.
-pub async fn save(pool: &SqlitePool, branch: &str, message: &str) -> Result<Option<String>> {
+/// change on either side survives. `finish` runs between the merge and
+/// the commit. `None` when nothing changed; the branch is deleted either
+/// way.
+pub async fn save(
+    pool: &SqlitePool,
+    branch: &str,
+    message: &str,
+    finish: Finish,
+) -> Result<Option<String>> {
     let mut on = OnDraft::enter(pool, branch).await?;
     let committed = commit_quietly(on.conn(), "draft").await;
     on.leave().await?;
@@ -139,12 +182,21 @@ pub async fn save(pool: &SqlitePool, branch: &str, message: &str) -> Result<Opti
         .acquire()
         .await
         .context("take the store's connection")?;
-    let saved =
-        merge_draft_wins(&mut conn, &doltlite_raw::store_label(pool), branch, message).await;
+    let saved = merge_draft_wins(
+        &mut conn,
+        &doltlite_raw::store_label(pool),
+        branch,
+        message,
+        finish,
+    )
+    .await;
     if saved.is_err() {
         // Best effort: a failure before the commit leaves the merge's
         // transaction open, and the next statement must not land in it.
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        let _ = sql!("etl.draft.rollback_failed_save", "ROLLBACK")
+            .query()
+            .execute(&mut *conn)
+            .await;
     }
     drop(conn);
     let saved = saved?;
@@ -157,19 +209,27 @@ pub async fn discard(pool: &SqlitePool, branch: &str) -> Result<()> {
     if !exists(pool, branch).await? {
         return Ok(());
     }
-    sqlx::query("SELECT dolt_branch('-D', ?)")
-        .bind(branch)
-        .execute(pool)
-        .await
-        .with_context(|| format!("delete the draft {branch}"))?;
+    sql!(
+        "etl.draft.delete_draft_branch",
+        "SELECT dolt_branch('-D', ?)"
+    )
+    .query()
+    .bind(branch)
+    .execute(pool)
+    .await
+    .with_context(|| format!("delete the draft {branch}"))?;
     Ok(())
 }
 
 async fn commit_quietly(conn: &mut SqliteConnection, message: &str) -> Result<()> {
-    match sqlx::query("SELECT dolt_commit('-Am', ?)")
-        .bind(message)
-        .execute(&mut *conn)
-        .await
+    match sql!(
+        "etl.draft.commit_draft_work",
+        "SELECT dolt_commit('-Am', ?)"
+    )
+    .query()
+    .bind(message)
+    .execute(&mut *conn)
+    .await
     {
         Ok(_) => Ok(()),
         Err(e) if e.to_string().contains("nothing to commit") => Ok(()),
@@ -182,78 +242,86 @@ async fn merge_draft_wins(
     store: &str,
     branch: &str,
     message: &str,
+    finish: Finish,
 ) -> Result<Option<String>> {
-    sqlx::query("BEGIN")
+    sql!("etl.draft.begin_save", "BEGIN")
+        .query()
         .execute(&mut *conn)
         .await
         .context("begin the save")?;
     // `--no-commit` so every case ends uncommitted — a fast-forward, a
     // clean merge, a conflicted one — and the one commit below carries
     // our message.
-    match sqlx::query("SELECT dolt_merge('--squash', '--no-commit', ?)")
-        .bind(branch)
-        .execute(&mut *conn)
-        .await
+    match sql!(
+        "etl.draft.squash_merge_draft",
+        "SELECT dolt_merge('--squash', '--no-commit', ?)"
+    )
+    .query()
+    .bind(branch)
+    .execute(&mut *conn)
+    .await
     {
         Ok(_) => {}
         Err(e) if e.to_string().contains("conflict") => draft_wins(conn).await?,
         Err(e) => return Err(anyhow::Error::new(e).context(format!("merge the draft {branch}"))),
     }
+    finish(&mut *conn).await?;
     let saved = doltlite_raw::commit_on(conn, store, message, None).await?;
-    if saved.is_none() {
-        // A draft equal to the writer's state commits nothing, and may or
-        // may not have left the transaction open.
-        match sqlx::query("COMMIT").execute(&mut *conn).await {
-            Ok(_) => {}
-            Err(e) if e.to_string().contains("no transaction is active") => {}
-            Err(e) => return Err(anyhow::Error::new(e).context("end an empty save")),
-        }
-    }
+    // `dolt_commit` leaves the transaction open, committed or not.
+    sql!("etl.draft.commit_save", "COMMIT")
+        .query()
+        .execute(&mut *conn)
+        .await
+        .context("end the save's transaction")?;
     Ok(saved)
 }
 
-/// Settle every conflict of the merge in progress cell by cell, the
+/// Resolve every conflict of the merge in progress cell by cell, the
 /// draft's value winning wherever the draft changed it. Not
 /// `dolt_conflicts_resolve('--theirs')`, which takes the draft's whole
 /// row and loses the writer's change to its other cells.
 async fn draft_wins(conn: &mut SqliteConnection) -> Result<()> {
-    let tables: Vec<String> = sqlx::query_scalar("SELECT \"table\" FROM dolt_conflicts")
+    let tables: Vec<String> = sql!(
+        "etl.draft.list_conflicted_tables",
+        "SELECT \"table\" FROM dolt_conflicts"
+    )
+    .query_scalar()
+    .fetch_all(&mut *conn)
+    .await
+    .context("list the tables in conflict")?;
+    for table in tables {
+        let columns: Vec<(String, i64)> = sql!(
+            "etl.draft.list_conflicted_table_columns",
+            "SELECT name, pk FROM pragma_table_info(?) ORDER BY cid"
+        )
+        .query_as()
+        .bind(&table)
         .fetch_all(&mut *conn)
         .await
-        .context("list the tables in conflict")?;
-    for table in tables {
-        let columns: Vec<(String, i64)> =
-            sqlx::query_as("SELECT name, pk FROM pragma_table_info(?) ORDER BY cid")
-                .bind(&table)
-                .fetch_all(&mut *conn)
-                .await
-                .with_context(|| format!("read the columns of {table}"))?;
+        .with_context(|| format!("read the columns of {table}"))?;
         let columns: Vec<(String, bool)> = columns.into_iter().map(|(c, pk)| (c, pk > 0)).collect();
         for stmt in draft_wins_sql(&table, &columns) {
             // Audited: every name is quoted, and every one came from the
             // store's own catalog, not from a row.
-            sqlx::query(sqlx::AssertSqlSafe(stmt.clone()))
+            Sql::dynamic(sql_id!("etl.draft.resolve_conflict_draft_wins"), &stmt)
+                .query()
                 .execute(&mut *conn)
                 .await
-                .with_context(|| format!("settle a conflict in {table}: {stmt}"))?;
+                .with_context(|| format!("resolve a conflict in {table}: {stmt}"))?;
         }
     }
     Ok(())
 }
 
-fn quote(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
-}
-
-/// The statements that settle `table`'s conflicts, the draft winning:
-/// a row the draft deleted goes, a row the writer deleted and the draft
-/// changed comes back as the draft has it, and in a row both kept each
-/// cell the draft changed takes the draft's value. `columns` is every
+/// The statements that resolve `table`'s conflicts, the draft winning:
+/// a row the draft deleted is deleted, a row the writer deleted and the
+/// draft changed comes back as the draft has it, and in a row both kept
+/// each cell the draft changed takes the draft's value. `columns` is every
 /// column, with whether it is part of the key.
 fn draft_wins_sql(table: &str, columns: &[(String, bool)]) -> Vec<String> {
-    let t = quote(table);
-    let conf = quote(&format!("dolt_conflicts_{table}"));
-    let side = |prefix: &str, col: &str| format!("c.{}", quote(&format!("{prefix}{col}")));
+    let t = quote_ident(table);
+    let conf = quote_ident(&format!("dolt_conflicts_{table}"));
+    let side = |prefix: &str, col: &str| format!("c.{}", quote_ident(&format!("{prefix}{col}")));
     let keys: Vec<&str> = columns
         .iter()
         .filter(|(_, pk)| *pk)
@@ -261,7 +329,7 @@ fn draft_wins_sql(table: &str, columns: &[(String, bool)]) -> Vec<String> {
         .collect();
     let same_row = keys
         .iter()
-        .map(|k| format!("{} = {t}.{}", side("our_", k), quote(k)))
+        .map(|k| format!("{} = {t}.{}", side("our_", k), quote_ident(k)))
         .collect::<Vec<_>>()
         .join(" AND ");
     let both_kept = "c.our_diff_type <> 'removed' AND c.their_diff_type <> 'removed'";
@@ -275,7 +343,7 @@ fn draft_wins_sql(table: &str, columns: &[(String, bool)]) -> Vec<String> {
               WHERE c.our_diff_type = 'removed' AND c.their_diff_type <> 'removed'",
             cols = columns
                 .iter()
-                .map(|(c, _)| quote(c))
+                .map(|(c, _)| quote_ident(c))
                 .collect::<Vec<_>>()
                 .join(", "),
             theirs = columns
@@ -291,7 +359,7 @@ fn draft_wins_sql(table: &str, columns: &[(String, bool)]) -> Vec<String> {
             "UPDATE {t} SET {c} = (SELECT {theirs} FROM {conf} c WHERE {same_row}) \
               WHERE EXISTS (SELECT 1 FROM {conf} c \
                 WHERE {same_row} AND {both_kept} AND {theirs} IS NOT {base})",
-            c = quote(col),
+            c = quote_ident(col),
         ));
     }
     out.push(format!("DELETE FROM {conf}"));
@@ -302,6 +370,7 @@ fn draft_wins_sql(table: &str, columns: &[(String, bool)]) -> Vec<String> {
 mod tests {
     use super::*;
 
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     const DDL: &[&str] = &[
         "CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, note TEXT)",
         "CREATE TABLE IF NOT EXISTS members (
@@ -324,10 +393,10 @@ mod tests {
         let path = dir.path().join("store.doltlite_db");
         let pool = doltlite_raw::open(&path, DDL).await.unwrap();
         for sql in [
-            "INSERT INTO people VALUES ('r', 'Riker', 'x'), ('w', 'Worf', 'y')",
-            "INSERT INTO members VALUES ('away', 'r', x'00'), ('away', 'w', x'01')",
+            test_sql!("INSERT INTO people VALUES ('r', 'Riker', 'x'), ('w', 'Worf', 'y')"),
+            test_sql!("INSERT INTO members VALUES ('away', 'r', x'00'), ('away', 'w', x'01')"),
         ] {
-            sqlx::query(sql).execute(&pool).await.unwrap();
+            sql.query().execute(&pool).await.unwrap();
         }
         doltlite_raw::commit_run(&pool, "seed").await.unwrap();
         Fixture {
@@ -337,10 +406,15 @@ mod tests {
         }
     }
 
+    fn nothing() -> Finish {
+        Box::new(|_| Box::pin(async { Ok(()) }))
+    }
+
     async fn on_draft(pool: &SqlitePool, sql: &[&str]) {
         let mut on = OnDraft::enter(pool, "draft/r").await.unwrap();
         for s in sql {
-            sqlx::query(sqlx::AssertSqlSafe(s.to_string()))
+            Sql::dynamic(test_sql_id!(), s)
+                .query()
                 .execute(on.conn())
                 .await
                 .unwrap();
@@ -349,7 +423,8 @@ mod tests {
     }
 
     async fn sealed(pool: &SqlitePool, sql: &str) {
-        sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+        Sql::dynamic(test_sql_id!(), sql)
+            .query()
             .execute(pool)
             .await
             .unwrap();
@@ -357,7 +432,8 @@ mod tests {
     }
 
     async fn people(pool: &SqlitePool) -> Vec<(String, Option<String>, Option<String>)> {
-        sqlx::query_as("SELECT id, name, note FROM people ORDER BY id")
+        test_sql!("SELECT id, name, note FROM people ORDER BY id")
+            .query_as()
             .fetch_all(pool)
             .await
             .unwrap()
@@ -368,18 +444,17 @@ mod tests {
     }
 
     async fn head(pool: &SqlitePool) -> (String, String, i64) {
-        sqlx::query_as(
-            "SELECT l.commit_hash, l.message,
+        test_sql!("SELECT l.commit_hash, l.message,
                     (SELECT count(*) FROM dolt_commit_ancestors a WHERE a.commit_hash = l.commit_hash)
-               FROM dolt_log() l LIMIT 1",
-        )
+               FROM dolt_log() l LIMIT 1").query_as()
         .fetch_one(pool)
         .await
         .unwrap()
     }
 
     async fn main_head(pool: &SqlitePool) -> String {
-        sqlx::query_scalar("SELECT dolt_hashof('main')")
+        test_sql!("SELECT dolt_hashof('main')")
+            .query_scalar()
             .fetch_one(pool)
             .await
             .unwrap()
@@ -401,7 +476,8 @@ mod tests {
         // A writer's open resets its own branch's working set.
         let pool = doltlite_raw::open(&f.path, DDL).await.unwrap();
         let mut on = OnDraft::enter(&pool, "draft/r").await.unwrap();
-        let name: String = sqlx::query_scalar("SELECT name FROM people WHERE id = 'r'")
+        let name: String = test_sql!("SELECT name FROM people WHERE id = 'r'")
+            .query_scalar()
             .fetch_one(on.conn())
             .await
             .unwrap();
@@ -419,7 +495,9 @@ mod tests {
             &["UPDATE people SET name = 'Will Riker' WHERE id = 'r'"],
         )
         .await;
-        let saved = save(&f.pool, "draft/r", "saved Riker").await.unwrap();
+        let saved = save(&f.pool, "draft/r", "saved Riker", nothing())
+            .await
+            .unwrap();
 
         let (hash, message, parents) = head(&f.pool).await;
         assert_eq!(saved, Some(hash.clone()));
@@ -427,6 +505,67 @@ mod tests {
         assert_eq!(main_head(&f.pool).await, hash, "published");
         assert_eq!(people(&f.pool).await[0], row("r", "Will Riker", "x"));
         assert!(!exists(&f.pool, "draft/r").await.unwrap());
+    }
+
+    /// What `finish` writes sees the merged draft and lands in the save's
+    /// one commit; a `finish` that fails saves nothing and keeps the draft.
+    #[tokio::test]
+    async fn a_save_finishes_in_its_own_commit_or_saves_nothing() {
+        let f = store().await;
+        cut(&f.pool, "draft/r").await.unwrap();
+        on_draft(
+            &f.pool,
+            &["UPDATE people SET name = 'Will Riker' WHERE id = 'r'"],
+        )
+        .await;
+        let refuse: Finish = Box::new(|_| Box::pin(async { bail!("not now") }));
+        assert!(save(&f.pool, "draft/r", "refused", refuse).await.is_err());
+        assert_eq!(people(&f.pool).await[0], row("r", "Riker", "x"));
+        assert!(
+            exists(&f.pool, "draft/r").await.unwrap(),
+            "the draft is kept"
+        );
+
+        let note: Finish = Box::new(|conn| {
+            Box::pin(async move {
+                test_sql!("UPDATE people SET note = name WHERE id = 'r'")
+                    .query()
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        });
+        let saved = save(&f.pool, "draft/r", "saved Riker", note).await.unwrap();
+        let (hash, message, _) = head(&f.pool).await;
+        assert_eq!((saved, message.as_str()), (Some(hash), "saved Riker"));
+        assert_eq!(
+            people(&f.pool).await[0],
+            row("r", "Will Riker", "Will Riker"),
+            "finish read the merged name"
+        );
+    }
+
+    /// Guards the save against leaving its transaction open on the store's
+    /// one connection: `dolt_commit` inside `BEGIN` does not end it, and a
+    /// `BEGIN` after it is accepted, so only a `ROLLBACK` tells.
+    #[tokio::test]
+    async fn a_save_leaves_no_transaction_open() {
+        for edits in [
+            &["UPDATE people SET name = 'Will Riker' WHERE id = 'r'"][..],
+            &[],
+        ] {
+            let f = store().await;
+            cut(&f.pool, "draft/r").await.unwrap();
+            on_draft(&f.pool, edits).await;
+            save(&f.pool, "draft/r", "saved Riker", nothing())
+                .await
+                .unwrap();
+            let rollback = test_sql!("ROLLBACK").query().execute(&f.pool).await;
+            assert!(
+                rollback.is_err_and(|e| e.to_string().contains("no transaction is active")),
+                "{edits:?}: the save left its transaction open"
+            );
+        }
     }
 
     /// Guards the save against `dolt_conflicts_resolve('--theirs')`,
@@ -445,7 +584,9 @@ mod tests {
             "UPDATE people SET name = 'Number One', note = 'first officer' WHERE id = 'r'",
         )
         .await;
-        save(&f.pool, "draft/r", "saved Riker").await.unwrap();
+        save(&f.pool, "draft/r", "saved Riker", nothing())
+            .await
+            .unwrap();
 
         assert_eq!(
             people(&f.pool).await,
@@ -457,7 +598,8 @@ mod tests {
         let (hash, message, parents) = head(&f.pool).await;
         assert_eq!((message.as_str(), parents), ("saved Riker", 1));
         assert_eq!(main_head(&f.pool).await, hash);
-        let status: i64 = sqlx::query_scalar("SELECT count(*) FROM dolt_status")
+        let status: i64 = test_sql!("SELECT count(*) FROM dolt_status")
+            .query_scalar()
             .fetch_one(&f.pool)
             .await
             .unwrap();
@@ -478,7 +620,9 @@ mod tests {
             "UPDATE people SET note = 'security' WHERE id = 'w'",
         )
         .await;
-        save(&f.pool, "draft/r", "saved Riker").await.unwrap();
+        save(&f.pool, "draft/r", "saved Riker", nothing())
+            .await
+            .unwrap();
 
         assert_eq!(
             people(&f.pool).await,
@@ -502,7 +646,7 @@ mod tests {
         .await;
         sealed(&f.pool, "UPDATE people SET note = 'kept?' WHERE id = 'r'").await;
         sealed(&f.pool, "DELETE FROM people WHERE id = 'w'").await;
-        save(&f.pool, "draft/r", "saved").await.unwrap();
+        save(&f.pool, "draft/r", "saved", nothing()).await.unwrap();
 
         assert_eq!(people(&f.pool).await, [row("w", "Lt Worf", "y")]);
     }
@@ -521,10 +665,11 @@ mod tests {
             "UPDATE members SET photo = x'bb' WHERE group_id = 'away'",
         )
         .await;
-        save(&f.pool, "draft/r", "saved").await.unwrap();
+        save(&f.pool, "draft/r", "saved", nothing()).await.unwrap();
 
         let photos: Vec<(String, Vec<u8>)> =
-            sqlx::query_as("SELECT member_id, photo FROM members ORDER BY member_id")
+            test_sql!("SELECT member_id, photo FROM members ORDER BY member_id")
+                .query_as()
                 .fetch_all(&f.pool)
                 .await
                 .unwrap();
@@ -539,7 +684,10 @@ mod tests {
         let f = store().await;
         let before = head(&f.pool).await;
         cut(&f.pool, "draft/r").await.unwrap();
-        assert_eq!(save(&f.pool, "draft/r", "saved").await.unwrap(), None);
+        assert_eq!(
+            save(&f.pool, "draft/r", "saved", nothing()).await.unwrap(),
+            None
+        );
         assert_eq!(head(&f.pool).await, before);
         assert!(!exists(&f.pool, "draft/r").await.unwrap());
         sealed(&f.pool, "UPDATE people SET note = 'z' WHERE id = 'w'").await;
@@ -568,7 +716,8 @@ mod tests {
         assert!(!exists(&f.pool, "draft/r").await.unwrap());
         cut(&f.pool, "draft/r").await.unwrap();
         let mut on = OnDraft::enter(&f.pool, "draft/r").await.unwrap();
-        let name: String = sqlx::query_scalar("SELECT name FROM people WHERE id = 'r'")
+        let name: String = test_sql!("SELECT name FROM people WHERE id = 'r'")
+            .query_scalar()
             .fetch_one(on.conn())
             .await
             .unwrap();
@@ -583,7 +732,8 @@ mod tests {
         let f = store().await;
         cut(&f.pool, "draft/r").await.unwrap();
         drop(OnDraft::enter(&f.pool, "draft/r").await.unwrap());
-        let active: String = sqlx::query_scalar("SELECT active_branch()")
+        let active: String = test_sql!("SELECT active_branch()")
+            .query_scalar()
             .fetch_one(&f.pool)
             .await
             .unwrap();
@@ -591,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn every_name_in_the_settling_sql_is_quoted() {
+    fn every_name_in_the_resolving_sql_is_quoted() {
         let sql = draft_wins_sql("p", &[("id".into(), true), ("a\"b".into(), false)]);
         assert!(sql.iter().any(|s| s.contains("\"a\"\"b\"")), "{sql:?}");
         assert!(sql.iter().all(|s| !s.contains(" a\"b")), "{sql:?}");

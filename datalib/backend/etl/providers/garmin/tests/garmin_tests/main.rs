@@ -6,4 +6,5 @@ mod interrupt;
 mod playback_roundtrip;
 mod prune_gate;
 mod retry_and_stop;
+mod schema_change;
 mod upgrade;

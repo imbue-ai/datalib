@@ -1,0 +1,147 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Counts what every SQLite statement in a process does and logs the heavy
+# ones. Every binary that opens a store calls `install` at its start.
+rust_library(
+    name = "datalib_sql_work",
+    srcs = [
+        "src/budget.rs",
+        "src/census.rs",
+        "src/judge.rs",
+        "src/lib.rs",
+        "src/params.rs",
+        "src/recording.rs",
+        "src/rows_read.rs",
+        "src/running.rs",
+        "src/stmt.rs",
+        "src/totals.rs",
+    ],
+    crate_name = "datalib_sql_work",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/env:datalib_env",
+        "//datalib/backend/metrics:datalib_metrics",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:libsqlite3-sys",
+        "@datalib_crates//:serde",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:tracing-subscriber",
+    ],
+)
+
+rust_test(
+    name = "sql_work_unittests",
+    size = "small",
+    crate = ":datalib_sql_work",
+    edition = "2021",
+    deps = [
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "sql_work_hook_test",
+    size = "small",
+    srcs = ["tests/hook.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_sql_work",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:tracing-subscriber",
+    ],
+)
+
+rust_test(
+    name = "sql_work_census_test",
+    size = "small",
+    srcs = ["tests/census.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_sql_work",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "sql_work_recording_test",
+    size = "small",
+    srcs = ["tests/recording.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_sql_work",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "sql_work_rows_read_test",
+    size = "small",
+    srcs = ["tests/rows_read.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_sql_work",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:futures",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:tracing-subscriber",
+    ],
+)
+
+rust_test(
+    name = "sql_work_running_test",
+    size = "small",
+    srcs = ["tests/running.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_sql_work",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:tracing-subscriber",
+    ],
+)
+
+rust_test(
+    name = "sql_work_totals_test",
+    size = "small",
+    srcs = ["tests/totals.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_sql_work",
+        "//datalib/backend/pin:datalib_pin",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:tracing-subscriber",
+    ],
+)

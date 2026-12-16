@@ -16,11 +16,13 @@ export const CONFIG_MUTATING = [
   "wizard-select",
   "wizard-email",
   "wizard-slack",
-  // Writes the library's saved layout (system/ui-state/layout.json).
-  "containers",
-  // Folds the history of the render stores and the grid index.
-  "compact-history",
+  // Writes the library's saved tabs (system/ui-state/browser.json).
+  "browser",
+  // Collects every store, then folds the render stores' history.
+  "compact-library",
   // Links handles to contacts in the contacts app's store, on a root
   // that has the app (`contactsRoot` in playwright.config.ts).
   "contacts",
+  // Mutes problem rows, in a store under the root's `datalib_curated/`.
+  "problem-mutes",
 ] as const;

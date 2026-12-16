@@ -6,9 +6,9 @@ name = "Google Takeout"
 type = "google_takeout"
 
 [[steps]]
-group = "google_takeout"
-function = "ingest"
-command = "datalib-step"
+id = "google_takeout/ingest"
+command = "datalib-step run ingest google_takeout"
+network = "any"
 
 # Each Takeout is a complete snapshot of the products you ticked: a record a
 # newer export no longer holds leaves the mirror on the next sync. A product
@@ -30,21 +30,18 @@ youtube_watch_history = true       # every video you watched
 youtube_subscriptions = true       # the channels you subscribe to
 
 [[steps]]
-group = "google_takeout"
-function = "render_markdown"
-command = "datalib-step"
+id = "google_takeout/render_markdown"
+command = "datalib-step run render_markdown google_takeout"
+network = "any"
 inputs = ["google_takeout/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "google_takeout"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["google_takeout/render_markdown"]
-
-[[steps]]
-group = "google_takeout"
-function = "embed"
-command = "datalib-step"
-inputs = ["google_takeout/keyword_index"]
+id = "google_takeout/embed"
+command = "datalib-step run embed google_takeout"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

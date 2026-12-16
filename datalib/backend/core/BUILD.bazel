@@ -11,13 +11,15 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/app_schema:app_schema",
+        "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:thiserror",
-        "@datalib_crates//:tracing",
         "@datalib_crates//:uuid",
     ],
 )
@@ -28,6 +30,7 @@ rust_test(
     crate = ":datalib_core",
     edition = "2021",
     deps = [
+        "//datalib/backend/sql_work:datalib_sql_work",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tempfile",
     ],

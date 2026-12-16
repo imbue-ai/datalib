@@ -2,11 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnection, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection, Row};
 
 use datalib_etl::progress::Progress;
@@ -14,6 +13,7 @@ use datalib_etl::run_problems::RunProblems;
 use datalib_source_common::glob_match;
 
 use crate::plan::{self, ColumnSpec, KeyOrigin, SourceColumn, TableKind, TableSpec, UniqueIndex};
+use datalib_sql::{sql, sql_id, Sql};
 
 /// Schema alias the source catalog is ATTACHed under. Deliberately
 /// unlikely to collide with anything a user would name a database.
@@ -25,8 +25,8 @@ const SRC_SCHEMA: &str = "datalib_mirror_src";
 /// silent clobber of the store's own metadata.
 const RESERVED_TABLES: &[&str] = datalib_etl::doltlite_raw::SHARED_TABLES;
 
-/// Everything the engine needs. Built from a provider's config by its
-/// processor, or from flags by a standalone CLI.
+/// Everything the engine needs, built from a provider's config by its
+/// processor.
 #[derive(Debug, Clone)]
 pub struct MirrorOptions {
     /// The SQLite database to mirror (a `.lrcat` for Lightroom,
@@ -41,7 +41,8 @@ pub struct MirrorOptions {
     pub exclude_columns: Vec<String>,
     pub stable_key_columns: Vec<String>,
     pub primary_keys: BTreeMap<String, Vec<String>>,
-    /// Run `dolt_gc()` at the start of the run. See [`run`].
+    /// Run `dolt_gc()` at the start of the run. A collection that fails
+    /// is logged and the run goes on.
     pub gc: bool,
     /// Tables the provider keeps in the same store beside the mirror
     /// (whatsapp's media registry). Never dropped by the per-run
@@ -54,6 +55,88 @@ pub struct MirrorOptions {
     /// is the reason to mirror it; `lightroom/INGEST.md` § "A source that
     /// evicts" has the rules.
     pub append_only: bool,
+    /// Indexes the provider's render reads a mirrored table by, made
+    /// each time the table is filled.
+    pub indexes: &'static [MirrorIndex],
+}
+
+/// An index on a mirrored table, over columns that are not its key, so
+/// a render can read the rows of one parent (a chat's messages) without
+/// walking the table. The source's own indexes are not mirrored; a
+/// provider names the ones its render needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirrorIndex {
+    pub name: &'static str,
+    pub table: &'static str,
+    pub columns: &'static [&'static str],
+    /// For the key the source declared on a table the mirror keys on a
+    /// stable column (`Z_PK` beside `ZUUID`): the mirror then refuses a
+    /// row the source would, and a render joining by it finds one row.
+    pub unique: bool,
+}
+
+impl MirrorIndex {
+    pub fn create_sql(&self) -> String {
+        let columns: Vec<String> = self.columns.iter().map(|c| plan::quote_ident(c)).collect();
+        format!(
+            "CREATE {}INDEX IF NOT EXISTS {} ON {} ({})",
+            if self.unique { "UNIQUE " } else { "" },
+            plan::quote_ident(self.name),
+            plan::quote_ident(self.table),
+            columns.join(", ")
+        )
+    }
+}
+
+/// Makes each of `indexes` whose table the store holds. One on a table
+/// the store does not hold yet is made by the run that first mirrors it.
+pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[MirrorIndex]) -> Result<()> {
+    let held = plan::table_names(&mut *conn, "main").await?;
+    for index in indexes
+        .iter()
+        .filter(|ix| held.iter().any(|t| t == ix.table))
+    {
+        create_index(&mut *conn, index).await?;
+    }
+    Ok(())
+}
+
+async fn create_index(conn: &mut SqliteConnection, index: &MirrorIndex) -> Result<()> {
+    // Audited: the names are a provider's `&'static str`s, through
+    // `plan::quote_ident`.
+    Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.create_index"),
+        index.create_sql(),
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .with_context(|| format!("create index {} on {}", index.name, index.table))?;
+    Ok(())
+}
+
+/// Makes the indexes `indexes` names on `spec`'s table, which it has just
+/// filled; an index over a column the mirror leaves out is refused.
+async fn index_table(
+    conn: &mut SqliteConnection,
+    spec: &TableSpec,
+    indexes: &[MirrorIndex],
+) -> Result<()> {
+    for index in indexes.iter().filter(|ix| ix.table == spec.name) {
+        if let Some(missing) = index
+            .columns
+            .iter()
+            .find(|c| !spec.columns.iter().any(|col| col.name == **c))
+        {
+            bail!(
+                "index {} names column {missing:?} of table {:?}, which is not mirrored",
+                index.name,
+                spec.name
+            );
+        }
+        create_index(&mut *conn, index).await?;
+    }
+    Ok(())
 }
 
 impl MirrorOptions {
@@ -73,11 +156,17 @@ impl MirrorOptions {
             gc: false,
             sidecar_tables: Vec::new(),
             append_only: false,
+            indexes: &[],
         }
     }
 
+    /// Without case, as SQLite matches table names.
     fn is_kept(&self, name: &str) -> bool {
-        RESERVED_TABLES.contains(&name) || self.sidecar_tables.iter().any(|t| t == name)
+        RESERVED_TABLES
+            .iter()
+            .copied()
+            .chain(self.sidecar_tables.iter().map(String::as_str))
+            .any(|t| t.eq_ignore_ascii_case(name))
     }
 }
 
@@ -113,6 +202,29 @@ impl std::fmt::Display for NothingToMirror {
 }
 
 impl std::error::Error for NothingToMirror {}
+
+/// A source table named like one the store keeps for itself (`problems`,
+/// a provider's sidecar). Mirroring it would overwrite datalib's own
+/// rows, so [`run`] refuses before it drops anything.
+#[derive(Debug)]
+pub struct TableCollides {
+    pub source: PathBuf,
+    pub table: String,
+}
+
+impl std::fmt::Display for TableCollides {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (source, table) = (self.source.display(), &self.table);
+        write!(
+            f,
+            "{source} has a table {table:?}, which collides with a table the store keeps \
+             for itself, so the mirror keeps what it had; exclude it with \
+             exclude_tables = [{table:?}]"
+        )
+    }
+}
+
+impl std::error::Error for TableCollides {}
 
 /// What one mirror run did. Feeds the run summary and the tests.
 #[derive(Debug, Default, Clone)]
@@ -210,8 +322,7 @@ pub async fn snapshot(source: &Path) -> Result<Snapshot> {
 }
 
 async fn vacuum_into(source: &Path, dest: &Path) -> Result<()> {
-    let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", source.display()))
-        .with_context(|| format!("sqlite uri for {}", source.display()))?
+    let opts = datalib_sqlite_open::file(source)
         .read_only(true)
         .create_if_missing(false);
     let mut conn = SqliteConnection::connect_with(&opts)
@@ -223,10 +334,14 @@ async fn vacuum_into(source: &Path, dest: &Path) -> Result<()> {
     let literal = dest.display().to_string().replace('\'', "''");
     // Audited: `literal` is our own tempdir destination path with `'` doubled
     // for a SQL string literal, as the comment above explains.
-    let r = sqlx::query(sqlx::AssertSqlSafe(format!("VACUUM INTO '{literal}'")))
-        .execute(&mut conn)
-        .await
-        .with_context(|| format!("VACUUM INTO {}", dest.display()));
+    let r = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.vacuum_into_snapshot"),
+        format!("VACUUM INTO '{literal}'"),
+    )
+    .query()
+    .execute(&mut conn)
+    .await
+    .with_context(|| format!("VACUUM INTO {}", dest.display()));
     let _ = conn.close().await;
     r.map(|_| ())
 }
@@ -239,9 +354,7 @@ pub async fn open_mirror(db_path: &Path) -> Result<SqlitePool> {
 }
 
 pub async fn open_sqlite(path: &Path, create: bool) -> Result<SqlitePool> {
-    let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
-        .with_context(|| format!("sqlite uri for {}", path.display()))?
-        .create_if_missing(create);
+    let opts = datalib_sqlite_open::file(path).create_if_missing(create);
     SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
@@ -262,7 +375,11 @@ pub async fn run(
     if opts.gc {
         // Best-effort: a failed collection costs disk, not correctness,
         // and must not fail the backup.
-        match sqlx::query("SELECT dolt_gc()").execute(pool).await {
+        match sql!("etl.sqlite_mirror.collect_garbage", "SELECT dolt_gc()")
+            .query()
+            .execute(pool)
+            .await
+        {
             Ok(_) => tracing::info!("sqlite_mirror: collected unreachable chunks"),
             Err(e) => tracing::warn!(
                 error = %format!("{e:#}"),
@@ -290,10 +407,14 @@ pub async fn run(
     let literal = src_path.display().to_string().replace('\'', "''");
     // Audited: `literal` is the source path, `'`-escaped; the schema alias is
     // a const through `quote_ident`.
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "ATTACH DATABASE '{literal}' AS {}",
-        plan::quote_ident(SRC_SCHEMA)
-    )))
+    Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.attach_source"),
+        format!(
+            "ATTACH DATABASE '{literal}' AS {}",
+            plan::quote_ident(SRC_SCHEMA)
+        ),
+    )
+    .query()
     .execute(&mut *conn)
     .await
     .with_context(|| format!("attach source {}", src_path.display()))?;
@@ -302,10 +423,11 @@ pub async fn run(
 
     // Detach even on failure, so a retry on the same pooled connection
     // doesn't trip over a stale alias.
-    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DETACH DATABASE {}",
-        plan::quote_ident(SRC_SCHEMA)
-    )))
+    let _ = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.detach_source"),
+        format!("DETACH DATABASE {}", plan::quote_ident(SRC_SCHEMA)),
+    )
+    .query()
     .execute(&mut *conn)
     .await;
     drop(conn);
@@ -317,10 +439,11 @@ pub async fn run(
     Ok(stats)
 }
 
-/// [`run`] inside a download's problem collector: a source that is
-/// [`NothingToMirror`] leaves the mirror as it was and is a
-/// `phase:source` problem, so the run's seal publishes the problem rather
-/// than the step failing with nothing to show for it. `None` then.
+/// [`run`] inside a download's problem collector: a source it refuses —
+/// [`NothingToMirror`], [`TableCollides`] — leaves the mirror as it was
+/// and is a `phase:source` problem, so the run's seal publishes the
+/// problem rather than the step failing with nothing to show for it.
+/// `None` then.
 pub async fn run_or_report(
     pool: &SqlitePool,
     opts: &MirrorOptions,
@@ -329,7 +452,10 @@ pub async fn run_or_report(
 ) -> Result<Option<MirrorStats>> {
     match run(pool, opts, progress).await {
         Ok(stats) => Ok(Some(stats)),
-        Err(e) if e.downcast_ref::<NothingToMirror>().is_some() => {
+        Err(e)
+            if e.downcast_ref::<NothingToMirror>().is_some()
+                || e.downcast_ref::<TableCollides>().is_some() =>
+        {
             found.phase("source", format!("{e:#}"));
             Ok(None)
         }
@@ -369,7 +495,7 @@ async fn mirror_attached(
         check_append_keys(&mut *conn, &specs).await?;
         for spec in &specs {
             progress.set_message(&spec.name);
-            stats.rows += append_table(&mut *conn, spec).await?;
+            stats.rows += append_table(&mut *conn, spec, opts.indexes).await?;
             progress.inc(1);
         }
         progress.finish_and_clear();
@@ -393,7 +519,7 @@ async fn mirror_attached(
 
     for spec in &specs {
         progress.set_message(&spec.name);
-        stats.rows += rebuild_table(&mut *conn, spec).await?;
+        stats.rows += rebuild_table(&mut *conn, spec, opts.indexes).await?;
         progress.inc(1);
     }
     progress.finish_and_clear();
@@ -415,10 +541,11 @@ async fn build_specs(
             continue;
         }
         if opts.is_kept(&name) {
-            bail!(
-                "source table {name:?} collides with a table the store keeps for itself; \
-                 exclude it with exclude_tables = [{name:?}]"
-            );
+            return Err(TableCollides {
+                source: opts.source_path.clone(),
+                table: name,
+            }
+            .into());
         }
         if table.kind == TableKind::Shadow {
             stats.shadow_tables_skipped += 1;
@@ -493,12 +620,16 @@ async fn sole_index_key(
         .join(" OR ");
     // Audited: table and column names come out of the source's own schema
     // and go through `plan::quote_ident`; the schema alias is a const.
-    let sql = format!(
-        "SELECT EXISTS (SELECT 1 FROM {}.{} WHERE {any_null})",
-        plan::quote_ident(SRC_SCHEMA),
-        plan::quote_ident(table),
+    let sql = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.check_key_column_for_nulls"),
+        format!(
+            "SELECT EXISTS (SELECT 1 FROM {}.{} WHERE {any_null})",
+            plan::quote_ident(SRC_SCHEMA),
+            plan::quote_ident(table),
+        ),
     );
-    let has_nulls: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+    let has_nulls: bool = sql
+        .query_scalar()
         .fetch_one(&mut *conn)
         .await
         .with_context(|| format!("check {table}.{} for NULLs", only.name))?;
@@ -533,14 +664,18 @@ async fn verified_stable_columns(
         // Audited: table and column names come out of the source's own
         // schema and go through `plan::quote_ident`; the schema alias is
         // a const.
-        let sql = format!(
-            "SELECT COUNT(*) AS n, COUNT(DISTINCT {c}) AS distinct_n, COUNT({c}) AS non_null \
+        let sql = Sql::dynamic(
+            sql_id!("etl.sqlite_mirror.count_distinct_key_values"),
+            format!(
+                "SELECT COUNT(*) AS n, COUNT(DISTINCT {c}) AS distinct_n, COUNT({c}) AS non_null \
              FROM {s}.{t}",
-            c = plan::quote_ident(c),
-            s = plan::quote_ident(SRC_SCHEMA),
-            t = plan::quote_ident(table),
+                c = plan::quote_ident(c),
+                s = plan::quote_ident(SRC_SCHEMA),
+                t = plan::quote_ident(table),
+            ),
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let row = sql
+            .query()
             .fetch_one(&mut *conn)
             .await
             .with_context(|| format!("check stable key {table}.{c}"))?;
@@ -658,7 +793,11 @@ pub fn build_spec(
     })
 }
 
-async fn rebuild_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u64> {
+async fn rebuild_table(
+    conn: &mut SqliteConnection,
+    spec: &TableSpec,
+    indexes: &[MirrorIndex],
+) -> Result<u64> {
     let mut tx = conn
         .begin()
         .await
@@ -669,24 +808,37 @@ async fn rebuild_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<
     // double-quotes and escapes embedded quotes. Nothing else from the
     // catalog reaches these statements: column DEFAULTs, the one other
     // piece of SQL text `table_xinfo` reports, are not mirrored at all
-    // (see the `plan` module docs).
-    sqlx::query(sqlx::AssertSqlSafe(spec.create_ddl()))
-        .execute(&mut *tx)
-        .await
-        .with_context(|| format!("create mirror table {}", spec.name))?;
+    // (`ColumnSpec::decl` says why).
+    Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.rebuild_create_table"),
+        spec.create_ddl(),
+    )
+    .query()
+    .execute(&mut *tx)
+    .await
+    .with_context(|| format!("create mirror table {}", spec.name))?;
 
-    sqlx::query(sqlx::AssertSqlSafe(spec.copy_sql(SRC_SCHEMA)))
-        .execute(&mut *tx)
-        .await
-        .with_context(|| format!("copy rows into {}", spec.name))?;
+    Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.rebuild_copy_rows"),
+        spec.copy_sql(SRC_SCHEMA),
+    )
+    .query()
+    .execute(&mut *tx)
+    .await
+    .with_context(|| format!("copy rows into {}", spec.name))?;
+    index_table(&mut tx, spec, indexes).await?;
 
     // Count from the table rather than trusting `rows_affected` on an
     // `INSERT … SELECT`: it is the number the summary reports and the
     // tests assert, so it should be read back from what actually landed.
-    let n: i64 = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) AS n FROM main.{}",
-        plan::quote_ident(&spec.name)
-    )))
+    let n: i64 = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.rebuild_count_rows"),
+        format!(
+            "SELECT COUNT(*) AS n FROM main.{}",
+            plan::quote_ident(&spec.name)
+        ),
+    )
+    .query()
     .fetch_one(&mut *tx)
     .await
     .with_context(|| format!("count rows in {}", spec.name))?
@@ -723,7 +875,11 @@ async fn check_append_keys(conn: &mut SqliteConnection, specs: &[TableSpec]) -> 
 
 /// Upsert the source's rows into the mirror's table; returns the rows the
 /// table holds.
-async fn append_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u64> {
+async fn append_table(
+    conn: &mut SqliteConnection,
+    spec: &TableSpec,
+    indexes: &[MirrorIndex],
+) -> Result<u64> {
     let held = plan::table_columns(&mut *conn, "main", &spec.name).await?;
     let mut tx = conn
         .begin()
@@ -733,10 +889,14 @@ async fn append_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u
     // of the source's or the mirror's own schema and go through
     // `plan::quote_ident`, declared types too, inside `decl()`.
     if held.is_empty() {
-        sqlx::query(sqlx::AssertSqlSafe(spec.create_ddl()))
-            .execute(&mut *tx)
-            .await
-            .with_context(|| format!("create mirror table {}", spec.name))?;
+        Sql::dynamic(
+            sql_id!("etl.sqlite_mirror.append_create_table"),
+            spec.create_ddl(),
+        )
+        .query()
+        .execute(&mut *tx)
+        .await
+        .with_context(|| format!("create mirror table {}", spec.name))?;
     }
     let gained = spec
         .columns
@@ -750,11 +910,15 @@ async fn append_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u
             not_null: false,
             ..col.clone()
         };
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "ALTER TABLE main.{} ADD COLUMN {}",
-            plan::quote_ident(&spec.name),
-            added.decl()
-        )))
+        Sql::dynamic(
+            sql_id!("etl.sqlite_mirror.append_add_column"),
+            format!(
+                "ALTER TABLE main.{} ADD COLUMN {}",
+                plan::quote_ident(&spec.name),
+                added.decl()
+            ),
+        )
+        .query()
         .execute(&mut *tx)
         .await
         .with_context(|| format!("add column {} to {}", col.name, spec.name))?;
@@ -762,19 +926,27 @@ async fn append_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u
     // A keyed table replaces each row by its key, so an edit is a
     // modification. A keyless one has nothing to match an edited row by,
     // so it adds the rows it does not hold whole and keeps both versions.
-    let sql = if spec.pk.is_empty() {
-        spec.copy_new_sql(SRC_SCHEMA)
-    } else {
-        spec.upsert_sql(SRC_SCHEMA)
-    };
-    sqlx::query(sqlx::AssertSqlSafe(sql))
+    let sql = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.append_upsert_rows"),
+        if spec.pk.is_empty() {
+            spec.copy_new_sql(SRC_SCHEMA)
+        } else {
+            spec.upsert_sql(SRC_SCHEMA)
+        },
+    );
+    sql.query()
         .execute(&mut *tx)
         .await
         .with_context(|| format!("append rows into {}", spec.name))?;
-    let n: i64 = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) AS n FROM main.{}",
-        plan::quote_ident(&spec.name)
-    )))
+    index_table(&mut tx, spec, indexes).await?;
+    let n: i64 = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.append_count_rows"),
+        format!(
+            "SELECT COUNT(*) AS n FROM main.{}",
+            plan::quote_ident(&spec.name)
+        ),
+    )
+    .query()
     .fetch_one(&mut *tx)
     .await
     .with_context(|| format!("count rows in {}", spec.name))?
@@ -796,10 +968,11 @@ async fn drop_all_mirror_tables(
         if opts.is_kept(&name) {
             continue;
         }
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DROP TABLE IF EXISTS main.{}",
-            plan::quote_ident(&name)
-        )))
+        Sql::dynamic(
+            sql_id!("etl.sqlite_mirror.drop_mirror_table"),
+            format!("DROP TABLE IF EXISTS main.{}", plan::quote_ident(&name)),
+        )
+        .query()
         .execute(&mut *tx)
         .await
         .with_context(|| format!("drop mirror table {name}"))?;
@@ -838,6 +1011,27 @@ mod tests {
             stable_key_columns: vec!["id_global".into()],
             ..MirrorOptions::new("/dev/null")
         }
+    }
+
+    /// SQLite matches table names without case, so a source table named
+    /// `Problems` is the store's own `problems`; in append-only mode its
+    /// rows were upserted into it.
+    #[test]
+    fn a_kept_table_is_kept_in_any_case() {
+        let o = MirrorOptions {
+            sidecar_tables: vec!["ingested_files".into()],
+            ..opts()
+        };
+        for name in [
+            "problems",
+            "Problems",
+            "SYNC_RUNS",
+            "_DataLib_Meta",
+            "Ingested_Files",
+        ] {
+            assert!(o.is_kept(name), "{name}");
+        }
+        assert!(!o.is_kept("photos"));
     }
 
     fn unique(column: &str) -> KeyCandidates {

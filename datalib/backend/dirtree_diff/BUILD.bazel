@@ -13,6 +13,8 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/pin:datalib_pin",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
@@ -21,7 +23,7 @@ rust_library(
     ],
 )
 
-# `datalib-dirtree-diff` once staged by `//datalib/backend:bin`.
+# `datalib-dirtree-diff` in the README; not in a release.
 rust_binary(
     name = "dirtree_diff",
     srcs = ["src/bin/dirtree_diff.rs"],
@@ -67,8 +69,11 @@ rust_test(
     crate_root = "tests/dirtree_diff_tests/main.rs",
     edition = "2021",
     deps = [
-        "//datalib/backend/etl/providers/fsindex:datalib_etl_fsindex",
+        "//datalib/backend/etl/providers/file_inventory:datalib_etl_file_inventory",
         ":datalib_dirtree_diff",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/store_meta:datalib_store_meta",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:hex",
         "@datalib_crates//:serde_json",
@@ -86,14 +91,14 @@ sh_test(
     srcs = ["recipe_test.sh"],
     args = [
         "$(rootpath README.md)",
-        "$(rootpath //datalib/backend/etl/providers/fsindex:fsindex)",
+        "$(rootpath //datalib/backend/etl/providers/file_inventory:file_inventory)",
         "$(rootpath :dirtree_diff)",
         "$(rootpath //third-party/doltlite:doltlite)",
     ],
     data = [
         "README.md",
         ":dirtree_diff",
-        "//datalib/backend/etl/providers/fsindex:fsindex",
+        "//datalib/backend/etl/providers/file_inventory:file_inventory",
         "//third-party/doltlite:doltlite",
     ],
 )

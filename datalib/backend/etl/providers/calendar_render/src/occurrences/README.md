@@ -2,9 +2,8 @@
 
 The raw store keeps what the service sends: a series once, with its
 repeat rule, and each occurrence somebody moved, edited or cancelled as
-a row (Google) or a `VEVENT` (CalDAV, `.ics`) of its own. The rendered
-pages keep it that way (`calendar-common/README.md`). What a person or
-an agent usually asks — *what is on my calendar next week* — needs the
+a row (Google) or a `VEVENT` (CalDAV, `.ics`) of its own. What a person or
+an agent usually asks, *what is on my calendar next week*, needs the
 other shape: one row per occurrence, the way Google's
 `events.list?singleEvents=true&timeMin=…&timeMax=…` answers. The
 `render_occurrences` step writes that shape.
@@ -13,23 +12,30 @@ other shape: one row per occurrence, the way Google's
 
 ```toml
 [[steps]]
-group = "calendar"
-function = "render_occurrences"
+id = "calendar/render_occurrences"
+command = "datalib-step run render_occurrences calendar"
+network = "any"
 inputs = ["calendar/ingest"]
+reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 ```
 
-It lists every occurrence that overlaps the window from midnight UTC
-`days_back` days before the run's day (`DATALIB_DAG_NOW`) to the end of
-the day `days_ahead` after it, and replaces whatever the store held.
-Whole days, so two runs on one day write the same rows.
+It lists every occurrence from the first there is to the end of the day
+`days_ahead` after the run's day (`DATALIB_DAG_NOW`), and replaces
+whatever the store held. Whole days, so two runs on one day write the
+same rows. A `days_back` cuts the past at midnight UTC that many days
+before the run's day, keeping an occurrence that was still going then.
 
-**The window moves when the step runs**, and like every derived step it
-runs when what it reads moves: when `ingest` stored something new. A
-calendar nobody touches for a week keeps last week's window. Read
+The past is listed whole because it costs little: on a work calendar of
+4,000 events, 6,000 rows and 17 MB rather than 1,700 and 5 MB, in the
+same two seconds. The future needs an end, since a series may have none.
+
+**The last day moves when the step runs**, and like every derived step
+it runs when what it reads moves: when `ingest` stored something new. A
+calendar nobody touches for a week ends where it did last week. Read
 `occurrences_window` to know which days the rows cover.
 
 ## The store
@@ -38,7 +44,7 @@ calendar nobody touches for a week keeps last week's window. Read
 `datalib-doltlite -readonly` like every store. Its three tables
 (`occurrences`, `occurrences_window`, `unlisted`) and every column are
 in [`raw_stores.md`](../../../../../../../docs/user/raw_stores.md)
-§ "A calendar's occurrences", the guide the release ships.
+§ "A calendar's occurrences".
 
 A Google `payload` writes its `dateTime`s in the calendar's zone, as
 Google's own listing does; the `start_time` columns use the event's
@@ -62,8 +68,9 @@ names what comes out. The traps it handles, each with a test:
   `EXDATE;TZID=…` lines in `recurrence`, all take out the same date.
 - **Changed occurrences.** A moved or edited one replaces the date it
   came from and is listed where it went, in or out of the window; a
-  cancelled one takes its date away. An invitation to one occurrence of
-  a series the calendar does not hold is listed alone.
+  cancelled one takes its date away. An occurrence of a series the
+  calendar does not hold, an invitation to one date or one still
+  confirmed after its series was cancelled, is listed alone.
 - **Google's split series.** "This and following" ends the old series
   with an `UNTIL` and starts `<id>_R<start>`; its occurrences, and the
   rows that change them, are `<id>_<start>Z`, without the `_R…`.

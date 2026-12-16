@@ -1,0 +1,62 @@
+# Keeping what you deleted upstream
+
+By default a sync copies deletions: a conversation you delete on
+claude.ai disappears from your Datalib copy on the next sync, and
+stays only in the store's doltlite history. A source that offers `when_deleted_upstream` lets you choose
+the other way:
+
+```toml
+[steps.params]
+when_deleted_upstream = "keep_local_copy"   # default: "delete_local_copy"
+```
+
+With `"keep_local_copy"` the copy here stays as it was last fetched,
+like any other record, after the original is deleted upstream. Check the
+copy before deleting anything upstream: open a few long conversations in
+the app, with their attachments.
+
+## Why someone wants this
+
+A person may delete their conversations from claude.ai or chatgpt.com,
+so that a company that is later sold or goes bankrupt does not hold
+them, once they trust their local copy. With the default, the next sync
+would delete that copy too. Once a record is gone upstream the local
+copy is the only one and cannot be fetched again, so a change here that
+deletes a kept record loses it for good.
+
+## What it covers
+
+- **A record upstream no longer lists stays.** That is a conversation a
+  complete listing leaves out, or one a newer export no longer holds.
+  The run's summary counts them every run (`kept_deleted_upstream=N`),
+  and the log has a `kept_deleted_upstream` line naming the collection.
+- **An edit upstream still replaces the copy.** A conversation that is
+  still there but changed is fetched again and written over the old
+  copy, as always; the old version is in the store's history.
+- **Bookkeeping with nothing in it still goes.** Claude's stubs (a
+  conversation every fetch of which failed, so we hold no content) are
+  deleted when no listing names them, whatever this says.
+- **Turning it back to `"delete_local_copy"`** deletes, on the next
+  complete listing, everything that was kept.
+
+## Which sources offer it
+
+`claude` and `chatgpt`, for both the `api` and `export` methods. Any
+other source refuses the key at load, so it cannot be set somewhere it
+would be silently ignored.
+
+## Adding it to another source
+
+1. Add `when_deleted_upstream: WhenDeletedUpstream` (from
+   `datalib_source_common`, `#[serde(default)]`) to the provider's
+   config struct, and carry it to the download.
+2. Where the download deletes what upstream stopped listing, call
+   `datalib_etl::prune::follow_deletions_in_tx` instead of
+   `prune_scope_in_tx`. It returns what it `deleted` (delete those
+   records' edges, as after `prune_scope_in_tx`) and what it `kept`
+   (count them in the run summary and pass the count to
+   `prune::record_kept`).
+3. Add a test that a record upstream drops is kept, and that switching
+   back deletes it.
+4. Name the source in the list above, and offer the choice in its
+   wizard entry (`datalib/ui/src/config/catalog.ts`).

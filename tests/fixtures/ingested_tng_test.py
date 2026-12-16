@@ -10,7 +10,7 @@ data root and asserts on what actually landed in the doltlite stores:
          must be IDENTICAL to run 1 (re-running must not duplicate or
          drop rows), signal's cursor must be untouched, and the
          `signal_snapshot_already_ingested` event must be emitted.
-  Run 3: `--reset` every raw store, then sync — the cursor row is wiped
+  Run 3: `reset` every raw store, then sync — the cursor row is wiped
          and signal re-ingests, so the event must NOT be emitted; the
          store must then converge back to exactly the same contents.
 
@@ -44,8 +44,9 @@ import subprocess
 import sys
 import tomllib
 import unittest
+import urllib.parse
 import uuid as uuidlib
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Bazel runfiles layout: under bzlmod, the workspace dir is `_main`.
@@ -56,9 +57,9 @@ _BAZEL_WORKSPACE_DIR = "_main"
 # providers/signal/src/ingest/mod.rs.
 EV_SIGNAL_ALREADY_INGESTED = "signal_snapshot_already_ingested"
 
-# Providers that must appear in `grid_rows` after a full fixture run.
+# Providers that must appear in `datalib_nodes` after a full fixture run.
 #
-# These are `grid_rows.provider` values, which are provider *types* and
+# These are `datalib_nodes.provider` values, which are provider *types* and
 # so don't always match the DAG step names (the carddav source reports
 # `contacts`, and every email mode — JMAP, Gmail API, mbox — reports
 # `email`).
@@ -70,7 +71,7 @@ EV_SIGNAL_ALREADY_INGESTED = "signal_snapshot_already_ingested"
 # moved to `project_full_path`, so it silently produced nothing for
 # three months. A source that stops producing rows should fail here,
 # not disappear quietly.
-# Providers still minting `grid_rows.uuid` values that are not UUIDs.
+# Providers still minting `datalib_nodes.uuid` values that are not UUIDs.
 #
 # Empty, and it must stay that way. It held `claude` and `chatgpt`,
 # the two that passed an upstream id through verbatim (or lightly
@@ -82,7 +83,7 @@ EV_SIGNAL_ALREADY_INGESTED = "signal_snapshot_already_ingested"
 #
 # Kept as an empty allowlist rather than deleted so the assertion below
 # stays an exact-set comparison: a provider that starts leaking an
-# upstream id into `grid_rows.uuid` fails here by name, and adding it
+# upstream id into `datalib_nodes.uuid` fails here by name, and adding it
 # to this set is a deliberate act someone has to justify in review
 # rather than a silent drift.
 NON_UUID_PK_PROVIDERS: frozenset[str] = frozenset()
@@ -123,14 +124,13 @@ MAX_STAMP_MS = (1 << 48) - 1
 # saved place with no date; the files no feed reads; and what the
 # account's Chat membership says of a space.
 #
-# A fetch row about an attachment names the grid row of what owns it,
-# so the screen can open it: the conversation for claude (minted from
-# the raw key), the message for Takeout (looked up by its upstream id,
-# since the message's uuid carries a date the raw key does not).
+# A fetch row names only the raw record its download held, in the
+# download's own store; render says which node that record belongs
+# to (`entity_items`), and the reader links the two when it reads them.
 POISONED_PROBLEM = (
     "6df47df9-b6ad-5372-942e-5db5e4d068bb"  # problem_uuid
     "|warning|parse|markdown"
-    "|00000000-0000-8fda-8a1d-506771450366"  # the conversation's markdown_uuid
+    "|00000000-0000-8fda-8a1d-506771450366"  # the conversation's document_uuid
     # The reply's item uuid. Its `created_at` would not parse, so the
     # item inherited the previous message's stamp — which is what the
     # id's leading bits carry.
@@ -142,8 +142,7 @@ CLAUDE_ATTACHMENT_WITHOUT_BYTES = (
     "|error|fetch|entity"
     "|claude_attachments:c0000004-1701-4d00-8000-00000000c004"
     "#f0000001-1701-4d00-8000-0000000f0001"
-    "|00000000-0000-89b3-8bed-0eecc97d45ce"  # conversation c0000004's row
-    "||fetch_failed|no recorded response: GET https://claude.ai/api/organizations"
+    "|||fetch_failed|no recorded response: GET https://claude.ai/api/organizations"
     "/0aa00000-1701-4d00-8000-0000000000aa/files/f0000001-1701-4d00-8000-0000000f0001/contents"
 )
 FACEBOOK_VIDEO_NOT_IN_EXPORT = (
@@ -151,28 +150,37 @@ FACEBOOK_VIDEO_NOT_IN_EXPORT = (
     "|warning|fetch|entity"
     "|media_blobs:459de207-00ca-5ade-a05e-095a6835da4d"
     "#your_facebook_activity/posts/media/videos/600000000000001.mp4"
-    "|||not_found|media file not in the export: No such file or directory (os error 2)"
+    "|||not_found|media file not in the export"
 )
 # Facebook's render reports every field it leaves unread, by its shape
 # alone, on the document and at the item's section, so a run over a real
-# export says what it left out (INGEST.md §"What render reports").
+# export says what it left out (facebook_render/TRANSLATE.md §"Problems").
 FACEBOOK_CALL_DURATION_UNREAD = (
-    "01212325-894c-5374-87de-1d1815eeceb2"
+    "7bda7474-935d-53d5-8ee0-9202b4093c5c"
     "|warning|parse|markdown"
-    "|00000000-0000-83cd-81f6-03463a36a7ff"  # Riker's conversation, 2369
+    "|00000000-0000-8c82-8a32-5b80abc87553"  # Riker's conversation
     "|0b75aa8d-8300-8a42-b652-9507008d5441"  # the video-chat message
     "|call_duration|uncovered_type|int"
 )
-FACEBOOK_TEN_FORWARD = "00000000-0000-8c0a-a597-b3f178ded27c"  # its 2369 document
+# Both photos of one of his messages carry a key the render does not read:
+# one problem, found twice.
+FACEBOOK_PHOTOS_BACKUP_UNREAD = (
+    "fe43f467-e8ec-5d00-960a-e8f681ab7e97"
+    "|warning|parse|markdown"
+    "|00000000-0000-8c82-8a32-5b80abc87553"  # Riker's conversation
+    "|0b75aa88-04c0-89b5-a659-bd6a070a5dd7"  # the message with two photos
+    "|backup_uri|uncovered_type|2 times: string(44 chars)"
+)
+FACEBOOK_TEN_FORWARD = "00000000-0000-8ef0-a5ad-33a9d1bb3c0b"  # its document
 FACEBOOK_SENDER_WHO_LEFT = (
-    "bc107a95-a158-587e-85e2-16d746246397"
+    "4351998a-60ae-52f5-a8d4-3721f9bb495c"
     f"|info|parse|markdown|{FACEBOOK_TEN_FORWARD}"
     "|0b75aab9-7500-8649-a7c9-bcf2a91acd15"  # Wesley's message
     "|sender_name|noted|a sender the conversation's participants do not list "
     "(left the conversation?)"
 )
 FACEBOOK_DELETED_ACCOUNTS_TOGETHER = (
-    "cf96cab7-5e94-5468-8b3f-5b53932267da"
+    "0cee67d6-5f70-5431-b534-070a8a93ecec"
     f"|info|parse|markdown|{FACEBOOK_TEN_FORWARD}"
     "|0b75aab3-f6c0-82ed-9976-ca875cebaeb6"  # the conversation's first message
     "|participants|noted|3 deleted accounts among 7 participants; "
@@ -193,11 +201,84 @@ FACEBOOK_GROUP_LEFT_SINCE = (
     "|0b754b28-2000-83b2-9916-69a95bb3c612"
     "|title|noted|a group post whose group the membership file does not name"
 )
+# Tables each export holds that no feed reads, one row a source.
+FACEBOOK_TABLES_NOT_READ = (
+    "0062f189-273d-5e65-99f6-8209086dad23|info|render|entity|unrendered_tables:all|||"
+    "deliberate_loss|Stored and not searchable, 3 rows in table(s): "
+    "ads_information_story_views_in_past_7_days, "
+    "logged_information_search_your_search_history, "
+    "your_facebook_activity_posts_your_videos"
+)
+# The TNG ride's activity file is not a FIT file, so `render_time_series`
+# leaves its time series out and keeps a warning in its own store, which
+# `unified_grid_and_search_index` copies into the index under the step's own stage.
+GARMIN_RIDE_WITH_NO_FIT = (
+    "5692ad7c-fce5-54e6-96af-eb91974cbf89|warning|time_series|entity|17010414002"
+    "|0b75b6c5-de60-825f-9377-d4c871ea50f0||render_failed|no .FIT signature"
+)
+PDFS_WITH_NO_TEXT = (
+    "367437b3-10b1-5533-b0b8-4e053e6b1f50|warning|fetch|entity|"
+    "skipped:documents_without_text:d87ed6ee29c701a9|||deliberate_loss|"
+    "2 PDFs are not searchable, with no text we can read (no OCR yet, or fonts "
+    "that do not decode). One is holodeck/scanned_blueprint.pdf"
+)
 PDF_THAT_WILL_NOT_IDENTIFY = (
-    "7b765789-41e7-536c-9392-2facf510901a"
+    "e34ff8cb-e1ee-5d43-830a-1c652ae990a2"
     "|error|fetch|entity"
-    "|record:pdf_paths:holodeck/corrupt.pdf"
+    "|pdf_paths:holodeck/corrupt.pdf"
     "|||fetch_failed|classify: Invalid PDF structure"
+)
+# The TNG backup keeps the message row of a photo deleted off the phone;
+# the other attachments resolve and say nothing.
+WHATSAPP_PHOTO_NOT_IN_BACKUP = (
+    "4a7fcf9d-734b-5848-8e07-f0cd6bcd7491"
+    "|warning|parse|markdown"
+    "|00000000-0000-8d08-85b0-d2533cc3a460"
+    "|0b50e817-2480-8dbf-8855-78fecef33dc9"  # message TNG0013
+    "|attachment|fetch_failed|Media/WhatsApp Images/holodeck-poker-night.jpg"
+    " is not among the media files the backup holds"
+)
+# Worf's message of a type the render does not know, with no text: a
+# system line in the chat, and this row.
+WHATSAPP_TYPE_NOT_DRAWN = (
+    "ae76f3d0-fc3d-5122-8a45-66261f6f58a6"
+    "|warning|parse|markdown"
+    "|00000000-0000-8b1c-9241-3a10a9e8b6d0"
+    "|0b50e820-4c40-8003-9028-7c0d756b4da2"  # message TNG0024
+    "|message_type|uncovered_type"
+    "|message_type 87 with no text, which render does not know how to draw"
+)
+# A system notice in a chat the backup no longer has (TNG0027): nowhere
+# to show it, so it is dropped, and this info row says so.
+WHATSAPP_NOTICE_WITHOUT_CHAT = (
+    "789d712d-d134-586e-90dc-c64a7db41665"
+    "|info|parse|entity|message:27|||deliberate_loss"
+    "|a system notice in chat_row_id 999, which the backup no longer has"
+)
+# The parts of Slack messages the fixture holds that the render does not
+# draw: the away team's call, the roster's input box and Worf's
+# attachment of buttons alone. Each one's document says so.
+SLACK_CALL_NOT_SHOWN = (
+    "1860e56d-3cbf-504d-ab0b-df061b1bfe4a"
+    "|info|parse|markdown"
+    "|00000000-0000-80d6-b5a5-2617d0679dab"
+    "|0b7698ff-2340-8846-8c6a-4796fd32ae08"
+    "|blocks|uncovered_type|1 message here holds what is not shown: call block"
+)
+SLACK_INPUT_NOT_SHOWN = (
+    "422b80c3-339a-535d-9e2e-b6ec591efab5"
+    "|info|parse|markdown"
+    "|00000000-0000-8ac1-a181-7b8e737cbd85"
+    "|0b7698ff-1788-803e-99f1-66c2a1e051e2"
+    "|blocks|uncovered_type|1 message here holds what is not shown: input block"
+)
+SLACK_BUTTONS_NOT_SHOWN = (
+    "99912abf-ac81-583b-86fb-b024266b1050"
+    "|info|parse|markdown"
+    "|00000000-0000-8d9c-9316-43944fcd9e60"
+    "|0b7698ff-1f58-8154-ac8f-29f1f51d27f8"
+    "|attachments|uncovered_type"
+    "|1 message here holds what is not shown: attachment with nothing to show"
 )
 TAKEOUT_POST_NOT_A_VIDEO = (
     "50d82e65-dc5d-522f-afdd-0ded04b3d8f0"
@@ -206,11 +287,18 @@ TAKEOUT_POST_NOT_A_VIDEO = (
     "||videoUrl|deliberate_loss|www.youtube.com/post"
 )
 TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
-    "c662c0a8-aa0a-5a9c-a618-a9f36e2d47d5"
+    "4cb0e56c-1c2a-5434-99d0-ae3c9838b39e"
     "|warning|fetch|entity"
-    "|chat_attachments:TNG-BRIDGE/T2/T2#risa-shore-leave.png"
-    "|0195683a-d140-87f9-bdf6-234da6d6880c"  # Riker's message
-    "||not_found|<name>.png is not in the export"
+    "|chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/risa-shore-leave.png"
+    "|||not_found|<name>.png is not in the export"
+)
+# A Chat attachment named with no extension, which Google wrote as two
+# numbered files; which one it is is not guessed.
+TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS = (
+    "b970298b-1c51-5e25-85cb-0c8e22d9dffc"
+    "|warning|fetch|entity"
+    "|chat_attachments:TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan"
+    "|||not_found|<name> could be any of 2 files in the export"
 )
 # Every kind of file no feed reads is a row, named by the shape of its
 # path: a warning where nothing reads it, a note where it is left out on
@@ -259,14 +347,14 @@ TAKEOUT_UNREAD_FILES = [
 # `Comment`: a note on the review and on the saved place, not text.
 TAKEOUT_NO_LOCATION_NOTES = [
     (
-        "46f72732-7bb5-57ca-abfc-f0926e0cea9a|info|parse|markdown"
-        "|00000000-0000-8274-a762-150808777b86"
+        "42bdbe92-e618-52c7-b981-842c32d5c701|info|parse|markdown"
+        "|00000000-0000-84b4-80af-50ab120b27f4"
         "|019d7bfb-e900-8689-b06f-03ee09f0819c"
         "|Comment|noted|Google has no location for this place"
     ),
     (
-        "53e76917-0f9b-58fc-838c-8561c5681fda|info|parse|markdown"
-        "|00000000-0000-8274-a762-150808777b86"
+        "6c79e982-d90c-5ced-b21c-6f1af19ff4f6|info|parse|markdown"
+        "|00000000-0000-84b4-80af-50ab120b27f4"
         "|019ca869-5000-8c1e-8c4a-e9f5104df6a9"
         "|Comment|noted|Google has no location for this place"
     ),
@@ -275,15 +363,15 @@ TAKEOUT_NO_LOCATION_NOTES = [
 # noted on its first message.
 TAKEOUT_CHAT_SPACE_NOTES = [
     (
-        "d745bedd-c4b4-5df8-b5ec-0df96f05d97c|info|parse|markdown"
-        "|00000000-0000-82fb-8e25-f16025ef745f"
+        "51769ff0-5881-5d20-ab49-fc6aa76b8e52|info|parse|markdown"
+        "|00000000-0000-8e5f-8eb1-967f63ffb4eb"
         "|019573e8-ee00-8ccc-bca0-7b369a4046d2"
         "|membership_state|noted"
         "|the account's membership of this conversation is MEMBER_NOT_A_MEMBER"
     ),
     (
-        "e19f9822-c282-5fdf-a54d-8592f38d60e6|info|parse|markdown"
-        "|00000000-0000-82fb-8e25-f16025ef745f"
+        "46197332-6763-5662-989b-93a88c804f68|info|parse|markdown"
+        "|00000000-0000-8e5f-8eb1-967f63ffb4eb"
         "|019573e8-ee00-8ccc-bca0-7b369a4046d2"
         "|starred_group_id|noted|the account starred this conversation"
     ),
@@ -294,24 +382,147 @@ TAKEOUT_SAVED_PLACE_WITHOUT_KEY = (
     "|skipped:maps_saved_places:17f4280e0ea1d5c3"
     "||date|no_identity|"
 )
+# Discord's 404 for a file, a file over the fixture's 1 MB limit, a server
+# the config names and the account is not in, and Q's message of a type no
+# build knows.
+DISCORD_FILE_GONE = (
+    "3ebf1167-47eb-5e00-a32a-0cbec4cd3e45"
+    "|error|fetch|entity|discord_attachments"
+    ":1224633672007681701#01235186960302081702#1235186960302081701"
+    "|||fetch_failed|HTTP 404"
+)
+DISCORD_FILE_TOO_LARGE = (
+    "e2bcbf56-056b-5eea-9842-2bc44dc59d7e"
+    "|warning|fetch|entity|discord_attachments"
+    ":1224633672007681701#01235186456985601702#1235186456985601701"
+    "|||over_size_limit|size 48000000 > limit 1000000"
+)
+DISCORD_NOT_IN_SERVER = (
+    "c5746f44-4125-50f8-bcc1-b776bb1cb088"
+    "|warning|fetch|entity|config:servers:Deep Space Nine"
+    "||servers|not_found|the account is in no such server; it is in: "
+    "USS Enterprise, Starfleet Academy, Ferengi Commerce Authority"
+)
+DISCORD_UNKNOWN_TYPE = (
+    "c729c0ca-afe2-5cbc-b707-8f13abf2c2fa"
+    "|info|parse|markdown"
+    "|00000000-0000-88dc-9673-98f058735e2a"  # the Enterprise's #bridge
+    "|018f38d6-eac0-8bbe-8261-cb05b68e8f33"
+    "|type|uncovered_type|a message of type 99, shown as its text alone"
+)
+NOTE_NOT_UTF8 = (
+    "5f31f72e-81b3-586c-8d7c-83ba9aa903d9"
+    "|warning|fetch|entity|ingested_files:markdown/files:Sickbay/Medical log.md"
+    "||text|coercion_failed"
+    "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
+)
+# Riker's away-team deck shows two images linked from a host that is not
+# Google's: the download leaves them out by its `google_hosts_only` rule,
+# one row for the two, and the deck lacks both.
+DRIVE_DECK = "00000000-0000-82ba-9f1d-9e3d360751f4"
+DRIVE_IMAGES_LEFT_OUT = (
+    "411dd45a-21a1-57c8-b325-e2cff6a35f85"
+    "|warning|fetch|entity|files:1RikerAwayTeamBriefing"
+    "|||deliberate_loss|2 times: "
+    "https://holodeck.example/p2_bandi.png; https://holodeck.example/p2_tunnels.png"
+)
+# Each is a problem of its own, on the slide it is missing from.
+DRIVE_SECOND_SLIDE = "00000000-0000-88fd-b596-80c647a4bac4"
+DRIVE_IMAGES_MISSING = [
+    (
+        "97d0f089-3893-5acd-b984-7e9aea359c20"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The Bandi city, simulated"
+    ),
+    (
+        "341ff42a-457e-5b05-8a31-1afa4bd87fc0"
+        f"|warning|render|markdown|{DRIVE_DECK}|{DRIVE_SECOND_SLIDE}"
+        "|image|blob_missing|The tunnels below it, simulated"
+    ),
+]
+# The Klingon reception is on three calendars, and the second and third
+# copies each say something else: a problem for each.
+CALENDAR_COPIES_DIFFER = [
+    f"{problem}|info|parse|markdown|00000000-0000-8809-b2d8-95faeb21f0ec"
+    f"|||deliberate_loss|{calendar} holds this event too, and its copy says "
+    "something else; that copy is not shown"
+    for problem, calendar in [
+        ("9656b856-c7a3-5052-9b35-b2cd9b39b59c", "Engineering"),
+        ("4a80dff0-88a3-5fd7-9ee9-eeb36f3d7080", "Ten Forward"),
+    ]
+]
+# What each problem a download found is filed under
+# (`IngestedTngTest._problem_nodes`).
+EXPECTED_DOWNLOAD_FILINGS = {
+    "claude-api": [
+        "error|Chat|Tricorder Image Diagnostic|c0000004-1701-4d00-8000-00000000c004"
+    ],
+    "discord": [
+        "error|Discord Message||1235186960302081702",
+        "warning|Discord Message||1235186456985601702",
+        "warning|Step|discord/ingest|",
+    ],
+    # A feed the render does not draw, so its source holds it.
+    "facebook": ["warning|Source Data|facebook|"],
+    "google-drive": ["warning|Google Slides|Away team briefing|1RikerAwayTeamBriefing"],
+    "google-takeout": [
+        "error|Source Data|google-takeout|",
+        "warning|Google Chat Message||TNG-BRIDGE/T2/T2",
+        "warning|Google Chat Message||TNG-BRIDGE/T3/T3",
+        *["warning|Source Data|google-takeout|"] * 5,
+    ],
+    "tng_notes": ["warning|Note|Medical log|Sickbay/Medical log.md"],
+    "tng_pdfs": ["error|Folder|holodeck|holodeck", "warning|Source Data|tng_pdfs|"],
+}
+# The same of what the steps that render no document found.
+EXPECTED_STEP_FILINGS = {
+    "render_time_series": {
+        "garmin": [
+            "warning|Garmin Activity|Cycling: Deck 12 to Engineering|17010414002"
+        ]
+    },
+}
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
+    "garmin": [GARMIN_RIDE_WITH_NO_FIT],
+    "discord": sorted(
+        [
+            DISCORD_FILE_GONE,
+            DISCORD_FILE_TOO_LARGE,
+            DISCORD_NOT_IN_SERVER,
+            DISCORD_UNKNOWN_TYPE,
+        ]
+    ),
     "facebook": sorted(
         [
+            FACEBOOK_TABLES_NOT_READ,
             FACEBOOK_VIDEO_NOT_IN_EXPORT,
             FACEBOOK_CALL_DURATION_UNREAD,
+            FACEBOOK_PHOTOS_BACKUP_UNREAD,
             FACEBOOK_SENDER_WHO_LEFT,
             FACEBOOK_DELETED_ACCOUNTS_TOGETHER,
             FACEBOOK_EDIT_OF_A_DELETED_POST,
             FACEBOOK_GROUP_LEFT_SINCE,
         ]
     ),
-    "tng_pdfs": [PDF_THAT_WILL_NOT_IDENTIFY],
+    "google-drive": sorted([DRIVE_IMAGES_LEFT_OUT, *DRIVE_IMAGES_MISSING]),
+    "tng_calendar": sorted(CALENDAR_COPIES_DIFFER),
+    "tng_notes": [NOTE_NOT_UTF8],
+    "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
+    "whatsapp": [
+        WHATSAPP_PHOTO_NOT_IN_BACKUP,
+        WHATSAPP_NOTICE_WITHOUT_CHAT,
+        WHATSAPP_TYPE_NOT_DRAWN,
+    ],
+    "slack": sorted(
+        [SLACK_CALL_NOT_SHOWN, SLACK_INPUT_NOT_SHOWN, SLACK_BUTTONS_NOT_SHOWN]
+    ),
     "google-takeout": sorted(
         [
             TAKEOUT_POST_NOT_A_VIDEO,
             TAKEOUT_SAVED_PLACE_WITHOUT_KEY,
             TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT,
+            TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS,
             *TAKEOUT_UNREAD_FILES,
             *TAKEOUT_CHAT_SPACE_NOTES,
             *TAKEOUT_NO_LOCATION_NOTES,
@@ -326,7 +537,7 @@ def datalib_entity_id(namespace, source_id, account, entity_kind, natural_key, a
     recipe joined with \x1f.
 
     `namespace` is `IdNamespace::as_str`, which for every provider
-    equals its `grid_rows.provider` tag — they are still two
+    equals its `datalib_nodes.provider` tag — they are still two
     vocabularies, and a provider added later may differ. `source_id` is
     the group id the row rendered under, which is why two sources cannot
     share an id; `account` is `upstream_account`, empty when the record
@@ -366,6 +577,15 @@ UUID_SQL_REGEX = (
 # first and second commits. Not sources: they mirror nothing and so
 # measure nothing, and their rows carry the underlying provider with
 # `diff_status` set.
+# Everyone a row shows, with the name beside them: its author, on its own
+# columns, and the rest of its people, in `row_people`.
+ROWS_PEOPLE = (
+    "(SELECT g.rowid AS row_id, 'author' AS role, g.author_handle AS handle, "
+    "nullif(trim(g.author), '') AS name FROM datalib_nodes g "
+    "WHERE trim(g.author_handle) > '' "
+    "UNION ALL SELECT row_id, role, handle, name FROM row_people)"
+)
+
 CONTACTS_DIFF_GROUP = "tng_contacts-diff"
 SLACK_DIFF_GROUP = "slack-diff"
 DIFF_GROUPS = (CONTACTS_DIFF_GROUP, SLACK_DIFF_GROUP)
@@ -383,11 +603,6 @@ EXPECTED_PROVIDERS = frozenset(
         # File-backed: two `.ics` calendars.
         "calendar",
         "contacts",
-        # Not a source: the per-source storage report every render wave
-        # emits (what the mirror weighs, and the row counts inside it).
-        # It is the only provider here that appears for *every* source
-        # rather than for one — see docs/dev/grid_rows.md.
-        "datalib",
         "github",
         "gitlab",
         "google_takeout",
@@ -398,10 +613,11 @@ EXPECTED_PROVIDERS = frozenset(
         "linkedin",
         "notion",
         "chatgpt",
-        # The only file-backed source in this fixture that renders.
-        # fsindex and lightroom scan trees too but produce no rows;
+        # file_inventory and lightroom scan trees too but produce no rows;
         # `pdf` converts what it scans, so it must show up here.
         "pdf",
+        # File-backed: a notes folder with images and symbolic links.
+        "markdown",
         "signal",
         "slack",
         "sms_backup_restore",
@@ -417,14 +633,22 @@ EXPECTED_PROVIDERS = frozenset(
         "garmin",
         # Ingested through playback; each Doc and each of its comments.
         "google_drive",
+        # Ingested through playback: two servers' channels and threads,
+        # and the direct messages.
+        "discord",
+        # Ingested through playback: a space, a group chat and two
+        # direct messages, one with a deleted account.
+        "google_chat",
+        # Ingested through playback: four meetings, their summaries, notes
+        # and transcripts.
+        "granola",
+        # File-backed: a Photos library, its albums, people and photos.
+        "apple_photos",
+        # Not a source: the rows the index makes from the config, for the
+        # Library's areas, each group and step, and each source's data.
+        "datalib",
     }
 )
-
-# Providers whose rows MUST round-trip: every source in the fixture that
-# renders. A provider absent from it is skipped by the round-trip check
-# below, so the row-count assertion beside it keeps a typo from being a
-# silent pass.
-PORTED_PROVIDERS = frozenset(EXPECTED_PROVIDERS - {"datalib"})
 
 
 def _sql_in(names) -> str:
@@ -448,10 +672,25 @@ def _argv():
     [5]: doltlite CLI path
     [6]: --now stamp
     [7..]: fixture paths, forwarded verbatim as run_sync_pipeline.py's
-           args 7..22 (the last two being yolink-make-fixture + its
-           spec; see that script's docstring for why they're appended)
+           args 7..33 (yolink-make-fixture and its spec among them; see
+           that script's docstring for why the numbering runs as it does)
     """
     return sys.argv[1:]
+
+
+# The `*_at_utc` columns a step does not stamp from the run's now: when
+# the build that wrote a store opened it, the grid's UTC twins of a
+# record's own times (docs/dev/datalib_nodes.md), and the order Signal read
+# its snapshots in, of which one run reads several.
+STAMPS_NOT_FROM_THE_RUN = frozenset(
+    {
+        ("_datalib_meta", "written_at_utc"),
+        ("datalib_nodes", "created_at_utc"),
+        ("datalib_nodes", "modified_at_utc"),
+        ("datalib_nodes", "touched_at_utc"),
+        ("ingested_backups", "ingested_at_utc"),
+    }
+)
 
 
 # Run 2's `--now`: the pinned fixture stamp (argv[6], `2369-04-15T00:00:00+00:00`)
@@ -517,27 +756,44 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """Every download step the pipeline's config declares."""
         config = tomllib.loads((self.workspace / "dag.toml").read_text())
         return sorted(
-            f"{s['group']}/ingest"
+            s["id"]
             for s in config.get("steps", [])
-            if s.get("function") == "ingest"
+            if s["id"].split("/", 1)[1:] == ["ingest"]
         )
 
-    def _grid_index_inputs(self) -> tuple[str, ...]:
-        """What the config's `grid_index` reads: every source's render.
+    def _index_step_inputs(self) -> tuple[str, ...]:
+        """What the config's `unified_grid_and_search_index` reads: every source's render.
         The runner always hands a fan-in all of these, and a source
         missing from them is one the config dropped, which leaves the
         index."""
         config = tomllib.loads((self.workspace / "dag.toml").read_text())
+        steps = config.get("steps", [])
         (step,) = [
-            s for s in config.get("steps", []) if s.get("function") == "grid_index"
+            s
+            for s in steps
+            if s["id"].split("/", 1)[1:] == ["unified_grid_and_search_index"]
         ]
-        return tuple(step["inputs"])
+        ids = [s["id"] for s in steps]
+        # A pattern (`*/render_markdown`) stands for every step of its
+        # function, as the loader expands it before the step sees it.
+        out: list[str] = []
+        for written in step["inputs"]:
+            named = (
+                [i for i in ids if i.split("/", 1)[-1] == written[2:] and "/" in i]
+                if written.startswith("*/")
+                else [written]
+            )
+            out.extend(i for i in named if i not in out)
+        return tuple(out)
 
     @property
     def _index_db(self) -> Path:
-        """The grid index the `grid_index` fan-in step writes."""
+        """The grid index the `unified_grid_and_search_index` fan-in step writes."""
         return (
-            self.workspace / "unified_document_index" / "grid_index" / "db.doltlite_db"
+            self.workspace
+            / "unified_grid_and_search_index"
+            / "unified_grid_and_search_index"
+            / "db.sqlite"
         )
 
     @property
@@ -557,7 +813,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
 
     def _query(self, db: Path, sql: str) -> list[str]:
         """Run one SQL statement, returning stripped non-empty lines."""
-        self.assertTrue(db.is_file(), f"expected a doltlite store at {db}")
+        self.assertTrue(db.is_file(), f"expected a store at {db}")
         result = subprocess.run(
             [str(Path(self.cwd) / self.doltlite_bin), str(db), sql],
             check=True,
@@ -577,19 +833,24 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _index_shape(self) -> dict[str, int]:
         """The index contents that a re-run must leave unchanged."""
         return {
-            "grid_rows": self._count(self._index_db, "grid_rows"),
-            "markdowns": self._count(self._index_db, "markdowns"),
+            "datalib_nodes": self._count(self._index_db, "datalib_nodes"),
+            "documents": int(
+                self._scalar(
+                    self._index_db,
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE is_document = 1;",
+                )
+            ),
         }
 
     def _index_ids(self) -> dict[str, list[str]]:
         """Every id in the index, so a re-run can be checked id-by-id.
 
         Counts are not enough, and the gap is specific rather than
-        theoretical. `apply_markdown` deletes `grid_rows` by
-        `markdown_uuid` and then re-inserts, so within a markdown whose
+        theoretical. `apply_markdown` deletes `datalib_nodes` by
+        `document_uuid` and then re-inserts, so within a markdown whose
         id is unchanged, every row id could move and the count would not
         budge — the delete takes the old ones away and the insert puts
-        the same number back. Only `markdown_uuid` instability shows up
+        the same number back. Only `document_uuid` instability shows up
         in a count, and then only because the delete misses the old rows
         and they accumulate.
 
@@ -605,50 +866,27 @@ class IngestedTngPipelineTest(unittest.TestCase):
         order.
         """
         return {
-            "grid_rows": sorted(
-                self._query(self._index_db, "SELECT uuid FROM grid_rows;")
+            "datalib_nodes": sorted(
+                self._query(self._index_db, "SELECT uuid FROM datalib_nodes;")
             ),
-            "markdowns": sorted(
-                self._query(self._index_db, "SELECT markdown_uuid FROM markdowns;")
+            "documents": sorted(
+                self._query(
+                    self._index_db,
+                    "SELECT uuid FROM datalib_nodes WHERE is_document = 1;",
+                )
             ),
         }
 
     def _providers(self) -> frozenset[str]:
         return frozenset(
-            self._query(self._index_db, "SELECT DISTINCT provider FROM grid_rows;")
-        )
-
-    def _sources_missing_a_storage_report(self) -> list[str]:
-        """Sources that rendered documents but carry no storage rows.
-
-        Every source's render wave ends by measuring its raw store, so
-        every source in `markdowns` should also own the document of some
-        `provider='datalib'` row.
-
-        The failure this catches is silent and partial. A full walk ends
-        in a sweep that deletes anything the run did not produce —
-        which is every storage report, since a provider's processors
-        know nothing about them. `render.rs` exempts the report by id,
-        and if that exemption breaks, only those eight sources lose
-        theirs. `EXPECTED_PROVIDERS` would not notice: the other eight
-        keep `datalib` in the set. Nothing else would either, until
-        someone spotted a source missing from the grid.
-        """
-        return self._query(
-            self._index_db,
-            "SELECT DISTINCT m.source_id FROM markdowns m "
-            "WHERE m.source_id NOT IN ("
-            "  SELECT d.source_id FROM grid_rows g "
-            "  JOIN markdowns d ON d.markdown_uuid = g.markdown_uuid "
-            "  WHERE g.provider = 'datalib'"
-            f") AND m.source_id NOT IN ({_sql_in(DIFF_GROUPS)}) ORDER BY m.source_id;",
+            self._query(self._index_db, "SELECT DISTINCT provider FROM datalib_nodes;")
         )
 
     def _diff_shape(self, group: str) -> dict[str, tuple[str, str]]:
         """A contacts diff group's rows: contact → (status, changed columns).
 
-        The contacts diff is one add, one delete and one edit, which is
-        every row of the table in docs/dev/plans/completed/diff_renderer.md; the
+        The contacts diff is one add, one delete and one edit, every
+        `diff_status` a changed row can have (docs/dev/datalib_nodes.md); the
         edit names the columns that moved. A real source's rows carry
         NULL, and the diff's rows carry their own ids — the source's
         Picard and the diff's Picard are two rows, or the index would
@@ -656,9 +894,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         rows = self._query(
             self._index_db,
-            "SELECT g.contact || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
-            f"WHERE m.source_id = '{group}' ORDER BY g.contact;",
+            "SELECT g.name || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
+            "FROM datalib_nodes g JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
+            f"WHERE m.source_id = '{group}' AND g.is_document = 1 ORDER BY g.name;",
         )
         out: dict[str, tuple[str, str]] = {}
         for row in rows:
@@ -670,8 +908,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A diff group's rows counted by `diff_status`."""
         rows = self._query(
             self._index_db,
-            "SELECT g.diff_status || '|' || COUNT(*) FROM grid_rows g "
-            "JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
+            "SELECT g.diff_status || '|' || COUNT(*) FROM datalib_nodes g "
+            "JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
             f"WHERE m.source_id = '{group}' GROUP BY g.diff_status ORDER BY g.diff_status;",
         )
         return {status: int(n) for status, n in (r.split("|") for r in rows)}
@@ -682,44 +920,69 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.kind || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
+            "FROM datalib_nodes g JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%' ORDER BY g.kind;",
         )
         return [tuple(r.split("|", 2)) for r in rows]  # type: ignore[misc]
 
+    def _document(self, group: str, uuid: str) -> str | None:
+        """A document's markdown as `datalib-step markdown` prints it from
+        its render store; `None` when the store does not hold it."""
+        result = subprocess.run(
+            [
+                str(Path(self.cwd) / self.step_bin),
+                "markdown",
+                str(self.workspace),
+                "--source",
+                group,
+                "--document",
+                uuid,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout if result.returncode == 0 else None
+
+    def _spelled(self, group: str, uuid: str) -> str:
+        text = self._document(group, uuid)
+        self.assertIsNotNone(text, f"{group}'s render store does not hold {uuid}")
+        assert text is not None
+        return text
+
     def _markdown(self, group: str, needle: str) -> str:
-        """A group's one document whose rows' preview carries `needle`,
-        off the tree."""
-        qmd_path = self._scalar(
+        """A group's one document whose rows' preview carries `needle`."""
+        uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT g.qmd_path FROM grid_rows g JOIN markdowns m "
-            "ON g.markdown_uuid = m.markdown_uuid "
+            "SELECT DISTINCT m.uuid FROM datalib_nodes g JOIN datalib_nodes m "
+            "ON m.uuid = g.document_uuid AND m.is_document = 1 "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%';",
         )
-        return (self.workspace / qmd_path).read_text()
+        return self._spelled(group, uuid)
 
     def _contact_markdown(self, group: str, contact: str) -> str:
-        """A contacts group's page for `contact`, off the tree."""
-        qmd_path = self._scalar(
+        """A contacts group's page for `contact`."""
+        uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT g.qmd_path FROM grid_rows g JOIN markdowns m "
-            "ON g.markdown_uuid = m.markdown_uuid "
-            f"WHERE m.source_id = '{group}' AND g.contact = '{contact}';",
+            "SELECT DISTINCT m.uuid FROM datalib_nodes g JOIN datalib_nodes m "
+            "ON m.uuid = g.document_uuid AND m.is_document = 1 "
+            f"WHERE m.source_id = '{group}' AND g.is_document = 1 "
+            f"AND g.name = '{contact}';",
         )
-        return (self.workspace / qmd_path).read_text()
+        return self._spelled(group, uuid)
 
     def _pdf_shape(self) -> dict[str, int]:
-        """The `pdf` source's contribution, by grid_rows kind.
+        """The `pdf` source's contribution, by datalib_nodes kind.
 
         Pinned rather than merely non-empty because this source is the
-        one whose output feeds the qmd index by *page*: silent growth
+        one whose output feeds the search index by *page*: silent growth
         here shows up as a slower fixture build for everyone, and a
         silent drop to zero would mean PDFs stopped being searchable
         without any test going red.
         """
         rows = self._query(
             self._index_db,
-            "SELECT kind, COUNT(*) FROM grid_rows WHERE provider = 'pdf' "
+            "SELECT kind, COUNT(*) FROM datalib_nodes WHERE provider = 'pdf' "
             "GROUP BY kind ORDER BY kind;",
         )
         out: dict[str, int] = {}
@@ -728,37 +991,26 @@ class IngestedTngPipelineTest(unittest.TestCase):
             out[kind] = int(n)
         return out
 
-    def _qmd_path_mismatches(self) -> list[str]:
-        """Rows whose `qmd_path` disagrees with their markdown's path.
+    def _misfiled_rows(self) -> list[str]:
+        """Rows filed under a source other than their document's.
 
-        The two columns name the same file and must name it the same
-        way: `GridIndex` (unified_document_index/src/qmd/mapping.rs) keys grid
-        rows by `norm_path(qmd_path)` and looks each qmd hit up by the
-        hit's own data-root-relative path — the same spelling
-        `apply_one` stores in `markdowns.md_path`. A provider that
-        stamps any other form still renders correct markdown and still
-        gets indexed by qmd, so nothing else goes red; its documents
-        just vanish from free-text search, because every hit in them
-        resolves to zero grid rows and is dropped. `pdf` shipped that
-        way — it wrote the out-dir-relative `docs/<blake3>.md` while
-        every other provider wrote `<stanza>/render_markdown/...`.
-
-        Rows with no markdown row to join against are left to the
-        NULL-`qmd_path` check above; this one is about disagreement.
+        `source:` compares `datalib_nodes.source_id`, which the writer fills
+        from the group whose render store holds the document. A row filed
+        anywhere else is in the grid, but the source it came from
+        does not find it.
         """
         return self._query(
             self._index_db,
-            "SELECT DISTINCT g.provider, g.qmd_path, m.md_path "
-            "FROM grid_rows g JOIN markdowns m "
-            "  ON m.markdown_uuid = g.markdown_uuid "
-            "WHERE m.md_path IS NOT NULL "
-            "  AND (g.qmd_path IS NULL OR g.qmd_path <> m.md_path);",
+            "SELECT DISTINCT g.provider, g.source_id, m.source_id "
+            "FROM datalib_nodes g JOIN datalib_nodes m "
+            "  ON m.uuid = g.document_uuid AND m.is_document = 1 "
+            "WHERE g.source_id IS NOT m.source_id;",
         )
 
     def _duplicate_uuids(self) -> list[str]:
-        """`grid_rows.uuid` values held by more than one row.
+        """`datalib_nodes.uuid` values held by more than one row.
 
-        `grid_rows` declares `PRIMARY KEY (uuid)`, so this can only ever
+        `datalib_nodes` declares `PRIMARY KEY (uuid)`, so this can only ever
         come back empty from a store the index actually wrote — which is
         exactly why it is worth asserting from the outside. A duplicate
         here would mean the PK is not being enforced by doltlite, and
@@ -767,11 +1019,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         return self._query(
             self._index_db,
-            "SELECT uuid, COUNT(*) FROM grid_rows GROUP BY uuid HAVING COUNT(*) > 1;",
+            "SELECT uuid, COUNT(*) FROM datalib_nodes GROUP BY uuid HAVING COUNT(*) > 1;",
         )
 
     def _non_uuid_pk_providers(self) -> frozenset[str]:
-        """Providers whose `grid_rows.uuid` is not UUID-shaped.
+        """Providers whose `datalib_nodes.uuid` is not UUID-shaped.
 
         `uuid` is the primary key of the union table, the `id=` /
         `data-section-uuid` anchor the renderer bakes into the markdown
@@ -789,19 +1041,19 @@ class IngestedTngPipelineTest(unittest.TestCase):
         return frozenset(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT provider FROM grid_rows "
+                "SELECT DISTINCT provider FROM datalib_nodes "
                 f"WHERE uuid NOT REGEXP '{UUID_SQL_REGEX}';",
             )
         )
 
-    def _cross_source_shared_markdowns(self) -> list[str]:
-        """`markdown_uuid`s claimed by more than one `source_id`.
+    def _cross_source_shared_documents(self) -> list[str]:
+        """`document_uuid`s claimed by more than one `source_id`.
 
         The failure this catches is silent by construction:
-        `apply_markdown` DELETEs `grid_rows` by `markdown_uuid` before
+        `apply_markdown` DELETEs `datalib_nodes` by `document_uuid` before
         inserting, so when two configured sources mint the same id the
-        sidecar applied second erases the first one's rows and rewrites
-        the `markdowns` row with its own `md_path` and `source_id`.
+        sidecar applied second erases the first one's rows and writes
+        the document's own row with its own `source_id`.
         The run reports success and the row count looks plausible — one
         source has simply vanished from the index.
 
@@ -814,14 +1066,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         return self._query(
             self._index_db,
-            "SELECT markdown_uuid, COUNT(DISTINCT source_id) FROM markdowns "
-            "GROUP BY markdown_uuid HAVING COUNT(DISTINCT source_id) > 1;",
+            "SELECT document_uuid, COUNT(DISTINCT source_id) FROM datalib_nodes "
+            "WHERE document_uuid IS NOT NULL "
+            "GROUP BY document_uuid HAVING COUNT(DISTINCT source_id) > 1;",
         )
 
     def _roundtrip_failures(self) -> list[str]:
         """Rows whose backpointer does not regenerate their uuid.
 
-        For every row from a provider in `PORTED_PROVIDERS`, recompute
+        For every row from a provider in `EXPECTED_PROVIDERS`, recompute
         `entity_id(provider, source, upstream_account,
         upstream_entity_kind, upstream_id, stamp)` from the row's own
         columns and compare to the stored `uuid`. A mismatch means the
@@ -840,14 +1093,18 @@ class IngestedTngPipelineTest(unittest.TestCase):
         under the diff group's name, so its rows carry the source's
         provider and backpointer and regenerate under the diff group's
         id, like any other source's.
+
+        A problem's uuid is minted from the row it is under, not from a
+        record, so it has no backpointer to check.
         """
         rows = self._query(
             self._index_db,
             "SELECT g.provider, g.uuid, IFNULL(g.upstream_entity_kind, ''), "
             "       IFNULL(g.upstream_id, ''), IFNULL(g.upstream_account, ''), "
             "       IFNULL(g.created_at_utc, ''), m.source_id "
-            "FROM grid_rows g JOIN markdowns m ON m.markdown_uuid = g.markdown_uuid "
-            f"WHERE g.provider IN ({_sql_in(PORTED_PROVIDERS)}) "
+            "FROM datalib_nodes g JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
+            f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
+            "AND g.kind <> 'Problem' "
             "ORDER BY g.uuid;",
         )
         failures = []
@@ -899,8 +1156,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         out: dict[str, int] = {}
         for line in self._query(
             self._index_db,
-            "SELECT provider, COUNT(*) FROM grid_rows "
-            f"WHERE provider IN ({_sql_in(PORTED_PROVIDERS)}) "
+            "SELECT provider, COUNT(*) FROM datalib_nodes "
+            f"WHERE provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "GROUP BY provider;",
         ):
             name, n = line.rsplit("|", 1)
@@ -917,11 +1174,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
     # ── pipeline driver ────────────────────────────────────────────
 
     def _render_stores(self) -> dict[str, int]:
-        """Per-source render stores, as `source -> grid_rows count`.
+        """Per-source render stores, as `source -> datalib_nodes count`.
 
         Each source's render step writes
         `<source>/render_markdown/indexed_markdown.doltlite_db` holding the
-        same rows that stack into the unified document index — same derived DDL,
+        same rows that stack into the unified grid and search index — same derived DDL,
         same writer (`grid_index::apply_one`). Asserted from the outside
         with the doltlite CLI, so a store that exists but is empty, or
         holds a shape the CLI cannot read, fails here rather than
@@ -932,40 +1189,125 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
         ):
             source = store.parent.parent.name
-            out[source] = self._count(store, "grid_rows")
+            out[source] = self._count(store, "datalib_nodes")
         return out
 
-    def _whatsapp_attachments(self) -> tuple[list[str], list[str], list[str]]:
-        """WhatsApp's rendered attachments, as (linked, missing, placeholders).
+    def _nodes_not_one_row(self) -> list[str]:
+        """Each row of a render store that breaks what `document_uuid` and
+        `is_document` promise, as `source|what|uuid`: a node emitted on its
+        own with no row in no document, a row in no document that no
+        emitted node is, a row of a document the store does not hold, a
+        parent that is no row, a document that does not name itself, a row
+        that names a document that is none, or a `data_nodes` table left
+        beside the rows. A problem in no document may be under its source's
+        data or a step, which only the index holds."""
+        out: list[str] = []
+        for store in sorted(
+            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+        ):
+            source = store.parent.parent.name
+            checks = {
+                "rowless": "SELECT n.uuid FROM node_renders n WHERE NOT EXISTS "
+                "(SELECT 1 FROM datalib_nodes g WHERE g.uuid = n.uuid "
+                "AND (g.document_uuid IS NULL OR g.is_document = 1))",
+                "not emitted": "SELECT g.uuid FROM datalib_nodes g "
+                "WHERE g.document_uuid IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM node_renders n WHERE n.uuid = g.uuid)",
+                "no document": "SELECT g.uuid FROM datalib_nodes g "
+                "WHERE g.document_uuid IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM node_renders d WHERE d.uuid = g.document_uuid)",
+                "no node": "SELECT DISTINCT c.parent_uuid FROM datalib_nodes c "
+                "WHERE c.parent_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
+                "WHERE n.uuid = c.parent_uuid) "
+                "AND (c.kind <> 'Problem' OR c.document_uuid IS NOT NULL)",
+                "not itself": "SELECT g.uuid FROM datalib_nodes g WHERE (g.is_document = 1) "
+                "!= (g.document_uuid IS NOT NULL AND g.document_uuid = g.uuid)",
+                "names no document": "SELECT g.uuid FROM datalib_nodes g "
+                "WHERE g.document_uuid IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM datalib_nodes d WHERE d.uuid = g.document_uuid "
+                "AND d.is_document = 1)",
+                "copy": "SELECT name FROM sqlite_master WHERE name = 'data_nodes'",
+            }
+            for what, sql in checks.items():
+                out.extend(
+                    f"{source}|{what}|{u}" for u in self._query(store, sql + ";")
+                )
+        return sorted(out)
 
-        `linked` is every `/data/<step>/blob/<hash>` address the markdown
-        points at, `missing` the subset whose step's blob store does not
-        hold that hash, and `placeholders` every attachment that rendered
-        as "(not yet fetched)" instead of a link.
+    def _render_units_never_emitting(self) -> list[str]:
+        """Each render unit that recorded what it read but emitted no
+        document and no node in any source of its type, as `type|unit`.
+        A diff group's unit for a document that did not change emits
+        nothing by design, so the diff groups are left out."""
+        config = tomllib.loads((self.workspace / "dag.toml").read_text())
+        types = {g["id"]: g["type"] for g in config["groups"] if "type" in g}
+        emitted: dict[tuple[str, str], bool] = {}
+        for store in sorted(
+            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+        ):
+            source = store.parent.parent.name
+            if source in DIFF_GROUPS:
+                continue
+            for line in self._query(
+                store,
+                "SELECT k || '|' || EXISTS (SELECT 1 FROM node_renders n "
+                "WHERE n.render_unit_key = k) "
+                "FROM (SELECT DISTINCT render_unit_key AS k FROM render_inputs);",
+            ):
+                unit, did = line.rsplit("|", 1)
+                key = (types[source], unit)
+                emitted[key] = emitted.get(key, False) or did == "1"
+        self.assertNotEqual(emitted, {}, "the render stores recorded no render unit")
+        return sorted(f"{t}|{u}" for (t, u), did in emitted.items() if not did)
+
+    def _whatsapp_attachments(self) -> tuple[list[str], list[str]]:
+        """WhatsApp's rendered attachments, as (held, not held).
+
+        Each is a key address, `/data/<step>/ref/wa_media_files/<path>`,
+        the markdown links an attachment by; `held` are those whose
+        step's blob store resolves the key to bytes, `not held` the rest.
 
         WhatsApp is the source where a broken attachment is invisible
         from the outside: ingest registers the bytes in the CAS whether
         or not anything can reach them, so a registry keyed on a path
-        msgstore never uses leaves every attachment a placeholder while
-        the store still looks full and the pipeline still exits 0. The
+        msgstore never uses leaves every attachment unresolved while the
+        store still looks full and the pipeline still exits 0. The
         fixture carries three reachable files and one the phone deleted,
         which is what makes both halves of this assertable.
         """
-        linked: list[str] = []
-        missing: list[str] = []
-        placeholders: list[str] = []
-        for md in sorted(self.workspace.glob("whatsapp/render_markdown/**/*.md")):
-            body = md.read_text(encoding="utf-8")
-            placeholders += [
-                line.strip() for line in body.splitlines() if "not yet fetched" in line
-            ]
-            for step, digest in re.findall(
-                r"\(/data/([^/)]+/[^/)]+)/blob/([0-9a-f]{64})\)", body
+        held: list[str] = []
+        not_held: list[str] = []
+        for md in self._query(
+            self._index_db,
+            "SELECT uuid FROM datalib_nodes WHERE source_id = 'whatsapp' AND is_document = 1 "
+            "ORDER BY uuid;",
+        ):
+            body = self._spelled("whatsapp", md)
+            for step, ref in re.findall(
+                r"\(/data/([^/)]+/[^/)]+)/ref/wa_media_files/([^/)\s]+)\)", body
             ):
-                linked.append(digest)
-                if not self._blob_held(step, digest):
-                    missing.append(f"{md.name} -> /data/{step}/blob/{digest}")
-        return linked, missing, placeholders
+                path = urllib.parse.unquote(ref)
+                (
+                    held if self._key_held(step, "wa_media_files", path) else not_held
+                ).append(path)
+        return held, not_held
+
+    def _key_held(self, step: str, edge: str, ref: str) -> bool:
+        """Whether `step`'s blob store resolves the key `(edge, ref)` to
+        bytes, as the server answers a key address."""
+        store = self.workspace / step / "blobs.sqlite"
+        if not store.is_file():
+            return False
+        con = sqlite3.connect(f"file:{store}?mode=ro", uri=True)
+        try:
+            row = con.execute(
+                "SELECT 1 FROM refs AS k JOIN cas_objects AS o ON o.blake3 = k.blake3 "
+                "WHERE k.edge = ? AND k.ref = ?",
+                (edge, ref),
+            ).fetchone()
+        finally:
+            con.close()
+        return row is not None
 
     def _blob_held(self, step: str, digest: str) -> bool:
         """Whether `step`'s blob store holds the bytes `digest` names."""
@@ -990,9 +1332,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
         can be pinned across runs.
         """
         out: dict[str, list[str]] = {}
-        for store in sorted(
-            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
-        ):
+        # Every store a step keeps problems in: the download's, the
+        # render's, and the time-series and occurrences steps' own.
+        stores = [
+            *self.workspace.glob("*/ingest/entities.doltlite_db"),
+            *self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db"),
+            *self.workspace.glob("*/render_time_series/time_series.doltlite_db"),
+            *self.workspace.glob("*/render_occurrences/occurrences.doltlite_db"),
+        ]
+        for store in sorted(stores):
             rows = self._query(
                 store,
                 "SELECT problem_uuid, severity, stage, scope_kind, scope_key, "
@@ -1000,11 +1348,76 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "FROM problems ORDER BY problem_uuid;",
             )
             if rows:
-                out[store.parent.parent.name] = rows
+                source = store.parent.parent.name
+                out[source] = sorted(out.get(source, []) + rows)
         return out
 
+    def _linked_fetch_problems(self) -> dict[str, str]:
+        """`problem_uuid -> item_uuid` for each download problem its
+        source's render links to a node: the raw store's fetch rows
+        joined, by the record they name, to the render store's
+        `entity_items`, as the problems reader joins them."""
+        out: dict[str, str] = {}
+        for raw in sorted(self.workspace.glob("*/ingest/entities.doltlite_db")):
+            render = (
+                raw.parent.parent / "render_markdown" / "indexed_markdown.doltlite_db"
+            )
+            if not render.exists():
+                continue
+            items = dict(
+                line.split("|", 1)
+                for line in self._query(
+                    render, "SELECT entity_key, item_uuid FROM entity_items;"
+                )
+            )
+            for line in self._query(
+                raw,
+                "SELECT problem_uuid, scope_key FROM problems "
+                "WHERE stage = 'fetch' AND scope_kind = 'entity';",
+            ):
+                problem, scope_key = line.split("|", 1)
+                if scope_key in items:
+                    out[problem] = items[scope_key]
+        return out
+
+    def _problem_nodes(self, step: str) -> dict[str, list[str]]:
+        """`group -> [what each problem its `step` found is under]`: the
+        severity, then the parent's kind, name and upstream id."""
+        out: dict[str, list[str]] = {}
+        for line in self._query(
+            self._index_db,
+            "SELECT p.source_id, p.severity, d.kind, "
+            "COALESCE(d.name, ''), COALESCE(d.upstream_id, '') "
+            "FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid "
+            "LEFT JOIN datalib_nodes d ON d.uuid = n.parent_uuid "
+            f"WHERE p.step_id = p.source_id || '/{step}' "
+            "ORDER BY 1, 2, 3, 4, 5;",
+        ):
+            source, under = line.split("|", 1)
+            out.setdefault(source, []).append(under)
+        return out
+
+    def _problems_with_no_node(self) -> list[str]:
+        """What a step's row says and no node of the tree does, and the
+        other way about."""
+        rows = (
+            "SELECT step_id, scope_key, severity, COALESCE(rule, reason) AS code, "
+            "count(*) AS n FROM step_problems WHERE severity <> 'info' "
+            "GROUP BY 1, 2, 3, 4"
+        )
+        nodes = (
+            "SELECT p.step_id, p.scope_key, p.severity, p.code, count(*) AS n "
+            "FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid "
+            "GROUP BY 1, 2, 3, 4"
+        )
+        return self._query(
+            self._index_db,
+            f"SELECT * FROM ({rows} EXCEPT {nodes}) "
+            f"UNION ALL SELECT * FROM ({nodes} EXCEPT {rows});",
+        )
+
     def _index_problems(self) -> list[str]:
-        """The index's copy of every source's problems, same columns."""
+        """The index's own problems, same columns: none of a source's."""
         return self._query(
             self._index_db,
             "SELECT problem_uuid, severity, stage, scope_kind, scope_key, "
@@ -1038,17 +1451,17 @@ class IngestedTngPipelineTest(unittest.TestCase):
 
     # The step's tracing event, as it reaches stderr: JSON nested inside
     # the NDJSON envelope, so the inner quotes arrive backslash-escaped.
-    _GRID_INDEX_READ = re.compile(r'the index is built.*?\\?"read\\?":\s*(\d+)')
+    _INDEX_STEP_READ = re.compile(r'the index is built.*?\\?"read\\?":\s*(\d+)')
 
-    def _grid_index_reads(self, stderr: str) -> list[int]:
-        """How many documents each grid_index step in a run READ.
+    def _index_step_reads(self, stderr: str) -> list[int]:
+        """How many documents each `unified_grid_and_search_index` step in a run READ.
 
         Not `loaded`: that was already 0 on a steady-state run before
         the index kept cursors, because the fingerprint compare happened
         after paying to read every document out of every source's store.
         `read` is the number the cursors actually move.
         """
-        return [int(n) for n in self._GRID_INDEX_READ.findall(stderr)]
+        return [int(n) for n in self._INDEX_STEP_READ.findall(stderr)]
 
     def _run_pipeline(
         self, *, reset: bool, now: str | None = None
@@ -1096,11 +1509,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
     ) -> subprocess.CompletedProcess:
         """Run one `datalib-step` invocation the way the runner would.
 
-        A step takes everything from the environment: its function, its
-        group and the group's type, the composed id (the tree it writes)
-        and the trees it reads. So a single step is drivable without the
+        A step takes its function and its group's type on the command
+        line, and its id (the tree it writes) and the trees it reads from
+        the environment. So a single step is drivable without the
         runner. Used to re-render and re-index one source without the
-        ingest step in front of it — `datalib-dag --sync` cannot express
+        ingest step in front of it — `datalib-pipeline sync` cannot express
         that, since it only accepts source steps (those with no inputs)
         and pulls in everything downstream of them.
         """
@@ -1108,15 +1521,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
             **os.environ,
             "DATALIB_DAG_DATA_ROOT": str(self.workspace),
             "DATALIB_DAG_STEP": f"{group}/{function}",
-            "DATALIB_DAG_GROUP": group,
-            "DATALIB_DAG_FUNCTION": function,
             "DATALIB_DAG_INPUTS": "\n".join(inputs),
             "DATALIB_DAG_NOW": self.now,
         }
+        argv = [str(Path(self.cwd) / self.step_bin), "run", function]
         if group_type is not None:
-            env["DATALIB_DAG_GROUP_TYPE"] = group_type
+            argv.append(group_type)
         result = subprocess.run(
-            [str(Path(self.cwd) / self.step_bin)],
+            argv,
             check=False,
             cwd=str(self.cwd),
             env=env,
@@ -1140,10 +1552,34 @@ class IngestedTngPipelineTest(unittest.TestCase):
         shape1 = self._index_shape()
         ids1 = self._index_ids()
         self.assertGreater(
-            shape1["grid_rows"], 0, "run 1 must load grid rows into the index"
+            shape1["datalib_nodes"], 0, "run 1 must load nodes into the index"
         )
         self.assertGreater(
-            shape1["markdowns"], 0, "run 1 must load markdowns into the index"
+            shape1["documents"], 0, "run 1 must load documents into the index"
+        )
+        # Every calendar lists its occurrences, as a person's does: the
+        # wizard gives each one a `render_occurrences` step.
+        occurrences = {
+            store.parent.parent.name: self._scalar(
+                store, "SELECT COUNT(*) FROM occurrences;"
+            )
+            for store in self.workspace.glob(
+                "*/render_occurrences/occurrences.doltlite_db"
+            )
+        }
+        self.assertEqual(sorted(occurrences), ["google-calendar", "tng_calendar"])
+        for source, count in occurrences.items():
+            self.assertGreater(int(count), 0, f"{source} listed no occurrence")
+        # Slack downloads a message's files, as it does for a person, and
+        # the one the fixture holds bytes for lands in the blob store.
+        (shield,) = self._query(
+            self.workspace / "slack" / "ingest" / "entities.doltlite_db",
+            "SELECT COALESCE(blake3, '') FROM slack_attachments "
+            "WHERE name = 'F_DELTA_SHIELD';",
+        )
+        self.assertTrue(
+            self._blob_held("slack/ingest", shield),
+            f"Slack's delta_shield.png is not in the blob store ({shield!r})",
         )
         # Every source that renders must be represented. An exact set
         # comparison (not a subset check) is deliberate: it catches a
@@ -1152,52 +1588,76 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._providers(),
             EXPECTED_PROVIDERS,
-            "grid_rows providers after a full run",
-        )
-        self.assertEqual(
-            self._sources_missing_a_storage_report(),
-            [],
-            "every source that rendered must also have measured itself",
+            "datalib_nodes providers after a full run",
         )
         # Who a handle is, as each source that mentions it says: the
-        # rows a chip reads. One address, six sources, one name — Slack's
-        # through its profile, which ties his Slack user to the address,
-        # Drive's through the comments the account wrote, Facebook's
-        # through the owner's profile, and the address book's, whose
-        # photo is what his chips draw.
+        # rows a chip reads. One address, nine sources. Five keep a card
+        # holding it: Slack through his profile, which ties his Slack user
+        # to the address, Discord and Google Drive because the account is
+        # his, Google Chat because he is a member of its spaces, and the
+        # address book, whose photo is what his chips draw.
+        # The other four only show it on their rows, beside the name they
+        # showed, or as their account's; `/people` weighs those names (docs/dev/contacts.md).
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT c.source_id || '|' || c.name "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
+                "SELECT c.source_id || '|' || c.name "
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
                 "WHERE h.handle = 'email:picard@enterprise.starfleet' ORDER BY 1;",
             ),
             [
-                "facebook|Jean-Luc Picard",
+                "discord|Jean-Luc Picard",
+                "google-chat|Jean-Luc Picard",
                 "google-drive|Jean-Luc Picard",
-                "google-takeout|Jean-Luc Picard",
                 "slack|Jean-Luc Picard",
                 "tng_contacts|Jean-Luc Picard",
-                "tng_email|Jean-Luc Picard",
             ],
-            "the people the index knows by Picard's address",
+            "the cards holding Picard's address",
+        )
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                f"SELECT DISTINCT g.source_id FROM {ROWS_PEOPLE} p "
+                "JOIN datalib_nodes g ON g.rowid = p.row_id "
+                "WHERE p.handle = 'email:picard@enterprise.starfleet' "
+                "AND NOT EXISTS (SELECT 1 FROM contact_record_handles h "
+                "JOIN contact_records c ON c.record_id = h.record_id "
+                "WHERE h.handle = p.handle AND c.source_id = g.source_id) ORDER BY 1;",
+            ),
+            ["facebook", "google-takeout", "granola", "tng_email"],
+            "the sources whose rows show Picard's address and keep no card for it",
+        )
+        # Every person a source keeps is one card: a chat writes the names
+        # it showed on its rows, never a record of its own.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT source_id || '|' || contact_key || '|' || count(*) "
+                "FROM contact_records GROUP BY source_id, contact_key "
+                "HAVING count(*) > 1 ORDER BY 1;",
+            ),
+            [],
+            "the people the index holds more than one record of",
         )
         # Whose account each source is: the user Slack's `auth.test` names,
         # with the address on his profile; the mailbox's address; the
         # forges' signed-in user; Beeper's own person; Facebook's owner, by
         # name and address; the address an AI
         # chat's account names, tied to its "Me"; the address a Takeout's
-        # Chat, a Drive or a LinkedIn export names as its owner; the number
-        # an SMS backup's sent MMS came from. The
-        # search reads these handles as `me` (docs/dev/contacts.md).
+        # Chat, a Drive, a LinkedIn export or a Granola account names as its
+        # owner; the address latchkey names Google Chat's sign-in by, with
+        # the account id its card holds; the owner of Notion's token; the
+        # number
+        # an SMS backup's sent MMS came from. A card marks the account
+        # (Slack, Discord, Beeper, GitHub, GitLab, Google Chat, Google
+        # Drive, Notion);
+        # every other source's documents name it.
+        # The search reads these handles as `me` (docs/dev/contacts.md).
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT c.source_id || '|' || h.handle "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "WHERE json_extract(c.contact_json, '$.account') = 1 ORDER BY 1;",
+                "SELECT source_id || '|' || handle FROM account_handles ORDER BY 1;",
             ),
             [
                 "beeper|slack:T1701D/U0PICARD",
@@ -1205,13 +1665,21 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "chatgpt-api|me:self",
                 "claude-api|email:jlpicard@enterprise.starfleet.test",
                 "claude-api|me:self",
+                "discord|discord:170100000000000001",
+                "discord|email:picard@enterprise.starfleet",
                 "facebook|email:picard@enterprise.starfleet",
                 "facebook|facebook:name/Jean-Luc Picard",
                 "github|github:jlpicard",
                 "gitlab|gitlab:gitlab.com/jlpicard",
+                "google-calendar|email:picard@enterprise.starfleet",
+                "google-chat|email:picard@enterprise.starfleet",
+                "google-chat|google:id/110000000000000001701",
                 "google-drive|email:picard@enterprise.starfleet",
                 "google-takeout|email:picard@enterprise.starfleet",
+                "granola|email:picard@enterprise.starfleet",
+                "granola|me:self",
                 "linkedin|email:data@enterprise.starfleet.test",
+                "notion|email:jean-luc.picard@enterprise.starfleet.invalid",
                 "slack|email:picard@enterprise.starfleet",
                 "slack|slack:T_NCC1701D/U_PICARD",
                 "sms-backup-restore|me:self",
@@ -1222,17 +1690,18 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A phone's backup records no recipient for a message it received;
         # every one someone else sent is to the account, so `to:me` finds
-        # it, and none the account sent is.
+        # it, and none the account sent is. A Granola meeting is to the
+        # account when its invitation lists it.
         to_me = (
-            "FROM grid_rows, json_each(grid_rows.supplied_terms) t "
-            "WHERE json_extract(t.value, '$[0]') = 'to' "
-            "AND json_extract(t.value, '$[1]') = 'me:self'"
+            "FROM datalib_nodes, json_each(datalib_nodes.people) p "
+            "WHERE json_extract(p.value, '$.role') = 'to' "
+            "AND json_extract(p.value, '$.handle') = 'me:self'"
         )
         self.assertEqual(
             self._query(
                 self._index_db, f"SELECT DISTINCT source_id {to_me} ORDER BY 1;"
             ),
-            ["google-takeout", "signal", "sms-backup-restore", "whatsapp"],
+            ["google-takeout", "granola", "signal", "sms-backup-restore", "whatsapp"],
             "the sources whose incoming messages are to the account",
         )
         self.assertEqual(
@@ -1250,57 +1719,61 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT c.source_id || '|' || c.name || '|' "
+                "SELECT c.source_id || '|' || c.name || '|' "
                 "|| json_extract(j.value, '$.value') "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key, "
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id, "
                 "json_each(c.contact_json, '$.handles') j "
                 "WHERE h.handle = 'tel:+12025550101' "
                 "AND json_extract(j.value, '$.handle') = h.handle ORDER BY 1;",
             ),
-            [
-                "google-takeout|Jean-Luc Picard|+12025550101",
-                "sms-backup-restore|Jean-Luc Picard|+12025550101",
-                "tng_contacts|Jean-Luc Picard|+1-202-555-0101",
-            ],
-            "the people the index knows by Picard's number, as each wrote it",
+            ["tng_contacts|Jean-Luc Picard|+1-202-555-0101"],
+            "the card holding Picard's number, as it wrote it",
         )
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT c.source_id FROM source_contacts c ORDER BY 1;",
+                f"SELECT DISTINCT g.source_id FROM {ROWS_PEOPLE} p "
+                "JOIN datalib_nodes g ON g.rowid = p.row_id "
+                "WHERE p.handle = 'tel:+12025550101' ORDER BY 1;",
+            ),
+            ["google-takeout", "sms-backup-restore"],
+            "the sources whose rows show Picard's number, written as digits",
+        )
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT DISTINCT c.source_id FROM contact_records c ORDER BY 1;",
             ),
             [
                 "beeper",
-                "chatgpt-api",
-                "claude-api",
-                "claude-code",
-                "codex",
+                "discord",
                 "facebook",
                 "github",
                 "gitlab",
+                "google-calendar",
+                "google-chat",
                 "google-drive",
-                "google-takeout",
                 "linkedin",
+                "notion",
                 "signal",
                 "slack",
-                "sms-backup-restore",
                 "tng_contacts",
-                "tng_email",
                 "whatsapp",
             ],
-            "every source that knows people put them in the index",
+            "every source that keeps cards put them in the index",
         )
         # Beeper knows a bridged Slack user by their Slack id, and links
-        # the avatar the app had cached where its blob store holds it.
+        # the avatar the app had cached by its key, since its blob store
+        # holds it. The avatar is on the person's card.
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT c.contact_key || '|' || "
-                "(coalesce(json_extract(c.contact_json, '$.photo_url'), '') LIKE "
-                "'/data/beeper/ingest/blob/%') "
-                "FROM source_contacts c WHERE c.source_id = 'beeper' "
-                "AND c.contact_key LIKE 'slack:%' ORDER BY 1;",
+                "SELECT c.contact_key || '|' || "
+                "max(coalesce(json_extract(c.contact_json, '$.photo_url'), '') LIKE "
+                "'/data/beeper/ingest/ref/beeper_media_files/%') "
+                "FROM contact_records c WHERE c.source_id = 'beeper' "
+                "AND c.contact_key LIKE 'slack:%' GROUP BY c.contact_key ORDER BY 1;",
             ),
             ["slack:T1701D/U0PICARD|0", "slack:T1701D/U0WORF|1"],
             "Beeper's Slack people, Worf with his avatar",
@@ -1311,39 +1784,37 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # themselves, keyed by the number — reached through a linked id
         # (Data writes as `…@lid`, mapped to his number) as well as the
         # number itself. Geordi has only a `wa_name`, and it still counts.
+        # Each is the person's card under `People`.
         self.assertEqual(
             self._query(
                 self._index_db,
                 "SELECT h.handle || '|' || json_extract(c.contact_json, '$.names') "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
-                "WHERE m.source_id = 'whatsapp' AND h.handle IN "
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "WHERE c.source_id = 'whatsapp' AND h.handle IN "
                 "('tel:+17015550101', 'tel:+17015550102', 'tel:+17015550103') "
-                "GROUP BY 1 ORDER BY 1;",
+                "ORDER BY 1;",
             ),
             [
                 'tel:+17015550101|["William Riker","Will Riker (Starfleet)","Number One"]',
                 'tel:+17015550102|["Data"]',
                 'tel:+17015550103|["Geordi La Forge"]',
             ],
-            "WhatsApp's address book, as each chat's contacts",
+            "WhatsApp's address book, as each person's card",
         )
-        # What only the provider's account says: an address-book entry's
-        # company and title (the baseline has names and counts alone),
-        # and a name from given and family name. Troi only reacts, so she
-        # reaches the index as a reactor (no items written) under the
-        # account her entry gives.
+        # What only the provider's account says, on the person's card: an
+        # address-book entry's company and title, and a name from given and
+        # family name.
+        # Troi only reacts, and has her card all the same.
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT h.handle || '|' "
+                "SELECT h.handle || '|' "
                 "|| coalesce(json_extract(c.contact_json, '$.org'), '') || '|' "
                 "|| coalesce(json_extract(c.contact_json, '$.title'), '') "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
-                "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550102';",
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "WHERE c.source_id = 'whatsapp' AND h.handle = 'tel:+17015550102';",
             ),
             ["tel:+17015550102|Starfleet|Second Officer"],
             "Data's company and title, from the address book alone",
@@ -1351,16 +1822,28 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT h.handle || '|' || json_extract(c.contact_json, '$.names') || '|' "
+                "SELECT DISTINCT h.handle || '|' || json_extract(c.contact_json, '$.names') || '|' "
                 "|| json_extract(c.contact_json, '$.org') || '|' "
-                "|| json_extract(c.contact_json, '$.title') || '|' || c.seen_items "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
+                "|| json_extract(c.contact_json, '$.title') "
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "JOIN datalib_nodes m ON m.uuid = c.document_uuid AND m.is_document = 1 "
                 "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105';",
             ),
-            ['tel:+17015550105|["Deanna Troi"]|Starfleet|Counselor|0'],
+            ['tel:+17015550105|["Deanna Troi"]|Starfleet|Counselor'],
             "a WhatsApp reactor who writes nothing, under her address-book entry",
+        )
+        # How much she wrote is the grid's rows by her, the one count:
+        # her reactions, and no message.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT kind || '|' || count(*) FROM datalib_nodes "
+                "WHERE source_id = 'whatsapp' AND author_handle = 'tel:+17015550105' "
+                "GROUP BY kind;",
+            ),
+            ["WhatsApp Reaction|1"],
+            "a reactor's count is her reactions",
         )
         # A stranger WhatsApp knows by a linked id alone, mapped to no
         # number and named nowhere: still a handle, so their message is a
@@ -1368,37 +1851,47 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT author_handle || '|' || conversation_name FROM grid_rows "
-                "WHERE provider = 'whatsapp' AND author_handle LIKE 'whatsapp:%';",
+                "SELECT DISTINCT g.author_handle || '|' || d.name FROM datalib_nodes g "
+                "JOIN datalib_nodes d ON d.uuid = g.document_uuid AND d.is_document = 1 "
+                "WHERE g.provider = 'whatsapp' AND g.author_handle LIKE 'whatsapp:%';",
             ),
             ["whatsapp:100000000000108|WhatsApp user …0108"],
             "a linked id with no number or name",
         )
         # A 1:1 chat leaves an incoming reaction's sender empty, as it does
         # a message's: the chat's person reacted. The account's own
-        # reaction is the account's one chip, `me:self`.
+        # reaction is the account's one chip, `me:self`. A chat draws each
+        # emoji as a pill, its reactors inside it.
         riker_chat = self._markdown("whatsapp", "private word about Commander Data")
-        self.assertIn(
-            '🖖 [William Riker](tel:+17015550101 "William Riker (+17015550101)")',
+
+        def pill(emoji: str, chip: str) -> str:
+            return (
+                re.escape(f'{emoji} 1<span class="msg-reactors"> ')
+                + r'<span id="m-[^"]+" data-section-uuid="[^"]+">'
+                + re.escape(f"{chip}</span></span></span>")
+            )
+
+        self.assertRegex(
             riker_chat,
+            pill(
+                "🖖", '[William Riker](tel:+17015550101 "William Riker (+17015550101)")'
+            ),
             "a 1:1 reaction is the chat's person, as a chip",
         )
-        self.assertIn(
-            '👍 [Me](datalib:handle/me/self "Me")</span>',
+        self.assertRegex(
             riker_chat,
+            pill("👍", '[Me](datalib:handle/me/self "Me")'),
             "the account's own reaction is the Me chip",
         )
         # A Slack reactor with no profile and no message: in the document
-        # all the same, under the id Slack gave, having written nothing.
+        # all the same, under the id Slack gave.
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT c.name || '|' || c.seen_items "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "WHERE h.handle = 'slack:T_NCC1701D/U_TROI';",
+                f"SELECT DISTINCT p.role || '|' || p.name FROM {ROWS_PEOPLE} p "
+                "WHERE p.handle = 'slack:T_NCC1701D/U_TROI' ORDER BY 1;",
             ),
-            ["U_TROI|0"],
+            ["author|U_TROI", "reacted|U_TROI"],
             "a Slack reactor who writes nothing",
         )
         # A card's photo is in its source's blob store, where the download
@@ -1411,8 +1904,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._index_db,
                 "SELECT c.name || '|' || coalesce(json_extract(c.contact_json, '$.photo_url'), "
                 "'none') "
-                "FROM source_contacts c JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
-                "WHERE m.source_id = 'tng_contacts' "
+                "FROM contact_records c WHERE c.source_id = 'tng_contacts' "
                 "AND c.name IN ('William T. Riker', 'Jean-Luc Picard', 'Hugh') ORDER BY 1;",
             )
         )
@@ -1428,7 +1920,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._blob_held(*address.groups()),
                 f"{name}'s photo is in the blob store",
             )
-        # Signal ties a number to an ACI: Riker's account carries both,
+        # Signal ties a number to an ACI: Riker's card carries both,
         # so a link made through either finds the other; Q, whom the
         # backup knows by ACI alone, has the ACI as his handle; Guinan,
         # known by PNI alone, has none and is not a person the index
@@ -1439,11 +1931,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "SELECT h.handle || '|' || c.name || '|' "
                 "|| (SELECT group_concat(json_extract(j.value, '$.handle'), ' ') "
                 "    FROM json_each(c.contact_json, '$.handles') j) "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
-                "WHERE m.source_id = 'signal' AND c.name IN ('Will Riker', 'Q', 'Guinan') "
-                "GROUP BY 1 ORDER BY 1;",
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "WHERE c.source_id = 'signal' AND c.name IN ('Will Riker', 'Q', 'Guinan') "
+                "ORDER BY 1;",
             ),
             [
                 (
@@ -1460,6 +1951,49 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 ),
             ],
             "Signal's account of a person: number and ACI together",
+        )
+        # Google Chat knows each person by their account's id: beside the
+        # address on a member's card, and alone for Guinan, a guest whose
+        # membership gives no address, and for Yar's deleted account. Her
+        # message, Crusher's mention of her and the group chat named after
+        # its members find her by it.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT h.handle || '|' || c.name || '|' "
+                "|| (SELECT group_concat(json_extract(j.value, '$.handle'), ' ') "
+                "    FROM json_each(c.contact_json, '$.handles') j) "
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "WHERE c.source_id = 'google-chat' AND h.handle LIKE 'google:id/%' "
+                "AND c.name IN ('Jean-Luc Picard', 'Guinan', 'Deleted User') "
+                "ORDER BY 1;",
+            ),
+            [
+                (
+                    "google:id/110000000000000001701|Jean-Luc Picard|"
+                    "email:picard@enterprise.starfleet google:id/110000000000000001701"
+                ),
+                (
+                    "google:id/110000000000000001707|Deleted User|"
+                    "google:id/110000000000000001707"
+                ),
+                (
+                    "google:id/110000000000000001708|Guinan|"
+                    "google:id/110000000000000001708"
+                ),
+            ],
+            "Google Chat's account of a person: address and account id together",
+        )
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                f"SELECT DISTINCT p.role || '|' || coalesce(p.name, '') "
+                f"FROM {ROWS_PEOPLE} p "
+                "WHERE p.handle = 'google:id/110000000000000001708' ORDER BY 1;",
+            ),
+            ["author|Guinan", "mentioned|", "subject|Guinan"],
+            "a Google Chat member with no address, by her account's id",
         )
         # The Signal fixture is two phones: the backup the account moved
         # from, holding the PNG's bytes, and the one it moved to, which
@@ -1486,7 +2020,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 signal,
                 "SELECT c.recipient_id || '|' || a.id || '|' || (a.blake3 IS NOT NULL) "
-                "FROM chat_item_attachments a JOIN chat_items i ON i.id = a.chat_item_id "
+                "FROM chat_item_attachments a JOIN chat_items i ON i.id = a.owner_id "
                 "JOIN chats c ON c.id = i.chat_id;",
             ),
             [
@@ -1505,12 +2039,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT h.handle || '|' || c.name "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
-                "WHERE m.source_id = 'facebook' AND (h.handle LIKE 'facebook:deleted/%' "
-                "OR h.handle = 'facebook:name/William Riker') ORDER BY 1;",
+                f"SELECT DISTINCT p.handle || '|' || p.name FROM {ROWS_PEOPLE} p "
+                "JOIN datalib_nodes g ON g.rowid = p.row_id "
+                "WHERE g.source_id = 'facebook' AND (p.handle LIKE 'facebook:deleted/%' "
+                "OR p.handle = 'facebook:name/William Riker') ORDER BY 1;",
             ),
             [
                 "facebook:deleted/1000000002|Facebook user",
@@ -1527,10 +2059,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT DISTINCT h.handle || '|' || c.name "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
-                "WHERE m.source_id = 'linkedin' AND h.handle LIKE 'linkedin:%' ORDER BY 1;",
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "WHERE c.source_id = 'linkedin' AND h.handle LIKE 'linkedin:%' ORDER BY 1;",
             ),
             [
                 "linkedin:datasoong|Data Soong",
@@ -1539,17 +2070,31 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ],
             "a LinkedIn connection and a message sender by their profile",
         )
+        # The skills on a LinkedIn profile are one page, a row per skill,
+        # where they were once stored and never shown.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT kind || '|' || preview FROM datalib_nodes "
+                "WHERE provider = 'linkedin' AND kind LIKE 'LinkedIn Skill%' ORDER BY 1;",
+            ),
+            [
+                "LinkedIn Skills|Diplomacy Starship Command Tactical Analysis",
+                "LinkedIn Skill|Diplomacy",
+                "LinkedIn Skill|Starship Command",
+                "LinkedIn Skill|Tactical Analysis",
+            ],
+            "a LinkedIn export's skills are searchable",
+        )
         # Drive names a comment's author and nothing else, so a comment
         # author is a `google:name/` handle; the account's own comments
         # are its address, which the file's owner entry gives.
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT h.handle || '|' || c.name "
-                "FROM source_contact_handles h JOIN source_contacts c "
-                "ON c.markdown_uuid = h.markdown_uuid AND c.contact_key = h.contact_key "
-                "JOIN markdowns m ON m.markdown_uuid = c.markdown_uuid "
-                "WHERE m.source_id = 'google-drive' ORDER BY 1;",
+                "SELECT DISTINCT author_handle || '|' || trim(author) FROM datalib_nodes "
+                "WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' "
+                "AND trim(author_handle) > '' ORDER BY 1;",
             ),
             [
                 "email:picard@enterprise.starfleet|Jean-Luc Picard",
@@ -1565,7 +2110,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT provider || '|' || author_handle FROM grid_rows "
+                "SELECT DISTINCT provider || '|' || author_handle FROM datalib_nodes "
                 "WHERE provider IN ('github', 'gitlab', 'notion') "
                 "AND author_handle IS NOT NULL ORDER BY 1;",
             ),
@@ -1590,7 +2135,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         # A Slack mention is a chip link: the viewer resolves the href to
         # the person, and any other markdown viewer shows a link whose
-        # title says who it names (docs/dev/plans/chips.md).
+        # title says who it names (docs/dev/chips.md).
         self.assertIn(
             "[@Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "
             '"@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"), I must object',
@@ -1603,7 +2148,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "Data": ("removed", ""),
                 "Jean-Luc Picard": (
                     "modified",
-                    "content_hash|modified_at|preview|touched_at",
+                    "body_hash_blake3|modified_at|preview|touched_at",
                 ),
                 "Kalita": ("removed", ""),
                 "Ro Laren": ("removed", ""),
@@ -1616,10 +2161,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT coalesce(g.contact, '') || '|' || g.channel FROM grid_rows g "
-                "JOIN markdowns m ON g.markdown_uuid = m.markdown_uuid "
-                "WHERE m.source_id = 'tng_contacts' "
-                "AND g.channel IN ('Borg', 'Maquis') ORDER BY g.contact;",
+                "SELECT g.name || '|' || b.name FROM datalib_nodes g "
+                "JOIN contact_records c ON c.document_uuid = g.uuid "
+                "JOIN datalib_nodes b ON b.uuid = g.parent_uuid "
+                "WHERE c.source_id = 'tng_contacts' "
+                "AND b.name IN ('Borg', 'Maquis') ORDER BY g.name;",
             ),
             [
                 "Hugh|Borg",
@@ -1632,8 +2178,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(*) FROM grid_rows g JOIN markdowns m "
-                "ON g.markdown_uuid = m.markdown_uuid WHERE g.diff_status IS NOT NULL "
+                "SELECT COUNT(*) FROM datalib_nodes g JOIN datalib_nodes m "
+                "ON m.uuid = g.document_uuid AND m.is_document = 1 "
+                "WHERE g.diff_status IS NOT NULL "
                 f"AND m.source_id NOT IN ({_sql_in(DIFF_GROUPS)});",
             ),
             "0",
@@ -1656,7 +2203,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # threads moved between the two captures. A new thread (its chat
         # row and message added); the "status report" thread grown by a
         # reply (the reply added, the chat row modified, its three
-        # messages and three reactions unchanged); Worf's one-message
+        # messages and three reactions unchanged as rows, though the
+        # root's page now counts one more reply); Worf's one-message
         # thread edited (the message and chat row modified, the new
         # reaction added). Nothing removed: an incremental sync cannot
         # carry a deletion, which is the contacts diff's job.
@@ -1668,15 +2216,21 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._diff_rows_by_text(SLACK_DIFF_GROUP, "raising shields"),
             [
-                ("Slack Message", "modified", "byte_size|content_hash|preview"),
+                (
+                    "Slack Message",
+                    "modified",
+                    "body_hash_blake3|people|preview|size_bytes",
+                ),
                 (
                     "Slack Thread",
                     "modified",
-                    "byte_size|content_hash|preview|supplied_terms",
+                    "body_hash_blake3|name|preview|size_bytes|supplied_terms",
                 ),
             ],
-            "the edited message names its text (and its length), and its thread "
-            "follows, its participants joined by the new reaction's author",
+            "the edited message names its text (and its length) and the new "
+            "reaction's author among its people, and its thread follows, its "
+            "participants joined by that author; the thread is named for its "
+            "first line, which is the edited message",
         )
         self.assertEqual(
             self._diff_rows_by_text(SLACK_DIFF_GROUP, "Warbird, decloaking"),
@@ -1686,7 +2240,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "Slack Thread",
                     "modified",
                     (
-                        "byte_size|content_hash|item_count|modified_at|preview"
+                        "body_hash_blake3|item_count|modified_at|preview|size_bytes"
                         "|supplied_terms|touched_at"
                     ),
                 ),
@@ -1698,22 +2252,83 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             status_report.count('<div class="diff-added">'),
             1,
-            "one added section in the grown thread, the rest verbatim",
+            "one added section in the grown thread",
         )
-        self.assertNotIn("<ins>", status_report.split('<div class="diff-added">')[0])
+        self.assertIn(
+            '<span class="msg-replies"><del>2</del><ins>3</ins> replies</span>',
+            status_report,
+            "the root counts the reply its thread gained",
+        )
+        self.assertEqual(
+            status_report.split('<div class="diff-added">')[0].count("<ins>"),
+            1,
+            "the reply count is the one change before the added reply",
+        )
         worf = self._markdown(SLACK_DIFF_GROUP, "raising shields")
         self.assertIn(
             "raising <del>shields,</del><ins>shields **now**,</ins> Captain.",
             worf,
             "a word edit inside a chat message",
         )
-        # The reactor is a chip link (docs/dev/plans/chips.md), so the
-        # added reaction carries Picard's Slack handle.
+        # The reactor is a chip link (docs/dev/chips.md), so the
+        # added reaction carries Picard's Slack handle; a chat draws it as
+        # a pill, whose count and reactor are each added.
+        self.assertIn("<ins>🛡️ 1</ins>", worf, "the reaction added")
         self.assertIn(
-            "<ins>🛡️ [Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "
+            "<ins>[Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "
             '"Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)")</ins>',
             worf,
-            "the reaction added",
+            "the reactor added",
+        )
+        # A diff keeps the tree of what it compares, pruned to what
+        # changed: every parent its rows and nodes name is one of its own
+        # nodes. The rows the index makes from the config (provider
+        # `datalib`) hang from the Library's areas instead.
+        for group in DIFF_GROUPS:
+            self.assertGreater(
+                int(
+                    self._scalar(
+                        self._index_db,
+                        "SELECT COUNT(*) FROM datalib_nodes "
+                        f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL "
+                        "AND provider <> 'datalib';",
+                    )
+                ),
+                0,
+                f"{group}'s rows name parents, or the checks below prove nothing",
+            )
+            self.assertEqual(
+                self._query(
+                    self._index_db,
+                    "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM datalib_nodes c "
+                    f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
+                    "AND c.provider <> 'datalib' "
+                    "AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
+                    "WHERE n.uuid = c.parent_uuid "
+                    "AND n.source_id = c.source_id) "
+                    "ORDER BY 1;",
+                ),
+                [],
+                f"every parent {group}'s rows name is one of its own nodes",
+            )
+        # Each container above a change, and how what lies under it
+        # differs: Maquis.vcf went with all its contacts, and the Bridge
+        # book and #bridge saw a mix.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT source_id || '|' || kind || '|' || name || '|' "
+                "|| diff_status FROM datalib_nodes "
+                f"WHERE source_id IN ({_sql_in(DIFF_GROUPS)}) AND document_uuid IS NULL "
+                "AND provider <> 'datalib' ORDER BY 1;",
+            ),
+            [
+                "slack-diff|Slack Channel|bridge|modified",
+                "slack-diff|Slack Workspace|USS Enterprise NCC-1701-D|modified",
+                "tng_contacts-diff|Address Book|Bridge|modified",
+                "tng_contacts-diff|Address Book|Maquis|removed",
+            ],
+            "the diffs' containers",
         )
 
         # PDFs specifically: 4 renderable documents, 5 pages between
@@ -1721,32 +2336,22 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # and the corrupt file is skipped). The mixed hull survey is one
         # of the four and contributes one page, not two — its image-only
         # second page becomes a note in the markdown rather than a row.
-        # Every page row must carry a `qmd_path`, since that column is
-        # what lets a qmd hit resolve back to a grid row — a page indexed
-        # without one is findable by search but unreachable from the UI.
+        # The five folders are each one a PDF is in, at any depth:
+        # engineering/, archive/ and the two below it, where a copy of the
+        # log sits, and holodeck/, whose PDFs never render. The problems are
+        # the corrupt file's, and the one counting the PDFs with no text.
         self.assertEqual(
             self._pdf_shape(),
-            {"PDF Document": 4, "PDF Page": 5},
-            "pdf grid_rows shape",
+            {"Folder": 5, "PDF Document": 4, "PDF Page": 5, "Problem": 2},
+            "pdf datalib_nodes shape",
         )
+        # Cross-provider: every row is filed under its document's source.
+        # Asserted over the whole
+        # index so a new source inherits the check.
         self.assertEqual(
-            self._scalar(
-                self._index_db,
-                "SELECT COUNT(*) FROM grid_rows "
-                "WHERE provider = 'pdf' AND qmd_path IS NULL;",
-            ),
-            "0",
-            "every pdf row needs a qmd_path to be reachable from search",
-        )
-        # Cross-provider: `grid_rows.qmd_path` must be byte-equal to
-        # its markdown's `markdowns.md_path`. Asserted over the whole
-        # index rather than per-provider so a new source inherits the
-        # check for free — this is the invariant the qmd hit→row
-        # mapping is built on.
-        self.assertEqual(
-            self._qmd_path_mismatches(),
+            self._misfiled_rows(),
             [],
-            "every grid row's qmd_path must equal its markdown's md_path",
+            "every node's source_id must be its document's source",
         )
         # ...and the join must actually have matched something, or the
         # emptiness above would prove nothing.
@@ -1754,19 +2359,19 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM grid_rows g JOIN markdowns m "
-                    "  ON m.markdown_uuid = g.markdown_uuid "
-                    "WHERE g.provider = 'pdf' AND m.md_path IS NOT NULL;",
+                    "SELECT COUNT(*) FROM datalib_nodes g JOIN datalib_nodes m "
+                    "  ON m.uuid = g.document_uuid AND m.is_document = 1 "
+                    "WHERE g.provider = 'pdf' AND g.source_id IS NOT NULL;",
                 )
             ),
             0,
-            "the qmd_path/md_path join must cover pdf rows",
+            "the source_id join must cover pdf rows",
         )
 
         # ── the per-source render stores ────────────────────────
         # Each source's render step writes its rows into
         # `<source>/render_markdown/indexed_markdown.doltlite_db` — the same
-        # rows, same derived DDL and same writer as the unified document index,
+        # rows, same derived DDL and same writer as the unified grid and search index,
         # so "what stacks into the index" needs no second projection to
         # keep in step.
         #
@@ -1778,15 +2383,53 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertNotEqual(stores, {}, "every rendering source must write a store")
         for source, rows in stores.items():
             self.assertGreater(rows, 0, f"{source}'s render store holds no rows")
+        # A render unit that reads a whole table to make containers (a
+        # ChatGPT project, a Notion database, a calendar account's card)
+        # emits nothing when the corpus has no rows of that shape, and
+        # then its code runs on every build and is checked by none. Each
+        # unit emits something in some source of its type.
+        self.assertEqual(
+            self._render_units_never_emitting(),
+            [],
+            "render units that emitted nothing in any source of their type",
+        )
+        # A data node no document holds a row for has a row of its own
+        # (`document_uuid` null) in its render store as in the index. The
+        # index's rows made from the config (provider `datalib`), and the
+        # problems it filed itself, are in no store.
         self.assertEqual(
             sum(stores.values()),
-            self._count(self._index_db, "grid_rows"),
+            int(
+                self._scalar(
+                    self._index_db,
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE provider <> 'datalib' "
+                    "AND uuid NOT IN (SELECT uuid FROM problems_filed_here);",
+                )
+            ),
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
+        # A document names itself in `document_uuid`, a row inside one
+        # names it, and a row in no document is a node emitted on its own.
+        self.assertEqual(
+            self._nodes_not_one_row(),
+            [],
+            "render-store rows that break what document_uuid promises",
+        )
+        self.assertGreater(
+            int(
+                self._scalar(
+                    self._index_db,
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL "
+                    "AND provider <> 'datalib';",
+                )
+            ),
+            0,
+            "the fixture's places (a Slack channel, a label) have no document row",
+        )
 
         # ── WhatsApp attachments reach the CAS ──────────────────
-        # The fixture's three on-disk media files each live in the
+        # The fixture's four on-disk media files each live in the
         # subtree WhatsApp really puts them in (`Media/WhatsApp Images`,
         # `Media/WhatsApp Video/Private`, `Media/WhatsApp Voice
         # Notes/<id>`) and msgstore names them with the `Media/` prefix
@@ -1805,37 +2448,49 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertIn("first-unread", unread[0].split(">", 1)[0])
         self.assertIn("Sensor sweep complete", unread[0])
 
-        linked, missing, placeholders = self._whatsapp_attachments()
+        held, not_held = self._whatsapp_attachments()
         self.assertEqual(
-            len(linked),
-            3,
-            "each WhatsApp media file whose bytes are on disk must render "
-            f"as a link into its blob store; got {linked}",
+            len(held),
+            4,
+            "each WhatsApp media file whose bytes are on disk must be linked "
+            f"by a key its blob store resolves; got {held}",
         )
-        self.assertEqual(missing, [], "a rendered attachment link points at no file")
-        # The fourth media message names a file the phone deleted. It
-        # must stay a placeholder — otherwise the assertion above could
-        # be satisfied by a renderer that links everything blindly.
+        # The viewscreen capture Picard forwarded to Data is a second file
+        # with the same bytes, as WhatsApp files a forward under `Sent/`.
+        # The registry was keyed by those bytes, so it kept the first file
+        # only and the forward's message found none; both resolve now.
+        forwarded = "Media/WhatsApp Images/Sent/bridge-viewscreen.jpg"
+        self.assertIn("Media/WhatsApp Images/bridge-viewscreen.jpg", held)
+        self.assertIn(forwarded, held, "the forwarded copy resolves")
+        data = self._markdown("whatsapp", "a question about humour")
+        self.assertIn(
+            "/ref/wa_media_files/" + urllib.parse.quote(forwarded, safe=""),
+            data,
+            "Data's chat links the forward by its own path's key",
+        )
+        # The fifth media message names a file the phone deleted. Its key
+        # must not resolve — otherwise the assertion above could be
+        # satisfied by a store that answers every key.
         self.assertEqual(
-            len(placeholders),
+            len(not_held),
             1,
-            "the one media message with no file behind it must render as "
-            f"a placeholder; got {placeholders}",
+            "the one media message with no file behind it must be linked "
+            f"by a key that resolves to nothing; got {not_held}",
         )
 
         # Only the records in `EXPECTED_PROBLEMS` may land in the problem
         # sink: the one built to fail, and the ones its downloads cannot
         # fetch or skip. Every renderer drops-and-records a row
         # it cannot build instead of failing the step, which is what
-        # stops one bad record from poisoning `grid_index` for every
+        # stops one bad record from poisoning `unified_grid_and_search_index` for every
         # other source — but the same change means a projection that
         # quietly started dropping rows would no longer show up as a
         # failure anywhere. Here it does: any row outside the expected
         # rows is a regression and the message names it. The poisoned
         # row is what proves the sink works end to end — through the
-        # real render, into the source's store, and copied into the
-        # index — and every id is pinned so a later run mints the same
-        # one (asserted after run 2 and run 4).
+        # real render, into the source's store, where a reader finds it
+        # — and every id is pinned so a later run mints the same one
+        # (asserted after run 2 and run 4).
         problems1 = self._problems()
         self.assertEqual(
             problems1,
@@ -1846,8 +2501,65 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         self.assertEqual(
             self._index_problems(),
-            sorted(row for rows in EXPECTED_PROBLEMS.values() for row in rows),
-            "grid_index copies every source's problems into the index",
+            [],
+            "the index step copies no source's problems; each is read in its own store",
+        )
+        # A download names only its raw record; render says which node
+        # that record belongs to, and the reader links the two. These are
+        # the rows a person opens from the problem: the claude
+        # conversation (its uuid minted from the raw key), Riker's and
+        # Data's Takeout messages (found by their upstream ids), Riker's
+        # deck, the note not in UTF-8, the folder of the PDF nobody could
+        # read, and the Discord message each file is on.
+        self.assertEqual(
+            self._linked_fetch_problems(),
+            {
+                CLAUDE_ATTACHMENT_WITHOUT_BYTES.split("|")[0]: (
+                    "00000000-0000-89b3-8bed-0eecc97d45ce"
+                ),
+                TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT.split("|")[0]: (
+                    "0195683a-d140-87f9-bdf6-234da6d6880c"
+                ),
+                TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS.split("|")[0]: (
+                    "01956840-4f80-8afb-8f82-3320564eac1a"
+                ),
+                DRIVE_IMAGES_LEFT_OUT.split("|")[0]: DRIVE_DECK,
+                NOTE_NOT_UTF8.split("|")[0]: "00000000-0000-8a8b-b97f-9bc9dc02c83c",
+                PDF_THAT_WILL_NOT_IDENTIFY.split("|")[0]: (
+                    "00000000-0000-81cd-9a3c-f96f5d70722f"
+                ),
+                DISCORD_FILE_GONE.split("|")[0]: (
+                    "018f33da-ac00-8cd8-95e0-e67cf1265158"
+                ),
+                DISCORD_FILE_TOO_LARGE.split("|")[0]: (
+                    "018f33d8-d740-8ed1-8e31-2f810f5c8a20"
+                ),
+            },
+            "each download problem whose record has a row links to it",
+        )
+        # Each of a download's problems is a node of the index: under the
+        # record it names, else under what would hold it (a PDF nobody
+        # could read is in its folder), and what is about the run rather
+        # than a record under the download's own step. One that says
+        # nothing was lost (`info`) is none.
+        filed = self._problem_nodes("ingest")
+        self.assertEqual(
+            {s: len(nodes) for s, nodes in filed.items()},
+            {
+                s: n
+                for s, problems in EXPECTED_PROBLEMS.items()
+                if (n := sum("|fetch|" in p and "|info|" not in p for p in problems))
+            },
+            "a download's problem is in the index or it is not",
+        )
+        self.assertEqual(filed, EXPECTED_DOWNLOAD_FILINGS)
+        # So is each any other step found, under the record it names.
+        self.assertEqual(
+            {step: self._problem_nodes(step) for step in EXPECTED_STEP_FILINGS},
+            EXPECTED_STEP_FILINGS,
+        )
+        self.assertEqual(
+            self._problems_with_no_node(), [], "each problem is one node of the tree"
         )
         self._assert_problems_reach_the_log(EXPECTED_PROBLEMS)
 
@@ -1856,7 +2568,21 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # construction; asserting it from outside the writer is what
         # confirms the PK is real in doltlite, which is the assumption
         # the whole collision story rests on.
-        self.assertEqual(self._duplicate_uuids(), [], "grid_rows.uuid must be unique")
+        self.assertEqual(
+            self._duplicate_uuids(), [], "datalib_nodes.uuid must be unique"
+        )
+        # An item has one place on its document's page: the TNG Doc's
+        # comment threads each numbered their first comment 0.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT document_uuid, message_index FROM datalib_nodes "
+                "WHERE message_index IS NOT NULL "
+                "GROUP BY document_uuid, message_index HAVING COUNT(*) > 1;",
+            ),
+            [],
+            "message_index must be unique within a document",
+        )
         # One document row per rendered document, across every
         # provider: `is_document` is what a Browse opens on and what the
         # store enforces per document, and this is the check that no
@@ -1864,42 +2590,64 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT m.markdown_uuid, COUNT(g.uuid) FROM markdowns m "
-                "  LEFT JOIN grid_rows g "
-                "    ON g.markdown_uuid = m.markdown_uuid AND g.is_document = 1 "
-                "GROUP BY m.markdown_uuid HAVING COUNT(g.uuid) != 1;",
+                "SELECT DISTINCT g.document_uuid FROM datalib_nodes g "
+                "WHERE g.document_uuid IS NOT NULL AND NOT EXISTS "
+                "  (SELECT 1 FROM datalib_nodes m "
+                "    WHERE m.uuid = g.document_uuid AND m.is_document = 1);",
             ),
             [],
-            "every markdown must have exactly one is_document row",
+            "every document must have its own is_document row",
         )
-        self.assertEqual(
-            self._scalar(
-                self._index_db, "SELECT COUNT(*) FROM grid_rows WHERE is_document = 1;"
-            ),
-            self._scalar(self._index_db, "SELECT COUNT(*) FROM markdowns;"),
-            "the document rows and the markdowns are the same set",
-        )
-        # A document's stamps are the document row's, on every provider:
-        # created no later than modified, and `markdowns` a copy of them.
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT g.provider, g.kind, g.created_at, g.modified_at, m.created_at, m.modified_at "
-                "FROM grid_rows g JOIN markdowns m ON m.markdown_uuid = g.uuid "
-                "WHERE g.is_document = 1 AND ("
-                "  IFNULL(g.created_at, '') != IFNULL(m.created_at, '') "
-                "  OR IFNULL(g.modified_at, '') != IFNULL(m.modified_at, '') "
-                "  OR g.created_at_utc > g.modified_at_utc);",
+                "SELECT uuid FROM datalib_nodes "
+                "WHERE is_document = 1 AND uuid IS NOT document_uuid;",
             ),
             [],
-            "a document row's stamps are what markdowns carries, and ordered",
+            "a document's own row is named by the document's uuid",
+        )
+        # Every renderer hands a document the one way: as sections, the
+        # first opening with its front matter, which it hands as facts the
+        # render store keeps (`etl/render/src/front_matter.rs`). Without
+        # sections the store keeps none of what the document says.
+        self.assertEqual(
+            [
+                f"{store.parent.parent.name}|{line}"
+                for store in sorted(
+                    self.workspace.glob(
+                        "*/render_markdown/indexed_markdown.doltlite_db"
+                    )
+                )
+                for line in self._query(
+                    store,
+                    "SELECT g.provider || '|' || COUNT(*) FROM node_renders r "
+                    "JOIN datalib_nodes g ON g.uuid = r.uuid AND g.is_document = 1 "
+                    "WHERE r.front IS NULL OR r.text_hash_blake3 IS NULL "
+                    "GROUP BY g.provider ORDER BY g.provider;",
+                )
+            ],
+            [],
+            "these providers hand documents without front matter or sections",
+        )
+        # A document row was created no later than it was modified, on
+        # every provider.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT g.provider, g.kind, g.created_at, g.modified_at "
+                "FROM datalib_nodes g "
+                "WHERE g.is_document = 1 AND g.created_at_utc > g.modified_at_utc;",
+            ),
+            [],
+            "a document row's stamps are ordered",
         )
         # No two sources may claim one markdown. This is the overlap
         # that used to erase a source's rows without an error.
         self.assertEqual(
-            self._cross_source_shared_markdowns(),
+            self._cross_source_shared_documents(),
             [],
-            "a markdown_uuid claimed by two source_ids means one "
+            "a document_uuid claimed by two source_ids means one "
             "source's rows were silently overwritten",
         )
         # Exactly the known offenders still mint non-UUID primary keys.
@@ -1908,7 +2656,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._non_uuid_pk_providers(),
             NON_UUID_PK_PROVIDERS,
-            "providers minting non-UUID grid_rows.uuid values; shrink "
+            "providers minting non-UUID datalib_nodes.uuid values; shrink "
             "NON_UUID_PK_PROVIDERS as each is ported, and do not grow it",
         )
         # Guard against the regex silently matching nothing — a typo
@@ -1918,10 +2666,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                f"SELECT COUNT(*) FROM grid_rows WHERE uuid REGEXP '{UUID_SQL_REGEX}';",
+                f"SELECT COUNT(*) FROM datalib_nodes WHERE uuid REGEXP '{UUID_SQL_REGEX}';",
             ),
-            str(shape1["grid_rows"]),
-            "every grid_rows.uuid must match the UUID shape — if this "
+            str(shape1["datalib_nodes"]),
+            "every datalib_nodes.uuid must match the UUID shape — if this "
             "equals 0 the regex itself is broken, not the data",
         )
 
@@ -1939,22 +2687,35 @@ class IngestedTngPipelineTest(unittest.TestCase):
         counts = self._ported_provider_row_counts()
         self.assertEqual(
             frozenset(counts),
-            PORTED_PROVIDERS,
+            EXPECTED_PROVIDERS,
             "every ported provider must contribute rows to check",
         )
         for name, n in counts.items():
             self.assertGreater(n, 0, f"{name} must have rows")
 
-        # The index is committed, so its version history is non-empty.
+        # The index sealed what it wrote, so its generation moved.
         self.assertGreater(
-            int(self._scalar(self._index_db, "SELECT COUNT(*) FROM dolt_log;")),
+            int(
+                self._scalar(self._index_db, "SELECT generation FROM store_generation;")
+            ),
             0,
-            "grid_index must commit, leaving a dolt_log entry",
+            "the index step must seal, raising the index's generation",
         )
         # Signal recorded both phones' snapshots in its resume cursor.
         cursor1 = self._signal_cursor()
         self.assertEqual(
             len(cursor1), 2, f"expected two ingested_backups rows, got {cursor1}"
+        )
+
+        self.assertEqual(
+            self._stamps_off_the_runs_now(),
+            [],
+            "every stamp a step wrote is the run's now (tests/fixtures/README.md)",
+        )
+        self.assertEqual(
+            self._attempts_over_one(),
+            [],
+            "a sync counts one attempt per record (docs/user/raw_stores.md)",
         )
 
         # --- Run 2: same data root, no flags, five minutes on. Signal's
@@ -1978,19 +2739,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Checked before the shape assertion below, which would also
         # fail but only as an opaque row-count mismatch.
         #
-        # Run 2, not run 1, is where a lost storage report shows up. Run
-        # 1 writes the report *after* the retain sweep, so it always
-        # survives its own run; it is the next run that sweeps it and
-        # then declines to write it back, because its fingerprint has
-        # not moved. Asserting this only after run 1 would pass against
-        # the broken behaviour — verified by removing the exemption in
-        # `render.rs` and watching run 1 stay green.
-        self.assertEqual(
-            self._sources_missing_a_storage_report(),
-            [],
-            "a source lost its storage report on a steady-state re-run, "
-            "most likely to the retain sweep in render.rs",
-        )
         self.assertEqual(
             self._index_shape(), shape1, "run 2 must leave the index unchanged"
         )
@@ -2028,23 +2776,23 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # And the payoff: a steady-state run reads nothing out of those
         # stores at all.
         #
-        # `markdowns_read`, not `markdowns_loaded` — loaded was already
+        # `documents_read`, not `documents_loaded` — loaded was already
         # 0 before the cursors existed, because the fingerprint compare
         # happened *after* paying to read every document from every
         # store. Asserting on it would pass either way and prove
         # nothing.
         # Every pass, not one pass: since `render` streams, a producer
-        # finishing can dispatch `grid_index` before its siblings are done,
+        # finishing can dispatch `unified_grid_and_search_index` before its siblings are done,
         # so a run has one pass per source whose version moved plus the
         # final one. What must hold either way is that each of them reads
         # nothing — that is the claim, and it does not depend on how many
         # times the step was dispatched.
-        reads2 = self._grid_index_reads(run2.stderr)
-        self.assertTrue(reads2, "run 2 recorded no grid_index pass at all")
+        reads2 = self._index_step_reads(run2.stderr)
+        self.assertTrue(reads2, "run 2 recorded no index step pass at all")
         self.assertEqual(
             set(reads2),
             {0},
-            "every one of run 2's grid_index passes must read 0 documents: "
+            "every one of run 2's index step passes must read 0 documents: "
             "nothing changed, so every source's dolt_diff should have come "
             f"back empty (got {reads2})",
         )
@@ -2175,48 +2923,34 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # which half it covers.
         victim = self._scalar(
             self._index_db,
-            "SELECT upstream_id FROM grid_rows "
+            "SELECT upstream_id FROM datalib_nodes "
             "WHERE provider = 'claude' AND upstream_entity_kind = 'conversation' "
             "ORDER BY upstream_id LIMIT 1;",
         )
-        conversation_uuid = self._scalar(
-            self._index_db,
-            "SELECT DISTINCT conversation_uuid FROM grid_rows "
-            f"WHERE provider = 'claude' AND upstream_id = '{victim}';",
-        )
         doomed_docs = self._query(
             self._index_db,
-            "SELECT DISTINCT markdown_uuid FROM grid_rows "
-            f"WHERE conversation_uuid = '{conversation_uuid}' "
-            "AND markdown_uuid IS NOT NULL;",
+            "SELECT DISTINCT document_uuid FROM datalib_nodes "
+            f"WHERE provider = 'claude' AND upstream_id = '{victim}' "
+            "AND document_uuid IS NOT NULL;",
         )
         self.assertTrue(
             doomed_docs,
             f"fixture must have rendered claude conversation {victim}, "
             "or this run asserts nothing",
         )
-        doomed_files = [
-            self.workspace / p
-            for p in self._query(
-                self._index_db,
-                "SELECT md_path FROM markdowns "
-                f"WHERE markdown_uuid IN ({_sql_in(doomed_docs)}) "
-                "AND md_path IS NOT NULL;",
-            )
-        ]
-        for f in doomed_files:
-            self.assertTrue(f.is_file(), f"expected a rendered markdown at {f}")
-        survivors = set(self._index_ids()["grid_rows"]) - set(
+        for doc in doomed_docs:
+            self._spelled("claude-api", doc)
+        survivors = set(self._index_ids()["datalib_nodes"]) - set(
             self._query(
                 self._index_db,
-                "SELECT uuid FROM grid_rows "
-                f"WHERE conversation_uuid = '{conversation_uuid}';",
+                "SELECT uuid FROM datalib_nodes "
+                f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             )
         )
 
         # Delete it the way an upstream loss reaches us: the row goes, and
         # the store commits, so the render step's `dolt_diff` names the
-        # bucket as changed and finds nothing behind it.
+        # render unit as changed and finds nothing behind it.
         self._query(
             self._claude_entities_db,
             f"DELETE FROM conversations WHERE id = '{victim}'; "
@@ -2234,41 +2968,40 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # The fan-in reads every source, as the runner hands them over;
         # only this one has moved.
         self._run_step(
-            "unified_document_index",
-            "grid_index",
-            inputs=self._grid_index_inputs(),
+            "unified_grid_and_search_index",
+            "unified_grid_and_search_index",
+            inputs=self._index_step_inputs(),
         )
 
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT uuid FROM grid_rows "
-                f"WHERE conversation_uuid = '{conversation_uuid}';",
+                "SELECT uuid FROM datalib_nodes "
+                f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             ),
             [],
-            "every grid row of a conversation the raw store lost must go",
+            "every node of a conversation the raw store lost must go",
         )
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM markdowns "
-                f"WHERE markdown_uuid IN ({_sql_in(doomed_docs)});",
+                "SELECT uuid FROM datalib_nodes "
+                f"WHERE is_document = 1 AND uuid IN ({_sql_in(doomed_docs)});",
             ),
             [],
-            "and so must its markdowns rows",
+            "and so must its document rows",
         )
-        for f in doomed_files:
-            self.assertFalse(
-                f.is_file(),
-                f"{f} outlived the conversation it renders. The grid no "
-                "longer lists it, but /applet/unified_document_index/chat/{uuid} "
-                "still resolves and qmd still finds it — a deletion the "
-                "user can read",
+        for doc in doomed_docs:
+            self.assertIsNone(
+                self._document("claude-api", doc),
+                f"{doc} outlived the conversation it renders in its render "
+                "store. The grid no longer lists it, but an export still "
+                "writes it — a deletion the user can read",
             )
         # Nothing else moved. A sweep that takes the neighbours with it is
         # worse than one that never fires.
         self.assertEqual(
-            set(self._index_ids()["grid_rows"]),
+            set(self._index_ids()["datalib_nodes"]),
             survivors,
             "removing one conversation must leave every other row alone",
         )
@@ -2299,7 +3032,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         github_docs_before = set(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM markdowns WHERE provider = 'github';",
+                "SELECT uuid FROM datalib_nodes WHERE source_id = 'github' AND is_document = 1;",
             )
         )
         self.assertGreater(
@@ -2317,13 +3050,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         self._run_step("github", "render_markdown", "github", inputs=("github/ingest",))
         self._run_step(
-            "unified_document_index", "grid_index", inputs=self._grid_index_inputs()
+            "unified_grid_and_search_index",
+            "unified_grid_and_search_index",
+            inputs=self._index_step_inputs(),
         )
 
         github_docs_after = set(
             self._query(
                 self._index_db,
-                "SELECT markdown_uuid FROM markdowns WHERE provider = 'github';",
+                "SELECT uuid FROM datalib_nodes WHERE source_id = 'github' AND is_document = 1;",
             )
         )
         self.assertEqual(
@@ -2351,16 +3086,18 @@ class IngestedTngPipelineTest(unittest.TestCase):
     # ── the run store ───────────────────────────────────────────────
 
     def _documents_rendered_in_newest_run(self) -> dict[str, int]:
-        """`step → documents (re)rendered` for the newest run, only the
-        steps that rendered any."""
+        """`step → documents (re)rendered` for the newest run of the
+        pipeline, only the steps that rendered any."""
         store = self.workspace / "system" / "runs" / "runs.sqlite"
         con = sqlite3.connect(f"file:{store}?mode=ro", uri=True)
         try:
             rows = con.execute(
                 "SELECT step, fields FROM log "
-                # The runs share a pinned `--now` (run 2 is five minutes on),
-                # so insertion order, not the stamp, says which is newest.
-                "WHERE run_id = (SELECT run_id FROM runs ORDER BY rowid DESC LIMIT 1) "
+                # Each run of the pipeline pins its own `--now` (run 2 is
+                # five minutes on), which every invocation it starts is
+                # handed: the newest invocation's says which run is newest.
+                "WHERE invocation_id IN (SELECT invocation_id FROM invocations WHERE now = "
+                "(SELECT now FROM invocations ORDER BY rowid DESC LIMIT 1)) "
                 "AND msg = 'docs (re)rendered'"
             ).fetchall()
         finally:
@@ -2371,6 +3108,64 @@ class IngestedTngPipelineTest(unittest.TestCase):
             if docs:
                 rendered[step] = rendered.get(step, 0) + docs
         return rendered
+
+    def _stamps_off_the_runs_now(self) -> list[str]:
+        """Every `*_at_utc` value a step wrote that is not the run's now,
+        as `store|table.column|value`. A step stamps from the run's now
+        (`DATALIB_DAG_NOW`), so a pinned run lands on one date every
+        build; the clock it read instead is the leak."""
+        utc = datetime.fromisoformat(self.now).astimezone(UTC)
+        pinned = utc.strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
+        stores = sorted(
+            p
+            for p in self.workspace.rglob("*")
+            if p.is_file()
+            and (p.suffix == ".doltlite_db" or p.name == "db.sqlite")
+            # The runner's records, and what a person did in the app.
+            and not {"system", "datalib_curated"}
+            & set(p.relative_to(self.workspace).parts)
+        )
+        self.assertTrue(stores, f"no stores under {self.workspace}")
+        off = []
+        for store in stores:
+            columns = self._query(
+                store,
+                "SELECT m.name || '|' || p.name FROM sqlite_master m, "
+                "pragma_table_info(m.name) p WHERE m.type = 'table' "
+                "AND p.name LIKE '%\\_at\\_utc' ESCAPE '\\';",
+            )
+            for table, column in (c.split("|") for c in columns):
+                if (table, column) in STAMPS_NOT_FROM_THE_RUN:
+                    continue
+                for value in self._query(
+                    store,
+                    f'SELECT DISTINCT "{column}" FROM "{table}" '
+                    f'WHERE "{column}" IS NOT NULL AND "{column}" != \'{pinned}\';',
+                ):
+                    off.append(
+                        f"{store.relative_to(self.workspace)}|{table}.{column}|{value}"
+                    )
+        return off
+
+    def _attempts_over_one(self) -> list[str]:
+        """Every sidecar row of every raw store that counts more than one
+        attempt, as `store|table|id|count`. Run 1 is one sync's stamp, its
+        second Slack and contacts syncs included, so none should."""
+        off = []
+        for store in sorted(self.workspace.glob("*/ingest/entities.doltlite_db")):
+            tables = self._query(
+                store,
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name LIKE '%\\_bookkeeping' ESCAPE '\\' ORDER BY name;",
+            )
+            for table in tables:
+                for row in self._query(
+                    store,
+                    f"SELECT id || '|' || attempt_count FROM \"{table}\" "
+                    "WHERE attempt_count > 1 ORDER BY id;",
+                ):
+                    off.append(f"{store.relative_to(self.workspace)}|{table}|{row}")
+        return off
 
     def _assert_beeper_signal_ids_match_the_backup(self) -> None:
         """A Signal message Beeper bridged and the same message in the
@@ -2428,7 +3223,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         try:
             lines = con.execute(
                 "SELECT group_id, level, fields FROM log "
-                "WHERE run_id = (SELECT run_id FROM runs ORDER BY rowid LIMIT 1) "
+                # Run 1's invocations: those handed the first one's `--now`.
+                "WHERE invocation_id IN (SELECT invocation_id FROM invocations WHERE now = "
+                "(SELECT now FROM invocations ORDER BY rowid LIMIT 1)) "
                 "AND json_extract(fields, '$.event') = 'problems_recorded'"
             ).fetchall()
         finally:
@@ -2526,10 +3323,29 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 f"{len(debug_formatted)} field(s) carry a Debug rendering or a "
                 "bridged log.* duplicate",
             )
+            # One per request or per pass: hundreds at `info` on a real sync,
+            # though the fixture has too few to reach the ceiling below.
+            per_call = con.execute(
+                "SELECT step, msg, count(*) FROM log "
+                "WHERE level IN ('info', 'warn', 'error') AND msg IN ("
+                "'fetched one page of history', 'read a thread', "
+                "'fetched a batch of files', \"walked one channel's history\", "
+                "'sealed the index', 'read the render stores', "
+                "'the render stores the graph names') GROUP BY 1, 2"
+            ).fetchall()
+            self.assertEqual(
+                per_call, [], "a per-request or per-pass line is above debug"
+            )
+            seen = con.execute(
+                "SELECT count(*) FROM log WHERE msg = 'read a thread'"
+            ).fetchone()[0]
+            self.assertGreater(
+                seen, 0, "the fixture no longer reads a thread, so this checks nothing"
+            )
             spam = con.execute(
-                "SELECT run_id, step, attempt, target, msg, count(*) n FROM log "
+                "SELECT invocation_id, step, attempt, target, msg, count(*) n FROM log "
                 "WHERE level IN ('info', 'warn', 'error') "
-                "GROUP BY run_id, step, attempt, target, msg HAVING n > ? "
+                "GROUP BY invocation_id, step, attempt, target, msg HAVING n > ? "
                 "ORDER BY n DESC",
                 (self._SPAM_CEILING,),
             ).fetchall()

@@ -1,9 +1,8 @@
-//! Program-A `DataProcessor`s for the contacts source. Contacts contributes
-//! a **download** processor ([`ContactsIngest`] — live CardDAV server sync
-//! or file-backed `.vcf` ingest, chosen by which method table is set) and a **render**
-//! processor ([`ContactsRender`]). [`plan_ingest`] / [`plan_render`] build the
-//! per-wave processors the orchestrator drives, owning every contacts-specific decision (which
-//! download mode) so the orchestrator destructures nothing.
+//! The contacts source's download processor, [`ContactsIngest`]: Google's
+//! People API, a CardDAV server, or a tree of `.vcf` files, chosen by
+//! which method table the config sets. [`plan_ingest`] makes that choice,
+//! so `datalib_step`'s dispatch reads nothing of the config itself. The
+//! render processor is in `datalib_etl_contacts_render`.
 
 use std::path::PathBuf;
 
@@ -36,8 +35,8 @@ pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Ingest wave: `fastmail` or `carddav` → live CardDAV server; `vcf` →
-/// file mode (`.vcf` tree under its `path`, no account override).
+/// `google` → the People API; `fastmail` or `carddav` → a CardDAV server;
+/// `vcf` → the `.vcf` tree under its `path`, no account override.
 pub fn plan_ingest(
     ctx: PlanContext,
     config: ContactsConfig,
@@ -49,6 +48,10 @@ pub fn plan_ingest(
         .method()
         .with_context(|| format!("contacts source {name}"))?
     {
+        ContactsMethod::Google { labels } => DownloadMode::Google {
+            labels: labels.to_vec(),
+            blob_size_limit_bytes: config.common.blob_size_limit_bytes,
+        },
         ContactsMethod::Carddav {
             server_url,
             addressbooks,
@@ -71,6 +74,11 @@ pub fn plan_ingest(
 
 /// Which download path contacts takes for this source.
 enum DownloadMode {
+    /// Google's People API.
+    Google {
+        labels: Vec<String>,
+        blob_size_limit_bytes: Option<u64>,
+    },
     /// Live CardDAV server sync.
     Server {
         server_url: String,
@@ -102,9 +110,34 @@ impl DataProcessor for ContactsIngest {
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let db = ingest::RawDb::open(&ingest::db_path_for(&self.raw_path)).await?;
-        let pool = db.pool().clone();
-        ctx.run_store(pool, None, |sealer| async {
+        let (pool, cas_pool) = (db.pool().clone(), db.cas().map(|c| c.pool().clone()));
+        ctx.run_store(pool, cas_pool, |sealer| async {
             Ok(match &self.mode {
+                DownloadMode::Google {
+                    labels,
+                    blob_size_limit_bytes,
+                } => {
+                    let s = ingest::google::fetch(ingest::google::FetchOptions {
+                        db,
+                        labels: labels.clone(),
+                        blob_size_limit_bytes: *blob_size_limit_bytes,
+                        latchkey: self.latchkey.clone(),
+                        progress: ctx.progress.clone(),
+                        control: ctx.control.clone(),
+                        now: ctx.run_now()?,
+                        sealer: Some(sealer),
+                    })
+                    .await?;
+                    format!(
+                        "new={} updated={} deleted={} photos={} errors={} requests={}",
+                        s.contacts_new,
+                        s.contacts_updated,
+                        s.contacts_deleted,
+                        s.photos,
+                        s.errors,
+                        s.requests,
+                    )
+                }
                 DownloadMode::Server {
                     server_url,
                     addressbooks,
@@ -116,6 +149,7 @@ impl DataProcessor for ContactsIngest {
                         latchkey: self.latchkey.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                         sealer: Some(sealer),
                     })
                     .await?;
@@ -141,6 +175,7 @@ impl DataProcessor for ContactsIngest {
                         account_id_override: account_id_override.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                     })
                     .await?;
                     format!(

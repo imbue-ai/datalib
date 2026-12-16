@@ -1,9 +1,11 @@
 //! CardDAV downloader entry point: discovery, then each address book
 //! kept in step through `datalib_etl_web::dav::sync`, which lists, stores
-//! and prunes; this crate says how a card becomes a row.
+//! and prunes; this crate says how a card becomes a row. The other two
+//! ways in are [`google`] and [`vcf_dir`].
 
 pub mod api;
 pub mod db;
+pub mod google;
 pub mod photo;
 pub mod schema_raw;
 pub mod vcf_dir;
@@ -24,7 +26,7 @@ use tracing::info;
 
 use api::ContactProps;
 use datalib_etl_web::dav::absolutize;
-use db::{addressbook_pk, ContactRow};
+use db::{addressbook_pk, AccountRow, ContactRow};
 
 /// Options for one `fetch` run. Mirrors the FetchOptions shape every
 /// other provider crate exposes.
@@ -50,8 +52,11 @@ pub struct FetchOptions {
     pub addressbooks: Vec<String>,
     pub progress: Progress,
     pub control: DownloadControl,
-    /// Seals as pages land, when the step driver hands one over.
+    /// Told after each page is stored, so it seals when a seal is due;
+    /// the processor passes the one `RunCtx::run_store` gives it.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 /// Per-run summary. The sync runner formats this into its
@@ -62,6 +67,8 @@ pub struct FetchSummary {
     pub contacts_new: usize,
     pub contacts_updated: usize,
     pub contacts_deleted: usize,
+    /// Photos fetched, by a method that fetches them apart from the cards.
+    pub photos: usize,
     pub errors: usize,
     pub requests: usize,
 }
@@ -69,7 +76,8 @@ pub struct FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         sync_account(opts, found)
     })
     .await
@@ -88,10 +96,14 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     } = reach(&opts.server_url, &mut summary, &opts.latchkey).await?;
     let server_url = opts.server_url.trim_end_matches('/').to_string();
     db.upsert_account(
-        &account_id,
-        &server_url,
-        Some(principal_url.as_str()),
-        Some(home_set_url.as_str()),
+        &AccountRow {
+            id: account_id.clone(),
+            server_url: Some(server_url),
+            principal_href: Some(principal_url),
+            addressbook_home_set: Some(home_set_url),
+            login: None,
+        },
+        found.now(),
     )
     .await?;
     for book in &books {
@@ -101,6 +113,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             book.display_name.as_deref(),
             book.description.as_deref(),
             book.ctag.as_deref(),
+            found.now(),
         )
         .await?;
     }
@@ -187,9 +200,14 @@ impl ObjectStore for RawDb {
         ))
     }
 
-    async fn put(&self, tx: &mut Transaction<'_, Sqlite>, rows: &[&ContactRow]) -> Result<()> {
+    async fn put(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        rows: &[&ContactRow],
+        now: &datalib_time::IsoOffsetTimestamp,
+    ) -> Result<()> {
         self.put_photos(rows).await?;
-        RawDb::upsert_contacts_in_tx(tx, rows).await
+        RawDb::upsert_contacts_in_tx(tx, rows, now).await
     }
 
     async fn remove(
@@ -245,7 +263,7 @@ fn report_unmatched_names(
     Ok(())
 }
 
-/// Resource the orchestrator carries around per addressbook —
+/// What a run keeps per address book —
 /// `href` is the relative path stored on the row, `url` is the
 /// absolute URL we hit for REPORTs (server URL + href, with the
 /// usual care around already-absolute hrefs).
@@ -408,16 +426,26 @@ mod tests {
         let db = RawDb::open(&dir.path().join("contacts.doltlite_db"))
             .await
             .unwrap();
-        db.upsert_contact(&card_with_photo("picard", PNG_B64))
-            .await
-            .unwrap();
+        db.upsert_contact(
+            &card_with_photo("picard", PNG_B64),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         assert_eq!(held(&db, PNG_B64).await, Some(Some("image/png".into())));
 
         // base64 of "riker's photo".
         let other = "cmlrZXIncyBwaG90bw==";
         let row = card_with_photo("riker", other);
         let mut tx = db.pool().begin().await.unwrap();
-        ObjectStore::put(&db, &mut tx, &[&row]).await.unwrap();
+        ObjectStore::put(
+            &db,
+            &mut tx,
+            &[&row],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         assert!(held(&db, other).await.is_some());
         db.close().await;

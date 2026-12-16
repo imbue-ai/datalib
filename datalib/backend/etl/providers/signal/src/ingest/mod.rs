@@ -5,6 +5,7 @@
 pub mod backups;
 pub mod db;
 pub mod keys;
+pub mod not_shown;
 pub mod schema_raw;
 
 use std::collections::HashSet;
@@ -16,17 +17,21 @@ use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
 use datalib_etl::prune;
+use datalib_etl::read_marks::{self, ReadMarkRow};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
+use datalib_etl_files::export_files::{refuse_links_below, LINK_REFUSED};
 use datalib_signal_backup::{backup, decrypt_attachment, local_media_name, Snapshot};
+use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use tracing::info;
 
 use backups::{Found, Top, LEDGER};
+use datalib_sql::sql;
 pub use db::{db_path_for, RawDb};
-pub use schema_raw::{AccountRow, ChatItemRow, ChatRow, RecipientRow};
+pub use schema_raw::{ChatItemRow, ChatRow, RecipientRow};
 
-pub const DEFAULT_AEP_ENV: &str = "SIGNAL_BACKUP_PASSPHRASE";
+pub const DEFAULT_AEP_ENV: &str = datalib_env::SIGNAL_BACKUP_PASSPHRASE;
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -44,13 +49,15 @@ pub struct FetchOptions {
     /// Directory holding the encrypted attachment blobs (the shared
     /// `files/XX/<media_name>` tree). When `None`, defaults to
     /// `snapshot_root.join("files")` — the layout Signal Android
-    /// produces. Override exists so a user can point at a separated
-    /// files tree (e.g. on a different volume) without symlinking.
+    /// produces. The config has no key for it, so the processor always
+    /// passes `None`.
     pub files_root: Option<PathBuf>,
     /// The account entropy pool the backup is encrypted under.
     pub aep: String,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Serialize, Clone)]
@@ -61,7 +68,7 @@ pub struct FetchSummary {
     pub backups_read: Vec<String>,
     /// The last snapshot read, and what it held.
     pub snapshot: String,
-    /// Blake3 hex of that snapshot (see `schema_raw::SNAPSHOT_BLAKE3_RECIPE_DOC`).
+    /// Blake3 hex of that snapshot (see `schema_raw::INGESTED_BACKUPS_DDL`).
     pub snapshot_blake3: String,
     pub recipients: usize,
     pub chats: usize,
@@ -92,6 +99,7 @@ struct Read {
     backup_time_ms: u64,
     /// Frames that would not decode, so it was not read whole.
     undecoded: Vec<String>,
+    not_shown: not_shown::NotShown,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
@@ -100,7 +108,8 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     // stop: a snapshot is read whole once begun, and the run's stop is
     // honoured between snapshots.
     let never_stops = StopFlag::new();
-    run_problems::collecting(&pool, &never_stops, |found| read_backups(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &never_stops, &now, |found| read_backups(opts, found)).await
 }
 
 async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -110,11 +119,16 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     // `path` lives inside the `backup` table (not on SourceCommon.input_path),
     // so core's load-time tilde expansion doesn't reach it.
     let snapshot_root = expand_tilde(&opts.snapshot_root);
-    let files_root = opts
-        .files_root
-        .clone()
-        .map(|p| expand_tilde(&p))
-        .unwrap_or_else(|| snapshot_root.join("files"));
+    let files = match &opts.files_root {
+        Some(root) => FilesTree {
+            root: expand_tilde(root),
+            below: PathBuf::new(),
+        },
+        None => FilesTree {
+            root: snapshot_root.clone(),
+            below: PathBuf::from("files"),
+        },
+    };
 
     let (snapshots, unreadable) = find_snapshots(&opts.cache, &snapshot_root).await?;
     let plan = backups::plan(snapshots, &db.read_ledger().await?);
@@ -150,7 +164,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         if stop.requested() {
             break;
         }
-        match read_snapshot(db, aep, &files_root, snap, &mut summary).await? {
+        match read_snapshot(db, aep, &files, snap, &mut summary, found.now()).await? {
             Ok(read) => {
                 let date = commit_date(read.backup_time_ms);
                 let msg = format!("download signal: backup {}", snap.name);
@@ -174,7 +188,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     if !stop.requested() {
         match backups::top(&plan, &db.read_ledger().await?, &failed) {
             Top::Read(snap) => {
-                match read_snapshot(db, aep, &files_root, snap, &mut summary).await? {
+                match read_snapshot(db, aep, &files, snap, &mut summary, found.now()).await? {
                     Ok(read) => {
                         // Dated now: the reason for this commit is now, not
                         // when the backup was taken.
@@ -206,6 +220,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         // What HEAD holds is the last snapshot read, so its report replaces
         // the last one's.
         Some(read) => {
+            found.skipped(not_shown::PART, read.not_shown.problem());
             if let Some(first) = read.undecoded.first() {
                 found.phase(
                     "frames",
@@ -224,25 +239,38 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     Ok(summary)
 }
 
+/// The encrypted attachments, at `<root>/<below>/XX/<media_name>`. `root`
+/// is what a person chose. The folder can be made by anyone, so no link
+/// below `root` is followed.
+struct FilesTree {
+    root: PathBuf,
+    below: PathBuf,
+}
+
 /// Every snapshot directory under `root`, fingerprinted, and
-/// `(name, why)` for each one that could not be.
+/// `(name, why)` for each one that could not be, a link among them.
 async fn find_snapshots(
     cache: &datalib_etl_files::fingerprint_cache::FingerprintCache,
     root: &Path,
 ) -> Result<(Vec<Found>, Vec<(String, String)>)> {
     let mut dirs = Vec::new();
+    let mut unreadable = Vec::new();
     for entry in std::fs::read_dir(root).with_context(|| format!("read_dir {}", root.display()))? {
         let entry = entry.context("read_dir entry")?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if backups::is_snapshot_name(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
-            dirs.push((name, entry.path()));
+        if !backups::is_snapshot_name(&name) {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(t) if t.is_dir() => dirs.push((name, entry.path())),
+            Ok(t) if t.is_symlink() => unreadable.push((name, LINK_REFUSED.to_string())),
+            _ => {}
         }
     }
-    if dirs.is_empty() {
+    if dirs.is_empty() && unreadable.is_empty() {
         bail!("no signal-backup-* subdirectory under {}", root.display());
     }
     let mut found = Vec::new();
-    let mut unreadable = Vec::new();
     for (name, dir) in dirs {
         match schema_raw::snapshot_fingerprint(cache, &dir).await {
             Ok(fingerprint) => found.push(Found {
@@ -261,8 +289,8 @@ fn commit_date(backup_time_ms: u64) -> Option<String> {
     let date = i64::try_from(backup_time_ms)
         .ok()
         .filter(|&ms| ms > 0)
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
+        .map(|t| t.to_rfc9557_secs());
     if date.is_none() {
         tracing::warn!(
             backup_time_ms,
@@ -279,14 +307,15 @@ fn commit_date(backup_time_ms: u64) -> Option<String> {
 async fn read_snapshot(
     db: &RawDb,
     aep: &str,
-    files_root: &Path,
+    files: &FilesTree,
     snap: &Found,
     summary: &mut FetchSummary,
+    now: &IsoOffsetTimestamp,
 ) -> Result<Result<Read, String>> {
     info!(
         event = "signal_open_snapshot",
         snapshot = %snap.dir.display(),
-        files_root = %files_root.display(),
+        files_root = %files.root.join(&files.below).display(),
         "opened the backup snapshot"
     );
     let opened = {
@@ -301,7 +330,8 @@ async fn read_snapshot(
             Ok((blake3, size, snap, info))
         })
         .await
-        .context("join snapshot read task")?
+        // A panic in the decrypt or the parse is this snapshot's failure.
+        .unwrap_or_else(|e| Err(anyhow::anyhow!("read the snapshot: {e}")))
     };
     let (snapshot_blake3, total_byte_size, snap_data, info) = match opened {
         Ok(o) => o,
@@ -312,10 +342,11 @@ async fn read_snapshot(
     // bulk upsert at the end — every table by the same path. Attachment
     // bytes are decrypted during the frame walk but their CAS and entity writes
     // are batched through `PendingAttachments`.
-    let mut accounts: Vec<AccountRow> = Vec::new();
+    let mut account: Option<backup::AccountData> = None;
     let mut recipients: Vec<RecipientRow> = Vec::new();
     let mut chats: Vec<ChatRow> = Vec::new();
     let mut chat_items: Vec<ChatItemRow> = Vec::new();
+    let mut marks: Vec<ReadMarkRow> = Vec::new();
     let mut pending_attachments = PendingAttachments::default();
 
     // Every attachment an earlier read stored bytes for, so one shared
@@ -326,6 +357,7 @@ async fn read_snapshot(
     let mut keys = keys::Keys::default();
 
     let mut undecoded: Vec<String> = Vec::new();
+    let mut not_shown = not_shown::NotShown::default();
     for frame in snap_data.frames() {
         let frame = match frame {
             Ok(f) => f,
@@ -335,23 +367,15 @@ async fn read_snapshot(
             }
         };
         match &frame.item {
-            Some(backup::frame::Item::Account(a)) => {
-                let payload = serde_json::to_string(a).context("serialize account frame")?;
-                accounts.push(AccountRow {
-                    id_and_payload: datalib_etl::doltlite_raw::WirePayload {
-                        id: "self".to_string(),
-                        payload,
-                    },
-                });
-            }
+            Some(backup::frame::Item::Account(a)) => account = Some(a.clone()),
             Some(backup::frame::Item::Recipient(r)) => {
                 let id = keys.add_recipient(r);
-                let (identifier, name) = recipient_pretty(r);
+                let (display_name, phone) = recipient_columns(r);
                 let payload = serde_json::to_string(r).context("serialize recipient frame")?;
                 recipients.push(RecipientRow {
                     id_and_payload: datalib_etl::doltlite_raw::WirePayload { id, payload },
-                    identifier,
-                    display_name: name,
+                    display_name,
+                    phone,
                 });
             }
             Some(backup::frame::Item::Chat(c)) => {
@@ -368,6 +392,7 @@ async fn read_snapshot(
                 let author_id = keys.recipient(ci.author_id);
                 let date_sent = ci.date_sent as i64;
                 let pk = schema_raw::chat_item_id_recipe(&chat_id, &author_id, date_sent);
+                not_shown.chat_item(ci);
 
                 // Decrypt synchronously (AES-256 can't be batched), then
                 // queue the entity row and CAS bytes for the end-of-read
@@ -375,7 +400,7 @@ async fn read_snapshot(
                 if let Some(backup::chat_item::Item::StandardMessage(sm)) = &ci.item {
                     for (idx, att) in sm.attachments.iter().enumerate() {
                         ingest_attachment(
-                            files_root,
+                            files,
                             &pk,
                             idx,
                             att,
@@ -386,6 +411,13 @@ async fn read_snapshot(
                     }
                 }
 
+                if let Some(backup::chat_item::DirectionalDetails::Incoming(d)) =
+                    &ci.directional_details
+                {
+                    marks.push(ReadMarkRow::read(&pk, d.read));
+                }
+                // Without `read`, which the generated type never
+                // serializes: it is the mark above.
                 let payload = serde_json::to_string(ci).context("serialize chat_item frame")?;
                 chat_items.push(ChatItemRow {
                     id_and_payload: datalib_etl::doltlite_raw::WirePayload { id: pk, payload },
@@ -394,10 +426,10 @@ async fn read_snapshot(
                     date_sent,
                 });
             }
-            _ => {
-                // StickerPack, AdHocCall, NotificationProfile,
-                // ChatFolder — not modelled in this first pass.
-            }
+            // StickerPack, AdHocCall, NotificationProfile, ChatFolder: not
+            // modelled yet, and not stored; only counted.
+            Some(other) => not_shown.frame(other),
+            None => {}
         }
     }
     summary.snapshot = snap.name.clone();
@@ -415,15 +447,18 @@ async fn read_snapshot(
     // A row's sidecar is stamped the first time a snapshot holds it and
     // left alone after, so a day's commit holds only what that day changed.
     let read_whole = undecoded.is_empty();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.context("begin snapshot tx")?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &accounts, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &recipients, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &chats, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &chat_items, &now).await?;
+    if let Some(account) = &account {
+        // A backup names no id for its own account; `self` is the key
+        // `keys::recipient_key` gives the recipient that is the account.
+        datalib_etl::account::write(&mut tx, "self", account, None, now).await?;
+    }
+    bulk_upsert_first_seen_in_tx(&mut tx, &recipients, now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &chats, now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &chat_items, now).await?;
+    read_marks::write(&mut tx, &marks).await?;
     if read_whole {
         let kept = [
-            (AccountRow::TABLE, ids_of(&accounts)),
             (RecipientRow::TABLE, ids_of(&recipients)),
             (ChatRow::TABLE, ids_of(&chats)),
             (ChatItemRow::TABLE, ids_of(&chat_items)),
@@ -433,16 +468,27 @@ async fn read_snapshot(
             ),
         ];
         for (table, keep) in &kept {
-            let gone = prune::prune_scope_in_tx(&mut tx, table, &[], keep).await?;
+            let gone = prune::prune_scope_in_tx(&mut tx, table, prune::Scope::All, keep).await?;
             prune::record(table, keep.len() + gone.len(), gone.len());
             summary.pruned += gone.len();
         }
+        let marked: HashSet<&str> = marks.iter().map(|m| m.id.as_str()).collect();
+        let held: Vec<String> = sql!("signal.list_read_marks", "SELECT id FROM read_marks")
+            .query_scalar()
+            .fetch_all(&mut *tx)
+            .await
+            .context("read the marks held")?;
+        let gone: Vec<String> = held
+            .into_iter()
+            .filter(|id| !marked.contains(id.as_str()))
+            .collect();
+        read_marks::delete(&mut tx, &gone).await?;
     }
     tx.commit().await.context("commit snapshot tx")?;
     // Attachment bulk-flush: one CAS-pool tx (`put_many`) + one
     // entity-pool tx (chat_item_attachments + bookkeeping + per-row
     // error annotations), committed with the rows above.
-    flush_attachments(db, pending_attachments).await?;
+    flush_attachments(db, pending_attachments, now).await?;
 
     db.record_snapshot_ingested(
         &snap.fingerprint,
@@ -457,6 +503,7 @@ async fn read_snapshot(
     Ok(Ok(Read {
         backup_time_ms: info.backup_time_ms,
         undecoded,
+        not_shown,
     }))
 }
 
@@ -526,9 +573,11 @@ struct Held {
 
 impl Held {
     async fn load(db: &RawDb) -> Result<Self> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT id, ref_id, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL",
+        let rows: Vec<(String, String, String)> = sql!(
+            "signal.list_stored_attachments",
+            "SELECT id, name, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL"
         )
+        .query_as()
         .fetch_all(db.pool())
         .await
         .context("preload the attachments already stored")?;
@@ -553,7 +602,7 @@ impl Held {
 /// accumulator.
 #[allow(clippy::too_many_arguments)]
 fn ingest_attachment(
-    files_root: &Path,
+    files: &FilesTree,
     chat_item_pk: &str,
     slot_idx: usize,
     att: &backup::MessageAttachment,
@@ -562,10 +611,10 @@ fn ingest_attachment(
     summary: &mut FetchSummary,
 ) {
     let attachment_id = schema_raw::chat_item_attachment_id_recipe(chat_item_pk, slot_idx);
-    let row = |ref_id: String| schema_raw::ChatItemAttachmentRow {
+    let row = |name: String| schema_raw::ChatItemAttachmentRow {
         id: attachment_id.clone(),
-        chat_item_id: chat_item_pk.to_string(),
-        ref_id,
+        owner_id: chat_item_pk.to_string(),
+        name,
         blake3: None,
     };
     let (plaintext_hash, local_key) = match locate(att) {
@@ -596,7 +645,13 @@ fn ingest_attachment(
     }
 
     let shard = &media_name[..2];
-    let enc_path = files_root.join(shard).join(&media_name);
+    let rel = files.below.join(shard).join(&media_name);
+    if refuse_links_below(&files.root, &rel).is_err() {
+        let problem = blob_failed(attachment_id.clone(), format!("its file: {LINK_REFUSED}"));
+        not_stored(row(media_name), problem, held, pending, summary);
+        return;
+    }
+    let enc_path = files.root.join(rel);
     let enc = match std::fs::read(&enc_path) {
         Ok(b) => b,
         Err(e) => {
@@ -638,9 +693,9 @@ fn not_stored(
     pending: &mut PendingAttachments,
     summary: &mut FetchSummary,
 ) {
-    if let Some((ref_id, blake3)) = held.by_row.get(&row.id) {
+    if let Some((name, blake3)) = held.by_row.get(&row.id) {
         pending.rows.push(schema_raw::ChatItemAttachmentRow {
-            ref_id: ref_id.clone(),
+            name: name.clone(),
             blake3: Some(blake3.clone()),
             ..row
         });
@@ -676,7 +731,11 @@ fn locate(att: &backup::MessageAttachment) -> Result<(Vec<u8>, [u8; 64]), &'stat
 /// row taking the key its bytes were stored under, then the shared
 /// [`datalib_etl::blob_cas::flush_cas_edges`] (bulk UPSERT
 /// `chat_item_attachments` → bookkeeping `last_error` stamps).
-async fn flush_attachments(db: &RawDb, pending: PendingAttachments) -> Result<()> {
+async fn flush_attachments(
+    db: &RawDb,
+    pending: PendingAttachments,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     use datalib_etl::blob_cas::CasInsert;
     let PendingAttachments {
         mut rows,
@@ -694,7 +753,7 @@ async fn flush_attachments(db: &RawDb, pending: PendingAttachments) -> Result<()
     for (row, key) in db.cas().put_many(cas_inserts).await? {
         rows[row].blake3 = Some(key);
     }
-    datalib_etl::blob_cas::flush_cas_edges(db.pool(), rows, &errors).await
+    datalib_etl::blob_cas::flush_cas_edges(db.pool(), rows, &errors, now).await
 }
 
 /// A blob this provider could not read or decrypt. Signal has no
@@ -707,17 +766,15 @@ fn blob_failed(ref_id: String, detail: String) -> datalib_etl::blob_cas::BlobNot
     }
 }
 
-fn recipient_pretty(r: &backup::Recipient) -> (Option<String>, Option<String>) {
+/// A recipient's `(display_name, phone)`: the account has no name of its
+/// own in the backup, and a contact known by ACI or PNI alone has no
+/// number.
+fn recipient_columns(r: &backup::Recipient) -> (Option<String>, Option<String>) {
     use backup::recipient::Destination;
     match r.destination.as_ref() {
-        Some(Destination::Self_(_)) => (Some("me".into()), Some("Me".into())),
+        Some(Destination::Self_(_)) => (None, None),
         Some(Destination::Contact(c)) => {
-            let identifier = match (c.e164, c.aci.as_ref(), c.pni.as_ref()) {
-                (Some(n), _, _) if n != 0 => Some(format!("+{n}")),
-                (_, Some(a), _) if !a.is_empty() => Some(hex_lower(a)),
-                (_, _, Some(p)) if !p.is_empty() => Some(hex_lower(p)),
-                _ => None,
-            };
+            let phone = c.e164.filter(|n| *n != 0).map(|n| format!("+{n}"));
             // Best-effort display: prefer profile name; fall back to
             // system name. Matches what `dump.py` surfaces in practice.
             let name = c
@@ -737,9 +794,9 @@ fn recipient_pretty(r: &backup::Recipient) -> (Option<String>, Option<String>) {
                         Some(format!("{g} {f}").trim().to_string())
                     }
                 });
-            (identifier, name)
+            (name, phone)
         }
-        Some(Destination::Group(g)) => (None, group_title(g)),
+        Some(Destination::Group(g)) => (group_title(g), None),
         _ => (None, None),
     }
 }
@@ -759,14 +816,4 @@ fn expand_tilde(p: &Path) -> PathBuf {
         }
     }
     p.to_path_buf()
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0xf) as usize] as char);
-    }
-    out
 }

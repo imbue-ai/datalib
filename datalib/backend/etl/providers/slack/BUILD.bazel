@@ -9,6 +9,7 @@ filegroup(
     srcs = glob([
         "tests/fixtures/slack_api*/**/*.jsonl",
         "tests/fixtures/slack_api*/media/**/*",
+        "tests/fixtures/slack_api*/emoji_images/*",
     ]),
     visibility = ["//visibility:public"],
 )
@@ -32,31 +33,16 @@ rust_library(
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/etl/providers/slack_config:datalib_etl_slack_config",
         "//datalib/backend/probe:datalib_probe",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:futures",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:thiserror",
-        "@datalib_crates//:tokio",
-        "@datalib_crates//:tracing",
-    ],
-)
-
-# Extract step (Slack). CLI driver. Emits structured tracing events:
-# pretty on a TTY, NDJSON on stderr otherwise, plus optional OTLP
-# export via --otlp-endpoint. Shells out to host `latchkey` at runtime.
-rust_binary(
-    name = "slack_ingest",
-    srcs = ["src/bin/slack_ingest.rs"],
-    edition = "2021",
-    visibility = ["//datalib:__subpackages__"],
-    deps = [
-        ":datalib_etl_slack",
-        "//datalib/backend/obs:datalib_obs",
-        "@datalib_crates//:anyhow",
-        "@datalib_crates//:clap",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
     ],
@@ -92,6 +78,7 @@ rust_test(
     proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
         "//datalib/backend/etl/providers/slack_config:datalib_etl_slack_config",
+        "//datalib/backend/etl/contact-common:datalib_etl_contact_common",
         "//datalib/backend/etl/providers/slack_render:datalib_etl_slack_render",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl:datalib_etl",
@@ -99,20 +86,19 @@ rust_test(
         "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/probe:datalib_probe",
         ":datalib_etl_slack",
+        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:insta",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 
 insta_update(
     name = "slack_tests.update",
     test = ":slack_tests",
-    extra_data = [":tng_fixture"],
-    extra_env = {
-        "SLACK_FIXTURE_DIR": "datalib/backend/etl/providers/slack/tests/fixtures/slack_api",
-    },
 )

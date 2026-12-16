@@ -16,7 +16,7 @@ const CLOCK_SET_AFTER_S: i64 = 946_684_800; // 2000-01-01T00:00:00Z
 /// left blank (sensor off) or marked `-1`.
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Sample {
-    pub ts_ms: i64,
+    pub wall_ms: i64,
     pub pm25_ugm3: Option<f64>,
     pub pm10_ugm3: Option<f64>,
     pub pm1_ugm3: Option<f64>,
@@ -72,7 +72,7 @@ pub struct ParseStats {
 pub struct Unplaced {
     /// 1-based line number, the header being line 1.
     pub line_no: i64,
-    pub device_ts_s: i64,
+    pub since_boot_s: i64,
     pub payload: String,
 }
 
@@ -85,6 +85,8 @@ pub struct Parsed {
     pub lines_dropped: usize,
     /// The first bad line, said the way a reader can find it.
     pub first_bad: Option<String>,
+    /// Columns of the file that nothing stores.
+    pub unknown_columns: Vec<String>,
 }
 
 pub fn parse(body: &str, file_label: &str) -> Result<Parsed> {
@@ -100,16 +102,12 @@ pub fn parse(body: &str, file_label: &str) -> Result<Parsed> {
         .ok_or_else(|| anyhow!("no Timestamp column in header {header_line:?}"))?;
 
     let mut columns: Vec<(usize, Setter)> = Vec::new();
+    let mut unknown_columns = Vec::new();
     for (i, h) in headers.iter().enumerate() {
         if let Some((_, set)) = COLUMNS.iter().find(|(name, _)| name == h) {
             columns.push((i, *set));
         } else if !IGNORED_HEADERS.contains(h) {
-            warn!(
-                event = "airvisual_unknown_column",
-                file = file_label,
-                column = *h,
-                "column not stored; add it to COLUMNS to keep it",
-            );
+            unknown_columns.push(h.to_string());
         }
     }
     if columns.is_empty() {
@@ -149,13 +147,13 @@ pub fn parse(body: &str, file_label: &str) -> Result<Parsed> {
             }
             unplaced.push(Unplaced {
                 line_no: n as i64 + 2,
-                device_ts_s: ts_s,
+                since_boot_s: ts_s,
                 payload: serde_json::Value::Object(m).to_string(),
             });
             continue;
         }
         let mut sample = Sample {
-            ts_ms: ts_s * 1000,
+            wall_ms: ts_s * 1000,
             ..Default::default()
         };
         let mut bad = false;
@@ -195,6 +193,7 @@ pub fn parse(body: &str, file_label: &str) -> Result<Parsed> {
         stats,
         lines_dropped,
         first_bad,
+        unknown_columns,
     })
 }
 
@@ -230,7 +229,7 @@ mod tests {
     fn restored_short_header() {
         let p = parse(RESTORED, "t").unwrap();
         assert_eq!(p.samples.len(), 1);
-        assert_eq!(p.samples[0].ts_ms, 1_756_684_800_000);
+        assert_eq!(p.samples[0].wall_ms, 1_756_684_800_000);
         assert_eq!(
             p.samples[0].humidity_pct, None,
             "the short header has no humidity"
@@ -242,7 +241,7 @@ mod tests {
     fn a_sensor_off_line_keeps_only_the_outdoor_columns() {
         let p = parse(FULL, "t").unwrap();
         let s = &p.samples[1];
-        assert_eq!(s.ts_ms, 1_788_221_736_000);
+        assert_eq!(s.wall_ms, 1_788_221_736_000);
         assert_eq!(
             (s.pm25_ugm3, s.co2_ppm, s.temperature_c),
             (None, None, None)
@@ -270,7 +269,10 @@ mod tests {
         assert_eq!(p.stats.clock_unset, 1);
         assert_eq!(p.samples.len(), 1);
         assert_eq!(p.unplaced.len(), 1);
-        assert_eq!((p.unplaced[0].line_no, p.unplaced[0].device_ts_s), (2, 254));
+        assert_eq!(
+            (p.unplaced[0].line_no, p.unplaced[0].since_boot_s),
+            (2, 254)
+        );
         assert!(p.unplaced[0].payload.contains("\"CO2(ppm)\":\"683\""));
     }
 

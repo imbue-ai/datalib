@@ -58,8 +58,8 @@ impl Fetcher<Conversation> for Conversations<'_> {
             };
             ctx.opts.progress.inc(1);
             out.push(Fetched { listed, outcome });
-            if ctx.opts.sleep_between > Duration::ZERO {
-                sleep(ctx.opts.sleep_between).await;
+            if ctx.opts.wait_between_requests > Duration::ZERO {
+                sleep(ctx.opts.wait_between_requests).await;
             }
         }
         Ok(out)
@@ -76,7 +76,7 @@ impl Fetcher<Conversation> for Conversations<'_> {
                     self.0.db.store_conversation(tx, c).await?;
                     self.0.remember_files(c);
                 }
-                Outcome::Gone => self.0.db.forget_conversation(tx, &f.listed.key).await?,
+                Outcome::Gone => self.0.db.delete_conversation(tx, &f.listed.key).await?,
                 Outcome::Failed(_) | Outcome::Skipped(..) => {}
             }
         }
@@ -154,7 +154,7 @@ impl Fetcher<Blob> for Attachments<'_> {
 }
 
 impl Attachments<'_> {
-    /// One edge's bytes, by the two-hop dance: the file's metadata through
+    /// One edge's bytes, in two requests: the file's metadata through
     /// the API, then the signed URL it names, which Azure serves to any
     /// client (the chatgpt cookie is refused there). Bytes the CAS already
     /// holds for the file, under any conversation, or the export holds,
@@ -162,7 +162,7 @@ impl Attachments<'_> {
     async fn one(&self, key: &str) -> Result<Outcome<Blob>, BatchError> {
         let ctx = self.0;
         let (Some(conv_id), Some((_, file_id))) = (
-            ConversationAttachmentRow::owning_id_of(key),
+            ConversationAttachmentRow::owner_id_of(key),
             key.rsplit_once('#'),
         ) else {
             return Ok(Outcome::Failed(format!("{key}: not an attachment key")));
@@ -246,5 +246,13 @@ impl Attachments<'_> {
 /// A file chatgpt.com no longer has: the edge is held, with a warning,
 /// and asked for again only when its conversation changes.
 fn gone(why: String) -> Outcome<Blob> {
-    Outcome::Unusable(Blob::Missing, Reason::NotFound, why)
+    Outcome::Unusable(
+        Blob::Missing,
+        datalib_problems::Outcome::Dropped,
+        vec![datalib_problems::Problem::explained(
+            Reason::NotFound,
+            None,
+            &why,
+        )],
+    )
 }

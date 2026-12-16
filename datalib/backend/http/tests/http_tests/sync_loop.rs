@@ -1,6 +1,6 @@
 //! The server's sync path, end to end: `POST /api/requests` writes a
-//! request, the loop the server runs in-process takes it on, and the
-//! Manage rows read what the loop records of each step.
+//! request, the loop the server runs starts serving it, and the Manage
+//! rows read what the loop writes of each step.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -18,6 +18,7 @@ async fn server(root: &Path) -> AppState {
         None,
         None,
         ApiToken::from_value(TOKEN, root),
+        Default::default(),
         Default::default(),
     )
     .await
@@ -44,7 +45,11 @@ async fn call(
     let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
         .await
         .unwrap();
-    assert!(status.is_success(), "{method} {uri}: {status}");
+    assert!(
+        status.is_success(),
+        "{method} {uri}: {status}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
     if status == StatusCode::NO_CONTENT {
         return serde_json::Value::Null;
     }
@@ -137,7 +142,7 @@ fn source(root: &Path, group: &str, script: &str) -> String {
     std::fs::write(&path, script).unwrap();
     format!(
         "[[groups]]\nid = \"{group}\"\n\n\
-         [[steps]]\ngroup = \"{group}\"\nfunction = \"out\"\ncommand = \"/bin/sh {}\"\n\n",
+         [[steps]]\nid = \"{group}/out\"\ncommand = \"/bin/sh {}\"\n\n",
         path.display()
     )
 }
@@ -146,7 +151,7 @@ fn source(root: &Path, group: &str, script: &str) -> String {
 const HELD: &str = r#"
     out="$DATALIB_DAG_DATA_ROOT/$DATALIB_DAG_STEP"
     mkdir -p "$out"
-    touch "$DATALIB_DAG_DATA_ROOT/started-$DATALIB_DAG_GROUP"
+    touch "$DATALIB_DAG_DATA_ROOT/started-${DATALIB_DAG_STEP%%/*}"
     while [ ! -e "$DATALIB_DAG_DATA_ROOT/release" ]; do sleep 0.05; done
     echo done > "$out/f"
 "#;
@@ -171,8 +176,8 @@ async fn a_source_synced_during_anothers_sync_runs_beside_it() {
     let state = server(root).await;
 
     let a = sync(&state, "a/out").await;
-    // The POST answers once the loop has taken the request on, so the
-    // first rows read after it already offer to stop it.
+    // The POST answers once the loop has started serving the request, so
+    // the first rows read after it already offer to stop it.
     assert_eq!(row(&state, "a/out").await["stop_request_ids"], json!([a]));
     until("a to start", Duration::from_secs(30), || async {
         started(root, "a")
@@ -204,16 +209,13 @@ async fn a_source_synced_during_anothers_sync_runs_beside_it() {
         action(&rb, "stop")["label"],
         "Stop the sync of b, started by claude"
     );
+    // Each row's live run is its own request, and `/api/dag` names the
+    // older one: a run is a request, however many are open at once.
     let dag = call(&state, "GET", "/api/dag", None).await;
     assert_eq!(dag["run"]["live"], true, "{dag}");
-    assert_eq!(
-        ra["live_run_id"], dag["run"]["run_id"],
-        "one run serves both"
-    );
-    assert_eq!(
-        rb["live_run_id"], dag["run"]["run_id"],
-        "one run serves both"
-    );
+    assert_eq!(ra["live_run_id"], json!(a), "{ra}");
+    assert_eq!(rb["live_run_id"], json!(b), "{rb}");
+    assert_eq!(dag["run"]["run_id"], json!(a), "{dag}");
 
     std::fs::write(root.join("release"), "").unwrap();
     for id in [&a, &b] {
@@ -290,8 +292,8 @@ async fn sync_everything_gives_each_source_a_stop_of_its_own() {
         + &source(root, "b", HELD)
         + &format!(
             "[[groups]]\nid = \"index\"\n\n\
-             [[steps]]\ngroup = \"index\"\nfunction = \"out\"\ncommand = \"/bin/sh {}\"\n\
-             inputs = [\"a/out\", \"b/out\"]\n",
+             [[steps]]\nid = \"index/out\"\ncommand = \"/bin/sh {}\"\n\
+             inputs = [\"a/out\", \"b/out\"]\nreads = \"pinned\"\n",
             index.display()
         );
     std::fs::write(root.join("config.toml"), config).unwrap();
@@ -347,20 +349,105 @@ async fn sync_everything_gives_each_source_a_stop_of_its_own() {
     state.sync.shutdown(Duration::from_secs(5)).await;
 }
 
-/// Waits until the loop's record and requests satisfy `ready`, looking
-/// again each time a commit is announced, never on a timer.
+/// One step's entry in `GET /api/requests/{id}`.
+async fn step_of(state: &AppState, request: &str, step: &str) -> serde_json::Value {
+    let progress = call(state, "GET", &format!("/api/requests/{request}"), None).await;
+    progress["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == step)
+        .cloned()
+        .unwrap_or_else(|| panic!("no step {step} in {progress}"))
+}
+
+/// An app that reads only the raw stores waited for the whole request,
+/// which stays open until the index after its download has run. The
+/// request's own `GET /api/requests/{id}` says when the download is done.
+#[tokio::test]
+async fn a_requests_root_reads_done_while_the_index_after_it_runs() {
+    let td = tempfile::tempdir().unwrap();
+    let root = td.path();
+    let index = root.join("index.sh");
+    std::fs::write(
+        &index,
+        r#"
+        mkdir -p "$DATALIB_DAG_DATA_ROOT/$DATALIB_DAG_STEP"
+        touch "$DATALIB_DAG_DATA_ROOT/started-index"
+        while [ ! -e "$DATALIB_DAG_DATA_ROOT/release-index" ]; do sleep 0.05; done
+        "#,
+    )
+    .unwrap();
+    let config = source(root, "a", HELD)
+        + &format!(
+            "[[groups]]\nid = \"index\"\n\n\
+             [[steps]]\nid = \"index/out\"\ncommand = \"/bin/sh {}\"\n\
+             inputs = [\"a/out\"]\nreads = \"pinned\"\n",
+            index.display()
+        );
+    std::fs::write(root.join("config.toml"), config).unwrap();
+    let state = server(root).await;
+
+    let id = sync(&state, "a/out").await;
+    let progress = call(&state, "GET", &format!("/api/requests/{id}"), None).await;
+    assert_eq!(progress["state"], "open", "{progress}");
+    let steps: Vec<(&serde_json::Value, &serde_json::Value)> = progress["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (&s["id"], &s["root"]))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            (&json!("a/out"), &json!(true)),
+            (&json!("index/out"), &json!(false))
+        ],
+        "{progress}"
+    );
+    until("a to read running", Duration::from_secs(30), || async {
+        step_of(&state, &id, "a/out").await["phase"] == "running"
+    })
+    .await;
+    assert_eq!(step_of(&state, &id, "index/out").await["phase"], "pending");
+
+    std::fs::write(root.join("release"), "").unwrap();
+    until("a to read done", Duration::from_secs(30), || async {
+        step_of(&state, &id, "a/out").await["phase"] == "done"
+    })
+    .await;
+    let a = step_of(&state, &id, "a/out").await;
+    assert_eq!(a["last_run"]["status"], "succeeded", "{a}");
+    assert_eq!(
+        request(&state, &id).await["state"],
+        "open",
+        "the index still holds the request open"
+    );
+    assert_ne!(step_of(&state, &id, "index/out").await["phase"], "done");
+
+    std::fs::write(root.join("release-index"), "").unwrap();
+    until("the request to close", Duration::from_secs(30), || async {
+        request(&state, &id).await["state"] == "done"
+    })
+    .await;
+    assert_eq!(step_of(&state, &id, "index/out").await["phase"], "done");
+    state.sync.shutdown(Duration::from_secs(5)).await;
+}
+
+/// Waits until the loop's `steps` and `requests` tables satisfy `ready`,
+/// looking again each time a commit is announced, never on a timer.
 async fn when(
-    store: &datalib_dag::supervisor::store::Store,
-    heard: &mut datalib_dag::supervisor::announce::Listener,
+    store: &datalib_supervisor_store::store::Store,
+    heard: &mut datalib_supervisor_store::announce::Listener,
     what: &str,
     ready: impl Fn(
-        &datalib_dag::supervisor::record::Record,
-        &[datalib_dag::supervisor::store::RequestRow],
+        &datalib_supervisor_store::record::LoopState,
+        &[datalib_supervisor_store::store::RequestRow],
     ) -> bool,
 ) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
-        let record = store.load_record().await.unwrap();
+        let record = store.load_state().await.unwrap();
         let requests = store.recent_requests(100).await.unwrap();
         if ready(&record, &requests) {
             return;
@@ -371,7 +458,7 @@ async fn when(
     }
 }
 
-fn running(record: &datalib_dag::supervisor::record::Record, step: &str) -> bool {
+fn running(record: &datalib_supervisor_store::record::LoopState, step: &str) -> bool {
     record
         .steps
         .get(step)
@@ -381,24 +468,26 @@ fn running(record: &datalib_dag::supervisor::record::Record, step: &str) -> bool
 
 /// A source added to `config.toml` on disk mid-sync, by the app's editor,
 /// an agent or a person, starts beside the sync already running: the
-/// server's watch sees the file move and tells the loop, which takes the
-/// new config on. The whole chain, the platform's file events included.
+/// server's watch sees the file move and tells the loop, which starts
+/// using the new config. The whole chain, the platform's file events included.
 #[tokio::test]
 async fn a_source_added_on_disk_mid_sync_starts_beside_the_running_one() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path();
-    std::fs::write(root.join("config.toml"), source(root, "a", HELD)).unwrap();
+    // Made once: making it again rewrites the script `a` is running.
+    let only_a = source(root, "a", HELD);
+    std::fs::write(root.join("config.toml"), &only_a).unwrap();
     let state = server(root).await;
-    let store = datalib_dag::supervisor::store::Store::open(root)
+    let store = datalib_supervisor_store::store::Store::open(root)
         .await
         .unwrap();
-    let mut heard = datalib_dag::supervisor::announce::Listener::new(&store, "test");
+    let mut heard = datalib_supervisor_store::announce::Listener::new(&store, "test");
 
     let a = sync(&state, "a/out").await;
     when(&store, &mut heard, "a to run", |r, _| running(r, "a/out")).await;
     // As an editor or an agent writes it: a temp file renamed into place.
     let tmp = root.join("config.tmp");
-    std::fs::write(&tmp, source(root, "a", HELD) + &source(root, "b", HELD)).unwrap();
+    std::fs::write(&tmp, only_a + &source(root, "b", HELD)).unwrap();
     std::fs::rename(&tmp, root.join("config.toml")).unwrap();
     let b = sync(&state, "b/out").await;
     when(&store, &mut heard, "b to run beside a", |r, _| {
@@ -419,13 +508,13 @@ async fn a_source_added_on_disk_mid_sync_starts_beside_the_running_one() {
 /// Whether a pid still names a live process. Signal 0 checks without
 /// sending anything.
 fn alive(pid: i32) -> bool {
-    // Safety: plain kill(2) with the null signal.
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
 /// A step that will not stop: it ignores its SIGINT, spawns a child of
-/// its own — the shape of `embed` running qmd under node — and
-/// otherwise runs forever.
+/// its own — the shape of a download running `latchkey curl` under
+/// node — and otherwise runs forever.
 const DEAF: &str = r#"
     trap '' INT
     out="$DATALIB_DAG_DATA_ROOT/$DATALIB_DAG_STEP"
@@ -498,7 +587,7 @@ async fn a_stop_takes_a_step_that_will_not_stop_and_its_child_with_it() {
     })
     .await;
     let run = done["last_run_id"].as_str().expect("the row names its run");
-    let snapshot = datalib_runs::snapshot_of(root, Some(run)).await;
+    let snapshot = datalib_runs::snapshot_of(root, Some(run)).await.unwrap();
     let live: Vec<&str> = snapshot
         .steps
         .iter()
@@ -519,7 +608,7 @@ async fn a_config_the_loop_cannot_read_refuses_the_request_and_says_why() {
     // A top-level key the loader does not know is a fatal diagnostic.
     std::fs::write(
         root.join("config.toml"),
-        "no_such_key = 1\n\n[[groups]]\nid = \"unified_document_index\"\n",
+        "no_such_key = 1\n\n[[groups]]\nid = \"unified_grid_and_search_index\"\n",
     )
     .unwrap();
     let state = server(&root).await;
@@ -534,7 +623,10 @@ async fn a_config_the_loop_cannot_read_refuses_the_request_and_says_why() {
     }
     let open = call(&state, "GET", "/api/requests", None).await;
     assert_eq!(open, serde_json::json!([]));
-    assert!(datalib_runs::runs(&root, None, 10).await.is_empty());
+    assert!(datalib_runs::runs(&root, None, 10)
+        .await
+        .unwrap()
+        .is_empty());
     state.sync.shutdown(Duration::from_secs(5)).await;
 }
 
@@ -619,9 +711,9 @@ fn chain(root: &Path, version: &str) -> String {
     };
     format!(
         "[[groups]]\nid = \"a\"\n\n\
-         [[steps]]\ngroup = \"a\"\nfunction = \"out\"\ncommand = \"/bin/sh {}\"\n\n\
-         [[steps]]\ngroup = \"a\"\nfunction = \"derived\"\ncommand = \"/bin/sh {} {version}\"\n\
-         inputs = [\"a/out\"]\n",
+         [[steps]]\nid = \"a/out\"\ncommand = \"/bin/sh {}\"\n\n\
+         [[steps]]\nid = \"a/derived\"\ncommand = \"/bin/sh {} {version}\"\n\
+         inputs = [\"a/out\"]\nreads = \"pinned\"\n",
         script("out"),
         script("derived"),
     )
@@ -664,7 +756,9 @@ async fn a_derived_step_out_of_date_syncs_alone() {
         "{up_to_date}"
     );
 
-    std::fs::write(root.join("config.toml"), chain(root, "v2")).unwrap();
+    let edited = serde_json::json!({ "text": chain(root, "v2") });
+    let saved = call(&state, "PUT", "/api/config", Some(edited)).await;
+    assert_eq!(saved["ok"], true, "{saved}");
     until(
         "the derived step's Sync to read out of date",
         Duration::from_secs(10),

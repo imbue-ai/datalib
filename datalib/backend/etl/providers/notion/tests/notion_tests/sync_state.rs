@@ -1,6 +1,6 @@
 //! What is owed is what upstream listed minus what the store holds, and
-//! nothing else stands in for it (docs/dev/plans/completed/sync_state.md §6, the
-//! Notion rows). Each test here was written against the old code and
+//! nothing else stands in for it (data_architecture_ingestion.md
+//! § "What is left to fetch"). Each test here was written against the old code and
 //! watched failing before the mechanism it names was replaced.
 
 use datalib_etl::stop::StopFlag;
@@ -52,7 +52,7 @@ async fn a_failed_comments_listing_survives_the_page_being_written_again() {
     );
     let db = RawDb::open(&store).await.unwrap();
     let cut = interrupt::run(
-        Some(4),
+        Some(5),
         How::Stop,
         stop.clone(),
         retry::scope(
@@ -69,8 +69,8 @@ async fn a_failed_comments_listing_survives_the_page_being_written_again() {
     );
     let ran = playback::scope(&tape, cut).await;
     assert_eq!(
-        ran.requests, 4,
-        "the search, the page, its body, and the cut at its comments"
+        ran.requests, 5,
+        "the search, the trash, the page, its body, and the cut at its comments"
     );
     ran.finished
         .unwrap()
@@ -114,7 +114,7 @@ async fn max_pages_bounds_the_listing_and_leaves_the_rest_for_the_next_run() {
     assert_eq!(stored_pages(&store).await, vec![BRIDGE.to_string()]);
     assert_eq!(
         problems(&store).await,
-        vec![row("listing:search", "error")],
+        vec![row("listing:search", "warning")],
         "a listing cut off at max_pages says so"
     );
 

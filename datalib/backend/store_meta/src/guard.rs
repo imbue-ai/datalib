@@ -1,8 +1,8 @@
 //! The downgrade guard: a build never writes a store a newer line of
-//! datalib wrote. An older build's reconcile would drop the columns it
+//! Datalib wrote. An older build's reconcile would drop the columns it
 //! does not know, and take the rows with them (`doltlite_raw`'s
 //! drop-and-recreate), so the open is refused before anything touches
-//! the file. docs/dev/plans/completed/schema_migrations.md §3.4.
+//! the file.
 //!
 //! "Newer" is by `major.minor`: a patch release never changes a store's
 //! shape (`docs/dev/release_steps.md`), so a store written by 0.36.3
@@ -28,9 +28,9 @@ impl std::fmt::Display for NewerBuild {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} was written by datalib {}, and this is datalib {}: an older build \
+            "{} was written by Datalib {}, and this is Datalib {}: an older build \
              cannot open a store a newer one wrote without losing what the newer \
-             one knew. Run datalib {} or later against this data root, or point \
+             one knew. Run Datalib {} or later against this data root, or point \
              this one at another root.",
             self.store.display(),
             self.wrote,
@@ -91,12 +91,13 @@ pub async fn read_at(store: &Path) -> Result<Option<Meta>> {
     meta
 }
 
-/// Every store under a data root: each `*.doltlite_db` up to three
-/// levels down (`system/`, `<group>/ingest/`, `<group>/render_markdown/`,
-/// `unified_document_index/grid_index/`), and the two plain-SQLite stores that
-/// carry a meta row: the run store and disk stats. A walk rather than a
-/// list of the layout's names, so a store this crate has not heard of is
-/// inspected too.
+/// Every store under a data root: each `*.doltlite_db` and each step's
+/// `blobs.sqlite` up to three levels down (`system/`, `<group>/ingest/`,
+/// `<group>/render_markdown/`,
+/// `unified_grid_and_search_index/unified_grid_and_search_index/`), and the
+/// other plain-SQLite stores that carry a meta row: the run store, disk
+/// stats, the grid index and the inference cache. A walk rather than a list of the layout's names, so a store this
+/// crate has not heard of is inspected too.
 pub fn stores_under(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -115,7 +116,7 @@ pub fn stores_under(root: &Path) -> Vec<PathBuf> {
             }
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".doltlite_db") {
+            if name.ends_with(".doltlite_db") || name == datalib_runtime::layout::BLOBS_DB {
                 out.push(path);
             }
         }
@@ -125,6 +126,8 @@ pub fn stores_under(root: &Path) -> Vec<PathBuf> {
     for plain in [
         datalib_runtime::layout::runs_db(root),
         datalib_runtime::layout::disk_stats_db(root),
+        datalib_runtime::layout::grid_index_db(root),
+        datalib_runtime::layout::inference_cache_db(root),
     ] {
         if plain.is_file() {
             out.push(plain);
@@ -163,6 +166,7 @@ pub async fn inspect_root(root: &Path) -> Vec<NewerBuild> {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
     /// The comparison is `major.minor` and nothing else, and an
     /// unreadable version never counts as newer.
     #[test]
@@ -181,24 +185,28 @@ mod tests {
     }
 
     /// The walk finds every doltlite store the layout places, at every
-    /// depth, and the run store, and nothing else.
+    /// depth, and the plain-SQLite stores with a meta row, the inference
+    /// cache and a step's blob store among them, and nothing else.
     #[test]
     fn the_walk_finds_every_store_the_layout_places() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         let files = [
-            "system/feedback.doltlite_db",
+            "system/remote_media.doltlite_db",
             "system/runs/runs.sqlite",
             "system/disk_stats.sqlite",
             "system/disk_stats.sqlite-journal",
-            "system/feedback.doltlite_db.lock",
+            "system/remote_media.doltlite_db.lock",
             "system/api-token",
             "slack/ingest/entities.doltlite_db",
             "slack/ingest/blobs.sqlite",
             "slack/render_markdown/indexed_markdown.doltlite_db",
             "slack/render_markdown/a/b/c.md",
-            "unified_document_index/grid_index/db.doltlite_db",
-            "unified_document_index/qmd_aggregator/qmd/index.sqlite",
+            "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
+            "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite-wal",
+            "unified_grid_and_search_index/search_index/inference_cache.sqlite",
+            "unified_grid_and_search_index/search_index/inference_cache.sqlite-wal",
+            "unified_grid_and_search_index/qmd_aggregator/qmd/index.sqlite",
             "config.toml",
         ];
         for f in files {
@@ -213,12 +221,14 @@ mod tests {
         assert_eq!(
             found,
             vec![
+                "slack/ingest/blobs.sqlite",
                 "slack/ingest/entities.doltlite_db",
                 "slack/render_markdown/indexed_markdown.doltlite_db",
                 "system/disk_stats.sqlite",
-                "system/feedback.doltlite_db",
+                "system/remote_media.doltlite_db",
                 "system/runs/runs.sqlite",
-                "unified_document_index/grid_index/db.doltlite_db",
+                "unified_grid_and_search_index/search_index/inference_cache.sqlite",
+                "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
             ]
         );
     }
@@ -250,16 +260,16 @@ mod tests {
                 crate::write(
                     &pool,
                     crate::StoreKind::Raw,
-                    "h",
-                    crate::Versions::default(),
+                    &crate::Shape::of_tables("h".into()),
                 )
                 .await
                 .unwrap();
             }
             if *p == newer {
-                sqlx::query(
-                    "UPDATE _datalib_meta SET value = '99.0.0' WHERE key = 'datalib_version'",
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '99.0.0' WHERE key = 'datalib_version'"
                 )
+                .query()
                 .execute(&pool)
                 .await
                 .unwrap();
@@ -276,6 +286,6 @@ mod tests {
         );
         assert!(refused[0]
             .to_string()
-            .contains("was written by datalib 99.0.0"));
+            .contains("was written by Datalib 99.0.0"));
     }
 }

@@ -3,7 +3,7 @@
 //! the Manage rows and the search grid both. The wizard's descriptors —
 //! fields, pickers, probes — stay in the browser
 //! (`ui/src/config/catalog.ts`); this is only the part a row needs. A
-//! type with variants (`email` is Gmail or Fastmail by the method table
+//! type with variants (`email` is Gmail, Fastmail or Apple Mail by the method table
 //! on its ingest step) is narrowed by which table the params carry.
 
 use crate::Identity;
@@ -22,9 +22,16 @@ struct Entry {
 // (`scripts/lint_repo.py`, check 13).
 const CATALOG: &[Entry] = &[
     e("slack", None, "Slack", Some("slack")),
+    e("discord", None, "Discord", Some("discord")),
+    e("google_chat", None, "Google Chat", Some("google_chat")),
     e("claude", Some("api"), "Claude", Some("claude")),
     e("claude", Some("export"), "Claude (export)", Some("claude")),
-    e("claude_code", None, "Claude Code", Some("claude_code")),
+    e(
+        "claude_code",
+        None,
+        "Claude Code (Local)",
+        Some("claude_code"),
+    ),
     e("chatgpt", Some("api"), "ChatGPT", Some("chatgpt")),
     e(
         "chatgpt",
@@ -32,12 +39,18 @@ const CATALOG: &[Entry] = &[
         "ChatGPT (export)",
         Some("chatgpt"),
     ),
-    e("codex", None, "Codex", Some("codex")),
+    e("codex", None, "Codex (Local)", Some("codex")),
     e("github", None, "GitHub", Some("github")),
     e("gitlab", None, "GitLab", Some("gitlab")),
     e("notion", None, "Notion", Some("notion")),
     e("email", Some("gmail"), "Gmail", Some("gmail")),
     e("email", Some("jmap"), "Fastmail", Some("fastmail")),
+    e(
+        "email",
+        Some("apple_mail"),
+        "Apple Mail (Local)",
+        Some("apple_mail"),
+    ),
     e("email", None, "Email (mbox or JMAP)", Some("email")),
     e(
         "calendar",
@@ -65,6 +78,12 @@ const CATALOG: &[Entry] = &[
         Some("calendar"),
     ),
     e("calendar", None, "Calendar", Some("calendar")),
+    e(
+        "contacts",
+        Some("google"),
+        "Google Contacts",
+        Some("google_contacts"),
+    ),
     e(
         "contacts",
         Some("fastmail"),
@@ -103,24 +122,42 @@ const CATALOG: &[Entry] = &[
         "SMS Backup & Restore",
         Some("sms"),
     ),
-    e("beeper", None, "Beeper", Some("beeper")),
-    e("pdf", None, "Local PDFs", Some("pdf")),
-    e("fsindex", None, "Local file index", Some("fsindex")),
-    e("media", None, "Local media", Some("media")),
-    e("airvisual", None, "IQAir AirVisual", Some("airvisual")),
-    e("lightroom", None, "Lightroom", Some("lightroom")),
+    e("baby_connect", None, "Baby Connect", Some("baby_connect")),
+    e("beeper", None, "Beeper (Local)", Some("beeper")),
+    e("markdown", None, "Markdown (Local)", Some("markdown")),
+    e("pdf", None, "PDFs (Local)", Some("pdf")),
+    e(
+        "file_inventory",
+        None,
+        "File inventory (Local)",
+        Some("file_inventory"),
+    ),
+    e("media", None, "Media (Local)", Some("media")),
+    e(
+        "airvisual",
+        None,
+        "IQAir AirVisual (Local)",
+        Some("airvisual"),
+    ),
+    e("lightroom", None, "Lightroom (Local)", Some("lightroom")),
     e("linear", None, "Linear", Some("linear")),
     e("todoist", None, "Todoist", Some("todoist")),
-    e("apple_photos", None, "Apple Photos", Some("apple_photos")),
+    e("granola", None, "Granola", Some("granola")),
+    e(
+        "apple_photos",
+        None,
+        "Apple Photos (Local)",
+        Some("apple_photos"),
+    ),
     e(
         "apple_messages",
         None,
-        "Apple Messages",
+        "Apple Messages (Local)",
         Some("apple_messages"),
     ),
     e("perseus", None, "Perseus Digital Library", Some("perseus")),
     // Not a provider: a group that renders what changed in another
-    // group's raw store between two commits (docs/dev/plans/completed/diff_renderer.md).
+    // group's raw store between two commits (docs/dev/config_model.md).
     e("diff", None, "Diff", Some("diff")),
 ];
 
@@ -158,6 +195,8 @@ pub fn source_type(r#type: &str, params: &serde_json::Value) -> Identity {
             icon: c.icon.map(str::to_string),
             detail: None,
             entity: None,
+            group: None,
+            step: None,
         },
         None => Identity {
             id: r#type.to_string(),
@@ -165,6 +204,8 @@ pub fn source_type(r#type: &str, params: &serde_json::Value) -> Identity {
             icon: None,
             detail: None,
             entity: None,
+            group: None,
+            step: None,
         },
     }
 }
@@ -178,6 +219,10 @@ mod tests {
     fn a_variant_is_picked_by_the_method_table_the_params_carry() {
         assert_eq!(source_type("email", &json!({"gmail": {}})).label, "Gmail");
         assert_eq!(source_type("email", &json!({"jmap": {}})).label, "Fastmail");
+        assert_eq!(
+            source_type("email", &json!({"apple_mail": {}})).label,
+            "Apple Mail (Local)"
+        );
         assert_eq!(
             source_type("email", &json!({"mbox": {}})).label,
             "Email (mbox or JMAP)"
@@ -197,6 +242,10 @@ mod tests {
         assert_eq!(
             source_type("chatgpt", &json!({"export": {"path": "x"}})).label,
             "ChatGPT (export)"
+        );
+        assert_eq!(
+            source_type("contacts", &json!({"google": {}})).label,
+            "Google Contacts"
         );
         assert_eq!(
             source_type("contacts", &json!({"fastmail": {}})).label,

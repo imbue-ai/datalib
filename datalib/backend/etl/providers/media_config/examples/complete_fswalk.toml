@@ -1,20 +1,20 @@
 # A folder of music, photos and video on disk, with every option set. Files
 # are keyed on content hash, so one song in three folders is one row with
-# three locations. See the provider's INGEST.md for queries.
+# three locations. `datalib-step help media` has queries.
 [[groups]]
 id = "media"
 name = "Media"
 type = "media"
 
 [[steps]]
-group = "media"
-function = "ingest"
-command = "datalib-step"
+id = "media/ingest"
+command = "datalib-step run ingest media"
+network = "any"
 
 [steps.params]
 ignore = ["**/.Trash/**", "**/Thumbnails/**"]  # gitignore-style patterns left out of the
                                                # scan, on top of any .gitignore; default none
-max_bytes = "64 GB"            # skip a larger file entirely (no row); unset is no limit
+max_bytes = "64 GB"            # skip a larger file, with a warning naming it; unset is no limit
 payload_max_bytes = "8 GiB"    # above this, skip the tag-independent payload hash
                                # (`payload_blake3` stays NULL); default 8 GiB
 playlists = true               # index .m3u / .m3u8 playlists; default true
@@ -25,10 +25,10 @@ skip_dataless = true           # skip cloud placeholders (Dropbox online-only, i
 path = "~/Music"  # the folder to scan
 
 # Media renders no documents: query the raw store with `datalib-doltlite`.
-# This step writes the storage report every source gets, which is what
-# puts Media in the grid.
+# This step counts its files for the Manage screen.
 [[steps]]
-group = "media"
-function = "render_markdown"
-command = "datalib-step"
+id = "media/render_markdown"
+command = "datalib-step run render_markdown media"
+network = "any"
 inputs = ["media/ingest"]
+reads = "pinned"

@@ -12,9 +12,12 @@
 //! own private text paths (Facebook posts, Claude's tool results, a
 //! time-series page's facts) are not reached here and keep their own
 //! tests.
+//!
+//! It also renders the text-edge library, `etl/text_edges/cases.toml`
+//! (`edges.rs`), for `text_edges.test.ts` to judge the same way.
 
+mod kinds;
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use datalib_contact_schema::{ContactKind, Detail, NormalizedContact};
@@ -28,17 +31,22 @@ use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{AuthorKind, OrphanReactions, Recipient, RecipientRole};
 use datalib_etl_chat_common::{
     ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, RecordStampPrecision, RenderProfile, TextFormat,
+    NormalizedReaction, RecordStampPrecision, RenderProfile,
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
+use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_render::blocks::{draw, typed};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::title::Title;
-use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
+use datalib_etl_slack_render::render::mrkdwn::{self, Labels};
 use datalib_schema::providers::Provider;
 use serde::Serialize;
+
+mod edges;
 
 /// HTML and markdown in one string, tagged so each field's copy can be
 /// told apart on the page: a tag, a link, an image, a table cell, a
@@ -69,6 +77,7 @@ fn slack_encoded(typed: &str) -> String {
 struct Corpus {
     documents: Vec<Document>,
     escapes: Vec<Escape>,
+    edges: edges::Edges,
 }
 
 #[derive(Serialize)]
@@ -136,17 +145,18 @@ fn main() -> Result<()> {
     let Some(out) = std::env::args().nth(1) else {
         bail!("usage: render_hostile_samples <out.json>");
     };
-    let scratch = tempfile::tempdir()?;
     let mut documents = Vec::new();
     documents.extend(header_and_title());
-    documents.extend(chat_common(scratch.path())?);
-    documents.extend(calendar(scratch.path())?);
-    documents.extend(contacts(scratch.path())?);
-    documents.extend(forge(scratch.path())?);
+    documents.extend(chat_common()?);
+    documents.extend(calendar()?);
+    documents.extend(contacts()?);
+    documents.extend(forge()?);
     documents.extend(slack());
+    documents.push(slack_code());
     let corpus = Corpus {
         documents,
         escapes: escapes(),
+        edges: edges::edges()?,
     };
     std::fs::write(&out, serde_json::to_string_pretty(&corpus)?)
         .with_context(|| format!("write {out}"))?;
@@ -161,7 +171,9 @@ fn header_and_title() -> Vec<Document> {
         author: &author,
         handle: None,
         date_ms: Some(12_602_794_200_000),
+        offset_secs: None,
         source_url: None,
+        ..Default::default()
     }
     .render();
     let text = f.hostile("title text");
@@ -169,7 +181,7 @@ fn header_and_title() -> Vec<Document> {
     let title = Title {
         text: &text,
         suffix: Some(&suffix),
-        markdown_uuid: Some("00000000-0000-8000-8000-000000000001"),
+        document_uuid: Some("00000000-0000-8000-8000-000000000001"),
         source_url: None,
     }
     .render();
@@ -187,37 +199,37 @@ fn header_and_title() -> Vec<Document> {
     ]
 }
 
-fn read_docs(paths: &[PathBuf], root: &Path, family: &str) -> Result<Vec<(String, String)>> {
-    paths
-        .iter()
-        .map(|p| {
-            let md = std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?;
-            let rel = p.strip_prefix(root).unwrap_or(p).display().to_string();
-            Ok((format!("{family}: {rel}"), md))
-        })
+/// Each document as `(name, markdown)`, named by its family and uuid.
+fn named(docs: Vec<RenderedDocument>, family: &str) -> Vec<(String, String)> {
+    docs.into_iter()
+        .map(|d| (format!("{family}: {}", d.document_uuid), d.markdown()))
         .collect()
 }
 
-fn chat_common(scratch: &Path) -> Result<Vec<Document>> {
+fn chat_common() -> Result<Vec<Document>> {
     let mut f = Fields::default();
     let profile = RenderProfile {
         provider: Provider::Signal,
         source_label: "Signal".to_string(),
-        chat_kind: "Chat".to_string(),
-        message_kind: "Message".to_string(),
-        reaction_kind: "Reaction".to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::CHAT,
+        message_kind: crate::kinds::MESSAGE,
+        reaction_kind: crate::kinds::REACTION,
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
-        text_format: TextFormat::Plain,
+        layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
+        place: None,
+        reply_to: None,
         message_uuid: uuid.to_string(),
         author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: author,
         date_ms: Some(12_602_794_200_000),
-        text,
+        date_offset_secs: None,
+        text: typed(&text.unwrap_or_default()),
         kind: ItemKind::Text,
         attachments: vec![],
         reactions: vec![],
@@ -227,18 +239,22 @@ fn chat_common(scratch: &Path) -> Result<Vec<Document>> {
         kind_label: None,
         source_ref: None,
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
         problems: Vec::new(),
     };
     let reaction = |uuid: &str, emoji: String, who: String| NormalizedReaction {
+        count: 1,
         reaction_uuid: uuid.to_string(),
         reactor_handle: None,
         reactor_kind: AuthorKind::Named,
         reactor_display: who,
         emoji,
+        image: None,
         date_ms: Some(12_602_794_200_000),
         source_ref: None,
     };
@@ -249,6 +265,7 @@ fn chat_common(scratch: &Path) -> Result<Vec<Document>> {
         byte_len: Some(1701),
         source_url: url,
         ref_id: None,
+        key: None,
     };
 
     let mut said = item(
@@ -283,23 +300,21 @@ fn chat_common(scratch: &Path) -> Result<Vec<Document>> {
     ];
     let chat = NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: Vec::new(),
         id: "hostile-chat".into(),
+        containers: Vec::new(),
+        filed_under: Vec::new(),
+        kind: None,
         chat_uuid: "00000000-0000-8000-8000-0000000000c1".into(),
         display: f.hostile("chat display"),
         title: Some(f.hostile("chat title")),
         author: None,
-        account: Some(f.hostile("chat account")),
-        project: Some(f.hostile("chat project")),
         external_id: Some(f.hostile("chat external id")),
         upstream_account: None,
         source_url: None,
-        org_uuid: None,
-        org_name: None,
-        buckets: vec![NormalizedDoc {
-            period_key: "all".to_string(),
-            markdown_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
+        render_units: vec![NormalizedDoc {
+            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
             source_ref: None,
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {
@@ -312,17 +327,16 @@ fn chat_common(scratch: &Path) -> Result<Vec<Document>> {
             }],
         }],
     };
-    let out = scratch.join("chat");
-    let mut paths = Vec::new();
+    let mut docs = Vec::new();
     datalib_etl_chat_common::render_all(
         &profile,
         &[chat],
-        &out,
         "hostile",
+        "hostile/ingest",
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
-            paths.push(doc.md_path);
+            docs.push(doc);
             Ok(())
         },
     )?;
@@ -343,7 +357,7 @@ fn chat_common(scratch: &Path) -> Result<Vec<Document>> {
         "orphan reaction emoji",
         "orphan reactor",
     ];
-    Ok(read_docs(&paths, &out, "chat-common")?
+    Ok(named(docs, "chat-common")
         .into_iter()
         .map(|(name, md)| Document {
             name,
@@ -353,7 +367,7 @@ fn chat_common(scratch: &Path) -> Result<Vec<Document>> {
         .collect())
 }
 
-fn calendar(scratch: &Path) -> Result<Vec<Document>> {
+fn calendar() -> Result<Vec<Document>> {
     let mut f = Fields::default();
     let at = |v: &str| EventTime::from_ical(v, Some("America/Los_Angeles")).expect("a time");
     let event = NormalizedEvent {
@@ -371,7 +385,10 @@ fn calendar(scratch: &Path) -> Result<Vec<Document>> {
         },
         calendar_uuid: "00000000-0000-8000-8000-0000000000e3".into(),
         calendar_label: f.hostile("calendar label"),
+        calendar_entity_kind: "calendar",
+        calendar_upstream_id: "bridge".into(),
         calendar_time_zone: Some("America/Los_Angeles".into()),
+        also_on: Vec::new(),
         upstream_id: f.hostile("event upstream id"),
         upstream_entity_kind: "event",
         title: Some(f.hostile("event title")),
@@ -420,16 +437,14 @@ fn calendar(scratch: &Path) -> Result<Vec<Document>> {
         account: None,
         render_version: 1,
     };
-    let out = scratch.join("calendar");
-    let mut paths = Vec::new();
+    let mut docs = Vec::new();
     datalib_etl_calendar_common::render_all(
         &profile,
         &[event],
-        &out,
         "hostile",
         &Progress::noop(),
         &mut |doc| {
-            paths.push(doc.md_path);
+            docs.push(doc);
             Ok(())
         },
     )?;
@@ -445,7 +460,7 @@ fn calendar(scratch: &Path) -> Result<Vec<Document>> {
         "booking question",
         "booking answer",
     ];
-    Ok(read_docs(&paths, &out, "calendar-common")?
+    Ok(named(docs, "calendar-common")
         .into_iter()
         .map(|(name, md)| Document {
             name,
@@ -455,7 +470,7 @@ fn calendar(scratch: &Path) -> Result<Vec<Document>> {
         .collect())
 }
 
-fn contacts(scratch: &Path) -> Result<Vec<Document>> {
+fn contacts() -> Result<Vec<Document>> {
     let mut f = Fields::default();
     let mut contact =
         NormalizedContact::new("hostile", f.hostile("contact key"), ContactKind::Person);
@@ -473,6 +488,8 @@ fn contacts(scratch: &Path) -> Result<Vec<Document>> {
         contact,
         doc_uuid: "00000000-0000-8000-8000-0000000000f1".into(),
         group_label: f.hostile("contact group"),
+        address_book: None,
+        groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
         inputs: Vec::new(),
@@ -481,21 +498,18 @@ fn contacts(scratch: &Path) -> Result<Vec<Document>> {
     let profile = ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".into(),
-        contact_kind: "Contact".into(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: "contact",
-        account: None,
         render_version: 1,
     };
-    let out = scratch.join("contacts");
-    let mut paths = Vec::new();
+    let mut docs = Vec::new();
     datalib_etl_contact_common::render_all(
         &profile,
         &[doc],
-        &out,
         "hostile",
         &Progress::noop(),
         &mut |doc| {
-            paths.push(doc.md_path);
+            docs.push(doc);
             Ok(())
         },
     )?;
@@ -508,7 +522,7 @@ fn contacts(scratch: &Path) -> Result<Vec<Document>> {
         "detail value",
         "contact member",
     ];
-    Ok(read_docs(&paths, &out, "contact-common")?
+    Ok(named(docs, "contact-common")
         .into_iter()
         .map(|(name, md)| Document {
             name,
@@ -518,14 +532,15 @@ fn contacts(scratch: &Path) -> Result<Vec<Document>> {
         .collect())
 }
 
-fn forge(scratch: &Path) -> Result<Vec<Document>> {
+fn forge() -> Result<Vec<Document>> {
     let mut f = Fields::default();
     let profile = ForgeProfile {
         provider: Provider::Github,
         tag: "github",
         source_label: "GitHub",
-        doc_kind: "GitHub PR",
+        doc_kind: crate::kinds::GITHUB_PR,
         doc_entity_kind: "pull_request",
+        user_entity_kind: "user",
         table: "pull_requests",
         container_key: "repo",
         number_key: "pr_number",
@@ -533,12 +548,17 @@ fn forge(scratch: &Path) -> Result<Vec<Document>> {
         to_ref_key: "base_ref",
         number_sigil: '#',
         reviews: true,
+        hosts: GITHUB.hosts,
+        attachments: GITHUB.attachments,
+        remote_media: GITHUB.remote_media,
         render_version: 1,
     };
     let cr = ChangeRequest {
         uuid: "00000000-0000-8000-8000-000000000101".into(),
+        id: 1,
         row_id: "r".into(),
         container: "o/repo".into(),
+        container_node: None,
         number: 7,
         title: f.hostile("change request title"),
         // Authored markdown, shown as markdown.
@@ -561,7 +581,7 @@ fn forge(scratch: &Path) -> Result<Vec<Document>> {
         table: "review_comments",
         row_id: "c1".into(),
         parent_row_id: "r".into(),
-        kind: "Review Comment",
+        kind: crate::kinds::REVIEW_COMMENT,
         entity_kind: "review_comment",
         section: datalib_etl_forge_render_common::Section::Inline,
         external_id: 1,
@@ -572,8 +592,7 @@ fn forge(scratch: &Path) -> Result<Vec<Document>> {
         url: Some("https://x.test/c".into()),
         path: Some(f.hostile("comment path")),
         line: Some(3),
-        commit_sha: None,
-        created_at: f.hostile("comment created at"),
+        created_at: Some(f.hostile("comment created at")),
         updated_at: None,
         state: Some(f.hostile("comment state")),
     };
@@ -582,16 +601,15 @@ fn forge(scratch: &Path) -> Result<Vec<Document>> {
         comments: vec![comment],
         ..Default::default()
     };
-    let out = scratch.join("forge");
-    let mut paths = Vec::new();
+    let mut docs = Vec::new();
     datalib_etl_forge_render_common::render_all(
         &profile,
         &parsed,
-        &out,
         "hostile",
+        "github/ingest",
         &Progress::noop(),
         &mut |doc| {
-            paths.push(doc.md_path);
+            docs.push(doc);
             Ok(())
         },
     )?;
@@ -606,7 +624,7 @@ fn forge(scratch: &Path) -> Result<Vec<Document>> {
         "comment created at",
         "comment state",
     ];
-    Ok(read_docs(&paths, &out, "forge-render-common")?
+    Ok(named(docs, "forge-render-common")
         .into_iter()
         .map(|(name, md)| Document {
             name,
@@ -627,11 +645,12 @@ fn slack() -> Vec<Document> {
     let channels = BTreeMap::from([("C1".to_string(), hostile(&channel))]);
     let inputs = Inputs::default();
     // A workspace id, so each mention is a chip link: the hostile name
-    // then rides in a link's text and its title too.
+    // then appears in a link's text and its title too.
     let labels = Labels {
         users: inputs.lookup("users", &users),
         channels: inputs.lookup("channels", &channels),
         team_id: "T1",
+        emoji: None,
     };
     let text = format!(
         "{}\nby <@U1> and <@U2|{}> in <#C1>, see <https://x.test/a|{}>",
@@ -662,10 +681,68 @@ fn slack() -> Vec<Document> {
         },
     ];
     vec![Document {
-        name: "slack to_commonmark".into(),
-        md: to_commonmark(&text, labels),
+        name: "slack mrkdwn".into(),
+        md: draw(&mrkdwn::read(&text, labels)),
         expect,
     }]
+}
+
+/// Backticks that markdown would not read as code: across a blank line,
+/// round a line that starts a block, or one in a link's label beside
+/// code. What they hold must show as typed, never as an HTML block, a
+/// heading or a link.
+fn slack_code() -> Document {
+    let mut f = Fields::default();
+    let html = f.tag("slack backticks round an HTML block");
+    let heading = f.tag("slack backticks round a heading");
+    let joined = f.tag("slack code over a heading line");
+    let label = f.tag("slack link label beside code");
+    let typed = [
+        (
+            "slack backticks round an HTML block",
+            format!("`{html}\n\n<img src=x>\n\n`"),
+            format!("`{html} <img src=x> `"),
+        ),
+        (
+            "slack backticks round a heading",
+            format!("`{heading}\n\n## [{heading}](https://e.test)\n\n`"),
+            format!("`{heading} ## [{heading}](https://e.test) `"),
+        ),
+        (
+            "slack code over a heading line",
+            format!("`{joined}\n## [{joined}](https://e.test)`"),
+            format!("{joined} ## [{joined}](https://e.test)"),
+        ),
+    ];
+    let mut text: Vec<String> = typed.iter().map(|(_, t, _)| slack_encoded(t)).collect();
+    text.push(format!(
+        "<https://x.test/a|{label}`b> `{}`",
+        slack_encoded("<img src=x>")
+    ));
+    let mut expect: Vec<Expect> = typed
+        .into_iter()
+        .map(|(field, _, shown)| Expect {
+            field,
+            typed: shown,
+        })
+        .collect();
+    expect.push(Expect {
+        field: "slack link label beside code",
+        typed: format!("{label}`b <img src=x>"),
+    });
+    let inputs = Inputs::default();
+    let none = BTreeMap::new();
+    let labels = Labels {
+        users: inputs.lookup("users", &none),
+        channels: inputs.lookup("channels", &none),
+        team_id: "T1",
+        emoji: None,
+    };
+    Document {
+        name: "slack code".into(),
+        md: draw(&mrkdwn::read(&text.join("\n\n"), labels)),
+        expect,
+    }
 }
 
 /// Strings from an alphabet of every character markdown or HTML gives a

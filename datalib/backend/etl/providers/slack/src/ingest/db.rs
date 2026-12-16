@@ -7,26 +7,33 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Row, Sqlite, SqliteConnection, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable, EventBatch};
 use datalib_etl::doltlite_raw::{self as dr, bulk_upsert_with_tape, bulk_upsert_with_tape_split};
 use datalib_etl::event_tape::EventTape;
+use datalib_etl::prune::Scope;
+use datalib_etl::read_marks::{self, ReadMarkRow};
+use datalib_etl::sweep::Sweeps;
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::owed::{Fetched, Listed, Outcome};
+use datalib_time::IsoOffsetTimestamp;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
     full_ddl, join_dm_user_ids, parse_dm_user_ids, saved_item_key, slack_message_key,
-    slack_thread_key, BookmarkRow, ChannelReadStateRow, ChannelRow, MessageRow, SavedItemRow,
-    SlackAttachmentRow, UserRow, WorkspaceRow, CHANNEL_VOLATILE_PATHS, LADDER,
-    MESSAGE_VOLATILE_PATHS, READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
+    slack_thread_key, split_read_mark, thread_version, BookmarkRow, BotRow, ChannelReadStateRow,
+    ChannelRow, CustomEmojiImageRow, CustomEmojiRow, InvolvingRow, MessageRow, SavedItemRow,
+    SlackAttachmentRow, UserRow, WorkspaceRow, BOOKMARKS_BY_CHANNEL, BOT_VOLATILE_PATHS,
+    CHANNEL_VOLATILE_PATHS, LADDER, MESSAGES_BY_THREAD, MESSAGE_VOLATILE_PATHS,
+    READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
 };
 use datalib_etl::doltlite_raw::WirePayload;
+use datalib_sql::{sql, sql_id, Sql};
 
 #[derive(Clone, Debug, RawStoreHandle)]
 pub struct RawDb {
@@ -65,36 +72,22 @@ impl RawDb {
     pub async fn manifest_sweep_age(
         &self,
         key: &str,
-        now: &DateTime<Utc>,
-    ) -> Result<Option<chrono::Duration>> {
-        let scope = format!("slack:sweep:{key}");
-        let row = sqlx::query("SELECT last_seen_at_utc FROM sync_scope_state WHERE scope = ?")
-            .bind(&scope)
-            .fetch_optional(self.pool())
-            .await
-            .context("select manifest sweep marker")?;
-        let Some(row) = row else { return Ok(None) };
-        let s: String = row
-            .try_get("last_seen_at_utc")
-            .context("read manifest sweep timestamp")?;
-        let dt = datalib_time::parse_strict(&s)
-            .with_context(|| format!("parse manifest sweep timestamp {s:?}"))?
-            .inner()
-            .with_timezone(&Utc);
-        Ok(Some(*now - dt))
+        now: &Timestamp,
+    ) -> Result<Option<SignedDuration>> {
+        SWEEPS.age(self.pool(), key, &stamp(now)).await
     }
 
-    pub async fn record_manifest_sweep(&self, key: &str, now: &DateTime<Utc>) -> Result<()> {
-        let scope = format!("slack:sweep:{key}");
-        dr::upsert_scope_state(self.pool(), &scope, &now.to_rfc3339())
-            .await
-            .context("record manifest sweep marker")?;
-        Ok(())
+    pub async fn delete_manifest_sweep(&self, key: &str) -> Result<()> {
+        SWEEPS.delete_marker(self.pool(), key).await
+    }
+
+    pub async fn record_manifest_sweep(&self, key: &str, now: &Timestamp) -> Result<()> {
+        record_sweep(self.pool(), key, now).await
     }
 
     // ── workspace ───────────────────────────────────────────────────
 
-    pub async fn upsert_workspace(&self, payload: &Value) -> Result<()> {
+    pub async fn upsert_workspace(&self, payload: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
         let team_id = payload
             .get("team_id")
             .and_then(|v| v.as_str())
@@ -118,15 +111,17 @@ impl RawDb {
                 .map(String::from),
         };
         let payloads: Vec<(&str, &Value)> = vec![(team_id, payload)];
-        bulk_upsert_with_tape(self.pool(), self.tape_ref(), &[row], &payloads).await
+        bulk_upsert_with_tape(self.pool(), self.tape_ref(), &[row], &payloads, now).await
     }
 
     pub async fn cached_team_id(&self) -> Result<Option<String>> {
-        let row = sqlx::query(
+        let row = sql!(
+            "slack.find_latest_team_id",
             "SELECT w.id FROM workspaces w \
              LEFT JOIN workspaces_bookkeeping b ON b.id = w.id \
-             ORDER BY b.fetched_at_utc DESC LIMIT 1",
+             ORDER BY b.fetched_at_utc DESC LIMIT 1"
         )
+        .query()
         .fetch_optional(self.pool())
         .await
         .context("select cached team_id")?;
@@ -136,19 +131,28 @@ impl RawDb {
     }
 
     pub async fn load_workspace(&self) -> Result<Option<Value>> {
-        let row =
-            sqlx::query("SELECT json(payload) AS payload FROM workspaces ORDER BY id LIMIT 1")
-                .fetch_optional(self.pool())
-                .await
-                .context("select workspace")?;
+        let row = sql!(
+            "slack.load_workspace",
+            "SELECT id, json(payload) AS payload FROM workspaces ORDER BY id LIMIT 1"
+        )
+        .query()
+        .fetch_optional(self.pool())
+        .await
+        .context("select workspace")?;
         let Some(row) = row else { return Ok(None) };
         let payload: Option<String> = row.try_get("payload").context("workspace payload")?;
-        Ok(payload.and_then(|s| serde_json::from_str(&s).ok()))
+        let id: String = row.try_get("id").context("workspace id")?;
+        payload
+            .map(|s| {
+                serde_json::from_str(&s)
+                    .with_context(|| format!("workspace {id}: the payload does not parse"))
+            })
+            .transpose()
     }
 
     // ── users ───────────────────────────────────────────────────────
 
-    pub async fn upsert_users(&self, payloads: &[Value]) -> Result<()> {
+    pub async fn upsert_users(&self, payloads: &[Value], now: &IsoOffsetTimestamp) -> Result<()> {
         let users = PreparedUsers::new(payloads)?;
         bulk_upsert_with_tape_split(
             self.pool(),
@@ -156,6 +160,7 @@ impl RawDb {
             &users.rows,
             &users.tape,
             &users.volatile(),
+            now,
         )
         .await
     }
@@ -163,12 +168,15 @@ impl RawDb {
     /// The authors stored messages name that no `users.list` or
     /// `users.info` has answered for, each listed with no version: a
     /// user only has to have been fetched.
-    pub async fn users_owed(&self) -> Result<Vec<Listed>> {
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM users WHERE payload IS NULL ORDER BY id")
-                .fetch_all(self.pool())
-                .await
-                .context("select the users owed")?;
+    pub async fn users_owed(&self, conn: &mut SqliteConnection) -> Result<Vec<Listed>> {
+        let ids: Vec<String> = sql!(
+            "slack.list_users_owed",
+            "SELECT id FROM users WHERE payload IS NULL ORDER BY id"
+        )
+        .query_scalar()
+        .fetch_all(conn)
+        .await
+        .context("select the users owed")?;
         Ok(ids
             .into_iter()
             .map(|id| Listed::new(id, None::<String>))
@@ -177,22 +185,23 @@ impl RawDb {
 
     /// Clears the failed lookup of each user a `users.list` has since
     /// returned. Returns how many.
-    pub async fn settle_listed_users(&self) -> Result<usize> {
-        let ids: Vec<String> = sqlx::query_scalar(
+    pub async fn clear_errors_of_listed_users(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<usize> {
+        let ids: Vec<String> = sql!(
+            "slack.list_listed_users_with_error",
             "SELECT u.id FROM users u JOIN users_bookkeeping b ON b.id = u.id \
-             WHERE u.payload IS NOT NULL AND b.last_error IS NOT NULL",
+             WHERE u.payload IS NOT NULL AND b.last_error IS NOT NULL"
         )
-        .fetch_all(self.pool())
+        .query_scalar()
+        .fetch_all(&mut **tx)
         .await
         .context("select the listed users with a failed lookup")?;
-        if ids.is_empty() {
-            return Ok(0);
-        }
-        let mut tx = self.pool().begin().await.context("begin settling users")?;
         for id in &ids {
-            dr::record_object_attempt(&mut tx, UserRow::TABLE, id, None).await?;
+            dr::record_object_attempt(tx, UserRow::TABLE, id, None, now).await?;
         }
-        tx.commit().await.context("commit settling users")?;
         Ok(ids.len())
     }
 
@@ -202,6 +211,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         fetched: &[Fetched<Value>],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let payloads: Vec<Value> = fetched
             .iter()
@@ -214,8 +224,7 @@ impl RawDb {
         if users.rows.is_empty() {
             return Ok(());
         }
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, &users.rows, &now).await?;
+        bulk_upsert_in_tx(tx, &users.rows, now).await?;
         dr::set_volatile_payloads_in_tx(tx, UserRow::TABLE, &users.volatile()).await?;
         if let Some(tape) = self.tape_ref() {
             let batch = EventBatch {
@@ -235,25 +244,86 @@ impl RawDb {
         Ok(())
     }
 
+    // ── bots ────────────────────────────────────────────────────────
+
+    /// The bots stored messages name that no `bots.info` has answered
+    /// for, each listed with no version: a bot only has to have been
+    /// fetched.
+    pub async fn bots_owed(&self, conn: &mut SqliteConnection) -> Result<Vec<Listed>> {
+        let ids: Vec<String> = sql!(
+            "slack.list_bots_owed",
+            "SELECT id FROM bots WHERE payload IS NULL ORDER BY id"
+        )
+        .query_scalar()
+        .fetch_all(conn)
+        .await
+        .context("select the bots owed")?;
+        Ok(ids
+            .into_iter()
+            .map(|id| Listed::new(id, None::<String>))
+            .collect())
+    }
+
+    /// The bots `bots.info` answered for, in the transaction the lookup
+    /// loop holds them in.
+    pub async fn store_looked_up_bots(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        fetched: &[Fetched<Value>],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
+        let mut rows: Vec<BotRow> = Vec::new();
+        let mut volatile: Vec<(String, Value)> = Vec::new();
+        for f in fetched {
+            let Outcome::Got(bot) = &f.outcome else {
+                continue;
+            };
+            let (base, split) = dr::split_volatile(bot, BOT_VOLATILE_PATHS);
+            rows.push(BotRow {
+                id_and_payload: WirePayload {
+                    id: f.listed.key.clone(),
+                    payload: serde_json::to_string(&base).context("serialize bot")?,
+                },
+                name: bot.get("name").and_then(Value::as_str).map(String::from),
+            });
+            if let Some(v) = split {
+                volatile.push((f.listed.key.clone(), v));
+            }
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
+        bulk_upsert_in_tx(tx, &rows, now).await?;
+        let volatile: Vec<(&str, &Value)> =
+            volatile.iter().map(|(id, v)| (id.as_str(), v)).collect();
+        dr::set_volatile_payloads_in_tx(tx, BotRow::TABLE, &volatile).await?;
+        Ok(())
+    }
+
     pub async fn load_users(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), "users").await
     }
 
     // ── channels ────────────────────────────────────────────────────
 
-    pub async fn upsert_channel(&self, payload: &Value) -> Result<()> {
-        self.upsert_channels(std::slice::from_ref(payload)).await
+    pub async fn upsert_channel(&self, payload: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
+        self.upsert_channels(std::slice::from_ref(payload), now)
+            .await
     }
 
-    pub async fn upsert_channels(&self, payloads: &[Value]) -> Result<()> {
+    pub async fn upsert_channels(
+        &self,
+        payloads: &[Value],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         if payloads.is_empty() {
             return Ok(());
         }
         let mut rows: Vec<ChannelRow> = Vec::with_capacity(payloads.len());
         let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(payloads.len());
         // Owns the split-out volatile Values so we can lend `&Value` to
-        // the chokepoint below. Only channels that had volatile fields
-        // land here.
+        // `bulk_upsert_with_tape_split` below. Only channels that had
+        // volatile fields land here.
         let mut volatile_store: Vec<(&str, Value)> = Vec::with_capacity(payloads.len());
         for payload in payloads {
             let Some(id) = payload.get("id").and_then(|v| v.as_str()) else {
@@ -302,6 +372,7 @@ impl RawDb {
             &rows,
             &tape_pairs,
             &volatile_pairs,
+            now,
         )
         .await
     }
@@ -317,7 +388,8 @@ impl RawDb {
         include_dms: bool,
     ) -> Result<Vec<FetchTarget>> {
         let mut sql = String::from(
-            "SELECT id, name, is_dm, dm_user_ids FROM channels WHERE payload IS NOT NULL",
+            "SELECT id, name, is_dm, dm_user_ids, is_archived FROM channels \
+             WHERE payload IS NOT NULL",
         );
         if !include_dms {
             sql.push_str(" AND (is_dm IS NULL OR is_dm = 0)");
@@ -332,7 +404,8 @@ impl RawDb {
         sql.push_str(" ORDER BY id");
         // Audited: `sql` is a static base with further `&'static str` clauses
         // appended by the `members_only` / `include_archived` flags.
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = Sql::dynamic(sql_id!("slack.list_channels_to_fetch"), sql)
+            .query()
             .fetch_all(self.pool())
             .await
             .context("select channels_for_fetch")?;
@@ -342,6 +415,7 @@ impl RawDb {
                     id: r.try_get("id")?,
                     name: r.try_get("name")?,
                     is_dm: r.try_get::<Option<i64>, _>("is_dm")? == Some(1),
+                    is_archived: r.try_get::<Option<i64>, _>("is_archived")? == Some(1),
                     dm_user_ids: parse_dm_user_ids(
                         r.try_get::<Option<String>, _>("dm_user_ids")?.as_deref(),
                     ),
@@ -355,9 +429,11 @@ impl RawDb {
     /// progress lines. Typed columns only — no payload parse, since
     /// this runs before the walk on every DM-enabled run.
     pub async fn user_directory(&self) -> Result<Vec<UserDirectoryEntry>> {
-        let rows = sqlx::query(
-            "SELECT id, name, real_name, display_name FROM users WHERE payload IS NOT NULL",
+        let rows = sql!(
+            "slack.load_user_directory",
+            "SELECT id, name, real_name, display_name FROM users WHERE payload IS NOT NULL"
         )
+        .query()
         .fetch_all(self.pool())
         .await
         .context("select user_directory")?;
@@ -378,53 +454,58 @@ impl RawDb {
 
     // ── messages ────────────────────────────────────────────────────
 
-    pub async fn upsert_messages(&self, inputs: &[MessageInput]) -> Result<()> {
+    pub async fn upsert_messages(
+        &self,
+        inputs: &[MessageInput],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         let page = prepare(inputs)?;
         let mut tx = self.pool().begin().await.context("begin messages")?;
-        write_messages(&mut tx, &page).await?;
+        write_messages(&mut tx, &page, now).await?;
         tx.commit().await.context("commit messages")?;
         self.tape_messages(&page);
         Ok(())
     }
 
-    /// One `conversations.history` page, in one transaction: its
+    /// One `conversations.history` page, in `tx` and so together: its
     /// messages, an edge for each file they carry, the stretch of the
     /// channel the page `covered`, and the deletion of what it
     /// `enumerated` and did not return. Returns how many rows went.
     pub async fn store_history_page(
         &self,
+        tx: &mut Transaction<'_, Sqlite>,
         channel_id: &str,
         inputs: &[MessageInput],
         covered: Option<&Span>,
         enumerated: Option<&Enumerated>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let page = prepare(inputs)?;
-        let mut tx = self.pool().begin().await.context("begin history page")?;
-        write_messages(&mut tx, &page).await?;
+        write_messages(tx, &page, now).await?;
         if let Some(span) = covered {
-            coverage::cover(&mut tx, &history_scope(channel_id), span.clone()).await?;
+            coverage::cover(tx, &history_scope(channel_id), span.clone()).await?;
         }
         let pruned = match enumerated {
             Some(stretch) => {
                 let returned: HashSet<&str> = inputs.iter().map(|m| m.ts.as_str()).collect();
-                prune_enumerated(&mut tx, channel_id, stretch, &returned).await?
+                prune_enumerated(tx, channel_id, stretch, &returned).await?
             }
             None => 0,
         };
-        tx.commit().await.context("commit history page")?;
         self.tape_messages(&page);
         Ok(pruned)
     }
 
     /// One `search.messages` page, in one transaction: the thread roots
     /// read again because the page found a reply newer than the one they
-    /// listed, and the stretch of reply time the page settled, for each
+    /// listed, and the stretch of reply time the page covered, for each
     /// conversation it searched.
     pub async fn store_reply_search_page(
         &self,
         roots: &[MessageInput],
         scopes: &[String],
         covered: Option<&Span>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let page = prepare(roots)?;
         let mut tx = self
@@ -432,7 +513,7 @@ impl RawDb {
             .begin()
             .await
             .context("begin reply search page")?;
-        write_messages(&mut tx, &page).await?;
+        write_messages(&mut tx, &page, now).await?;
         if let Some(span) = covered {
             for scope in scopes {
                 coverage::cover(&mut tx, scope, span.clone()).await?;
@@ -443,6 +524,43 @@ impl RawDb {
         Ok(())
     }
 
+    /// One page of an involves-me search, in one transaction: the
+    /// messages it listed and the stretch of time it covered.
+    pub async fn store_involving_page(
+        &self,
+        rows: &[InvolvingRow],
+        scope: &str,
+        covered: Option<&Span>,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
+        let mut tx = self.pool().begin().await.context("begin involving page")?;
+        bulk_upsert_in_tx(&mut tx, rows, now).await?;
+        if let Some(span) = covered {
+            coverage::cover(&mut tx, scope, span.clone()).await?;
+        }
+        tx.commit().await.context("commit involving page")?;
+        Ok(())
+    }
+
+    /// `(channel_id, ts, thread_ts)` of every message the searches named
+    /// in `queries` listed.
+    pub async fn involving(
+        &self,
+        queries: &[&str],
+    ) -> Result<Vec<(String, String, Option<String>)>> {
+        let names = serde_json::to_string(queries).context("serialize query names")?;
+        sql!(
+            "slack.list_involving_by_query",
+            "SELECT channel_id, ts, thread_ts FROM involving \
+             WHERE query IN (SELECT value FROM json_each(?))"
+        )
+        .query_as()
+        .bind(names)
+        .fetch_all(self.pool())
+        .await
+        .context("select involving")
+    }
+
     /// The `latest_reply` each stored thread root lists, by the root's
     /// key. A key with no stored root is absent.
     pub async fn root_latest_replies(
@@ -451,10 +569,12 @@ impl RawDb {
     ) -> Result<HashMap<String, Option<String>>> {
         let mut out = HashMap::new();
         for key in keys {
-            let row: Option<(String, Option<String>)> = sqlx::query_as(
+            let row: Option<(String, Option<String>)> = sql!(
+                "slack.read_latest_reply_of_root",
                 "SELECT id, json_extract(payload, '$.latest_reply') FROM messages \
-                 WHERE id = ? AND is_thread_root = 1",
+                 WHERE id = ? AND is_top_level = 1"
             )
+            .query_as()
             .bind(key)
             .fetch_optional(self.pool())
             .await
@@ -466,25 +586,33 @@ impl RawDb {
         Ok(out)
     }
 
-    /// The threads of `channel_id` with replies, each at the version its
-    /// stored root lists: the root's `latest_reply`, keyed like the root.
-    /// Every stored root is listed, not only the ones this run's walk
-    /// returned, so a root stored by a run that died before its replies
-    /// is owed.
+    /// The threads of `channel_id`, each at the version its stored root
+    /// lists ([`thread_version`]), keyed like the root: every root with
+    /// replies, and every root whose thread is held, so that one whose
+    /// last reply was deleted is read once more and loses it. Every stored
+    /// root is listed, not only the ones this run's walk returned, so a
+    /// root stored by a run that died before its replies is owed.
     pub async fn threads_listed(&self, channel_id: &str) -> Result<Vec<Listed>> {
-        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT id, json_extract(payload, '$.latest_reply') FROM messages \
-             WHERE channel_id = ? AND is_thread_root = 1 \
-               AND json_extract(payload, '$.reply_count') > 0 \
-             ORDER BY ts",
+        let rows: Vec<(String, Option<String>, Option<i64>)> = sql!(
+            "slack.list_threads_of_channel",
+            "SELECT id, json_extract(payload, '$.latest_reply'), \
+                    json_extract(payload, '$.reply_count') \
+             FROM messages INDEXED BY messages_by_channel_ts \
+             WHERE channel_id = ? AND is_top_level = 1 \
+               AND (json_extract(payload, '$.reply_count') > 0 \
+                    OR EXISTS (SELECT 1 FROM threads_bookkeeping b WHERE b.id = messages.id)) \
+             ORDER BY ts"
         )
+        .query_as()
         .bind(channel_id)
         .fetch_all(self.pool())
         .await
         .with_context(|| format!("list the threads of {channel_id}"))?;
         Ok(rows
             .into_iter()
-            .map(|(key, latest_reply)| Listed::new(key, latest_reply))
+            .map(|(key, latest_reply, reply_count)| {
+                Listed::new(key, thread_version(latest_reply.as_deref(), reply_count))
+            })
             .collect())
     }
 
@@ -496,19 +624,24 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         fetched: &[Fetched<Thread>],
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let mut pruned = 0;
         for f in fetched {
             let Outcome::Got(thread) = &f.outcome else {
                 continue;
             };
-            sqlx::query("INSERT OR IGNORE INTO threads (id) VALUES (?)")
-                .bind(&f.listed.key)
-                .execute(&mut **tx)
-                .await
-                .with_context(|| format!("list the thread {}", f.listed.key))?;
+            sql!(
+                "slack.insert_thread",
+                "INSERT OR IGNORE INTO threads (id) VALUES (?)"
+            )
+            .query()
+            .bind(&f.listed.key)
+            .execute(&mut **tx)
+            .await
+            .with_context(|| format!("list the thread {}", f.listed.key))?;
             let page = prepare(&thread.rows)?;
-            write_messages(tx, &page).await?;
+            write_messages(tx, &page, now).await?;
             let returned: HashSet<String> = page
                 .iter()
                 .map(|p| p.row.id_and_payload.id.clone())
@@ -516,7 +649,7 @@ impl RawDb {
             let gone = datalib_etl::prune::prune_scope_in_tx(
                 tx,
                 MessageRow::TABLE,
-                &[("thread_root_uuid", f.listed.key.as_str())],
+                Scope::by(MESSAGES_BY_THREAD, &[("thread_key", f.listed.key.as_str())]),
                 &returned,
             )
             .await?;
@@ -556,20 +689,26 @@ impl RawDb {
     }
 
     pub async fn count_messages(&self) -> Result<i64> {
-        sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE payload IS NOT NULL")
-            .fetch_one(self.pool())
-            .await
-            .context("count messages")
+        sql!(
+            "slack.count_messages",
+            "SELECT COUNT(*) FROM messages WHERE payload IS NOT NULL"
+        )
+        .query_scalar()
+        .fetch_one(self.pool())
+        .await
+        .context("count messages")
     }
 
     pub async fn load_messages(&self) -> Result<Vec<LoadedMessage>> {
-        let rows = sqlx::query(
-            "SELECT id, team_id, channel_id, ts, thread_ts, is_thread_root, user_id,
+        let rows = sql!(
+            "slack.load_messages",
+            "SELECT id, team_id, channel_id, ts, thread_ts, is_top_level, user_id,
                     json(payload) AS payload
              FROM messages
              WHERE payload IS NOT NULL
-             ORDER BY channel_id, ts",
+             ORDER BY channel_id, ts"
         )
+        .query()
         .fetch_all(self.pool())
         .await
         .context("select messages")?;
@@ -582,15 +721,15 @@ impl RawDb {
             let Ok(payload) = serde_json::from_str::<Value>(&payload_str) else {
                 continue;
             };
-            let is_root_int: Option<i64> = r.try_get("is_thread_root").unwrap_or(None);
+            let is_root_int: Option<i64> = r.try_get("is_top_level")?;
             out.push(LoadedMessage {
-                id: r.try_get("id").unwrap_or_default(),
-                team_id: r.try_get("team_id").unwrap_or_default(),
-                channel_id: r.try_get("channel_id").unwrap_or_default(),
-                ts: r.try_get("ts").unwrap_or_default(),
-                thread_ts: r.try_get::<Option<String>, _>("thread_ts").unwrap_or(None),
-                is_thread_root: is_root_int.unwrap_or(0) != 0,
-                user_id: r.try_get::<Option<String>, _>("user_id").unwrap_or(None),
+                id: r.try_get("id")?,
+                team_id: r.try_get("team_id")?,
+                channel_id: r.try_get("channel_id")?,
+                ts: r.try_get("ts")?,
+                thread_ts: r.try_get::<Option<String>, _>("thread_ts")?,
+                is_top_level: is_root_int.unwrap_or(0) != 0,
+                user_id: r.try_get::<Option<String>, _>("user_id")?,
                 payload,
             });
         }
@@ -599,21 +738,31 @@ impl RawDb {
 
     // ── read states, bookmarks, saved items ─────────────────────────
 
-    pub async fn upsert_read_states(&self, entries: &[Value]) -> Result<()> {
+    /// Each conversation's `client.counts` entry: its read mark into
+    /// `read_marks`, keyed by the conversation id, and the rest into
+    /// `channel_read_states`, in one transaction.
+    pub async fn upsert_read_states(
+        &self,
+        entries: &[Value],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         let mut rows: Vec<ChannelReadStateRow> = Vec::with_capacity(entries.len());
+        let mut marks: Vec<ReadMarkRow> = Vec::new();
         let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(entries.len());
         let mut volatile_store: Vec<(&str, Value)> = Vec::with_capacity(entries.len());
         for entry in entries {
             let Some(id) = entry.get("id").and_then(|v| v.as_str()) else {
                 continue;
             };
-            let (base, volatile) = dr::split_volatile(entry, READ_STATE_VOLATILE_PATHS);
+            let (rest, mark) = split_read_mark(entry);
+            let (base, volatile) = dr::split_volatile(&rest, READ_STATE_VOLATILE_PATHS);
             rows.push(ChannelReadStateRow {
                 id_and_payload: WirePayload {
                     id: id.to_string(),
                     payload: serde_json::to_string(&base).context("serialize read state")?,
                 },
             });
+            marks.extend(mark.map(|m| ReadMarkRow::through(id, m)));
             tape_pairs.push((id, entry));
             if let Some(v) = volatile {
                 volatile_store.push((id, v));
@@ -624,43 +773,140 @@ impl RawDb {
         }
         let volatile_pairs: Vec<(&str, &Value)> =
             volatile_store.iter().map(|(id, v)| (*id, v)).collect();
-        bulk_upsert_with_tape_split(
-            self.pool(),
-            self.tape_ref(),
-            &rows,
-            &tape_pairs,
-            &volatile_pairs,
-        )
-        .await
+        let mut tx = self.pool().begin().await.context("begin read states")?;
+        bulk_upsert_in_tx(&mut tx, &rows, now).await?;
+        dr::set_volatile_payloads_in_tx(&mut tx, ChannelReadStateRow::TABLE, &volatile_pairs)
+            .await?;
+        read_marks::write(&mut tx, &marks).await?;
+        tx.commit().await.context("commit read states")?;
+        if let Some(tape) = self.tape_ref() {
+            let batch = EventBatch {
+                table: ChannelReadStateRow::TABLE,
+                rows: &tape_pairs,
+            };
+            if let Err(e) = tape.append_batch(&batch) {
+                tracing::error!(
+                    event = "event_tape_append_failed",
+                    table = ChannelReadStateRow::TABLE,
+                    count = tape_pairs.len(),
+                    error = %format!("{e:#}"),
+                    "the read states are stored, but the event tape is missing their lines"
+                );
+            }
+        }
+        Ok(())
     }
 
-    /// Each conversation's read state with its volatile half laid back
-    /// over it: the whole `client.counts` entry, keyed by conversation id.
+    /// What `emoji.list` answered, `name → value`: a row per name, and for
+    /// a name with an image, an edge to it, owed until its bytes land. A
+    /// name the answer leaves out keeps its row and its image. In one
+    /// transaction, so no row stands without the edge it owes. How many
+    /// rows were written.
+    pub async fn store_custom_emoji(
+        &self,
+        listed: &serde_json::Map<String, Value>,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<usize> {
+        let entries: Vec<(&str, &str, Value)> = listed
+            .iter()
+            .filter_map(|(name, value)| {
+                let value = value.as_str()?;
+                Some((
+                    name.as_str(),
+                    value,
+                    super::schema_raw::custom_emoji_payload(name, value),
+                ))
+            })
+            .collect();
+        let mut rows: Vec<CustomEmojiRow> = Vec::with_capacity(entries.len());
+        for (name, value, payload) in &entries {
+            let alias_for = value.strip_prefix(super::schema_raw::ALIAS_PREFIX);
+            rows.push(CustomEmojiRow {
+                id_and_payload: WirePayload {
+                    id: name.to_string(),
+                    payload: serde_json::to_string(payload).context("serialize an emoji")?,
+                },
+                url: alias_for.is_none().then(|| value.to_string()),
+                alias_for: alias_for.map(String::from),
+            });
+        }
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = self.pool().begin().await.context("begin custom emoji")?;
+        bulk_upsert_in_tx(&mut tx, &rows, now).await?;
+        for row in &rows {
+            let urls: Vec<String> = row.url.iter().cloned().collect();
+            datalib_etl::remote_media::list::<CustomEmojiImageRow>(
+                &mut tx,
+                &row.id_and_payload.id,
+                &urls,
+                true,
+            )
+            .await?;
+        }
+        tx.commit().await.context("commit custom emoji")?;
+        if let Some(tape) = self.tape_ref() {
+            let tape_pairs: Vec<(&str, &Value)> = entries
+                .iter()
+                .map(|(name, _, payload)| (*name, payload))
+                .collect();
+            let batch = EventBatch {
+                table: CustomEmojiRow::TABLE,
+                rows: &tape_pairs,
+            };
+            if let Err(e) = tape.append_batch(&batch) {
+                tracing::error!(
+                    event = "event_tape_append_failed",
+                    table = CustomEmojiRow::TABLE,
+                    count = tape_pairs.len(),
+                    error = %format!("{e:#}"),
+                    "the custom emoji are stored, but the event tape is missing their lines"
+                );
+            }
+        }
+        Ok(rows.len())
+    }
+
+    /// Each conversation's read state with its volatile half and its read
+    /// mark laid back over it: the whole `client.counts` entry, keyed by
+    /// conversation id.
     pub async fn load_read_states(&self) -> Result<Vec<Value>> {
-        let rows = sqlx::query(
-            "SELECT json(r.payload) AS payload, json(b.volatile_payload) AS volatile \
+        let rows = sql!(
+            "slack.load_read_states",
+            "SELECT json(r.payload) AS payload, json(b.volatile_payload) AS volatile, \
+                    m.read_through AS last_read \
              FROM channel_read_states r \
              LEFT JOIN channel_read_states_bookkeeping b ON b.id = r.id \
-             WHERE r.payload IS NOT NULL ORDER BY r.id",
+             LEFT JOIN read_marks m ON m.id = r.id \
+             WHERE r.payload IS NOT NULL ORDER BY r.id"
         )
+        .query()
         .fetch_all(self.pool())
         .await
         .context("select channel_read_states")?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let parse = |col: &str| {
-                r.try_get::<Option<String>, _>(col)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            let parse = |col: &str| -> Result<Option<Value>> {
+                r.try_get::<Option<String>, _>(col)?
+                    .map(|s| {
+                        serde_json::from_str::<Value>(&s)
+                            .with_context(|| format!("channel_read_states {col} does not parse"))
+                    })
+                    .transpose()
             };
-            let Some(base) = parse("payload") else {
+            let Some(base) = parse("payload")? else {
                 continue;
             };
-            out.push(match parse("volatile") {
+            let mut entry = match parse("volatile")? {
                 Some(v) => dr::overlay(&base, &v),
                 None => base,
-            });
+            };
+            let last_read: Option<String> = r.try_get("last_read")?;
+            if let (Some(fields), Some(mark)) = (entry.as_object_mut(), last_read) {
+                fields.insert("last_read".into(), Value::String(mark));
+            }
+            out.push(entry);
         }
         Ok(out)
     }
@@ -668,7 +914,12 @@ impl RawDb {
     /// Store one conversation's `bookmarks.list` answer and drop the
     /// bookmarks it no longer names: the listing is not paged, so it is
     /// the conversation's whole set. Returns how many went.
-    pub async fn replace_bookmarks(&self, channel_id: &str, payloads: &[Value]) -> Result<usize> {
+    pub async fn replace_bookmarks(
+        &self,
+        channel_id: &str,
+        payloads: &[Value],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<usize> {
         let mut rows: Vec<BookmarkRow> = Vec::with_capacity(payloads.len());
         let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(payloads.len());
         for payload in payloads {
@@ -686,12 +937,12 @@ impl RawDb {
         }
         let keep: HashSet<String> = rows.iter().map(|r| r.id_and_payload.id.clone()).collect();
         if !rows.is_empty() {
-            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &tape_pairs).await?;
+            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &tape_pairs, now).await?;
         }
         let gone = datalib_etl::prune::prune_scope(
             self.pool(),
             "bookmarks",
-            &[("channel_id", channel_id)],
+            Scope::by(BOOKMARKS_BY_CHANNEL, &[("channel_id", channel_id)]),
             &keep,
         )
         .await?;
@@ -703,11 +954,13 @@ impl RawDb {
     /// every one we already hold bookmarks for, so a bar emptied upstream
     /// is still asked about once more.
     pub async fn channels_to_list_bookmarks(&self) -> Result<HashSet<String>> {
-        let ids: Vec<String> = sqlx::query_scalar(
+        let ids: Vec<String> = sql!(
+            "slack.list_channels_with_bookmarks",
             "SELECT c.id FROM channels c, json_each(c.payload, '$.properties.tabs') t \
              WHERE json_extract(t.value, '$.type') IN ('bookmarks', 'folder') \
-             UNION SELECT channel_id FROM bookmarks",
+             UNION SELECT channel_id FROM bookmarks"
         )
+        .query_scalar()
         .fetch_all(self.pool())
         .await
         .context("select channels with a bookmarks tab")?;
@@ -726,6 +979,7 @@ impl RawDb {
         &self,
         items: &[Value],
         in_scope: &HashSet<String>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let mut rows: Vec<SavedItemRow> = Vec::with_capacity(items.len());
         let mut tape_pairs: Vec<(String, &Value)> = Vec::with_capacity(items.len());
@@ -750,13 +1004,17 @@ impl RawDb {
         if !rows.is_empty() {
             let pairs: Vec<(&str, &Value)> =
                 tape_pairs.iter().map(|(id, v)| (id.as_str(), *v)).collect();
-            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &pairs).await?;
+            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &pairs, now).await?;
         }
 
-        let stored: Vec<(String, String)> = sqlx::query_as("SELECT id, item_id FROM saved_items")
-            .fetch_all(self.pool())
-            .await
-            .context("select saved_items")?;
+        let stored: Vec<(String, String)> = sql!(
+            "slack.list_saved_items",
+            "SELECT id, item_id FROM saved_items"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("select saved_items")?;
         let mut keep: HashSet<String> = rows.iter().map(|r| r.id_and_payload.id.clone()).collect();
         keep.extend(
             stored
@@ -764,7 +1022,8 @@ impl RawDb {
                 .filter(|(_, item_id)| !in_scope.contains(item_id))
                 .map(|(id, _)| id.clone()),
         );
-        let gone = datalib_etl::prune::prune_scope(self.pool(), "saved_items", &[], &keep).await?;
+        let gone =
+            datalib_etl::prune::prune_scope(self.pool(), "saved_items", Scope::All, &keep).await?;
         datalib_etl::prune::record("slack saved items", stored.len(), gone.len());
         Ok(gone.len())
     }
@@ -775,14 +1034,14 @@ impl RawDb {
 
     // ── attachments (per-provider CAS edge) ─────────────────────────
 
-    /// Snapshot `(file_id → blake3)` for every attachment whose bytes
+    /// Snapshot `(file id → blake3)` for every attachment whose bytes
     /// have ever landed in the CAS. Called once at the start of a
     /// fetch run so the per-file "have we got these bytes yet?"
     /// check is a HashMap hit instead of a SQLite round trip queued
     /// behind preceding multi-MB CAS commits on the single-connection
     /// doltlite pool.
     pub async fn load_attachment_blake3s(&self) -> Result<HashMap<String, String>> {
-        datalib_etl::blob_cas::load_blake3_index(self.pool(), "slack_attachments", "file_id").await
+        datalib_etl::blob_cas::load_blake3_index::<SlackAttachmentRow>(self.pool()).await
     }
 
     /// The files of `channel_id` whose bytes the store does not hold: an
@@ -793,10 +1052,12 @@ impl RawDb {
         let from = slack_message_key(team_id, channel_id, "");
         // `$` is the character after `#`.
         let to = format!("{team_id}#{channel_id}$");
-        let keys: Vec<String> = sqlx::query_scalar(
+        let keys: Vec<String> = sql!(
+            "slack.list_files_owed_in_range",
             "SELECT id FROM slack_attachments WHERE id >= ? AND id < ? AND blake3 IS NULL \
-             ORDER BY id",
+             ORDER BY id"
         )
+        .query_scalar()
         .bind(&from)
         .bind(&to)
         .fetch_all(self.pool())
@@ -810,10 +1071,14 @@ impl RawDb {
 
     /// Of the edges `rows` carry, the ones without bytes, each with its
     /// message's `ts`: what storing `rows` left owed.
-    pub async fn files_owed_by(&self, rows: &[MessageInput]) -> Result<Vec<(String, Listed)>> {
+    pub async fn files_owed_by(
+        &self,
+        conn: &mut SqliteConnection,
+        rows: &[MessageInput],
+    ) -> Result<Vec<(String, Listed)>> {
         let mut ts_of: HashMap<String, &str> = HashMap::new();
         for m in rows {
-            let message_uuid = slack_message_key(&m.team_id, &m.channel_id, &m.ts);
+            let message_key = slack_message_key(&m.team_id, &m.channel_id, &m.ts);
             let files = m.payload.get("files").and_then(Value::as_array);
             for file_id in files
                 .into_iter()
@@ -821,7 +1086,7 @@ impl RawDb {
                 .filter_map(super::api::served_file_id)
             {
                 ts_of.insert(
-                    SlackAttachmentRow::pk_recipe(&message_uuid, file_id),
+                    SlackAttachmentRow::pk_recipe(&message_key, file_id),
                     m.ts.as_str(),
                 );
             }
@@ -830,12 +1095,14 @@ impl RawDb {
             return Ok(Vec::new());
         }
         let keys: Vec<&String> = ts_of.keys().collect();
-        let owed: Vec<String> = sqlx::query_scalar(
+        let owed: Vec<String> = sql!(
+            "slack.list_files_owed_by_keys",
             "SELECT id FROM slack_attachments \
-             WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NULL ORDER BY id",
+             WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NULL ORDER BY id"
         )
+        .query_scalar()
         .bind(serde_json::to_string(&keys)?)
-        .fetch_all(self.pool())
+        .fetch_all(conn)
         .await
         .context("list the files just stored messages carry")?;
         Ok(owed
@@ -850,43 +1117,61 @@ impl RawDb {
     /// The file object each of `keys` names, as its stored message
     /// carries it: what a fetch asks Slack with. An edge whose message no
     /// longer carries the file is left out.
-    pub async fn file_objects(&self, keys: &[&str]) -> Result<Vec<OwedFile>> {
-        let mut out = Vec::with_capacity(keys.len());
-        for chunk in keys.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            // Audited: the placeholders are one `?` per key, every key
-            // bound.
-            let sql = format!(
-                "SELECT a.id, a.message_uuid, json(f.value) AS file \
-                 FROM slack_attachments a \
-                 JOIN messages m ON m.id = a.message_uuid \
-                 JOIN json_each(m.payload, '$.files') f \
-                   ON json_extract(f.value, '$.id') = a.file_id \
-                 WHERE a.id IN ({}) ORDER BY a.id",
-                vec!["?"; chunk.len()].join(",")
-            );
-            let mut q = sqlx::query_as::<_, (String, String, String)>(sqlx::AssertSqlSafe(sql));
-            for key in chunk {
-                q = q.bind(*key);
-            }
-            let rows = q
-                .fetch_all(self.pool())
-                .await
-                .context("read the file objects of a batch")?;
-            for (key, message_uuid, file) in rows {
-                out.push(OwedFile {
+    pub async fn file_objects(
+        &self,
+        conn: &mut SqliteConnection,
+        keys: &[&str],
+    ) -> Result<Vec<OwedFile>> {
+        let rows = sql!(
+            "slack.read_file_objects_of_attachments",
+            "SELECT a.id, a.owner_id, json(f.value) AS file \
+             FROM slack_attachments a \
+             JOIN messages m ON m.id = a.owner_id \
+             JOIN json_each(m.payload, '$.files') f \
+               ON json_extract(f.value, '$.id') = a.name \
+             WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id"
+        )
+        .query_as::<(String, String, String)>()
+        .bind(serde_json::to_string(keys)?)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the file objects of a batch")?;
+        rows.into_iter()
+            .map(|(key, message_key, file)| {
+                Ok(OwedFile {
                     key,
-                    message_uuid,
+                    message_key,
                     file: serde_json::from_str(&file)?,
-                });
-            }
-        }
-        Ok(out)
+                })
+            })
+            .collect()
     }
+}
+
+/// Record that `key` was listed whole at `now`, the run's own.
+pub async fn record_sweep<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    key: &str,
+    now: &Timestamp,
+) -> Result<()> {
+    SWEEPS.record(db, key, &stamp(now)).await
+}
+
+const SWEEPS: Sweeps = Sweeps::new("slack");
+
+pub(super) fn stamp(now: &Timestamp) -> IsoOffsetTimestamp {
+    IsoOffsetTimestamp::utc(*now)
 }
 
 /// The `coverage` scope of one channel's history.
 pub fn history_scope(channel_id: &str) -> String {
     format!("history:{channel_id}")
+}
+
+/// The `coverage` scope of the time one involves-me search has searched,
+/// as `ts` keys.
+pub fn involving_scope(query: &str) -> String {
+    format!("involving:{query}")
 }
 
 /// The `coverage` scope of the reply time searched in one conversation,
@@ -919,7 +1204,7 @@ pub struct Thread {
 pub struct OwedFile {
     /// The edge's key.
     pub key: String,
-    pub message_uuid: String,
+    pub message_key: String,
     pub file: Value,
 }
 
@@ -988,6 +1273,8 @@ struct Prepared<'a> {
     row: MessageRow,
     payload: &'a Value,
     volatile: Option<Value>,
+    /// The thread's read mark, on a root copy that carries one.
+    read_mark: Option<String>,
 }
 
 fn prepare(inputs: &[MessageInput]) -> Result<Vec<Prepared<'_>>> {
@@ -995,7 +1282,8 @@ fn prepare(inputs: &[MessageInput]) -> Result<Vec<Prepared<'_>>> {
         .iter()
         .map(|m| {
             let effective_thread_ts = m.thread_ts.as_deref().unwrap_or(m.ts.as_str());
-            let (base, volatile) = dr::split_volatile(&m.payload, MESSAGE_VOLATILE_PATHS);
+            let (rest, read_mark) = split_read_mark(&m.payload);
+            let (base, volatile) = dr::split_volatile(&rest, MESSAGE_VOLATILE_PATHS);
             Ok(Prepared {
                 row: MessageRow {
                     id_and_payload: WirePayload {
@@ -1006,57 +1294,71 @@ fn prepare(inputs: &[MessageInput]) -> Result<Vec<Prepared<'_>>> {
                     channel_id: m.channel_id.clone(),
                     ts: m.ts.clone(),
                     thread_ts: m.thread_ts.clone(),
-                    thread_root_uuid: slack_thread_key(
-                        &m.team_id,
-                        &m.channel_id,
-                        effective_thread_ts,
-                    ),
-                    is_thread_root: m.is_thread_root as i64,
+                    thread_key: slack_thread_key(&m.team_id, &m.channel_id, effective_thread_ts),
+                    is_top_level: m.is_top_level as i64,
                     user_id: m.user_id.clone(),
                 },
                 payload: &m.payload,
                 volatile,
+                read_mark: read_mark.filter(|_| m.is_top_level),
             })
         })
         .collect()
 }
 
-/// The messages, and an edge with no bytes for each file one carries
-/// that Slack serves. An edge already there is left alone: it may hold
-/// the bytes.
-async fn write_messages(tx: &mut Transaction<'_, Sqlite>, page: &[Prepared<'_>]) -> Result<()> {
+/// The messages, the read mark of each followed thread whose root
+/// carries one, and an edge with no bytes for each file one carries that
+/// Slack serves. An edge already there is left alone: it may hold the
+/// bytes. A root copy without a mark (the `conversations.history` one)
+/// leaves the thread's mark as it was.
+async fn write_messages(
+    tx: &mut Transaction<'_, Sqlite>,
+    page: &[Prepared<'_>],
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     let rows: Vec<MessageRow> = page.iter().map(|p| p.row.clone()).collect();
     let volatile: Vec<(&str, &Value)> = page
         .iter()
         .filter_map(|p| Some((p.row.id_and_payload.id.as_str(), p.volatile.as_ref()?)))
         .collect();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
-    bulk_upsert_in_tx(tx, &rows, &now).await?;
+    let marks: Vec<ReadMarkRow> = page
+        .iter()
+        .filter_map(|p| {
+            let mark = p.read_mark.as_ref()?;
+            Some(ReadMarkRow::through(&p.row.thread_key, mark))
+        })
+        .collect();
+    bulk_upsert_in_tx(tx, &rows, now).await?;
     dr::merge_volatile_payloads_in_tx(tx, MessageRow::TABLE, &volatile).await?;
+    read_marks::write(tx, &marks).await?;
     list_authors(tx, page).await?;
     for p in page {
-        let message_uuid = &p.row.id_and_payload.id;
+        let message_key = &p.row.id_and_payload.id;
         let files = p.payload.get("files").and_then(Value::as_array);
         for file_id in files
             .into_iter()
             .flatten()
             .filter_map(super::api::served_file_id)
         {
-            let id = SlackAttachmentRow::pk_recipe(message_uuid, file_id);
-            sqlx::query(
-                "INSERT INTO slack_attachments (id, message_uuid, file_id) VALUES (?, ?, ?) \
-                 ON CONFLICT(id) DO NOTHING",
+            let id = SlackAttachmentRow::pk_recipe(message_key, file_id);
+            sql!(
+                "slack.insert_attachment_edge",
+                "INSERT INTO slack_attachments (id, owner_id, name) VALUES (?, ?, ?) \
+                 ON CONFLICT(id) DO NOTHING"
             )
+            .query()
             .bind(&id)
-            .bind(message_uuid)
+            .bind(message_key)
             .bind(file_id)
             .execute(&mut **tx)
             .await
             .with_context(|| format!("list the file {id}"))?;
-            sqlx::query(
+            sql!(
+                "slack.insert_attachment_sidecar",
                 "INSERT INTO slack_attachments_bookkeeping (id, attempt_count) VALUES (?, 0) \
-                 ON CONFLICT(id) DO NOTHING",
+                 ON CONFLICT(id) DO NOTHING"
             )
+            .query()
             .bind(&id)
             .execute(&mut **tx)
             .await
@@ -1068,18 +1370,38 @@ async fn write_messages(tx: &mut Transaction<'_, Sqlite>, page: &[Prepared<'_>])
 
 /// A `users` row with no payload for each author of `page` not already
 /// there: someone who posted after the last `users.list`, owed a
-/// `users.info` ([`RawDb::users_owed`]).
+/// `users.info` ([`RawDb::users_owed`]). Likewise a `bots` row for each
+/// bot that posted, owed a `bots.info` ([`RawDb::bots_owed`]).
 async fn list_authors(tx: &mut Transaction<'_, Sqlite>, page: &[Prepared<'_>]) -> Result<()> {
     let authors: BTreeSet<&str> = page
         .iter()
         .filter_map(|p| p.row.user_id.as_deref())
         .collect();
     for id in authors {
-        sqlx::query("INSERT INTO users (id) VALUES (?) ON CONFLICT(id) DO NOTHING")
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("list the author {id}"))?;
+        sql!(
+            "slack.insert_author_user",
+            "INSERT INTO users (id) VALUES (?) ON CONFLICT(id) DO NOTHING"
+        )
+        .query()
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("list the author {id}"))?;
+    }
+    let bots: BTreeSet<&str> = page
+        .iter()
+        .filter_map(|p| p.payload.get("bot_id")?.as_str())
+        .collect();
+    for id in bots {
+        sql!(
+            "slack.insert_author_bot",
+            "INSERT INTO bots (id) VALUES (?) ON CONFLICT(id) DO NOTHING"
+        )
+        .query()
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("list the bot {id}"))?;
     }
     Ok(())
 }
@@ -1095,10 +1417,12 @@ async fn prune_enumerated(
     stretch: &Enumerated,
     returned: &HashSet<&str>,
 ) -> Result<usize> {
-    let top_level: Vec<(String, String)> = sqlx::query_as(
-        "SELECT ts, thread_root_uuid FROM messages \
-         WHERE channel_id = ? AND ts >= ? AND (ts < ? OR (? AND ts = ?)) AND is_thread_root = 1",
+    let top_level: Vec<(String, String)> = sql!(
+        "slack.list_roots_in_stretch",
+        "SELECT ts, thread_key FROM messages \
+         WHERE channel_id = ? AND ts >= ? AND (ts < ? OR (? AND ts = ?)) AND is_top_level = 1"
     )
+    .query_as()
     .bind(channel_id)
     .bind(&stretch.oldest)
     .bind(&stretch.latest)
@@ -1116,20 +1440,26 @@ async fn prune_enumerated(
     let mut gone = 0;
     let none = HashSet::new();
     for thread in &gone_threads {
-        let scope = [("thread_root_uuid", thread.as_str())];
-        let messages =
-            datalib_etl::prune::prune_scope_in_tx(tx, MessageRow::TABLE, &scope, &none).await?;
+        let scope = [("thread_key", thread.as_str())];
+        let messages = datalib_etl::prune::prune_scope_in_tx(
+            tx,
+            MessageRow::TABLE,
+            Scope::by(MESSAGES_BY_THREAD, &scope),
+            &none,
+        )
+        .await?;
         datalib_etl::prune::delete_owned_in_tx(
             tx,
             SlackAttachmentRow::TABLE,
-            "message_uuid",
+            SlackAttachmentRow::OWNED_BY,
             &messages,
         )
         .await?;
-        let own = [("id", thread.as_str())];
-        datalib_etl::prune::prune_scope_in_tx(tx, THREADS, &own, &none).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, THREADS, &[thread.to_string()]).await?;
         gone += messages.len();
     }
+    let gone_marks: Vec<String> = gone_threads.iter().map(|t| t.to_string()).collect();
+    read_marks::delete(tx, &gone_marks).await?;
     datalib_etl::prune::record(
         &format!("slack channel {channel_id} history"),
         top_level.len(),
@@ -1171,6 +1501,8 @@ pub struct FetchTarget {
     /// handle. Always `None` for a 1:1 DM — Slack gives it no name.
     pub name: Option<String>,
     pub is_dm: bool,
+    /// As Slack's last listing marked it.
+    pub is_archived: bool,
     /// Who is in this DM, as Slack listed them — self included for an
     /// `mpim`. Empty for a channel. See
     /// [`super::schema_raw::ChannelRow::dm_user_ids`].
@@ -1200,7 +1532,7 @@ pub struct MessageInput {
     pub channel_id: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub is_thread_root: bool,
+    pub is_top_level: bool,
     pub user_id: Option<String>,
     /// Raw Slack message JSON, byte-for-byte.
     pub payload: Value,
@@ -1215,7 +1547,7 @@ pub struct LoadedMessage {
     pub channel_id: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub is_thread_root: bool,
+    pub is_top_level: bool,
     pub user_id: Option<String>,
     pub payload: Value,
 }
@@ -1252,6 +1584,12 @@ mod tests {
     use crate::ingest::schema_raw::split_key;
     use serde_json::json;
 
+    use datalib_sql::test_sql;
+
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
+
     #[tokio::test]
     async fn event_tape_mirrors_upserts_to_jsonl() {
         let d = tempfile::tempdir().unwrap();
@@ -1260,27 +1598,33 @@ mod tests {
         let mut db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         db.attach_event_tape(tape);
 
-        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}))
+        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}), &now())
             .await
             .unwrap();
-        db.upsert_users(&[
-            json!({"id": "U1", "name": "picard"}),
-            json!({"id": "U2", "name": "riker"}),
-        ])
+        db.upsert_users(
+            &[
+                json!({"id": "U1", "name": "picard"}),
+                json!({"id": "U2", "name": "riker"}),
+            ],
+            &now(),
+        )
         .await
         .unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "bridge"}))
+        db.upsert_channel(&json!({"id": "C1", "name": "bridge"}), &now())
             .await
             .unwrap();
-        db.upsert_messages(&[MessageInput {
-            team_id: "T1".into(),
-            channel_id: "C1".into(),
-            ts: "1700000000.000100".into(),
-            thread_ts: None,
-            is_thread_root: true,
-            user_id: Some("U1".into()),
-            payload: json!({"ts": "1700000000.000100", "text": "make it so"}),
-        }])
+        db.upsert_messages(
+            &[MessageInput {
+                team_id: "T1".into(),
+                channel_id: "C1".into(),
+                ts: "1700000000.000100".into(),
+                thread_ts: None,
+                is_top_level: true,
+                user_id: Some("U1".into()),
+                payload: json!({"ts": "1700000000.000100", "text": "make it so"}),
+            }],
+            &now(),
+        )
         .await
         .unwrap();
 
@@ -1309,12 +1653,37 @@ mod tests {
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         db.upsert_workspace(&json!({
             "team_id": "T1", "team": "Enterprise", "url": "https://e.slack.com/", "user_id": "U1"
-        }))
+        }), &now())
         .await
         .unwrap();
         let w = db.load_workspace().await.unwrap().expect("workspace");
         assert_eq!(w["team_id"], "T1");
         assert_eq!(db.cached_team_id().await.unwrap().as_deref(), Some("T1"));
+    }
+
+    /// A workspace payload that would not parse read as no workspace.
+    /// `1e999` passes SQLite's `json()` and overflows serde_json's f64.
+    #[tokio::test]
+    async fn a_workspace_that_does_not_parse_is_an_error() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
+        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}), &now())
+            .await
+            .unwrap();
+        let w = db
+            .load_workspace()
+            .await
+            .unwrap()
+            .expect("a parsed workspace");
+        assert_eq!(w["team"], "Enterprise");
+
+        test_sql!(r#"UPDATE workspaces SET payload = '{"team_id": "T1", "warp": 1e999}'"#)
+            .query()
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let err = db.load_workspace().await.unwrap_err();
+        assert!(format!("{err:#}").contains("T1"), "{err:#}");
     }
 
     #[tokio::test]
@@ -1326,14 +1695,14 @@ mod tests {
             channel_id: "C1".into(),
             ts: "1700000000.000100".into(),
             thread_ts: None,
-            is_thread_root: true,
+            is_top_level: true,
             user_id: Some("U1".into()),
             payload: json!({"ts": "1700000000.000100", "text": "hi", "user": "U1"}),
         };
-        db.upsert_messages(std::slice::from_ref(&row))
+        db.upsert_messages(std::slice::from_ref(&row), &now())
             .await
             .unwrap();
-        db.upsert_messages(std::slice::from_ref(&row))
+        db.upsert_messages(std::slice::from_ref(&row), &now())
             .await
             .unwrap();
         let msgs = db.load_messages().await.unwrap();
@@ -1346,10 +1715,14 @@ mod tests {
     async fn payload_stored_as_jsonb_blob() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "general", "is_member": true}))
-            .await
-            .unwrap();
-        let row = sqlx::query("SELECT typeof(payload) AS t FROM channels WHERE id='C1'")
+        db.upsert_channel(
+            &json!({"id": "C1", "name": "general", "is_member": true}),
+            &now(),
+        )
+        .await
+        .unwrap();
+        let row = test_sql!("SELECT typeof(payload) AS t FROM channels WHERE id='C1'")
+            .query()
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -1363,16 +1736,19 @@ mod tests {
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         db.upsert_channel(
             &json!({"id": "C1", "name": "a", "is_member": true, "is_archived": false}),
+            &now(),
         )
         .await
         .unwrap();
         db.upsert_channel(
             &json!({"id": "C2", "name": "b", "is_member": false, "is_archived": false}),
+            &now(),
         )
         .await
         .unwrap();
         db.upsert_channel(
             &json!({"id": "C3", "name": "c", "is_member": true, "is_archived": true}),
+            &now(),
         )
         .await
         .unwrap();
@@ -1393,20 +1769,26 @@ mod tests {
     async fn dms_are_selected_by_their_own_predicate() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "a", "is_member": true}))
+        db.upsert_channel(&json!({"id": "C1", "name": "a", "is_member": true}), &now())
             .await
             .unwrap();
         // Exactly what conversations.list returns for a 1:1 DM: no
         // name, no is_member, no is_archived.
-        db.upsert_channel(&json!({"id": "D1", "is_im": true, "user": "U2", "is_archived": false}))
-            .await
-            .unwrap();
+        db.upsert_channel(
+            &json!({"id": "D1", "is_im": true, "user": "U2", "is_archived": false}),
+            &now(),
+        )
+        .await
+        .unwrap();
         // A live mpim looks like a private channel that also carries
         // `members` — including the account itself.
-        db.upsert_channel(&json!({
-            "id": "G1", "is_mpim": true, "is_member": true, "is_archived": false,
-            "name": "mpdm-a--b--c-1", "members": ["U1", "U2", "U3"],
-        }))
+        db.upsert_channel(
+            &json!({
+                "id": "G1", "is_mpim": true, "is_member": true, "is_archived": false,
+                "name": "mpdm-a--b--c-1", "members": ["U1", "U2", "U3"],
+            }),
+            &now(),
+        )
         .await
         .unwrap();
 
@@ -1439,10 +1821,13 @@ mod tests {
     async fn user_directory_round_trips() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_users(&[
-            json!({"id": "U1", "name": "picard", "real_name": "Jean-Luc Picard"}),
-            json!({"id": "U2", "name": "riker", "profile": {"display_name": "Number One"}}),
-        ])
+        db.upsert_users(
+            &[
+                json!({"id": "U1", "name": "picard", "real_name": "Jean-Luc Picard"}),
+                json!({"id": "U2", "name": "riker", "profile": {"display_name": "Number One"}}),
+            ],
+            &now(),
+        )
         .await
         .unwrap();
         let dir = db.user_directory().await.unwrap();
@@ -1465,7 +1850,7 @@ mod tests {
             channel_id: "C1".into(),
             ts: ts.into(),
             thread_ts: Some(ts.into()),
-            is_thread_root: true,
+            is_top_level: true,
             user_id: None,
             payload,
         }
@@ -1482,21 +1867,23 @@ mod tests {
     }
 
     /// A read of the thread returning its root copy and no reply, held
-    /// at `latest_reply`: what the loop does for a thread that came
+    /// at the version a root with `replies` replies, the newest at
+    /// `latest_reply`, lists: what the loop does for a thread that came
     /// whole.
-    async fn read_thread(db: &RawDb, ts: &str, latest_reply: &str) {
+    async fn read_thread(db: &RawDb, ts: &str, replies: i64, latest_reply: Option<&str>) {
         let key = slack_message_key("T1", "C1", ts);
+        let version = thread_version(latest_reply, Some(replies));
         let fetched = Fetched {
-            listed: Listed::new(key.clone(), Some(latest_reply)),
+            listed: Listed::new(key.clone(), version.clone()),
             outcome: Outcome::Got(Thread {
-                rows: vec![root(ts, 2, Some(latest_reply))],
+                rows: vec![root(ts, replies as u64, latest_reply)],
             }),
         };
         let mut tx = db.pool().begin().await.unwrap();
-        db.store_threads(&mut tx, std::slice::from_ref(&fetched))
+        db.store_threads(&mut tx, std::slice::from_ref(&fetched), &now())
             .await
             .unwrap();
-        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, Some(latest_reply))
+        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, version.as_deref(), &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -1509,22 +1896,61 @@ mod tests {
     async fn a_thread_is_owed_while_its_root_lists_a_version_it_is_not_held_at() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_messages(&[
-            root("1.0", 2, Some("3.0")),
-            root("5.0", 0, None),
-            root("6.0", 1, Some("7.0")),
-        ])
+        db.upsert_messages(
+            &[
+                root("1.0", 2, Some("3.0")),
+                root("5.0", 0, None),
+                root("6.0", 1, Some("7.0")),
+            ],
+            &now(),
+        )
         .await
         .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
 
-        read_thread(&db, "1.0", "3.0").await;
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
         assert_eq!(owed_threads(&db).await, ["6.0"]);
 
-        db.upsert_messages(&[root("1.0", 3, Some("4.0"))])
+        db.upsert_messages(&[root("1.0", 3, Some("4.0"))], &now())
             .await
             .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
+    }
+
+    /// Deleting a reply other than the newest leaves `latest_reply` where
+    /// it was and lowers `reply_count`, and deleting the last one leaves
+    /// the root with neither: each makes the thread owed once more, so its
+    /// read drops the deleted reply. A root that never had replies is
+    /// never owed.
+    #[tokio::test]
+    async fn a_thread_that_lost_a_reply_is_owed_until_it_is_read_again() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
+        db.upsert_messages(&[root("1.0", 2, Some("3.0")), root("5.0", 0, None)], &now())
+            .await
+            .unwrap();
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
+        assert!(owed_threads(&db).await.is_empty());
+
+        db.upsert_messages(&[root("1.0", 1, Some("3.0"))], &now())
+            .await
+            .unwrap();
+        assert_eq!(owed_threads(&db).await, ["1.0"]);
+        read_thread(&db, "1.0", 1, Some("3.0")).await;
+        assert!(owed_threads(&db).await.is_empty());
+
+        let mut emptied = root("1.0", 0, None);
+        emptied
+            .payload
+            .as_object_mut()
+            .unwrap()
+            .remove("reply_count");
+        db.upsert_messages(std::slice::from_ref(&emptied), &now())
+            .await
+            .unwrap();
+        assert_eq!(owed_threads(&db).await, ["1.0"]);
+        read_thread(&db, "1.0", 0, None).await;
+        assert!(owed_threads(&db).await.is_empty());
     }
 
     /// A failed read is an attempt on the thread's own row, so storing
@@ -1535,21 +1961,22 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         let thread = root("1.0", 2, Some("3.0"));
-        db.upsert_messages(std::slice::from_ref(&thread))
+        db.upsert_messages(std::slice::from_ref(&thread), &now())
             .await
             .unwrap();
         let key = slack_message_key("T1", "C1", "1.0");
         let mut tx = db.pool().begin().await.unwrap();
-        dr::record_object_error(&mut tx, THREADS, &key, "internal_error")
+        dr::record_object_error(&mut tx, THREADS, &key, "internal_error", &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        db.upsert_messages(std::slice::from_ref(&thread))
+        db.upsert_messages(std::slice::from_ref(&thread), &now())
             .await
             .unwrap();
 
         let problems = || async {
-            sqlx::query_scalar::<_, String>("SELECT scope_key FROM problems")
+            test_sql!("SELECT scope_key FROM problems")
+                .query_scalar::<String>()
                 .fetch_all(db.pool())
                 .await
                 .unwrap()
@@ -1557,7 +1984,7 @@ mod tests {
         assert_eq!(problems().await, ["threads:T1#C1#1.0"]);
         assert_eq!(owed_threads(&db).await, ["1.0"]);
 
-        read_thread(&db, "1.0", "3.0").await;
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
         assert!(problems().await.is_empty());
         assert!(owed_threads(&db).await.is_empty());
     }
@@ -1573,18 +2000,19 @@ mod tests {
 
     async fn message_payload_and_volatile(db: &RawDb, ts: &str) -> (String, Option<Value>) {
         let key = slack_message_key("T1", "C1", ts);
-        let payload: String = sqlx::query_scalar("SELECT json(payload) FROM messages WHERE id = ?")
+        let payload: String = test_sql!("SELECT json(payload) FROM messages WHERE id = ?")
+            .query_scalar()
             .bind(&key)
             .fetch_one(db.pool())
             .await
             .unwrap();
-        let volatile: Option<String> = sqlx::query_scalar(
-            "SELECT json(volatile_payload) FROM messages_bookkeeping WHERE id = ?",
-        )
-        .bind(&key)
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+        let volatile: Option<String> =
+            test_sql!("SELECT json(volatile_payload) FROM messages_bookkeeping WHERE id = ?")
+                .query_scalar()
+                .bind(&key)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
         (payload, volatile.map(|v| serde_json::from_str(&v).unwrap()))
     }
 
@@ -1594,12 +2022,12 @@ mod tests {
     async fn a_re_minted_block_id_is_not_a_change_to_the_message() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Ab1")])
+        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Ab1")], &now())
             .await
             .unwrap();
         let (first, _) = message_payload_and_volatile(&db, "1.0").await;
 
-        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Zz9")])
+        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Zz9")], &now())
             .await
             .unwrap();
         let (second, volatile) = message_payload_and_volatile(&db, "1.0").await;
@@ -1611,7 +2039,8 @@ mod tests {
 
     /// The history copy of a followed root has block ids to split but no
     /// read mark; storing it after the replies copy (a refresh does) must
-    /// not take the mark away from the thread.
+    /// not take the mark away from the thread. The mark is in
+    /// `read_marks` under the thread's key, and nowhere else.
     #[tokio::test]
     async fn the_history_copy_of_a_followed_root_keeps_its_read_mark() {
         let d = tempfile::tempdir().unwrap();
@@ -1619,18 +2048,34 @@ mod tests {
         let mut replies_copy = with_block_id(root("1.0", 1, Some("2.0")), "Ab1");
         replies_copy.payload["last_read"] = json!("1.0");
         replies_copy.payload["subscribed"] = json!(true);
-        db.upsert_messages(&[replies_copy]).await.unwrap();
+        db.upsert_messages(&[replies_copy], &now()).await.unwrap();
         let (first, _) = message_payload_and_volatile(&db, "1.0").await;
 
         let history_copy = with_block_id(root("1.0", 1, Some("2.0")), "Zz9");
-        db.upsert_messages(&[history_copy]).await.unwrap();
+        db.upsert_messages(&[history_copy], &now()).await.unwrap();
         let (second, volatile) = message_payload_and_volatile(&db, "1.0").await;
 
         assert_eq!(first, second);
+        assert!(!second.contains("last_read"), "{second}");
         assert_eq!(
             volatile.unwrap(),
-            json!({"last_read": "1.0", "subscribed": true,
-                   "blocks": [{"block_id": "Zz9"}]})
+            json!({"subscribed": true, "blocks": [{"block_id": "Zz9"}]})
+        );
+        let marks = read_marks::load(db.pool()).await.unwrap();
+        assert_eq!(
+            marks.into_iter().collect::<Vec<_>>(),
+            [(
+                slack_thread_key("T1", "C1", "1.0"),
+                read_marks::ReadMark::Through("1.0".into())
+            )]
+        );
+
+        let mut read_further = with_block_id(root("1.0", 1, Some("2.0")), "Qq1");
+        read_further.payload["last_read"] = json!("2.0");
+        db.upsert_messages(&[read_further], &now()).await.unwrap();
+        assert_eq!(
+            read_marks::load(db.pool()).await.unwrap()[&slack_thread_key("T1", "C1", "1.0")],
+            read_marks::ReadMark::Through("2.0".into())
         );
     }
 
@@ -1640,7 +2085,7 @@ mod tests {
             channel_id: "C1".into(),
             ts: ts.into(),
             thread_ts: None,
-            is_thread_root: true,
+            is_top_level: true,
             user_id: None,
             payload: json!({"ts": ts, "files": [file]}),
         }
@@ -1659,26 +2104,30 @@ mod tests {
             with_file("1.0", log.clone()),
             with_file("2.0", json!({"id": "F2", "mode": "tombstone"})),
         ];
-        db.upsert_messages(&messages).await.unwrap();
+        db.upsert_messages(&messages, &now()).await.unwrap();
         let listed = db.files_listed("T1", "C1").await.unwrap();
         assert_eq!(listed, [Listed::new("T1#C1#1.0#F1", None::<String>)]);
+        let mut conn = db.pool().acquire().await.unwrap();
+        let objects = db.file_objects(&mut conn, &["T1#C1#1.0#F1"]).await.unwrap();
+        drop(conn);
         assert_eq!(
-            db.file_objects(&["T1#C1#1.0#F1"]).await.unwrap(),
+            objects,
             [OwedFile {
                 key: "T1#C1#1.0#F1".into(),
-                message_uuid: "T1#C1#1.0".into(),
+                message_key: "T1#C1#1.0".into(),
                 file: log,
             }]
         );
         assert!(db.files_listed("T1", "C10").await.unwrap().is_empty());
 
         let hash = "a".repeat(64);
-        sqlx::query("UPDATE slack_attachments SET blake3 = ? WHERE file_id = 'F1'")
+        test_sql!("UPDATE slack_attachments SET blake3 = ? WHERE name = 'F1'")
+            .query()
             .bind(&hash)
             .execute(db.pool())
             .await
             .unwrap();
-        db.upsert_messages(&messages).await.unwrap();
+        db.upsert_messages(&messages, &now()).await.unwrap();
         assert!(db.files_listed("T1", "C1").await.unwrap().is_empty());
     }
 
@@ -1698,12 +2147,17 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         let bm = |id: &str| json!({"id": id, "type": "link"});
-        db.replace_bookmarks("C1", &[bm("B1"), bm("B2")])
+        db.replace_bookmarks("C1", &[bm("B1"), bm("B2")], &now())
             .await
             .unwrap();
-        db.replace_bookmarks("C2", &[bm("B3")]).await.unwrap();
+        db.replace_bookmarks("C2", &[bm("B3")], &now())
+            .await
+            .unwrap();
 
-        let gone = db.replace_bookmarks("C1", &[bm("B2")]).await.unwrap();
+        let gone = db
+            .replace_bookmarks("C1", &[bm("B2")], &now())
+            .await
+            .unwrap();
 
         assert_eq!(gone, 1);
         assert_eq!(
@@ -1720,13 +2174,13 @@ mod tests {
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         let item = |cid: &str, ts: &str| json!({"item_type": "message", "item_id": cid, "ts": ts});
         let both: HashSet<String> = ["C1", "C2"].map(String::from).into();
-        db.replace_saved_items(&[item("C1", "1.0"), item("C2", "2.0")], &both)
+        db.replace_saved_items(&[item("C1", "1.0"), item("C2", "2.0")], &both, &now())
             .await
             .unwrap();
 
         // `C2` has left the config; `C1`'s item was unsaved upstream.
         let only_c1: HashSet<String> = ["C1".to_string()].into();
-        let gone = db.replace_saved_items(&[], &only_c1).await.unwrap();
+        let gone = db.replace_saved_items(&[], &only_c1, &now()).await.unwrap();
 
         assert_eq!(gone, 1);
         assert_eq!(

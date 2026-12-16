@@ -7,9 +7,9 @@ name = "Claude Code"
 type = "claude_code"
 
 [[steps]]
-group = "claude_code"
-function = "ingest"
-command = "datalib-step"
+id = "claude_code/ingest"
+command = "datalib-step run ingest claude_code"
+network = "any"
 
 [steps.params.sessions]
 path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
@@ -17,10 +17,11 @@ path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
                                                   # ~/.claude/projects
 
 [[steps]]
-group = "claude_code"
-function = "render_markdown"
-command = "datalib-step"
+id = "claude_code/render_markdown"
+command = "datalib-step run render_markdown claude_code"
+network = "any"
 inputs = ["claude_code/ingest"]
+reads = "pinned"
 
 # How much of one tool result reaches the page. The raw store keeps all of
 # it; a result that echoes a whole file is cut here, with a marker saying
@@ -28,16 +29,12 @@ inputs = ["claude_code/ingest"]
 [steps.params]
 max_tool_result_bytes = 16384  # the default
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "claude_code"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["claude_code/render_markdown"]
-
-[[steps]]
-group = "claude_code"
-function = "embed"
-command = "datalib-step"
-inputs = ["claude_code/keyword_index"]
+id = "claude_code/embed"
+command = "datalib-step run embed claude_code"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

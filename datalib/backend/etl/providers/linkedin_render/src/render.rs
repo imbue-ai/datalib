@@ -1,6 +1,7 @@
 //! Render LinkedIn's message-shaped feeds into markdown via the shared
 //! chat renderer.
 
+use datalib_etl_render::blocks::typed;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -11,9 +12,8 @@ use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
-use datalib_etl_render::inputs::{changed_rows, keys_reading, Bucket, Input, Inputs, RawRange};
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::inputs::{changed_rows, keys_reading, Input, Inputs, RawRange, RenderUnit};
 use datalib_handle::Handle;
 use serde_json::Value;
 
@@ -24,61 +24,38 @@ use datalib_etl_linkedin::ingest::{db_path_for, RawDb};
 use crate::processor::{FeedOutcome, Source};
 use datalib_schema::providers::Provider;
 
-/// Bump when the item-shape / column mapping changes meaningfully.
-/// v3: `account` is the export owner's primary email (else profile
-/// name) on every row, in place of the source name on connections.
-/// v4: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and a message's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). The raw `connections` key is the
-///     profile URL now, so an existing root resets and downloads again;
-///     every uuid moved.
-/// v6: a connection's page uses the shared contact labels — Org, Title,
-///     Email — rather than the export's column names.
-/// v7: a post of several lines loses the quotes the export puts around
-///     each line.
-/// v8: a connection's photo reaches the index as the URL the app serves
-///     it at.
-/// v9: a photo no browser draws (the SVG ghost avatar) has no URL.
-/// v10: a connection is its own conversation, the connections list is
-///     the channel alone, and its email address has a column.
-/// v11: a connection's page leads with its chip, and lists every handle
-///     as one.
-/// v12: a connection and a message's sender carry a `linkedin:` handle,
-///     and the owner's posts and comments their primary address.
-/// v13: a connection's photo is linked where the blob store holds it,
-///     and one the store lacks is a `blob_missing` problem.
-/// v14: the owner's address is marked as the account's own on their
-///     posts, so search reads it as `me`.
-pub const RENDER_VERSION: u32 = 14;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 21;
 
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Linkedin,
         source_label: "LinkedIn".to_string(),
-        chat_kind: "LinkedIn Chat".to_string(),
-        message_kind: "LinkedIn Message".to_string(),
-        reaction_kind: "LinkedIn Reaction".to_string(),
+        chat_kind: crate::kinds::LINKEDIN_CHAT,
+        message_kind: crate::kinds::LINKEDIN_MESSAGE,
+        reaction_kind: crate::kinds::LINKEDIN_REACTION,
         chat_entity_kind: ids::KIND_CONVERSATION,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Plain,
+        layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
     }
 }
 
-/// Render every message-shaped table under `raw_dir` into `out_dir`.
+/// Render every message-shaped table in the raw store under `raw_dir`.
 /// No-op if the raw store is absent; each individual table is skipped if
 /// it's missing or empty. Conversations from different feeds keep
 /// distinct ids (namespaced by table) so they never collide.
 pub fn render(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let Source {
         raw_dir,
-        out_dir,
         name: source_id,
-        account,
+        account: _,
         owner: _,
         account_inputs,
         range,
@@ -119,7 +96,7 @@ pub fn render(
 
     let mut chats: Vec<NormalizedChat> = Vec::new();
     for (table, rows) in &by_table {
-        chats.extend(build_chats(source_id, table, rows, account, account_inputs));
+        chats.extend(build_chats(source_id, table, rows, account_inputs));
     }
 
     // The conversation id lives inside the payload, so a changed row
@@ -130,18 +107,18 @@ pub fn render(
     let s = cc_render_all(
         &profile(),
         &chats,
-        out_dir,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &blobs,
         progress,
         on_doc_complete,
     )?;
-    outcome.buckets.extend(s.buckets);
+    outcome.render_units.extend(s.render_units);
     Ok(outcome)
 }
 
 pub(crate) fn chat_key(c: &NormalizedChat) -> (&str, &[Input]) {
-    (c.chat_uuid.as_str(), c.inputs.as_slice())
+    (c.id.as_str(), c.inputs.as_slice())
 }
 
 /// What to render: the documents the driver found stale, plus the ones a
@@ -159,10 +136,11 @@ pub(crate) fn narrow_docs<T>(
     let render = range.narrow(forward.as_ref());
     let outcome = FeedOutcome {
         new_head: Some(new_head),
-        buckets: render
+        lists_people: false,
+        render_units: render
             .iter()
             .flatten()
-            .map(|key| Bucket {
+            .map(|key| RenderUnit {
                 key: key.clone(),
                 inputs: Vec::new(),
             })
@@ -180,7 +158,6 @@ fn build_chats(
     source_id: &str,
     table: &str,
     rows: &[(String, Value)],
-    account: Option<&str>,
     account_inputs: &[Input],
 ) -> Vec<NormalizedChat> {
     // BTreeMap keeps conversation order stable across runs.
@@ -209,6 +186,8 @@ fn build_chats(
                 let date_ms = own_stamp_ms(Some(date), "DATE", parse_date_ms, &mut problems);
                 let id = ids::message(source_id, table, row_id, date_ms);
                 NormalizedChatItem {
+                    place: None,
+                    reply_to: None,
                     message_uuid: id.uuid,
                     author_handle: Handle::linkedin_profile_url(field(p, "SENDER PROFILE URL")),
                     author_kind: match nonempty(from) {
@@ -217,7 +196,8 @@ fn build_chats(
                     },
                     author_display: nonempty(from).unwrap_or("Unknown").to_string(),
                     date_ms,
-                    text: nonempty(content).map(str::to_string),
+                    date_offset_secs: None,
+                    text: typed(content),
                     kind: ItemKind::Text,
                     attachments: Vec::new(),
                     reactions: Vec::new(),
@@ -227,8 +207,10 @@ fn build_chats(
                     kind_label: None,
                     source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
                     is_aside: false,
+                    message_id_header: None,
                     branch: Vec::new(),
                     unread: false,
+                    replies: None,
                     recipients: Vec::new(),
                     mentions: Vec::new(),
                     problems,
@@ -250,25 +232,23 @@ fn build_chats(
         let conversation = ids::conversation(source_id, table, &conv);
         chats.push(NormalizedChat {
             named_after,
-            contacts: Vec::new(),
+            account_handles: Vec::new(),
             inputs: inputs.declared(),
             id: format!("{table}:{conv}"),
+            containers: Vec::new(),
+            filed_under: Vec::new(),
+            kind: None,
             chat_uuid: conversation.uuid.clone(),
             display,
             title: None,
             author: None,
-            account: account.map(str::to_string),
-            project: None,
             external_id: Some(conversation.natural_key),
             // No public per-conversation URL in the message export.
             source_url: None,
             upstream_account: None,
-            org_uuid: None,
-            org_name: None,
-            buckets: vec![NormalizedDoc {
+            render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                period_key: "all".to_string(),
-                markdown_uuid: conversation.uuid,
+                document_uuid: conversation.uuid,
                 source_ref: None,
                 items,
             }],
@@ -376,11 +356,14 @@ mod tests {
             msg("c1", "B", "A", "2026-06-16 04:58:21 UTC", "first"),
             msg("c2", "A", "C", "2026-01-01 00:00:00 UTC", "other"),
         ];
-        let chats = build_chats("li", "messages", &with_ids(&payloads), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&payloads), &[]);
         assert_eq!(chats.len(), 2);
         let c1 = chats.iter().find(|c| c.id == "messages:c1").unwrap();
-        assert_eq!(c1.buckets[0].items.len(), 2);
-        assert_eq!(c1.buckets[0].items[0].text.as_deref(), Some("first"));
+        assert_eq!(c1.render_units[0].items.len(), 2);
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&c1.render_units[0].items[0].text).trim_end(),
+            "first"
+        );
         assert_eq!(c1.display, "A, B");
         let named: Vec<&str> = c1.named_after.iter().map(|p| p.shown.as_str()).collect();
         assert_eq!(
@@ -406,8 +389,8 @@ mod tests {
             picard,
             msg("c1", "Q", "A", "2026-01-01 00:01:00 UTC", "Hm."),
         ];
-        let chats = build_chats("li", "messages", &with_ids(&payloads), None, &[]);
-        let handles: Vec<_> = chats[0].buckets[0]
+        let chats = build_chats("li", "messages", &with_ids(&payloads), &[]);
+        let handles: Vec<_> = chats[0].render_units[0]
             .items
             .iter()
             .map(|i| i.author_handle.clone())
@@ -429,7 +412,7 @@ mod tests {
         );
         m["SENDER PROFILE URL"] = json!("https://www.linkedin.com/in/jlpicard");
         m["RECIPIENT PROFILE URLS"] = json!("https://www.linkedin.com/in/wriker");
-        let chats = build_chats("li", "messages", &with_ids(&[m.clone()]), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&[m.clone()]), &[]);
         let named: Vec<_> = chats[0]
             .named_after
             .iter()
@@ -443,26 +426,21 @@ mod tests {
             ]
         );
         m["CONVERSATION TITLE"] = json!("Bridge");
-        let chats = build_chats("li", "messages", &with_ids(&[m]), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&[m]), &[]);
         assert!(chats[0].named_after.is_empty());
     }
 
     #[test]
     fn parses_timestamp() {
-        let expected = chrono::NaiveDate::from_ymd_opt(2026, 6, 16)
+        let expected = datalib_time::parse_strict("2026-06-16T22:11:33+00:00")
             .unwrap()
-            .and_hms_opt(22, 11, 33)
-            .unwrap()
-            .and_utc()
-            .timestamp_millis();
+            .to_unix_millis();
         assert_eq!(parse_date_ms("2026-06-16 22:11:33 UTC"), Some(expected));
         // The `posts` feed sometimes omits the trailing " UTC".
         assert_eq!(parse_date_ms("2026-06-16 22:11:33"), Some(expected));
     }
 
     /// A date we can't read must produce no timestamp, not the epoch.
-    /// The old helper's own doc comment admitted the consequence:
-    /// "sorts such rows to the top."
     #[test]
     fn unparseable_dates_yield_none_not_the_epoch() {
         for bad in ["", "   ", "not a date", "2026-06-16", "16/06/2026 22:11:33"] {
@@ -477,7 +455,7 @@ mod tests {
     #[test]
     fn undated_message_gets_a_null_timestamp() {
         let payloads = vec![msg("c1", "A", "B", "", "undated")];
-        let chats = build_chats("li", "messages", &with_ids(&payloads), None, &[]);
-        assert_eq!(chats[0].buckets[0].items[0].date_ms, None);
+        let chats = build_chats("li", "messages", &with_ids(&payloads), &[]);
+        assert_eq!(chats[0].render_units[0].items[0].date_ms, None);
     }
 }

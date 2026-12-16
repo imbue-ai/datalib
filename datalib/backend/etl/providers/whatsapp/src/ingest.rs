@@ -6,6 +6,9 @@
 //! `wa_db_contacts`, then walks `Media/` into the sidecar CAS and the
 //! `wa_media_files` registry. The caller commits.
 //!
+//! A backup folder can be made by anyone, so no symbolic link in it is
+//! followed (`etl/files/README.md` § "An export can be made by anyone").
+//!
 //! No plaintext ever reaches a user-visible path — the decrypted msgstore is a
 //! `NamedTempFile` dropped at the end, and media are read in place from
 //! `backup_dir/Media/`, which WhatsApp already stores in the clear.
@@ -14,9 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqlitePool};
+use sqlx::sqlite::{SqliteConnection, SqlitePool};
 use sqlx::Connection;
-use std::str::FromStr;
 
 use datalib_etl::blob_cas::{BlobCas, CasInsert};
 use datalib_etl::doltlite_raw;
@@ -24,12 +26,18 @@ use datalib_etl::download_problems::RecordProblem;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
+use datalib_etl_files::export_files::refuse_links_below;
+use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan;
+use datalib_etl_files::fswalk::Links;
 use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
 use datalib_whatsapp_backup::decrypt_file;
 
-use crate::schema_raw::{ALL_DDL, WA_DB_CONTACTS, WA_MEDIA_FILES};
+use crate::schema_raw::{
+    full_ddl, WaMediaFileRow, LADDER, MSGSTORE_INDEXES, WA_DB_CONTACTS, WA_MEDIA_FILES,
+};
+use datalib_sql::{sql, sql_id, Sql};
+use datalib_time::IsoOffsetTimestamp;
 
 /// The plaintext attachment tree inside a WhatsApp backup, and the prefix
 /// msgstore puts on every `message_media.file_path`.
@@ -37,6 +45,9 @@ const MEDIA_DIR: &str = "Media";
 
 /// Where WhatsApp backs up `wa.db`, the database that holds the names.
 const WA_DB_BACKUP: &str = "Backups/wa.db.crypt15";
+
+/// The encrypted message database.
+const MSGSTORE_BACKUP: &str = "Databases/msgstore.db.crypt15";
 
 /// How many bytes of media may sit in memory before a CAS flush.
 const PUT_BATCH_BYTES: u64 = 64 * 1024 * 1024;
@@ -83,13 +94,13 @@ impl MirrorKnobs {
 }
 
 datalib_etl::raw_db! {
-    /// Opened once by the orchestrator at the start of an ingest run (so
-    /// SIGINT can flush in-flight stores) and passed into `fetch`.
-    pub RawDb: CasEntityStore, ALL_DDL
+    /// Opened once by the download processor (`processor.rs`) at the
+    /// start of a run and passed into `fetch`.
+    pub RawDb: CasEntityStore, full_ddl(), LADDER
 }
 
 /// Standalone: open, fetch, commit, close. The DAG step goes through
-/// [`fetch`] with a store the orchestrator opened.
+/// [`fetch`] with a store its download processor opened.
 pub async fn ingest(
     backup_dir: &Path,
     root_key: &[u8; 32],
@@ -104,6 +115,7 @@ pub async fn ingest(
         cache,
         &MirrorKnobs::everything(),
         &Progress::noop(),
+        &IsoOffsetTimestamp::now_local(),
     )
     .await;
     if out.is_ok() {
@@ -120,10 +132,11 @@ pub async fn fetch(
     cache: &FingerprintCache,
     knobs: &MirrorKnobs,
     progress: &Progress,
+    now: &IsoOffsetTimestamp,
 ) -> Result<IngestSummary> {
     // The mirror has no stop to honour, so it always reads the whole backup.
     let never_stops = StopFlag::new();
-    run_problems::collecting(db.pool(), &never_stops, |found| {
+    run_problems::collecting(db.pool(), &never_stops, now, |found| {
         read_backup(backup_dir, root_key, db, cache, knobs, progress, found)
     })
     .await
@@ -138,8 +151,9 @@ async fn read_backup(
     progress: &Progress,
     found: RunProblems,
 ) -> Result<IngestSummary> {
-    let crypt_path = backup_dir.join("Databases").join("msgstore.db.crypt15");
+    let crypt_path = backup_dir.join(MSGSTORE_BACKUP);
     tracing::info!(crypt_path = %crypt_path.display(), "whatsapp::ingest start");
+    refuse_links_below(backup_dir, MSGSTORE_BACKUP)?;
 
     let plaintext = decrypt_file(&crypt_path, root_key)
         .with_context(|| format!("decrypt {}", crypt_path.display()))?;
@@ -162,6 +176,7 @@ async fn read_backup(
         exclude_columns: knobs.exclude_columns.clone(),
         gc: knobs.gc,
         sidecar_tables: vec![WA_MEDIA_FILES.to_string(), WA_DB_CONTACTS.to_string()],
+        indexes: MSGSTORE_INDEXES,
         ..MirrorOptions::new(tmp.path())
     };
     let mut summary = IngestSummary {
@@ -173,7 +188,16 @@ async fn read_backup(
     };
     drop(tmp);
 
-    mirror_beside_msgstore(backup_dir, root_key, db, cache, &mut summary, &found).await?;
+    mirror_beside_msgstore(
+        backup_dir,
+        root_key,
+        db,
+        cache,
+        progress,
+        &mut summary,
+        &found,
+    )
+    .await?;
     tracing::info!(summary = %summary.summary(), "whatsapp::ingest done");
     Ok(summary)
 }
@@ -186,11 +210,14 @@ async fn mirror_beside_msgstore(
     root_key: &[u8; 32],
     db: &RawDb,
     cache: &FingerprintCache,
+    progress: &Progress,
     summary: &mut IngestSummary,
     found: &RunProblems,
 ) -> Result<()> {
     let wa_db = backup_dir.join(WA_DB_BACKUP);
-    if wa_db.is_file() {
+    if let Err(e) = refuse_links_below(backup_dir, WA_DB_BACKUP) {
+        found.phase("wa.db contacts", format!("{e:#}"));
+    } else if wa_db.is_file() {
         match read_wa_db_contacts(&wa_db, root_key).await {
             Ok(rows) => summary.contacts = Some(store_contacts(db.pool(), &rows).await?),
             Err(e) => found.phase("wa.db contacts", format!("{e:#}")),
@@ -206,8 +233,19 @@ async fn mirror_beside_msgstore(
     }
 
     let media_root = backup_dir.join(MEDIA_DIR);
-    if media_root.is_dir() {
-        mirror_media_files(db.pool(), db.cas(), &media_root, cache, summary, found).await?;
+    if let Err(e) = refuse_links_below(backup_dir, MEDIA_DIR) {
+        found.listing("media", format!("{e:#}"));
+    } else if media_root.is_dir() {
+        mirror_media_files(
+            db.pool(),
+            db.cas(),
+            &media_root,
+            cache,
+            progress,
+            summary,
+            found,
+        )
+        .await?;
     } else {
         tracing::info!(
             media_root = %media_root.display(),
@@ -234,8 +272,7 @@ async fn read_wa_db_contacts(
     std::fs::write(tmp.path(), &plaintext).context("write decrypted wa.db to tempfile")?;
     drop(plaintext);
 
-    let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", tmp.path().display()))
-        .context("sqlite uri for decrypted wa.db")?
+    let opts = datalib_sqlite_open::file(tmp.path())
         .read_only(true)
         .create_if_missing(false);
     let mut src = SqliteConnection::connect_with(&opts)
@@ -249,17 +286,22 @@ async fn read_wa_db_contacts(
 /// Drop-and-refill `wa_db_contacts`. Returns the rows copied.
 async fn store_contacts(dst: &SqlitePool, rows: &[(String, String)]) -> Result<u64> {
     let mut tx = dst.begin().await.context("begin wa_db_contacts tx")?;
-    sqlx::query("DELETE FROM wa_db_contacts")
+    sql!("whatsapp.clear_contacts", "DELETE FROM wa_db_contacts")
+        .query()
         .execute(&mut *tx)
         .await
         .context("clear wa_db_contacts")?;
     for (jid, contact_rows) in rows {
-        sqlx::query("INSERT INTO wa_db_contacts (jid, rows) VALUES (?, ?)")
-            .bind(jid)
-            .bind(contact_rows)
-            .execute(&mut *tx)
-            .await
-            .context("insert wa_db_contacts")?;
+        sql!(
+            "whatsapp.insert_contact_rows",
+            "INSERT INTO wa_db_contacts (jid, rows) VALUES (?, ?)"
+        )
+        .query()
+        .bind(jid)
+        .bind(contact_rows)
+        .execute(&mut *tx)
+        .await
+        .context("insert wa_db_contacts")?;
     }
     tx.commit().await.context("commit wa_db_contacts tx")?;
     Ok(rows.len() as u64)
@@ -268,11 +310,14 @@ async fn store_contacts(dst: &SqlitePool, rows: &[(String, String)]) -> Result<u
 /// `(jid, [every column of each of its rows as a JSON object])`, one per
 /// jid. A BLOB column goes in as hex: JSON cannot hold one.
 async fn read_contacts(src: &mut SqliteConnection) -> Result<Vec<(String, String)>> {
-    let columns: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('wa_contacts')")
-            .fetch_all(&mut *src)
-            .await
-            .context("wa_contacts columns")?;
+    let columns: Vec<String> = sql!(
+        "whatsapp.list_wa_contacts_columns",
+        "SELECT name FROM pragma_table_info('wa_contacts')"
+    )
+    .query_scalar()
+    .fetch_all(&mut *src)
+    .await
+    .context("wa_contacts columns")?;
     if columns.is_empty() {
         anyhow::bail!("wa.db has no wa_contacts table");
     }
@@ -286,26 +331,30 @@ async fn read_contacts(src: &mut SqliteConnection) -> Result<Vec<(String, String
             )
         })
         .collect();
-    let sql = format!(
-        "SELECT jid, json_group_array(json(obj)) FROM \
+    let sql = Sql::dynamic(
+        sql_id!("whatsapp.read_contacts_grouped_by_jid"),
+        format!(
+            "SELECT jid, json_group_array(json(obj)) FROM \
            (SELECT jid, json_object({}) AS obj FROM wa_contacts \
              WHERE jid IS NOT NULL ORDER BY _id) \
          GROUP BY jid ORDER BY jid",
-        pairs.join(", ")
+            pairs.join(", ")
+        ),
     );
     // Audited: the column names come from the file's own
     // `pragma_table_info`, quoted as identifiers and as string literals.
-    let rows = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(sql))
+    let rows = sql
+        .query_as::<(String, String)>()
         .fetch_all(&mut *src)
         .await
         .context("read wa_contacts")?;
     Ok(rows)
 }
 
-/// Register every media file in `wa_media_files` and make sure its bytes are
-/// in the sibling blob CAS, keyed by blake3. Render joins
-/// `message_media.file_path` → `wa_media_files.relative_path` and uses that
-/// row's blake3 as the CAS key.
+/// Register every media file in `wa_media_files`, one row per path, and make
+/// sure its bytes are in the sibling blob CAS. Render joins
+/// `message_media.file_path` → `wa_media_files.name`, and a page
+/// links the file by that path's key.
 ///
 /// **`relative_path` is relative to the backup root, not to `Media/`.** That is
 /// what makes the join above match: msgstore spells a message's attachment
@@ -328,14 +377,17 @@ async fn mirror_media_files(
     cas: &BlobCas,
     media_root: &Path,
     cache: &FingerprintCache,
+    progress: &Progress,
     summary: &mut IngestSummary,
     found: &RunProblems,
 ) -> Result<()> {
-    let scan = fsscan::scan(
+    let scan = file_changes_scan::list(
         cache,
         media_root,
-        &fsscan::ScanOptions {
+        &file_changes_scan::ScanOptions {
             ignore: vec![".*".to_string()],
+            links: Links::Refused,
+            progress: progress.clone(),
             ..Default::default()
         },
         |_| true,
@@ -347,41 +399,60 @@ async fn mirror_media_files(
     // registry below can name each file by the key its bytes went in
     // under. Through the caller's handle: opening one here would be a
     // second opener for a store the handle already owns.
-    let known: HashSet<String> = sqlx::query_scalar("SELECT blake3 FROM cas_objects")
-        .fetch_all(cas.pool())
-        .await
-        .context("read cas_objects blake3s")?
-        .into_iter()
-        .collect();
+    let known: HashSet<String> = sql!(
+        "whatsapp.list_cas_blake3s",
+        "SELECT blake3 FROM cas_objects"
+    )
+    .query_scalar()
+    .fetch_all(cas.pool())
+    .await
+    .context("read cas_objects blake3s")?
+    .into_iter()
+    .collect();
 
-    // `(hash, problem)`: a copy of the same bytes elsewhere may still read.
-    let mut unreadable: Vec<(String, RecordProblem)> = Vec::new();
-    // Scan hash → the file read for it, whose key its copies take.
+    // `rel → hash` of every file this run knows the bytes of. A file not here
+    // would not open, and keeps the row it had.
+    let mut hashes: HashMap<&str, String> = HashMap::new();
+    // With the hash the cache knows it by: a copy of the same bytes elsewhere
+    // may still read.
+    let mut unreadable: Vec<(Option<String>, RecordProblem)> = Vec::new();
+    // Hash → the file read for it, whose key its copies take.
     let mut staged: HashMap<String, String> = HashMap::new();
-    // `rel → (key, size)` for every file this run read.
-    let mut stored: HashMap<String, (String, i64)> = HashMap::new();
+    // `rel → key` for every file this run read.
+    let mut stored: HashMap<String, String> = HashMap::new();
     let mut pending: Vec<(String, Vec<u8>, Option<String>)> = Vec::new();
     let mut pending_bytes: u64 = 0;
     for f in &scan.files {
-        let hex = fsscan::hex(&f.blake3);
-        if known.contains(&hex) || staged.contains_key(&hex) {
-            continue;
+        let cached = f.known.map(|hash| file_changes_scan::hex(&hash));
+        if let Some(hex) = &cached {
+            if known.contains(hex) || staged.contains_key(hex) {
+                hashes.insert(&f.rel, hex.clone());
+                continue;
+            }
         }
-        let bytes = match std::fs::read(&f.path) {
-            Ok(b) => b,
+        let file = match scan.read(f).await {
+            Ok(file) => file,
             Err(e) => {
-                let problem = RecordProblem::new(
-                    WA_MEDIA_FILES,
-                    &format!("{MEDIA_DIR}/{}", f.rel),
-                    e.to_string(),
-                );
-                unreadable.push((hex, problem));
+                let why = e.root_cause().to_string();
+                let problem = match &cached {
+                    Some(hex) => {
+                        hashes.insert(&f.rel, hex.clone());
+                        RecordProblem::new(WA_MEDIA_FILES, &format!("{MEDIA_DIR}/{}", f.rel), why)
+                    }
+                    None => RecordProblem::new("media", &f.rel, format!("could not open: {why}")),
+                };
+                unreadable.push((cached, problem));
                 continue;
             }
         };
+        let hex = file_changes_scan::hex(&file.file.blake3);
+        hashes.insert(&f.rel, hex.clone());
+        if known.contains(&hex) || staged.contains_key(&hex) {
+            continue;
+        }
         staged.insert(hex, f.rel.clone());
-        pending_bytes += bytes.len() as u64;
-        pending.push((f.rel.clone(), bytes, mime_from_ext(&f.path)));
+        pending_bytes += file.bytes.len() as u64;
+        pending.push((f.rel.clone(), file.bytes, mime_from_ext(&f.path)));
         if pending_bytes >= PUT_BATCH_BYTES {
             stored.extend(put_media_batch(cas, &pending).await?);
             pending.clear();
@@ -389,21 +460,7 @@ async fn mirror_media_files(
         }
     }
     stored.extend(put_media_batch(cas, &pending).await?);
-    let misjudged = scan
-        .files
-        .iter()
-        .filter(|f| {
-            stored
-                .get(&f.rel)
-                .is_some_and(|(key, _)| *key != fsscan::hex(&f.blake3))
-        })
-        .count();
-    if misjudged > 0 {
-        tracing::warn!(
-            files = misjudged,
-            "media bytes read differ from the scan's hash; registered under the hash of what was read"
-        );
-    }
+    scan.finish().await?;
 
     // Drop-and-refill, like the mirrored tables: a byte-identical refill
     // is not a change to doltlite, and a file gone from `Media/` goes
@@ -411,13 +468,20 @@ async fn mirror_media_files(
     // tree: the files under it are not gone. A file there and unread
     // keeps the row it had.
     let mut tx = dst.begin().await.context("begin wa_media_files tx")?;
-    let mut kept: Vec<(String, String, i64, Option<String>)> = Vec::new();
-    for rel in &scan.present_unread {
+    let mut kept: Vec<(String, String)> = Vec::new();
+    let unopened = scan
+        .files
+        .iter()
+        .map(|f| &f.rel)
+        .filter(|rel| !hashes.contains_key(rel.as_str()));
+    for rel in scan.present_unread.iter().chain(unopened) {
         kept.extend(
-            sqlx::query_as(
-                "SELECT blake3, relative_path, size_bytes, mime_type \
-                 FROM wa_media_files WHERE relative_path = ?",
+            sql!(
+                "whatsapp.find_media_file_by_path",
+                "SELECT name, blake3 FROM wa_media_files \
+                  WHERE name = ? AND blake3 IS NOT NULL"
             )
+            .query_as()
             .bind(format!("{MEDIA_DIR}/{rel}"))
             .fetch_optional(&mut *tx)
             .await
@@ -425,42 +489,27 @@ async fn mirror_media_files(
         );
     }
     if scan.errors.is_empty() {
-        sqlx::query("DELETE FROM wa_media_files")
+        sql!("whatsapp.clear_media_files", "DELETE FROM wa_media_files")
+            .query()
             .execute(&mut *tx)
             .await
             .context("clear wa_media_files")?;
     }
-    for (blake3, relative_path, size, mime_type) in &kept {
-        sqlx::query(
-            "INSERT OR IGNORE INTO wa_media_files \
-                (blake3, relative_path, size_bytes, mime_type) VALUES (?, ?, ?, ?)",
-        )
-        .bind(blake3)
-        .bind(relative_path)
-        .bind(size)
-        .bind(mime_type)
-        .execute(&mut *tx)
-        .await
-        .context("keep the row of an unread media file")?;
+    for (relative_path, blake3) in &kept {
+        insert_media_file(&mut tx, &WaMediaFileRow::new(relative_path, blake3))
+            .await
+            .context("keep the row of an unread media file")?;
     }
     for f in &scan.files {
-        let hex = fsscan::hex(&f.blake3);
-        let read_as = staged.get(&hex).unwrap_or(&f.rel);
-        let (blake3, size) = match stored.get(read_as) {
-            Some((key, size)) => (key.clone(), *size),
-            None => (hex, f.size),
+        let Some(hex) = hashes.get(f.rel.as_str()) else {
+            continue;
         };
-        sqlx::query(
-            "INSERT OR IGNORE INTO wa_media_files \
-                (blake3, relative_path, size_bytes, mime_type) VALUES (?, ?, ?, ?)",
-        )
-        .bind(blake3)
-        .bind(format!("{MEDIA_DIR}/{}", f.rel))
-        .bind(size)
-        .bind(mime_from_ext(&f.path))
-        .execute(&mut *tx)
-        .await
-        .context("insert wa_media_files")?;
+        let read_as = staged.get(hex).unwrap_or(&f.rel);
+        let blake3 = stored.get(read_as).unwrap_or(hex);
+        let row = WaMediaFileRow::new(&format!("{MEDIA_DIR}/{}", f.rel), blake3);
+        insert_media_file(&mut tx, &row)
+            .await
+            .context("insert wa_media_files")?;
     }
     tx.commit().await.context("commit wa_media_files tx")?;
     summary.media_files = scan.files.len() as u64;
@@ -468,7 +517,7 @@ async fn mirror_media_files(
     found.records_failed(
         unreadable
             .into_iter()
-            .filter(|(hex, _)| !staged.contains_key(hex))
+            .filter(|(hex, _)| hex.as_ref().is_none_or(|hex| !staged.contains_key(hex)))
             .map(|(_, problem)| problem),
     );
     // Every run reads again whatever the CAS still lacks, so a row stands
@@ -482,11 +531,30 @@ async fn mirror_media_files(
     Ok(())
 }
 
-/// `rel → (key, size)` for each `(rel, bytes, content type)` stored.
+async fn insert_media_file(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    row: &WaMediaFileRow,
+) -> Result<()> {
+    sql!(
+        "whatsapp.insert_media_file",
+        "INSERT OR IGNORE INTO wa_media_files (id, owner_id, name, blake3) \
+         VALUES (?, ?, ?, ?)"
+    )
+    .query()
+    .bind(&row.id)
+    .bind(&row.owner_id)
+    .bind(&row.name)
+    .bind(&row.blake3)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// `rel → key` for each `(rel, bytes, content type)` stored.
 async fn put_media_batch(
     cas: &BlobCas,
     items: &[(String, Vec<u8>, Option<String>)],
-) -> Result<HashMap<String, (String, i64)>> {
+) -> Result<HashMap<String, String>> {
     let inserts: Vec<CasInsert<'_, &str>> = items
         .iter()
         .map(|(rel, b, ct)| CasInsert {
@@ -501,7 +569,7 @@ async fn put_media_batch(
         .context("blob_cas put_many wa_media_files")?;
     Ok(items
         .iter()
-        .map(|(rel, b, _)| (rel.clone(), (keys[rel.as_str()].clone(), b.len() as i64)))
+        .map(|(rel, _, _)| (rel.clone(), keys[rel.as_str()].clone()))
         .collect())
 }
 
@@ -528,9 +596,11 @@ fn mime_from_ext(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    use datalib_sql::{test_sql, test_sql_id};
+
     /// The media registry and msgstore have to spell an attachment's path
     /// the same way, because render's only link between a message and its
-    /// bytes is `message_media.file_path = wa_media_files.relative_path`.
+    /// bytes is `message_media.file_path = wa_media_files.name`.
     /// Registering the path below `Media/` made that join match nothing, so
     /// every WhatsApp attachment rendered as "(not yet fetched)" while its
     /// bytes sat in the CAS.
@@ -553,28 +623,181 @@ mod tests {
             .await
             .expect("open fingerprint cache");
         let mut summary = IngestSummary::default();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         mirror_media_files(
             db.pool(),
             db.cas(),
             &media_root,
             &cache,
+            &Progress::noop(),
             &mut summary,
             &found,
         )
         .await
         .expect("mirror media");
 
-        let paths: Vec<String> =
-            sqlx::query_scalar("SELECT relative_path FROM wa_media_files ORDER BY relative_path")
-                .fetch_all(db.pool())
-                .await
-                .expect("read wa_media_files");
+        let paths: Vec<String> = test_sql!("SELECT name FROM wa_media_files ORDER BY name")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .expect("read wa_media_files");
         db.close().await;
 
         // Exactly the string msgstore stores in `message_media.file_path`.
         assert_eq!(paths, vec!["Media/WhatsApp Images/IMG-0001.jpg"]);
         assert_eq!(summary.media_files, 1);
+    }
+
+    /// Two files with the same bytes were one registry row, under the hash,
+    /// so a message naming the second path found no file. Each path is a
+    /// row now, over the one blob.
+    #[tokio::test]
+    async fn two_files_with_the_same_bytes_are_two_rows() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let backup_dir = tmp.path().join("WhatsApp");
+        write_media(&backup_dir, "WhatsApp Images/IMG-0001.jpg", b"tribble");
+        write_media(&backup_dir, "WhatsApp Images/IMG-0002.jpg", b"tribble");
+        let db = RawDb::open(&tmp.path().join("wa.doltlite_db"))
+            .await
+            .expect("open raw store");
+        let cache = FingerprintCache::open(&tmp.path().join("fp.sqlite"))
+            .await
+            .expect("open fingerprint cache");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        let rows: Vec<(String, String)> =
+            test_sql!("SELECT name, blake3 FROM wa_media_files ORDER BY name")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .expect("read wa_media_files");
+        assert_eq!(cas_count(&db).await, 1, "one blob");
+        db.close().await;
+        let tribble = datalib_etl::blob_cas::blake3_hex(b"tribble");
+        assert_eq!(
+            rows,
+            [
+                (
+                    "Media/WhatsApp Images/IMG-0001.jpg".to_string(),
+                    tribble.clone()
+                ),
+                ("Media/WhatsApp Images/IMG-0002.jpg".to_string(), tribble),
+            ]
+        );
+    }
+
+    /// A store from before rung 1 keeps every file it registered, keyed by
+    /// its path on the edge table with its folder as the owner, as a file
+    /// registered now is.
+    #[tokio::test]
+    async fn the_first_rung_keys_each_media_file_by_its_path() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let path = tmp.path().join("wa.doltlite_db");
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        {
+            let pool = doltlite_raw::open(
+                &path,
+                &["CREATE TABLE IF NOT EXISTS wa_media_files (
+                    blake3 TEXT PRIMARY KEY,
+                    relative_path TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    mime_type TEXT,
+                    CHECK (length(blake3) = 64)
+                )"],
+            )
+            .await
+            .expect("open the old shape");
+            test_sql!(
+                "INSERT INTO wa_media_files (blake3, relative_path, size_bytes, mime_type)
+                 VALUES (?1, 'Media/WhatsApp Images/IMG-1701.jpg', 3, 'image/jpeg'),
+                        (?2, 'Media/WhatsApp Video/VID-1701.mp4', 5, NULL)"
+            )
+            .query()
+            .bind(&a)
+            .bind(&b)
+            .execute(&pool)
+            .await
+            .expect("seed");
+            doltlite_raw::commit_run(&pool, "rung 0's rows")
+                .await
+                .expect("commit");
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path).await.expect("the first rung carries it");
+        let rows: Vec<(String, String, String, Option<String>)> =
+            test_sql!("SELECT id, owner_id, name, blake3 FROM wa_media_files ORDER BY name")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .expect("read wa_media_files");
+        db.close().await;
+        let as_registered = |rel: &str, hash: &str| {
+            let r = WaMediaFileRow::new(rel, hash);
+            (r.id, r.owner_id, r.name, r.blake3)
+        };
+        assert_eq!(
+            rows,
+            [
+                as_registered("Media/WhatsApp Images/IMG-1701.jpg", &a),
+                as_registered("Media/WhatsApp Video/VID-1701.mp4", &b),
+            ]
+        );
+        assert_eq!(
+            rows[0].0,
+            "Media/WhatsApp Images#Media/WhatsApp Images/IMG-1701.jpg"
+        );
+    }
+
+    /// A store a build before rung 3 mirrored msgstore into holds no index
+    /// on `message.chat_row_id`, and the render reads a chat's messages by
+    /// it; the rung makes it, and the store's shape records the rung.
+    #[tokio::test]
+    async fn the_third_rung_makes_the_renders_indexes() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let path = tmp.path().join("wa.doltlite_db");
+        {
+            let ddl = full_ddl();
+            let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+            let pool = doltlite_raw::open_migrating(&path, &ddl, &LADDER[..2])
+                .await
+                .expect("open at rung 2");
+            for statement in [
+                "CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER)",
+                "CREATE TABLE message_add_on (_id INTEGER PRIMARY KEY,
+                                              parent_message_row_id INTEGER)",
+                "INSERT INTO message (_id, chat_row_id) VALUES (1, 7)",
+            ] {
+                Sql::dynamic(test_sql_id!(), statement)
+                    .query()
+                    .execute(&pool)
+                    .await
+                    .expect(statement);
+            }
+            doltlite_raw::commit_run(&pool, "msgstore at rung 2")
+                .await
+                .expect("commit");
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path).await.expect("rung 3 carries it");
+        let held: Vec<String> = test_sql!(
+            "SELECT name FROM sqlite_master WHERE type = 'index'
+               AND tbl_name IN ('message', 'message_add_on') ORDER BY name"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .expect("read the indexes");
+        db.close().await;
+        assert_eq!(held, ["message_add_on_by_parent", "message_by_chat_row_id"]);
     }
 
     /// The half of a fetch after msgstore, its problems written as a
@@ -586,28 +809,43 @@ mod tests {
         cache: &FingerprintCache,
         summary: &mut IngestSummary,
     ) -> Result<()> {
-        run_problems::collecting(db.pool(), &StopFlag::new(), |found| async move {
-            super::mirror_beside_msgstore(backup_dir, root_key, db, cache, summary, &found).await
-        })
+        run_problems::collecting(
+            db.pool(),
+            &StopFlag::new(),
+            &IsoOffsetTimestamp::now_local(),
+            |found| async move {
+                super::mirror_beside_msgstore(
+                    backup_dir,
+                    root_key,
+                    db,
+                    cache,
+                    &Progress::noop(),
+                    summary,
+                    &found,
+                )
+                .await
+            },
+        )
         .await
     }
 
     async fn problems(db: &RawDb) -> Vec<(String, String)> {
-        sqlx::query_as("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .expect("read problems")
     }
 
     async fn registry(db: &RawDb) -> Vec<String> {
-        sqlx::query_scalar("SELECT relative_path FROM wa_media_files ORDER BY relative_path")
+        test_sql!("SELECT name FROM wa_media_files ORDER BY name")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .expect("read wa_media_files")
     }
 
-    /// `path` set to `mode`; `false` when that left it readable, as it does
-    /// for root in a container.
+    /// `path` set to `mode`; `false` when that left it readable.
     #[cfg(unix)]
     fn set_mode(path: &Path, mode: u32) -> bool {
         use std::os::unix::fs::PermissionsExt;
@@ -626,6 +864,10 @@ mod tests {
     /// unreadable folder left the registry, and only a log line said why.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_media_folder_that_will_not_list_deletes_nothing() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -657,18 +899,17 @@ mod tests {
         assert_eq!(both.len(), 2);
 
         let video = backup_dir.join(MEDIA_DIR).join("WhatsApp Video");
-        if set_mode(&video, 0o000) {
-            run().await;
-            assert_eq!(
-                registry(&db).await,
-                both,
-                "a file it could not see is not gone"
-            );
-            assert_eq!(
-                problems(&db).await,
-                vec![("listing:media".into(), "error".into())]
-            );
-        }
+        assert!(set_mode(&video, 0o000), "this user lists a mode-000 folder");
+        run().await;
+        assert_eq!(
+            registry(&db).await,
+            both,
+            "a file it could not see is not gone"
+        );
+        assert_eq!(
+            problems(&db).await,
+            vec![("listing:media".into(), "error".into())]
+        );
         set_mode(&video, 0o755);
         run().await;
         assert!(problems(&db).await.is_empty());
@@ -680,6 +921,10 @@ mod tests {
     /// every row; then, once it was not, the refill dropped its row too.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_media_file_that_will_not_open_keeps_its_registry_row() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -704,31 +949,26 @@ mod tests {
         let images = backup_dir.join(MEDIA_DIR).join("WhatsApp Images");
         std::fs::remove_file(images.join("IMG-0011.jpg")).expect("rm");
         let locked = images.join("IMG-0010.jpg");
-        if set_mode(&locked, 0o000) {
-            mirror_beside_msgstore(
-                &backup_dir,
-                &[0u8; 32],
-                &db,
-                &cache,
-                &mut Default::default(),
-            )
-            .await
-            .expect("ingest beside msgstore");
-            let paths: Vec<String> = sqlx::query_scalar(
-                "SELECT relative_path FROM wa_media_files ORDER BY relative_path",
-            )
+        assert!(set_mode(&locked, 0o000), "this user reads a mode-000 file");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        let paths: Vec<String> = test_sql!("SELECT name FROM wa_media_files ORDER BY name")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .expect("read registry");
-            assert_eq!(paths, ["Media/WhatsApp Images/IMG-0010.jpg"]);
-            assert_eq!(
-                problems(&db).await,
-                vec![(
-                    "record:media:WhatsApp Images/IMG-0010.jpg".into(),
-                    "error".into()
-                )]
-            );
-        }
+        assert_eq!(paths, ["Media/WhatsApp Images/IMG-0010.jpg"]);
+        assert_eq!(
+            problems(&db).await,
+            vec![("media:WhatsApp Images/IMG-0010.jpg".into(), "error".into())]
+        );
         set_mode(&locked, 0o644);
         mirror_beside_msgstore(
             &backup_dir,
@@ -748,6 +988,10 @@ mod tests {
     /// to say why.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_media_file_that_will_not_read_is_a_problem_until_it_does() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -778,25 +1022,24 @@ mod tests {
         let file = backup_dir
             .join(MEDIA_DIR)
             .join("WhatsApp Images/IMG-1701.jpg");
-        if set_mode(&file, 0o000) {
-            cache.restamp_for_test(&file).await.expect("restamp");
-            mirror_beside_msgstore(
-                &backup_dir,
-                &[0u8; 32],
-                &db,
-                &cache,
-                &mut Default::default(),
-            )
-            .await
-            .expect("ingest beside msgstore");
-            assert_eq!(
-                problems(&db).await,
-                vec![(
-                    "record:wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
-                    "error".into()
-                )]
-            );
-        }
+        assert!(set_mode(&file, 0o000), "this user reads a mode-000 file");
+        cache.restamp_for_test(&file).await.expect("restamp");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        assert_eq!(
+            problems(&db).await,
+            vec![(
+                "wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
+                "error".into()
+            )]
+        );
         set_mode(&file, 0o644);
         mirror_beside_msgstore(
             &backup_dir,
@@ -855,14 +1098,15 @@ mod tests {
         )
         .await
         .expect("ingest beside msgstore");
-        let stored: Vec<(String, Vec<u8>)> =
-            sqlx::query_as("SELECT blake3, bytes FROM cas_objects")
-                .fetch_all(db.cas().pool())
-                .await
-                .expect("read cas");
+        let stored: Vec<(String, Vec<u8>)> = test_sql!("SELECT blake3, bytes FROM cas_objects")
+            .query_as()
+            .fetch_all(db.cas().pool())
+            .await
+            .expect("read cas");
         let bbbb = datalib_etl::blob_cas::blake3_hex(b"BBBB");
         assert_eq!(stored, [(bbbb.clone(), b"BBBB".to_vec())]);
-        let registered: String = sqlx::query_scalar("SELECT blake3 FROM wa_media_files")
+        let registered: String = test_sql!("SELECT blake3 FROM wa_media_files")
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .expect("read registry");
@@ -874,6 +1118,10 @@ mod tests {
     /// from being read, so the bytes never reached the CAS.
     #[cfg(unix)]
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn an_unreadable_copy_does_not_block_a_readable_one() {
         let tmp = tempfile::tempdir().expect("tmpdir");
         let backup_dir = tmp.path().join("WhatsApp");
@@ -903,24 +1151,24 @@ mod tests {
         let file = backup_dir
             .join(MEDIA_DIR)
             .join("WhatsApp Images/IMG-0001.jpg");
-        if set_mode(&file, 0o000) {
-            cache.restamp_for_test(&file).await.expect("restamp");
-            mirror_beside_msgstore(
-                &backup_dir,
-                &[0u8; 32],
-                &db,
-                &cache,
-                &mut Default::default(),
-            )
+        assert!(set_mode(&file, 0o000), "this user reads a mode-000 file");
+        cache.restamp_for_test(&file).await.expect("restamp");
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        assert!(problems(&db).await.is_empty());
+        let stored: i64 = test_sql!("SELECT count(*) FROM cas_objects")
+            .query_scalar()
+            .fetch_one(db.cas().pool())
             .await
-            .expect("ingest beside msgstore");
-            assert!(problems(&db).await.is_empty());
-            let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM cas_objects")
-                .fetch_one(db.cas().pool())
-                .await
-                .expect("count cas");
-            assert_eq!(stored, 1);
-        }
+            .expect("count cas");
+        assert_eq!(stored, 1);
         set_mode(&file, 0o644);
         db.close().await;
     }
@@ -955,7 +1203,8 @@ mod tests {
             .await
             .expect("a wa.db that will not read does not fail the run");
         assert_eq!(summary.contacts, None);
-        let kept: Vec<String> = sqlx::query_scalar("SELECT jid FROM wa_db_contacts")
+        let kept: Vec<String> = test_sql!("SELECT jid FROM wa_db_contacts")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .expect("read contacts");
@@ -964,6 +1213,162 @@ mod tests {
             problems(&db).await,
             vec![("phase:wa.db contacts".into(), "error".into())]
         );
+        db.close().await;
+    }
+
+    async fn problem_samples(db: &RawDb) -> Vec<(String, String)> {
+        test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .expect("read problems")
+    }
+
+    async fn cas_count(db: &RawDb) -> i64 {
+        test_sql!("SELECT count(*) FROM cas_objects")
+            .query_scalar()
+            .fetch_one(db.cas().pool())
+            .await
+            .expect("count cas_objects")
+    }
+
+    /// A backup folder can be made by anyone. A link in `Media/` put the
+    /// file it pointed at, anywhere on the machine, in the blob store.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_in_media_puts_nothing_from_outside_in_the_store() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let backup_dir = tmp.path().join("WhatsApp");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("mkdir");
+        std::fs::write(outside.join("secret"), b"not from the backup").expect("write");
+        write_media(&backup_dir, "WhatsApp Images/IMG-0001.jpg", b"holodeck");
+        let images = backup_dir.join(MEDIA_DIR).join("WhatsApp Images");
+        std::os::unix::fs::symlink(outside.join("secret"), images.join("IMG-0002.jpg"))
+            .expect("link a file");
+        std::os::unix::fs::symlink(&outside, backup_dir.join(MEDIA_DIR).join("WhatsApp Video"))
+            .expect("link a folder");
+        let db = RawDb::open(&tmp.path().join("wa.doltlite_db"))
+            .await
+            .expect("open raw store");
+        let cache = FingerprintCache::open(&tmp.path().join("fp.sqlite"))
+            .await
+            .expect("open fingerprint cache");
+
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+
+        assert_eq!(registry(&db).await, ["Media/WhatsApp Images/IMG-0001.jpg"]);
+        assert_eq!(cas_count(&db).await, 1, "only the backup's own file");
+        let problems = problem_samples(&db).await;
+        assert!(
+            problems
+                .iter()
+                .any(|(key, sample)| key == "listing:media" && sample.contains("symbolic link")),
+            "{problems:?}"
+        );
+        db.close().await;
+    }
+
+    /// `Media` itself a link had the walk read the folder it pointed at.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_media_folder_that_is_a_link_is_not_walked() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let backup_dir = tmp.path().join("WhatsApp");
+        std::fs::create_dir_all(&backup_dir).expect("mkdir");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("mkdir");
+        std::fs::write(outside.join("secret"), b"not from the backup").expect("write");
+        std::os::unix::fs::symlink(&outside, backup_dir.join(MEDIA_DIR)).expect("link Media");
+        let db = RawDb::open(&tmp.path().join("wa.doltlite_db"))
+            .await
+            .expect("open raw store");
+        let cache = FingerprintCache::open(&tmp.path().join("fp.sqlite"))
+            .await
+            .expect("open fingerprint cache");
+
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+
+        assert!(registry(&db).await.is_empty());
+        assert_eq!(cas_count(&db).await, 0);
+        let problems = problem_samples(&db).await;
+        assert!(
+            problems.iter().any(|(key, sample)| key == "listing:media"
+                && sample.starts_with("Media: a symbolic link")),
+            "{problems:?}"
+        );
+        db.close().await;
+    }
+
+    /// The backup's databases are at fixed names, and a link at one is
+    /// refused before anything is decrypted: `wa.db` is a row, msgstore
+    /// fails the run.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_at_a_database_is_refused() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let backup_dir = tmp.path().join("WhatsApp");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).expect("mkdir");
+        std::fs::write(outside.join("secret"), b"not from the backup").expect("write");
+        std::fs::create_dir_all(backup_dir.join("Backups")).expect("mkdir");
+        std::os::unix::fs::symlink(outside.join("secret"), backup_dir.join(WA_DB_BACKUP))
+            .expect("link wa.db");
+        std::os::unix::fs::symlink(&outside, backup_dir.join("Databases")).expect("link Databases");
+        let db = RawDb::open(&tmp.path().join("wa.doltlite_db"))
+            .await
+            .expect("open raw store");
+        let cache = FingerprintCache::open(&tmp.path().join("fp.sqlite"))
+            .await
+            .expect("open fingerprint cache");
+
+        mirror_beside_msgstore(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &mut Default::default(),
+        )
+        .await
+        .expect("ingest beside msgstore");
+        let problems = problem_samples(&db).await;
+        assert!(
+            problems
+                .iter()
+                .any(|(key, sample)| key == "phase:wa.db contacts"
+                    && sample.starts_with("Backups/wa.db.crypt15: a symbolic link")),
+            "{problems:?}"
+        );
+
+        let err = fetch(
+            &backup_dir,
+            &[0u8; 32],
+            &db,
+            &cache,
+            &MirrorKnobs::everything(),
+            &Progress::noop(),
+            &IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .expect_err("a link at msgstore fails the run");
+        let err = format!("{err:#}");
+        assert!(err.contains("Databases: a symbolic link"), "{err}");
         db.close().await;
     }
 

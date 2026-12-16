@@ -45,19 +45,21 @@ pub struct NormalizedContact {
     /// Stamps the record itself carries, as the source wrote them.
     pub created_at: Option<String>,
     pub modified_at: Option<String>,
-    /// How much of this source the person wrote, where it is a chat.
-    pub seen: Option<Seen>,
     /// The person whose account this source is: who signed in, whose
-    /// mailbox it is; for the contacts app, a contact marked as them. The search reads each such contact's handles as
-    /// `me` (`docs/dev/contacts.md` §"Searching for a person").
+    /// mailbox it is; for the contacts app, a contact marked as them. The
+    /// search reads each such contact's handles as `me`
+    /// (`docs/dev/contacts.md` §"Searching for a person").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub account: bool,
 }
 
+/// How much of one source a person wrote: that source's rows in the grid
+/// by their handles, which is what `from:` finds there. The grid index
+/// counts it from its rows; no source says it, so no record carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     pub items: u64,
-    /// The newest item's stamp, as the source wrote it.
+    /// The newest row's stamp, in UTC.
     pub last_at: Option<String>,
 }
 
@@ -80,13 +82,25 @@ impl NormalizedContact {
             source_url: None,
             created_at: None,
             modified_at: None,
-            seen: None,
             account: false,
         }
     }
 
     pub fn name(&self) -> Option<&str> {
         self.names.first().map(String::as_str)
+    }
+
+    pub fn holds(&self, handle: &Handle) -> bool {
+        self.handles
+            .iter()
+            .any(|h| h.handle.as_ref() == Some(handle))
+    }
+
+    /// Whether `name` is not a name but a handle this record does not
+    /// hold ([`Handle::spelled_by`]): shown as the person's name, it
+    /// would draw them as whoever that handle is.
+    pub fn is_anothers_handle(&self, name: &str) -> bool {
+        Handle::spelled_by(name).is_some_and(|h| !self.holds(&h))
     }
 }
 
@@ -120,6 +134,13 @@ impl ContactKind {
     pub fn parse(s: &str) -> Option<Self> {
         s.parse().ok()
     }
+}
+
+/// The URI of a chip naming whoever one contact's page is about, by the
+/// page's id, for a card with no handle to name them by.
+/// `contactPageFromUri` in `ui/src/cards/chipLinks.js` reads it.
+pub fn contact_page_uri(page: &str) -> String {
+    format!("datalib:contact_page/{page}")
 }
 
 /// One way to reach the person, as the source wrote it. `handle` is the
@@ -158,6 +179,14 @@ impl ContactHandle {
             value,
             stopped_working_by: None,
         }
+    }
+
+    /// The digits of a phone number written without its country code,
+    /// which makes no handle ([`datalib_handle::home_digits`]).
+    pub fn home_digits(&self) -> Option<String> {
+        (self.medium == Medium::Phone && self.handle.is_none())
+            .then(|| datalib_handle::home_digits(&self.value))
+            .flatten()
     }
 
     /// A handle with nothing the source wrote beside it: what chat-common
@@ -203,6 +232,7 @@ impl Medium {
             HandleKind::Email => Medium::Email,
             HandleKind::Tel => Medium::Phone,
             HandleKind::Slack
+            | HandleKind::Discord
             | HandleKind::SignalAci
             | HandleKind::Facebook
             | HandleKind::Linkedin
@@ -262,6 +292,16 @@ pub enum Photo {
     Stored {
         step: String,
         blake3: String,
+        content_type: String,
+    },
+    /// The image, in the blob store of the step `step`, linked by its key
+    /// there, the ref `file` on the edge table `edge`, with the type the
+    /// store holds it as. A render writes one only for a photo the store
+    /// holds, so a page never draws a photo it cannot load.
+    Keyed {
+        step: String,
+        edge: String,
+        file: String,
         content_type: String,
     },
     /// Only where it can be fetched; nothing fetched it yet.

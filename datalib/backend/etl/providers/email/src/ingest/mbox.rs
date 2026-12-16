@@ -14,19 +14,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use datalib_etl::blob_cas::{blake3_hex, CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::{bulk_upsert_entity_in_tx, push_placeholder_list, SQL_CHUNK};
+use datalib_etl::blob_cas::{
+    blake3_hex, flush_cas_edges_in_tx, CasEdgeAccumulator, CasEdgeRow as _, StoredEdges, Unneeded,
+};
+use datalib_etl::bulk::{bulk_upsert_entity_in_tx, SQL_CHUNK};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::download_problems::{self, RunProblem, SkippedRecord};
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::archive;
+use datalib_etl_files::file_changes_scan::{self, ScanOptions};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan::{self, ScanOptions};
 use datalib_etl_files::fswalk;
 use datalib_etl_files::read_stamp::ReadStamp;
 use mail_parser::MessageParser;
@@ -34,10 +36,12 @@ use serde::Serialize;
 use sqlx::{Sqlite, Transaction};
 use tokio::sync::mpsc;
 
-use super::db::{EmailRow, RawDb};
+use super::db::{drop_superseded_eml_edges_in_tx, EmailRow, RawDb};
 use super::envelope::{self, header_text, GmailId};
 use super::labels::{self, mailbox_id, map_label, split_gmail_labels, LabelMap};
-use super::schema_raw::{AccountRow, EmailKeywordRow, EmailMailboxRow, EmlBlobRow};
+use super::schema_raw::{AccountRow, EmailKeywordRow, EmailMailboxRow, EmlBlobRow, FetchedEmail};
+use datalib_etl::read_marks::{self, ReadMarkRow};
+use datalib_sql::{sql, sql_id, Sql};
 
 /// Maximum emails accumulated in memory before we flush a bulk batch
 /// to disk. Keeps peak RSS bounded while still amortizing doltlite's
@@ -78,6 +82,11 @@ pub struct FetchOptions {
     pub cache: Option<FingerprintCache>,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
+    /// The session that seals the run, which deletes from the blob store
+    /// the `.eml` copies this run made unneeded. `None` keeps them.
+    pub sealer: Option<datalib_etl::raw_store::Sealer>,
 }
 
 impl FetchOptions {
@@ -93,6 +102,8 @@ impl FetchOptions {
             cache: None,
             progress: Progress::noop(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
+            sealer: None,
         }
     }
 }
@@ -119,12 +130,13 @@ const K_ONLY_LABELS: &str = "only_extract_labels";
 
 /// The `ingested_files` scopes of the two ways an mbox is read: on its
 /// own, and as the Takeout a Gmail API sync starts from.
-const READ_SCOPE: &str = "email/mbox_read";
+pub(super) const READ_SCOPE: &str = "email/mbox_read";
 const SEED_SCOPE: &str = "email/takeout_seed";
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_files(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_files(opts, found)).await
 }
 
 async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -149,6 +161,7 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         opts.cache.as_ref(),
         &opts.input_path,
         &input,
+        &opts.progress,
         READ_SCOPE,
         &settings,
     )
@@ -240,7 +253,7 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
                     emails_seen += 1;
                     opts.progress.set_message(&format!("{emails_seen} emails"));
                     if batch.emails.len() >= FLUSH_BATCH {
-                        flush_batch(&db, &mut batch, &mut summary).await?;
+                        flush_batch(&db, &mut batch, &mut summary, found.now()).await?;
                     }
                 }
                 Ok(false) => {} // duplicate, or outside the label filter
@@ -253,7 +266,7 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         unparsed_files.extend(unparsed.problem(&f));
         // An mbox has no envelope that could say "no messages", so a file
         // with none (0 bytes, no `From ` line) is not read as an empty
-        // mailbox: it holds the prune back, and deleting the file is what
+        // mailbox: it stops the prune, and deleting the file is what
         // drops what it held.
         let failed = failed.or_else(|| {
             (messages_in_file == 0)
@@ -278,13 +291,17 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         )
         .await?;
     }
-    flush_batch(&db, &mut batch, &mut summary).await?;
+    flush_batch(&db, &mut batch, &mut summary, found.now()).await?;
+    if let Some(sealer) = &opts.sealer {
+        sealer.forget_once_sealed(std::mem::take(&mut batch.unneeded));
+    }
     flush_account_and_lookups(
         &db,
         &account_id,
         &opts.account_config,
         &accumulator,
         &mut summary,
+        found.now(),
     )
     .await?;
     found.skipped("mbox", unparsed_files);
@@ -298,7 +315,7 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         // filter, so narrowing `only_labels` never deletes.
         summary.emails_removed = db.prune_emails_to(&account_id, seen).await?;
         for was in other_accounts(&db, &account_id).await? {
-            summary.emails_removed += retire_account(&db, &was).await?;
+            summary.emails_removed += retire_account(&db, &was, found.now()).await?;
         }
         // Every message was read and refiled, so a label this run's
         // own recipe minted that none of them carries is gone from the
@@ -317,15 +334,14 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
                 .map(|id| (id.clone(), None))
                 .collect();
             summary.mailboxes_removed = gone.len();
-            let now = datalib_time::IsoOffsetTimestamp::now_local();
-            super::refile_mailboxes(&db, &now, &gone).await?;
+            super::refile_mailboxes(&db, found.now(), &gone).await?;
         }
         found.config(unmatched_labels(
             &opts.only_labels,
             &accumulator.labels_seen,
         ));
         if let Some(stamp) = stamp.filter(|_| !opts.control.stop.requested()) {
-            stamp.record(db.pool()).await?;
+            stamp.record(db.pool(), found.now()).await?;
         }
     } else {
         let held_back = stored_but_unseen(&db, &account_id, seen).await?;
@@ -384,7 +400,7 @@ async fn read_again(
                 summary,
             ) {
                 Ok(true) if batch.emails.len() >= FLUSH_BATCH => {
-                    flush_batch(db, batch, summary).await?;
+                    flush_batch(db, batch, summary, found.now()).await?;
                 }
                 Ok(_) => {}
                 Err(_) => summary.parse_errors += 1,
@@ -446,7 +462,15 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
         "account_id": s.account_id,
         "only_labels": s.only_labels,
     });
-    let stamp = read_stamp(s.cache, &s.input_path, &input, SEED_SCOPE, &settings).await?;
+    let stamp = read_stamp(
+        s.cache,
+        &s.input_path,
+        &input,
+        &s.progress,
+        SEED_SCOPE,
+        &settings,
+    )
+    .await?;
     if let Some(stamp) = &stamp {
         if stamp.is_current(s.db.pool()).await? {
             tracing::info!(
@@ -470,7 +494,7 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
     let mut ignored = FetchSummary::default();
     let mut batch = PendingBatch::default();
     let mut skipped: Vec<SkippedRecord> = Vec::new();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
+    let now = found.now().clone();
 
     let (mut opened, reading) = read_in_background(input);
     while let Some(Opened {
@@ -551,10 +575,13 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
     }
     let parts_read = reading.finish(&s.input_path, found).await;
     summary.seeded += flush_seed(s.db, &mut batch, &now).await?;
+    if let Some(sealer) = s.sealer {
+        sealer.forget_once_sealed(std::mem::take(&mut batch.unneeded));
+    }
     found.skipped("takeout", skipped);
     let clean = walk_errors.is_empty() && parts_read && summary.parse_errors == 0;
     if let Some(stamp) = stamp.filter(|_| clean && !s.stop.requested()) {
-        stamp.record(s.db.pool()).await?;
+        stamp.record(s.db.pool(), &now).await?;
     }
     tracing::info!(
         event = "gmail_takeout_seed",
@@ -624,6 +651,7 @@ async fn read_stamp(
     cache: Option<&FingerprintCache>,
     path: &Path,
     input: &Input,
+    progress: &Progress,
     scope: &'static str,
     settings: &serde_json::Value,
 ) -> Result<Option<ReadStamp>> {
@@ -631,15 +659,22 @@ async fn read_stamp(
         return Ok(None);
     };
     let scan = match input {
-        Input::Files(_) => fsscan::scan(cache, path, &ScanOptions::default(), is_mbox).await?,
+        Input::Files(_) => {
+            let opts = ScanOptions {
+                progress: progress.clone(),
+                ..ScanOptions::default()
+            };
+            file_changes_scan::scan(cache, path, &opts, is_mbox).await?
+        }
         Input::Parts(parts) => {
             let names: BTreeSet<&std::ffi::OsStr> =
                 parts.iter().filter_map(|p| p.file_name()).collect();
             let opts = ScanOptions {
                 max_depth: Some(1),
+                progress: progress.clone(),
                 ..ScanOptions::default()
             };
-            fsscan::scan(cache, path, &opts, |p| {
+            file_changes_scan::scan(cache, path, &opts, |p| {
                 p.file_name().is_some_and(|n| names.contains(n))
             })
             .await?
@@ -686,6 +721,12 @@ impl Reading {
 /// Messages read ahead of the store's writes, per file.
 const READ_AHEAD: usize = 64;
 
+/// The most of one message read out of an archive. A message is held whole
+/// in memory, and one of no line breaks at all costs a compressed archive
+/// next to nothing. Gmail stops at 50 MB; a `.mbox` on disk has no limit,
+/// since it can hold no more than it takes up.
+const LARGEST_PACKED_MESSAGE: u64 = 1 << 30;
+
 /// Read every `.mbox` of `input` on a blocking thread, a file at a time,
 /// a few messages ahead of the caller. Dropping a file's receiver stops
 /// the read of that file, and dropping the outer one stops the read.
@@ -696,7 +737,7 @@ fn read_in_background(input: Input) -> (mpsc::Receiver<Opened>, Reading) {
         Input::Files(files) => {
             for file in files {
                 let handed = match open_mbox(&file.path) {
-                    Ok(reader) => hand_over(&tx, file, iter_mbox_messages(reader)),
+                    Ok(reader) => hand_over(&tx, file, iter_mbox_messages(reader, u64::MAX)),
                     Err(e) => hand_over(&tx, file, std::iter::once(Err(e))),
                 };
                 if !handed {
@@ -723,7 +764,11 @@ fn read_in_background(input: Input) -> (mpsc::Receiver<Opened>, Reading) {
                         size: e.size,
                     };
                     let reader = BufReader::with_capacity(1 << 16, e.bytes);
-                    if !hand_over(&tx, file, iter_mbox_messages(reader)) {
+                    if !hand_over(
+                        &tx,
+                        file,
+                        iter_mbox_messages(reader, LARGEST_PACKED_MESSAGE),
+                    ) {
                         gone = true;
                         anyhow::bail!("the read was dropped");
                     }
@@ -793,12 +838,15 @@ fn list_mbox_files(input: &Path) -> Result<(Vec<MboxFile>, Vec<fswalk::WalkError
         });
         return Ok((files.into_iter().collect(), Vec::new()));
     }
-    let (walked, errors) = fswalk::walk_files(&root, &[], None, is_mbox)
-        .with_context(|| format!("walk {}", root.display()))?;
+    // A folder of `.mbox` files is an export, which anyone can make
+    // (`etl/files/README.md` § "An export can be made by anyone").
+    let (walked, errors) =
+        fswalk::walk_files_with(&root, &[], None, fswalk::Links::Refused, is_mbox)
+            .with_context(|| format!("walk {}", root.display()))?;
     let mut files: Vec<MboxFile> = walked
         .into_iter()
         .map(|w| MboxFile {
-            size: w.meta.len(),
+            size: w.stat.size as u64,
             path: w.path,
             rel: w.rel,
         })
@@ -811,11 +859,18 @@ fn list_mbox_files(input: &Path) -> Result<(Vec<MboxFile>, Vec<fswalk::WalkError
 /// file it missed may hold any stored email, so nothing is deleted.
 fn walk_problem(input: &Path, errors: &[fswalk::WalkError]) -> Option<RunProblem> {
     let first = errors.first()?;
+    // The walk's paths are under the resolved folder.
+    let root = input.canonicalize().unwrap_or_else(|_| input.to_path_buf());
     Some(RunProblem::listing(
         "files",
+        // The path first, and short: the sample is cut at 80 characters.
         format!(
             "{}: {} ({} unreadable under {}; nothing was deleted this run)",
-            first.path.display(),
+            first
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&first.path)
+                .display(),
             first.error,
             errors.len(),
             input.display(),
@@ -827,12 +882,14 @@ fn walk_problem(input: &Path, errors: &[fswalk::WalkError]) -> Option<RunProblem
 /// the config named before. Once every file has been read under the one
 /// it names now, what is left under them is no file's.
 async fn other_accounts(db: &RawDb, account_id: &str) -> Result<Vec<String>> {
-    sqlx::query_scalar(
+    sql!(
+        "email.mbox.list_other_accounts",
         "SELECT account_id FROM emails WHERE account_id <> ?1 \
          UNION SELECT account_id FROM threads WHERE account_id <> ?1 \
          UNION SELECT account_id FROM mailboxes WHERE account_id <> ?1 \
-         UNION SELECT id FROM accounts WHERE id <> ?1",
+         UNION SELECT id FROM accounts WHERE id <> ?1"
     )
+    .query_scalar()
     .bind(account_id)
     .fetch_all(db.pool())
     .await
@@ -842,10 +899,14 @@ async fn other_accounts(db: &RawDb, account_id: &str) -> Result<Vec<String>> {
 /// How many stored emails a clean read would have deleted: under another
 /// account, or in no file this run read.
 async fn stored_but_unseen(db: &RawDb, account_id: &str, seen: &BTreeSet<String>) -> Result<usize> {
-    let stored: Vec<(String, String)> = sqlx::query_as("SELECT id, account_id FROM emails")
-        .fetch_all(db.pool())
-        .await
-        .context("list the stored emails")?;
+    let stored: Vec<(String, String)> = sql!(
+        "email.mbox.list_stored_emails",
+        "SELECT id, account_id FROM emails"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await
+    .context("list the stored emails")?;
     Ok(stored
         .iter()
         .filter(|(id, account)| account != account_id || !seen.contains(id))
@@ -856,7 +917,11 @@ async fn stored_but_unseen(db: &RawDb, account_id: &str, seen: &BTreeSet<String>
 /// emails (no file holds them), its threads and its name-keyed labels. The
 /// account row goes once nothing names it; a label with a real Gmail id is
 /// the API sync's.
-async fn retire_account(db: &RawDb, account_id: &str) -> Result<usize> {
+async fn retire_account(
+    db: &RawDb,
+    account_id: &str,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<usize> {
     let removed = db.prune_emails_to(account_id, &BTreeSet::new()).await?;
     let labels: Vec<(String, Option<String>)> = db
         .mailbox_names(account_id)
@@ -865,25 +930,29 @@ async fn retire_account(db: &RawDb, account_id: &str) -> Result<usize> {
         .filter(|id| id.starts_with(labels::NAME_KEYED_PREFIX))
         .map(|id| (id, None))
         .collect();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
-    super::refile_mailboxes(db, &now, &labels).await?;
-    let still_named: i64 = sqlx::query_scalar(
+    super::refile_mailboxes(db, now, &labels).await?;
+    let still_named: i64 = sql!(
+        "email.mbox.count_rows_of_account",
         "SELECT (SELECT count(*) FROM emails WHERE account_id = ?1) \
               + (SELECT count(*) FROM threads WHERE account_id = ?1) \
-              + (SELECT count(*) FROM mailboxes WHERE account_id = ?1)",
+              + (SELECT count(*) FROM mailboxes WHERE account_id = ?1)"
     )
+    .query_scalar()
     .bind(account_id)
     .fetch_one(db.pool())
     .await
     .context("count what still names the old account")?;
     if still_named == 0 {
-        datalib_etl::prune::prune_scope(
-            db.pool(),
-            "accounts",
-            &[("id", account_id)],
-            &HashSet::new(),
-        )
-        .await?;
+        let mut tx = db
+            .pool()
+            .begin()
+            .await
+            .context("begin deleting the old account")?;
+        datalib_etl::prune::delete_ids_in_tx(&mut tx, "accounts", &[account_id.to_string()])
+            .await?;
+        tx.commit()
+            .await
+            .context("commit deleting the old account")?;
     }
     Ok(removed)
 }
@@ -958,9 +1027,14 @@ fn open_mbox(path: &Path) -> Result<BufReader<File>> {
 }
 
 /// Iterate `reader` yielding one RFC 5322 message at a time, ending after
-/// the first read error. Envelope `From ` lines are stripped and `>From `
-/// escapes unquoted. Streams, so peak RSS stays bounded.
-fn iter_mbox_messages<R: BufRead>(mut reader: R) -> impl Iterator<Item = Result<MboxMessage>> {
+/// the first read error or the first message over `largest` bytes. Envelope
+/// `From ` lines are stripped and `>From ` escapes unquoted. Streams, so peak
+/// RSS stays bounded by the largest message.
+fn iter_mbox_messages<R: BufRead>(
+    mut reader: R,
+    largest: u64,
+) -> impl Iterator<Item = Result<MboxMessage>> {
+    let too_large = move || anyhow::anyhow!("a message is larger than {largest} bytes");
     let mut pending: Option<(Vec<u8>, Option<GmailId>)> = None;
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let mut started = false;
@@ -970,7 +1044,11 @@ fn iter_mbox_messages<R: BufRead>(mut reader: R) -> impl Iterator<Item = Result<
     let mut bytes_since_yield: u64 = 0;
     let it = std::iter::from_fn(move || loop {
         buf.clear();
-        let n = match reader.read_until(b'\n', &mut buf) {
+        let n = match (&mut reader)
+            .take(largest.saturating_add(1))
+            .read_until(b'\n', &mut buf)
+        {
+            Ok(n) if n as u64 > largest => return Some(Err(too_large())),
             Ok(0) => {
                 // EOF; flush any pending message together with the
                 // remaining bytes counted on this last `read_until`
@@ -1016,6 +1094,9 @@ fn iter_mbox_messages<R: BufRead>(mut reader: R) -> impl Iterator<Item = Result<
         }
         let (target, _) = pending.as_mut().expect("started => Some");
         let unescaped = unescape_from_line(line);
+        if (target.len() + unescaped.len()) as u64 >= largest {
+            return Some(Err(too_large()));
+        }
         target.extend_from_slice(&unescaped);
         target.push(b'\n');
     });
@@ -1149,7 +1230,7 @@ impl Accumulator {
         }
     }
 
-    /// Parse one message's envelope + MIME structure, stash the row
+    /// Parse one message's envelope + MIME structure, add the row
     /// and any blob bytes into `pending`, and update `summary`'s
     /// counters. Returns `Ok(true)` when a new row was pushed,
     /// `Ok(false)` when the message was a duplicate of one we've
@@ -1166,12 +1247,17 @@ impl Accumulator {
             .parse(raw)
             .ok_or_else(|| anyhow!("mail-parser returned None"))?;
 
-        // One hash per .eml: blake3 over the raw bytes is both the
+        // The labels Gmail wrote into the message stay out of the stored
+        // `.eml`, so a relabel leaves its bytes and hash alone; the row
+        // keeps the header ([`envelope::LabelsHeader`]).
+        let (eml, labels_header) = envelope::without_labels_header(raw);
+
+        // One hash per .eml: blake3 over the stored bytes is both the
         // CAS key and (for ref-id / fallback email-id purposes) the
-        // content-addressed identifier. sha256 was a profile hotspot
-        // on Apple Silicon (no ARMv8 hardware accel in the `sha2`
-        // crate), and hashing every message twice was pure waste.
-        let eml_blake3 = blake3_hex(raw);
+        // content-addressed identifier. A second hash would cost as much
+        // again; sha256 is slow on Apple Silicon (no ARMv8 hardware
+        // acceleration in the `sha2` crate).
+        let eml_blake3 = blake3_hex(&eml);
         let eml_blob_id = eml_blake3.clone();
         let email_id = envelope::email_id(gmail_id, &msg, &eml_blob_id);
         let readmitted = match &mut self.readmit {
@@ -1186,7 +1272,8 @@ impl Accumulator {
         };
 
         let thread_id = msg
-            .header("X-GM-THRID")
+            .headers()
+            .value("X-GM-THRID")
             .and_then(header_text)
             .filter(|s| !s.is_empty())
             .map(|s| GmailId::from_takeout(&s).map_or(s, GmailId::key))
@@ -1194,7 +1281,8 @@ impl Accumulator {
 
         // Labels → mailbox ids + JMAP keyword set.
         let label_header = msg
-            .header("X-Gmail-Labels")
+            .headers()
+            .value("X-Gmail-Labels")
             .and_then(header_text)
             .unwrap_or_default();
         let labels = split_gmail_labels(&label_header);
@@ -1231,6 +1319,9 @@ impl Accumulator {
         // accumulator. It carries the bytes through to the
         // end-of-batch `put_many` + `email_blobs` edge upsert; the
         // edge's `blake3` comes straight off the accumulated bytes.
+        if labels_header.is_some() {
+            pending.as_read.insert(email_id.clone(), blake3_hex(raw));
+        }
         if known_blobs.contains_key(&eml_blob_id) || pending.seen_blob_ids.contains(&eml_blob_id) {
             summary.blobs_skipped += 1;
         } else {
@@ -1238,7 +1329,7 @@ impl Accumulator {
             pending.cas.add_fetched(
                 &email_id,
                 &eml_blob_id,
-                raw.to_vec(),
+                eml.to_vec(),
                 Some("message/rfc822".to_string()),
             );
             summary.blobs_stored += 1;
@@ -1253,11 +1344,11 @@ impl Accumulator {
             });
 
         // Synthesize a JMAP-shaped `Email/get` envelope so the row goes
-        // through the exact same `EmailRow::from_jmap_envelope` path as
+        // through the exact same `FetchedEmail::from_jmap_envelope` path as
         // the JMAP source. Shared with every other non-JMAP mode — see
         // `super::envelope`.
-        let envelope = envelope::synthesize(
-            raw,
+        let mut envelope = envelope::synthesize(
+            &eml,
             &msg,
             &envelope::TransportFacts {
                 email_id: email_id.clone(),
@@ -1265,11 +1356,18 @@ impl Accumulator {
                 thread_id: thread_id.clone(),
                 mailbox_ids,
                 keywords,
+                preview: None,
             },
         );
+        if let Some(h) = labels_header {
+            envelope["_source"] = serde_json::json!({
+                "xGmailLabels": {"at": h.at, "header": h.header},
+            });
+        }
 
-        if let Some(row) = EmailRow::from_jmap_envelope(&self.account_id, &envelope) {
-            pending.emails.push(row);
+        if let Some(email) = FetchedEmail::from_jmap_envelope(&self.account_id, &envelope) {
+            pending.marks.push(email.mark());
+            pending.emails.push(email.row);
         }
         Ok(true)
     }
@@ -1335,23 +1433,34 @@ impl Accumulator {
 /// transaction touched at each `COMMIT` (docs/dev/doltlite.md § "What a write
 /// costs").
 #[derive(Default)]
-struct PendingBatch {
-    emails: Vec<EmailRow>,
+pub(super) struct PendingBatch {
+    pub(super) emails: Vec<EmailRow>,
+    /// One per email in `emails`.
+    pub(super) marks: Vec<ReadMarkRow>,
     /// `.eml` bytes + their `email_blobs` edges for this batch. The
     /// accumulator holds the bytes (in its [`BlobBundle`]) and resolves
     /// each edge's `blake3` off them at flush time — see
     /// [`datalib_etl::blob_cas::CasEdgeAccumulator`].
-    cas: CasEdgeAccumulator,
+    pub(super) cas: CasEdgeAccumulator,
     /// In-run dedupe of blob ref ids. For mbox the ref_id is the
     /// `.eml`'s blake3, so identical bodies collapse to one row and
     /// doltlite never sees a conflicting bind pair inside one multi-row
     /// statement.
-    seen_blob_ids: std::collections::HashSet<String>,
+    pub(super) seen_blob_ids: std::collections::HashSet<String>,
+    /// Email id → the blake3 of the message as read, labels header and
+    /// all, for each email in `emails` whose header was cut from its `.eml`.
+    pub(super) as_read: HashMap<String, String>,
+    /// The `.eml` copies this run's edges replaced that the stored `.eml`
+    /// and the header kept on its email make again. Kept across flushes,
+    /// for the session to delete once the run is sealed.
+    pub(super) unneeded: Vec<Unneeded>,
 }
 
 impl PendingBatch {
     fn clear(&mut self) {
         self.emails.clear();
+        self.marks.clear();
+        self.as_read.clear();
         self.cas = CasEdgeAccumulator::new();
         // `seen_blob_ids` deliberately persists across flushes: an
         // identical attachment landing in a later batch should still
@@ -1359,42 +1468,111 @@ impl PendingBatch {
     }
 }
 
-/// Flush one accumulated `PendingBatch` to disk: one entity-pool
-/// transaction (emails + join tables + emails bookkeeping), then the
-/// shared CAS-edge flush ([`CasEdgeAccumulator::flush`]) which does
-/// the CAS `put_many` + `email_blobs` edge upsert + edge bookkeeping.
+/// Flush one accumulated `PendingBatch` to disk: its `.eml` bytes into the
+/// blob store, then one transaction for the emails, their joins, read
+/// marks and `email_blobs` edges.
 async fn flush_batch(
     db: &RawDb,
     batch: &mut PendingBatch,
     summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
+    summary.emails_upserted += write_batch(db, batch, now).await?;
+    Ok(())
+}
+
+/// Write `batch` and empty it; how many emails it held.
+pub(super) async fn write_batch(
+    db: &RawDb,
+    batch: &mut PendingBatch,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<usize> {
     if batch.emails.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
 
-    let mut etx = db.pool().begin().await.context("begin entity tx")?;
-    bulk_insert_emails(&mut etx, &batch.emails).await?;
-    bulk_insert_email_mailboxes(&mut etx, &batch.emails).await?;
-    bulk_insert_email_keywords(&mut etx, &batch.emails).await?;
-    etx.commit().await.context("commit entity tx")?;
+    let edges = store_emls(db, batch).await?;
+    let mut tx = db.pool().begin().await.context("begin entity tx")?;
+    bulk_insert_emails(&mut tx, &batch.emails, now).await?;
+    bulk_insert_email_mailboxes(&mut tx, &batch.emails).await?;
+    bulk_insert_email_keywords(&mut tx, &batch.emails).await?;
+    read_marks::write(&mut tx, &batch.marks).await?;
+    let unneeded = write_eml_edges(&mut tx, edges, &batch.as_read, now).await?;
+    tx.commit().await.context("commit entity tx")?;
+    batch.unneeded.extend(unneeded);
 
-    // CAS bytes + `email_blobs` edges (each carrying the bundle-derived
-    // blake3) + edge bookkeeping, all via the shared primitive.
+    let n = batch.emails.len();
+    batch.clear();
+    Ok(n)
+}
+
+/// The batch's `.eml` bytes into the blob store, and their edges, each
+/// carrying the hash the bytes were stored under.
+async fn store_emls(db: &RawDb, batch: &PendingBatch) -> Result<StoredEdges<EmlBlobRow>> {
     batch
         .cas
-        .flush(db.pool(), db.cas(), |email_id, blob_id, blake3| {
-            EmlBlobRow {
-                id: EmlBlobRow::pk_recipe(email_id, blob_id),
-                email_id: email_id.to_string(),
-                blob_id: blob_id.to_string(),
-                blake3: blake3.map(str::to_string),
-            }
+        .store(db.cas(), |email_id, blob_id, blake3| EmlBlobRow {
+            id: EmlBlobRow::pk_recipe(email_id, blob_id),
+            owner_id: email_id.to_string(),
+            name: blob_id.to_string(),
+            blake3: blake3.map(str::to_string),
         })
-        .await?;
+        .await
+}
 
-    summary.emails_upserted += batch.emails.len();
-    batch.clear();
-    Ok(())
+/// The edges [`store_emls`] made, each its email's one edge, with their
+/// sidecar rows. The edges they replaced whose bytes are the message as
+/// read, labels header and all, come back as no longer needed: the new
+/// edge's bytes and the header the email keeps make them again.
+async fn write_eml_edges(
+    tx: &mut Transaction<'_, Sqlite>,
+    edges: StoredEdges<EmlBlobRow>,
+    as_read: &HashMap<String, String>,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<Vec<Unneeded>> {
+    let rows = edges.rows.clone();
+    flush_cas_edges_in_tx(tx, edges.rows, &edges.errors, now).await?;
+    let mut copies = Vec::new();
+    for row in &rows {
+        let Some(read) = as_read.get(&row.owner_id) else {
+            continue;
+        };
+        let replaced: Vec<String> = sql!(
+            "email.list_replaced_eml_edges_holding",
+            "SELECT name FROM email_blobs INDEXED BY email_blobs_by_owner_id
+              WHERE owner_id = ? AND id != ? AND blake3 = ?"
+        )
+        .query_scalar()
+        .bind(&row.owner_id)
+        .bind(&row.id)
+        .bind(read)
+        .fetch_all(&mut **tx)
+        .await
+        .with_context(|| format!("list the .eml edges {} replaces", row.id))?;
+        copies.extend(replaced.into_iter().map(|key| (key, read.clone())));
+    }
+    drop_superseded_eml_edges_in_tx(tx, &rows).await?;
+    let mut unneeded = Vec::new();
+    for (key, blake3) in copies {
+        let named: bool = sql!(
+            "email.is_eml_key_named",
+            "SELECT EXISTS (SELECT 1 FROM email_blobs INDEXED BY email_blobs_by_name
+                             WHERE name = ?)"
+        )
+        .query_scalar()
+        .bind(&key)
+        .fetch_one(&mut **tx)
+        .await
+        .with_context(|| format!("check whether an edge still names {key}"))?;
+        if !named {
+            unneeded.push(Unneeded {
+                edge: <EmlBlobRow as datalib_etl::bulk::BulkUpsertable>::TABLE.to_string(),
+                key,
+                blake3,
+            });
+        }
+    }
+    Ok(unneeded)
 }
 
 /// [`flush_batch`] for a seed: the email rows and their joins, and the
@@ -1413,23 +1591,16 @@ async fn flush_seed(
         .iter()
         .map(|r| (r.account_id.clone(), r.thread_id.clone()))
         .collect();
+    let edges = store_emls(db, batch).await?;
     let mut tx = db.pool().begin().await.context("begin seed tx")?;
-    bulk_insert_emails(&mut tx, &batch.emails).await?;
+    bulk_insert_emails(&mut tx, &batch.emails, now).await?;
     bulk_insert_email_mailboxes(&mut tx, &batch.emails).await?;
     bulk_insert_email_keywords(&mut tx, &batch.emails).await?;
+    read_marks::write(&mut tx, &batch.marks).await?;
     super::listed::rebuild_threads_in_tx(&mut tx, now, &threads).await?;
+    let unneeded = write_eml_edges(&mut tx, edges, &batch.as_read, now).await?;
     tx.commit().await.context("commit seed tx")?;
-    batch
-        .cas
-        .flush(db.pool(), db.cas(), |email_id, blob_id, blake3| {
-            EmlBlobRow {
-                id: EmlBlobRow::pk_recipe(email_id, blob_id),
-                email_id: email_id.to_string(),
-                blob_id: blob_id.to_string(),
-                blake3: blake3.map(str::to_string),
-            }
-        })
-        .await?;
+    batch.unneeded.extend(unneeded);
     let n = batch.emails.len();
     batch.clear();
     Ok(n)
@@ -1441,8 +1612,8 @@ async fn flush_account_and_lookups(
     account_config: &MboxAccountConfig,
     accumulator: &Accumulator,
     summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.context("begin lookups tx")?;
 
     // Account row: route through `AccountRow::from_mbox_config` and
@@ -1460,7 +1631,7 @@ async fn flush_account_and_lookups(
         account_config.email_address.as_deref(),
         account_config.is_personal.unwrap_or(true),
     );
-    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(&mut tx, &[account_row], &now).await?;
+    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(&mut tx, &[account_row], now).await?;
 
     // Mailboxes.
     let mailbox_specs: Vec<(String, String, Option<&'static str>, String)> = accumulator
@@ -1489,7 +1660,7 @@ async fn flush_account_and_lookups(
         &mut tx,
         "mailboxes",
         mailbox_specs.iter().map(|(id, _, _, _)| id.as_str()),
-        &now,
+        now,
     )
     .await?;
     summary.mailboxes_upserted = mailbox_specs.len();
@@ -1516,7 +1687,7 @@ async fn flush_account_and_lookups(
         &mut tx,
         "threads",
         thread_specs.iter().map(|(id, ..)| id.as_str()),
-        &now,
+        now,
     )
     .await?;
     summary.threads_upserted = thread_specs.len();
@@ -1525,11 +1696,14 @@ async fn flush_account_and_lookups(
     Ok(())
 }
 
-async fn bulk_insert_emails(tx: &mut Transaction<'_, Sqlite>, rows: &[EmailRow]) -> Result<()> {
+async fn bulk_insert_emails(
+    tx: &mut Transaction<'_, Sqlite>,
+    rows: &[EmailRow],
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     // `EmailRow` carries its own `BulkUpsertable` impl; the sidecar is
     // stamped once, since every run reads every file.
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
-    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(tx, rows, &now).await
+    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(tx, rows, now).await
 }
 
 async fn bulk_insert_email_mailboxes(
@@ -1538,20 +1712,17 @@ async fn bulk_insert_email_mailboxes(
 ) -> Result<()> {
     // delete-then-insert: the source-of-truth set for this email
     // comes from this run, not whatever was on disk before.
-    for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from("DELETE FROM email_mailboxes WHERE email_id IN (");
-        push_placeholder_list(&mut sql, chunk.len());
-        sql.push(')');
-        // Audited: static template; the only interpolation is a `?,?,?` run sized
-        // from the chunk length. Every value is bound.
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
-        for r in chunk {
-            q = q.bind(r.id());
-        }
-        q.execute(&mut **tx)
-            .await
-            .context("bulk delete email_mailboxes")?;
-    }
+    let ids = serde_json::to_string(&rows.iter().map(|r| r.id()).collect::<Vec<_>>())?;
+    sql!(
+        "email.mbox.clear_mailboxes_of_emails",
+        "DELETE FROM email_mailboxes INDEXED BY email_mailboxes_by_email \
+         WHERE email_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ids)
+    .execute(&mut **tx)
+    .await
+    .context("bulk delete email_mailboxes")?;
     let mut join_rows: Vec<EmailMailboxRow> = Vec::new();
     for r in rows {
         let id = r.id();
@@ -1569,18 +1740,17 @@ async fn bulk_insert_email_keywords(
     tx: &mut Transaction<'_, Sqlite>,
     rows: &[EmailRow],
 ) -> Result<()> {
-    for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from("DELETE FROM email_keywords WHERE email_id IN (");
-        push_placeholder_list(&mut sql, chunk.len());
-        sql.push(')');
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
-        for r in chunk {
-            q = q.bind(r.id());
-        }
-        q.execute(&mut **tx)
-            .await
-            .context("bulk delete email_keywords")?;
-    }
+    let ids = serde_json::to_string(&rows.iter().map(|r| r.id()).collect::<Vec<_>>())?;
+    sql!(
+        "email.mbox.clear_keywords_of_emails",
+        "DELETE FROM email_keywords INDEXED BY email_keywords_by_email \
+         WHERE email_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ids)
+    .execute(&mut **tx)
+    .await
+    .context("bulk delete email_keywords")?;
     let mut join_rows: Vec<EmailKeywordRow> = Vec::new();
     for r in rows {
         let id = r.id();
@@ -1594,7 +1764,7 @@ async fn bulk_insert_email_keywords(
     Ok(())
 }
 
-async fn bulk_insert_mailboxes(
+pub(super) async fn bulk_insert_mailboxes(
     tx: &mut Transaction<'_, Sqlite>,
     account_id: &str,
     specs: &[(String, String, Option<&'static str>, String)],
@@ -1616,7 +1786,7 @@ async fn bulk_insert_mailboxes(
                 role = COALESCE(excluded.role, mailboxes.role),
                 payload = jsonb(excluded.payload)",
         );
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        let mut q = Sql::dynamic(sql_id!("email.mbox.insert_mailboxes"), sql).query();
         for (id, name, role, payload) in chunk {
             q = q
                 .bind(id)
@@ -1632,7 +1802,7 @@ async fn bulk_insert_mailboxes(
     Ok(())
 }
 
-async fn bulk_insert_threads(
+pub(super) async fn bulk_insert_threads(
     tx: &mut Transaction<'_, Sqlite>,
     account_id: &str,
     specs: &[(String, i64, Option<i64>, String)],
@@ -1653,7 +1823,7 @@ async fn bulk_insert_threads(
                 upstream_email_count = excluded.upstream_email_count,
                 payload = jsonb(excluded.payload)",
         );
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        let mut q = Sql::dynamic(sql_id!("email.mbox.insert_threads"), sql).query();
         for (id, count, upstream, payload) in chunk {
             q = q
                 .bind(id)
@@ -1710,6 +1880,7 @@ mod tests {
     use super::*;
     use datalib_etl::store_handle::RawStoreHandle;
 
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     const TWO_MSG_MBOX: &str = concat!(
         "From 1111@xxx Wed Jun 03 22:30:48 +0000 2026\n",
         "X-GM-THRID: 1111\n",
@@ -1744,10 +1915,33 @@ mod tests {
         (d, path)
     }
 
+    /// A message is held whole in memory, so out of an archive one that
+    /// would not fit ends the read, whether it is one enormous line or many.
+    #[test]
+    fn a_message_past_the_limit_ends_the_read() {
+        let items = |body: String, largest: u64| -> Vec<Result<MboxMessage>> {
+            let (_d, path) = write_tmp_mbox(&body);
+            iter_mbox_messages(open_mbox(&path).unwrap(), largest).collect()
+        };
+        let from = "From 1@xxx Thu Jan 01 00:00:00 +0000 2026\n";
+        let line = format!("{from}{}\n", "x".repeat(99));
+        assert!(items(line.clone(), 100)[0].is_ok(), "exactly the limit");
+        for body in [
+            format!("{from}{}\n", "x".repeat(200)),
+            format!("{from}{}", "x\n".repeat(100)),
+        ] {
+            let got = items(body, 100);
+            assert_eq!(got.len(), 1);
+            let e = got[0].as_ref().err().expect("the read stops").to_string();
+            assert!(e.contains("larger than 100 bytes"), "{e}");
+        }
+        assert!(items(line, u64::MAX)[0].is_ok(), "no limit on a real file");
+    }
+
     #[test]
     fn streaming_iter_yields_each_message() {
         let (_d, path) = write_tmp_mbox(TWO_MSG_MBOX);
-        let msgs: Vec<MboxMessage> = iter_mbox_messages(open_mbox(&path).unwrap())
+        let msgs: Vec<MboxMessage> = iter_mbox_messages(open_mbox(&path).unwrap(), u64::MAX)
             .collect::<Result<Vec<_>>>()
             .unwrap();
         assert_eq!(msgs.len(), 2);
@@ -1784,7 +1978,7 @@ mod tests {
         let body =
             "From 1@x Wed Jun 03 22:30:48 +0000 2026\nSubject: t\n\n>From the desk of...\nbody\n";
         let (_d, path) = write_tmp_mbox(body);
-        let msgs: Vec<Vec<u8>> = iter_mbox_messages(open_mbox(&path).unwrap())
+        let msgs: Vec<Vec<u8>> = iter_mbox_messages(open_mbox(&path).unwrap(), u64::MAX)
             .collect::<Result<Vec<_>>>()
             .unwrap()
             .into_iter()
@@ -1834,27 +2028,75 @@ mod tests {
         // Gmail's id from the `From ` line (1111 = 0x457), not the Message-Id.
         assert_eq!(picard.id, "0000000000000457");
         assert_eq!(picard.thread_id, "0000000000000457");
-        // .eml is in CAS keyed by emails.blob_id. The path goes
-        // emails.blob_id → email_blobs.blake3 → cas_objects.bytes.
-        let blake3: Option<String> =
-            sqlx::query_scalar("SELECT blake3 FROM email_blobs WHERE email_id = ?")
-                .bind(&picard.id)
-                .fetch_one(db.pool())
-                .await
-                .unwrap();
+        // The path to the .eml goes emails.id → email_blobs.blake3 →
+        // cas_objects.bytes.
+        let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE owner_id = ?")
+            .query_scalar()
+            .bind(&picard.id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
         let blake3 = blake3.expect("email_blobs.blake3 set by mbox flush");
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM cas_objects WHERE blake3 = ?)")
-                .bind(&blake3)
-                .fetch_one(db.cas().pool())
-                .await
-                .unwrap();
+        let exists: bool = test_sql!("SELECT EXISTS(SELECT 1 FROM cas_objects WHERE blake3 = ?)")
+            .query_scalar()
+            .bind(&blake3)
+            .fetch_one(db.cas().pool())
+            .await
+            .unwrap();
         assert!(exists);
-        // Unread label suppressed $seen for Picard's message; Riker
-        // (no Unread) gets $seen.
+        // The Unread label leaves Picard's message unread; Riker's (no
+        // Unread) is read. Either way the mark is all there is of it.
+        let riker = emails.iter().find(|e| e.id != picard.id).unwrap();
+        let marks = read_marks::load(db.pool()).await.unwrap();
+        assert_eq!(marks[&picard.id], read_marks::ReadMark::Read(false));
+        assert_eq!(marks[&riker.id], read_marks::ReadMark::Read(true));
         let joins = db.load_email_joins().await.unwrap();
-        assert!(!joins.keywords[&picard.id].iter().any(|k| k == "$seen"));
-        assert!(joins.keywords[&picard.id].iter().any(|k| k == "$flagged"));
+        assert_eq!(joins.keywords[&picard.id], ["$flagged"]);
+        assert!(!joins.keywords.contains_key(&riker.id));
+        // An mbox has no snippet, so the row's line comes from the message.
+        let preview: Option<String> = test_sql!("SELECT preview FROM emails WHERE id = ?")
+            .query_scalar()
+            .bind(&picard.id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            preview.as_deref(),
+            Some("Number One, set a course for Risa.")
+        );
+    }
+
+    /// A Takeout says who is muted in a label, the one place a message
+    /// keeps it. It is a mark, not a keyword of the row.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_takeouts_muted_label_is_a_mark() {
+        let body = TWO_MSG_MBOX.replace("Inbox,Sent", "Inbox,Sent,Muted");
+        let (_d, path) = write_tmp_mbox(&body);
+        let work = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&work.path().join("e.doltlite_db"))
+            .await
+            .unwrap();
+        fetch(FetchOptions {
+            input_path: path,
+            ..FetchOptions::new(db.clone())
+        })
+        .await
+        .unwrap();
+        let muted: Vec<(String, i64)> = test_sql!("SELECT id, muted FROM read_marks ORDER BY id")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            muted,
+            [
+                ("0000000000000457".to_string(), 0),
+                ("00000000000008ae".to_string(), 1),
+            ]
+        );
+        let joins = db.load_email_joins().await.unwrap();
+        assert!(!joins.keywords.values().flatten().any(|k| k == "$muted"));
+        db.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1880,12 +2122,15 @@ mod tests {
             );
             db.close().await;
         }
-        assert!(commits[0].is_some());
-        assert_eq!(
-            commits[1], None,
-            "reading an unchanged folder again changes nothing in the store"
-        );
+        let (first, second) = (commits[0].clone().unwrap(), commits[1].clone().unwrap());
         let db = RawDb::open(&db_path).await.unwrap();
+        assert_eq!(
+            datalib_etl::doltlite_raw::tables_changed(db.pool(), &first, &second)
+                .await
+                .unwrap(),
+            ["sync_runs"],
+            "reading an unchanged mbox again changes nothing but its run's row"
+        );
         assert_eq!(db.load_emails().await.unwrap().len(), 2);
 
         // The second run reads the file again and stores what it read
@@ -1937,7 +2182,8 @@ mod tests {
             assert_eq!(s.emails_upserted, held, "whole_threads={whole_threads}");
             let db = RawDb::open(&db_path).await.unwrap();
             let thread: (i64, Option<i64>) =
-                sqlx::query_as("SELECT email_count, upstream_email_count FROM threads")
+                test_sql!("SELECT email_count, upstream_email_count FROM threads")
+                    .query_as()
                     .fetch_one(db.pool())
                     .await
                     .unwrap();
@@ -2056,11 +2302,13 @@ mod tests {
 
     async fn stored(db_path: &Path) -> (Vec<String>, Vec<String>) {
         let db = RawDb::open(db_path).await.unwrap();
-        let emails = sqlx::query_scalar("SELECT id FROM emails ORDER BY id")
+        let emails = test_sql!("SELECT id FROM emails ORDER BY id")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
-        let threads = sqlx::query_scalar("SELECT id FROM threads ORDER BY id")
+        let threads = test_sql!("SELECT id FROM threads ORDER BY id")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -2232,9 +2480,11 @@ mod tests {
         let accounts_of = |table: &'static str| {
             let pool = db.pool().clone();
             async move {
-                sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
-                    "SELECT DISTINCT account_id FROM {table} ORDER BY account_id"
-                )))
+                Sql::dynamic(
+                    test_sql_id!(),
+                    format!("SELECT DISTINCT account_id FROM {table} ORDER BY account_id"),
+                )
+                .query_scalar::<String>()
                 .fetch_all(&pool)
                 .await
                 .unwrap()
@@ -2243,7 +2493,8 @@ mod tests {
         assert_eq!(accounts_of("emails").await, ["defiant"]);
         assert_eq!(accounts_of("threads").await, ["defiant"]);
         assert_eq!(accounts_of("mailboxes").await, ["defiant"]);
-        let accounts: Vec<String> = sqlx::query_scalar("SELECT id FROM accounts")
+        let accounts: Vec<String> = test_sql!("SELECT id FROM accounts")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -2269,23 +2520,57 @@ mod tests {
         assert_eq!(stored(&db_path).await.0.len(), 2);
     }
 
-    /// A read error can repeat on every read; the stream used to retry it
-    /// forever, and the run with it.
+    /// A folder of `.mbox` files is an export, which anyone can make. A link
+    /// in it named `.mbox` was followed, and the file it pointed at,
+    /// anywhere on the machine, was read as mail.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_link_in_the_folder_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.mbox"), msg_one()).unwrap();
+        std::fs::write(outside.path().join("secret"), msg_two()).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret"), dir.path().join("b.mbox"))
+            .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let db_path = work.path().join("e.doltlite_db");
+        run_once(&db_path, dir.path(), FetchOptions::new).await;
+
+        assert_eq!(stored(&db_path).await.0.len(), 1, "only the folder's own");
+        let db = RawDb::open(&db_path).await.unwrap();
+        let samples: Vec<(String, String)> =
+            test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        db.close().await;
+        assert!(
+            samples.iter().any(|(key, sample)| key == "listing:files"
+                && sample.starts_with("b.mbox: a symbolic link")),
+            "{samples:?}"
+        );
+    }
+
+    /// A read error can repeat on every read; a stream that retried it
+    /// would retry forever, and the run with it.
     #[cfg(unix)]
     #[test]
     fn a_read_error_ends_the_stream() {
         let d = tempfile::tempdir().unwrap();
         // Opening a directory works; reading it does not.
-        let items: Vec<Result<MboxMessage>> = iter_mbox_messages(open_mbox(d.path()).unwrap())
-            .take(3)
-            .collect();
+        let items: Vec<Result<MboxMessage>> =
+            iter_mbox_messages(open_mbox(d.path()).unwrap(), u64::MAX)
+                .take(3)
+                .collect();
         assert_eq!(items.len(), 1);
         assert!(items[0].is_err());
     }
 
     async fn problems(db_path: &Path) -> Vec<(String, String)> {
         let db = RawDb::open(db_path).await.unwrap();
-        let rows = sqlx::query_as("SELECT scope_key, reason FROM problems ORDER BY scope_key")
+        let rows = test_sql!("SELECT scope_key, reason FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -2293,17 +2578,11 @@ mod tests {
         rows
     }
 
-    /// `path` made unreadable, or `None` where the test runs as a user
-    /// that reads it anyway (root, in a container).
     #[cfg(unix)]
-    fn unreadable(path: &Path) -> Option<()> {
+    fn unreadable(path: &Path) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if File::open(path).is_ok() {
-            tracing::info!("skipped: this user reads a mode-000 file");
-            return None;
-        }
-        Some(())
+        assert!(File::open(path).is_err(), "this user reads a mode-000 file");
     }
 
     #[cfg(unix)]
@@ -2338,6 +2617,10 @@ mod tests {
     /// so, and reads it again next time.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_file_that_will_not_open_is_a_row_not_a_failed_run() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.mbox"), TWO_MSG_MBOX).unwrap();
@@ -2355,9 +2638,7 @@ mod tests {
         // The filter widens to take in Worf's drill, which only b.mbox
         // holds.
         let b = dir.path().join("b.mbox");
-        if unreadable(&b).is_none() {
-            return;
-        }
+        unreadable(&b);
         let widened = |db| FetchOptions {
             only_labels: labels(&["Sent", "Archived"]),
             whole_threads: false,
@@ -2411,6 +2692,10 @@ mod tests {
     /// longer holds.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn a_held_back_deletion_happens_once_every_file_reads() {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("a.mbox");
@@ -2424,9 +2709,7 @@ mod tests {
         assert_eq!(stored(&db_path).await.0.len(), 3);
 
         std::fs::write(&a, msg_one()).unwrap();
-        if unreadable(&b).is_none() {
-            return;
-        }
+        unreadable(&b);
         assert_eq!(run().await.emails_removed, 0);
         assert_eq!(
             problems(&db_path)
@@ -2472,6 +2755,10 @@ mod tests {
     /// stay until it reads again.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn an_unchanged_file_that_will_not_read_is_a_row() {
         let dir = tempfile::tempdir().unwrap();
         let b = dir.path().join("b.mbox");
@@ -2482,9 +2769,7 @@ mod tests {
         let run = || run_once(&db_path, dir.path(), FetchOptions::new);
         run().await;
 
-        if unreadable(&b).is_none() {
-            return;
-        }
+        unreadable(&b);
         assert_eq!(run().await.emails_removed, 0);
         assert_eq!(
             problems(&db_path)
@@ -2526,7 +2811,7 @@ mod tests {
             }
         };
         under("enterprise").await;
-        // A file holding nothing holds the prune, and the retirement with it.
+        // A file holding nothing stops the prune, and the retirement with it.
         std::fs::write(dir.path().join("c.mbox"), "").unwrap();
         under("defiant").await;
         std::fs::remove_file(dir.path().join("c.mbox")).unwrap();
@@ -2534,15 +2819,18 @@ mod tests {
 
         let db = RawDb::open(&db_path).await.unwrap();
         for table in ["emails", "threads", "mailboxes"] {
-            let accounts: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT DISTINCT account_id FROM {table} ORDER BY account_id"
-            )))
+            let accounts: Vec<String> = Sql::dynamic(
+                test_sql_id!(),
+                format!("SELECT DISTINCT account_id FROM {table} ORDER BY account_id"),
+            )
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
             assert_eq!(accounts, ["voyager"], "{table}");
         }
-        let accounts: Vec<String> = sqlx::query_scalar("SELECT id FROM accounts ORDER BY id")
+        let accounts: Vec<String> = test_sql!("SELECT id FROM accounts ORDER BY id")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -2742,8 +3030,8 @@ mod tests {
         }
     }
 
-    /// A read that could not use every file vouches for nothing, so the
-    /// next run reads it all again.
+    /// A read that could not use every file writes no stamp, so the next
+    /// run reads it all again.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_read_that_did_not_finish_cleanly_is_read_again() {
         let dir = tempfile::tempdir().unwrap();

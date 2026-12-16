@@ -7,15 +7,13 @@ use std::collections::HashMap;
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::people::account_contact;
 use datalib_etl_chat_common::render::{render_all as cc_render_all, RenderProfile};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, UpstreamRef,
 };
-use datalib_etl_chat_common::TextFormat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
-use datalib_etl_render::html::{escape_md_block, md_link_dest};
+use datalib_etl_render::blocks::{self, typed, Block};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, Inputs};
 use datalib_handle::Handle;
 use serde_json::Value;
@@ -37,25 +35,25 @@ fn profile() -> RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Linkedin,
         source_label: "LinkedIn".to_string(),
-        chat_kind: "LinkedIn Post".to_string(),
-        message_kind: "LinkedIn Post Message".to_string(),
-        reaction_kind: "LinkedIn Post Reaction".to_string(),
+        chat_kind: crate::kinds::LINKEDIN_POST,
+        message_kind: crate::kinds::LINKEDIN_POST_MESSAGE,
+        reaction_kind: crate::kinds::LINKEDIN_POST_REACTION,
         chat_entity_kind: ids::KIND_POST,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     }
 }
 
 pub fn render_posts(
     source: &Source<'_>,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<FeedOutcome> {
     let Source {
         raw_dir,
-        out_dir,
         name: source_id,
-        account,
+        account: _,
         owner,
         account_inputs,
         range,
@@ -96,10 +94,7 @@ pub fn render_posts(
         source_id,
         &shares,
         &comments,
-        Owner {
-            account,
-            handle: owner,
-        },
+        Owner { handle: owner },
         account_inputs,
     );
 
@@ -109,21 +104,20 @@ pub fn render_posts(
     let s = cc_render_all(
         &profile(),
         &chats,
-        out_dir,
         source_id,
+        &datalib_etl::blob_cas::step_of_tree(raw_dir),
         &blobs,
         progress,
         on_doc_complete,
     )?;
-    outcome.buckets.extend(s.buckets);
+    outcome.render_units.extend(s.render_units);
     Ok(outcome)
 }
 
-/// Whose export this is: the `account` label, and the handle every share
-/// and comment is written under.
+/// Whose export this is: the handle every share and comment is written
+/// under.
 #[derive(Clone, Copy, Default)]
 struct Owner<'a> {
-    account: Option<&'a str>,
     handle: Option<&'a Handle>,
 }
 
@@ -193,16 +187,11 @@ fn build_post_chats(
         // isn't in the export when we only have comments on it.
         if let Some((row_id, s)) = thread.share {
             let date = field(s, "Date");
-            let mut body = share_commentary(s).unwrap_or_default();
-            // Append the shared link / media so a link-only repost still
-            // has a non-empty body.
+            let mut body = typed(&share_commentary(s).unwrap_or_default());
+            // The shared link and media too, so a link-only repost still
+            // says something.
             for k in ["SharedUrl", "MediaUrl"] {
-                if let Some(u) = nonempty(field(s, k)) {
-                    if !body.is_empty() {
-                        body.push_str("\n\n");
-                    }
-                    body.push_str(u);
-                }
+                body.extend(typed(field(s, k)));
             }
             items.push(me_item(
                 |at| ids::share(source_id, row_id, at),
@@ -228,7 +217,7 @@ fn build_post_chats(
         crows.sort_by_key(|(_, c)| parse_date_ms(field(c, "Date")));
         for (row_id, c) in crows {
             let date = field(c, "Date");
-            let body = nonempty(field(c, "Message")).unwrap_or("").to_string();
+            let body = typed(field(c, "Message"));
             items.push(me_item(
                 |at| ids::comment(source_id, row_id, at),
                 owner.handle,
@@ -242,27 +231,23 @@ fn build_post_chats(
         let comment_payloads: Vec<&Value> = thread.comments.iter().map(|(_, c)| *c).collect();
         chats.push(NormalizedChat {
             named_after: Vec::new(),
-            contacts: account_contact(source_id, owner.handle.cloned())
-                .into_iter()
-                .collect(),
+            account_handles: owner.handle.cloned().into_iter().collect(),
             inputs: thread.inputs.declared(),
             id: format!("posts:{key}"),
+            containers: Vec::new(),
+            filed_under: Vec::new(),
+            kind: None,
             chat_uuid: post.uuid.clone(),
             display: thread_title(thread.share.map(|(_, s)| s), &comment_payloads),
             title: None,
             author: None,
-            account: owner.account.map(str::to_string),
-            project: None,
             external_id: Some(post.natural_key),
             // Whole-post linkout on the thread header / chat-level row.
             source_url: nonempty(&thread.url).map(str::to_string),
             upstream_account: None,
-            org_uuid: None,
-            org_name: None,
-            buckets: vec![NormalizedDoc {
+            render_units: vec![NormalizedDoc {
                 orphan_reactions: Vec::new(),
-                period_key: "all".to_string(),
-                markdown_uuid: post.uuid,
+                document_uuid: post.uuid,
                 source_ref: None,
                 items,
             }],
@@ -277,26 +262,26 @@ fn me_item(
     mint: impl FnOnce(Option<i64>) -> datalib_id::Identity,
     author_handle: Option<&Handle>,
     date: &str,
-    body: String,
+    mut text: Vec<Block>,
     url: &str,
 ) -> NormalizedChatItem {
-    let mut text = escape_md_block(&body);
     if let Some(u) = nonempty(url) {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str(&format!("[🔗 View on LinkedIn]({})", md_link_dest(u)));
+        let view = blocks::link(u, vec![blocks::text("🔗 View on LinkedIn")]);
+        text.push(Block::Para(vec![view]));
     }
     let mut problems = Vec::new();
     let date_ms = own_stamp_ms(Some(date), "Date", parse_date_ms, &mut problems);
     let id = mint(date_ms);
     NormalizedChatItem {
+        place: None,
+        reply_to: None,
         message_uuid: id.uuid,
         author_handle: author_handle.cloned(),
         author_kind: AuthorKind::Account,
         author_display: ME.to_string(),
         date_ms,
-        text: nonempty(&text).map(str::to_string),
+        date_offset_secs: None,
+        text,
         kind: ItemKind::Text,
         attachments: linkout(url),
         reactions: Vec::new(),
@@ -306,8 +291,10 @@ fn me_item(
         kind_label: None,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
         problems,
@@ -326,12 +313,15 @@ fn post_placeholder(
     };
     let id = ids::post_origin(source_id, key, date_ms);
     NormalizedChatItem {
+        place: None,
+        reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: "LinkedIn".to_string(),
         date_ms,
-        text: None,
+        date_offset_secs: None,
+        text: Vec::new(),
         kind: ItemKind::System,
         attachments: linkout(url),
         reactions: Vec::new(),
@@ -341,8 +331,10 @@ fn post_placeholder(
         kind_label: None,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
         problems: Vec::new(),
@@ -350,7 +342,7 @@ fn post_placeholder(
 }
 
 /// A path-less attachment whose only job is to carry the post URL into
-/// the grid row's `source_url`. The chat renderer draws attachments only
+/// the node's `source_url`. The chat renderer draws attachments only
 /// for attachment-kind items, so this stays invisible in the transcript.
 fn linkout(url: &str) -> Vec<NormalizedAttachment> {
     match nonempty(url) {
@@ -361,6 +353,7 @@ fn linkout(url: &str) -> Vec<NormalizedAttachment> {
             byte_len: None,
             source_url: Some(u.to_string()),
             ref_id: None,
+            key: None,
         }],
         None => Vec::new(),
     }
@@ -515,11 +508,11 @@ mod tests {
             &[],
         );
         assert_eq!(chats.len(), 1, "share + comment on same URN merge");
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(items.len(), 2, "post + one comment");
         // Post opens the thread, oldest-first.
-        assert!(items[0].text.as_deref().unwrap().contains("My post body"));
-        assert!(items[1].text.as_deref().unwrap().contains("Following up"));
+        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("My post body"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).contains("Following up"));
         // Every item carries the linkout in source_url.
         for it in items {
             assert_eq!(
@@ -528,7 +521,7 @@ mod tests {
                 "linkout on every item"
             );
             assert!(
-                it.text.as_deref().unwrap().contains("View on LinkedIn"),
+                datalib_etl_render::blocks::draw(&it.text).contains("View on LinkedIn"),
                 "inline linkout in body"
             );
         }
@@ -551,17 +544,12 @@ mod tests {
             Owner::default(),
             &[],
         );
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(
-            items[0].text.as_deref(),
-            Some(&*format!(
-                "&lt;script&gt;x&lt;/script&gt; &amp; co\n\n[🔗 View on LinkedIn]({ugc})"
-            ))
+            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
+            format!("&lt;script&gt;x&lt;/script&gt; &amp; co\n\n[🔗 View on LinkedIn]({ugc})")
         );
-        assert!(items[1]
-            .text
-            .as_deref()
-            .unwrap()
+        assert!(datalib_etl_render::blocks::draw(&items[1].text)
             .starts_with("\\# &lt;b&gt;co&lt;/b&gt;\n"));
         assert_eq!(chats[0].display, "Post: <script>x</script> & co");
     }
@@ -573,7 +561,6 @@ mod tests {
         let ugc = "https://www.linkedin.com/feed/update/urn%3Ali%3AugcPost%3A1";
         let picard = Handle::email("jlpicard@starfleet.gov").unwrap();
         let owner = Owner {
-            account: Some("jlpicard@starfleet.gov"),
             handle: Some(&picard),
         };
         let chats = build_post_chats(
@@ -583,7 +570,7 @@ mod tests {
             owner,
             &[],
         );
-        for item in &chats[0].buckets[0].items {
+        for item in &chats[0].render_units[0].items {
             assert_eq!(item.author_handle.as_ref(), Some(&picard));
             assert_eq!(item.author_display, "Me");
         }
@@ -600,7 +587,7 @@ mod tests {
             &[],
         );
         assert_eq!(chats.len(), 1);
-        let items = &chats[0].buckets[0].items;
+        let items = &chats[0].render_units[0].items;
         assert_eq!(items.len(), 2, "placeholder + one comment");
         assert!(matches!(items[0].kind, ItemKind::System));
         assert!(items[0]
@@ -609,7 +596,7 @@ mod tests {
             .unwrap()
             .contains("not included in the LinkedIn export"));
         assert_eq!(items[0].attachments[0].source_url.as_deref(), Some(act));
-        assert!(items[1].text.as_deref().unwrap().contains("Great point!"));
+        assert!(datalib_etl_render::blocks::draw(&items[1].text).contains("Great point!"));
         assert_eq!(chats[0].display, "Comment: Great point!");
         assert_eq!(chats[0].source_url.as_deref(), Some(act));
     }

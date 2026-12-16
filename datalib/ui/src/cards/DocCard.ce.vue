@@ -1,20 +1,20 @@
 <script setup lang="ts">
-// Document card: fetches the unified_document_index applet's /chat/{markdownUuid} and renders it via
+// Document card: fetches the unified_grid_and_search_index applet's /doc/{documentUuid} and renders it via
 // ChatBody. Fully determined by its props (which come from the card
 // source, e.g. `documentView("md-uuid", "section-uuid")`):
 // - a title bar that does not scroll (`DocTitleBar`) offers what the
 //   document does as a whole (`documentMenu.ts`); this card runs it;
-// - navigation (edge clicks, inline /chat/<uuid> links) opens a new
-//   card via ctx.host.openCards — never a bus message;
+// - navigation (edge clicks, a `datalib:` name a link carries) opens a new
+//   card via ctx.host.open — never a bus message;
 // - hovering an edge source advertises the destination on the bus
 //   (`edge.hover`); every doc card subscribes and puts a transient
 //   highlight on the target span when the destination is its own doc.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   REMOTE_ALLOW_TABLE,
-  REMOTE_FETCHED_TABLE,
+  healthSnapshot,
   type AllowScope,
-  type ChatResponse,
+  type DocumentResponse,
   type DocProblem,
   type EdgeOut,
   type RemoteAllow,
@@ -22,44 +22,65 @@ import {
 } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import { copyToClipboard } from "@/clipboard";
-import { oneAtATime, subscribeLive } from "@/live";
+import { outsideLink } from "@/outsideLink";
+import { changed, oneAtATime, subscribeLive } from "@/live";
 import ChatBody from "./ChatBody.ce.vue";
 import { absoluteRemote, type RemoteRef } from "./remoteMedia";
-import { renderDocument } from "./renderDocument";
-import FeedbackModal from "@/components/FeedbackModal.vue";
-import {
-  buildContext,
-  capturePreviewSelection,
-  messageAncestor,
-  type FeedbackContext,
-} from "@/feedback/context";
-import { chatUuidFromHref, isBrowserClick, type ClickedLink } from "./chatLink";
+import { bodyOf, renderDocument } from "./renderDocument";
+import { PAGE, holds, withPage } from "./pieceWindow";
+import { isBrowserClick, type ClickedLink } from "./chatLink";
+import { cardOfName } from "@/router/cardOfName";
+import { pathOfLink, routeOfLink } from "@/router/names";
 import { asElement } from "./docFrame";
+import { messageAncestor } from "./chatSections.js";
+import { fetchKeys, fetchMissingFile, missingFileAt, type MissingFile } from "./fetchFile";
 import { openExternal } from "@/externalLinks";
 import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { pushToast } from "@/toasts";
 import { endWait, startWait, type Wait } from "@/telemetry";
 import DocTitleBar from "./DocTitleBar.ce.vue";
 import { sourceSource } from "./cardSources";
-import { documentCopyText, documentTitle, outlinkOf, type DocumentAction } from "./documentMenu";
-import { problemLabel } from "./problems";
-import { TOPIC_EDGE_HOVER, type CardCtx, type EdgeHoverPayload } from "./types";
+import {
+  documentCopyText,
+  documentLink,
+  documentTitle,
+  outlinkOf,
+  type DocumentAction,
+} from "./documentMenu";
+import { problemLabel, severityWord, shownProblems } from "./problems";
+import { ensureFrontend } from "./frontendRegistry";
+import { compileCardSource } from "./cardSource";
+import { photoViewSource } from "./photos";
+import { parsePhoto, writeNode } from "@/uri";
+import { useNodeTitle } from "./nodeChip";
+import { PHOTOS_APP, setApplet } from "@/config/builtinApplets";
+import {
+  TOPIC_CONFIG_WRITTEN,
+  TOPIC_EDGE_HOVER,
+  type CardCtx,
+  type EdgeHoverPayload,
+  type Teardown,
+} from "./types";
 
-const { allowRemote, checkRemote, fetchChat, forgetRemoteAllow } = useApi();
+const {
+  allowRemote,
+  checkKeys,
+  checkRemote,
+  fetchConfig,
+  fetchDocument,
+  fetchDocumentBody,
+  deleteRemoteAllow,
+  saveConfig,
+} = useApi();
 
 const props = defineProps<{
   ctx: CardCtx;
-  // Addresses one rendered `.md` file — the file this card fetches
-  // and displays. Same value the applet's `/chat/{markdown_uuid}` takes.
-  markdownUuid: string | null;
+  // The document this card fetches and displays. Same value the
+  // applet's `/doc/{document_uuid}` takes.
+  documentUuid: string | null;
   // Section uuid inside the doc to highlight and scroll to. Matches
   // the renderer-emitted `data-section-uuid` attributes.
   sectionUuid: string | null;
-  // Read beside a list rather than as a card of its own
-  // (`documentPreview`): its title bar offers to open it as one.
-  preview?: boolean;
-  // Who the list titles it by, which the title bar draws as chips.
-  people?: { handle: string; shownAs: string }[];
 }>();
 
 function docSource(md: string, anchor: string | null): string {
@@ -67,22 +88,24 @@ function docSource(md: string, anchor: string | null): string {
   return `documentView(${args})`;
 }
 
-function openDoc(md: string, anchor: string | null) {
-  props.ctx.host.openCards(docSource(md, anchor));
-}
-
-/// A link clicked in the document frame, which never navigates itself:
-/// another document opens beside this card, a page of this app in a
-/// tab, anything else in the browser the person uses.
-function onFrameLink(link: ClickedLink) {
-  const uuid = chatUuidFromHref(link.href);
-  if (uuid && !link.browserClick) {
-    openDoc(uuid, null);
+/// A link clicked in the document frame, which never navigates itself.
+/// A `datalib:` name (another page, a node) opens its card beside this
+/// one, or its `/name/…` address in a tab when the click asked for one;
+/// a page of this app opens in a tab; anything else in the browser the
+/// person uses.
+async function onFrameLink(link: ClickedLink) {
+  const address = pathOfLink(link.href);
+  if (address && !link.browserClick) {
+    const route = routeOfLink(link.href, null);
+    if ("refused" in route) {
+      pushToast(route.refused);
+      return;
+    }
+    const card = await cardOfName(route.open);
+    if (card) props.ctx.host.open(card);
     return;
   }
-  const url = uuid
-    ? new URL(props.ctx.host.hrefFor(docSource(uuid, null)), location.href).href
-    : link.resolved;
+  const url = address ? new URL(address, location.href).href : link.resolved;
   if (new URL(url).origin === location.origin) window.open(url, "_blank", "noopener");
   else void openExternal(url);
 }
@@ -90,16 +113,16 @@ function onFrameLink(link: ClickedLink) {
 /// A chip asked for everything with its person: a search card on that
 /// query, beside this one.
 function onOpenSearch(q: string) {
-  props.ctx.host.openCards(`searchView(${JSON.stringify({ q })})`);
+  props.ctx.host.open(`searchView(${JSON.stringify({ q })})`);
 }
 
 // Falsy anchor → "whole-doc destination", don't seed a highlight target.
 function edgeSource(edge: EdgeOut): string {
-  return docSource(edge.dst_markdown_uuid, edge.dst_anchor_uuid || null);
+  return docSource(edge.dst_document_uuid, edge.dst_anchor_uuid || null);
 }
 
 function onOpenEdge(edge: EdgeOut) {
-  props.ctx.host.openCards(edgeSource(edge));
+  props.ctx.host.open(edgeSource(edge));
 }
 
 // The doc-level edge list draws real links: a plain click opens the
@@ -112,7 +135,7 @@ function onEdgeLinkClick(ev: MouseEvent, edge: EdgeOut) {
 
 function publishHover(target: { md: string; anchor: string | null } | null) {
   const payload: EdgeHoverPayload = target
-    ? { markdownUuid: target.md, sectionUuid: target.anchor }
+    ? { documentUuid: target.md, sectionUuid: target.anchor }
     : null;
   props.ctx.bus.publish(TOPIC_EDGE_HOVER, payload, {
     from: props.ctx.cardId,
@@ -125,7 +148,7 @@ function onHoverEdge(target: { md: string; anchor: string | null } | null) {
 
 function onDocLevelHover(edge: EdgeOut) {
   publishHover({
-    md: edge.dst_markdown_uuid,
+    md: edge.dst_document_uuid,
     anchor: edge.dst_anchor_uuid || null,
   });
 }
@@ -143,13 +166,13 @@ const hoverAnchor = ref<string | null>(null);
 function isEdgeHoverTarget(p: unknown): p is NonNullable<EdgeHoverPayload> {
   if (!p || typeof p !== "object") return false;
   const o = p as Record<string, unknown>;
-  return typeof o.markdownUuid === "string" && "sectionUuid" in o;
+  return typeof o.documentUuid === "string" && "sectionUuid" in o;
 }
 
 const unsubHover = props.ctx.bus.subscribe(TOPIC_EDGE_HOVER, (payload) => {
   const t = isEdgeHoverTarget(payload) ? payload : null;
   hoverAnchor.value =
-    t && props.markdownUuid && t.markdownUuid === props.markdownUuid ? t.sectionUuid : null;
+    t && props.documentUuid && t.documentUuid === props.documentUuid ? t.sectionUuid : null;
 });
 onBeforeUnmount(unsubHover);
 
@@ -163,24 +186,33 @@ const docLevelOutgoing = computed<EdgeOut[]>(() => {
   return (chat.value.outgoing_edges ?? []).filter((e) => !e.src_anchor_uuid);
 });
 
-const chat = ref<ChatResponse | null>(null);
+const chat = ref<DocumentResponse | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 
 // ── The problems banner: what render could not fully do to this
 // document, above the body, errors first. A line about a record that
 // survived as a section jumps to it; a dropped record has no section,
-// and its line says so instead.
+// and its line says so instead. Past the first few lines the rest are
+// folded away until opened, so a long list leaves the body its room.
 const problems = computed<DocProblem[]>(() => chat.value?.problems ?? []);
 const problemErrors = computed<string[]>(() => chat.value?.errors ?? []);
+const problemsOpen = ref(false);
+const problemLines = computed(() =>
+  shownProblems(problemErrors.value, problems.value, problemsOpen.value),
+);
+const problemsFoldable = computed(() => problemsOpen.value || problemLines.value.hidden > 0);
 /// The section a banner line was clicked for: overrides the card's own
 /// target so the body scrolls and highlights in place rather than
 /// opening a second card.
 const jumpTo = ref<string | null>(null);
 watch(
-  () => props.markdownUuid,
+  () => props.documentUuid,
   () => {
     jumpTo.value = null;
+    problemsOpen.value = false;
+    keysNamed.value = [];
+    keysFetched.value = [];
   },
 );
 
@@ -193,17 +225,22 @@ function onProblemJump(p: DocProblem) {
   });
 }
 
-// ── Remote images. The body's references to other hosts are held back
-// by the sanitizer unless the server says an allow row lets them
-// through (`remoteMedia.ts`): the card renders the body once without
-// mounting it to learn the references, asks `/api/remote_media/check`,
-// and only then shows the document, so the first paint is already the
-// server's answer. The banner says how many are held and from where,
-// offers to let them load — one, a host's worth, this document's,
-// this source's — and names the rows that let the rest load, each
-// deletable. A decision is a row in the server's store; after each
-// write the card asks again and the body re-renders, so nothing here
-// touches the DOM.
+// ── Remote images. The body names a remote image its source keeps by
+// its key, which loads once the source's download has fetched it into
+// its blob store; the sanitizer holds back every other remote reference
+// (`remoteMedia.ts`). The card renders the body once without mounting it
+// to learn the references, asks `/api/remote_media/check` which of the
+// keyed ones an allow row covers and `/api/data/held` which keys hold
+// bytes, and only then shows the document, so the first paint is
+// already the server's answer. The banner says how many are held and
+// from where, offers to let them load — one, a host's worth, this
+// document's, this source's — and names the rows that let the rest
+// load, each deletable. A decision is a row in the server's store; a
+// decision that lets one load opens a sync of that download, and the
+// card asks about the keys again each time a step's state moves until
+// they are held. A remote image the body names only by its URL is one
+// no source keeps; the banner counts it as not shown, with nothing to
+// offer.
 const remoteRefs = ref<RemoteRef[]>([]);
 /// The server's answer: the row covering each reference it lets load,
 /// keyed by the URL as the body wrote it.
@@ -211,38 +248,73 @@ const remoteCovered = ref<Map<string, RemoteAllow>>(new Map());
 const remoteBusy = ref(false);
 const remoteError = ref<string | null>(null);
 
-function contextOf(doc: ChatResponse): RemoteContext {
-  return { document: doc.markdown_uuid, source: doc.source_ref?.id ?? null };
-}
-const remoteContext = computed<RemoteContext>(() =>
-  chat.value ? contextOf(chat.value) : { document: null, source: null },
-);
-
-/// Every remote URL a body references, as written, each once.
-function remoteUrlsOf(doc: ChatResponse): string[] {
-  const seen = new Set<string>();
-  return renderDocument(doc.body)
-    .remote.map((r) => r.url)
-    .filter((u) => !seen.has(u) && (seen.add(u), true));
+function contextOf(doc: DocumentResponse): RemoteContext {
+  return { document: doc.document_uuid, source: doc.source_ref?.id ?? null };
 }
 
-/// A new function per answer, which is what makes the body re-render
-/// under it.
+/// Each once, in order.
+function unique(items: string[]): string[] {
+  return [...new Set(items)];
+}
+
+/// The server's answers about `doc`'s body: the row covering each remote
+/// URL it lets load, and which of the file keys the body names hold bytes.
+async function askAbout(
+  doc: DocumentResponse,
+): Promise<{ covered: Map<string, RemoteAllow>; held: Set<string> }> {
+  const drawn = renderDocument(doc.pieces);
+  keysNamed.value = unique([...keysNamed.value, ...drawn.keys]);
+  const [covered, held] = await Promise.all([
+    checkRemote(contextOf(doc), unique(drawn.remote.flatMap((r) => (r.key ? [r.url] : [])))),
+    checkKeys(unique(drawn.keys)),
+  ]);
+  return { covered, held };
+}
+
+/// The server's answer about the body's file keys: the addresses that
+/// hold bytes. One that does not is drawn as not downloaded, offering
+/// **Fetch this file** (`fetchFile.ts`). The body names a key the same
+/// way held or not, so a fetch that lands is learned by asking again
+/// when the index commits, not from the body.
+const keysHeld = ref<Set<string>>(new Set());
+/// Every key the bodies asked about name, held or not, since the card
+/// opened this document.
+const keysNamed = ref<string[]>([]);
+
+/// Bumped when a decision changes what may load, which makes the body
+/// draw anew under the new answer. A page loaded later adds its own answers
+/// to `remoteCovered` without a bump, so what is drawn stays as it is.
+const remoteDecided = ref(0);
 const remoteAccept = computed(() => {
-  const covered = remoteCovered.value;
-  return (url: string) => covered.has(url);
+  void remoteDecided.value;
+  return (url: string) => remoteCovered.value.has(url);
+});
+const keyHeld = computed(() => {
+  void remoteDecided.value;
+  return (address: string) => keysHeld.value.has(address);
 });
 
-/// One entry per distinct URL.
+/// One entry per distinct URL: the one named by its key, where the body
+/// names it both bare and by its key, since that one can load.
 const remoteUnique = computed<RemoteRef[]>(() => {
-  const seen = new Set<string>();
-  return remoteRefs.value.filter((r) => {
-    if (seen.has(r.url)) return false;
-    seen.add(r.url);
-    return true;
-  });
+  const byUrl = new Map<string, RemoteRef>();
+  for (const r of remoteRefs.value) {
+    const seen = byUrl.get(r.url);
+    if (!seen || (!seen.key && r.key)) byUrl.set(r.url, r);
+  }
+  return [...byUrl.values()];
 });
-const remotePending = computed(() => remoteUnique.value.filter((r) => !r.loaded));
+/// Named by a key its source's download has not fetched, and not let load.
+const remotePending = computed(() =>
+  remoteUnique.value.filter((r) => r.key && !r.loaded && !remoteCovered.value.has(r.url)),
+);
+/// Let load, and named by a key its source's download has not fetched.
+const remoteWaiting = computed(() =>
+  remoteUnique.value.filter((r) => r.key && !r.loaded && remoteCovered.value.has(r.url)),
+);
+const remoteLoaded = computed(() => remoteUnique.value.filter((r) => r.loaded));
+/// Named only by its URL: no source keeps a copy, so it never loads.
+const remoteNotKept = computed(() => remoteUnique.value.filter((r) => !r.key));
 
 /// The hosts still held, most-referenced first.
 const remoteHosts = computed<{ host: string; count: number }[]>(() => {
@@ -291,14 +363,18 @@ function ruleLabel(rule: RemoteAllow): string {
   }
 }
 
-async function remoteWrite(what: () => Promise<unknown>) {
+async function remoteWrite(what: () => Promise<unknown>, thenFetch = false) {
   const doc = chat.value;
   if (!doc || remoteBusy.value) return;
   remoteBusy.value = true;
   remoteError.value = null;
   try {
     await what();
-    remoteCovered.value = await checkRemote(contextOf(doc), remoteUrlsOf(doc));
+    const answers = await askAbout(doc);
+    remoteCovered.value = answers.covered;
+    keysHeld.value = answers.held;
+    remoteDecided.value += 1;
+    if (thenFetch) await fetchKeys(remoteWaiting.value.flatMap((r) => (r.key ? [r.key] : [])));
   } catch (e) {
     remoteError.value = (e as Error).message;
   } finally {
@@ -310,50 +386,29 @@ function allow(scope: AllowScope, key: string | null) {
   if (!key) return;
   // A `url` row names the URL as the server will see it.
   const named = scope === "url" ? absoluteRemote(key) : key;
-  void remoteWrite(() => allowRemote(scope, named));
+  void remoteWrite(() => allowRemote(scope, named), true);
 }
 
-function forget(rule: RemoteAllow) {
-  void remoteWrite(() => forgetRemoteAllow(rule.allow_uuid));
+function deleteAllow(rule: RemoteAllow) {
+  void remoteWrite(() => deleteRemoteAllow(rule.allow_uuid));
 }
 
 function openRemoteTable(url: string, title: string) {
-  props.ctx.host.openCards(`tableView(${JSON.stringify({ url, title })})`);
+  props.ctx.host.open(`tableView(${JSON.stringify({ url, title })})`);
 }
 
-const feedbackOpen = ref(false);
-const feedbackContext = ref<FeedbackContext | null>(null);
-const feedbackSurfaceLabel = ref("");
-
-// Right-click context menu state. We defer building the feedback
-// context until the user actually picks "Feedback…", but the surface
-// kind ('selection' / 'message' / 'conversation') is decided up-front
-// at right-click time so the Copy and Feedback actions agree on what
-// the user was pointing at.
-type PendingTarget =
-  | {
-      kind: "selection";
-      anchor: Element | null;
-      conv: string;
-      sel: ReturnType<typeof capturePreviewSelection>;
-      selectionText: string;
-    }
-  | {
-      kind: "message";
-      anchor: Element | null;
-      conv: string;
-      msgUuid: string;
-      msgIndex: number;
-    }
-  | {
-      kind: "conversation";
-      anchor: Element | null;
-      conv: string;
-    };
+// Right-click in the body: what was pointed at, decided at the click —
+// the selection, else the message under the cursor, else the document —
+// so every action the menu offers acts on the same thing.
+type PointedAt =
+  | { kind: "selection"; text: string }
+  | ({ kind: "file" } & MissingFile)
+  | { kind: "message"; uuid: string }
+  | { kind: "document"; uuid: string };
 
 const ctxMenuVisible = ref(false);
 const ctxMenuPos = ref({ x: 0, y: 0 });
-const ctxTarget = ref<PendingTarget | null>(null);
+const ctxTarget = ref<PointedAt | null>(null);
 
 /// Where a right-click happened: this window, or the document frame —
 /// whose selection it is, and how far its viewport sits from this one.
@@ -361,44 +416,16 @@ type ClickView = { win: Window; dx: number; dy: number };
 
 function onPaneContextMenu(ev: MouseEvent, view: ClickView = { win: window, dx: 0, dy: 0 }) {
   if (!chat.value) return;
-  const conv = chat.value.markdown_uuid;
-  const target = asElement(ev.target);
-
-  // Cascade: active selection > message under cursor > whole-page fallback.
-  // Whichever path we take, we then open our custom context menu instead
-  // of jumping straight into the feedback modal.
-  let pending: PendingTarget;
-  const sel = capturePreviewSelection(view.win);
-  if (sel) {
-    pending = {
-      kind: "selection",
-      anchor: target,
-      conv,
-      sel,
-      selectionText: view.win.getSelection()?.toString() ?? "",
-    };
-  } else {
-    const msgUuid = messageAncestor(target);
-    if (msgUuid) {
-      // The feedback schema's preview_message payload still has a
-      // required `message_index` (see schemas/feedback.schema.json).
-      // The renderer no longer emits `data-msg-index` — `message_uuid`
-      // is the load-bearing field now. Pass 0 until the feedback
-      // schema follow-up drops the index.
-      pending = {
-        kind: "message",
-        anchor: target,
-        conv,
-        msgUuid,
-        msgIndex: 0,
-      };
-    } else {
-      pending = { kind: "conversation", anchor: target, conv };
-    }
-  }
-
+  const selected = view.win.getSelection()?.toString() ?? "";
+  const message = messageAncestor(asElement(ev.target));
+  const missing = missingFileAt(asElement(ev.target));
+  let pointed: PointedAt;
+  if (selected.trim()) pointed = { kind: "selection", text: selected };
+  else if (missing) pointed = { kind: "file", ...missing };
+  else if (message) pointed = { kind: "message", uuid: message };
+  else pointed = { kind: "document", uuid: chat.value.document_uuid };
   ev.preventDefault();
-  ctxTarget.value = pending;
+  ctxTarget.value = pointed;
   ctxMenuPos.value = { x: ev.clientX + view.dx, y: ev.clientY + view.dy };
   ctxMenuVisible.value = true;
 }
@@ -412,16 +439,35 @@ const copyLabel = computed(() => {
   const t = ctxTarget.value;
   if (!t) return "Copy";
   if (t.kind === "selection") return "Copy selected text";
+  if (t.kind === "file") return "Copy file ID";
   if (t.kind === "message") return "Copy message ID";
-  return "Copy conversation ID";
+  return "Copy document ID";
 });
 
 function copyTargetText(): string {
   const t = ctxTarget.value;
   if (!t) return "";
-  if (t.kind === "selection") return t.selectionText;
-  if (t.kind === "message") return t.msgUuid;
-  return t.conv;
+  if (t.kind === "selection") return t.text;
+  if (t.kind === "file") return t.key.ref;
+  return t.uuid;
+}
+
+const fetchableFile = computed(() => {
+  const t = ctxTarget.value;
+  return t?.kind === "file" ? t : null;
+});
+
+async function onFetchFile() {
+  const file = fetchableFile.value;
+  closeCtxMenu();
+  if (!file) return;
+  try {
+    await fetchMissingFile(file.key);
+    keysFetched.value = [...keysFetched.value, file.key.address];
+    pushToast(`Fetching ${file.name}: ${file.key.group} is syncing`, "info");
+  } catch (e) {
+    pushToast(`Could not ask for ${file.name}: ${(e as Error).message}`);
+  }
 }
 
 async function onCopy() {
@@ -432,47 +478,6 @@ async function onCopy() {
   }
   await copyToClipboard(text);
   closeCtxMenu();
-}
-
-function onFeedback() {
-  const t = ctxTarget.value;
-  if (t) feedbackOn(t);
-  closeCtxMenu();
-}
-
-function feedbackOn(t: PendingTarget) {
-  if (t.kind === "selection" && t.sel) {
-    feedbackContext.value = buildContext({
-      surface: "preview_selection",
-      anchor: t.anchor,
-      targetUuids: [t.conv, t.sel.start_message_uuid, t.sel.end_message_uuid].filter(
-        (v, i, a) => a.indexOf(v) === i,
-      ),
-      payload: t.sel,
-    });
-    feedbackSurfaceLabel.value = "Selected text";
-  } else if (t.kind === "message") {
-    feedbackContext.value = buildContext({
-      surface: "preview_message",
-      anchor: t.anchor,
-      targetUuids: [t.conv, t.msgUuid],
-      payload: {
-        conversation_uuid: t.conv,
-        message_uuid: t.msgUuid,
-        message_index: t.msgIndex,
-      },
-    });
-    feedbackSurfaceLabel.value = "Chat message";
-  } else {
-    feedbackContext.value = buildContext({
-      surface: "page_header",
-      anchor: t.anchor,
-      targetUuids: [t.conv],
-      payload: { entity_kind: "conversation", entity_uuid: t.conv },
-    });
-    feedbackSurfaceLabel.value = "Conversation";
-  }
-  feedbackOpen.value = true;
 }
 
 // ── The title bar's buttons and menu (`documentMenu.ts`).
@@ -486,10 +491,9 @@ async function copy(text: string, what = text) {
 async function onDocAction(id: DocumentAction) {
   const doc = chat.value;
   if (!doc) return;
-  const target = outlinkOf(doc, { preview: !!props.preview, revealLabel })?.target ?? null;
+  const root = healthSnapshot()?.root ?? null;
+  const target = outlinkOf(doc, { revealLabel, root })?.target ?? null;
   switch (id) {
-    case "open-card":
-      return openDoc(doc.markdown_uuid, props.sectionUuid);
     case "open-url":
       if (target) await openExternal(target);
       return;
@@ -501,18 +505,18 @@ async function onDocAction(id: DocumentAction) {
       if (target) await copy(target);
       return;
     case "open-source":
-      if (doc.source_ref) props.ctx.host.openCards(sourceSource({ group: doc.source_ref.id }));
+      if (doc.source_ref) props.ctx.host.open(sourceSource({ group: doc.source_ref.id }));
       return;
+    case "copy-link":
+      return copy(outsideLink(documentLink(doc)), "the link");
     case "copy-id":
-      return copy(doc.markdown_uuid);
+      return copy(doc.document_uuid);
     case "copy-name":
-      return copy(documentTitle(doc));
+      return copy(docTitle.value);
     case "copy-both":
-      return copy(documentCopyText(doc));
+      return copy(documentCopyText(doc, docTitle.value));
     case "copy-markdown":
-      return copy(doc.body, "the Markdown");
-    case "feedback":
-      return feedbackOn({ kind: "conversation", anchor: cardEl.value, conv: doc.markdown_uuid });
+      return copy(await fetchDocumentBody(doc.document_uuid), "the Markdown");
   }
 }
 
@@ -526,19 +530,37 @@ function shown(outcome: "shown" | "failed", more = {}) {
   endWait("doc_shown", wait, {
     card: props.ctx.cardId,
     card_type: props.ctx.cardType,
-    preview: props.preview ?? false,
     outcome,
     ...more,
   });
   wait = null;
 }
 
+/// The page of `uuid` that holds item `at`, else its first page. An item
+/// the document draws inside another's piece (a reaction) has no page of
+/// its own, so the document comes whole for it.
+async function windowOf(uuid: string, at: string | null): Promise<DocumentResponse> {
+  const doc = await fetchDocument(uuid, at ? { limit: PAGE, at } : { limit: PAGE });
+  const partial = doc.before != null || doc.after != null;
+  return at && partial && !holds(doc.pieces, at) ? fetchDocument(uuid) : doc;
+}
+
+/// Show `doc` in place of what is shown, under the server's answer about
+/// its remote media.
+async function showWindow(doc: DocumentResponse) {
+  const answers = await askAbout(doc);
+  remoteCovered.value = answers.covered;
+  keysHeld.value = answers.held;
+  remoteDecided.value += 1;
+  chat.value = doc;
+}
+
 watch(
-  // One UUID per rendered file — when `markdownUuid` changes, refetch
+  // One UUID per rendered file — when `documentUuid` changes, refetch
   // the file. No row-uuid disambiguation needed: provider-specific
   // sharding (beeper's per-period files) is already encoded in the
-  // markdown_uuid the parent passes.
-  () => props.markdownUuid,
+  // document_uuid the parent passes.
+  () => props.documentUuid,
   async (uuid) => {
     if (!uuid) {
       chat.value = null;
@@ -555,9 +577,7 @@ watch(
       // render is already under it: a placeholder that then vanished
       // would read as a flicker, and a held image that then loaded as
       // a leak.
-      const doc = await fetchChat(uuid);
-      remoteCovered.value = await checkRemote(contextOf(doc), remoteUrlsOf(doc));
-      chat.value = doc;
+      await showWindow(await windowOf(uuid, props.sectionUuid));
     } catch (e) {
       error.value = (e as Error).message;
       shown("failed");
@@ -568,33 +588,119 @@ watch(
   { immediate: true },
 );
 
+// A message the window does not hold (another row of the same document,
+// a problem's jump) loads the page around it.
+watch(
+  () => jumpTo.value ?? props.sectionUuid,
+  async (at) => {
+    const uuid = props.documentUuid;
+    const doc = chat.value;
+    if (!uuid || !doc || !at || loading.value || holds(doc.pieces, at)) return;
+    try {
+      const page = await windowOf(uuid, at);
+      if (uuid === props.documentUuid) await showWindow(page);
+    } catch (e) {
+      if (uuid === props.documentUuid) error.value = (e as Error).message;
+    }
+  },
+);
+
+// The page above or below what is shown, when the reader nears that end.
+// A page read at another version of the document would not line up with
+// what is shown, so the window is read again instead.
+let paging = false;
+async function onNeedMore(where: "above" | "below") {
+  const uuid = props.documentUuid;
+  const doc = chat.value;
+  const cursor = where === "above" ? doc?.before : doc?.after;
+  if (!uuid || !doc || cursor == null || paging || loading.value) return;
+  paging = true;
+  try {
+    const page = await fetchDocument(
+      uuid,
+      where === "above" ? { limit: PAGE, before: cursor } : { limit: PAGE, after: cursor },
+    );
+    if (uuid !== props.documentUuid || chat.value !== doc) return;
+    if (page.version !== doc.version) {
+      await showWindow(await windowOf(uuid, jumpTo.value ?? props.sectionUuid));
+      return;
+    }
+    const answers = await askAbout(page);
+    if (uuid !== props.documentUuid || chat.value !== doc) return;
+    remoteCovered.value = new Map([...remoteCovered.value, ...answers.covered]);
+    keysHeld.value = new Set([...keysHeld.value, ...answers.held]);
+    chat.value = withPage(doc, page, where);
+  } catch (e) {
+    if (uuid === props.documentUuid) error.value = (e as Error).message;
+  } finally {
+    paging = false;
+  }
+}
+
 // The body and the problems banner are both read from the index, so an
-// open card asks again when the index commits. It redraws only when the
-// answer differs: every source's commit moves the index, and a redraw
-// for nothing would throw away the reader's place.
+// open card asks again when the index commits, for the window it shows.
+// It redraws only when the answer differs: every source's commit moves the
+// index, and a redraw for nothing would throw away the reader's place; a
+// banner that changed over the same pieces keeps them as they are drawn.
 const cardEl = ref<HTMLElement | null>(null);
 const refresh = oneAtATime(async () => {
-  const uuid = props.markdownUuid;
-  if (!uuid || !chat.value || loading.value) return;
+  const uuid = props.documentUuid;
+  const was = chat.value;
+  if (!uuid || !was || loading.value) return;
   try {
-    const doc = await fetchChat(uuid);
-    if (uuid !== props.markdownUuid) return;
+    const limit = Math.min(Math.max(PAGE, was.pieces.length), 1000);
+    const partial = was.before != null || was.after != null;
+    const doc = await fetchDocument(
+      uuid,
+      partial ? { limit, ...(was.before != null ? { after: was.before } : {}) } : undefined,
+    );
+    if (uuid !== props.documentUuid || chat.value !== was) return;
     error.value = null;
-    if (JSON.stringify(doc) === JSON.stringify(chat.value)) return;
-    const covered = await checkRemote(contextOf(doc), remoteUrlsOf(doc));
-    if (uuid !== props.markdownUuid) return;
-    remoteCovered.value = covered;
+    if (JSON.stringify(doc.pieces) === JSON.stringify(was.pieces)) {
+      if (JSON.stringify(doc) !== JSON.stringify(was)) chat.value = { ...doc, pieces: was.pieces };
+      await askKeysAgain(uuid, chat.value);
+      return;
+    }
+    const answers = await askAbout(doc);
+    if (uuid !== props.documentUuid || chat.value !== was) return;
+    remoteCovered.value = answers.covered;
+    keysHeld.value = answers.held;
+    remoteDecided.value += 1;
     chat.value = doc;
   } catch (e) {
-    if (uuid === props.markdownUuid) error.value = (e as Error).message;
+    if (uuid === props.documentUuid) error.value = (e as Error).message;
   }
 });
+/// The keys a download was asked to fetch and has not yet: the remote
+/// images let load, and the files fetched from this card.
+const keysFetched = ref<string[]>([]);
+const keysAwaited = computed(() =>
+  [...remoteWaiting.value.flatMap((r) => (r.key ? [r.key] : [])), ...keysFetched.value].filter(
+    (k) => !keysHeld.value.has(k),
+  ),
+);
+
+/// Asks again about the keys the body names but are not held, and draws
+/// the body anew if one has landed since.
+async function askKeysAgain(uuid: string, was: DocumentResponse | null) {
+  const unheld = keysNamed.value.filter((k) => !keysHeld.value.has(k));
+  if (unheld.length === 0) return;
+  const landed = await checkKeys(unheld);
+  if (landed.size === 0 || uuid !== props.documentUuid || chat.value !== was) return;
+  keysHeld.value = new Set([...keysHeld.value, ...landed]);
+  remoteDecided.value += 1;
+}
+
 let unsubscribeLive: (() => void) | null = null;
 onMounted(() => {
   unsubscribeLive = subscribeLive(
     {
       root: (e) => {
         if (e.kind === "index_changed") refresh();
+        // A download that fetched a key moves no document, so no index.
+        else if (changed(e, "dag") && keysAwaited.value.length > 0 && props.documentUuid) {
+          void askKeysAgain(props.documentUuid, chat.value);
+        }
       },
       resync: refresh,
     },
@@ -603,11 +709,90 @@ onMounted(() => {
 });
 onBeforeUnmount(() => unsubscribeLive?.());
 
+const photoId = computed(() => (chat.value?.image ? parsePhoto(chat.value.image) : null));
+
+// A photo has no page: its body is the view of the applet that serves
+// photos, drawn here under the title bar from that applet's routes,
+// inside a shadow root of its own.
+const frontendLoaded = ref(false);
+watch(
+  photoId,
+  (id) => {
+    if (id) void ensureFrontend().finally(() => (frontendLoaded.value = true));
+  },
+  { immediate: true },
+);
+const photoSource = computed(() => (photoId.value ? photoViewSource(photoId.value) : null));
+const photoEl = ref<HTMLDivElement | null>(null);
+let photoTeardown: Teardown | null = null;
+/// Counts the draws, so a view that compiles after the next is never drawn.
+let photoDraws = 0;
+watch(
+  [photoSource, photoEl],
+  async ([source, el]) => {
+    const draw = ++photoDraws;
+    photoTeardown?.();
+    photoTeardown = null;
+    if (!source || !el) return;
+    try {
+      const { render } = await compileCardSource(source);
+      if (draw !== photoDraws) return;
+      const root = el.shadowRoot ?? el.attachShadow({ mode: "open" });
+      root.replaceChildren();
+      photoTeardown = render(root, {
+        cardId: `${props.ctx.cardId}:photo`,
+        cardType: "documentView",
+        initialState: "",
+        setTitle: () => {},
+        setHelp: () => {},
+        bus: props.ctx.bus,
+        host: { ...props.ctx.host, setState: () => {}, setSource: () => {}, close: () => {} },
+      });
+      shown("shown");
+    } catch (e) {
+      if (draw !== photoDraws) return;
+      error.value = (e as Error).message;
+      shown("failed");
+    }
+  },
+  { flush: "post" },
+);
+onBeforeUnmount(() => photoTeardown?.());
+
+// Until an applet serves photos, a photo offers to add one; the view
+// above draws as soon as its frontend says it serves them.
+const photosAppletState = ref<"idle" | "adding" | "added">("idle");
+const photosAppletError = ref<string | null>(null);
+
+async function addPhotosApplet() {
+  photosAppletState.value = "adding";
+  photosAppletError.value = null;
+  try {
+    const cfg = await fetchConfig();
+    if (!cfg.exists) throw new Error("This library has no config.toml to add it to.");
+    const res = await saveConfig(setApplet(cfg.text, PHOTOS_APP, true));
+    if (!res.ok) throw new Error(res.error ?? "config.toml refused the photos applet.");
+    props.ctx.bus.publish(TOPIC_CONFIG_WRITTEN, null);
+    photosAppletState.value = "added";
+    await ensureFrontend();
+  } catch (e) {
+    photosAppletState.value = "idle";
+    photosAppletError.value = (e as Error).message;
+  }
+}
+
+// What the document is called, as its chip is wherever it is drawn: a
+// conversation named after its people by what each is called now.
+const { title: docTitle, named: titlePeople } = useNodeTitle(
+  () => (chat.value ? writeNode(chat.value.document_uuid) : null),
+  () => (chat.value ? documentTitle(chat.value) : ""),
+);
+
 // Chrome title: generic while nothing is loaded (the uuid means
 // nothing to a human), the document's own name once the fetch lands.
 watch(
-  () => chat.value?.name,
-  (name) => props.ctx.setTitle(name || "Document"),
+  () => (chat.value ? docTitle.value : null),
+  (title) => props.ctx.setTitle(title || "Document"),
   { immediate: true },
 );
 </script>
@@ -616,35 +801,34 @@ watch(
   <section
     ref="cardEl"
     class="chat-preview"
-    :data-markdown-uuid="chat?.markdown_uuid ?? null"
+    :data-document-uuid="chat?.document_uuid ?? null"
     @contextmenu="onPaneContextMenu"
   >
     <DocTitleBar
       v-if="chat"
       :doc="chat"
-      :preview="!!preview"
+      :title="docTitle"
       :reveal-label="revealLabel"
-      :people="people ?? []"
       @act="onDocAction"
     />
     <div class="doc-scroll">
-      <p v-if="!markdownUuid" class="empty">Select a row to preview the conversation.</p>
+      <p v-if="!documentUuid" class="empty">Select a row to preview the conversation.</p>
       <p v-else-if="loading && !chat" class="empty">loading…</p>
       <p v-else-if="error" class="error">error: {{ error }}</p>
       <template v-else-if="chat">
         <ul v-if="problems.length || problemErrors.length" class="problems">
-          <li v-for="e in problemErrors" :key="e" class="problem problem-error">
+          <li v-for="e in problemLines.errors" :key="e" class="problem problem-error">
             <span class="problem-severity">error</span>
             <span class="problem-text">{{ e }}</span>
           </li>
           <li
-            v-for="p in problems"
+            v-for="p in problemLines.problems"
             :key="p.problem_uuid"
-            :class="['problem', `problem-${p.severity}`]"
+            :class="['problem', `problem-${p.severity}`, { 'problem-muted': p.muted }]"
             :data-problem-uuid="p.problem_uuid"
             :title="`${p.stage}: ${p.reason}, first seen ${p.first_seen_at_utc}`"
           >
-            <span class="problem-severity">{{ p.severity }}</span>
+            <span class="problem-severity">{{ severityWord(p.severity) }}</span>
             <span class="problem-text">
               <a
                 v-if="p.item_uuid"
@@ -656,6 +840,19 @@ watch(
               <template v-else>{{ problemLabel(p) }}</template>
               <code v-if="p.sample" class="problem-sample">{{ p.sample }}</code>
             </span>
+            <span v-if="p.muted" class="problem-muted-tag" title="Muted: it counts toward nothing"
+              >muted</span
+            >
+          </li>
+          <li v-if="problemsFoldable" class="problem problem-fold">
+            <button
+              type="button"
+              class="problem-fold-button"
+              :aria-expanded="problemsOpen"
+              @click="problemsOpen = !problemsOpen"
+            >
+              {{ problemsOpen ? "Show fewer" : `Show ${problemLines.hidden} more` }}
+            </button>
           </li>
         </ul>
         <div
@@ -687,7 +884,7 @@ watch(
                 class="remote-action remote-load-all"
                 :disabled="remoteBusy"
                 title="Load everything in this document"
-                @click="allow('document', chat.markdown_uuid)"
+                @click="allow('document', chat.document_uuid)"
               >
                 Load all
               </button>
@@ -703,8 +900,18 @@ watch(
               </button>
             </span>
           </template>
-          <span v-else class="remote-banner-text">
-            {{ remoteNoun(remoteUnique.length).replace(/^remote/, "Remote") }} loaded.
+          <span v-else-if="remoteWaiting.length" class="remote-banner-text remote-banner-waiting">
+            <strong>{{ remoteWaiting.length }}</strong> {{ remoteNoun(remoteWaiting.length) }} let
+            load — they show once {{ chat.source_ref?.label ?? "this source" }}'s next download has
+            fetched them.
+          </span>
+          <span v-else-if="remoteLoaded.length" class="remote-banner-text">
+            {{ remoteNoun(remoteLoaded.length).replace(/^remote/, "Remote") }} loaded.
+          </span>
+          <span v-if="remoteNotKept.length" class="remote-banner-text remote-banner-not-kept">
+            <strong>{{ remoteNotKept.length }}</strong> {{ remoteNoun(remoteNotKept.length) }} not
+            shown — {{ chat.source_ref?.label ?? "this source" }} keeps no copy of
+            {{ remoteNotKept.length === 1 ? "it" : "them" }}.
           </span>
           <span v-if="remoteRules.length" class="remote-banner-rules">
             <span class="remote-rules-label">Let through by</span>
@@ -715,7 +922,7 @@ watch(
                 class="remote-rule-forget"
                 :disabled="remoteBusy"
                 :title="`Forget this rule (allowed ${rule.created_at_utc})`"
-                @click="forget(rule)"
+                @click="deleteAllow(rule)"
               >
                 ✕
               </button>
@@ -724,12 +931,6 @@ watch(
           <span class="remote-banner-links">
             <a href="#" @click.prevent="openRemoteTable(REMOTE_ALLOW_TABLE, 'Remote media rules')"
               >all rules</a
-            >
-            ·
-            <a
-              href="#"
-              @click.prevent="openRemoteTable(REMOTE_FETCHED_TABLE, 'Remote media fetched')"
-              >fetched</a
             >
           </span>
           <span v-if="remoteError" class="remote-banner-error">{{ remoteError }}</span>
@@ -752,43 +953,62 @@ watch(
               @click="onEdgeLinkClick($event, e)"
               @mouseenter="onDocLevelHover(e)"
               @mouseleave="onDocLevelLeave"
-              :title="e.dst_title ?? e.dst_markdown_uuid"
-              >{{ e.label || e.dst_title || e.dst_markdown_uuid }}</a
+              :title="e.dst_title ?? e.dst_document_uuid"
+              >{{ e.label || e.dst_title || e.dst_document_uuid }}</a
             >
             <span v-if="e.label && e.dst_title && e.label !== e.dst_title" class="edge-dst-title"
               >({{ e.dst_title }})</span
             >
           </li>
         </ul>
-        <div class="doc-body">
+        <div v-if="photoId" class="photo-body">
+          <p v-if="frontendLoaded && !photoSource" class="empty photo-applet-missing">
+            <template v-if="photosAppletState === 'added'">
+              Added the photos applet. The photo shows here once it has started.
+            </template>
+            <template v-else>
+              This is a photo. Add the photos applet to the config to see it.
+              <button
+                type="button"
+                class="remote-action"
+                :disabled="photosAppletState === 'adding'"
+                @click="addPhotosApplet"
+              >
+                Add the photos applet
+              </button>
+            </template>
+            <span v-if="photosAppletError" class="remote-banner-error">{{
+              photosAppletError
+            }}</span>
+          </p>
+          <div v-else ref="photoEl" data-testid="photo-view" />
+        </div>
+        <div v-else class="doc-body">
           <ChatBody
-            :body="chat.body"
-            :markdown-uuid="chat.markdown_uuid"
+            :pieces="chat.pieces"
+            :document-uuid="chat.document_uuid"
+            :doc-title="docTitle"
+            :title-people="titlePeople"
             :selected-section-uuid="jumpTo ?? sectionUuid"
             :outgoing-edges="chat.outgoing_edges"
             :hover-anchor-uuid="hoverAnchor"
             @open-edge="onOpenEdge"
             @hover-edge="onHoverEdge"
-            @painted="shown('shown', { bytes: chat.body.length })"
+            @painted="shown('shown', { bytes: bodyOf(chat).length })"
+            @need-more="onNeedMore"
             :remote-accept="remoteAccept"
-            :remote-context="remoteContext"
+            :key-held="keyHeld"
             :source-id="chat.source_ref?.id ?? null"
             @remote-media="remoteRefs = $event"
             @remote-load="allow('url', $event)"
             @frame-link="onFrameLink"
             @frame-contextmenu="onPaneContextMenu"
             @open-search="onOpenSearch"
-            @open-card="props.ctx.host.openCards($event)"
+            @open-card="props.ctx.host.open($event)"
           />
         </div>
       </template>
     </div>
-    <FeedbackModal
-      :open="feedbackOpen"
-      :surface-label="feedbackSurfaceLabel"
-      :context="feedbackContext"
-      @close="feedbackOpen = false"
-    />
     <div
       v-if="ctxMenuVisible"
       class="ctx-overlay"
@@ -800,9 +1020,8 @@ watch(
         :style="{ top: ctxMenuPos.y + 'px', left: ctxMenuPos.x + 'px' }"
         @click.stop
       >
+        <div v-if="fetchableFile" class="ctx-item" @click="onFetchFile">Fetch this file</div>
         <div class="ctx-item" @click="onCopy">{{ copyLabel }}</div>
-        <div class="ctx-divider" />
-        <div class="ctx-item" @click="onFeedback">Feedback…</div>
       </div>
     </div>
   </section>
@@ -843,6 +1062,11 @@ watch(
   min-height: 70%;
   /* The frame pads its own body. */
   margin: 0 -1rem -0.75rem;
+}
+/* A photo's body is as tall as its applet draws it, and the column
+   scrolls past it as it does past a long page. */
+.photo-body {
+  padding-top: 0.75rem;
 }
 .doc-scroll > .empty,
 .doc-scroll > .error {
@@ -897,6 +1121,28 @@ watch(
 .problem-text {
   flex: 1 1 auto;
   min-width: 0;
+}
+/* Muted from the problems grid: still listed, faded. */
+.problem-muted {
+  opacity: 0.6;
+}
+.problem-muted-tag {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  color: var(--datalib-muted);
+}
+.problem-fold-button {
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 0;
+  color: var(--datalib-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.problem-fold-button:hover {
+  color: inherit;
 }
 .problem-jump {
   color: inherit;
@@ -1016,6 +1262,13 @@ watch(
 .remote-banner-error {
   color: var(--datalib-error-fg);
 }
+.photo-applet-missing .remote-action {
+  margin-left: 0.4rem;
+}
+.photo-applet-missing .remote-banner-error {
+  display: block;
+  margin-top: 0.4rem;
+}
 .outgoing-edges {
   /* The doc-level outgoing edges list sits above the rendered body
      and below the meta line. List markers off so the leading arrow
@@ -1081,10 +1334,5 @@ watch(
 }
 .ctx-item:hover {
   background: var(--datalib-accent, #eee);
-}
-.ctx-divider {
-  height: 1px;
-  background: var(--datalib-border, #ccc);
-  margin: 4px 0;
 }
 </style>

@@ -6,9 +6,14 @@ use datalib_time::{IsoOffsetTimestamp, RecordStampPrecision};
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Slack;
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
+pub const KIND_WORKSPACE: &str = "workspace";
+pub const KIND_DMS: &str = "dms";
+pub const KIND_CHANNEL: &str = "channel";
 pub const KIND_THREAD: &str = "thread";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_REACTION: &str = "reaction";
+pub const KIND_PEOPLE: &str = "people";
+pub const KIND_USER: &str = "user";
 
 /// A `ts` as microseconds since the epoch, so two of them order exactly.
 pub fn ts_micros(ts: &str) -> Option<i64> {
@@ -18,10 +23,10 @@ pub fn ts_micros(ts: &str) -> Option<i64> {
     secs.checked_mul(1_000_000)?.checked_add(micros)
 }
 
-/// Whether the message at `ts` came after a `last_read` mark, i.e. is
-/// unread. `false` when either will not parse: an unknown is not unread.
-pub fn after_mark(ts: &str, last_read: &str) -> bool {
-    matches!((ts_micros(ts), ts_micros(last_read)), (Some(t), Some(r)) if t > r)
+/// Two `ts`es in time order, as a decimal; `None` when either will not
+/// parse. The order `datalib_etl_chat_common::unread::is_unread` asks for.
+pub fn ts_order(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    Some(ts_micros(a)?.cmp(&ts_micros(b)?))
 }
 
 /// Parse a Slack `ts` — unix seconds with a fractional part, always UTC
@@ -58,6 +63,43 @@ pub fn ts_to_ms(ts: &str) -> Option<i64> {
 /// else has to agree with it. A thread's id carries none: its row's
 /// stamp is derived from its items.
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
+
+pub fn workspace(source_id: &str, team_id: &str) -> Identity {
+    IDS.mint_in(
+        source_id,
+        team_id,
+        KIND_WORKSPACE,
+        team_id.to_string(),
+        None,
+    )
+}
+
+/// The node every DM and group DM of a workspace sits under. Slack has no
+/// record for it, so it is keyed on the workspace.
+pub fn dms(source_id: &str, team_id: &str) -> Identity {
+    IDS.mint_in(source_id, team_id, KIND_DMS, team_id.to_string(), None)
+}
+
+/// The place a workspace's people are filed under. Slack has no record
+/// for it, so it is keyed on the workspace.
+pub fn people(source_id: &str, team_id: &str) -> Identity {
+    IDS.mint_in(source_id, team_id, KIND_PEOPLE, team_id.to_string(), None)
+}
+
+/// A person's card, by the key it records: their `slack:` handle.
+pub fn user(source_id: &str, team_id: &str, handle: &str) -> Identity {
+    IDS.mint_in(source_id, team_id, KIND_USER, handle.to_string(), None)
+}
+
+pub fn channel(source_id: &str, team_id: &str, channel_id: &str) -> Identity {
+    IDS.mint_in(
+        source_id,
+        team_id,
+        KIND_CHANNEL,
+        channel_id.to_string(),
+        None,
+    )
+}
 
 pub fn thread(source_id: &str, team_id: &str, channel_id: &str, thread_ts: &str) -> Identity {
     IDS.mint_in(
@@ -126,6 +168,11 @@ mod tests {
     #[test]
     fn natural_key_regenerates_the_uuid() {
         for (team, got) in [
+            ("T1", workspace("src", "T1")),
+            ("T1", dms("src", "T1")),
+            ("T1", people("src", "T1")),
+            ("T1", user("src", "T1", "slack:T1/U1")),
+            ("T1", channel("src", "T1", "C1")),
             ("T1", thread("src", "T1", "C1", "1.1")),
             ("T1", message("src", "T1", "C1", "1.1")),
             ("T1", reaction("src", "T1", "C1", "1.1", "wave", "U1")),

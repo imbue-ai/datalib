@@ -1,18 +1,26 @@
-//! Raw-store schema for the email provider. One schema for both download
-//! modes — mbox synthesizes a JMAP-shaped envelope so the two are identical
-//! from here on.
+//! Raw-store schema for the email provider. One schema for every download
+//! mode — the mbox, Gmail API and Apple Mail modes synthesize a JMAP-shaped
+//! envelope, so all four are identical from here on.
 //!
 //! The `.eml` in the CAS is the canonical body; everything here is metadata
 //! around it, and there is deliberately no `email_attachments` table. What
-//! each table holds, and why the `.eml` hash lives on `email_blobs` rather
-//! than on `emails`, is in this provider's INGEST.md.
+//! each table holds is in `docs/user/sources/email.md` §"The raw store";
+//! why the `.eml` hash lives on `email_blobs` rather than on `emails` is
+//! in this provider's INGEST.md.
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
+use std::borrow::Cow;
+use std::path::Path;
+
+use anyhow::Context as _;
+use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _};
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
+use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, RawTable};
 use serde_json::Value;
+use sqlx::SqliteConnection;
 
 use super::labels;
+use datalib_sql::{sql, sql_id, Sql};
 
 /// Entity tables — what `dolt diff` should see across re-fetches.
 /// Each gets a paired `<table>_bookkeeping` sidecar. `email_blobs` is
@@ -27,18 +35,13 @@ pub const DATA_TABLES: &[&str] = &[
     "threads",
     "emails",
     "email_blobs",
+    REMOTE_MEDIA,
     super::listed::LISTED,
 ];
 
-/// Many-to-many join tables. Not in [`DATA_TABLES`] because they're
-/// refreshed delete-then-insert per parent email upsert; per-row
-/// retry state would be noise. `RawDb::reset` truncates them
-/// alongside [`DATA_TABLES`].
-pub const JOIN_TABLES: &[&str] = &["email_mailboxes", "email_keywords"];
-
-/// `blobs.kind` discriminator for the RFC5322 `.eml` source of an
-/// email, stored in the shared `blobs` table keyed by JMAP
-/// `Email.blobId` (or `sha256(eml_bytes)` for Mbox).
+/// The kind name of an email's RFC 5322 `.eml` source. The `.eml` itself
+/// is in the CAS, its edge in `email_blobs`, keyed by JMAP's
+/// `Email.blobId` or, for the other modes, the `.eml`'s blake3.
 pub const BLOB_KIND_EML: &str = "email";
 
 // ── entity rows ─────────────────────────────────────────────────────
@@ -207,7 +210,15 @@ impl ThreadRow {
 /// Gmail's own ids, keyed by [`super::envelope::GmailId::key`] whether
 /// the API or a Takeout named them. `label_ids` is set only for a message
 /// Gmail's API answered for: its label ids as a sorted JSON array
-/// ([`labels::gmail_label_ids`]).
+/// ([`labels::gmail_label_ids`]). Whether it was read or muted is not here
+/// but in `read_marks` ([`FetchedEmail`]): neither the payload's `keywords`
+/// nor `label_ids` holds `$seen`, `$muted` or `UNREAD`.
+///
+/// `preview` is a line of the body as plain text, for a list of mail to
+/// show without opening the `.eml`: upstream's where it gave one, else made
+/// from the bytes. Empty for a message with no text, and NULL until the
+/// bytes it could be made from are held. The payload leaves it out, as it
+/// leaves out the body.
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "emails",
@@ -218,19 +229,19 @@ pub struct EmailRow {
     pub id_and_payload: WirePayload,
     pub account_id: String,
     pub thread_id: String,
-    pub blob_id: String,
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
     pub references_header: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
-    pub size: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub subject: Option<String>,
     pub from_json: Option<String>,
     pub to_json: Option<String>,
     pub cc_json: Option<String>,
     pub has_attachment: Option<i64>,
     pub label_ids: Option<String>,
+    pub preview: Option<String>,
 }
 
 /// What `_source.via` says of a row the Gmail API answered for.
@@ -244,8 +255,13 @@ impl EmailRow {
     /// parts in the JMAP response are deliberately ignored — render
     /// reads them out of the `.eml` blob.
     pub fn from_jmap_envelope(account_id: &str, envelope: &Value) -> Option<Self> {
+        let preview = envelope
+            .get("preview")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let envelope = without_what_the_row_keeps_elsewhere(envelope)?;
         let id = envelope.get("id")?.as_str()?.to_string();
-        let blob_id = envelope.get("blobId")?.as_str()?.to_string();
+        envelope.get("blobId")?.as_str()?;
         let thread_id = envelope.get("threadId")?.as_str()?.to_string();
         let message_id = first_str(envelope.get("messageId"));
         let in_reply_to = first_str(envelope.get("inReplyTo"));
@@ -301,23 +317,23 @@ impl EmailRow {
         Some(Self {
             id_and_payload: WirePayload {
                 id,
-                payload: serde_json::to_string(envelope).ok()?,
+                payload: serde_json::to_string(&*envelope).ok()?,
             },
             account_id: account_id.to_string(),
             thread_id,
-            blob_id,
             message_id,
             in_reply_to,
             references_header,
             received_at,
             sent_at,
-            size,
+            size_bytes: size,
             subject,
             from_json,
             to_json,
             cc_json,
             has_attachment: Some(has_attachment as i64),
             label_ids,
+            preview,
         })
     }
 
@@ -343,6 +359,62 @@ impl EmailRow {
             .and_then(|v| v.as_object())
             .map(|m| m.keys().cloned().collect())
             .unwrap_or_default()
+    }
+}
+
+/// JMAP's keyword for a message that has been read. The download reads it
+/// off what upstream says, Gmail's `UNREAD` and an mbox's `Unread` label
+/// turned into its absence, and keeps it as a read mark.
+pub const SEEN: &str = "$seen";
+const SEEN_POINTER: &str = "/keywords/$seen";
+
+/// The keyword for a message of a muted thread: a JMAP server's own, an
+/// mbox's `Muted` label. Kept as a read mark, as [`SEEN`] is. The Gmail API
+/// names no such label: `gmail_api` asks a search instead.
+pub const MUTED: &str = "$muted";
+const MUTED_POINTER: &str = "/keywords/$muted";
+
+fn without_what_the_row_keeps_elsewhere(envelope: &Value) -> Option<Cow<'_, Value>> {
+    if envelope.get("preview").is_none()
+        && envelope.pointer(SEEN_POINTER).is_none()
+        && envelope.pointer(MUTED_POINTER).is_none()
+    {
+        return Some(Cow::Borrowed(envelope));
+    }
+    let mut copy = envelope.clone();
+    copy.as_object_mut()?.remove("preview");
+    if let Some(keywords) = copy.get_mut("keywords").and_then(Value::as_object_mut) {
+        keywords.remove(SEEN);
+        keywords.remove(MUTED);
+    }
+    Some(Cow::Owned(copy))
+}
+
+/// An email as upstream answered for it: the row, and whether it has been
+/// read or muted, which the store keeps in `read_marks` rather than among
+/// the keywords. A mark changes often and on its own; on the row it would
+/// rewrite the whole envelope each time. `muted` is `None` when this answer
+/// could not say.
+#[derive(Debug, Clone)]
+pub struct FetchedEmail {
+    pub row: EmailRow,
+    pub read: bool,
+    pub muted: Option<bool>,
+}
+
+impl FetchedEmail {
+    /// [`EmailRow::from_jmap_envelope`], read when the envelope carries
+    /// `$seen` and muted when it carries `$muted`.
+    pub fn from_jmap_envelope(account_id: &str, envelope: &Value) -> Option<Self> {
+        Some(Self {
+            read: envelope.pointer(SEEN_POINTER).is_some(),
+            muted: Some(envelope.pointer(MUTED_POINTER).is_some()),
+            row: EmailRow::from_jmap_envelope(account_id, envelope)?,
+        })
+    }
+
+    pub fn mark(&self) -> ReadMarkRow {
+        ReadMarkRow::read(self.row.id(), self.read).with_muted(self.muted)
     }
 }
 
@@ -389,10 +461,11 @@ impl EmailMailboxRow {
     }
 }
 
-/// `email_keywords` — N:M: JMAP keywords (`$seen`, `$flagged`, user
-/// keywords). Mbox equivalents come from `Status:` / `X-Status:`
-/// headers (`R` → seen, `F` → flagged) and from `X-Keywords:` when
-/// present. Synthesized `id` PK like [`EmailMailboxRow`].
+/// `email_keywords` — N:M: JMAP keywords (`$flagged`, `$important`,
+/// user keywords), every one but `$seen`, which is a read mark. An mbox's
+/// come from its Gmail labels (`Starred` → `$flagged`, `Important` →
+/// `$important`); its `Status:`, `X-Status:` and `X-Keywords:` headers
+/// are not read. Synthesized `id` PK like [`EmailMailboxRow`].
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "email_keywords",
@@ -417,19 +490,16 @@ impl EmailKeywordRow {
 
 // ── CAS edge ────────────────────────────────────────────────────────
 
-/// `email_blobs` — CAS edge from an email to its `.eml` bytes. One
-/// row per `(email_id, blob_id)`; `blake3` is NULL until the blob
-/// download pass stores the bytes and backfills the hash. Carrying
-/// the hash here rather than on `emails` keeps the envelope table
-/// single-writer. The universal `(ref, blake3)` index supports the
-/// "have we stored this `.eml`?" skip-check and render's
-/// `blob_id IN (…) AND blake3 IS NOT NULL` projection.
+/// `email_blobs` — CAS edge from an email (`owner_id`) to its `.eml`
+/// bytes, named by the `blobId` its payload names (`name`): one row per
+/// email, the last `.eml` written for it. `blake3` is NULL until the
+/// blob download pass stores the bytes.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "email_blobs")]
 pub struct EmlBlobRow {
     pub id: String,
-    pub email_id: String,
-    pub blob_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -437,12 +507,46 @@ impl EmlBlobRow {
     pub fn new(email_id: &str, blob_id: &str) -> Self {
         Self {
             id: Self::pk_recipe(email_id, blob_id),
-            email_id: email_id.to_string(),
-            blob_id: blob_id.to_string(),
+            owner_id: email_id.to_string(),
+            name: blob_id.to_string(),
             blake3: None,
         }
     }
 }
+
+/// `email_remote_media` — CAS edge from an email to a remote image its
+/// HTML loads (`datalib_etl::remote_media`), keyed by the URL as it is fetched. One row
+/// per email and URL, listed once the email's `.eml` is held;
+/// `blake3` is NULL until a person lets it load and the download fetches
+/// it (`remote_images`).
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "email_remote_media")]
+pub struct RemoteMediaRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
+impl RemoteMediaRow {
+    pub fn new(email_id: &str, url: &str) -> Self {
+        Self {
+            id: Self::pk_recipe(email_id, url),
+            owner_id: email_id.to_string(),
+            name: url.to_string(),
+            blake3: None,
+        }
+    }
+}
+
+pub const REMOTE_MEDIA: &str = "email_remote_media";
+
+/// Which `.eml` each email's remote images were listed from: an email
+/// whose held `.eml` is not the one here is read again.
+pub const REMOTE_SCANS_DDL: &str = "CREATE TABLE IF NOT EXISTS email_remote_scans (
+    email_id   TEXT PRIMARY KEY NOT NULL,
+    eml_blake3 TEXT NOT NULL
+)";
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
@@ -453,12 +557,21 @@ pub const LADDER: &[Migration] = &[
         apply: |conn| {
             Box::pin(async move {
                 for sql in [
-                    "ALTER TABLE mailboxes DROP COLUMN total_emails",
-                    "ALTER TABLE mailboxes DROP COLUMN unread_emails",
-                    "UPDATE mailboxes SET payload = jsonb_remove(payload, \
-                     '$.totalEmails', '$.unreadEmails', '$.totalThreads', '$.unreadThreads')",
+                    sql!(
+                        "email.migrate_mailbox_counts.drop_total_emails",
+                        "ALTER TABLE mailboxes DROP COLUMN total_emails"
+                    ),
+                    sql!(
+                        "email.migrate_mailbox_counts.drop_unread_emails",
+                        "ALTER TABLE mailboxes DROP COLUMN unread_emails"
+                    ),
+                    sql!(
+                        "email.migrate_mailbox_counts.strip_payload_counts",
+                        "UPDATE mailboxes SET payload = jsonb_remove(payload, \
+                     '$.totalEmails', '$.unreadEmails', '$.totalThreads', '$.unreadThreads')"
+                    ),
                 ] {
-                    sqlx::query(sql).execute(&mut *conn).await?;
+                    sql.query().execute(&mut *conn).await?;
                 }
                 Ok(())
             })
@@ -479,9 +592,13 @@ pub const LADDER: &[Migration] = &[
         name: "threads lose their account index",
         apply: |conn| {
             Box::pin(async move {
-                sqlx::query("DROP INDEX IF EXISTS threads_by_account")
-                    .execute(&mut *conn)
-                    .await?;
+                sql!(
+                    "email.migrate_drop_threads_by_account_index",
+                    "DROP INDEX IF EXISTS threads_by_account"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
                 Ok(())
             })
         },
@@ -501,6 +618,318 @@ pub const LADDER: &[Migration] = &[
         name: "a Gmail thread id is Gmail's hex, as a message id is",
         apply: |conn| Box::pin(super::listed::migrate_gmail_thread_ids_to_hex(conn)),
     },
+    Migration {
+        version: 8,
+        name: "whether an email was read moves from $seen to read_marks",
+        apply: |conn| Box::pin(move_seen_into_read_marks(conn)),
+    },
+    Migration {
+        version: 9,
+        name: "whether an email is muted joins read_marks",
+        apply: |conn| Box::pin(add_muted_to_read_marks(conn)),
+    },
+    Migration {
+        version: 10,
+        name: "a label known only by its name is keyed by the blake3 of it",
+        apply: |conn| Box::pin(super::labels::rekey_name_keyed_mailboxes(conn)),
+    },
+    Migration {
+        version: 11,
+        name: "the remote images an email loads, and which emails were read for them",
+        apply: |conn| Box::pin(add_remote_media_tables(conn)),
+    },
+    Migration {
+        version: 12,
+        name: "every email is read again for the images its styles load",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "email.migrate_read_every_email_again",
+                    "DELETE FROM email_remote_scans"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 13,
+        name: "an email keeps one .eml edge, and its blob id is its payload's",
+        apply: |conn| Box::pin(keep_one_eml_edge_per_email(conn)),
+    },
+    Migration {
+        version: 14,
+        name: "every mbox is read again, to keep its labels out of the stored .eml",
+        apply: |conn| Box::pin(forget_mbox_read_stamps(conn)),
+    },
+    Migration {
+        version: 15,
+        name: "emails.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "emails",
+                &[("size", "size_bytes")],
+            ))
+        },
+    },
+    Migration {
+        version: 16,
+        name: "a kept listing's stamp is its version; listed_whole is messages_listings",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::rename_columns(conn, "listed_messages", &[("stamp", "version")]).await?;
+                dr::rename_record_table(conn, "listed_whole", "messages_listings").await?;
+                dr::rename_columns(conn, "messages_listings", &[("scope", "id")]).await
+            })
+        },
+    },
+    Migration {
+        version: 17,
+        name: "a whole read's settings are kept in read_settings, not as a file named ''",
+        apply: |conn| Box::pin(keep_read_settings_apart(conn)),
+    },
+    Migration {
+        version: 18,
+        name: "every stored .eml is typed message/rfc822",
+        apply: |conn| Box::pin(type_every_eml_as_a_message(conn)),
+    },
+];
+
+/// A JMAP download stored each `.eml` under the type the server answered
+/// with, and Fastmail answers `text/plain`; the blob store takes apart
+/// only a row typed as a message, so no picture or attachment in one
+/// could be read. Every `.eml` an edge names is typed as one in the blob
+/// store beside this store, the one file a rung here writes besides its
+/// own.
+async fn type_every_eml_as_a_message(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let emls: Vec<String> = sql!(
+        "email.migrate_type_emls.list_eml_hashes",
+        "SELECT DISTINCT blake3 FROM email_blobs WHERE blake3 IS NOT NULL"
+    )
+    .query_scalar()
+    .fetch_all(&mut *conn)
+    .await
+    .context("list the stored .eml files")?;
+    if emls.is_empty() {
+        return Ok(());
+    }
+    let main: String = sql!(
+        "email.migrate_type_emls.locate_store_file",
+        "SELECT file FROM pragma_database_list WHERE name = 'main'"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await
+    .context("find the file this store is")?;
+    let cas = BlobCas::open(&blob_cas::cas_path_for(Path::new(&main))).await?;
+    let retyped = cas.retype(&emls, "message/rfc822").await;
+    cas.close().await;
+    tracing::info!(
+        retyped = retyped?,
+        "typed every stored .eml as message/rfc822"
+    );
+    Ok(())
+}
+
+/// The edge an email's `blob_id` named is its `.eml`; one a relabel left
+/// behind goes, with its sidecar row and its problems. The column goes
+/// after it: the payload's `blobId` says the same.
+async fn keep_one_eml_edge_per_email(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    sql!(
+        "email.migrate_one_eml_edge.delete_problems",
+        "DELETE FROM problems
+          WHERE scope_kind = ?
+            AND scope_key IN (SELECT 'email_blobs:' || b.id FROM email_blobs b
+                                JOIN emails e ON e.id = b.owner_id
+                               WHERE b.name != e.blob_id)"
+    )
+    .query()
+    .bind(datalib_problems::ScopeKind::Entity.as_str())
+    .execute(&mut *conn)
+    .await?;
+    dr::run_statements(&mut *conn, &ONE_EML_EDGE_PER_EMAIL).await?;
+    Ok(())
+}
+
+const ONE_EML_EDGE_PER_EMAIL: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "deleting the sidecar rows of the .eml edges an email no longer names",
+        sql: "DELETE FROM email_blobs_bookkeeping
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.owner_id
+                     WHERE b.name != e.blob_id)",
+    },
+    dr::Statement {
+        what: "deleting the .eml edges an email no longer names",
+        sql: "DELETE FROM email_blobs
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.owner_id
+                     WHERE b.name != e.blob_id)",
+    },
+    dr::Statement {
+        what: "dropping emails.blob_id",
+        sql: "ALTER TABLE emails DROP COLUMN blob_id",
+    },
+];
+
+/// Made here rather than left to the DDL, which would clear every
+/// store-wide cursor for a new table and walk the mailbox again. Both are
+/// filled from the `.eml` files the store already holds, by the next run.
+async fn add_remote_media_tables(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    datalib_etl::remote_media::add_tables::<RemoteMediaRow>(conn).await?;
+    Sql::ddl(sql_id!("email.migrate_add_remote_scans"), REMOTE_SCANS_DDL)
+        .query()
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// The column is made here because a mark is written from `$muted` below,
+/// before an open adds what the DDL declares. A store that rung 8
+/// migrated in this same open has it already. An mbox is read again for
+/// its `Muted` labels, which no row kept; the Gmail API's are asked for
+/// every run, and a JMAP server's were the keyword moved here.
+async fn add_muted_to_read_marks(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let has_column: bool = sql!(
+        "email.migrate_muted.has_muted_column",
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('read_marks') WHERE name = 'muted')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !has_column {
+        sql!(
+            "email.migrate_muted.add_muted_column",
+            "ALTER TABLE read_marks ADD COLUMN muted INTEGER NULL"
+        )
+        .query()
+        .execute(&mut *conn)
+        .await?;
+    }
+    dr::run_statements(&mut *conn, &MUTED_INTO_READ_MARKS).await?;
+    forget_mbox_read_stamps(conn).await
+}
+
+/// The next run reads every mbox through again. The ladder runs before an
+/// open adds the tables the shape declares, so a store from before the
+/// stamps' table was in it has none to forget.
+async fn forget_mbox_read_stamps(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let has_stamps: bool = sql!(
+        "email.migrate.has_ingested_files",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_stamps {
+        sql!(
+            "email.migrate.forget_mbox_read_stamps",
+            "DELETE FROM ingested_files WHERE scope = ?"
+        )
+        .query()
+        .bind(super::mbox::READ_SCOPE)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Only the settings' hash was kept, as a file with an empty path (no
+/// scanned file has one), so the next read of every mbox and Takeout seed
+/// is made again to record them.
+async fn keep_read_settings_apart(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    // `READ_SETTINGS_DDL` stays plain text: a store's recorded shape is a
+    // hash over its DDL.
+    Sql::ddl(
+        sql_id!("email.migrate.create_read_settings"),
+        datalib_etl_files::read_stamp::READ_SETTINGS_DDL,
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    let has_stamps: bool = sql!(
+        "email.migrate.read_settings.has_ingested_files",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_stamps {
+        sql!(
+            "email.migrate.delete_settings_file_rows",
+            "DELETE FROM ingested_files WHERE rel_path = ''"
+        )
+        .query()
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Every email gets a mark, read where it had `$seen`; then `$seen` leaves
+/// the keyword rows and the payload, and `UNREAD` the Gmail label ids. The
+/// table is made here rather than by the DDL, which would clear the
+/// cursors and leave unread every email upstream does not name again.
+async fn move_seen_into_read_marks(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    for ddl in ReadMarkRow::all_ddl() {
+        // Audited: the DDL is the derive's, from a literal table name.
+        Sql::dynamic(sql_id!("email.migrate_seen.create_read_marks"), ddl)
+            .query()
+            .execute(&mut *conn)
+            .await?;
+    }
+    dr::run_statements(&mut *conn, &SEEN_INTO_READ_MARKS).await?;
+    Ok(())
+}
+
+/// Each statement goes over every email once. The keyword is matched as a
+/// set, never looked up per email: with no `ANALYZE` statistics SQLite may
+/// answer `k.email_id = e.id AND k.keyword = '$seen'` from the keyword
+/// index, walking every `$seen` row for each email.
+const SEEN_INTO_READ_MARKS: [dr::Statement; 4] = [
+    dr::Statement {
+        what: "a read mark for every email",
+        sql: "INSERT OR REPLACE INTO read_marks (id, read_through, read)
+     SELECT e.id, NULL, e.id IN (SELECT email_id FROM email_keywords WHERE keyword = '$seen')
+       FROM emails e",
+    },
+    dr::Statement {
+        what: "removing $seen from the keywords",
+        sql: "DELETE FROM email_keywords WHERE keyword = '$seen'",
+    },
+    // Through `json` and back, so the payload is the bytes a fresh
+    // download writes and a re-fetch of the email changes nothing.
+    dr::Statement {
+        what: "removing $seen from every read email's payload",
+        sql: "UPDATE emails
+         SET payload = jsonb(json(jsonb_remove(payload, '$.keywords.\"$seen\"')))
+      WHERE payload -> '$.keywords.\"$seen\"' IS NOT NULL",
+    },
+    dr::Statement {
+        what: "removing UNREAD from the Gmail labels",
+        sql: "UPDATE emails SET label_ids = (SELECT json_group_array(value) FROM json_each(emails.label_ids)
+                                     WHERE value != 'UNREAD')
+      WHERE EXISTS (SELECT 1 FROM json_each(emails.label_ids) WHERE value = 'UNREAD')",
+    },
+];
+
+const MUTED_INTO_READ_MARKS: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "marking muted emails",
+        sql: "UPDATE read_marks SET muted = 1
+      WHERE id IN (SELECT email_id FROM email_keywords WHERE keyword = '$muted')",
+    },
+    dr::Statement {
+        what: "removing $muted from the keywords",
+        sql: "DELETE FROM email_keywords WHERE keyword = '$muted'",
+    },
+    dr::Statement {
+        what: "removing $muted from every muted email's payload",
+        sql: "UPDATE emails
+         SET payload = jsonb(json(jsonb_remove(payload, '$.keywords.\"$muted\"')))
+      WHERE payload -> '$.keywords.\"$muted\"' IS NOT NULL",
+    },
 ];
 
 pub fn full_ddl() -> Vec<String> {
@@ -511,13 +940,32 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(EmailRow::all_ddl());
     out.extend(EmailMailboxRow::all_ddl());
     out.extend(EmailKeywordRow::all_ddl());
+    out.extend(ReadMarkRow::all_ddl());
     out.extend(EmlBlobRow::all_ddl());
+    out.extend(RemoteMediaRow::all_ddl());
+    out.push(REMOTE_SCANS_DDL.to_string());
     out.push(datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string());
+    out.push(datalib_etl_files::read_stamp::READ_SETTINGS_DDL.to_string());
     out.extend(super::listed::DDL.iter().map(|ddl| ddl.to_string()));
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }
     out
+}
+
+/// [`full_ddl`] with the listing tables as rung 16 finds them, for a test
+/// that builds a store from before that rung.
+#[cfg(test)]
+pub(crate) fn full_ddl_before_rung_16() -> Vec<String> {
+    let (now, then) = (super::listed::DDL, super::listed::SECOND_RUNG_DDL);
+    full_ddl()
+        .into_iter()
+        .map(|ddl| match ddl {
+            d if d == now[0] => then[0].to_string(),
+            d if d == now[1] => then[2].to_string(),
+            d => d,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -528,6 +976,7 @@ mod tests {
     use sqlx::Row;
     use std::str::FromStr;
 
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     /// Every write of an email deletes its mailbox and keyword rows by
     /// `email_id`, and render loads them the same way. Without an index
     /// each of those scans the whole table, which makes a full sync
@@ -547,20 +996,26 @@ mod tests {
             <EmlBlobRow as CasEdgeRow>::all_ddl(),
         ];
         for sql in ddl.concat() {
-            sqlx::query(sqlx::AssertSqlSafe(sql))
+            Sql::dynamic(test_sql_id!(), sql)
+                .query()
                 .execute(&pool)
                 .await
                 .unwrap();
         }
         for sql in [
-            "DELETE FROM email_mailboxes WHERE email_id = ?",
-            "DELETE FROM email_keywords WHERE email_id = ?",
-            "DELETE FROM email_blobs WHERE email_id = ?",
-            "SELECT id FROM email_mailboxes WHERE email_id IN (SELECT value FROM json_each(?))",
-            "SELECT id FROM email_keywords WHERE email_id IN (SELECT value FROM json_each(?))",
+            test_sql!("DELETE FROM email_mailboxes WHERE email_id = ?"),
+            test_sql!("DELETE FROM email_keywords WHERE email_id = ?"),
+            test_sql!("DELETE FROM email_blobs WHERE owner_id = ?"),
+            test_sql!(
+                "SELECT id FROM email_mailboxes WHERE email_id IN (SELECT value FROM json_each(?))"
+            ),
+            test_sql!(
+                "SELECT id FROM email_keywords WHERE email_id IN (SELECT value FROM json_each(?))"
+            ),
         ] {
             let plan: Vec<String> =
-                sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+                Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))
+                    .query()
                     .bind("[]")
                     .fetch_all(&pool)
                     .await
@@ -572,6 +1027,67 @@ mod tests {
                 plan.iter().all(|d| !d.starts_with("SCAN email")),
                 "{sql} scans its table: {plan:?}"
             );
+        }
+    }
+
+    async fn store_with_full_ddl() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
+            .await
+            .unwrap();
+        for sql in full_ddl() {
+            Sql::dynamic(test_sql_id!(), sql)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        pool
+    }
+
+    /// Rung 8 once matched `$seen` per email, and SQLite answered that from
+    /// the keyword index: every `$seen` row walked for each email, hours on
+    /// a store of 276k emails (#1679). Under a correlated subquery only a
+    /// row's own JSON may be searched, never a table.
+    #[tokio::test]
+    async fn the_read_mark_rungs_never_search_a_table_per_email() {
+        let pool = store_with_full_ddl().await;
+        for sql in SEEN_INTO_READ_MARKS
+            .iter()
+            .chain(&MUTED_INTO_READ_MARKS)
+            .map(|s| s.sql)
+        {
+            let plan: Vec<(i64, i64, String)> =
+                Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))
+                    .query()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| (r.get("id"), r.get("parent"), r.get("detail")))
+                    .collect();
+            let under_a_correlated_subquery = |mut parent: i64| {
+                while let Some((_, grandparent, detail)) =
+                    plan.iter().find(|(id, ..)| *id == parent)
+                {
+                    if detail.starts_with("CORRELATED") {
+                        return true;
+                    }
+                    parent = *grandparent;
+                }
+                false
+            };
+            for (_, parent, detail) in &plan {
+                let reads_a_table = (detail.starts_with("SEARCH") || detail.starts_with("SCAN"))
+                    && !detail.contains("json_each");
+                assert!(
+                    !(reads_a_table && under_a_correlated_subquery(*parent)),
+                    "{sql} reads a table once per row: {plan:?}"
+                );
+            }
         }
     }
 }

@@ -10,7 +10,7 @@ import { EVERY_ROW, openRowByUuid, inDocFrame } from "./grid-helpers";
 
 type Row = {
   uuid: string;
-  conversation_uuid: string;
+  document_uuid: string | null;
   kind: string;
   message_index: number | null;
 };
@@ -35,7 +35,7 @@ async function assertSelectedVisible(page: import("@playwright/test").Page, uuid
 test("opening rows highlights and scrolls to the right message", async ({ page, request }) => {
   // Use the backend search API to find a conversation with two message
   // rows far apart, so the scroll between them is unambiguous.
-  const resp = await request.get("/applet/unified_document_index/search?q=&limit=2000");
+  const resp = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const data = (await resp.json()) as { rows: Row[] };
   const byConv = new Map<string, Row[]>();
@@ -43,15 +43,13 @@ test("opening rows highlights and scrolls to the right message", async ({ page, 
     // Providers stamp chat-level rows with their own prefix ("Signal
     // Chat", "WhatsApp Chat", "Beeper:Signal Chat"); accept any suffix
     // ending in "Chat" / "Thread" / "Reaction" so we only walk
-    // per-message rows here. (Previously `=== "Chat"` was used, but it
-    // missed `WhatsApp Chat`; keep the broader pattern even now that
-    // the backend `null → 0` read-path bug is fixed, since the
-    // taxonomy is genuinely prefixed.)
+    // per-message rows here. (An exact `=== "Chat"` would miss
+    // `WhatsApp Chat`: the kinds are genuinely prefixed.)
     if (/(Chat|Thread|Reaction)$/.test(r.kind)) continue;
-    if (r.message_index == null) continue;
-    const list = byConv.get(r.conversation_uuid) ?? [];
+    if (r.message_index == null || r.document_uuid == null) continue;
+    const list = byConv.get(r.document_uuid) ?? [];
     list.push(r);
-    byConv.set(r.conversation_uuid, list);
+    byConv.set(r.document_uuid, list);
   }
   // Pick the conversation with the most message rows; use its first
   // and last (by message_index).

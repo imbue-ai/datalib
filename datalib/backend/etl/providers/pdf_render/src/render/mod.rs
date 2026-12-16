@@ -1,8 +1,8 @@
 //! The `pdf` render side: convert each identified document to markdown
-//! and emit it with its `grid_rows`.
+//! and emit it with its `datalib_nodes`.
 
 pub mod convert;
-pub mod grid_rows;
+pub mod datalib_nodes;
 
 use std::fs;
 use std::path::Path;
@@ -11,11 +11,12 @@ use anyhow::{Context, Result};
 
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::progress::Progress;
-use datalib_etl_render::front_matter::yaml_scalar;
-use datalib_etl_render::grid_index::{doc_md_path, RenderedMarkdown};
-use datalib_etl_render::html::{escape_html_outside_code, escape_md_inline};
-use datalib_etl_render::inputs::{Bucket, Buckets, Input, RawRange};
-use datalib_etl_render::section::{msg_div_open, MSG_DIV_CLOSE};
+use datalib_etl_render::blocks::{em, markdown, name, Block};
+use datalib_etl_render::front_matter::Front;
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
+use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
+use datalib_etl_render::words::of_markdown;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 
 pub use convert::RENDER_VERSION;
@@ -32,7 +33,7 @@ pub struct RenderSummary {
     /// stale rather than gone.
     pub failed_blake3s: std::collections::HashSet<String>,
     /// Each failure, for the processor to record as the document's
-    /// problem and its bucket's failure.
+    /// problem and its render unit's failure.
     pub failures: Vec<Failure>,
 }
 
@@ -55,6 +56,8 @@ pub async fn load_targets(raw_dir: &Path) -> Result<Option<Vec<RenderTarget>>> {
 /// The corpus at one commit, with what the diff since the cursor named.
 pub struct Loaded {
     pub targets: Vec<RenderTarget>,
+    /// Every folder a PDF is in, at any depth, root-relative, each once.
+    pub folders: Vec<String>,
     /// The `pdf_scan_meta` row every document's absolute path comes from.
     pub scan_meta_id: Option<String>,
     pub scan: PdfScan,
@@ -81,6 +84,7 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
         let scan = scan_changed(&db, range).await?;
         Ok::<_, anyhow::Error>(Loaded {
             targets,
+            folders: db.folders().await?,
             scan_meta_id,
             scan,
         })
@@ -91,6 +95,11 @@ pub async fn load(raw_dir: &Path, range: RawRange<'_>) -> Result<Option<Loaded>>
     db.close().await;
     loaded.map(Some)
 }
+
+/// The render unit every folder is emitted under. It reads the paths
+/// whole, so a PDF added, moved or removed anywhere names it.
+pub const FOLDERS_RENDER_UNIT: &str = "folders";
+pub const FOLDERS_READ: &[&str] = &["pdf_paths"];
 
 /// What a document reads: its own row, every path that holds its bytes,
 /// and the scan row its absolute path is rooted at.
@@ -103,22 +112,22 @@ pub fn inputs_of(t: &RenderTarget, scan_meta_id: Option<&str>) -> Vec<Input> {
     inputs
 }
 
-/// Every bucket a pass over `to_render` produces, for the processor to
+/// Every render unit a pass over `to_render` produces, for the processor to
 /// declare: the ones looked at, with nothing, then the ones converted,
 /// with what they read.
-pub fn buckets_of(
+pub fn render_units_of(
     looked_at: Option<&std::collections::HashSet<String>>,
     converted: &[RenderTarget],
     scan_meta_id: Option<&str>,
-) -> Buckets {
+) -> RenderUnits {
     looked_at
         .into_iter()
         .flatten()
-        .map(|blake3| Bucket {
+        .map(|blake3| RenderUnit {
             key: blake3.clone(),
             inputs: Vec::new(),
         })
-        .chain(converted.iter().map(|t| Bucket {
+        .chain(converted.iter().map(|t| RenderUnit {
             key: t.blake3.clone(),
             inputs: inputs_of(t, scan_meta_id),
         }))
@@ -127,10 +136,9 @@ pub fn buckets_of(
 
 pub fn render_targets(
     targets: &[RenderTarget],
-    data_root: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         converted: 0,
@@ -143,24 +151,25 @@ pub fn render_targets(
         return Ok(summary);
     }
     progress.set_length(Some(targets.len() as u64));
-    let render_root = datalib_etl::layout::render_markdown_root(data_root, source_id);
 
     for t in targets {
         progress.inc(1);
-        let doc_uuid = grid_rows::document(
+        let doc_uuid = datalib_nodes::document(
             source_id,
             &t.blake3,
-            grid_rows::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref()),
+            datalib_nodes::document_stamp(
+                t.doc_created_at.as_deref(),
+                t.doc_modified_at.as_deref(),
+            ),
         )
         .uuid;
-        let md_path = doc_md_path(&render_root, &doc_uuid);
         let content = match read_document(t) {
             Ok(Some(bytes)) => convert::convert(&bytes, &t.abs_path).map(Content::Pages),
             Ok(None) => Ok(Content::FileChanged),
             Err(e) => Err(e),
         };
         let changed = matches!(content, Ok(Content::FileChanged));
-        match content.and_then(|c| render_one(t, c, data_root, &md_path, source_id, &doc_uuid)) {
+        match content.map(|c| render_one(t, c, source_id, &doc_uuid)) {
             Ok(rendered) => {
                 if changed {
                     summary.changed += 1;
@@ -194,15 +203,14 @@ pub fn render_targets(
 /// caller that does not need the two phases apart.
 pub async fn render(
     raw_dir: &Path,
-    data_root: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     // An unreadable store renders nothing. This wrapper does no deleting,
     // so unlike the processor's path it can treat the two alike.
     let targets = load_targets(raw_dir).await?.unwrap_or_default();
-    render_targets(&targets, data_root, source_id, progress, on_doc_complete)
+    render_targets(&targets, source_id, progress, on_doc_complete)
 }
 
 /// The document's bytes, or `None` when its file no longer holds them. The
@@ -215,7 +223,7 @@ fn read_document(t: &RenderTarget) -> Result<Option<Vec<u8>>> {
 
 /// What a document's page holds.
 enum Content {
-    Pages(Vec<convert::Page>),
+    Pages(convert::Converted),
     /// Its file no longer holds the bytes it is named by, so there is
     /// nothing to convert. The page says so, and so does a problem row,
     /// until the next sync reads the file as it is now.
@@ -225,60 +233,62 @@ enum Content {
 const FILE_CHANGED: &str = "This file has changed since the last sync read it, so its pages \
      are not shown. The next sync reads it as it is now.";
 
+/// The document's front matter.
+fn front(t: &RenderTarget, title: &str) -> Front {
+    let mut front = Front::new()
+        .plain("provider", datalib_nodes::PROVIDER)
+        .text("blake3", &t.blake3)
+        .name("name", title)
+        .text_if("author", t.author.as_deref())
+        .plain("page_count", t.page_count)
+        .text("pdf_type", &t.pdf_type)
+        .text("source_path", &t.rel_path);
+    if t.copy_count > 1 {
+        front = front.plain("copies", t.copy_count);
+    }
+    front
+        .text_if("created_at", t.doc_created_at.as_deref())
+        .text_if("modified_at", t.doc_modified_at.as_deref())
+}
+
 fn render_one(
     t: &RenderTarget,
     content: Content,
-    data_root: &Path,
-    md_path: &Path,
     source_id: &str,
     doc_uuid: &str,
-) -> Result<RenderedMarkdown> {
-    let title = grid_rows::display_title(t.title.as_deref(), &t.rel_path);
+) -> RenderedDocument {
+    let title = datalib_nodes::display_title(t.title.as_deref(), &t.rel_path);
 
-    let qmd_rel = md_path
-        .strip_prefix(data_root)
-        .unwrap_or(md_path)
-        .to_string_lossy()
-        .into_owned();
-
-    let mut body = String::new();
-    body.push_str("---\n");
-    body.push_str(&format!("provider: {}\n", grid_rows::PROVIDER));
-    body.push_str(&format!("blake3: {}\n", yaml_scalar(&t.blake3)));
-    body.push_str(&format!("title: {}\n", yaml_scalar(&title)));
-    if let Some(a) = &t.author {
-        body.push_str(&format!("author: {}\n", yaml_scalar(a)));
-    }
-    body.push_str(&format!("page_count: {}\n", t.page_count));
-    body.push_str(&format!("pdf_type: {}\n", yaml_scalar(&t.pdf_type)));
-    body.push_str(&format!("source_path: {}\n", yaml_scalar(&t.rel_path)));
-    if t.copy_count > 1 {
-        body.push_str(&format!("copies: {}\n", t.copy_count));
-    }
-    if let Some(c) = &t.doc_created_at {
-        body.push_str(&format!("created_at: {}\n", yaml_scalar(c)));
-    }
-    if let Some(m) = &t.doc_modified_at {
-        body.push_str(&format!("modified_at: {}\n", yaml_scalar(m)));
-    }
-    body.push_str("---\n\n");
+    let front = front(t, &title);
     let doc_stamp =
-        grid_rows::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref());
-    let page_uuid = |number| grid_rows::page(source_id, &t.blake3, number, doc_stamp).uuid;
+        datalib_nodes::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref());
+    let page_uuid = |number| datalib_nodes::page(source_id, &t.blake3, number, doc_stamp).uuid;
+    let mut sections = Vec::new();
     let (page_rows, problems) = match content {
-        Content::Pages(pages) => {
-            let (pages_md, page_rows) = pages_markdown(&title, &pages, page_uuid);
-            body.push_str(&pages_md);
-            (page_rows, Vec::new())
+        Content::Pages(converted) => {
+            let (pages, page_rows) = pages_markdown(&title, &converted.pages, page_uuid);
+            sections.extend(pages);
+            // A warning: the document is here, and short of what the file holds.
+            let problems = converted.absent.map(|said| {
+                ProblemRow::new(
+                    source_id,
+                    Stage::Render,
+                    Scope::Markdown(doc_uuid),
+                    Some(doc_uuid),
+                    Outcome::Nulled,
+                    Problem::explained(
+                        Reason::DeliberateLoss,
+                        None,
+                        &format!("{}: {said}", t.rel_path),
+                    ),
+                    Some(RENDER_VERSION),
+                )
+            });
+            (page_rows, problems.into_iter().collect())
         }
         Content::FileChanged => {
-            body.push_str(&format!(
-                "# {}
-
-*{FILE_CHANGED}*
-",
-                escape_md_inline(&title)
-            ));
+            let note = Block::Para(vec![em(FILE_CHANGED)]);
+            sections.push(Section::says(None, vec![heading(&title), note]));
             let problem = ProblemRow::new(
                 source_id,
                 Stage::Render,
@@ -295,12 +305,7 @@ fn render_one(
         }
     };
 
-    if let Some(parent) = md_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(md_path, &body).with_context(|| format!("write {}", md_path.display()))?;
-
-    let meta = grid_rows::DocumentMeta {
+    let meta = datalib_nodes::DocumentMeta {
         blake3: &t.blake3,
         abs_path: &t.abs_path,
         title: t.title.as_deref(),
@@ -309,92 +314,156 @@ fn render_one(
         copy_count: t.copy_count,
         created_at: t.doc_created_at.as_deref(),
         modified_at: t.doc_modified_at.as_deref(),
-        qmd_path: Some(&qmd_rel),
     };
-    let rows = grid_rows::rows_for_document(source_id, &meta, &page_rows);
+    let folders = datalib_nodes::folders(source_id, doc_uuid, &t.rel_path, &t.path_ids);
+    let mut rows = datalib_nodes::rows_for_document(source_id, &meta, &page_rows, &folders.at);
+    let node = datalib_nodes::document_node(source_id, &meta, &folders.at);
+    rows[0].set_node(&node);
 
-    Ok(RenderedMarkdown {
-        markdown_uuid: doc_uuid.to_string(),
+    RenderedDocument {
+        heading: None,
+        text_hash_blake3: None,
+        document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
-        // The bucket is the raw row, not the document: the id carries a
+        // The render unit is the raw row, not the document: the id carries a
         // stamp the diff cannot see.
-        bucket_key: Some(t.blake3.clone()),
-        md_path: md_path.to_path_buf(),
+        render_unit_key: Some(t.blake3.clone()),
         render_version: RENDER_VERSION,
         rows,
-        sections: Vec::new(),
+        sections,
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
+        filings: folders.filings,
+        photos: Vec::new(),
+        images: Vec::new(),
         problems,
-    })
+        front,
+    }
+}
+
+fn heading(title: &str) -> Block {
+    Block::Heading(1, vec![name(title)])
 }
 
 /// The document under its title: one section per readable page, and the
-/// note for a page that could not be read. Returns the markdown and each
-/// readable page's number and text, for its grid row.
+/// note for a page that could not be read. Returns the sections and each
+/// readable page's number and text, for its node.
 fn pages_markdown(
     title: &str,
     pages: &[convert::Page],
     page_uuid: impl Fn(u32) -> String,
-) -> (String, Vec<(u32, String)>) {
-    let mut body = format!("# {}\n\n", escape_md_inline(title));
+) -> (Vec<Section>, Vec<(u32, String)>) {
+    let mut sections = Vec::new();
+    let mut frame = vec![heading(title)];
     let mut page_rows: Vec<(u32, String)> = Vec::with_capacity(pages.len());
     for p in pages {
         if p.non_textual {
             // A page we could not read. It goes in the markdown so the
             // gap is visible to whoever opens the document, but carries
-            // no section wrapper and no grid row: there is no content to
+            // no section wrapper and no node: there is no content to
             // navigate to, and the note is the same sentence on every
             // such page in every document. See `convert::note_for_page`.
-            body.push_str(&p.text);
-            body.push_str("\n\n");
+            frame.push(Block::Para(vec![em(&p.text)]));
             continue;
         }
-        // Per-page section wrapper. The `data-section-uuid` must be
-        // byte-equal to the page grid row's `uuid` or row→preview
+        // Per-page section wrapper, and a section of its own, so the page
+        // renders each page alone. The `data-section-uuid` must be
+        // byte-equal to the page node's `uuid` or row→preview
         // navigation silently fails (see `etl::section` docs).
-        body.push_str(&msg_div_open(&page_uuid(p.number), grid_rows::PROVIDER));
-        body.push('\n');
-        // pdf-inspector writes the page as markdown but leaves the
-        // words in it as the PDF had them.
-        body.push_str(&escape_html_outside_code(&p.text));
-        body.push('\n');
-        body.push_str(MSG_DIV_CLOSE);
-        body.push_str("\n\n");
-        page_rows.push((p.number, p.text.clone()));
+        if !frame.is_empty() {
+            sections.push(Section::says(None, std::mem::take(&mut frame)));
+        }
+        let uuid = page_uuid(p.number);
+        // pdf-inspector writes the page as markdown, the words in it as
+        // the PDF had them.
+        sections.push(Section::in_box(
+            &uuid,
+            msg_class(datalib_nodes::PROVIDER, &[PAGE_PART]),
+            markdown(&p.text),
+        ));
+        page_rows.push((p.number, of_markdown(&p.text).text));
     }
-    (body, page_rows)
+    if !frame.is_empty() {
+        sections.push(Section::says(None, frame));
+    }
+    (sections, page_rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_render::section::join;
 
-    /// A PDF's title and its words are text: a `<` in a technical manual
-    /// shows as one, and only code keeps its characters as they are.
+    /// A PDF's title is text; each page is markdown pdf-inspector wrote,
+    /// in a wrapper and a section of its own, so the page renders each
+    /// alone and a tag one page leaves open cannot reach the next.
     #[test]
-    fn a_document_in_markup_renders_escaped() {
-        let pages = [convert::Page {
-            number: 1,
-            text: "<script>x</script> & co\n\n`<kbd>`".to_string(),
-            non_textual: false,
-        }];
-        let (md, rows) = pages_markdown("<script>x</script> & co", &pages, |n| format!("p{n}"));
+    fn each_page_is_a_section_of_its_own_and_the_title_is_text() {
+        let pages = [
+            convert::Page {
+                number: 1,
+                text: "## Warp core\n\n<div style=\"display:none\">\n\n```\nphase += 0.5"
+                    .to_string(),
+                non_textual: false,
+            },
+            convert::Page {
+                number: 2,
+                text: "Make it so.".to_string(),
+                non_textual: false,
+            },
+        ];
+        let (sections, rows) =
+            pages_markdown("<script>x</script> & co", &pages, |n| format!("p{n}"));
+        let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
+        assert_eq!(keys, [None, Some("p1"), Some("p2")], "{sections:#?}");
+        assert_eq!(
+            sections[0].md(),
+            "# &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
+        );
+        let first = &join(&sections[1..2]);
         assert!(
-            md.starts_with("# &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"),
-            "{md}"
+            first.contains("\n\n## Warp core\n\n<div style=\"display:none\">\n"),
+            "{first}"
         );
         assert!(
-            md.contains("\n&lt;script&gt;x&lt;/script&gt; &amp; co\n\n`<kbd>`\n"),
-            "{md}"
+            first.contains("phase += 0.5\n```\n\n</div>"),
+            "the fence is closed: {first}"
         );
-        assert!(!md.contains("<script>"), "{md}");
         assert_eq!(
             rows,
-            [(1, pages[0].text.clone())],
+            [
+                (1, "Warp core\n\nphase += 0.5".to_string()),
+                (2, pages[1].text.clone())
+            ],
             "the grid keeps the words"
         );
+    }
+
+    /// A file that changed since the sync read it is drawn as a note, and
+    /// the note is what the store keeps: before, its pieces were the last
+    /// render's, so search still found the old pages' words.
+    #[test]
+    fn a_changed_file_is_kept_as_the_note_it_is_drawn_as() {
+        let t = RenderTarget {
+            blake3: "b3".into(),
+            title: Some("Warp core".into()),
+            author: None,
+            page_count: 2,
+            pdf_type: "text".into(),
+            doc_created_at: None,
+            doc_modified_at: None,
+            abs_path: "/corpus/warp.pdf".into(),
+            rel_path: "warp.pdf".into(),
+            copy_count: 1,
+            path_ids: vec!["p1".into()],
+        };
+        let md = render_one(&t, Content::FileChanged, "pdfs", "doc");
+        assert!(
+            !md.sections.is_empty(),
+            "the note is a piece the store keeps"
+        );
+        let kept = join(&md.sections);
+        assert!(kept.contains(FILE_CHANGED), "{kept}");
     }
 }
 
@@ -411,9 +480,9 @@ pub struct PdfScan {
     pub elapsed: Option<std::time::Duration>,
 }
 
-/// Ask the raw store which documents moved since the cursor.
+/// Diff the raw store against the cursor to find which documents changed.
 ///
-/// The bucket is the document's blake3, which is also its identity — for
+/// The render unit is the document's blake3, which is also its identity — for
 /// this provider "changed" and "different document" are the same
 /// statement. `pdf_paths` joins the union because a file appearing at a
 /// new path is how a document enters the corpus, even when its bytes
@@ -424,13 +493,13 @@ async fn scan_changed(db: &RawDb, range: RawRange<'_>) -> Result<PdfScan> {
         .pin()
         .expect("open_reader returns a pinned handle")
         .clone();
-    let scan = datalib_etl::doltlite_raw::scan_buckets(
+    let scan = datalib_etl::doltlite_raw::scan_render_units(
         db.pool(),
         range.cursor,
         &pin,
         &datalib_etl::doltlite_raw::DiffScanSpec {
-            global_fanout_tables: &[],
-            bucket_query: "
+            fanout_query: None,
+            render_unit_query: "
                 SELECT DISTINCT blake3 FROM (
                     SELECT coalesce(to_blake3, from_blake3) AS blake3
                       FROM dolt_diff_pdf_documents
@@ -445,7 +514,7 @@ async fn scan_changed(db: &RawDb, range: RawRange<'_>) -> Result<PdfScan> {
         },
     )
     .await?;
-    // The driver names stale buckets by blake3, as the diff does.
+    // The driver names stale render units by blake3, as the diff does.
     Ok(PdfScan {
         render: range.narrow(scan.render.as_ref()),
         new_head: scan.new_head,

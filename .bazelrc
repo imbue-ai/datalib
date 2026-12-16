@@ -2,30 +2,10 @@ common --enable_bzlmod
 common --noenable_workspace
 test --test_output=errors
 
-# Opt out of Aspect's ruleset-usage telemetry. `aspect_rules_js` (and
-# everything else of theirs in our graph) pulls in the
-# `aspect_tools_telemetry` module, which by default POSTs a report of
-# which Bazel and module versions we build with to
-# telemetry.aspect.build — from every developer machine and every CI
-# runner, once per module resolution. The reports carry no user or org
-# identifier, but we don't need to send them, so we don't.
-#
-# It must be `--repo_env`, not `--action_env`: the value is read by a
-# repository rule during module resolution, not by a build action.
-#
-# `-all` is the documented off switch and is the one to use. The
-# tempting-looking `=none` is NOT an off switch: the extension parses
-# this as a set of feature names, so `none` reads as "collect the
-# feature called none" — it collects nothing, but leaves the send
-# guard truthy and still makes the network call, just with an empty
-# body. `-all` subtracts every feature, which empties the set and
-# skips the POST entirely.
-common --repo_env=ASPECT_TOOLS_TELEMETRY=-all
-
 # Undeclared test outputs as one downloadable `outputs.zip` rather than
 # a loose directory tree.
 #
-# `//datalib/ui:e2e_test` writes a Playwright HTML report — video and
+# Each part of `//datalib/ui:e2e_test` writes a Playwright HTML report — video and
 # trace per test, with the trace viewer bundled — into
 # TEST_UNDECLARED_OUTPUTS_DIR. Zipped, it arrives as a single artifact
 # on the BuildBuddy invocation page that you can download and open;
@@ -35,39 +15,43 @@ common --repo_env=ASPECT_TOOLS_TELEMETRY=-all
 # directory on one test.
 test --zip_undeclared_test_outputs=true
 
+# The embedder computes on two threads in every test, and in every step
+# and applet a test starts, rather than llama.cpp's four: several tests
+# share CI's four vCPUs, and `applet_unittests` beside busy processes
+# took 44 s at two against 50 s at four.
+# datalib/backend/embedder/README.md § "Threads" has the numbers.
+test --test_env=DATALIB_EMBED_THREADS=2
+# The runner and the server hand a step or an applet only the variables
+# they list, and list these two only where DATALIB_CHILD_ENV names them: the thread cap above, and
+# the fingerprint cache a test points into its own sandbox
+# (datalib/backend/etl/files/README.md). A test that sets
+# DATALIB_CHILD_ENV itself names them there too.
+test --test_env=DATALIB_CHILD_ENV=DATALIB_EMBED_THREADS,DATALIB_CACHE_DIR,DATALIB_RUNTIME_DIR,DATALIB_NO_FETCH,DATALIB_POOL_ACQUIRE_SECS
+
+# A sandboxed action in a `bazel test` reaches loopback and nothing else,
+# so code that calls home fails a test instead of passing it; a target
+# tagged `requires-network` keeps the network. On Linux only
+# `linux-sandbox` can enforce this, and `//tools:network_blocked_test`
+# fails where it was not. docs/dev/testing.md §"Tests run with no
+# network". The setting is not in a test's cache key, so the variable
+# below is: a result cached before the block was run with the network.
+test --sandbox_default_allow_network=false
+test --test_env=DATALIB_TEST_NETWORK=blocked
+# macOS cannot put a sandbox inside another, so the runner in a test
+# starts a step with `network = "none"` under `darwin-sandbox` alone,
+# which refuses all but loopback (datalib/backend/step_sandbox).
+test:macos --test_env=DATALIB_OUTER_SANDBOX=1
+
 # Every bazel action inherits a fixed PATH, not the developer's host
-# PATH. Build and test actions resolve `npx`, `perl`, etc. against
+# PATH. Build and test actions resolve `perl`, `make`, etc. against
 # this PATH, so those tools must be installed somewhere here
 # (`/opt/homebrew/bin` covers the brew defaults on arm macs;
 # `/usr/local/bin` covers Intel macs — brew's prefix there — plus
 # Linux tools installed outside the system dirs; `/usr/bin:/bin`
 # covers system `make`/`perl`/`cc` etc.).
 #
-# We deliberately do NOT `--action_env=NPX_BIN`. Forwarded host env
-# vars contribute to every action's cache key, so any caller-side
-# variance (direnv loaded vs not, `which npx` resolving to different
-# paths in different shells, agent sessions, CI machines) invalidates
-# every cached action — including the expensive native build
-# scripts. Rust call sites still honor `$NPX_BIN` if set at *runtime*
-# (handy when running the sync binary directly outside bazel), but
-# bazel doesn't propagate it into the action graph.
-# Resolver:
-#   * NPX_BIN  — datalib_etl_web::latchkey::latchkey_command (the manual
-#                `*_live` tests). Nothing qmd-shaped reaches npx under
-#                bazel any more: both consumers stage a
-#                DATALIB_RUNTIME_DIR from Bazel-managed inputs, so
-#                `bundled_command` wins before the npx fallback — the
-#                fixture genrule (//tests/fixtures:ingested_tng_qmd) and
-#                //datalib/ui:e2e_test (see run_e2e.sh).
-#
-# That second one matters because of the PATH pinned just below. The
-# e2e test `env_inherit`s PATH, so it ran under the developer's `node`
-# while every other action ran under this line's — and npm keys its npx
-# cache on the package spec alone, no Node version in it. Two Nodes,
-# one directory, an ABI-specific better-sqlite3 inside it: whichever
-# installed first won and the other died on NODE_MODULE_VERSION. The
-# staged runtime removes the second Node; `npx_cache_dir` in
-# core/src/node_runtime.rs covers the paths bazel never sees.
+# The e2e test `env_inherit`s PATH; the Node it runs latchkey with is
+# the staged runtime's, never one found on PATH.
 build --action_env=PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 build --host_action_env=PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
 test --test_env=PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
@@ -83,27 +67,23 @@ build:macos --action_env=LANG=C.UTF-8
 build:macos --host_action_env=LANG=C.UTF-8
 test:macos --test_env=LANG=C.UTF-8
 
-# There used to be a `--sandbox_add_mount_pair=$(HOME)/.cache/qmd/models`
-# here, so the qmd-indexer genrule could read the host's ~2 GB GGUF cache
-# from inside the sandbox instead of re-downloading it. Nothing in the
-# build reads that directory any more: the models are pinned in
-# fetched by a build action (`//third-party/qmd_models`) and reach the two places that need them —
-# `//tests/fixtures:ingested_tng_qmd` and `:materialize_tng_root` — as
-# ordinary bazel inputs. Dropping the mount also drops its onboarding
-# cost, which was a `mkdir -p ~/.cache/qmd/models` that a missing
-# directory turned into a build failure rather than a warning.
-#
-# The host cache still exists and still matters — it is where the SHIPPED
-# app puts models at sync time, which is why
-# `qmd_indexer::default_models_dir()` still has to agree with qmd's own
-# `MODEL_CACHE_DIR`. That agreement is asserted by the rust unit test
-# `default_models_dir_matches_qmd_default` and by
-# `//tools:qmd_model_cache_path_test`.
-#
-# `--action_env=HOME` stays. It was introduced alongside the mount, but
-# it is not specific to it, and the actions that would notice its
-# absence have not been enumerated.
-build --action_env=HOME
+# rules_rust hands rustc the cc toolchain's deployment target, which is
+# Bazel's default of 10.11 unless set; rustc refuses anything below 10.12
+# and warns on every crate. 11.0 is the oldest macOS on Apple Silicon,
+# the only mac a release ships for.
+build:macos --macos_minimum_os=11.0
+build:macos --host_macos_minimum_os=11.0
+
+# No `--action_env=HOME`, on Linux or a mac. An inherited `--action_env`
+# value is in the cache key of every C compile, genrule and test, so
+# passing the caller's `HOME` (`/root` in a cloud session, `/github/home`
+# on CI, `/Users/<name>` on a mac) kept machines from sharing those
+# entries. A test still gets one: bazel's test-setup.sh sets
+# `HOME=$TEST_TMPDIR`, private to the test. The build reads no host cache;
+# the embedding model reaches what needs it as an input
+# (`//third-party/embedding_models`), and Apple's toolchain builds without
+# one. A test that does need the real `HOME` (Playwright's browser cache)
+# names it in its own `env_inherit`.
 
 # Workspace status — tools/workspace_status.sh emits STABLE_GIT_HASH +
 # STABLE_GIT_DESCRIBE. Always run so any `--config=release` invocation
@@ -115,7 +95,7 @@ build --workspace_status_command=tools/workspace_status.sh
 #
 # An action that consumes the workspace status re-keys on every
 # commit, and so does everything downstream of it. The one rustc that
-# does — `datalib-dag --version` reading STABLE_GIT_DESCRIBE
+# does — `datalib-pipeline --version` reading STABLE_GIT_DESCRIBE
 # (dag/BUILD.bazel, `stamp = -1`) — follows this flag, so a dev build
 # says "unknown" and no commit rebuilds the runner. The commit itself
 # reaches the binaries another way: `//datalib/backend:git_hash` is a
@@ -187,14 +167,13 @@ test  --experimental_disk_cache_gc_max_size=150G
 #
 #   * the contributor org, `imbue.buildbuddy.io` — every laptop with the
 #     key, every PR run. What `--config=buildbuddy` reaches.
-#   * the release org, `imbue-release.buildbuddy.io` — written only by
-#     `test.yml` runs of commits on `main` (PR-gated code), read by
-#     `release.yml` on a tag, which builds the same commit and so hits
-#     what main just built. A separate org is a separate subdomain, a
-#     separate cache and its own key: nothing with the contributor key
-#     can write to it, and the release build itself never writes
-#     (`buildbuddy-release-readonly` below). docs/dev/ci.md §"Two
-#     caches" has the setup.
+#   * the release org, `imbue-release.buildbuddy.io` — written and read
+#     only by `test.yml` runs of commits on `main` (PR-gated code). The
+#     name is only a name: a release reads no cache, because this one's
+#     writers run every crate's build script. A separate org is a
+#     separate subdomain, a separate cache and its own key: nothing with
+#     the contributor key can write to it. docs/dev/ci.md §"Two caches"
+#     has the setup.
 build:buildbuddy --bes_results_url=https://imbue.buildbuddy.io/invocation/
 build:buildbuddy --bes_backend=grpcs://imbue.buildbuddy.io
 build:buildbuddy --remote_cache=grpcs://imbue.buildbuddy.io
@@ -211,10 +190,6 @@ build:buildbuddy-release --bes_backend=grpcs://imbue-release.buildbuddy.io
 build:buildbuddy-release --remote_cache=grpcs://imbue-release.buildbuddy.io
 build:buildbuddy-release --experimental_remote_downloader=grpcs://imbue-release.buildbuddy.io
 
-# The tag build's view of the release org: read, never write.
-build:buildbuddy-release-readonly --config=buildbuddy-release
-build:buildbuddy-release-readonly --remote_upload_local_results=false
-
 # Fetch repository downloads through BuildBuddy too, not just action
 # results. Bazel asks BuildBuddy for the URL; BuildBuddy serves it from
 # its cache if it has it, otherwise fetches it once from the origin and
@@ -223,13 +198,8 @@ build:buildbuddy-release-readonly --remote_upload_local_results=false
 # everything else instead of from a third-party server per machine, per
 # CI container.
 #
-# The qmd models were why this was added: as `http_file` repositories
-# they were ~2.26 GB fetched into every empty CI container, and
-# HuggingFace answered one of those cold fetches with `429 Too Many
-# Requests` on 2026-09-03 and failed the build. They are a build action
-# now (`//third-party/qmd_models`), so they ride the action cache
-# instead, and only a run that executes a consumer moves them. The
-# downloader stays for everything else.
+# The embedding models are a build action instead
+# (`//third-party/embedding_models`), so they ride the action cache.
 #
 # `_local_fallback=true` because the default is `false`, which turns a
 # BuildBuddy outage into a failed fetch rather than a slow one. With it,
@@ -239,12 +209,12 @@ build:buildbuddy --experimental_remote_downloader_local_fallback=true
 
 # BuildBuddy remote EXECUTION, on top of the cache above. Opt-in via
 # `--config=remote`. CI-only, and the reason is toolchain resolution
-# rather than policy: the C/C++ half of this build resolves through
-# bazel's autodetected `local_config_cc`, which is generated from the
-# CLIENT host. Run this from a mac and bazel hands a darwin cc
-# toolchain to a Linux executor. `test.yml` runs *inside* the same
-# devcontainer image the executors run, so there the client and the
-# worker agree — which is what makes it safe there and nowhere else.
+# rather than policy: toolchains are resolved on the CLIENT. A Linux
+# client resolves the hermetic LLVM toolchain MODULE.bazel registers,
+# which runs on any Linux executor; a mac client resolves Apple's and
+# hands a darwin cc toolchain to a Linux executor. `test.yml` runs
+# *inside* the same devcontainer image the executors run, so there the
+# client and the worker agree.
 #
 # The problem it solves is not the critical path, which is a chain of
 # rustc invocations no core count shortens. It is the queue behind it:
@@ -319,6 +289,17 @@ build:remote --jobs=80
 # of the right arch regardless of libc.
 build:musl-x86_64 --platforms=//platforms:linux_x86_64_musl
 build:musl-aarch64 --platforms=//platforms:linux_aarch64_musl
+
+# llama.cpp's CUDA backend (`@llama_cpp//:ggml_cuda_so`, Linux x86_64):
+# the CUDA runtime linked into the module statically, so the module asks
+# the host for the driver and cuBLAS alone. `.github/workflows/cuda.yml` builds it.
+build:cuda --@rules_cuda//cuda:runtime=@cuda//:cuda_runtime_static
+# nvcc compiles host code with the C++ toolchain's compiler, and CUDA
+# 12.9's takes no clang from 20 on, so this build alone uses the
+# machine's gcc rather than the LLVM toolchain (MODULE.bazel). Its
+# actions are then the machine's, and share no cache with another.
+build:cuda --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=0
+build:cuda --extra_toolchains=@local_config_cc_toolchains//:all
 
 # `.bazelrc.user` is per-user (gitignored). Today it carries the
 # BuildBuddy `--remote_header=x-buildbuddy-api-key=...` line and an
@@ -439,6 +420,23 @@ common --enable_platform_specific_config
 # `//tests/fixtures:ingested_tng`.
 build:linux --linkopt=-Wl,--as-needed
 build:linux --host_linkopt=-Wl,--as-needed
+
+# The LLVM toolchain (MODULE.bazel) passes `--unwindlib=none` to every
+# link, and rustc links with `-nodefaultlibs`, so clang never picks an
+# unwind library and reports the flag unused. rustc's `linker_messages`
+# lint then prints that as a warning on every Rust binary and test, ~300
+# of them in `bazelisk build //...`, burying any warning that matters.
+# The flag is right; only the report is noise. Checked against llvm
+# 0.8.27, which passes it the same way.
+build:linux --linkopt=-Wno-unused-command-line-argument
+build:linux --host_linkopt=-Wno-unused-command-line-argument
+
+# Every Linux C/C++ compile and link goes through the LLVM toolchain
+# MODULE.bazel registers, so the same action has the same cache key on a
+# CI runner, in a cloud VM and on a laptop. Without this, Bazel would
+# still detect the machine's own gcc, and a target that reached it would
+# build quietly and miss the shared cache; with it, that target fails.
+common:linux --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 
 # rustfmt-check is **always on** for every bazel build/test. This
 # forbids `bazelisk test //...` from running against unformatted code,

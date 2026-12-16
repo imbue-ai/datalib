@@ -8,9 +8,10 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
-use datalib_etl::events;
 use datalib_etl::upstream::Upstream;
-use datalib_etl_web::http::{latchkey_curl, HttpError, HttpRequest, HttpService, LatchkeySettings};
+use datalib_etl_web::http::{
+    latchkey_curl, HttpError, HttpRequest, HttpService, LatchkeySettings, WhatFailed,
+};
 
 pub const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -43,12 +44,23 @@ pub fn req_get_bytes(url: &str) -> HttpRequest {
 #[derive(thiserror::Error, Debug)]
 pub enum GarminError {
     /// 401/403: Garmin refused the credential latchkey sent; or latchkey
-    /// would not send one at all, which every later request would share.
+    /// holds none it will send, which every later request would share.
     #[error("unauthorized: {0}")]
     Auth(String, #[source] Upstream),
+    /// latchkey sends nothing, for a reason signing in does not mend; every
+    /// later request would share it.
+    #[error(transparent)]
+    Latchkey(HttpError),
     /// The request never got an answer to judge.
     #[error(transparent)]
     Transport(HttpError),
+}
+
+impl GarminError {
+    /// Going on would only fail every request left.
+    pub fn ends_the_run(&self) -> bool {
+        matches!(self, Self::Auth(..) | Self::Latchkey(_))
+    }
 }
 
 /// One response, with "there is nothing for that day" folded to `None`.
@@ -88,7 +100,6 @@ impl GarminClient {
             .await
             .map_err(|e| transport_error(e, path))?;
         self.requests.fetch_add(1, Ordering::Relaxed);
-        events::item_fetched(&url, resp.body.len() as u64, resp.duration_ms);
         Ok((resp.status, resp.body))
     }
 
@@ -134,15 +145,13 @@ impl GarminClient {
     }
 }
 
-/// latchkey exits 1 when it will not send the request at all: no
-/// credential, or the plugin could not mint a bearer. curl's own failures
-/// (DNS, a refused connection, a timeout) have codes of their own.
 fn transport_error(e: HttpError, path: &str) -> GarminError {
-    match e {
-        HttpError::Curl { exit: 1, .. } | HttpError::Spawn { .. } => {
+    match e.what_failed() {
+        WhatFailed::Credential => {
             GarminError::Auth(format!("GET {path}: {e}"), Upstream::CredentialRefused)
         }
-        other => GarminError::Transport(other),
+        WhatFailed::Latchkey => GarminError::Latchkey(e),
+        WhatFailed::Service | WhatFailed::Request => GarminError::Transport(e),
     }
 }
 
@@ -154,27 +163,45 @@ fn preview(body: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn curl_exit(exit: i32) -> HttpError {
-        HttpError::Curl {
-            service: HttpService::Garmin,
-            url: "https://connectapi.garmin.com/hrv-service/hrv/2369-04-14".into(),
+    fn curl_exit(exit: i32, stderr: &str) -> HttpError {
+        HttpError::curl_exit(
+            HttpService::Garmin,
+            "https://connectapi.garmin.com/hrv-service/hrv/2369-04-14",
             exit,
-            stderr: "Error: No credentials found for garmin.".into(),
-        }
+            stderr,
+        )
     }
 
     /// A request latchkey would not send (no credential, or the bearer
     /// exchange failed) must end the run, not record every day of every
-    /// metric as failed before giving up.
+    /// metric as failed before giving up. Only the first is a sign-in.
     #[test]
-    fn a_request_latchkey_will_not_send_is_an_auth_failure() {
-        let e = transport_error(curl_exit(1), "/hrv-service/hrv/2369-04-14");
+    fn a_request_latchkey_will_not_send_ends_the_run() {
+        let e = transport_error(
+            curl_exit(1, "Error: No credentials found for garmin."),
+            "/hrv-service/hrv/2369-04-14",
+        );
         assert!(matches!(e, GarminError::Auth(..)), "{e}");
+        let e = transport_error(
+            curl_exit(
+                1,
+                "GarminTokenExchangeError: Garmin answered the bearer exchange in an unexpected \
+                 shape: <html>",
+            ),
+            "/hrv-service/hrv/2369-04-14",
+        );
+        assert!(matches!(e, GarminError::Latchkey(_)), "{e}");
+        assert!(e.ends_the_run());
+        let e = anyhow::Error::new(e);
+        assert_eq!(Upstream::in_chain(&e), None, "{e:#}");
     }
 
     #[test]
     fn a_network_failure_is_not_an_auth_failure() {
-        let e = transport_error(curl_exit(7), "/hrv-service/hrv/2369-04-14");
+        let e = transport_error(
+            curl_exit(7, "curl: (7) Failed to connect"),
+            "/hrv-service/hrv/2369-04-14",
+        );
         assert!(matches!(e, GarminError::Transport(_)), "{e}");
         let e = anyhow::Error::new(e);
         assert_eq!(Upstream::in_chain(&e), Some(Upstream::Unavailable), "{e:#}");

@@ -5,6 +5,7 @@ use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
 
 use datalib_etl::bulk::BulkUpsertable;
+use datalib_etl::doltlite_raw::{self as dr, Migration};
 
 /// Entity tables truncated and rebuilt by a scan. `pdf_paths` is
 /// rebuilt so deletions fall out naturally (a path absent this scan is
@@ -17,7 +18,7 @@ pub const ALL_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_scan_meta"]
 
 pub const PDF_DOCUMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_documents (
     blake3                   TEXT PRIMARY KEY,
-    size                     INTEGER NOT NULL,
+    size_bytes               INTEGER NOT NULL,
     page_count               INTEGER NOT NULL,
     pdf_type                 TEXT NOT NULL,
     confidence               REAL NOT NULL,
@@ -35,23 +36,6 @@ pub const PDF_DOCUMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_documents (
     xmp_original_document_id TEXT NULL
 )";
 
-/// Lineage lookups (`WHERE xmp_document_id = ?`) are point queries
-/// against a column with no other access path, and unlike fsindex we
-/// are at document scale (thousands of rows, not tens of millions), so
-/// the index-size argument that rules them out there does not apply.
-pub const PDF_DOCUMENTS_INDEXES: &[&str] = &[
-    // The Ship-of-Theseus lookup this table now actually supports:
-    // every byte-variant of one document. Unlike the two below it, this
-    // column is populated for every parseable PDF, so the index earns
-    // its keep rather than covering the 3-in-20 that carry XMP.
-    "CREATE INDEX IF NOT EXISTS idx_pdf_documents_content \
-     ON pdf_documents (content_blake3)",
-    "CREATE INDEX IF NOT EXISTS idx_pdf_documents_xmp_doc \
-     ON pdf_documents (xmp_document_id)",
-    "CREATE INDEX IF NOT EXISTS idx_pdf_documents_pdf_id \
-     ON pdf_documents (pdf_id_permanent)",
-];
-
 pub const PDF_PATHS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_paths (
     id               TEXT PRIMARY KEY,
     blake3           TEXT NOT NULL
@@ -60,7 +44,7 @@ pub const PDF_PATHS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_paths (
 /// Where the scan actually ran.
 pub const PDF_SCAN_META_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_scan_meta (
     id             TEXT PRIMARY KEY,
-    abs_root       TEXT NOT NULL
+    root       TEXT NOT NULL
 )";
 
 pub const PDF_PATHS_INDEXES: &[&str] = &[
@@ -75,6 +59,54 @@ pub const PDF_PATHS_INDEXES: &[&str] = &[
 /// changed changes nothing.
 pub const STAMPED_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_scan_meta"];
 
+/// The raw store's migration ladder (etl/README.md §"The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 2,
+        name: "pdf_documents.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "pdf_documents",
+                &[("size", "size_bytes")],
+            ))
+        },
+    },
+    Migration {
+        version: 3,
+        name: "pdf_scan_meta.abs_root is root: it is the folder as the config names it, often relative",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "pdf_scan_meta",
+                &[("abs_root", "root")],
+            ))
+        },
+    },
+];
+
+/// Rung 1.
+const UNREAD_INDEXES: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "dropping idx_pdf_documents_content",
+        sql: "DROP INDEX IF EXISTS idx_pdf_documents_content",
+    },
+    dr::Statement {
+        what: "dropping idx_pdf_documents_xmp_doc",
+        sql: "DROP INDEX IF EXISTS idx_pdf_documents_xmp_doc",
+    },
+    dr::Statement {
+        what: "dropping idx_pdf_documents_pdf_id",
+        sql: "DROP INDEX IF EXISTS idx_pdf_documents_pdf_id",
+    },
+];
+
 pub fn full_ddl() -> Vec<String> {
     let mut out = vec![
         PDF_DOCUMENTS_DDL.to_string(),
@@ -86,7 +118,6 @@ pub fn full_ddl() -> Vec<String> {
             .iter()
             .map(|t| datalib_etl::doltlite_raw::bookkeeping_ddl_for(t)),
     );
-    out.extend(PDF_DOCUMENTS_INDEXES.iter().map(|s| s.to_string()));
     out.extend(PDF_PATHS_INDEXES.iter().map(|s| s.to_string()));
     out
 }
@@ -130,7 +161,7 @@ pub fn document_is_renderable(
 pub struct PdfDocumentRow {
     /// Lowercase hex blake3 of the file bytes. The document's identity.
     pub blake3: String,
-    pub size: i64,
+    pub size_bytes: i64,
     pub page_count: i64,
     pub pdf_type: PdfKind,
     pub confidence: f64,
@@ -148,8 +179,8 @@ pub struct PdfDocumentRow {
     /// the catalog, metadata stripped — so retitling a PDF or letting a
     /// tool regenerate its trailer `/ID` does not read as a new
     /// document. `None` when the file is encrypted or unparseable. See
-    /// [`super::content_hash`], and §"Ship of Theseus" below for why it
-    /// is still a hint and not the key.
+    /// [`super::content_hash`], and `INGEST.md` §"What the metadata is
+    /// actually worth" for why it is still a hint and not the key.
     pub content_blake3: Option<String>,
     pub pdf_id_permanent: Option<String>,
     pub xmp_document_id: Option<String>,
@@ -164,7 +195,7 @@ impl BulkUpsertable for PdfDocumentRow {
     // ad-hoc query and join against `pdf_paths.blake3`.
     const ID_COLUMN: &'static str = "blake3";
     const TYPED_COLUMNS: &'static [&'static str] = &[
-        "size",
+        "size_bytes",
         "page_count",
         "pdf_type",
         "confidence",
@@ -192,7 +223,7 @@ impl BulkUpsertable for PdfDocumentRow {
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
         q.bind(&self.blake3)
-            .bind(self.size)
+            .bind(self.size_bytes)
             .bind(self.page_count)
             .bind(self.pdf_type.as_str())
             .bind(self.confidence)
@@ -243,12 +274,12 @@ impl BulkUpsertable for PdfPathRow {
 pub struct PdfScanMetaRow {
     /// The source name from config (`tng_pdfs`), not the path.
     pub id: String,
-    pub abs_root: String,
+    pub root: String,
 }
 
 impl BulkUpsertable for PdfScanMetaRow {
     const TABLE: &'static str = "pdf_scan_meta";
-    const TYPED_COLUMNS: &'static [&'static str] = &["abs_root"];
+    const TYPED_COLUMNS: &'static [&'static str] = &["root"];
     const PAYLOAD_COLUMN: Option<&'static str> = None;
 
     fn id(&self) -> &str {
@@ -259,7 +290,7 @@ impl BulkUpsertable for PdfScanMetaRow {
         &'q self,
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
-        q.bind(&self.id).bind(&self.abs_root)
+        q.bind(&self.id).bind(&self.root)
     }
 }
 

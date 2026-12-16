@@ -1,8 +1,7 @@
 //! One side of a two-process doltlite concurrency test: a writer that
 //! commits, a reader that pins, a reader that keeps re-opening and pinning
-//! the way `grid_index` does, a reader that holds a transaction as its
-//! snapshot, a reader that matches a plain SQLite terms file attached to
-//! the commit it reads, or a probe that reports a store's committed state. Driven by
+//! the way `unified_grid_and_search_index` does, a reader that holds a transaction as its
+//! snapshot, or a probe that reports a store's committed state. Driven by
 //! `tests/doltlite_two_process.rs`, which is where the scenarios and the
 //! assertions live; `seal-existing` also drives a full-size measurement
 //! (`hack/read_transaction_at_scale/`).
@@ -24,6 +23,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, bail, Context, Result};
 use datalib_etl::doltlite_raw;
 use datalib_etl::pin::Pin;
+use datalib_sql::{sql, sql_id, Sql};
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 
@@ -62,7 +62,6 @@ async fn main() -> Result<()> {
         "branch-read" => branch_read(&args).await,
         "rev-probe" => rev_probe(&args).await,
         "rev-read" => rev_read(&args).await,
-        "terms-read" => terms_read(&args).await,
         "seal-existing" => seal_existing(&args).await,
         other => bail!("unknown role {other:?}"),
     }?;
@@ -88,15 +87,10 @@ async fn write(args: &Args) -> Result<Value> {
     let open_ms = started.elapsed().as_millis() as u64;
     if !doltlite_raw::has_dolt_extensions(&pool).await {
         pool.close().await;
-        return Ok(json!({ "role": "write", "dolt": false }));
+        anyhow::bail!("this build does not link doltlite");
     }
 
     let mut errors: Vec<String> = Vec::new();
-    let terms = match args.opt_path("terms") {
-        Some(path) => Some(terms_pool(&path).await?),
-        None => None,
-    };
-    let mut terms_ms: Vec<u64> = Vec::new();
     let mut seed_pin = Value::Null;
     if args.flag("seed") {
         for i in 0..SEED_ROWS {
@@ -105,10 +99,6 @@ async fn write(args: &Args) -> Result<Value> {
         let hash = doltlite_raw::commit_run(&pool, "seed")
             .await?
             .ok_or_else(|| anyhow!("the seed commit committed nothing"))?;
-        if let Some(terms) = &terms {
-            let ids: Vec<String> = (0..SEED_ROWS).map(|i| format!("seed-{i}")).collect();
-            write_terms(terms, &ids, None).await?;
-        }
         seed_pin = json!(hash);
         // Only now, so a reader that sees the pin file sees a real commit.
         write_atomic(&args.path("pin-out")?, hash.as_bytes())?;
@@ -154,33 +144,17 @@ async fn write(args: &Args) -> Result<Value> {
             }
             Err(e) => errors.push(format!("{e:#}")),
         }
-        // The terms follow the seal, as `grid_index` would write them: the
-        // chunk's new rows, and the previous chunk's first row replaced.
-        if let Some(terms) = &terms {
-            let started = Instant::now();
-            let ids: Vec<String> = (0..2).map(|row| format!("chunk-{i}-{row}")).collect();
-            let replaced = i.checked_sub(1).map(|p| format!("chunk-{p}-0"));
-            match write_terms(terms, &ids, replaced.as_deref()).await {
-                Ok(()) => terms_ms.push(started.elapsed().as_millis() as u64),
-                Err(e) => errors.push(format!("terms for chunk {i}: {e:#}")),
-            }
-        }
         tokio::time::sleep(interval).await;
-    }
-    if let Some(terms) = terms {
-        terms.close().await;
     }
 
     let committed = committed_rows(&pool).await;
     pool.close().await;
     Ok(json!({
         "role": "write",
-        "dolt": true,
         "open_ms": open_ms,
         "seed_pin": seed_pin,
         "commits": commits,
         "committed_rows": committed,
-        "terms_ms": terms_ms,
         "errors": errors,
         "size_after": file_size(&db),
     }))
@@ -204,9 +178,13 @@ async fn read(args: &Args) -> Result<Value> {
     let mut samples: Vec<Value> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     for _ in 0..args.num("samples", 12) {
-        match sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entities")
-            .fetch_one(pool)
-            .await
+        match sql!(
+            "etl.two_process.count_entities_sample",
+            "SELECT COUNT(*) FROM entities"
+        )
+        .query_scalar::<i64>()
+        .fetch_one(pool)
+        .await
         {
             Ok(n) => samples.push(json!({ "count": n, "at_ms": now_ms() })),
             Err(e) => errors.push(format!("{e:#}")),
@@ -225,8 +203,9 @@ async fn read(args: &Args) -> Result<Value> {
     }))
 }
 
-/// What `grid_index` does to a render store on every streaming pass, in a
-/// loop: open read-only at HEAD, diff, read, close. Every step is a read, so none of it should cost a writer
+/// What `unified_grid_and_search_index` does to a render store on every
+/// run under streaming, in a loop: open read-only at HEAD, diff, read,
+/// close. Every step is a read, so none of it should cost a writer
 /// anything -- this is the role that finds out. `--dolt-status` adds a
 /// `SELECT * FROM dolt_status` to every round.
 async fn churn(args: &Args) -> Result<Value> {
@@ -237,7 +216,7 @@ async fn churn(args: &Args) -> Result<Value> {
     let mut samples: Vec<Value> = Vec::new();
     let mut opened = 0usize;
     let mut pinned = 0usize;
-    // The commit the previous round read to, as `grid_index` keeps a cursor.
+    // The commit the previous round read to, as `unified_grid_and_search_index` keeps a cursor.
     let mut cursor: Option<String> = None;
     for round in 0..rounds {
         if until.as_deref().is_some_and(Path::exists) {
@@ -257,9 +236,13 @@ async fn churn(args: &Args) -> Result<Value> {
         };
         opened += 1;
         if args.flag("dolt-status") {
-            if let Err(e) = sqlx::query("SELECT * FROM dolt_status")
-                .fetch_all(reader.pool())
-                .await
+            if let Err(e) = sql!(
+                "etl.two_process.read_status_during_churn",
+                "SELECT * FROM dolt_status"
+            )
+            .query()
+            .fetch_all(reader.pool())
+            .await
             {
                 errors.push(format!("round {round}: dolt_status: {e:#}"));
             }
@@ -317,23 +300,29 @@ async fn history(args: &Args) -> Result<Value> {
     }))
 }
 
-/// The commit this pass read at.
+/// The commit this round read at.
 async fn one_pinned_pass(reader: &doltlite_raw::Reader, cursor: Option<&str>) -> Result<String> {
     let pool = reader.pool();
     let pin = reader.pin();
-    // `grid_index` asks a render store's shape before it reads anything.
+    // `unified_grid_and_search_index` asks a render store's shape before it reads anything.
     anyhow::ensure!(
         datalib_store_meta::read(pool).await?.is_some(),
         "no _datalib_meta at {}",
         pin.commit()
     );
-    let _rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entities")
-        .fetch_one(pool)
-        .await?;
-    let _changed: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM dolt_diff_entities \
-          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'",
+    let _rows: i64 = sql!(
+        "etl.two_process.count_entities_pinned",
+        "SELECT COUNT(*) FROM entities"
     )
+    .query_scalar()
+    .fetch_one(pool)
+    .await?;
+    let _changed: i64 = sql!(
+        "etl.two_process.count_changed_entities_pinned",
+        "SELECT COUNT(*) FROM dolt_diff_entities \
+          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'"
+    )
+    .query_scalar()
     .bind(cursor.unwrap_or(pin.commit()))
     .bind(pin.commit())
     .fetch_one(pool)
@@ -345,7 +334,7 @@ async fn one_pinned_pass(reader: &doltlite_raw::Reader, cursor: Option<&str>) ->
 /// `AGENTS.md` warns about, and the one the two-process scenarios do not
 /// reach. Both opens are bounded, so a pool that really does wait for the
 /// other reports a timeout instead of hanging out the test's clock.
-/// Nowadays the second open is refused outright; this reports what it
+/// The second open is refused outright; this reports what it
 /// said, and that the first still commits.
 async fn double_open(args: &Args) -> Result<Value> {
     let db = args.path("db")?;
@@ -401,9 +390,10 @@ async fn double_open(args: &Args) -> Result<Value> {
     }))
 }
 
-/// Seed and commit, then open a SQL transaction, insert into it, announce
-/// readiness and wait to be killed. With `--commit` the transaction is
-/// committed at the SQL level first, so the rows sit in the working set —
+/// Seed and commit, then open a SQL transaction, insert into it, write
+/// the `ready-out` file and wait to be killed. With `--commit` the
+/// transaction is committed at the SQL level first, so the rows sit in
+/// the working set —
 /// uncommitted to doltlite — when the kill lands. With `--dolt-commit` as
 /// well, they are then `dolt_commit`ted on the writer's branch and never
 /// published: the state between `commit_run`'s two halves. Never returns
@@ -415,10 +405,7 @@ async fn hang(args: &Args) -> Result<Value> {
         .context("open read-write")?;
     if !doltlite_raw::has_dolt_extensions(&pool).await {
         pool.close().await;
-        write_atomic(&args.path("out")?, b"{\"dolt\": false}")?;
-        write_atomic(&args.path("ready-out")?, b"no-dolt")?;
-        std::future::pending::<()>().await;
-        unreachable!();
+        anyhow::bail!("this build does not link doltlite");
     }
     for i in 0..SEED_ROWS {
         insert(&pool, &format!("seed-{i}")).await?;
@@ -428,29 +415,39 @@ async fn hang(args: &Args) -> Result<Value> {
         .ok_or_else(|| anyhow!("the seed commit committed nothing"))?;
 
     let mut conn = pool.acquire().await.context("acquire")?;
-    sqlx::query("BEGIN")
+    sql!("etl.two_process.begin_hung_write", "BEGIN")
+        .query()
         .execute(&mut *conn)
         .await
         .context("BEGIN")?;
     for i in 0..args.num("rows", 5) {
-        sqlx::query("INSERT INTO entities (id, body) VALUES (?, ?)")
-            .bind(format!("in-flight-{i}"))
-            .bind("x")
-            .execute(&mut *conn)
-            .await
-            .context("insert in-flight row")?;
+        sql!(
+            "etl.two_process.insert_in_flight_entity",
+            "INSERT INTO entities (id, body) VALUES (?, ?)"
+        )
+        .query()
+        .bind(format!("in-flight-{i}"))
+        .bind("x")
+        .execute(&mut *conn)
+        .await
+        .context("insert in-flight row")?;
     }
     if args.flag("commit") {
-        sqlx::query("COMMIT")
+        sql!("etl.two_process.commit_hung_write", "COMMIT")
+            .query()
             .execute(&mut *conn)
             .await
             .context("COMMIT")?;
     }
     if args.flag("dolt-commit") {
-        sqlx::query_scalar::<_, Option<String>>("SELECT dolt_commit('-Am', 'stranded')")
-            .fetch_one(&mut *conn)
-            .await
-            .context("dolt_commit on the writer's branch")?;
+        sql!(
+            "etl.two_process.dolt_commit_stranded",
+            "SELECT dolt_commit('-Am', 'stranded')"
+        )
+        .query_scalar::<Option<String>>()
+        .fetch_one(&mut *conn)
+        .await
+        .context("dolt_commit on the writer's branch")?;
     }
     write_atomic(&args.path("ready-out")?, b"ready")?;
     std::future::pending::<()>().await;
@@ -465,14 +462,22 @@ async fn reopen(args: &Args) -> Result<Value> {
     let pool = doltlite_raw::open(&db, &[TABLE_DDL])
         .await
         .context("reopen read-write")?;
-    let working_set: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entities")
-        .fetch_one(&pool)
-        .await
-        .context("count the working set")?;
-    let messages: Vec<String> = sqlx::query_scalar("SELECT message FROM dolt_log()")
-        .fetch_all(&pool)
-        .await
-        .unwrap_or_default();
+    let working_set: i64 = sql!(
+        "etl.two_process.count_entities_on_reopen",
+        "SELECT COUNT(*) FROM entities"
+    )
+    .query_scalar()
+    .fetch_one(&pool)
+    .await
+    .context("count the working set")?;
+    let messages: Vec<String> = sql!(
+        "etl.two_process.list_log_messages_on_reopen",
+        "SELECT message FROM dolt_log()"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_default();
     let committed = committed_rows(&pool).await;
     pool.close().await;
     Ok(json!({
@@ -495,12 +500,12 @@ async fn probe(args: &Args) -> Result<Value> {
     Ok(json!({ "role": "probe", "head": head, "committed_rows": committed }))
 }
 
-/// What `grid_index` does to the index on every pass, one step at a time:
+/// What `unified_grid_and_search_index` does to the index on every pass, one step at a time:
 /// seed and commit, then inside one SQL transaction delete every row and
 /// load a different number back, then `COMMIT`, then `dolt_commit`. Each
-/// step waits for a go-file from the test and announces itself with an
-/// out-file, so a reader in another process can be sampled between any
-/// two of them. The report is what the writer itself saw at each step.
+/// step waits for a go-file from the test and then writes an out-file,
+/// so a reader in another process can be sampled between any two of
+/// them. The report is what the writer itself saw at each step.
 async fn hold(args: &Args) -> Result<Value> {
     let db = args.path("db")?;
     let pool = doltlite_raw::open(&db, &[TABLE_DDL])
@@ -508,7 +513,7 @@ async fn hold(args: &Args) -> Result<Value> {
         .context("open read-write")?;
     if !doltlite_raw::has_dolt_extensions(&pool).await {
         pool.close().await;
-        return Ok(json!({ "role": "hold", "dolt": false }));
+        anyhow::bail!("this build does not link doltlite");
     }
     for i in 0..SEED_ROWS {
         insert(&pool, &format!("seed-{i}")).await?;
@@ -523,31 +528,41 @@ async fn hold(args: &Args) -> Result<Value> {
     let mut step = |name: &str, own: i64| steps.push(json!({ "step": name, "working": own }));
 
     await_file(&args.path("delete-when")?)?;
-    sqlx::query("BEGIN")
+    sql!("etl.two_process.begin_held_reload", "BEGIN")
+        .query()
         .execute(&mut *conn)
         .await
         .context("BEGIN")?;
-    sqlx::query("DELETE FROM entities")
-        .execute(&mut *conn)
-        .await
-        .context("DELETE")?;
+    sql!(
+        "etl.two_process.delete_entities_in_reload",
+        "DELETE FROM entities"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("DELETE")?;
     step("deleted", count_on(&mut conn).await?);
     write_atomic(&args.path("deleted-out")?, b"deleted")?;
 
     await_file(&args.path("reload-when")?)?;
     for i in 0..RELOAD_ROWS {
-        sqlx::query("INSERT INTO entities (id, body) VALUES (?, ?)")
-            .bind(format!("reload-{i}"))
-            .bind("y")
-            .execute(&mut *conn)
-            .await
-            .context("insert reload row")?;
+        sql!(
+            "etl.two_process.insert_reloaded_entity",
+            "INSERT INTO entities (id, body) VALUES (?, ?)"
+        )
+        .query()
+        .bind(format!("reload-{i}"))
+        .bind("y")
+        .execute(&mut *conn)
+        .await
+        .context("insert reload row")?;
     }
     step("reloaded", count_on(&mut conn).await?);
     write_atomic(&args.path("reloaded-out")?, b"reloaded")?;
 
     await_file(&args.path("sql-commit-when")?)?;
-    sqlx::query("COMMIT")
+    sql!("etl.two_process.commit_held_reload", "COMMIT")
+        .query()
         .execute(&mut *conn)
         .await
         .context("COMMIT")?;
@@ -565,7 +580,6 @@ async fn hold(args: &Args) -> Result<Value> {
     pool.close().await;
     Ok(json!({
         "role": "hold",
-        "dolt": true,
         "seed_pin": seed,
         "commit": commit,
         "steps": steps,
@@ -574,10 +588,14 @@ async fn hold(args: &Args) -> Result<Value> {
 }
 
 async fn count_on(conn: &mut sqlx::SqliteConnection) -> Result<i64> {
-    sqlx::query_scalar("SELECT COUNT(*) FROM entities")
-        .fetch_one(conn)
-        .await
-        .context("count on the writer's connection")
+    sql!(
+        "etl.two_process.count_entities_on_writer",
+        "SELECT COUNT(*) FROM entities"
+    )
+    .query_scalar()
+    .fetch_one(conn)
+    .await
+    .context("count on the writer's connection")
 }
 
 /// A long-lived read-only handle -- the shape the search applet holds --
@@ -606,21 +624,32 @@ async fn watch(args: &Args) -> Result<Value> {
     while !until.exists() {
         let phase = std::fs::read_to_string(&phase_file).unwrap_or_default();
         let started = Instant::now();
-        let working = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entities")
-            .fetch_one(&pool)
-            .await
-            .map_err(|e| e.to_string());
-        let head = sqlx::query_scalar::<_, Option<String>>("SELECT dolt_hashof('HEAD')")
-            .fetch_one(&pool)
-            .await
-            .map_err(|e| e.to_string());
+        let working = sql!(
+            "etl.two_process.count_entities_watched",
+            "SELECT COUNT(*) FROM entities"
+        )
+        .query_scalar::<i64>()
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string());
+        let head = sql!(
+            "etl.two_process.read_head_watched",
+            "SELECT dolt_hashof('HEAD')"
+        )
+        .query_scalar::<Option<String>>()
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string());
         let pinned = match &head {
             Ok(Some(h)) => match Pin::at(h.clone()) {
                 Ok(pin) => {
                     // Audited: `Pin::at` checked the hash is 40 hex characters;
                     // the table name is a literal.
-                    let sql = format!("SELECT COUNT(*) FROM dolt_at_entities('{}')", pin.commit());
-                    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
+                    let sql = Sql::dynamic(
+                        sql_id!("etl.two_process.count_entities_at_watched_head"),
+                        format!("SELECT COUNT(*) FROM dolt_at_entities('{}')", pin.commit()),
+                    );
+                    sql.query_scalar::<i64>()
                         .fetch_one(&pool)
                         .await
                         .map_err(|e| e.to_string())
@@ -656,7 +685,8 @@ async fn watch(args: &Args) -> Result<Value> {
     Ok(json!({ "role": "watch", "samples": samples }))
 }
 
-/// The search applet's snapshot (`docs/dev/plans/paged_grids.md`): a
+/// A held read transaction as a snapshot (`docs/dev/doltlite.md`
+/// § "Three ways to read one commit"): a
 /// read-only connection on `main` holding a transaction for `--hold-ms`,
 /// then `COMMIT; BEGIN` onto whatever `main` is by then. Every sample is
 /// tagged with its transaction, so the test can check each one read a
@@ -676,7 +706,8 @@ async fn txn_read(args: &Args) -> Result<Value> {
     let mut samples: Vec<Value> = Vec::new();
     let mut txn = 0u64;
     while !until.exists() {
-        sqlx::query("BEGIN")
+        sql!("etl.two_process.begin_read_txn", "BEGIN")
+            .query()
             .execute(&mut *conn)
             .await
             .context("BEGIN")?;
@@ -689,7 +720,8 @@ async fn txn_read(args: &Args) -> Result<Value> {
             samples.push(s);
             tokio::time::sleep(interval).await;
         }
-        sqlx::query("COMMIT")
+        sql!("etl.two_process.end_read_txn", "COMMIT")
+            .query()
             .execute(&mut *conn)
             .await
             .context("COMMIT")?;
@@ -729,10 +761,14 @@ async fn branch_read(args: &Args) -> Result<Value> {
         .await
         .context("open read-write")?;
     let mut conn = pool.acquire().await.context("acquire")?;
-    let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dolt_branches WHERE name = ?")
-        .bind(&branch)
-        .fetch_one(&mut *conn)
-        .await?;
+    let exists: i64 = sql!(
+        "etl.two_process.count_reader_branch",
+        "SELECT COUNT(*) FROM dolt_branches WHERE name = ?"
+    )
+    .query_scalar()
+    .bind(&branch)
+    .fetch_one(&mut *conn)
+    .await?;
     let retry_for = Duration::from_millis(args.num("retry-ms", 30_000));
     let refresh_budget = Duration::from_millis(args.num("refresh-retry-ms", 0));
     if exists == 0 {
@@ -742,13 +778,21 @@ async fn branch_read(args: &Args) -> Result<Value> {
             .0
             .context("create the reader's branch")?;
     }
-    sqlx::query("SELECT dolt_connect_branch(?)")
-        .bind(&branch)
-        .execute(&mut *conn)
-        .await?;
-    let active: String = sqlx::query_scalar("SELECT active_branch()")
-        .fetch_one(&mut *conn)
-        .await?;
+    sql!(
+        "etl.two_process.connect_reader_branch",
+        "SELECT dolt_connect_branch(?)"
+    )
+    .query()
+    .bind(&branch)
+    .execute(&mut *conn)
+    .await?;
+    let active: String = sql!(
+        "etl.two_process.verify_reader_branch_active",
+        "SELECT active_branch()"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
     if active != branch {
         bail!("connected to {active:?}, not {branch:?}");
     }
@@ -766,7 +810,7 @@ async fn branch_read(args: &Args) -> Result<Value> {
         // reader keeps the snapshot it has and tries again next time.
         let outcome = match &refreshed {
             Ok(()) => "ok",
-            Err(e) if format!("{e:#}").contains("locked") => "busy",
+            Err(e) if e.downcast_ref::<sqlx::Error>().is_some_and(is_busy) => "busy",
             Err(e) => {
                 errors.push(format!(
                     "refresh {txn} after {attempts} attempts, {ms} ms: {e:#}"
@@ -794,10 +838,14 @@ async fn branch_read(args: &Args) -> Result<Value> {
         }
         txn += 1;
     }
-    let dirty: Vec<String> = sqlx::query_scalar("SELECT table_name FROM dolt_status")
-        .fetch_all(&mut *conn)
-        .await
-        .unwrap_or_default();
+    let dirty: Vec<String> = sql!(
+        "etl.two_process.list_reader_branch_dirty",
+        "SELECT table_name FROM dolt_status"
+    )
+    .query_scalar()
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap_or_default();
     drop(conn);
     pool.close().await;
     Ok(json!({
@@ -822,20 +870,27 @@ async fn seal_existing(args: &Args) -> Result<Value> {
     let column = identifier(args.str("column")?)?;
     let rows = args.num("rows", 1000) as i64;
     let pool = writer_pool(&db).await.context("open the writer branch")?;
-    let total: i64 =
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
-            .fetch_one(&pool)
-            .await?;
+    let total: i64 = Sql::dynamic(
+        sql_id!("etl.two_process.count_rows_to_seal"),
+        format!("SELECT COUNT(*) FROM {table}"),
+    )
+    .query_scalar()
+    .fetch_one(&pool)
+    .await?;
     // Audited: `table` and `column` passed `identifier`, so they are bare
     // lowercase names; every value is bound.
-    let update = format!(
-        "UPDATE {table} SET {column} = CASE WHEN {column} IS NULL THEN 'x' ELSE NULL END \
+    let update = Sql::dynamic(
+        sql_id!("etl.two_process.toggle_column_in_row_window"),
+        format!(
+            "UPDATE {table} SET {column} = CASE WHEN {column} IS NULL THEN 'x' ELSE NULL END \
           WHERE rowid IN (SELECT rowid FROM {table} ORDER BY rowid LIMIT ? OFFSET ?)"
+        ),
     );
     let mut commits: Vec<Value> = Vec::new();
     for i in 0..args.num("seals", 20) as i64 {
         let started = Instant::now();
-        sqlx::query(sqlx::AssertSqlSafe(update.clone()))
+        update
+            .query()
             .bind(rows)
             .bind((i * rows) % total.max(1))
             .execute(&pool)
@@ -866,18 +921,26 @@ async fn writer_pool(db: &Path) -> Result<SqlitePool> {
         .max_lifetime(None)
         .after_connect(|conn, _meta| {
             Box::pin(async move {
-                sqlx::query("SELECT dolt_connect_branch(?)")
-                    .bind(doltlite_raw::WRITER_BRANCH)
-                    .execute(&mut *conn)
-                    .await?;
+                sql!(
+                    "etl.two_process.connect_writer_pool_branch",
+                    "SELECT dolt_connect_branch(?)"
+                )
+                .query()
+                .bind(doltlite_raw::WRITER_BRANCH)
+                .execute(&mut *conn)
+                .await?;
                 Ok(())
             })
         })
         .connect_with(opts)
         .await?;
-    let active: String = sqlx::query_scalar("SELECT active_branch()")
-        .fetch_one(&pool)
-        .await?;
+    let active: String = sql!(
+        "etl.two_process.verify_writer_pool_branch",
+        "SELECT active_branch()"
+    )
+    .query_scalar()
+    .fetch_one(&pool)
+    .await?;
     if active != doltlite_raw::WRITER_BRANCH {
         bail!(
             "connected to {active:?}, not {:?}",
@@ -892,13 +955,20 @@ async fn writer_pool(db: &Path) -> Result<SqlitePool> {
 /// the file (`datalib_pin::head`).
 async fn sample_on(conn: &mut sqlx::SqliteConnection, table: &str) -> Result<Value> {
     // Audited: `table` passed `identifier`.
-    let count: i64 =
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
-            .fetch_one(&mut *conn)
-            .await?;
-    let head: Option<String> = sqlx::query_scalar("SELECT dolt_hashof('HEAD')")
-        .fetch_one(&mut *conn)
-        .await?;
+    let count: i64 = Sql::dynamic(
+        sql_id!("etl.two_process.count_table_sample"),
+        format!("SELECT COUNT(*) FROM {table}"),
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    let head: Option<String> = sql!(
+        "etl.two_process.read_head_sample",
+        "SELECT dolt_hashof('HEAD')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
     Ok(json!({ "at_ms": now_ms(), "count": count, "head": head }))
 }
 
@@ -945,7 +1015,8 @@ async fn rev_probe(args: &Args) -> Result<Value> {
     ];
     for (name, sql) in probes {
         // Audited: `rev` and `other` are hashes the test read from the store.
-        let got = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let got = Sql::dynamic(sql_id!("etl.two_process.run_revision_probe"), sql)
+            .query()
             .fetch_all(&pool)
             .await
             .map(|rows| {
@@ -978,7 +1049,10 @@ async fn rev_probe(args: &Args) -> Result<Value> {
 
 /// The shape of the time-series applet's read (`store::chunks`): the rows
 /// of a range over the key, blobs and all, in key order.
-const RANGE_READ: &str = "SELECT id, body FROM entities WHERE id BETWEEN ? AND ? ORDER BY id";
+const RANGE_READ: Sql = sql!(
+    "etl.two_process.list_entities_in_id_range",
+    "SELECT id, body FROM entities WHERE id BETWEEN ? AND ? ORDER BY id"
+);
 
 /// The reader that needs no branch: look up `main`'s tip on a read-only
 /// connection, open `<db>@<tip>` read-only and detached, read it for
@@ -1023,11 +1097,28 @@ async fn rev_read(args: &Args) -> Result<Value> {
             }
         };
         opens.push(json!({ "txn": txn, "ms": started.elapsed().as_millis() as u64 }));
+        let mut guarded = match args.flag("guarded") {
+            true => match datalib_sql_guard::Reader::open(
+                Path::new(&format!("{}@{tip}", db.display())),
+                Instant::now() + Duration::from_secs(60),
+            ) {
+                Ok(reader) => Some(reader),
+                Err(e) => {
+                    errors.push(format!("guarded open in window {txn}: {e}"));
+                    None
+                }
+            },
+            false => None,
+        };
         let opened = Instant::now();
         while opened.elapsed() < hold && !until.exists() {
-            match sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM entities")
-                .fetch_one(&pool)
-                .await
+            match sql!(
+                "etl.two_process.count_entities_at_revision",
+                "SELECT COUNT(*) FROM entities"
+            )
+            .query_scalar::<i64>()
+            .fetch_one(&pool)
+            .await
             {
                 Ok(count) => samples.push(json!({
                     "txn": txn, "at_ms": now_ms(), "count": count, "head": tip,
@@ -1035,7 +1126,8 @@ async fn rev_read(args: &Args) -> Result<Value> {
                 Err(e) => errors.push(format!("sample in window {txn}: {e:#}")),
             }
             if args.flag("range") {
-                if let Err(e) = sqlx::query(RANGE_READ)
+                if let Err(e) = RANGE_READ
+                    .query()
                     .bind("")
                     .bind("zzzz")
                     .fetch_all(&pool)
@@ -1044,168 +1136,83 @@ async fn rev_read(args: &Args) -> Result<Value> {
                     errors.push(format!("range in window {txn}: {e:#}"));
                 }
             }
+            if let Some(reader) = guarded.as_mut() {
+                if let Err(e) = guarded_reads(reader) {
+                    errors.push(format!("guarded reads in window {txn}: {e:#}"));
+                }
+            }
             tokio::time::sleep(interval).await;
         }
+        drop(guarded);
         pool.close().await;
         txn += 1;
     }
     Ok(json!({ "role": "rev-read", "samples": samples, "opens": opens, "errors": errors }))
 }
 
-/// `rev-read` with the terms file attached: each window opens `main`'s tip
-/// detached, attaches the plain SQLite terms file read-only, and samples
-/// one statement that counts the full-text index, the terms table, and
-/// the terms whose row is in the commit. With `--pinned`, it reads as the
-/// search applet does (`DoltRepo::pinned`): one read-only connection on
-/// `main`, asked outside any transaction whether the file is attached and
-/// attached when it is not, then each window a transaction on that same
-/// connection that holds one commit while it samples.
-async fn terms_read(args: &Args) -> Result<Value> {
-    if args.flag("pinned") {
-        return pinned_terms_read(args).await;
-    }
-    let db = args.path("db")?;
-    let terms = args.path("terms")?;
-    let until = args.path("until")?;
-    let hold = Duration::from_millis(args.num("hold-ms", 100));
-    let interval = Duration::from_millis(args.num("interval-ms", 5));
-    write_atomic(&args.path("ready-out")?, b"ready")?;
-    // Audited: the path is this test's own tempdir, and has no quote in it.
-    let attach = format!(
-        "ATTACH 'file:{}?doltlite_engine=sqlite&mode=ro' AS t",
-        terms.display()
-    );
-    let sample_sql = "SELECT \
-        (SELECT COUNT(*) FROM t.terms_fts WHERE terms_fts MATCH 'email*'), \
-        (SELECT COUNT(*) FROM t.terms), \
-        (SELECT COUNT(*) FROM t.terms x JOIN entities g ON g.id = x.uuid), \
-        (SELECT COUNT(*) FROM entities)";
-    let mut samples: Vec<Value> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
-    let mut txn = 0u64;
-    while !until.exists() {
-        let window = async {
-            let tip = main_tip(&db).await.context("read main's tip")?;
-            let pool = open_revision(&db, &tip).await?;
-            let mut conn = pool.acquire().await.context("acquire")?;
-            sqlx::query(sqlx::AssertSqlSafe(attach.clone()))
-                .execute(&mut *conn)
-                .await
-                .context("attach the terms file")?;
-            let opened = Instant::now();
-            while opened.elapsed() < hold && !until.exists() {
-                let started = Instant::now();
-                let row: (i64, i64, i64, i64) = sqlx::query_as(sample_sql)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .context("sample")?;
-                samples.push(json!({
-                    "txn": txn, "at_ms": now_ms(), "head": tip,
-                    "ms": started.elapsed().as_millis() as u64,
-                    "fts": row.0, "terms": row.1, "joined": row.2, "rows": row.3,
-                }));
-                tokio::time::sleep(interval).await;
-            }
-            drop(conn);
-            pool.close().await;
-            anyhow::Ok(())
-        };
-        if let Err(e) = window.await {
-            errors.push(format!("window {txn}: {e:#}"));
-        }
-        txn += 1;
-    }
-    Ok(json!({ "role": "terms-read", "samples": samples, "errors": errors }))
-}
+/// What the search applet's `/sql` route sends a store, read through
+/// `datalib_sql_guard`'s reader as the route reads it, beside the window's
+/// own connection.
+/// Doltlite's history functions, a temporary table (`DISTINCT`, `IN`), a
+/// group and a pragma table.
+const GUARDED_READS: [(&str, Option<&str>); 6] = [
+    (
+        "SELECT DISTINCT substr(id, 1, 2) FROM entities ORDER BY 1",
+        None,
+    ),
+    (
+        "SELECT id FROM entities WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+        Some(r#"["a", "b"]"#),
+    ),
+    (
+        "SELECT substr(id, 1, 1), count(*), max(length(body)) FROM entities GROUP BY 1",
+        None,
+    ),
+    (
+        "SELECT commit_hash FROM dolt_log() ORDER BY date DESC",
+        None,
+    ),
+    ("SELECT name FROM pragma_table_info('entities')", None),
+    ("SELECT dolt_hashof('HEAD')", None),
+];
 
-async fn pinned_terms_read(args: &Args) -> Result<Value> {
-    let db = args.path("db")?;
-    let terms = args.path("terms")?;
-    let until = args.path("until")?;
-    let hold = Duration::from_millis(args.num("hold-ms", 100));
-    let interval = Duration::from_millis(args.num("interval-ms", 5));
-    let pool = datalib_pin::open_reader(&db)
-        .await
-        .context("open main read-only")?;
-    // Audited: the path is this test's own tempdir, and has no quote in it.
-    let attach = format!(
-        "ATTACH 'file:{}?doltlite_engine=sqlite&mode=ro' AS t",
-        terms.display()
-    );
-    write_atomic(&args.path("ready-out")?, b"ready")?;
-    let sample_sql = "SELECT \
-        (SELECT COUNT(*) FROM t.terms_fts WHERE terms_fts MATCH 'email*'), \
-        (SELECT COUNT(*) FROM t.terms), \
-        (SELECT COUNT(*) FROM t.terms x JOIN entities g ON g.id = x.uuid), \
-        (SELECT COUNT(*) FROM entities)";
-    let mut samples: Vec<Value> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
-    let mut txn = 0u64;
-    while !until.exists() {
-        let window = async {
-            let mut conn = pool.acquire().await.context("acquire")?;
-            let here: bool = sqlx::query_scalar(
-                "SELECT count(*) > 0 FROM pragma_database_list WHERE name = 't'",
-            )
-            .fetch_one(&mut *conn)
-            .await
-            .context("ask whether the terms file is attached")?;
-            if !here {
-                sqlx::query(sqlx::AssertSqlSafe(attach.clone()))
-                    .execute(&mut *conn)
-                    .await
-                    .context("attach the terms file")?;
-            }
-            let mut tx = sqlx::Transaction::begin(conn, None)
-                .await
-                .context("begin")?;
-            let _: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master")
-                .fetch_one(&mut *tx)
-                .await
-                .context("load the commit")?;
-            let head: String = sqlx::query_scalar("SELECT dolt_hashof('HEAD')")
-                .fetch_one(&mut *tx)
-                .await
-                .context("read the commit")?;
-            // At least one sample: a request is a transaction around one
-            // query, which `--hold-ms 0` reads as.
-            let opened = Instant::now();
-            loop {
-                let started = Instant::now();
-                let row: (i64, i64, i64, i64) = sqlx::query_as(sample_sql)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .context("sample")?;
-                samples.push(json!({
-                    "txn": txn, "at_ms": now_ms(), "head": head,
-                    "ms": started.elapsed().as_millis() as u64,
-                    "fts": row.0, "terms": row.1, "joined": row.2, "rows": row.3,
-                }));
-                if opened.elapsed() >= hold || until.exists() {
-                    break;
-                }
-                tokio::time::sleep(interval).await;
-            }
-            tx.commit().await.context("end the read")?;
-            tokio::time::sleep(interval).await;
-            anyhow::Ok(())
-        };
-        if let Err(e) = window.await {
-            errors.push(format!("window {txn}: {e:#}"));
-        }
-        txn += 1;
+fn guarded_reads(reader: &mut datalib_sql_guard::Reader) -> Result<()> {
+    use datalib_sql_guard::{Params, Value, Window};
+    let window = Window {
+        offset: 0,
+        limit: 100,
+        max_bytes: 1 << 20,
+    };
+    for (sql, param) in GUARDED_READS {
+        let params = Params::ByPosition(param.map(|p| Value::Text(p.into())).into_iter().collect());
+        reader
+            .read(sql, &params, window)
+            .map_err(|r| anyhow!("{sql}: {r:?}"))?;
     }
-    pool.close().await;
-    Ok(json!({ "role": "terms-read", "samples": samples, "errors": errors }))
+    Ok(())
 }
 
 async fn main_tip(db: &Path) -> Result<String> {
     let pool = datalib_pin::open_reader(db).await?;
-    let tip = sqlx::query_scalar::<_, String>("SELECT hash FROM dolt_branches WHERE name = 'main'")
-        .fetch_one(&pool)
-        .await;
+    let tip = sql!(
+        "etl.two_process.read_main_tip",
+        "SELECT hash FROM dolt_branches WHERE name = 'main'"
+    )
+    .query_scalar::<String>()
+    .fetch_one(&pool)
+    .await;
     pool.close().await;
     Ok(tip?)
+}
+
+/// `SQLITE_BUSY` under any of its extended codes. Doltlite words it
+/// differently by statement (`database is locked`, `database is busy: another
+/// connection holds the write lock`), so the code is what to match.
+fn is_busy(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .and_then(|code| code.parse::<i32>().ok())
+        .is_some_and(|code| code & 0xff == 5)
 }
 
 /// Run `sql` until it is not refused as busy or `budget` runs out; each try
@@ -1221,12 +1228,13 @@ async fn retry_busy(
     loop {
         attempts += 1;
         // Audited: every caller passes a literal or a branch name the test chose.
-        match sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+        match Sql::dynamic(sql_id!("etl.two_process.run_until_not_busy"), sql)
+            .query()
             .execute(&mut *conn)
             .await
         {
             Ok(_) => return (Ok(()), attempts),
-            Err(e) if e.to_string().contains("locked") && started.elapsed() < budget => {
+            Err(e) if is_busy(&e) && started.elapsed() < budget => {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             Err(e) => return (Err(e.into()), attempts),
@@ -1263,12 +1271,16 @@ fn await_file(path: &Path) -> Result<()> {
 // ── store helpers ───────────────────────────────────────────────────
 
 async fn insert(pool: &sqlx::SqlitePool, id: &str) -> Result<()> {
-    sqlx::query("INSERT OR REPLACE INTO entities (id, body) VALUES (?, ?)")
-        .bind(id)
-        .bind("x")
-        .execute(pool)
-        .await
-        .with_context(|| format!("insert {id}"))?;
+    sql!(
+        "etl.two_process.replace_entity",
+        "INSERT OR REPLACE INTO entities (id, body) VALUES (?, ?)"
+    )
+    .query()
+    .bind(id)
+    .bind("x")
+    .execute(pool)
+    .await
+    .with_context(|| format!("insert {id}"))?;
     Ok(())
 }
 
@@ -1281,7 +1293,7 @@ async fn commit_a_chunk(pool: &sqlx::SqlitePool, chunk: usize) -> Result<String>
         .ok_or_else(|| anyhow!("chunk {chunk} committed nothing"))
 }
 
-/// A render store's checkpoint or a `grid_index` pass: the rows go in one
+/// A render store's checkpoint or a `unified_grid_and_search_index` pass: the rows go in one
 /// SQL transaction that stays open for `hold`, then the seal.
 async fn commit_a_chunk_in_a_held_transaction(
     pool: &sqlx::SqlitePool,
@@ -1289,20 +1301,26 @@ async fn commit_a_chunk_in_a_held_transaction(
     hold: Duration,
 ) -> Result<String> {
     let mut conn = pool.acquire().await.context("acquire")?;
-    sqlx::query("BEGIN")
+    sql!("etl.two_process.begin_chunk_txn", "BEGIN")
+        .query()
         .execute(&mut *conn)
         .await
         .context("BEGIN")?;
     for row in 0..2 {
-        sqlx::query("INSERT OR REPLACE INTO entities (id, body) VALUES (?, ?)")
-            .bind(format!("chunk-{chunk}-{row}"))
-            .bind("x")
-            .execute(&mut *conn)
-            .await
-            .with_context(|| format!("chunk {chunk}: insert"))?;
+        sql!(
+            "etl.two_process.replace_chunk_entity",
+            "INSERT OR REPLACE INTO entities (id, body) VALUES (?, ?)"
+        )
+        .query()
+        .bind(format!("chunk-{chunk}-{row}"))
+        .bind("x")
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("chunk {chunk}: insert"))?;
     }
     tokio::time::sleep(hold).await;
-    sqlx::query("COMMIT")
+    sql!("etl.two_process.commit_chunk_txn", "COMMIT")
+        .query()
         .execute(&mut *conn)
         .await
         .with_context(|| format!("chunk {chunk}: COMMIT"))?;
@@ -1310,68 +1328,6 @@ async fn commit_a_chunk_in_a_held_transaction(
     doltlite_raw::commit_run(pool, &format!("chunk {chunk}"))
         .await?
         .ok_or_else(|| anyhow!("chunk {chunk} committed nothing"))
-}
-
-/// The plain SQLite terms file, laid out as `docs/dev/doltlite.md`
-/// § "Full-text search (FTS5)" has it.
-async fn terms_pool(path: &Path) -> Result<SqlitePool> {
-    let opts = SqliteConnectOptions::new()
-        .filename(format!("file:{}?doltlite_engine=sqlite", path.display()))
-        .create_if_missing(true)
-        .busy_timeout(Duration::from_secs(5));
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(opts)
-        .await
-        .with_context(|| format!("open {}", path.display()))?;
-    for ddl in [
-        "CREATE TABLE IF NOT EXISTS terms (term_id INTEGER PRIMARY KEY, uuid TEXT, value TEXT)",
-        "CREATE INDEX IF NOT EXISTS terms_by_uuid ON terms (uuid)",
-        "CREATE VIRTUAL TABLE IF NOT EXISTS terms_fts USING fts5(value, content='', \
-         contentless_delete=1, tokenize=\"unicode61 tokenchars '@.-_+:'\")",
-    ] {
-        sqlx::query(ddl).execute(&pool).await.context(ddl)?;
-    }
-    Ok(pool)
-}
-
-/// One transaction: a term for each of `ids`, and `replace`'s terms
-/// deleted and written again.
-async fn write_terms(pool: &SqlitePool, ids: &[String], replace: Option<&str>) -> Result<()> {
-    let mut conn = pool.acquire().await.context("acquire")?;
-    sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
-    let mut all: Vec<&str> = ids.iter().map(String::as_str).collect();
-    if let Some(old) = replace {
-        sqlx::query(
-            "DELETE FROM terms_fts WHERE rowid IN (SELECT term_id FROM terms WHERE uuid = ?)",
-        )
-        .bind(old)
-        .execute(&mut *conn)
-        .await?;
-        sqlx::query("DELETE FROM terms WHERE uuid = ?")
-            .bind(old)
-            .execute(&mut *conn)
-            .await?;
-        all.push(old);
-    }
-    for id in all {
-        let value = format!("email:{id}@example.com");
-        let term_id: i64 =
-            sqlx::query_scalar("INSERT INTO terms (uuid, value) VALUES (?, ?) RETURNING term_id")
-                .bind(id)
-                .bind(&value)
-                .fetch_one(&mut *conn)
-                .await?;
-        sqlx::query("INSERT INTO terms_fts (rowid, value) VALUES (?, ?)")
-            .bind(term_id)
-            .bind(&value)
-            .execute(&mut *conn)
-            .await?;
-    }
-    sqlx::query("COMMIT").execute(&mut *conn).await?;
-    Ok(())
 }
 
 /// Rows at HEAD, read through a pinned view rather than a plain `SELECT`, so
@@ -1385,11 +1341,11 @@ async fn committed_rows(pool: &sqlx::SqlitePool) -> Value {
     };
     // Audited: the hash came from `dolt_log` and `Pin::at` re-checked it is 40
     // hex characters; the table name is a literal.
-    let sql = format!("SELECT COUNT(*) FROM dolt_at_entities('{}')", pin.commit());
-    match sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
-        .fetch_one(pool)
-        .await
-    {
+    let sql = Sql::dynamic(
+        sql_id!("etl.two_process.count_committed_entities"),
+        format!("SELECT COUNT(*) FROM dolt_at_entities('{}')", pin.commit()),
+    );
+    match sql.query_scalar::<i64>().fetch_one(pool).await {
         Ok(n) => json!(n),
         Err(_) => Value::Null,
     }

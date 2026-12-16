@@ -1,15 +1,13 @@
 //! axum router for the Datalib HTTP API.
 //!
-//! Dolt is the source of truth. **QMDs are write-only output**: `/api/chat`
-//! serves the file body verbatim, sans frontmatter, and the UI renders it. We
-//! never parse a QMD back into structured data — structured fields come from
-//! `grid_rows`.
+//! It serves the app, the config, the syncs and the stores' histories,
+//! and passes everything about the data itself on to the applets.
 //!
 //! `config.toml` is the only config this side reads, in the shape the
-//! loader in `datalib_dag::config` accepts today; a root written in an
+//! loader in `datalib_config` accepts today; a root written in an
 //! earlier shape is rewritten out of band by `datalib-migrate-config`.
 
-use app_schema::feedback::FeedbackRow;
+use crate::starter::STARTER_CONFIG;
 use axum::{
     body::Body,
     extract::{Path, Query, State},
@@ -19,15 +17,14 @@ use axum::{
     routing::{any, get, post},
     Router,
 };
-use datalib_core::repo::{DynAppRepo, RepoError};
-use datalib_dag::starter::STARTER_CONFIG;
-use datalib_dag::supervisor::store::RequestRow;
+use datalib_core::repo::DynAppRepo;
+use datalib_supervisor_store::store::RequestRow;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod allowed_hosts;
 pub mod applet_memory;
 pub mod applets;
 pub mod auth;
@@ -41,18 +38,24 @@ mod embed;
 pub mod frontend;
 pub mod history;
 pub mod library_bin;
+pub mod library_id;
 pub mod lock;
 pub mod logging;
 pub mod loop_guard;
 pub mod manage;
+mod map_tiles;
 pub mod oauth_client;
 pub mod packages;
-pub mod params_check;
+mod params_check;
 pub mod plugins;
 pub mod probe;
 pub mod prometheus;
 pub mod remote_media;
 pub mod request_log;
+pub mod request_progress;
+pub mod runs_view;
+pub mod starter;
+pub mod step_program;
 pub mod supervisor;
 pub mod ui_events;
 mod ui_mirror;
@@ -60,26 +63,32 @@ pub mod ui_state;
 pub mod usage;
 pub mod watch;
 
+pub use allowed_hosts::AllowedHosts;
 pub use auth::ApiToken;
 pub use boot::build_state;
 pub use embed::FrameAncestors;
 
 #[derive(Clone)]
 pub struct AppState {
-    /// Data root on disk — the `accounts.json` lookup and the config
-    /// path. The SQL store is reached through [`AppState::repo`].
+    /// Data root on disk, and so the config path. The SQL store is
+    /// reached through [`AppState::repo`].
     pub root: Arc<PathBuf>,
-    /// The stores this process owns and writes: filed feedback, disk
-    /// usage and remote media.
+    /// The stores this process owns and writes: disk usage and remote
+    /// media.
     pub app: DynAppRepo,
     /// The supervisor loop this server runs: whether a sync is running,
     /// and the store intent is written to.
     pub sync: supervisor::SyncControl,
     /// Fan-out channel for everything that changes in the data root — the
-    /// config, the loop's record, the component store — plus a heartbeat,
-    /// so a client can tell an idle stream from a dead one.
+    /// config, the loop's store (`system/supervisor.sqlite`), the
+    /// component store — plus a heartbeat, so a client can tell an idle
+    /// stream from a dead one.
     /// `GET /api/sync/stream` pushes it over SSE.
     pub root_tx: watch::RootTx,
+    /// The chains of the requests logged since the watch last sent a
+    /// frame for the server's own log (`loop_guard`). The watch started
+    /// for this root holds the same one.
+    pub echoes: loop_guard::Echoes,
     /// The configured applets: their components, their gallery
     /// entries, the module store behind `/modules/`, and the
     /// supervisor behind `/applet/`. Empty when the config declares none,
@@ -90,8 +99,12 @@ pub struct AppState {
     /// [`crate::auth`] for the scheme and why it exists.
     pub api_token: ApiToken,
     /// Who may frame the app page (`$DATALIB_FRAME_ANCESTORS`); nobody,
-    /// unless Imbue Studio's launcher names its frames.
+    /// unless whoever started the server says so.
     pub frame_ancestors: FrameAncestors,
+    /// The `Host` names the server answers to besides the loopback ones
+    /// when a request carries no token (`$DATALIB_ALLOWED_HOSTS`); see
+    /// [`crate::allowed_hosts`].
+    pub allowed_hosts: AllowedHosts,
     /// Bytes on disk, over time. A background task folds what it finds in
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
     /// walking the disk per open tab. See [`crate::usage`].
@@ -138,7 +151,7 @@ impl AppState {
     /// the app bootstrap from an empty directory with no external
     /// `~/.config` file.
     pub fn config_path(&self) -> PathBuf {
-        datalib_dag::config::root_config_path(&self.root)
+        datalib_config::root_config_path(&self.root)
     }
 }
 
@@ -156,48 +169,61 @@ pub struct Health {
     /// can tell a coding agent where to read it (see `handoff.ts`);
     /// reaching this response already required holding the token.
     pub token_file: String,
+    /// The library's id (`library_id`), which a copied `datalib:` link
+    /// carries. `None` only for a state no boot built.
+    pub library_id: Option<String>,
+    /// A latchkey run from a person's terminal signs in to `~/.latchkey`,
+    /// not this library, so the wizard offers no command to run.
+    pub protected_library: bool,
 }
 
-/// Client-supplied portion of a feedback submission. The server stamps the
-/// rest (UUID, timestamp, app_version, git_hash) at insert time. `context` is
-/// whatever shape `feedback/context.ts` produced, round-tripped as JSON.
-#[derive(Debug, Deserialize)]
-pub struct FeedbackRequest {
-    /// Optional thumb up/down — `null` when the user submitted just a
-    /// comment without choosing a direction.
-    pub sentiment: Option<String>,
-    /// Required free-form comment. The UI disables Submit until non-empty;
-    /// the server enforces the same constraint defensively.
-    pub comment: String,
-    /// Decoded `FeedbackContext`. Re-serialized into the row's
-    /// `context_json` column verbatim.
-    pub context: serde_json::Value,
+fn protected_library() -> bool {
+    std::env::var_os(datalib_env::DATALIB_PROTECTED_LIBRARY).is_some()
 }
 
-/// What the client gets back after a successful POST. Mostly a confirmation
-/// that the row landed; the UUID is useful for showing a "filed as X" toast
-/// and for cross-referencing in `dolt log`.
-#[derive(Debug, Serialize)]
-pub struct FeedbackResponse {
-    pub feedback_uuid: String,
-    pub created_at_utc: String,
-    pub git_hash: String,
+/// The web view's disk cache is outside the protected folder, and a
+/// response can hold what the folder guards: a document, a search's rows.
+/// `/assets/` is the app's own code, built into this binary, and nothing
+/// else is known to hold no library data.
+pub fn keep_off_disk(routes: Router) -> Router {
+    routes.layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            let is_app_code = request.uri().path().starts_with("/assets/");
+            let mut response = next.run(request).await;
+            if !is_app_code {
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+            }
+            response
+        },
+    ))
 }
 
 pub fn router(state: AppState) -> Router {
+    let routes = routes(state);
+    if protected_library() {
+        keep_off_disk(routes)
+    } else {
+        routes
+    }
+}
+
+fn routes(state: AppState) -> Router {
     // Cloned out before `state` is moved into `with_state` below.
     let gate = state.api_token.clone();
+    let allowed_hosts = state.allowed_hosts.clone();
+    let echoes = state.echoes.clone();
     Router::new()
         .route("/api/health", get(health))
-        .route("/api/accounts", get(accounts))
-        .route("/api/feedback", post(submit_feedback))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/config/check", post(check_config))
         .route("/api/config/scaffold", get(config_scaffold))
         .route("/api/config/init", post(init_config))
         // Credentials and connection testing for the Add-a-source
-        // wizard. See `connect.rs` — each shells out to latchkey or
-        // datalib-step, deliberately.
+        // wizard: `connect.rs` runs latchkey, `probe.rs` the step
+        // program's probe.
         .route("/api/latchkey/{service}", get(connect::get_service))
         .route(
             "/api/latchkey/{service}/connect",
@@ -236,14 +262,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/lib/{name}", get(get_lib).put(put_lib))
         .route("/api/lib/{name}/rename", post(rename_lib))
-        .route("/agent/cards.md", get(agent_cards_guide))
-        .route("/agent/config.md", get(agent_config_guide))
-        // The pre-split guide URL; wayfinders copied before the split
-        // may still reference it.
-        .route(
-            "/agent.md",
-            get(|| async { axum::response::Redirect::permanent("/agent/cards.md") }),
-        )
         .route("/api/sync/sources", get(sync_sources))
         .route("/api/pipeline/storage", get(pipeline_storage))
         .route(
@@ -253,16 +271,18 @@ pub fn router(state: AppState) -> Router {
         .route("/api/pipeline/disk", get(pipeline_disk))
         .route("/api/pipeline/history", get(history::tree_history))
         .route("/api/requests", get(requests_list).post(request_open))
+        .route("/api/requests/{id}", get(request_progress::get))
         .route("/api/requests/{id}/stop", post(request_stop))
         .route("/api/steps/{id}/turn_off", post(step_turn_off))
         .route("/api/steps/{id}/turn_on", post(step_turn_on))
         .route("/api/reset", post(reset_steps))
         .route("/api/purge", post(purge_groups))
-        .route("/api/compact", post(compact_steps))
+        .route("/api/compact", post(compact))
         .route("/api/runs", get(runs_list))
         .route("/api/processes", get(processes_list))
         .route("/api/log/{seq}", get(log_line))
         .route("/api/runs/{run}/steps", get(run_steps))
+        .route("/api/runs/{run}/invocations", get(run_invocations))
         .route("/api/runs/{run}/log", get(run_log))
         .route("/api/log", get(log_lines))
         .route("/api/log/keys", get(log_keys))
@@ -274,9 +294,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/sync/stream", get(sync_stream))
         .route("/api/frontend", get(get_frontend))
-        // Remote media a document was let load (remote_media.rs): the
-        // bytes, fetched once into the CAS, and the allow-list.
-        .route("/api/remote_media", get(remote_media::get_media))
+        // What a person let a document load (remote_media.rs): the
+        // allow-list, and which of a document's references it covers.
         .route(
             "/api/remote_media/allow",
             get(remote_media::list_allows).post(remote_media::post_allow),
@@ -285,50 +304,81 @@ pub fn router(state: AppState) -> Router {
             "/api/remote_media/allow/{allow_uuid}",
             axum::routing::delete(remote_media::delete_allow),
         )
-        .route("/api/remote_media/fetched", get(remote_media::list_media))
         .route("/api/remote_media/check", post(remote_media::check))
+        // The places map's basemap: one OpenStreetMap tile (map_tiles.rs).
+        .route(
+            "/api/map_tiles",
+            get(map_tiles::get_basemap).put(map_tiles::put_basemap),
+        )
+        .route("/api/map_tiles/{z}/{x}/{y}", get(map_tiles::get_tile))
+        // Which keys a document names hold bytes (data.rs).
+        .route("/api/data/held", post(data::post_held))
         // Component code, addressed by content. Flat across every
         // namespace, so byte-identical components resolve to one URL
         // and the browser evaluates them once. See frontend.rs.
         .route("/modules/{hash}", get(get_module))
-        // What a step keeps, by the address a page links it with
-        // (data.rs): its blob store's rows, and nothing else of the step.
-        .route(
-            "/data/{group}/{function}/{kind}/{*rest}",
-            get(data::get_data),
-        )
         // The applet proxy. `{*rest}` keeps the whole remaining path,
         // which the applet sees verbatim.
         .route("/applet/{id}/{*rest}", any(proxy_applet))
         .route("/applet/{id}/", any(proxy_applet_root))
+        .route("/applet/{id}", any(proxy_applet_root))
+        // Everything above answers this site alone. What is below may be
+        // linked to from anywhere, so it must only read and must run nothing.
+        .route_layer(axum::middleware::from_fn(auth::only_from_this_site))
+        .route("/agent/cards.md", get(agent_cards_guide))
+        .route("/agent/config.md", get(agent_config_guide))
+        // The pre-split guide URL; wayfinders copied before the split
+        // may still reference it.
+        .route(
+            "/agent.md",
+            get(|| async { axum::response::Redirect::permanent("/agent/cards.md") }),
+        )
+        // What a step keeps, by the address a page links it with
+        // (data.rs): its blob store's rows, and nothing else of the step.
+        // Served sandboxed, and one document kept as data can link another.
+        .route(
+            "/data/{group}/{function}/{kind}/{*rest}",
+            get(data::get_data),
+        )
         // SPA fallback — anything not matched above is served from the
         // embedded Vite bundle. Client-side routing turns unknown paths
         // into `index.html`.
         .fallback(embed::serve_ui)
         .with_state(state)
         // Outermost, so it covers every route plus the SPA fallback and the
-        // static mount. `CorsLayer::permissive()` is gone deliberately: with
+        // static mount. There is deliberately no CORS layer: with
         // the token gate in front a cross-origin page cannot get a usable
         // response anyway, and nothing in-tree needs cross-origin access.
         .layer(axum::middleware::from_fn_with_state(
-            gate,
+            gate.clone(),
             auth::require_token,
         ))
-        // Outside the token gate, so a refused request is logged too.
-        .layer(axum::middleware::from_fn(request_log::record))
+        .layer(axum::middleware::from_fn_with_state(
+            (allowed_hosts, gate),
+            allowed_hosts::only_allowed_hosts,
+        ))
+        // Outside both gates, so a refused request is logged too.
+        .layer(axum::middleware::from_fn_with_state(
+            echoes,
+            request_log::record,
+        ))
+        .layer(axum::middleware::from_fn(send_no_referrer))
 }
 
-async fn accounts(State(s): State<AppState>) -> Json<serde_json::Value> {
-    // `<root>/accounts.json` maps account ids → display names. Nothing
-    // in this tree writes it, so this answers `{}` and the grid shows
-    // the raw value; a provider that wants a readable account resolves
-    // one into `grid_rows.account` at render time, as `claude` does.
-    let path = s.root.join("accounts.json");
-    let v: serde_json::Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    Json(v)
+/// A link in a rendered message leads to its sender's site, and a
+/// `Referer` would tell that site the app's address and that the message
+/// was opened. Set on every response, so a page an applet answers or the
+/// desktop shell loads carries it too.
+async fn send_no_referrer(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response<Body> {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        axum::http::HeaderValue::from_static("no-referrer"),
+    );
+    response
 }
 
 async fn health(State(s): State<AppState>) -> Json<Health> {
@@ -339,53 +389,9 @@ async fn health(State(s): State<AppState>) -> Json<Health> {
         root: s.root.display().to_string(),
         root_exists: s.root.exists(),
         token_file: s.api_token.token_file().display().to_string(),
+        library_id: crate::library_id::read(&s.root).ok().flatten(),
+        protected_library: protected_library(),
     })
-}
-
-async fn submit_feedback(
-    State(s): State<AppState>,
-    Json(req): Json<FeedbackRequest>,
-) -> Result<Json<FeedbackResponse>, StatusCode> {
-    // The UI also disables Submit until non-empty, but enforce it here so
-    // a hand-crafted POST can't slip an all-whitespace row past the audit
-    // trail.
-    if req.comment.trim().is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let context_json = serde_json::to_string(&req.context).map_err(|_| StatusCode::BAD_REQUEST)?;
-    // Server-stamped fields. We mint these here rather than trusting the
-    // client so each row carries a server-vouched provenance and so
-    // `feedback_uuid` collisions are impossible from the wire.
-    let feedback_uuid = uuid::Uuid::new_v4().to_string();
-    let (created_at_utc, tz_offset) =
-        datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
-    let app_version = env!("CARGO_PKG_VERSION").to_string();
-    let git_hash = datalib_runs::git_hash().unwrap_or_else(|| "unknown".into());
-    let row = FeedbackRow {
-        feedback_uuid: feedback_uuid.clone(),
-        created_at_utc: created_at_utc.clone(),
-        tz_offset: Some(tz_offset),
-        sentiment: req.sentiment,
-        comment: req.comment,
-        app_version,
-        git_hash: git_hash.clone(),
-        context_json,
-        // Resolution metadata is filled in by hand later, never at submit time.
-        fixed_in_git_hash: None,
-        notes: None,
-    };
-    match s.app.insert_feedback(row).await {
-        Ok(()) => Ok(Json(FeedbackResponse {
-            feedback_uuid,
-            created_at_utc,
-            git_hash,
-        })),
-        Err(RepoError::ReadOnly) => Err(StatusCode::SERVICE_UNAVAILABLE),
-        Err(e) => {
-            tracing::error!("feedback insert failed: {e}");
-            Err(StatusCode::INTERNAL_SERVER_ERROR)
-        }
-    }
 }
 
 // Applets
@@ -476,9 +482,11 @@ async fn proxy_impl(
         Err(e) => return applet_error(StatusCode::BAD_REQUEST, &format!("read body: {e}")),
     };
     let target = format!("{path}{query}");
-    // Card scripts written before the rename still call the old prefix.
+    // Card scripts and agents written before a rename still call an old prefix.
     let id = match id.as_str() {
-        "unified_index" => UNIFIED_DOCUMENT_INDEX_APPLET.to_string(),
+        "unified_index" | "unified_document_index" => {
+            UNIFIED_GRID_AND_SEARCH_INDEX_APPLET.to_string()
+        }
         _ => id,
     };
     let registry = s.applets.clone();
@@ -516,26 +524,17 @@ async fn proxy_impl(
 }
 
 /// An applet's answer, as the browser gets it. What an applet serves is
-/// data, written by whoever wrote the applet, and a document among it
-/// must not run in the app's origin, where it would hold the session: it
-/// gets the sandbox policy that runs nothing. A script or wasm file
-/// goes out as bytes, so the app page's `script-src 'self'` cannot run
-/// one a sender attached.
+/// data, written by whoever wrote the applet or sent what it reads, and
+/// must not run in the app's origin, where it would hold the session.
 fn proxied_response(r: applets::ProxyResponse) -> Response<Body> {
-    let mut resp = Response::builder()
-        .status(StatusCode::from_u16(r.status).unwrap_or(StatusCode::BAD_GATEWAY))
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-    if embed::is_scriptable_document(&r.content_type) {
-        resp = resp.header(header::CONTENT_SECURITY_POLICY, embed::DATA_DOCUMENT_CSP);
-    }
-    let content_type = if embed::is_executable(&r.content_type) {
-        "application/octet-stream".to_string()
-    } else {
-        r.content_type
-    };
-    resp.header(header::CONTENT_TYPE, content_type)
-        .body(Body::from(r.body))
-        .unwrap_or_else(|_| applet_error(StatusCode::BAD_GATEWAY, "malformed applet response"))
+    let mut resp = Response::new(Body::from(r.body));
+    *resp.status_mut() = StatusCode::from_u16(r.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    embed::set_data_headers(resp.headers_mut(), &r.content_type);
+    resp.extensions_mut().insert(request_log::AppletWork {
+        rows_read: r.rows_read,
+        sql_work: r.sql_work,
+    });
+    resp
 }
 
 fn applet_error(status: StatusCode, msg: &str) -> Response<Body> {
@@ -561,8 +560,7 @@ pub struct PutLibRequest {
     pub title: Option<String>,
     /// Arguments the gallery entry should pass, as JSON values. This is
     /// what lets an authored component appear in the gallery *with*
-    /// arguments — the thing the old name-only format could not express,
-    /// and the reason `documentPickerView` had to exist as a stand-in.
+    /// arguments.
     #[serde(default)]
     pub component_args: Option<Vec<serde_json::Value>>,
     /// The icon the layouts draw beside the card's name (see
@@ -582,17 +580,6 @@ pub struct LibEntry {
     pub name: String,
     pub hash: String,
     pub meta: frontend::Meta,
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let digest = h.finalize();
-    let mut hash = String::with_capacity(64);
-    for b in digest.iter() {
-        hash.push_str(&format!("{b:02x}"));
-    }
-    hash
 }
 
 /// `GET /api/lib/{name}` — the source behind `comp.user.{name}`.
@@ -616,7 +603,7 @@ async fn get_lib(
     let store = frontend::FrontendStore::scan(&s.root);
     let ns = store
         .view()
-        .get(frontend::USER_NAMESPACE)
+        .get(datalib_config::RESERVED_APPLET_ID)
         .ok_or(StatusCode::NOT_FOUND)?;
     let hash = match ns.entries.get(&name) {
         Some(frontend::Meta::Component { component_hash, .. }) => component_hash.clone(),
@@ -643,13 +630,13 @@ async fn put_lib(
     if !frontend::valid_name(&name) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let dir = frontend::frontend_dir(&s.root).join(frontend::USER_NAMESPACE);
+    let dir = frontend::frontend_dir(&s.root).join(datalib_config::RESERVED_APPLET_ID);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         tracing::error!("put_lib: mkdir {}: {e}", dir.display());
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    let hash = sha256_hex(req.source.as_bytes());
+    let hash = frontend::component_hash(req.source.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     // Content-addressed: identical source is already the right file.
     if !js.exists() {
@@ -691,6 +678,8 @@ async fn put_lib(
         component_args: req.component_args.or(prior_args).unwrap_or_default(),
         icon: merge(req.icon, prior_icon),
         dev_tool: req.dev_tool.unwrap_or(prior_dev_tool),
+        // Only an applet answers for a kind of name.
+        serves: Vec::new(),
     };
     // Writing the metadata also retires any tombstone at this name: the
     // name holds a real component again.
@@ -736,7 +725,7 @@ async fn rename_lib(
     if name == new_name {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let dir = frontend::frontend_dir(&s.root).join(frontend::USER_NAMESPACE);
+    let dir = frontend::frontend_dir(&s.root).join(datalib_config::RESERVED_APPLET_ID);
     let meta = match read_user_meta(&dir, &name) {
         Some(m @ frontend::Meta::Component { .. }) => m,
         _ => return Err(StatusCode::NOT_FOUND),
@@ -819,8 +808,8 @@ async fn agent_config_guide() -> (
 
 /// One entry in `GET /api/sync/sources`. Derived from the config file
 /// at the data root — the backend never persists this list to SQL. A
-/// source is any step with no declared inputs (a fringe step — the
-/// thing `--sync` can target), identified by its step id.
+/// source is any step with no declared inputs (the thing a sync can
+/// name), identified by its step id.
 #[derive(Debug, Serialize)]
 pub struct SourceInfo {
     pub id: String,
@@ -828,32 +817,39 @@ pub struct SourceInfo {
 
 // --- Config / setup --------------------------------------------------------
 
-fn load_dag_config(path: &std::path::Path) -> anyhow::Result<datalib_dag::config::ConfigCheck> {
-    let (checked, _root) = datalib_dag::config::load_graded(path)?;
+fn load_dag_config(
+    path: &std::path::Path,
+) -> anyhow::Result<datalib_step_graph::config_check::ConfigCheck> {
+    let (checked, _root) = datalib_step_graph::config_check::load_graded(path)?;
     Ok(checked)
 }
 
 /// The source step ids of a checked config: the steps with no declared
-/// `inputs`, which is exactly what `--sync` can target. Their real input is
+/// `inputs`, which is exactly what a sync can name. Their real input is
 /// outside the DAG — a remote service, a user-staged tree.
-fn source_ids(checked: &datalib_dag::config::ConfigCheck) -> Vec<String> {
+fn source_ids(checked: &datalib_step_graph::config_check::ConfigCheck) -> Vec<String> {
     checked
         .graph
-        .fringe_ids()
+        .ids_without_inputs()
         .into_iter()
         .map(str::to_string)
         .collect()
 }
 
 /// The applet id that serves the grid, search and the document view.
-const UNIFIED_DOCUMENT_INDEX_APPLET: &str = "unified_document_index";
+const UNIFIED_GRID_AND_SEARCH_INDEX_APPLET: &str = "unified_grid_and_search_index";
 /// The contacts app's applet id: its mount prefix, and the row whose
 /// Browse opens its table.
 pub(crate) const CONTACTS_APPLET: &str = "datalib_contacts";
+/// The Annotations app, whose rows (labels and what is said) are its own.
+pub(crate) const ANNOTATIONS_APPLET: &str = "datalib_annotations";
 
-fn configured_source_count(fringe: &[String]) -> usize {
-    let prefix = format!("{}/", datalib_core::layout::UNIFIED_DOCUMENT_INDEX_DIR);
-    fringe.iter().filter(|id| !id.starts_with(&prefix)).count()
+fn configured_source_count(ids: &[String]) -> usize {
+    let prefix = format!(
+        "{}/",
+        datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR
+    );
+    ids.iter().filter(|id| !id.starts_with(&prefix)).count()
 }
 
 #[derive(Debug, Serialize)]
@@ -877,10 +873,10 @@ pub struct ConfigResponse {
     /// why, and where. Empty for a clean config. This is what the UI
     /// renders — inline in the editor by `span`, and per-row in the
     /// pipeline table by the entry's `id`.
-    pub diagnostics: Vec<datalib_dag::Diagnostic>,
+    pub diagnostics: Vec<datalib_config::Diagnostic>,
     /// Whether the app can serve its own views at all. False in three
     /// cases: the file is not a config, or it declares no usable
-    /// `unified_document_index` applet — one screen for both, because they have
+    /// `unified_grid_and_search_index` applet — one screen for both, because they have
     /// one consequence: that applet serves the grid, search and the
     /// document view, so without it every view is a 502 — or the root
     /// was written by a newer datalib (`newer_root` says which stores),
@@ -892,26 +888,32 @@ pub struct ConfigResponse {
     pub newer_root: Option<NewerRoot>,
     /// Number of data sources the user has configured (0 when the
     /// config is missing or invalid). See [`configured_source_count`]
-    /// for why this is not simply the fringe's length.
+    /// for why this is not simply the number of steps with no declared
+    /// inputs.
     pub source_count: usize,
     /// How the user should invoke the latchkey CLI on this install: the
     /// bundled launcher's absolute path when running from the packaged app,
     /// else `npx -y latchkey@<pin>`. The Setup UI splices it into its
     /// copy-pasteable snippets.
     pub latchkey_cli: String,
-    /// The launch's upgrade: the steps being asked to migrate, and the ones
-    /// that answered they need to run again, which the page offers to run.
+    /// The launch's upgrade: the steps the loop runs `--prepare` for, and
+    /// the ones whose `--prepare` reported `needs_rerun`, which the loop
+    /// runs before the upgrade is over.
     pub upgrade: UpgradeView,
+    /// The newest "Compact the library" since this server started, while
+    /// it runs and after: how each step it runs with `--compact` or
+    /// `--collect` stands.
+    pub compaction: Option<supervisor::Compaction>,
 }
 
-/// `docs/dev/plans/upgrade_on_launch.md`, as the page needs it.
+/// `dag/README.md` §"Upgrading a root", as the page needs it.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct UpgradeView {
     #[serde(flatten)]
     pub pass: supervisor::Upgrade,
-    /// The steps that answered the pass with `needs_rerun` and have not run
-    /// since (`round::rerun_offer`). Empty while the pass runs: the offer
-    /// comes after it.
+    /// The steps whose `--prepare` reported `needs_rerun` and have not run
+    /// since (`round::rerun_offer`). Empty while the pass runs: the loop
+    /// runs them after it.
     pub rerender: Vec<String>,
 }
 
@@ -969,7 +971,7 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
             !c.is_fatal(),
             c.diagnostics
                 .iter()
-                .find(|d| d.severity == datalib_dag::Severity::Fatal)
+                .find(|d| d.severity == datalib_config::Severity::Fatal)
                 .map(|d| d.describe()),
             configured_source_count(&source_ids(c)),
             c.diagnostics.clone(),
@@ -977,12 +979,19 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
                 && c.cfg
                     .applets
                     .iter()
-                    .any(|a| a.id == UNIFIED_DOCUMENT_INDEX_APPLET)
+                    .any(|a| a.id == UNIFIED_GRID_AND_SEARCH_INDEX_APPLET)
                 && newer_root.is_none(),
         ),
         None => (false, None, 0, Vec::new(), false),
     };
-    let pass = s.sync.upgrade();
+    let pass = s.sync.upgrade().await.unwrap_or_else(|e| {
+        tracing::warn!("config: could not read the prepare pass: {e:#}");
+        Default::default()
+    });
+    let compaction = s.sync.compaction().await.unwrap_or_else(|e| {
+        tracing::warn!("config: could not read the compaction: {e:#}");
+        None
+    });
     let rerender = match &checked {
         Some(c) if !pass.migrating => rerun_offer(&c.graph, &s.sync).await,
         _ => Vec::new(),
@@ -999,16 +1008,20 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
         source_count,
         latchkey_cli: datalib_core::node_runtime::latchkey_cli_hint(),
         upgrade: UpgradeView { pass, rerender },
+        compaction,
     })
 }
 
-async fn rerun_offer(graph: &datalib_dag::Graph, sync: &supervisor::SyncControl) -> Vec<String> {
-    let record = match sync.mailbox().await {
-        Ok(store) => store.load_record().await,
+async fn rerun_offer(
+    graph: &datalib_step_graph::Graph,
+    sync: &supervisor::SyncControl,
+) -> Vec<String> {
+    let record = match sync.supervisor_store().await {
+        Ok(store) => store.load_state().await,
         Err(e) => Err(e),
     };
     match record {
-        Ok(record) => datalib_dag::supervisor::round::rerun_offer(graph, &record),
+        Ok(record) => record.rerun_offer(graph.ids()),
         Err(e) => {
             tracing::warn!(
                 "could not read the loop's record, so nothing is offered to re-render: {e:#}"
@@ -1039,32 +1052,40 @@ pub struct ConfigCheckResponse {
     pub error: Option<String>,
     /// Every problem, so an editor can show them all at once instead of
     /// one save per typo.
-    pub diagnostics: Vec<datalib_dag::Diagnostic>,
+    pub diagnostics: Vec<datalib_config::Diagnostic>,
     pub source_count: usize,
 }
 
-async fn check_config(Json(req): Json<PutConfigRequest>) -> Json<ConfigCheckResponse> {
-    Json(full_verdict(&req.text).await)
+async fn check_config(
+    State(s): State<AppState>,
+    Json(req): Json<PutConfigRequest>,
+) -> Json<ConfigCheckResponse> {
+    Json(full_verdict(&s.root, &req.text).await)
 }
 
-/// [`config_verdict`], with each built-in step's params held to what a
-/// sync would accept: a step a sync would refuse is reported against its
-/// line like any other problem, and the text is not written.
-async fn full_verdict(text: &str) -> ConfigCheckResponse {
+/// [`config_verdict`], with each step whose program takes `--check` run
+/// with `--check` appended on its params ([`params_check`]): a step that
+/// would refuse them is reported against its line like any other problem,
+/// and the text is not written; a warning it prints is reported and the
+/// text is written.
+async fn full_verdict(root: &std::path::Path, text: &str) -> ConfigCheckResponse {
     let mut verdict = config_verdict(text);
-    let refused = params_check::refused(text).await;
-    if !refused.is_empty() {
+    if datalib_step_graph::config_check::check_text(text).is_fatal() {
+        return verdict;
+    }
+    let asked = params_check::params_check(root, text).await;
+    if let Some(refusal) = asked.iter().find(|d| d.severity.drops_the_entry()) {
         verdict.ok = false;
         if verdict.error.is_none() {
-            verdict.error = refused.first().map(|d| d.describe());
+            verdict.error = Some(refusal.describe());
         }
-        verdict.diagnostics.extend(refused);
     }
+    verdict.diagnostics.extend(asked);
     verdict
 }
 
 fn config_verdict(text: &str) -> ConfigCheckResponse {
-    let checked = datalib_dag::config::check_text(text);
+    let checked = datalib_step_graph::config_check::check_text(text);
     ConfigCheckResponse {
         ok: checked.nothing_dropped(),
         error: checked.diagnostics.first().map(|d| d.describe()),
@@ -1083,7 +1104,7 @@ fn config_verdict(text: &str) -> ConfigCheckResponse {
 /// returned and the file is written anyway: it changes nothing about what
 /// runs, and refusing it would make the editor unable to save a config the
 /// app is happily running on. A built-in step whose params a sync would
-/// refuse is refused here too (`params_check`), for the same reason.
+/// refuse is refused here too ([`params_check`]), for the same reason.
 ///
 /// Every diagnostic comes back, not just the first, so a caller fixing a
 /// config needs one round-trip rather than one per mistake. Writes via a
@@ -1096,8 +1117,18 @@ async fn put_config(
     let path = s.config_path();
 
     // Validate the submitted text before it touches the filesystem, so
-    // a rejected config never gets written even transiently.
-    let verdict = full_verdict(&req.text).await;
+    // a rejected config never gets written even transiently. Text in a
+    // shape the save will upgrade is judged as it will be written: the
+    // loader refuses an old shape the upgrade turns into a good one.
+    let mut verdict = full_verdict(&s.root, &req.text).await;
+    if !verdict.ok {
+        if let Some(upgraded) = config_upgrade::upgraded(&req.text) {
+            let after = full_verdict(&s.root, &upgraded).await;
+            if after.ok {
+                verdict = after;
+            }
+        }
+    }
     if !verdict.ok {
         return Ok(Json(verdict));
     }
@@ -1129,8 +1160,8 @@ pub struct InitConfigResponse {
     /// file that was already there, or empty when `error` is set.
     pub text: String,
     /// Why nothing was written, when that is a decision rather than an
-    /// I/O failure (an I/O failure is a 5xx). Nothing sets it today; it
-    /// stays so a refusal has somewhere to go without a new shape.
+    /// I/O failure (an I/O failure is a 5xx). Nothing sets it; it is
+    /// kept so a refusal has somewhere to go without a new shape.
     pub error: Option<String>,
 }
 
@@ -1142,7 +1173,7 @@ pub struct InitConfigResponse {
 /// makes the check and the write one operation.
 async fn init_config(State(s): State<AppState>) -> Result<Json<InitConfigResponse>, StatusCode> {
     let path = s.config_path();
-    let created = datalib_dag::starter::write_starter_config(&s.root).map_err(|e| {
+    let created = crate::starter::write_starter_config(&s.root).map_err(|e| {
         tracing::error!("init_config: {}: {e}", path.display());
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -1175,6 +1206,7 @@ async fn config_scaffold(State(s): State<AppState>) -> Json<ConfigResponse> {
         source_count: 0,
         latchkey_cli: datalib_core::node_runtime::latchkey_cli_hint(),
         upgrade: UpgradeView::default(),
+        compaction: None,
     })
 }
 
@@ -1182,8 +1214,7 @@ async fn config_scaffold(State(s): State<AppState>) -> Json<ConfigResponse> {
 #[derive(Debug, Serialize)]
 pub struct DagStepInfo {
     pub id: String,
-    /// The command that runs: the step's `command` as written, or
-    /// `datalib-step` for a built-in step that wrote none.
+    /// The step's `command` as written.
     pub command: String,
     /// Declared input artifact patterns (may contain wildcards).
     pub inputs: Vec<String>,
@@ -1191,16 +1222,16 @@ pub struct DagStepInfo {
     pub outputs: Vec<String>,
     /// Ids of the steps this one declares as inputs — the DAG edges.
     pub deps: Vec<String>,
-    /// What this step did the last time a run reached it, from the
+    /// What this step did the last time a request reached it, from the
     /// runner's own state. `None` when it has never been reached.
     pub last_run: Option<DagStepRun>,
-    /// What this step is doing in the run currently in flight, when
-    /// there is one: `running`, `succeeded`, `blocked`, … `None` means
-    /// the scheduler has not reached it yet.
+    /// What this step is doing, or did, for the syncs open now (with none
+    /// open, the one `run` names): `running`, `succeeded`, `blocked`, …
+    /// `None` when none of them has reached it.
     pub current_state: Option<String>,
-    /// What the step has reported in the run currently in flight.
-    /// `None` when it has reported nothing — which is not the same as
-    /// zero, and should be drawn as a spinner rather than an empty bar.
+    /// What the step's newest invocation has reported. `None` when it has
+    /// reported nothing — which is not the same as zero, and should be
+    /// drawn as a spinner rather than an empty bar.
     pub progress: Option<DagStepProgress>,
 }
 
@@ -1214,7 +1245,7 @@ pub struct DagStepProgress {
     /// the two the runner derives for a step that reports the simple
     /// `progress_length` / `progress_inc` form.
     pub metrics: std::collections::BTreeMap<String, i64>,
-    /// `warn` and `error` log lines so far this run.
+    /// `warn` and `error` log lines so far in its newest invocation.
     pub errors: i64,
     /// For a running step: seconds since any of its metrics last moved
     /// (since it started, if none ever did). Long means "not advancing";
@@ -1238,13 +1269,13 @@ pub(crate) fn series_key(name: &str, labels: &str) -> String {
 }
 
 pub(crate) fn secs_between(earlier: &str, later: &str) -> Option<f64> {
-    let a = datalib_time::parse_strict(earlier).ok()?.inner();
-    let b = datalib_time::parse_strict(later).ok()?.inner();
-    Some((b - a).num_microseconds()? as f64 / 1_000_000.0)
+    let a = datalib_time::parse_strict(earlier).ok()?.timestamp();
+    let b = datalib_time::parse_strict(later).ok()?.timestamp();
+    Some(b.duration_since(a).as_micros() as f64 / 1_000_000.0)
 }
 
-/// A run's per-step numbers, keyed by step, from a store snapshot, with
-/// ages and queue drains derived as of `now` (UTC, ISO).
+/// Each step's numbers in a snapshot, keyed by step, with ages and queue
+/// drains derived as of `now` (UTC, ISO).
 fn progress_by_step(
     snap: &datalib_runs::Snapshot,
     now: &str,
@@ -1289,7 +1320,7 @@ fn progress_by_step(
     }
     for st in &snap.steps {
         if let Some(p) = by_step.get_mut(&st.step) {
-            let history: Vec<&datalib_runs::MetricSampleRow> = snap
+            let history: Vec<&datalib_runs::MetricSample> = snap
                 .queue_history
                 .iter()
                 .filter(|m| m.step == st.step)
@@ -1307,12 +1338,17 @@ fn now_utc() -> String {
         .0
 }
 
-/// A step's last outcome, mirroring `datalib_dag::supervisor::record::LastRun`.
+/// A step's last outcome, from
+/// `datalib_supervisor_store::record::LastInvocation`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DagStepRun {
-    /// The run it happened in — what to pass to `/api/runs/{run}/log`
-    /// for its log. Empty for a record written before runs had ids.
+    /// The sync it happened in — the first request its last invocation
+    /// served, what to pass to `/api/runs/{run}/log` for its log. Empty
+    /// for an outcome an older build recorded, which names no request.
     pub run_id: String,
+    /// The invocation itself; empty for an outcome an older build
+    /// recorded.
+    pub invocation_id: String,
     pub started_at: String,
     pub finished_at: Option<String>,
     pub status: String,
@@ -1320,10 +1356,11 @@ pub struct DagStepRun {
     pub error: Option<String>,
 }
 
-impl From<&datalib_dag::supervisor::record::LastRun> for DagStepRun {
-    fn from(r: &datalib_dag::supervisor::record::LastRun) -> Self {
+impl From<&datalib_supervisor_store::record::LastInvocation> for DagStepRun {
+    fn from(r: &datalib_supervisor_store::record::LastInvocation) -> Self {
         DagStepRun {
-            run_id: r.run_id.clone(),
+            run_id: r.requests.first().cloned().unwrap_or_default(),
+            invocation_id: r.invocation_id.clone(),
             started_at: r.started_at.clone(),
             finished_at: r.finished_at.clone(),
             status: r.status.clone(),
@@ -1333,12 +1370,14 @@ impl From<&datalib_dag::supervisor::record::LastRun> for DagStepRun {
     }
 }
 
-/// The run in flight, or the one that finished last.
+/// The sync in flight — the oldest open request — or the one that closed
+/// last. The app calls a request a run.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DagRunInfo {
+    /// The request's id.
     pub run_id: String,
     pub started_at: String,
-    /// `None` while the run is going.
+    /// `None` while the request is open.
     pub finished_at: Option<String>,
     /// True when a runner actually holds this root right now.
     pub live: bool,
@@ -1349,143 +1388,224 @@ pub struct DagResponse {
     pub ok: bool,
     pub error: Option<String>,
     pub steps: Vec<DagStepInfo>,
-    /// `None` when nothing has ever run against this root.
+    /// `None` when nothing has ever been asked of this root.
     pub run: Option<DagRunInfo>,
 }
 
-/// The runner's own record of what each step did and is doing, with
+/// The runner's own rows of what each step did and is doing, with
 /// the run store's live numbers laid over it. What `GET /api/dag` and
 /// `GET /api/manage/rows` both read.
-pub struct DagRecord {
-    /// The run in flight, or the one that finished last. Absent on a
-    /// root that has never synced, which is not an error.
+pub struct DagSnapshot {
+    /// The sync in flight, or the one that closed last. Absent on a root
+    /// that has never synced, which is not an error.
     pub run: Option<DagRunInfo>,
-    /// step id → its state in the run `run` describes.
+    /// The requests open now: a step whose last invocation served one has
+    /// run in this sync.
+    pub open_requests: BTreeSet<String>,
+    /// step id → what it is doing, or did, for the syncs open now (with
+    /// none open, the one `run` names).
     pub states: std::collections::BTreeMap<String, String>,
-    /// step id → the loop's record of it: its state now, what it did the
-    /// last time a run reached it, when it last succeeded.
-    pub steps: std::collections::BTreeMap<String, datalib_dag::supervisor::record::StepRecord>,
-    /// step id → what it has reported in the run in flight.
+    /// step id → its row in the loop's `steps` table: its state now, what
+    /// it did the last time a request reached it, when it last succeeded.
+    pub steps: std::collections::BTreeMap<String, datalib_supervisor_store::record::StepRow>,
+    /// step id → what its newest invocation has reported.
     pub progress: std::collections::HashMap<String, DagStepProgress>,
-    /// step id → the errors and warnings its store held the last time
-    /// it counted, in whichever run that was.
+    /// step id → what it last reported of its problems, and the streaming
+    /// processes of its last run that failed and were started again.
     pub problems: std::collections::HashMap<String, manage::ProblemCounts>,
+    /// The grid index's error and warning rows, by whose they are and
+    /// whether muted: what a row's red and yellow numbers are.
+    pub problem_rows: manage::IndexCounts,
     /// step id → the Items cell: what its store held the last time it
     /// counted, and the series behind that. Only render steps report it.
     pub items: std::collections::HashMap<String, datalib_columns::Timeseries>,
+    /// step id → the Modal spend cell: what its Sandboxes cost over the
+    /// runs the store keeps. Only an `embed` that used Modal reports it.
+    pub spend: std::collections::HashMap<String, datalib_columns::Timeseries>,
+    /// step id → what its own queue still held when its last run ended.
+    pub owed: std::collections::HashMap<String, manage::Owed>,
     /// How long each read took, for the line a slow Manage answer writes.
-    pub took: RecordTimings,
+    pub took: SnapshotTimings,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct RecordTimings {
-    /// The loop's record, in `system/supervisor.sqlite`.
-    pub loop_record: std::time::Duration,
-    /// The rest is the run store, `system/runs/runs.sqlite`: the live
-    /// run's progress, then the metrics behind Problems and Items.
+pub struct SnapshotTimings {
+    /// The loop's store, `system/supervisor.sqlite`.
+    pub loop_store: std::time::Duration,
+    /// The rest is the run store, `system/runs/runs.sqlite`: the newest
+    /// invocations' progress, then the metrics behind Problems, Items and
+    /// what a step owes.
     pub run_progress: std::time::Duration,
     pub run_metrics: std::time::Duration,
 }
 
-/// An open run in the record while nothing is running is a run that died,
+/// An open request while nothing is running is one no loop is serving,
 /// so `live` is [`supervisor::SyncControl::running`].
-pub async fn dag_record(root: &std::path::Path, sync: &supervisor::SyncControl) -> DagRecord {
+pub async fn dag_snapshot(
+    root: &std::path::Path,
+    sync: &supervisor::SyncControl,
+) -> anyhow::Result<DagSnapshot> {
     let started = std::time::Instant::now();
-    let loaded = match sync.mailbox().await {
-        Ok(store) => store.load_record().await,
+    let loaded = match sync.supervisor_store().await {
+        Ok(store) => record_and_requests(store).await,
         Err(e) => Err(e),
     };
-    let state = loaded.unwrap_or_else(|e| {
+    let (state, open, newest) = loaded.unwrap_or_else(|e| {
         tracing::warn!("could not read the loop's record, so nothing reads as run: {e:#}");
         Default::default()
     });
     let live = sync.running();
-    let run = state.current_run.as_ref().map(|r| DagRunInfo {
-        run_id: r.run_id.clone(),
-        started_at: r.started_at.clone(),
-        finished_at: r.finished_at.clone(),
-        live: live && r.finished_at.is_none(),
+    let run = open.first().or(newest.as_ref()).map(|r| DagRunInfo {
+        run_id: r.id.clone(),
+        started_at: r.opened_at.clone(),
+        finished_at: r.closed_at.clone(),
+        live: live && r.closed_at.is_none(),
     });
-    let states = state
-        .current_run
-        .as_ref()
-        .map(|r| r.states.clone())
-        .unwrap_or_default();
-
-    // Live progress, but only when the store's newest run is the one we
-    // are reporting. In the window between a run opening its record and
-    // the runner writing its first row, the newest run in the store is
-    // still the run before — and painting its numbers onto this run's
-    // steps is worse than showing none at all.
-    let loop_record = started.elapsed();
-    let store = datalib_runs::snapshot(root).await;
-    let progress = match (&run, &store.run_id) {
-        (Some(r), Some(store_run)) if &r.run_id == store_run => {
-            progress_by_step(&store, &now_utc())
-        }
-        _ => Default::default(),
+    let open_requests: BTreeSet<String> = open.iter().map(|r| r.id.clone()).collect();
+    // Every sync open now; with none, the one that closed last.
+    let shown: BTreeSet<String> = match (&open_requests, &run) {
+        (open, _) if !open.is_empty() => open.clone(),
+        (_, Some(run)) => BTreeSet::from([run.run_id.clone()]),
+        _ => BTreeSet::new(),
     };
-    let run_progress = started.elapsed() - loop_record;
+    let states = states_for(&state, &shown);
 
-    let problems =
-        manage::counts_by_step(&datalib_runs::latest_metric(root, datalib_problems::METRIC).await);
+    let loop_store = started.elapsed();
+    let progress = live_progress(root).await?;
+    let run_progress = started.elapsed() - loop_store;
+
+    let problems = manage::counts_by_step(
+        &datalib_runs::latest_metric(root, datalib_problems::METRIC).await?,
+        &datalib_runs::latest_metric(root, datalib_metrics::FAILED_PROCESSES).await?,
+    );
+    // Read-only, from every step's stores and the mutes store; a running
+    // step's own stores are not opened (problem_mutes/README.md).
+    let writing = manage::writing(&state.steps, &problems);
+    let problem_rows = datalib_problem_mutes::counts(root, &writing)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!("could not count the problems in the index, so none are drawn: {e:#}");
+            None
+        });
     let (since, _) = datalib_time::IsoOffsetTimestamp::now_local()
         .bump_micros(-(manage::ITEMS_WINDOW.as_micros() as i64))
         .to_utc_and_offset();
     let items = manage::items_by_step(
-        &datalib_runs::latest_metric(root, datalib_metrics::ITEMS).await,
-        &datalib_runs::latest_metric(root, datalib_metrics::DOCUMENTS).await,
-        &datalib_runs::metric_history(root, datalib_metrics::ITEMS, &since).await,
+        &datalib_runs::latest_metric(root, datalib_metrics::ITEMS).await?,
+        &datalib_runs::latest_metric(root, datalib_metrics::DOCUMENTS).await?,
+        &datalib_runs::metric_history(root, datalib_metrics::ITEMS, &since).await?,
     );
-    let took = RecordTimings {
-        loop_record,
+    let spend = manage::spend_by_step(
+        &datalib_runs::metric_by_invocation(root, datalib_metrics::MODAL_COST).await?,
+        &datalib_runs::metric_by_invocation(root, datalib_metrics::MODAL_SANDBOXES).await?,
+        &datalib_runs::metric_by_invocation(root, datalib_metrics::MODAL_SANDBOX_SECONDS).await?,
+    );
+    let owed =
+        manage::owed_by_step(&datalib_runs::latest_metric(root, datalib_metrics::OWED).await?);
+    let took = SnapshotTimings {
+        loop_store,
         run_progress,
-        run_metrics: started.elapsed() - loop_record - run_progress,
+        run_metrics: started.elapsed() - loop_store - run_progress,
     };
 
-    DagRecord {
+    Ok(DagSnapshot {
         run,
+        open_requests,
         states,
         steps: state.steps,
         progress,
         problems,
+        problem_rows,
         items,
+        spend,
+        owed,
         took,
-    }
+    })
+}
+
+/// The loop's record, the requests open now (oldest first), and the
+/// newest closed one.
+async fn record_and_requests(
+    store: &datalib_supervisor_store::store::Store,
+) -> anyhow::Result<(
+    datalib_supervisor_store::record::LoopState,
+    Vec<datalib_supervisor_store::store::RequestRow>,
+    Option<datalib_supervisor_store::store::RequestRow>,
+)> {
+    let record = store.load_state().await?;
+    let open = store.open_requests().await?;
+    let newest = match open.is_empty() {
+        true => store.recent_requests(1).await?.into_iter().next(),
+        false => None,
+    };
+    Ok((record, open, newest))
+}
+
+/// What each step is doing, or last did, for the syncs in `requests` (the
+/// open ones, or the one that closed last): running or blocked now, or how
+/// its last outcome ended when that outcome was for one of them. A step
+/// none of them has reached has no entry.
+fn states_for(
+    record: &datalib_supervisor_store::record::LoopState,
+    requests: &BTreeSet<String>,
+) -> std::collections::BTreeMap<String, String> {
+    use datalib_supervisor_store::state::StateKind;
+    record
+        .steps
+        .iter()
+        .filter_map(|(id, st)| {
+            let last = st.last_invocation.as_ref();
+            let for_it = last.is_some_and(|l| l.requests.iter().any(|r| requests.contains(r)))
+                || st.requests.iter().any(|r| requests.contains(r));
+            if !for_it {
+                return None;
+            }
+            let word = match st.state {
+                Some(StateKind::Running) => "running".to_string(),
+                Some(StateKind::Blocked) => "blocked".to_string(),
+                _ => last.map(|l| l.status.clone()).filter(|s| !s.is_empty())?,
+            };
+            Some((id.clone(), word))
+        })
+        .collect()
+}
+
+/// What each step's newest invocation has reported.
+async fn live_progress(
+    root: &std::path::Path,
+) -> anyhow::Result<std::collections::HashMap<String, DagStepProgress>> {
+    let store = datalib_runs::snapshot(root).await?;
+    Ok(progress_by_step(&store, &now_utc()))
 }
 
 /// `GET /api/dag` — the step DAG derived from the data root's config,
 /// exactly as the runner would build it (same load → to_specs →
 /// Graph::build chain), so the visualization can never drift from
 /// execution. Steps come back in topological order.
-async fn get_dag(State(s): State<AppState>) -> Json<DagResponse> {
-    use datalib_dag::config;
-
-    let DagRecord {
+async fn get_dag(State(s): State<AppState>) -> Result<Json<DagResponse>, Refusal> {
+    let DagSnapshot {
         run,
+        open_requests: _,
         states,
         steps: records,
         progress,
         problems: _,
+        problem_rows: _,
         items: _,
+        spend: _,
+        owed: _,
         took: _,
-    } = dag_record(&s.root, &s.sync).await;
+    } = dag_snapshot(&s.root, &s.sync).await.map_err(unread)?;
 
     let build = || -> anyhow::Result<Vec<DagStepInfo>> {
-        let (cfg, _root) = config::load(&s.config_path())?;
+        let (cfg, _root) = datalib_config::load(&s.config_path())?;
         let commands: std::collections::HashMap<String, String> = cfg
             .steps
             .iter()
-            .map(|e| {
-                let command = e
-                    .command
-                    .clone()
-                    .unwrap_or_else(|| config::BUILTIN_STEP_PROGRAM.to_string());
-                (e.id.clone(), command)
-            })
+            .map(|e| (e.id.clone(), e.command.clone()))
             .collect();
-        let specs = config::to_specs(&cfg)?;
-        let graph = datalib_dag::Graph::build(specs)?;
+        let specs = datalib_step_graph::config_check::to_specs(&cfg)?;
+        let graph = datalib_step_graph::Graph::build(specs)?;
         Ok(graph
             .topo
             .iter()
@@ -1502,7 +1622,7 @@ async fn get_dag(State(s): State<AppState>) -> Json<DagResponse> {
                         .collect(),
                     last_run: records
                         .get(&sp.id)
-                        .and_then(|r| r.last_run.as_ref())
+                        .and_then(|r| r.last_invocation.as_ref())
                         .map(DagStepRun::from),
                     current_state: states.get(&sp.id).cloned(),
                     progress: progress.get(&sp.id).cloned(),
@@ -1510,7 +1630,7 @@ async fn get_dag(State(s): State<AppState>) -> Json<DagResponse> {
             })
             .collect())
     };
-    match build() {
+    Ok(match build() {
         Ok(steps) => Json(DagResponse {
             ok: true,
             error: None,
@@ -1523,15 +1643,14 @@ async fn get_dag(State(s): State<AppState>) -> Json<DagResponse> {
             steps: Vec::new(),
             run: None,
         }),
-    }
+    })
 }
 
 /// Surface the DAG config's source steps to the UI as `{id}` entries —
 /// the steps with no declared inputs, i.e. what a sync can target.
 /// Re-loaded on every call so a config edit in the Setup tab shows up
 /// without a backend restart. Returns an empty list (rather than 500)
-/// when the file is missing or fails to parse, mirroring the previous
-/// behavior.
+/// when the file is missing or fails to parse.
 async fn sync_sources(State(s): State<AppState>) -> Json<Vec<SourceInfo>> {
     let Ok(checked) = load_dag_config(&s.config_path()) else {
         return Json(Vec::new());
@@ -1546,8 +1665,8 @@ async fn sync_sources(State(s): State<AppState>) -> Json<Vec<SourceInfo>> {
     )
 }
 
-/// The query a reading route takes only to refuse it: `refresh` was a
-/// GET flag once, and is a POST now.
+/// The query a reading route takes only to refuse it: `refresh`, which
+/// is a POST.
 #[derive(Debug, Deserialize)]
 pub struct RefreshParams {
     #[serde(default)]
@@ -1595,7 +1714,7 @@ async fn pipeline_disk(State(s): State<AppState>) -> Json<disk_free::DiskFree> {
     Json(s.usage.free.snapshot(floor).await)
 }
 
-// --- Intent: requests, switches, resets (`docs/dev/plans/supervisor.md` §2.9) --
+// --- Intent: requests, switches, resets (`dag/README.md` §"What wakes the loop") --
 
 /// A request as the API serves it.
 #[derive(Debug, Serialize)]
@@ -1665,6 +1784,9 @@ struct CompactRequest {
     /// Step ids; none for every step that takes the verb.
     #[serde(default)]
     targets: Vec<String>,
+    /// Also fold each render store's history into one commit.
+    #[serde(default)]
+    drop_old_versions_on_derived_data: bool,
     #[serde(default)]
     by: Option<String>,
 }
@@ -1679,18 +1801,36 @@ struct PurgeRequest {
 
 type Refusal = (StatusCode, String);
 
+/// A read of the run store that failed, as the route's answer: a store
+/// in another shape names what brings it up to date.
+fn unread(e: anyhow::Error) -> Refusal {
+    tracing::error!("read the run store: {e:#}");
+    (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"))
+}
+
+/// The same, where a query the log's vocabulary cannot read is the
+/// caller's to fix.
+fn unread_query(e: anyhow::Error) -> Refusal {
+    match e.downcast_ref::<datalib_runs::QueryError>() {
+        Some(q) => (StatusCode::BAD_REQUEST, q.to_string()),
+        None => unread(e),
+    }
+}
+
 fn internal(e: anyhow::Error) -> Refusal {
     tracing::error!("intent: {e:#}");
     (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"))
 }
 
-async fn mailbox(s: &AppState) -> Result<&datalib_dag::supervisor::store::Store, Refusal> {
-    s.sync.mailbox().await.map_err(internal)
+async fn supervisor_store(
+    s: &AppState,
+) -> Result<&datalib_supervisor_store::store::Store, Refusal> {
+    s.sync.supervisor_store().await.map_err(internal)
 }
 
 /// `GET /api/requests` — the open requests, then the newest closed ones.
 async fn requests_list(State(s): State<AppState>) -> Result<Json<Vec<RequestView>>, Refusal> {
-    let rows = mailbox(&s)
+    let rows = supervisor_store(&s)
         .await?
         .recent_requests(100)
         .await
@@ -1706,7 +1846,8 @@ async fn request_open(
     State(s): State<AppState>,
     Json(req): Json<OpenRequest>,
 ) -> Result<Json<Vec<RequestView>>, Refusal> {
-    let checked = supervisor::load_config(&s.root).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let checked = datalib_step_graph::config_check::load_config(&s.root)
+        .map_err(|e| (StatusCode::CONFLICT, e))?;
     let roots = if req.roots.is_empty() {
         source_ids(&checked)
     } else {
@@ -1718,11 +1859,11 @@ async fn request_open(
             format!("the config has no step {unknown:?}"),
         ));
     }
-    let store = mailbox(&s).await?;
+    let store = supervisor_store(&s).await?;
     let by = req.by.unwrap_or_else(|| "ui".to_string());
     let open = store.open_requests().await.map_err(internal)?;
     let mut listener =
-        datalib_dag::supervisor::announce::Listener::new(store, "POST /api/requests");
+        datalib_supervisor_store::announce::Listener::new(store, "POST /api/requests");
     let mut answer = Vec::new();
     let mut opened = Vec::new();
     for roots in by_group(&checked.graph, roots) {
@@ -1750,12 +1891,13 @@ async fn request_open(
             failed_step: None,
         });
     }
-    // Answered once the loop has taken them on, so rows read after this
-    // show their steps as wanted. A loop whose config lacks a root leaves
+    // Answered once the loop has started serving them (a step's row names
+    // the request, or it has closed), so rows read after this show their
+    // steps as wanted. A loop whose config lacks a root leaves
     // it for the next sync, so the wait is bounded.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     for id in &opened {
-        while !store.taken_on(id).await.map_err(internal)? {
+        while !store.serving_started(id).await.map_err(internal)? {
             if tokio::time::timeout_at(deadline, listener.next())
                 .await
                 .is_err()
@@ -1769,7 +1911,7 @@ async fn request_open(
 
 /// `roots` split by the group each step belongs to, groups in the order
 /// they first appear.
-fn by_group(graph: &datalib_dag::Graph, roots: Vec<String>) -> Vec<Vec<String>> {
+fn by_group(graph: &datalib_step_graph::Graph, roots: Vec<String>) -> Vec<Vec<String>> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     for root in roots {
         let group = graph
@@ -1792,7 +1934,7 @@ async fn request_stop(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> Result<StatusCode, Refusal> {
-    let store = mailbox(&s).await?;
+    let store = supervisor_store(&s).await?;
     if store.request(&id).await.map_err(internal)?.is_none() {
         return Err((StatusCode::NOT_FOUND, format!("no request {id}")));
     }
@@ -1808,7 +1950,8 @@ async fn step_turn_off(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> Result<StatusCode, Refusal> {
-    let checked = supervisor::load_config(&s.root).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let checked = datalib_step_graph::config_check::load_config(&s.root)
+        .map_err(|e| (StatusCode::CONFLICT, e))?;
     if !checked.graph.by_id.contains_key(&id) {
         return Err((
             StatusCode::NOT_FOUND,
@@ -1816,7 +1959,7 @@ async fn step_turn_off(
         ));
     }
     let by = by_of(&body)?;
-    mailbox(&s)
+    supervisor_store(&s)
         .await?
         .turn_off(&id, &by)
         .await
@@ -1830,7 +1973,11 @@ async fn step_turn_on(
     State(s): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, Refusal> {
-    mailbox(&s).await?.turn_on(&id).await.map_err(internal)?;
+    supervisor_store(&s)
+        .await?
+        .turn_on(&id)
+        .await
+        .map_err(internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1861,17 +2008,25 @@ async fn purge_groups(
     wiped(s.sync.purge(&req.groups, &by).await)
 }
 
-/// `POST /api/compact` — fold away the history nothing reads, and give
-/// back the disk it held (`step_protocol.md` § Compact). No targets is
-/// every step that takes the verb. 204 once done; 202 while it runs,
-/// once the steps it holds have stopped; 409, with the reason, for a
-/// step it cannot compact.
-async fn compact_steps(
+/// `POST /api/compact` — give back the disk no commit reaches and write
+/// each store back in order, keeping every commit; with `drop_old_versions_on_derived_data`, also fold each render
+/// store's history into one commit (`step_protocol.md` § Compact and
+/// collect). No targets is every step that takes the verb. 204 once done;
+/// 202 when it is not over within ten seconds, because its steps or what
+/// reads them have not stopped yet or it is still running; 409, with the
+/// reason, when a target is a step the config lacks or whose program does
+/// not take the verb, or when a step's run with the verb failed within
+/// those ten seconds.
+async fn compact(
     State(s): State<AppState>,
     Json(req): Json<CompactRequest>,
 ) -> Result<StatusCode, Refusal> {
     let by = req.by.unwrap_or_else(|| "ui".to_string());
-    wiped(s.sync.compact(&req.targets, &by).await)
+    wiped(
+        s.sync
+            .compact(&req.targets, req.drop_old_versions_on_derived_data, &by)
+            .await,
+    )
 }
 
 fn wiped(answer: Result<supervisor::WipeAnswer, String>) -> Result<StatusCode, Refusal> {
@@ -1906,21 +2061,40 @@ async fn sync_stream(
 
 #[derive(Debug, Deserialize)]
 struct RunsParams {
-    /// Only runs this step took part in.
+    /// Only runs an invocation of this step served.
     #[serde(default)]
     step: Option<String>,
     #[serde(default)]
     limit: Option<i64>,
 }
 
-/// `GET /api/runs` — recent runs from `system/runs/runs.sqlite`, newest first,
-/// as `app_schema::runs::RunRow`.
+/// `GET /api/runs` — the newest runs, newest first: each request and job
+/// from `system/supervisor.sqlite`, and each run an older build recorded
+/// in the run store (`runs_view.rs`).
 async fn runs_list(
     State(s): State<AppState>,
     Query(p): Query<RunsParams>,
-) -> Json<Vec<datalib_runs::RunRow>> {
+) -> Result<Json<Vec<runs_view::RunView>>, Refusal> {
     let limit = p.limit.unwrap_or(50).clamp(1, 1000);
-    Json(datalib_runs::runs(&s.root, p.step.as_deref(), limit).await)
+    let store = supervisor_store(&s).await?;
+    let steps = p.step.map(|s| vec![s]);
+    runs_view::list(&s.root, store, steps.as_deref(), limit)
+        .await
+        .map(Json)
+        .map_err(unread)
+}
+
+/// `GET /api/runs/{run}/invocations` — the invocations started for one
+/// request or job, oldest first, each with how it went. Empty for a run
+/// an older build recorded, which had none.
+async fn run_invocations(
+    State(s): State<AppState>,
+    Path(run): Path<String>,
+) -> Result<Json<Vec<datalib_runs::InvocationRow>>, Refusal> {
+    datalib_runs::invocations_of(&s.root, &run)
+        .await
+        .map(Json)
+        .map_err(unread)
 }
 
 /// One log line in full, for the inspector: the line, and the process
@@ -1936,18 +2110,21 @@ pub struct LogLineResponse {
 async fn log_line(
     State(s): State<AppState>,
     Path(seq): Path<i64>,
-) -> Result<Json<LogLineResponse>, StatusCode> {
+) -> Result<Json<LogLineResponse>, Refusal> {
     let line = datalib_runs::log_line(&s.root, seq)
         .await
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let process = datalib_runs::process(&s.root, &line.process_id).await;
+        .map_err(unread)?
+        .ok_or((StatusCode::NOT_FOUND, format!("no log line {seq}")))?;
+    let process = datalib_runs::process(&s.root, &line.process_id)
+        .await
+        .map_err(unread)?;
     Ok(Json(LogLineResponse { line, process }))
 }
 
 #[derive(Debug, Deserialize)]
 struct ProcessesParams {
-    /// Only the processes of this run: its runner and its steps'
-    /// attempts.
+    /// Only the processes of this run: the attempts of a request's or a
+    /// job's invocations, or an older build's run's runner and steps.
     #[serde(default)]
     run: Option<String>,
     /// Only processes of this kind (`http` for the server's launches).
@@ -1958,40 +2135,51 @@ struct ProcessesParams {
 }
 
 /// `GET /api/processes` — every process the store holds, newest first:
-/// the server's launches, the runners, each step's attempts with how it
-/// ended. The log panel's unit: a line belongs to one of these.
+/// the server's launches, the runners, each attempt of each invocation
+/// with how it ended. The log panel's unit: a line belongs to one of
+/// these.
 async fn processes_list(
     State(s): State<AppState>,
     Query(p): Query<ProcessesParams>,
-) -> Json<Vec<datalib_runs::ProcessRow>> {
+) -> Result<Json<Vec<datalib_runs::ProcessRow>>, Refusal> {
     let limit = p.limit.unwrap_or(200).clamp(1, 5000);
-    Json(datalib_runs::processes(&s.root, p.run.as_deref(), p.process.as_deref(), limit).await)
+    datalib_runs::processes(&s.root, p.run.as_deref(), p.process.as_deref(), limit)
+        .await
+        .map(Json)
+        .map_err(unread)
 }
 
-/// One step in one run: its row, and what it reported.
+/// One step in one run: its newest invocation for it (an older build's
+/// run: its row), and what it reported.
 #[derive(Debug, Serialize)]
 pub struct RunStepInfo {
     #[serde(flatten)]
-    pub row: datalib_runs::StepRunRow,
+    pub row: datalib_runs::SnapshotStep,
     pub progress: DagStepProgress,
 }
 
 #[derive(Debug, Serialize)]
 pub struct RunStepsResponse {
-    pub run: Option<datalib_runs::RunRow>,
+    pub run: Option<runs_view::RunView>,
     pub steps: Vec<RunStepInfo>,
 }
 
 /// `GET /api/runs/{run}/steps` — every step's state and numbers for one
-/// run, past or in flight. `run: null` for a run the store does not have.
-async fn run_steps(State(s): State<AppState>, Path(run): Path<String>) -> Json<RunStepsResponse> {
-    let snap = datalib_runs::snapshot_of(&s.root, Some(&run)).await;
-    let Some(run_id) = snap.run_id.clone() else {
-        return Json(RunStepsResponse {
+/// run, past or in flight. `run: null` for a run nothing has.
+async fn run_steps(
+    State(s): State<AppState>,
+    Path(run): Path<String>,
+) -> Result<Json<RunStepsResponse>, Refusal> {
+    let store = supervisor_store(&s).await?;
+    let Some(view) = runs_view::one(&s.root, store, &run).await.map_err(unread)? else {
+        return Ok(Json(RunStepsResponse {
             run: None,
             steps: Vec::new(),
-        });
+        }));
     };
+    let snap = datalib_runs::snapshot_of(&s.root, Some(&run))
+        .await
+        .map_err(unread)?;
     let mut progress = progress_by_step(&snap, &now_utc());
     let steps = snap
         .steps
@@ -2009,20 +2197,15 @@ async fn run_steps(State(s): State<AppState>, Path(run): Path<String>) -> Json<R
             }),
         })
         .collect();
-    Json(RunStepsResponse {
-        run: Some(datalib_runs::RunRow {
-            run_id,
-            started_at_utc: snap.started_at_utc.unwrap_or_default(),
-            finished_at_utc: snap.finished_at_utc,
-            tz_offset: snap.tz_offset,
-        }),
+    Ok(Json(RunStepsResponse {
+        run: Some(view),
         steps,
-    })
+    }))
 }
 
 #[derive(Debug, Deserialize)]
 struct RunLogParams {
-    /// Only this step's lines; omit for the whole run.
+    /// Only this step's lines; omit for every step of the run.
     #[serde(default)]
     step: Option<String>,
     /// Only lines after this `seq` — how a client tails: remember the
@@ -2033,24 +2216,25 @@ struct RunLogParams {
     limit: Option<i64>,
 }
 
-/// `GET /api/runs/{run}/log` — the run's log lines, oldest first, as
+/// `GET /api/runs/{run}/log` — the lines of a request's or a job's
+/// invocations, or of an older build's run, oldest first, as
 /// `app_schema::runs::LogRow`.
 async fn run_log(
     State(s): State<AppState>,
     Path(run): Path<String>,
     Query(p): Query<RunLogParams>,
-) -> Json<Vec<datalib_runs::LogLine>> {
+) -> Result<Json<Vec<datalib_runs::LogLine>>, Refusal> {
     let limit = p.limit.unwrap_or(2000).clamp(1, 20_000);
-    Json(
-        datalib_runs::log_after(
-            &s.root,
-            &run,
-            p.step.as_deref(),
-            p.after_seq.unwrap_or(0),
-            limit,
-        )
-        .await,
+    datalib_runs::log_after(
+        &s.root,
+        &run,
+        p.step.as_deref(),
+        p.after_seq.unwrap_or(0),
+        limit,
     )
+    .await
+    .map(Json)
+    .map_err(unread)
 }
 
 /// A parameter this does not take is refused, not ignored: the run, the
@@ -2093,7 +2277,7 @@ async fn log_lines(
             return Err((
                 StatusCode::BAD_REQUEST,
                 "ask for the lines after_seq or before_seq a line, not both".to_string(),
-            ))
+            ));
         }
     };
     let q = datalib_runs::LogQuery {
@@ -2104,7 +2288,7 @@ async fn log_lines(
     datalib_runs::log_query(&s.root, &q)
         .await
         .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))
+        .map_err(unread_query)
 }
 
 /// The keys the run log's search bar offers as a person types.
@@ -2129,7 +2313,7 @@ async fn log_values(
 ) -> Result<Json<Vec<datalib_columns::ValueSuggestion>>, (StatusCode, String)> {
     let values = datalib_runs::log_values(&s.root, &p.q, &p.key, &p.typed)
         .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+        .map_err(unread_query)?;
     Ok(Json(
         values
             .into_iter()
@@ -2198,6 +2382,8 @@ mod tests {
         proxied_response(applets::ProxyResponse {
             status: 200,
             content_type: content_type.into(),
+            rows_read: None,
+            sql_work: None,
             body: b"<script>1</script>".to_vec(),
         })
     }
@@ -2206,40 +2392,54 @@ mod tests {
         r.headers().get(name).and_then(|v| v.to_str().ok())
     }
 
-    /// A document an applet serves is sandboxed on the way out, under the
-    /// policy of the kind it names — none means data, which runs
-    /// nothing. JSON is left alone. The header, not the body, is what a
-    /// browser reads.
+    /// The applet's status and a type a browser only shows pass through;
+    /// the header, not the body, is what a browser reads.
     #[test]
-    fn proxied_documents_are_sandboxed_and_data_is_not() {
-        let html = proxied("text/html; charset=utf-8");
-        assert_eq!(html.status(), StatusCode::OK);
-        assert_eq!(
-            header_of(&html, header::CONTENT_SECURITY_POLICY),
-            Some(embed::DATA_DOCUMENT_CSP)
-        );
-        assert_eq!(
-            header_of(&html, header::X_CONTENT_TYPE_OPTIONS),
-            Some("nosniff")
-        );
-
+    fn proxied_answers_keep_their_status_and_a_shown_type() {
         let json = proxied("application/json");
-        assert!(header_of(&json, header::CONTENT_SECURITY_POLICY).is_none());
+        assert_eq!(json.status(), StatusCode::OK);
+        assert_eq!(
+            header_of(&json, header::CONTENT_TYPE),
+            Some("application/json")
+        );
         assert_eq!(
             header_of(&json, header::X_CONTENT_TYPE_OPTIONS),
             Some("nosniff")
         );
     }
 
+    /// Whatever type an applet names, its answer runs nothing in the
+    /// app's origin: `text/xsl` and a comma list are rendered as pages by
+    /// browsers, and no list of such types is ever complete.
+    #[test]
+    fn proxied_answers_run_nothing_whatever_their_type() {
+        for ct in [
+            "text/xsl; charset=utf-8",
+            "text/plain,text/html",
+            "text/html, application/x-foo",
+            "application/x-never-heard-of-it",
+            "application/json",
+            "image/png",
+            "",
+        ] {
+            assert_eq!(
+                header_of(&proxied(ct), header::CONTENT_SECURITY_POLICY),
+                Some(embed::DATA_DOCUMENT_CSP),
+                "{ct:?}"
+            );
+        }
+    }
+
     /// A `.js` a sender attached is served as bytes: under `nosniff` a
     /// `<script src>` refuses it, so the app page's `script-src 'self'`
-    /// cannot be turned into a way to run it (audit 2026-10-02, P3).
+    /// cannot be turned into a way to run it.
     #[test]
     fn proxied_scripts_are_not_runnable() {
         for ct in [
             "text/javascript",
             "application/javascript",
             "application/wasm",
+            "text/css",
         ] {
             let r = proxied(ct);
             assert_eq!(
@@ -2248,8 +2448,6 @@ mod tests {
                 "{ct}"
             );
         }
-        let css = proxied("text/css");
-        assert_eq!(header_of(&css, header::CONTENT_TYPE), Some("text/css"));
     }
 
     /// The ages are how long a running step has gone without a metric
@@ -2258,23 +2456,22 @@ mod tests {
     /// "silent" (both long). A finished step has no ages.
     #[test]
     fn ages_are_derived_from_the_snapshot() {
-        use datalib_runs::{MetricRow, StepRunRow};
+        use datalib_runs::{MetricValue, SnapshotStep};
         let snap = datalib_runs::Snapshot {
-            run_id: Some("r".into()),
             steps: vec![
-                StepRunRow {
+                SnapshotStep {
                     step: "a/ingest".into(),
                     state: "running".into(),
                     started_at_utc: Some("2026-09-14T10:00:00.000000+00:00".into()),
                     ..Default::default()
                 },
-                StepRunRow {
+                SnapshotStep {
                     step: "b/ingest".into(),
                     state: "succeeded".into(),
                     ..Default::default()
                 },
             ],
-            metrics: vec![MetricRow {
+            metrics: vec![MetricValue {
                 step: "a/ingest".into(),
                 name: "rows_upserted_total".into(),
                 labels: "table=t".into(),
@@ -2320,23 +2517,23 @@ mod tests {
         let now = datalib_time::IsoOffsetTimestamp::now_local();
         let ago = |secs: i64| now.bump_micros(-secs * 1_000_000).to_utc_and_offset().0;
         {
-            let w = datalib_runs::RunWriter::start(
+            let w = datalib_runs::LoopWriter::start(
                 root.path(),
-                "r",
-                &ago(300),
                 None,
                 datalib_runs::Retention::default(),
             )
             .unwrap();
-            w.step(datalib_runs::StepRunRow {
+            w.invocation(datalib_runs::InvocationRow {
+                invocation_id: "i".into(),
                 step: "s".into(),
                 state: "running".into(),
                 attempt: 1,
-                started_at_utc: Some(ago(300)),
+                started_at_utc: ago(300),
                 updated_at_utc: ago(300),
                 ..Default::default()
             });
-            let metric = |name: &str, value: i64, at: String| datalib_runs::MetricRow {
+            let metric = |name: &str, value: i64, at: String| datalib_runs::InvocationMetricRow {
+                invocation_id: "i".into(),
                 step: "s".into(),
                 name: name.into(),
                 labels: "from=p".into(),
@@ -2352,7 +2549,7 @@ mod tests {
             w.metric(metric(QUEUED, 60, ago(30)));
             w.metric(metric(DEQUEUED, 140, ago(30)));
         }
-        let snap = datalib_runs::snapshot(root.path()).await;
+        let snap = datalib_runs::snapshot(root.path()).await.unwrap();
         let by = progress_by_step(&snap, &now_utc());
         let drain = by["s"]
             .queue_drain
@@ -2362,8 +2559,8 @@ mod tests {
         assert!((119.0..130.0).contains(&drain.secs), "{drain:?}");
     }
 
-    fn fringe_of(text: &str) -> Vec<String> {
-        let checked = datalib_dag::config::check_text(text);
+    fn source_ids_of(text: &str) -> Vec<String> {
+        let checked = datalib_step_graph::config_check::check_text(text);
         assert!(
             checked.is_clean(),
             "expected a clean config, got {:?}",
@@ -2378,45 +2575,47 @@ mod tests {
     #[test]
     fn scaffold_is_valid_toml() {
         let text = STARTER_CONFIG;
-        let checked = datalib_dag::config::check_text(text);
+        let checked = datalib_step_graph::config_check::check_text(text);
         assert!(
             checked.is_clean(),
             "scaffold rejected: {}\n---\n{text}",
             checked.render(std::path::Path::new("scaffold"))
         );
-        // The fan-ins have no inputs to name yet, so on a scaffolded
-        // root they *are* the fringe. They are what `--sync` can target
-        // until the first source is added — and running them against
-        // nothing is a no-op, not an error.
+        // The `unified_grid_and_search_index` step has no source to read yet, so on a scaffolded
+        // root it is the one step with no declared inputs. It is what
+        // a sync can name until the first source is added — and
+        // running it against nothing is a no-op, not an error.
         assert_eq!(
             source_ids(&checked),
-            [
-                "unified_document_index/grid_index",
-                "unified_document_index/qmd_aggregator"
-            ]
+            ["unified_grid_and_search_index/unified_grid_and_search_index"]
         );
         // And it declares the applet without which the app has no
         // views at all — the thing `app_ready` reports on — and the
-        // contacts app, which a new root gets on by default.
+        // contacts and Annotations apps, which a new root gets on by
+        // default.
         let applets: Vec<&str> = checked.cfg.applets.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(applets, [UNIFIED_DOCUMENT_INDEX_APPLET, CONTACTS_APPLET]);
+        assert_eq!(
+            applets,
+            [
+                UNIFIED_GRID_AND_SEARCH_INDEX_APPLET,
+                CONTACTS_APPLET,
+                ANNOTATIONS_APPLET
+            ]
+        );
     }
 
-    /// A scaffolded root has no *sources*, even though its two index
-    /// steps are the fringe. Counting the fringe would tell someone
-    /// with an empty library that they already have two data sources —
+    /// A scaffolded root has no *sources*, even though its index step has
+    /// no declared inputs. Counting those would tell someone
+    /// with an empty library that they already have a data source —
     /// the confusion `POST /api/config/init` exists to end.
     #[test]
     fn a_scaffolded_root_reports_no_sources() {
-        let fringe = fringe_of(STARTER_CONFIG);
+        let ids = source_ids_of(STARTER_CONFIG);
         assert_eq!(
-            fringe,
-            [
-                "unified_document_index/grid_index",
-                "unified_document_index/qmd_aggregator"
-            ]
+            ids,
+            ["unified_grid_and_search_index/unified_grid_and_search_index"]
         );
-        assert_eq!(configured_source_count(&fringe), 0);
+        assert_eq!(configured_source_count(&ids), 0);
     }
 
     /// ...and a real source counts, while the index steps beside it
@@ -2427,7 +2626,7 @@ mod tests {
             "{}\n[[steps]]\nid = \"slack/raw\"\ncommand = \"c\"\n",
             STARTER_CONFIG
         );
-        assert_eq!(configured_source_count(&fringe_of(&text)), 1);
+        assert_eq!(configured_source_count(&source_ids_of(&text)), 1);
     }
 
     /// TOML is the only format the server accepts; a legacy config
@@ -2435,7 +2634,7 @@ mod tests {
     #[test]
     fn only_toml_is_accepted() {
         assert_eq!(
-            fringe_of("[[steps]]\nid = \"x/raw\"\ncommand = \"s\"\n"),
+            source_ids_of("[[steps]]\nid = \"x/raw\"\ncommand = \"s\"\n"),
             ["x/raw"]
         );
         for legacy in [
@@ -2446,7 +2645,7 @@ mod tests {
             assert!(!v.ok, "{legacy:?} should be rejected");
             assert_eq!(
                 v.diagnostics[0].severity,
-                datalib_dag::Severity::Fatal,
+                datalib_config::Severity::Fatal,
                 "YAML is not a config at all, not a config with a bad entry"
             );
         }
@@ -2464,14 +2663,14 @@ mod tests {
             STARTER_CONFIG
         );
         // The loader keeps everything but the bad step…
-        let checked = datalib_dag::config::check_text(&text);
+        let checked = datalib_step_graph::config_check::check_text(&text);
         assert!(!checked.is_fatal());
         assert_eq!(checked.dropped(), 1);
         assert!(checked
             .cfg
             .applets
             .iter()
-            .any(|a| a.id == UNIFIED_DOCUMENT_INDEX_APPLET));
+            .any(|a| a.id == UNIFIED_GRID_AND_SEARCH_INDEX_APPLET));
 
         // …and the PUT refuses it anyway, naming every problem so the
         // caller needs one round-trip rather than one per mistake.

@@ -15,6 +15,7 @@ import {
   formatAt,
   formatDay,
   millisText,
+  namesNoClock,
   offsetAt,
   offsetText,
   readsAsMachine,
@@ -29,9 +30,10 @@ import { filterToken } from "@/grid/query";
 import { drawChip, type ChipLook } from "./contacts";
 
 /** What a `datetime` names: an instant with the offset it was written
- *  in, or a day with no time of day. */
+ *  in (null for `Z`, which names no clock), or a day with no time
+ *  of day. */
 export type Stamp =
-  | { kind: "instant"; ms: number; offsetMin: number }
+  | { kind: "instant"; ms: number; offsetMin: number | null }
   | { kind: "day"; year: number; month: number; day: number };
 
 const INSTANT =
@@ -46,7 +48,7 @@ export function parseStamp(datetime: string): Stamp | null {
   if (i) {
     const ms = Date.parse(s);
     if (Number.isNaN(ms)) return null;
-    const offsetMin = i[7] === "Z" ? 0 : (i[8] === "-" ? -1 : 1) * (+i[9] * 60 + +i[10]);
+    const offsetMin = namesNoClock(i[7]!) ? null : (i[8] === "-" ? -1 : 1) * (+i[9] * 60 + +i[10]);
     return { kind: "instant", ms, offsetMin };
   }
   const d = DAY.exec(s);
@@ -84,6 +86,21 @@ export function dateText(s: Stamp, view = timeView.value): string {
   return dateWallText(s, view);
 }
 
+/** A list row's date, where rows of every age sit together: how long
+ *  ago for the last day, which is the question about something that just
+ *  happened; otherwise the date itself, without the year when it is this
+ *  year in the view's zone. "214 years ago" tells no two rows apart. */
+export function listDateText(iso: string, now: number, view = timeView.value): string {
+  const s = parseStamp(iso);
+  if (!s) return iso;
+  if (s.kind === "day") return dateWallText(s, view);
+  if (view.t0) return sinceT0(s.ms, view.t0.ms);
+  if (now - s.ms >= 0 && now - s.ms < 86_400_000) return formatRelative(iso, now);
+  const thisYear = wallClock({ ms: now, offsetMin: null }, view.zone).year;
+  const sameYear = wallClock(s, view.zone).year === thisYear;
+  return formatAt(s, view, { day: sameYear ? "noYear" : "medium", clock: true });
+}
+
 const INSTANT_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/g;
 
 /** Text read out of a render (a snippet, a row's preview), where each
@@ -119,7 +136,7 @@ export function dateTitle(s: Stamp, now: number, view = timeView.value): string 
   );
   const lines = [here, `${wallText(wallClock(s, UTC))} UTC`];
   const shown = offsetAt(s, view.zone);
-  if (s.offsetMin !== 0 && s.offsetMin !== shown) {
+  if (s.offsetMin !== null && s.offsetMin !== 0 && s.offsetMin !== shown) {
     lines.push(`${wallText(wallClock(s, WRITTEN))} ${offsetText(s.offsetMin)} as written`);
   }
   lines.push(formatRelative(new Date(s.ms).toISOString(), now));
@@ -304,7 +321,7 @@ export function rangeEndText(start: Stamp, end: Stamp, view = timeView.value): s
 
 /** Draw every `<time datetime>` under `root` as a date chip. A stamp the
  *  viewer cannot read keeps the render's own text and hover. */
-export function decorateDates(root: HTMLElement, now = Date.now(), view = timeView.value): void {
+export function decorateDates(root: ParentNode, now = Date.now(), view = timeView.value): void {
   for (const el of Array.from(root.querySelectorAll<HTMLElement>("time[datetime]"))) {
     const s = parseStamp(el.getAttribute("datetime") ?? "");
     if (!s) continue;
@@ -313,6 +330,40 @@ export function decorateDates(root: HTMLElement, now = Date.now(), view = timeVi
     const look = dateLook(s, now, view);
     const text = spanEndText(el, s, view);
     drawChip(el, text ? { ...look, text, ariaLabel: look.text } : look);
+  }
+}
+
+/** The day a stamp falls on in the view's zone, as a key that changes
+ *  when the day does and as the text a day divider shows. */
+export function dayOf(s: Stamp, view = timeView.value): { key: string; text: string } {
+  const { year, month, day } = s.kind === "day" ? s : wallClock(s, view.zone);
+  return {
+    key: `${year}-${p2(month)}-${p2(day)}`,
+    text: formatDay(year, month, day, view, "long"),
+  };
+}
+
+/** A divider before each chat message (`msg--chat`) whose day, in the
+ *  view's zone, is not the day of the chat message before it: where a day
+ *  ends depends on the reader's clock, which only the viewer knows. Drawn
+ *  anew on every call. */
+export function decorateChatDays(root: ParentNode, view = timeView.value): void {
+  for (const old of Array.from(root.querySelectorAll(".day-divider"))) old.remove();
+  let last: string | null = null;
+  for (const msg of Array.from(root.querySelectorAll<HTMLElement>(".msg--chat"))) {
+    const time = msg.querySelector<HTMLElement>("time.msg-ts[datetime]");
+    const s = time ? parseStamp(time.getAttribute("datetime") ?? "") : null;
+    if (!s) continue;
+    const day = dayOf(s, view);
+    if (day.key === last) continue;
+    last = day.key;
+    const divider = msg.ownerDocument.createElement("div");
+    divider.className = "day-divider";
+    divider.setAttribute("role", "separator");
+    const text = msg.ownerDocument.createElement("span");
+    text.textContent = day.text;
+    divider.append(text);
+    msg.before(divider);
   }
 }
 

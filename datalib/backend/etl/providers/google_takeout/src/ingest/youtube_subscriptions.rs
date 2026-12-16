@@ -1,11 +1,11 @@
 //! `YouTube and YouTube Music/subscriptions/subscriptions.csv` walker.
 //!
 //! Three-column CSV: `Channel Id,Channel Url,Channel Title`. PK is
-//! `Channel Id` verbatim. Not event-shaped; `when_ts` stays NULL.
+//! `Channel Id` verbatim. Not event-shaped; `occurred_at` stays NULL.
 
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::run_problems::RunProblems;
-use datalib_etl_files::fsscan;
+use datalib_etl_files::file_changes_scan;
 use datalib_problems::{Problem, Reason};
 
 use anyhow::Result;
@@ -22,73 +22,74 @@ const SCOPE: &str = "google_takeout/youtube_subscriptions";
 
 pub async fn ingest(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Listing,
     progress: &Progress,
     found: &RunProblems,
 ) -> Result<SnapshotCounts> {
     let mut skipped = None;
-    let n = file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan.file(FILE_REL), |bytes| {
-        let skipped = skipped.insert(Vec::new());
-        let text = String::from_utf8_lossy(bytes);
-        let mut lines = text.lines();
-        // The header names the columns in the account's language, so only
-        // its shape is checked.
-        let header = lines.next().map(split_csv_row).unwrap_or_default();
-        if header.len() != 3 {
-            return Err(super::unknown_layout(
-                FILE_REL,
-                &format!("has a header of {} columns, not 3", header.len()),
-            ));
-        }
-        let mut rows: Vec<YoutubeSubscriptionRow> = Vec::new();
-        let mut listed = 0;
-        for line in lines {
-            if line.trim().is_empty() {
-                continue;
+    let n =
+        file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan, FILE_REL, found.now(), |bytes| {
+            let skipped = skipped.insert(Vec::new());
+            let text = String::from_utf8_lossy(bytes);
+            let mut lines = text.lines();
+            // The header names the columns in the account's language, so only
+            // its shape is checked.
+            let header = lines.next().map(split_csv_row).unwrap_or_default();
+            if header.len() != 3 {
+                return Err(super::unknown_layout(
+                    FILE_REL,
+                    &format!("has a header of {} columns, not 3", header.len()),
+                ));
             }
-            listed += 1;
-            let cells = split_csv_row(line);
-            if cells.len() < 3 {
-                skipped.push(SkippedRecord {
-                    entry: line.to_string(),
-                    problem: Problem::record(
-                        Reason::Undeserializable,
-                        &format!("a row of {} characters", line.chars().count()),
-                    ),
+            let mut rows: Vec<YoutubeSubscriptionRow> = Vec::new();
+            let mut listed = 0;
+            for line in lines {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                listed += 1;
+                let cells = split_csv_row(line);
+                if cells.len() < 3 {
+                    skipped.push(SkippedRecord {
+                        entry: line.to_string(),
+                        problem: Problem::record(
+                            Reason::Undeserializable,
+                            &format!("a row of {} characters", line.chars().count()),
+                        ),
+                    });
+                    continue;
+                }
+                let channel_id = cells[0].trim().to_string();
+                let channel_url = cells[1].trim().to_string();
+                let channel_title = cells[2].trim().to_string();
+                if channel_id.is_empty() {
+                    skipped.push(SkippedRecord {
+                        entry: line.to_string(),
+                        problem: Problem::field(
+                            "Channel Id",
+                            Reason::NoIdentity,
+                            &format!("a row of {} characters", line.chars().count()),
+                        ),
+                    });
+                    continue;
+                }
+                let payload = json!({
+                    "channelId": channel_id,
+                    "channelUrl": channel_url,
+                    "channelTitle": channel_title,
                 });
-                continue;
-            }
-            let channel_id = cells[0].trim().to_string();
-            let channel_url = cells[1].trim().to_string();
-            let channel_title = cells[2].trim().to_string();
-            if channel_id.is_empty() {
-                skipped.push(SkippedRecord {
-                    entry: line.to_string(),
-                    problem: Problem::field(
-                        "Channel Id",
-                        Reason::NoIdentity,
-                        &format!("a row of {} characters", line.chars().count()),
-                    ),
+                rows.push(YoutubeSubscriptionRow {
+                    id_and_payload: WirePayload {
+                        id: channel_id,
+                        payload: payload.to_string(),
+                    },
+                    channel_title: Some(channel_title),
                 });
-                continue;
             }
-            let payload = json!({
-                "channelId": channel_id,
-                "channelUrl": channel_url,
-                "channelTitle": channel_title,
-            });
-            rows.push(YoutubeSubscriptionRow {
-                id_and_payload: WirePayload {
-                    id: channel_id,
-                    payload: payload.to_string(),
-                },
-                channel_title: Some(channel_title),
-            });
-        }
-        super::require_some_read(FILE_REL, listed, rows.len())?;
-        Ok(rows)
-    })
-    .await?;
+            super::require_some_read(FILE_REL, listed, rows.len())?;
+            Ok(rows)
+        })
+        .await?;
     // `None`: the file was unchanged, and last run's rows still hold.
     if let Some(skipped) = skipped {
         found.skipped("youtube_subscriptions", skipped);

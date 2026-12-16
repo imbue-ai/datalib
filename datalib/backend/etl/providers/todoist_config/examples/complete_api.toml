@@ -1,15 +1,15 @@
-# Your Todoist over its API, signed in through latchkey
-# (`latchkey auth browser todoist`, or paste the API token from
-# Settings → Integrations → Developer), with every option set.
+# Your Todoist over its API, signed in through latchkey (by browser, or with
+# the API token from Settings → Integrations → Developer), with every option
+# set.
 [[groups]]
 id = "todoist"
 name = "Todoist"
 type = "todoist"
 
 [[steps]]
-group = "todoist"
-function = "ingest"
-command = "datalib-step"
+id = "todoist/ingest"
+command = "datalib-step run ingest todoist"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -23,30 +23,28 @@ maximum_sequential_failed_requests = 50        # the default
 account = "picard@enterprise.test"
 
 # Open tasks always come. Completed ones come too unless `completed` is
-# false; `completed_since` stops the first run's read of them at a date
-# rather than at the day the account joined Todoist.
+# false; `since` stops the first run's read of them at a day ("2024-01-01"),
+# an RFC 3339 instant, or an offset back from each sync ("-90d"), rather
+# than at the day the account joined Todoist.
 [steps.params.api]
 completed = true
-completed_since = "2024-01-01"
+since = "2024-01-01"
 
 # One document per project: its sections, its tasks and their comments,
 # completed tasks folded under each section. No options.
 [[steps]]
-group = "todoist"
-function = "render_markdown"
-command = "datalib-step"
+id = "todoist/render_markdown"
+command = "datalib-step run render_markdown todoist"
+network = "any"
 inputs = ["todoist/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "todoist"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["todoist/render_markdown"]
-
-[[steps]]
-group = "todoist"
-function = "embed"
-command = "datalib-step"
-inputs = ["todoist/keyword_index"]
+id = "todoist/embed"
+command = "datalib-step run embed todoist"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

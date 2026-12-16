@@ -1,4 +1,4 @@
-# Every source datalib can mirror, one group per way in, ready to copy.
+# Every source Datalib can mirror, one group per way in, ready to copy.
 #
 # GENERATED: each group below is its source's complete example stanza,
 # `datalib/backend/etl/providers/<type>_config/examples/complete_<method>.toml`,
@@ -12,22 +12,25 @@
 #
 # This is a reference, not a turn-key config: running it would sync every
 # source at once, and most need credentials (through latchkey), a backup
-# pulled off a phone, or an export on disk. Copy the groups you want, and
-# the index groups' inputs that name them.
+# pulled off a phone, or an export on disk; `datalib-step help <type>` says
+# how to sign one in or where its data comes from. Copy the groups you want:
+# the index groups read every source by pattern (`*/render_markdown`).
 #
-# Shape: each source is a `[[groups]]` entry with a `type`, and steps under
-# it, each declared as `group` + `function`. `ingest` brings the data into
-# `<group>/ingest` (its `params` hold one method table, `[steps.params.api]`,
-# `[steps.params.export]`, …, and the options every method shares);
-# `render_markdown` turns that raw store into documents under
-# `<group>/render_markdown`; `keyword_index` and `embed` put them in the
-# search index; a source whose data is also numbers over time adds
-# `render_time_series`. Neither writes a `command`: a step without one is
-# the built-in `datalib-step`. A step's id is `<group>/<function>`, never
-# written; it is what another step's `inputs` name.
+# Shape: each source is a `[[groups]]` entry with a `type`, and steps whose
+# `id` is `<group>/<function>`: the tree the step writes, and what another
+# step's `inputs` name. Each runs `datalib-step run <function> <type>`.
+# `ingest` brings the data into `<group>/ingest` (its `params` hold one
+# method table, `[steps.params.api]`, `[steps.params.export]`, …, and the
+# options every method shares); `render_markdown` turns that raw store into
+# documents under `<group>/render_markdown`, which
+# `unified_grid_and_search_index` puts in the grid and the keyword search;
+# `embed` puts them in the search by meaning; a source
+# whose data is also numbers over time adds `render_time_series`. `reads`
+# and `locks` say what a step may run beside; the `[[programs]]` entry,
+# which verbs `datalib-step` takes.
 #
 # TOML shape: a table header ends the table it sits in, so within a step
-# the plain keys (`group`, `function`, `inputs`) come first and the params
+# the plain keys (`id`, `command`, `inputs`) come first and the params
 # headers last, and `data_root` comes before the first `[[…]]` header.
 #
 # A group's `id` is the folder under `data_root` its data goes in, chosen
@@ -40,145 +43,60 @@
 
 data_root = "~/datalib"
 
+# --- The program and the locks its steps hold ---------------------------
+
+[[programs]]
+command = "datalib-step"
+verbs = ["reset", "prepare", "compact", "collect", "check"]
+
+[[locks]]
+name = "index"
+slots = 2
+
+[[locks]]
+name = "embedder"
+slots = 1
+
 # --- The indexes every source feeds -------------------------------------
 
-# The SQL index behind the grid and search reads every source's documents;
-# the search index's aggregator reads every source's keyword index and
-# embeddings, and keeps the search index to the sources it names.
+# The SQL index behind the grid and search reads every source's documents
+# into the grid and the keyword search; `params.not_searched` would keep a
+# source out of search.
 [[groups]]
-id = "unified_document_index"
-name = "Document Index"
+id = "unified_grid_and_search_index"
+name = "Grid and Search Index"
 
 [[steps]]
-group = "unified_document_index"
-function = "grid_index"
-command = "datalib-step"
-inputs = [
-  "airvisual/render_markdown",
-  "apple_messages/render_markdown",
-  "apple_photos/render_markdown",
-  "beeper/render_markdown",
-  "calendar-google/render_markdown",
-  "calendar-fastmail/render_markdown",
-  "calendar-caldav/render_markdown",
-  "calendar-calendly/render_markdown",
-  "calendar-ics/render_markdown",
-  "chatgpt-api/render_markdown",
-  "chatgpt-export/render_markdown",
-  "claude-api/render_markdown",
-  "claude-export/render_markdown",
-  "claude_code/render_markdown",
-  "codex/render_markdown",
-  "contacts-fastmail/render_markdown",
-  "contacts-carddav/render_markdown",
-  "contacts-vcf/render_markdown",
-  "email-jmap/render_markdown",
-  "email-gmail/render_markdown",
-  "email-mbox/render_markdown",
-  "facebook/render_markdown",
-  "fsindex/render_markdown",
-  "garmin/render_markdown",
-  "github/render_markdown",
-  "gitlab/render_markdown",
-  "google_drive/render_markdown",
-  "google_takeout/render_markdown",
-  "lightroom-catalog/render_markdown",
-  "lightroom-backups/render_markdown",
-  "linear/render_markdown",
-  "linkedin/render_markdown",
-  "media/render_markdown",
-  "notion/render_markdown",
-  "pdf/render_markdown",
-  "perseus/render_markdown",
-  "signal/render_markdown",
-  "slack/render_markdown",
-  "sms_backup_restore/render_markdown",
-  "todoist/render_markdown",
-  "whatsapp/render_markdown",
-  "yolink/render_markdown",
-]
-
-[[steps]]
-group = "unified_document_index"
-function = "qmd_aggregator"
-command = "datalib-step"
-inputs = [
-  "airvisual/keyword_index",
-  "apple_messages/keyword_index",
-  "apple_messages/embed",
-  "beeper/keyword_index",
-  "beeper/embed",
-  "calendar-google/keyword_index",
-  "calendar-google/embed",
-  "calendar-fastmail/keyword_index",
-  "calendar-fastmail/embed",
-  "calendar-caldav/keyword_index",
-  "calendar-caldav/embed",
-  "calendar-calendly/keyword_index",
-  "calendar-calendly/embed",
-  "calendar-ics/keyword_index",
-  "calendar-ics/embed",
-  "chatgpt-api/keyword_index",
-  "chatgpt-api/embed",
-  "chatgpt-export/keyword_index",
-  "chatgpt-export/embed",
-  "claude-api/keyword_index",
-  "claude-api/embed",
-  "claude-export/keyword_index",
-  "claude-export/embed",
-  "claude_code/keyword_index",
-  "claude_code/embed",
-  "codex/keyword_index",
-  "codex/embed",
-  "contacts-fastmail/keyword_index",
-  "contacts-fastmail/embed",
-  "contacts-carddav/keyword_index",
-  "contacts-carddav/embed",
-  "contacts-vcf/keyword_index",
-  "contacts-vcf/embed",
-  "email-jmap/keyword_index",
-  "email-jmap/embed",
-  "email-gmail/keyword_index",
-  "email-gmail/embed",
-  "email-mbox/keyword_index",
-  "email-mbox/embed",
-  "facebook/keyword_index",
-  "facebook/embed",
-  "garmin/keyword_index",
-  "github/keyword_index",
-  "github/embed",
-  "gitlab/keyword_index",
-  "gitlab/embed",
-  "google_drive/keyword_index",
-  "google_drive/embed",
-  "google_takeout/keyword_index",
-  "google_takeout/embed",
-  "linkedin/keyword_index",
-  "linkedin/embed",
-  "notion/keyword_index",
-  "notion/embed",
-  "pdf/keyword_index",
-  "pdf/embed",
-  "perseus/keyword_index",
-  "perseus/embed",
-  "signal/keyword_index",
-  "signal/embed",
-  "slack/keyword_index",
-  "slack/embed",
-  "sms_backup_restore/keyword_index",
-  "sms_backup_restore/embed",
-  "todoist/keyword_index",
-  "todoist/embed",
-  "whatsapp/keyword_index",
-  "whatsapp/embed",
-  "yolink/keyword_index",
-]
+id = "unified_grid_and_search_index/unified_grid_and_search_index"
+command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
+network = "any"
+inputs = ["*/render_markdown"]
+reads = "pinned"
+locks = ["index"]
 
 # The app's search, grid and document view.
 [[applets]]
-group = "unified_document_index"
-id = "unified_document_index"
-command = "datalib-applet unified_document_index"
+group = "unified_grid_and_search_index"
+id = "unified_grid_and_search_index"
+command = "datalib-applet unified_grid_and_search_index"
+network = "any"
+
+# The contacts app: your own record of who a handle is, which the person
+# chips and search read. `datalib-step help contacts-app`.
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_contacts"
+command = "datalib-applet datalib_contacts"
+network = "any"
+
+# The Annotations app: labels, stars, thumbs and comments on anything, the
+# contacts' labels among them. `datalib-step help annotations-app`.
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "any"
 
 # The time-series index reads every source's time series, without copying
 # the points, for the charts.
@@ -187,19 +105,18 @@ id = "unified_time_series_index"
 name = "Time Series Index"
 
 [[steps]]
-group = "unified_time_series_index"
-function = "time_series_index"
-command = "datalib-step"
-inputs = [
-  "airvisual/render_time_series",
-  "garmin/render_time_series",
-  "yolink/render_time_series",
-]
+id = "unified_time_series_index/time_series_index"
+command = "datalib-step run time_series_index"
+network = "any"
+inputs = ["*/render_time_series"]
+reads = "pinned"
+locks = ["index"]
 
 [[applets]]
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "datalib-applet unified_time_series_index"
+network = "any"
 
 # --- airvisual by `export` ----------------------------------------------
 
@@ -212,9 +129,9 @@ name = "AirVisual"
 type = "airvisual"
 
 [[steps]]
-group = "airvisual"
-function = "ingest"
-command = "datalib-step"
+id = "airvisual/ingest"
+command = "datalib-step run ingest airvisual"
+network = "any"
 
 # One entry per monitor. Every `YYYYMM_AirVisual_values.txt` under `path`
 # is read, the `archive*/` folders too.
@@ -232,27 +149,19 @@ path = "~/Downloads/airvisual-export/ten-forward"
 # One page with a chart per quantity (particulates, AQI, CO2, temperature,
 # humidity, VOC), every device a series. No options.
 [[steps]]
-group = "airvisual"
-function = "render_markdown"
-command = "datalib-step"
+id = "airvisual/render_markdown"
+command = "datalib-step run render_markdown airvisual"
+network = "any"
 inputs = ["airvisual/ingest"]
+reads = "pinned"
 
-# The readings as time series, for the charts. Add this step to
-# `unified_time_series_index/time_series_index`'s inputs.
+# The readings as time series, for the charts.
 [[steps]]
-group = "airvisual"
-function = "render_time_series"
-command = "datalib-step"
+id = "airvisual/render_time_series"
+command = "datalib-step run render_time_series airvisual"
+network = "any"
 inputs = ["airvisual/ingest"]
-
-# Keyword (BM25) search over the page. Add it to
-# `unified_document_index/qmd_aggregator`'s inputs. A time-series source
-# takes no `embed` step: its pages are summaries of numbers.
-[[steps]]
-group = "airvisual"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["airvisual/render_markdown"]
+reads = "pinned"
 
 # --- apple_messages by `messages` ---------------------------------------
 
@@ -265,9 +174,9 @@ name = "Apple Messages"
 type = "apple_messages"
 
 [[steps]]
-group = "apple_messages"
-function = "ingest"
-command = "datalib-step"
+id = "apple_messages/ingest"
+command = "datalib-step run ingest apple_messages"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -290,24 +199,21 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 path = "~/Library/Messages"
 
 [[steps]]
-group = "apple_messages"
-function = "render_markdown"
-command = "datalib-step"
+id = "apple_messages/render_markdown"
+command = "datalib-step run render_markdown apple_messages"
+network = "any"
 inputs = ["apple_messages/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "apple_messages"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["apple_messages/render_markdown"]
-
-[[steps]]
-group = "apple_messages"
-function = "embed"
-command = "datalib-step"
-inputs = ["apple_messages/keyword_index"]
+id = "apple_messages/embed"
+command = "datalib-step run embed apple_messages"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- apple_photos by `library` ------------------------------------------
 
@@ -320,9 +226,9 @@ name = "Apple Photos"
 type = "apple_photos"
 
 [[steps]]
-group = "apple_photos"
-function = "ingest"
-command = "datalib-step"
+id = "apple_photos/ingest"
+command = "datalib-step run ingest apple_photos"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -349,14 +255,75 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 [steps.params.library]
 path = "~/Pictures/Photos Library.photoslibrary"
 
-# Apple Photos renders no documents: query the raw store with
-# `datalib-doltlite`. This step writes the storage report every source
-# gets, which is what puts Apple Photos in the grid.
+# Apple Photos' render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from. The
+# applet finds each photo's pictures in the library named here.
 [[steps]]
-group = "apple_photos"
-function = "render_markdown"
-command = "datalib-step"
+id = "apple_photos/render_markdown"
+command = "datalib-step run render_markdown apple_photos"
+network = "any"
 inputs = ["apple_photos/ingest"]
+reads = "pinned"
+[steps.params]
+library_path = "~/Pictures/Photos Library.photoslibrary"
+
+# --- baby_connect by `api` ----------------------------------------------
+
+# Your Baby Connect history, signed in through latchkey (by browser), with
+# every option set.
+[[groups]]
+id = "baby_connect"
+name = "Baby Connect"
+type = "baby_connect"
+
+[[steps]]
+id = "baby_connect/ingest"
+command = "datalib-step run ingest baby_connect"
+network = "any"
+
+# When to give up on failed requests. The download retries and backs off
+# on its own; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "beverly@enterprise.test"
+
+# Baby Connect answers one day at a time. `since` and `until` bound the
+# days read: a day ("2368-01-01"), an RFC 3339 instant, or an offset back
+# from each sync ("-90d"). Without them the read starts at the eldest
+# child's birthday and ends today.
+[steps.params.api]
+since = "2368-01-01"
+until = "2372-12-31"
+
+# One document per child: every entry, with its notes. Baby
+# Connect keeps a time as a clock reading with no zone; `time_zone` (an IANA
+# name) says where the clock was, daylight saving included. Unset reads the
+# times as UTC, and the Manage row says so.
+[[steps]]
+id = "baby_connect/render_markdown"
+command = "datalib-step run render_markdown baby_connect"
+network = "any"
+inputs = ["baby_connect/ingest"]
+reads = "pinned"
+
+[steps.params]
+time_zone = "America/Los_Angeles"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "baby_connect/embed"
+command = "datalib-step run embed baby_connect"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- beeper by `texts` --------------------------------------------------
 
@@ -368,9 +335,9 @@ name = "Beeper"
 type = "beeper"
 
 [[steps]]
-group = "beeper"
-function = "ingest"
-command = "datalib-step"
+id = "beeper/ingest"
+command = "datalib-step run ingest beeper"
+network = "any"
 
 [steps.params.texts]
 path = "~/Library/Application Support/BeeperTexts"  # the app's data directory; this is
@@ -379,45 +346,39 @@ media = true         # copy the app's cached media into blobs; false keeps the
                      # attachments' names without their bytes; default true
 
 [[steps]]
-group = "beeper"
-function = "render_markdown"
-command = "datalib-step"
+id = "beeper/render_markdown"
+command = "datalib-step run render_markdown beeper"
+network = "any"
 inputs = ["beeper/ingest"]
+reads = "pinned"
 
 [steps.params]
-period = "month"                     # span of each page: month (default), day, year,
-                                     # or all (one page per chat)
 networks = ["signal", "googlechat"]  # which networks to render; omit for every one
                                      # (the ingest mirrors them all either way)
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "beeper"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["beeper/render_markdown"]
-
-[[steps]]
-group = "beeper"
-function = "embed"
-command = "datalib-step"
-inputs = ["beeper/keyword_index"]
+id = "beeper/embed"
+command = "datalib-step run embed beeper"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- calendar by `google` -----------------------------------------------
 
-# Google Calendar through Google's API, signed in through latchkey
-# (`latchkey auth browser google-calendar`), with every option set, and
-# searchable.
+# Google Calendar through Google's API, signed in through latchkey, with
+# every option set, and searchable.
 [[groups]]
 id = "calendar-google"
 name = "Google Calendar"
 type = "calendar"
 
 [[steps]]
-group = "calendar-google"
-function = "ingest"
-command = "datalib-step"
+id = "calendar-google/ingest"
+command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -446,38 +407,36 @@ until = "+21d"  # last day mirrored, included, the same way; omit for no end. Wi
                 # resumed, and an event the window no longer reaches is dropped
 
 [[steps]]
-group = "calendar-google"
-function = "render_markdown"
-command = "datalib-step"
+id = "calendar-google/render_markdown"
+command = "datalib-step run render_markdown calendar"
+network = "any"
 inputs = ["calendar-google/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "calendar-google"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["calendar-google/render_markdown"]
+id = "calendar-google/embed"
+command = "datalib-step run embed calendar"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
-[[steps]]
-group = "calendar-google"
-function = "embed"
-command = "datalib-step"
-inputs = ["calendar-google/keyword_index"]
-
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
-group = "calendar-google"
-function = "render_occurrences"
-command = "datalib-step"
+id = "calendar-google/render_occurrences"
+command = "datalib-step run render_occurrences calendar"
+network = "any"
 inputs = ["calendar-google/ingest"]
+reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `fastmail` ---------------------------------------------
 
@@ -490,9 +449,9 @@ name = "Fastmail Calendar"
 type = "calendar"
 
 [[steps]]
-group = "calendar-fastmail"
-function = "ingest"
-command = "datalib-step"
+id = "calendar-fastmail/ingest"
+command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -522,38 +481,36 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
                       # the calendar is listed whole every run rather than resumed
 
 [[steps]]
-group = "calendar-fastmail"
-function = "render_markdown"
-command = "datalib-step"
+id = "calendar-fastmail/render_markdown"
+command = "datalib-step run render_markdown calendar"
+network = "any"
 inputs = ["calendar-fastmail/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "calendar-fastmail"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["calendar-fastmail/render_markdown"]
+id = "calendar-fastmail/embed"
+command = "datalib-step run embed calendar"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
-[[steps]]
-group = "calendar-fastmail"
-function = "embed"
-command = "datalib-step"
-inputs = ["calendar-fastmail/keyword_index"]
-
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
-group = "calendar-fastmail"
-function = "render_occurrences"
-command = "datalib-step"
+id = "calendar-fastmail/render_occurrences"
+command = "datalib-step run render_occurrences calendar"
+network = "any"
 inputs = ["calendar-fastmail/ingest"]
+reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `caldav` -----------------------------------------------
 
@@ -565,9 +522,9 @@ name = "CalDAV Calendar"
 type = "calendar"
 
 [[steps]]
-group = "calendar-caldav"
-function = "ingest"
-command = "datalib-step"
+id = "calendar-caldav/ingest"
+command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -598,54 +555,51 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
                       # the calendar is listed whole every run rather than resumed
 
 [[steps]]
-group = "calendar-caldav"
-function = "render_markdown"
-command = "datalib-step"
+id = "calendar-caldav/render_markdown"
+command = "datalib-step run render_markdown calendar"
+network = "any"
 inputs = ["calendar-caldav/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "calendar-caldav"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["calendar-caldav/render_markdown"]
+id = "calendar-caldav/embed"
+command = "datalib-step run embed calendar"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
-[[steps]]
-group = "calendar-caldav"
-function = "embed"
-command = "datalib-step"
-inputs = ["calendar-caldav/keyword_index"]
-
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
-group = "calendar-caldav"
-function = "render_occurrences"
-command = "datalib-step"
+id = "calendar-caldav/render_occurrences"
+command = "datalib-step run render_occurrences calendar"
+network = "any"
 inputs = ["calendar-caldav/ingest"]
+reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `calendly` ---------------------------------------------
 
 # The meetings booked with you on Calendly, through Calendly's API,
 # signed in through latchkey's `calendly` service with a personal access
-# token (`latchkey auth set calendly -H "Authorization: Bearer <token>"`),
-# with every option set, and searchable.
+# token, with every option set, and searchable.
 [[groups]]
 id = "calendar-calendly"
 name = "Calendly"
 type = "calendar"
 
 [[steps]]
-group = "calendar-calendly"
-function = "ingest"
-command = "datalib-step"
+id = "calendar-calendly/ingest"
+command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -671,38 +625,36 @@ until = "+21d"        # last day mirrored, included, the same way; omit for no e
                       # meeting that leaves the range is dropped from the copy
 
 [[steps]]
-group = "calendar-calendly"
-function = "render_markdown"
-command = "datalib-step"
+id = "calendar-calendly/render_markdown"
+command = "datalib-step run render_markdown calendar"
+network = "any"
 inputs = ["calendar-calendly/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "calendar-calendly"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["calendar-calendly/render_markdown"]
+id = "calendar-calendly/embed"
+command = "datalib-step run embed calendar"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
-[[steps]]
-group = "calendar-calendly"
-function = "embed"
-command = "datalib-step"
-inputs = ["calendar-calendly/keyword_index"]
-
-# Every meeting in a window of days around now, one row each, in
+# Every meeting, from the first to 400 days from now, one row each, in
 # render_occurrences/occurrences.doltlite_db, the way the other calendar
-# methods list their occurrences. The window moves when the step runs,
+# methods list their occurrences. The last day moves when the step runs,
 # which is when ingest has stored something new.
 [[steps]]
-group = "calendar-calendly"
-function = "render_occurrences"
-command = "datalib-step"
+id = "calendar-calendly/render_occurrences"
+command = "datalib-step run render_occurrences calendar"
+network = "any"
 inputs = ["calendar-calendly/ingest"]
+reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `ics` --------------------------------------------------
 
@@ -714,9 +666,9 @@ name = "Calendar export"
 type = "calendar"
 
 [[steps]]
-group = "calendar-ics"
-function = "ingest"
-command = "datalib-step"
+id = "calendar-ics/ingest"
+command = "datalib-step run ingest calendar"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -727,53 +679,56 @@ enabled = false
 path = "~/Downloads/calendar-export"  # the folder; each `.ics` file in it is one calendar
 
 [[steps]]
-group = "calendar-ics"
-function = "render_markdown"
-command = "datalib-step"
+id = "calendar-ics/render_markdown"
+command = "datalib-step run render_markdown calendar"
+network = "any"
 inputs = ["calendar-ics/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "calendar-ics"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["calendar-ics/render_markdown"]
+id = "calendar-ics/embed"
+command = "datalib-step run embed calendar"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
-[[steps]]
-group = "calendar-ics"
-function = "embed"
-command = "datalib-step"
-inputs = ["calendar-ics/keyword_index"]
-
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
-group = "calendar-ics"
-function = "render_occurrences"
-command = "datalib-step"
+id = "calendar-ics/render_occurrences"
+command = "datalib-step run render_occurrences calendar"
+network = "any"
 inputs = ["calendar-ics/ingest"]
+reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- chatgpt by `api` ---------------------------------------------------
 
 # ChatGPT conversations over chatgpt.com's web API, signed in through
-# latchkey (`latchkey auth browser chatgpt`), with every option set, and
-# searchable.
+# latchkey, with every option set, and searchable.
 [[groups]]
 id = "chatgpt-api"
 name = "ChatGPT"
 type = "chatgpt"
 
 [[steps]]
-group = "chatgpt-api"
-function = "ingest"
-command = "datalib-step"
+id = "chatgpt-api/ingest"
+command = "datalib-step run ingest chatgpt"
+network = "any"
+
+[steps.params]
+# What becomes of the copy of a conversation you delete on chatgpt.com:
+# "delete_local_copy" (the default) deletes it here too; "keep_local_copy"
+# keeps it, so you can delete it upstream for privacy and still have it.
+when_deleted_upstream = "keep_local_copy"
 
 # When to give up on rate limits. The download always honours a 429's
 # Retry-After and backs off; these only decide when to stop.
@@ -787,15 +742,20 @@ maximum_sequential_failed_requests = 50        # the default
 account = "picard"
 
 [steps.params.api]
-since = "2025-01-01"   # only conversations updated at or after this (a day, RFC 3339,
-                       # or "-30d" from the sync); move it back later to backfill;
-                       # default: all
-max_pages = 20         # stop listing after this many pages (100 conversations each);
-                       # default: no cap
-limit = 100            # fetch at most this many conversations per run; default: no cap
-sleep_between = 0.5    # seconds to wait between requests (0 to 3600); default: none
-conv_uuids = ["https://chatgpt.com/c/abc123de-f456-7890-abcd-ef0123456789"]
-                       # only these conversations, by id or pasted link; omit for all
+since = "2025-01-01"              # only conversations updated at or after this (a day,
+                                  # RFC 3339, or "-30d" from the sync); move it back later
+                                  # to backfill; default: all
+max_listing_pages = 20            # stop listing after this many pages (100 conversations
+                                  # each); a listing cut short deletes nothing; default: all
+max_conversations_per_run = 100   # fetch at most this many per run, the never-fetched
+                                  # first; default: every one that changed
+refetch_newest_conversations = 3  # fetch the 3 most recently updated conversations
+                                  # again every run; unset fetches only what changed
+seconds_between_requests = 0.5    # wait between requests (0 to 3600); default: none
+conv_uuids = [                    # only these conversations, by id or pasted link, and
+  "https://chatgpt.com/c/abc123de-f456-7890-abcd-ef0123456789",  # no listing, so every
+]                                 # setting above but the wait is ignored, with a
+                                  # warning; omit for all
 
 # Start from a data export of this same account: the `.zip`, or the
 # folder it was unzipped into. It fills in every conversation the store
@@ -807,24 +767,21 @@ conv_uuids = ["https://chatgpt.com/c/abc123de-f456-7890-abcd-ef0123456789"]
 path = "~/Downloads/chatgpt-export.zip"
 
 [[steps]]
-group = "chatgpt-api"
-function = "render_markdown"
-command = "datalib-step"
+id = "chatgpt-api/render_markdown"
+command = "datalib-step run render_markdown chatgpt"
+network = "any"
 inputs = ["chatgpt-api/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "chatgpt-api"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["chatgpt-api/render_markdown"]
-
-[[steps]]
-group = "chatgpt-api"
-function = "embed"
-command = "datalib-step"
-inputs = ["chatgpt-api/keyword_index"]
+id = "chatgpt-api/embed"
+command = "datalib-step run embed chatgpt"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- chatgpt by `export` ------------------------------------------------
 
@@ -840,32 +797,35 @@ name = "ChatGPT export"
 type = "chatgpt"
 
 [[steps]]
-group = "chatgpt-export"
-function = "ingest"
-command = "datalib-step"
+id = "chatgpt-export/ingest"
+command = "datalib-step run ingest chatgpt"
+network = "any"
+
+[steps.params]
+# What becomes of the copy of a conversation a newer export no longer holds:
+# "delete_local_copy" (the default) deletes it here too; "keep_local_copy"
+# keeps it, so you can delete it upstream for privacy and still have it.
+when_deleted_upstream = "keep_local_copy"
 
 [steps.params.export]
 path = "~/Downloads/chatgpt-export.zip"  # the .zip, or the folder it was unzipped into
 
 [[steps]]
-group = "chatgpt-export"
-function = "render_markdown"
-command = "datalib-step"
+id = "chatgpt-export/render_markdown"
+command = "datalib-step run render_markdown chatgpt"
+network = "any"
 inputs = ["chatgpt-export/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "chatgpt-export"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["chatgpt-export/render_markdown"]
-
-[[steps]]
-group = "chatgpt-export"
-function = "embed"
-command = "datalib-step"
-inputs = ["chatgpt-export/keyword_index"]
+id = "chatgpt-export/embed"
+command = "datalib-step run embed chatgpt"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- claude by `api` ----------------------------------------------------
 
@@ -878,9 +838,15 @@ name = "Claude"
 type = "claude"
 
 [[steps]]
-group = "claude-api"
-function = "ingest"
-command = "datalib-step"
+id = "claude-api/ingest"
+command = "datalib-step run ingest claude"
+network = "any"
+
+[steps.params]
+# What becomes of the copy of a conversation you delete on claude.ai:
+# "delete_local_copy" (the default) deletes it here too; "keep_local_copy"
+# keeps it, so you can delete it upstream for privacy and still have it.
+when_deleted_upstream = "keep_local_copy"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -897,40 +863,46 @@ account = "enterprise"
 since = "2025-01-01"                  # only conversations updated on or after this (a day,
                                       # RFC 3339, or "-30d" from the sync); move it back to
                                       # backfill; unset is all
-refresh_most_recent_n_chat_count = 3  # fetch the 3 most recently updated conversations
+max_conversations_per_run = 100       # fetch at most this many per run, the never-fetched
+                                      # first; default: every one that changed
+refetch_newest_conversations = 3      # fetch each org's 3 most recently updated conversations
                                       # again every run; unset fetches only what changed
-conv_uuids = [                        # only these conversations, by id or pasted link;
-  "https://claude.ai/chat/550e8400-e29b-41d4-a716-446655440000",  # default [] is all
-]
+seconds_between_requests = 0.5        # wait between requests (0 to 3600); default: none
+conv_uuids = [                        # only these conversations, by id or pasted link, and
+  "https://claude.ai/chat/550e8400-e29b-41d4-a716-446655440000",  # no listing, so every
+]                                     # setting above but the wait is ignored, with a
+                                      # warning; default [] is all
 projects = true                       # also mirror Claude Projects: description, instructions
                                       # and knowledge documents; default true
 project_uuids = [                     # only these projects, by id or pasted link;
   "6ba7b810-9dad-11d1-80b4-00c04fd430c8",                         # default [] is all
 ]
+cowork = true                         # also mirror Cowork tasks run in the cloud, each as a
+                                      # conversation; default true
+cowork_session_ids = [                # only these Cowork tasks, by id or pasted link;
+  "https://claude.ai/cowork/cse_01AbCdEfGhJkMnPqRsTuVw",          # default [] is all
+]
 
 [[steps]]
-group = "claude-api"
-function = "render_markdown"
-command = "datalib-step"
+id = "claude-api/render_markdown"
+command = "datalib-step run render_markdown claude"
+network = "any"
 inputs = ["claude-api/ingest"]
+reads = "pinned"
 
 [steps.params]
 max_project_doc_bytes = 131072  # cut a project knowledge document's text at this many
                                 # bytes on the project's page; default 131072 (128 KiB)
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "claude-api"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["claude-api/render_markdown"]
-
-[[steps]]
-group = "claude-api"
-function = "embed"
-command = "datalib-step"
-inputs = ["claude-api/keyword_index"]
+id = "claude-api/embed"
+command = "datalib-step run embed claude"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- claude by `export` -------------------------------------------------
 
@@ -943,36 +915,39 @@ name = "Claude export"
 type = "claude"
 
 [[steps]]
-group = "claude-export"
-function = "ingest"
-command = "datalib-step"
+id = "claude-export/ingest"
+command = "datalib-step run ingest claude"
+network = "any"
+
+[steps.params]
+# What becomes of the copy of a conversation a newer export no longer holds:
+# "delete_local_copy" (the default) deletes it here too; "keep_local_copy"
+# keeps it, so you can delete it upstream for privacy and still have it.
+when_deleted_upstream = "keep_local_copy"
 
 [steps.params.export]
 path = "~/Downloads/claude-export"  # the folder holding `conversations.json`
 
 [[steps]]
-group = "claude-export"
-function = "render_markdown"
-command = "datalib-step"
+id = "claude-export/render_markdown"
+command = "datalib-step run render_markdown claude"
+network = "any"
 inputs = ["claude-export/ingest"]
+reads = "pinned"
 
 [steps.params]
 max_project_doc_bytes = 131072  # cut a project knowledge document's text at this many
                                 # bytes on the project's page; default 131072 (128 KiB)
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "claude-export"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["claude-export/render_markdown"]
-
-[[steps]]
-group = "claude-export"
-function = "embed"
-command = "datalib-step"
-inputs = ["claude-export/keyword_index"]
+id = "claude-export/embed"
+command = "datalib-step run embed claude"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- claude_code by `sessions` ------------------------------------------
 
@@ -985,9 +960,9 @@ name = "Claude Code"
 type = "claude_code"
 
 [[steps]]
-group = "claude_code"
-function = "ingest"
-command = "datalib-step"
+id = "claude_code/ingest"
+command = "datalib-step run ingest claude_code"
+network = "any"
 
 [steps.params.sessions]
 path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
@@ -995,10 +970,11 @@ path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
                                                   # ~/.claude/projects
 
 [[steps]]
-group = "claude_code"
-function = "render_markdown"
-command = "datalib-step"
+id = "claude_code/render_markdown"
+command = "datalib-step run render_markdown claude_code"
+network = "any"
 inputs = ["claude_code/ingest"]
+reads = "pinned"
 
 # How much of one tool result reaches the page. The raw store keeps all of
 # it; a result that echoes a whole file is cut here, with a marker saying
@@ -1006,19 +982,15 @@ inputs = ["claude_code/ingest"]
 [steps.params]
 max_tool_result_bytes = 16384  # the default
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "claude_code"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["claude_code/render_markdown"]
-
-[[steps]]
-group = "claude_code"
-function = "embed"
-command = "datalib-step"
-inputs = ["claude_code/keyword_index"]
+id = "claude_code/embed"
+command = "datalib-step run embed claude_code"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- codex by `sessions` ------------------------------------------------
 
@@ -1031,9 +1003,9 @@ name = "Codex"
 type = "codex"
 
 [[steps]]
-group = "codex"
-function = "ingest"
-command = "datalib-step"
+id = "codex/ingest"
+command = "datalib-step run ingest codex"
+network = "any"
 
 [steps.params.sessions]
 path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the folder
@@ -1041,10 +1013,11 @@ path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the
                                    # default ~/.codex
 
 [[steps]]
-group = "codex"
-function = "render_markdown"
-command = "datalib-step"
+id = "codex/render_markdown"
+command = "datalib-step run render_markdown codex"
+network = "any"
 inputs = ["codex/ingest"]
+reads = "pinned"
 
 # How much of one tool output reaches the page. The raw store keeps all of
 # it; an output that echoes a whole file is cut here, with a marker saying
@@ -1052,19 +1025,71 @@ inputs = ["codex/ingest"]
 [steps.params]
 max_tool_result_bytes = 16384  # the default
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "codex"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["codex/render_markdown"]
+id = "codex/embed"
+command = "datalib-step run embed codex"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- contacts by `google` -----------------------------------------------
+
+# Google Contacts through Google's People API, signed in through latchkey,
+# with every option set, and searchable.
+[[groups]]
+id = "contacts-google"
+name = "Google Contacts"
+type = "contacts"
 
 [[steps]]
-group = "codex"
-function = "embed"
-command = "datalib-step"
-inputs = ["codex/keyword_index"]
+id = "contacts-google/ingest"
+command = "datalib-step run ingest contacts"
+network = "any"
+
+# Photos larger than this are not downloaded. Omit it for no limit.
+[steps.params.common]
+blob_size_limit_bytes = "5 MB"
+
+# When to give up on a failing server. The download always backs off and
+# retries; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# A JSONL copy of every row written, under ingest/events/, for debugging.
+# Nothing reads it and it grows every run.
+[steps.params.common.event_tape]
+enabled = false
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "picard@example.com"
+
+# Only the contacts with one of these labels, by the name Google Contacts
+# shows, matched exactly. Omit it for every contact on the account.
+[steps.params.google]
+labels = ["Bridge crew", "Away team"]
+
+[[steps]]
+id = "contacts-google/render_markdown"
+command = "datalib-step run render_markdown contacts"
+network = "any"
+inputs = ["contacts-google/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "contacts-google/embed"
+command = "datalib-step run embed contacts"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- contacts by `fastmail` ---------------------------------------------
 
@@ -1077,9 +1102,9 @@ name = "Fastmail Contacts"
 type = "contacts"
 
 [[steps]]
-group = "contacts-fastmail"
-function = "ingest"
-command = "datalib-step"
+id = "contacts-fastmail/ingest"
+command = "datalib-step run ingest contacts"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -1104,24 +1129,21 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
                                     # omit for every address book
 
 [[steps]]
-group = "contacts-fastmail"
-function = "render_markdown"
-command = "datalib-step"
+id = "contacts-fastmail/render_markdown"
+command = "datalib-step run render_markdown contacts"
+network = "any"
 inputs = ["contacts-fastmail/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "contacts-fastmail"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["contacts-fastmail/render_markdown"]
-
-[[steps]]
-group = "contacts-fastmail"
-function = "embed"
-command = "datalib-step"
-inputs = ["contacts-fastmail/keyword_index"]
+id = "contacts-fastmail/embed"
+command = "datalib-step run embed contacts"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- contacts by `carddav` ----------------------------------------------
 
@@ -1133,9 +1155,9 @@ name = "CardDAV Contacts"
 type = "contacts"
 
 [[steps]]
-group = "contacts-carddav"
-function = "ingest"
-command = "datalib-step"
+id = "contacts-carddav/ingest"
+command = "datalib-step run ingest contacts"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -1161,24 +1183,21 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
                                     # omit for every address book
 
 [[steps]]
-group = "contacts-carddav"
-function = "render_markdown"
-command = "datalib-step"
+id = "contacts-carddav/render_markdown"
+command = "datalib-step run render_markdown contacts"
+network = "any"
 inputs = ["contacts-carddav/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "contacts-carddav"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["contacts-carddav/render_markdown"]
-
-[[steps]]
-group = "contacts-carddav"
-function = "embed"
-command = "datalib-step"
-inputs = ["contacts-carddav/keyword_index"]
+id = "contacts-carddav/embed"
+command = "datalib-step run embed contacts"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- contacts by `vcf` --------------------------------------------------
 
@@ -1190,9 +1209,9 @@ name = "Contacts export"
 type = "contacts"
 
 [[steps]]
-group = "contacts-vcf"
-function = "ingest"
-command = "datalib-step"
+id = "contacts-vcf/ingest"
+command = "datalib-step run ingest contacts"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -1206,38 +1225,104 @@ enabled = false
 path = "~/Downloads/contacts-export"
 
 [[steps]]
-group = "contacts-vcf"
-function = "render_markdown"
-command = "datalib-step"
+id = "contacts-vcf/render_markdown"
+command = "datalib-step run render_markdown contacts"
+network = "any"
 inputs = ["contacts-vcf/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "contacts-vcf"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["contacts-vcf/render_markdown"]
+id = "contacts-vcf/embed"
+command = "datalib-step run embed contacts"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- discord by `api` ---------------------------------------------------
+
+# Discord as your own account, signed in through latchkey, with every option
+# set, and searchable. Discord forbids automating a user account and may
+# close one it catches; this only reads.
+[[groups]]
+id = "discord"
+name = "Discord"
+type = "discord"
 
 [[steps]]
-group = "contacts-vcf"
-function = "embed"
-command = "datalib-step"
-inputs = ["contacts-vcf/keyword_index"]
+id = "discord/ingest"
+command = "datalib-step run ingest discord"
+network = "any"
+
+[steps.params.common]
+blob_size_limit_bytes = "5 MB"  # skip a file larger than this; unset is no limit
+
+# When to give up on rate limits. The download always honours a 429's
+# Retry-After and backs off; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "picard@enterprise.org"
+
+[steps.params.api]
+servers = ["Starfleet Academy", "1180000000000000001"]  # by name or id; omit for none
+all_servers = false            # every server the account is in, whatever `servers` says
+channels = ["bridge", "https://discord.com/channels/1180000000000000001/1180000000000000100"]
+                               # only these channels, by name, id or pasted link; a
+                               # category takes every channel in it. Omit for every
+                               # channel the account can read
+threads = true                 # their threads and forum posts; on unless set
+dms = true                     # direct messages, one-to-one and group; on unless set
+dm_conversations = ["1180000000000000900"]
+                               # only these, by id or pasted link; omit for all of them
+since = "2025-01-01"           # oldest message: a day ("2025-01-01"), an RFC 3339 instant
+                               # ("2025-01-01T09:00:00-08:00"), or an offset back from each
+                               # sync ("-30d": a rolling window). Omit it for the whole
+                               # history, 100 messages a request
+media = true                   # download the files messages carry; on unless set
+refresh_window_days = 7        # re-read this many trailing days for edits, reactions
+                               # and deletions; default 7, 0 turns it off
+refresh_every_minutes = 360    # re-read that window at most this often; default 360,
+                               # 0 re-reads it on every sync
+list_every_hours = 6           # list roles and threads at most this often; default 6,
+                               # 0 lists them on every sync
+
+[[steps]]
+id = "discord/render_markdown"
+command = "datalib-step run render_markdown discord"
+network = "any"
+inputs = ["discord/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "discord/embed"
+command = "datalib-step run embed discord"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- email by `jmap` ----------------------------------------------------
 
-# Fastmail mail over JMAP, signed in through latchkey (`latchkey auth
-# browser fastmail`), with every option set, and searchable.
+# Fastmail mail over JMAP, signed in through latchkey, with every option set,
+# and searchable.
 [[groups]]
 id = "email-jmap"
 name = "Fastmail"
 type = "email"
 
 [[steps]]
-group = "email-jmap"
-function = "ingest"
-command = "datalib-step"
+id = "email-jmap/ingest"
+command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only mail under these mailboxes. Labels are full paths and match
 # exactly: `Work` does not take in `Work/Projects`, so list nested ones.
@@ -1267,43 +1352,40 @@ account_id = "u1701d"          # which JMAP account; default the session's prima
 blob_download_concurrency = 8  # .eml files downloaded at once; default 8, 1 is one at a time
 
 [[steps]]
-group = "email-jmap"
-function = "render_markdown"
-command = "datalib-step"
+id = "email-jmap/render_markdown"
+command = "datalib-step run render_markdown email"
+network = "any"
 inputs = ["email-jmap/ingest"]
+reads = "pinned"
 
 [steps.params]
 outlink_format = "fastmail"     # each message's `↗` link opens it in Fastmail; omit for no link
 only_render_labels = ["Inbox"]  # render only threads with a message under these labels
                                 # (exact paths, like `only_extract_labels`); default [] is all
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "email-jmap"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["email-jmap/render_markdown"]
-
-[[steps]]
-group = "email-jmap"
-function = "embed"
-command = "datalib-step"
-inputs = ["email-jmap/keyword_index"]
+id = "email-jmap/embed"
+command = "datalib-step run embed email"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- email by `gmail` ---------------------------------------------------
 
-# Gmail over the Gmail API, signed in through latchkey (`latchkey auth
-# browser google-gmail`), with every option set, and searchable.
+# Gmail over the Gmail API, signed in through latchkey, with every option set,
+# and searchable.
 [[groups]]
 id = "email-gmail"
 name = "Gmail"
 type = "email"
 
 [[steps]]
-group = "email-gmail"
-function = "ingest"
-command = "datalib-step"
+id = "email-gmail/ingest"
+command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only mail under these labels. Labels are full paths and match
 # exactly: `Work` does not take in `Work/Projects`, so list nested ones.
@@ -1352,29 +1434,26 @@ message_budget = 20000                # stop after this many messages and finish
 path = "~/Takeout/Mail"
 
 [[steps]]
-group = "email-gmail"
-function = "render_markdown"
-command = "datalib-step"
+id = "email-gmail/render_markdown"
+command = "datalib-step run render_markdown email"
+network = "any"
 inputs = ["email-gmail/ingest"]
+reads = "pinned"
 
 [steps.params]
 outlink_format = "gmail"        # each message's `↗` link opens it in Gmail; omit for no link
 only_render_labels = ["Inbox"]  # render only threads with a message under these labels
                                 # (exact paths, like `only_extract_labels`); default [] is all
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "email-gmail"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["email-gmail/render_markdown"]
-
-[[steps]]
-group = "email-gmail"
-function = "embed"
-command = "datalib-step"
-inputs = ["email-gmail/keyword_index"]
+id = "email-gmail/embed"
+command = "datalib-step run embed email"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- email by `mbox` ----------------------------------------------------
 
@@ -1388,9 +1467,9 @@ name = "Gmail Takeout"
 type = "email"
 
 [[steps]]
-group = "email-mbox"
-function = "ingest"
-command = "datalib-step"
+id = "email-mbox/ingest"
+command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only messages carrying these Gmail labels (the `X-Gmail-Labels`
 # header). Labels are full paths and match exactly: `Work` does not take
@@ -1408,29 +1487,78 @@ email_address = "picard@example.com"  # the account's address; unset by default
 is_personal = true                    # a personal (not work) account; default true
 
 [[steps]]
-group = "email-mbox"
-function = "render_markdown"
-command = "datalib-step"
+id = "email-mbox/render_markdown"
+command = "datalib-step run render_markdown email"
+network = "any"
 inputs = ["email-mbox/ingest"]
+reads = "pinned"
 
 [steps.params]
 outlink_format = "gmail"        # each message's `↗` link opens it in Gmail; omit for no link
 only_render_labels = ["Inbox"]  # render only threads with a message under these labels
                                 # (exact paths, like `only_extract_labels`); default [] is all
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "email-mbox"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["email-mbox/render_markdown"]
+id = "email-mbox/embed"
+command = "datalib-step run embed email"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- email by `apple_mail` ----------------------------------------------
+
+# The Mail app on this Mac, with every option set, and searchable. No
+# sign-in. Mail's own index says what each account holds, so a message
+# deleted in Mail leaves the mirror on the next sync.
+[[groups]]
+id = "email-apple_mail"
+name = "Apple Mail"
+type = "email"
 
 [[steps]]
-group = "email-mbox"
-function = "embed"
-command = "datalib-step"
-inputs = ["email-mbox/keyword_index"]
+id = "email-apple_mail/ingest"
+command = "datalib-step run ingest email"
+network = "any"
+
+# Mirror only messages in these mailboxes, named as Mail shows them, with
+# a nested one as its full path. Several add up. The default, [], is all.
+[steps.params]
+only_extract_labels = ["Inbox", "Starfleet/Reports"]
+whole_threads = true  # also keep the rest of the thread of a message the mailboxes keep; default true
+
+# Without `account`, every account in Mail that holds mail is copied, each
+# under its own account id. `account` copies just that one, and the rest
+# name its account row (they need `account`).
+[steps.params.apple_mail]
+path = "~/Library/Mail"                          # Mail's folder (the default), or a copy of it
+account = "1F0B8A52-0000-4000-8000-00000000E1D0"  # copy only this account: its folder under ~/Library/Mail/V10; default every account
+account_id = "picard_mail"                       # the account's id; default made from Mail's
+display_name = "Picard's mail"                   # the account's name; default its account_id
+email_address = "picard@example.com"             # the account's address; unset by default
+is_personal = true                               # a personal (not work) account; default true
+
+[[steps]]
+id = "email-apple_mail/render_markdown"
+command = "datalib-step run render_markdown email"
+network = "any"
+inputs = ["email-apple_mail/ingest"]
+reads = "pinned"
+
+[steps.params]
+only_render_labels = ["Inbox"]  # render only threads with a message in these mailboxes; default [] is all
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "email-apple_mail/embed"
+command = "datalib-step run embed email"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- facebook by `export` -----------------------------------------------
 
@@ -1443,76 +1571,72 @@ name = "Facebook"
 type = "facebook"
 
 [[steps]]
-group = "facebook"
-function = "ingest"
-command = "datalib-step"
+id = "facebook/ingest"
+command = "datalib-step run ingest facebook"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipped into
 
 [[steps]]
-group = "facebook"
-function = "render_markdown"
-command = "datalib-step"
+id = "facebook/render_markdown"
+command = "datalib-step run render_markdown facebook"
+network = "any"
 inputs = ["facebook/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "facebook"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["facebook/render_markdown"]
+id = "facebook/embed"
+command = "datalib-step run embed facebook"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
-[[steps]]
-group = "facebook"
-function = "embed"
-command = "datalib-step"
-inputs = ["facebook/keyword_index"]
-
-# --- fsindex by `fswalk` ------------------------------------------------
+# --- file_inventory by `fswalk` -----------------------------------------
 
 # An index of a local directory tree, with every option set. Nothing to
 # sign in to; with `stamp` off the scan only reads the folder `path` names.
 [[groups]]
-id = "fsindex"
+id = "file_inventory"
 name = "Local files"
-type = "fsindex"
+type = "file_inventory"
 
 [[steps]]
-group = "fsindex"
-function = "ingest"
-command = "datalib-step"
+id = "file_inventory/ingest"
+command = "datalib-step run ingest file_inventory"
+network = "any"
 
 [steps.params]
-stamp = false  # true writes `.fsindex.toml` UUID breadcrumbs into each directory
+stamp = false  # true writes `.file_inventory.toml` UUID breadcrumbs into each directory
                # that opts in with `stamp_me_with_uuid`; default false
 
 [steps.params.fswalk]
 path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
 
-# Renders no documents, only the storage report every source gets, which
-# is what puts the source in the grid. No options.
+# Renders no documents; counts the files for the Manage screen. No options.
 [[steps]]
-group = "fsindex"
-function = "render_markdown"
-command = "datalib-step"
-inputs = ["fsindex/ingest"]
+id = "file_inventory/render_markdown"
+command = "datalib-step run render_markdown file_inventory"
+network = "any"
+inputs = ["file_inventory/ingest"]
+reads = "pinned"
 
 # --- garmin by `api` ----------------------------------------------------
 
 # Garmin Connect over the API the Connect phone app uses, signed in through
-# latchkey's Garmin plugin (`latchkey auth browser garmin`), with every
-# option set, and keyword-searchable.
+# latchkey's Garmin plugin, with every option set, and keyword-searchable.
 [[groups]]
 id = "garmin"
 name = "Garmin Connect"
 type = "garmin"
 
 [[steps]]
-group = "garmin"
-function = "ingest"
-command = "datalib-step"
+id = "garmin/ingest"
+command = "datalib-step run ingest garmin"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1546,41 +1670,33 @@ wellness_files = false     # each day's wellness FIT bundle (one zip a day, sens
 # log with a row per day, a page per activity, and the personal records,
 # badges, gear, workouts and goals. No options.
 [[steps]]
-group = "garmin"
-function = "render_markdown"
-command = "datalib-step"
+id = "garmin/render_markdown"
+command = "datalib-step run render_markdown garmin"
+network = "any"
 inputs = ["garmin/ingest"]
+reads = "pinned"
 
-# Its numbers as time series, for charts and the time-series index: add
-# `garmin/render_time_series` to `unified_time_series_index/time_series_index`'s inputs.
+# Its numbers as time series, for charts and the time-series index.
 [[steps]]
-group = "garmin"
-function = "render_time_series"
-command = "datalib-step"
+id = "garmin/render_time_series"
+command = "datalib-step run render_time_series garmin"
+network = "any"
 inputs = ["garmin/ingest"]
-
-# Free-text search by keyword (BM25). Add it to
-# `unified_document_index/qmd_aggregator`'s inputs.
-[[steps]]
-group = "garmin"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["garmin/render_markdown"]
+reads = "pinned"
 
 # --- github by `api` ----------------------------------------------------
 
 # GitHub pull requests and their review threads, over GitHub's API, signed
-# in through latchkey (`latchkey auth browser github`), with every option
-# set, and searchable.
+# in through latchkey, with every option set, and searchable.
 [[groups]]
 id = "github"
 name = "GitHub"
 type = "github"
 
 [[steps]]
-group = "github"
-function = "ingest"
-command = "datalib-step"
+id = "github/ingest"
+command = "datalib-step run ingest github"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1604,30 +1720,26 @@ pull_requests = [         # only these PRs, as `owner/repo#NUM` or a github.com 
 ]
 
 [[steps]]
-group = "github"
-function = "render_markdown"
-command = "datalib-step"
+id = "github/render_markdown"
+command = "datalib-step run render_markdown github"
+network = "any"
 inputs = ["github/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "github"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["github/render_markdown"]
-
-[[steps]]
-group = "github"
-function = "embed"
-command = "datalib-step"
-inputs = ["github/keyword_index"]
+id = "github/embed"
+command = "datalib-step run embed github"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- gitlab by `api` ----------------------------------------------------
 
 # GitLab merge requests and their discussions, over GitLab's API, signed
-# in through latchkey with a personal access token you create
-# (`latchkey auth set gitlab -H "PRIVATE-TOKEN: <token>"`), with every
+# in through latchkey with a personal access token you create, with every
 # option set, and searchable.
 [[groups]]
 id = "gitlab"
@@ -1635,9 +1747,9 @@ name = "GitLab"
 type = "gitlab"
 
 [[steps]]
-group = "gitlab"
-function = "ingest"
-command = "datalib-step"
+id = "gitlab/ingest"
+command = "datalib-step run ingest gitlab"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1661,40 +1773,96 @@ merge_requests = [        # only these MRs, as `namespace/project!IID` or a gitl
 ]
 
 [[steps]]
-group = "gitlab"
-function = "render_markdown"
-command = "datalib-step"
+id = "gitlab/render_markdown"
+command = "datalib-step run render_markdown gitlab"
+network = "any"
 inputs = ["gitlab/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "gitlab"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["gitlab/render_markdown"]
+id = "gitlab/embed"
+command = "datalib-step run embed gitlab"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- google_chat by `api` -----------------------------------------------
+
+# Google Chat as your own Workspace account, signed in through latchkey, with
+# every option set, and searchable. It only reads.
+[[groups]]
+id = "google_chat"
+name = "Google Chat"
+type = "google_chat"
 
 [[steps]]
-group = "gitlab"
-function = "embed"
-command = "datalib-step"
-inputs = ["gitlab/keyword_index"]
+id = "google_chat/ingest"
+command = "datalib-step run ingest google_chat"
+network = "any"
+
+[steps.params.common]
+blob_size_limit_bytes = "5 MB"  # skip a file larger than this; unset is no limit
+
+# When to give up on rate limits. The download always honours a 429's
+# Retry-After and backs off; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "picard@enterprise.starfleet"
+
+[steps.params.api]
+spaces = ["Bridge Officers", "spaces/AAAABridge", "https://chat.google.com/dm/RikerDM01"]
+                               # only these spaces, by display name, `spaces/<id>` or
+                               # pasted link; omit for every space you are in,
+                               # direct messages included
+since = "2025-01-01"           # oldest message: a day ("2025-01-01"), an RFC 3339 instant
+                               # ("2025-01-01T09:00:00-08:00"), or an offset back from each
+                               # sync ("-30d": a rolling window). Omit it for the whole
+                               # history, 100 messages a request
+media = true                   # download the files people uploaded; on unless set
+refresh_every_minutes = 360    # read a quiet space's edits, reactions and deletions at
+                               # most this often; default 360, 0 reads them every sync
+list_every_hours = 6           # list a space's members at most this often; default 6,
+                               # 0 lists them on every sync
+
+[[steps]]
+id = "google_chat/render_markdown"
+command = "datalib-step run render_markdown google_chat"
+network = "none"
+inputs = ["google_chat/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "google_chat/embed"
+command = "datalib-step run embed google_chat"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- google_drive by `api` ----------------------------------------------
 
 # A backup of a Google account's Docs, Sheets and Slides, signed in through
-# four latchkey services as the same account (`latchkey auth browser
-# google-drive`, then google-docs, google-sheets and google-slides), with
-# every option set.
+# four latchkey services as the same account (google-drive, google-docs,
+# google-sheets and google-slides), with every option set.
 [[groups]]
 id = "google_drive"
 name = "Google Drive"
 type = "google_drive"
 
 [[steps]]
-group = "google_drive"
-function = "ingest"
-command = "datalib-step"
+id = "google_drive/ingest"
+command = "datalib-step run ingest google_drive"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1724,27 +1892,24 @@ file_ids = [               # only these files, as a bare id or a pasted docs.goo
   "https://docs.google.com/document/d/1PicardCaptainsLogStardate41153/edit",
 ]
 
-# Each Doc as one document, its comment threads folded in; Sheets and
-# Slides are kept but not rendered yet. No options.
+# Each Doc, Sheet and Slides deck as one document, its comment threads
+# folded in. No options.
 [[steps]]
-group = "google_drive"
-function = "render_markdown"
-command = "datalib-step"
+id = "google_drive/render_markdown"
+command = "datalib-step run render_markdown google_drive"
+network = "any"
 inputs = ["google_drive/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "google_drive"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["google_drive/render_markdown"]
-
-[[steps]]
-group = "google_drive"
-function = "embed"
-command = "datalib-step"
-inputs = ["google_drive/keyword_index"]
+id = "google_drive/embed"
+command = "datalib-step run embed google_drive"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- google_takeout by `export` -----------------------------------------
 
@@ -1756,9 +1921,9 @@ name = "Google Takeout"
 type = "google_takeout"
 
 [[steps]]
-group = "google_takeout"
-function = "ingest"
-command = "datalib-step"
+id = "google_takeout/ingest"
+command = "datalib-step run ingest google_takeout"
+network = "any"
 
 # Each Takeout is a complete snapshot of the products you ticked: a record a
 # newer export no longer holds leaves the mirror on the next sync. A product
@@ -1780,24 +1945,74 @@ youtube_watch_history = true       # every video you watched
 youtube_subscriptions = true       # the channels you subscribe to
 
 [[steps]]
-group = "google_takeout"
-function = "render_markdown"
-command = "datalib-step"
+id = "google_takeout/render_markdown"
+command = "datalib-step run render_markdown google_takeout"
+network = "any"
 inputs = ["google_takeout/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "google_takeout"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["google_takeout/render_markdown"]
+id = "google_takeout/embed"
+command = "datalib-step run embed google_takeout"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- granola by `mcp` ---------------------------------------------------
+
+# Your Granola meeting notes over the MCP server Granola runs for AI
+# clients, signed in through latchkey's built-in `granola-mcp`, with every
+# option set.
+[[groups]]
+id = "granola"
+name = "Granola"
+type = "granola"
 
 [[steps]]
-group = "google_takeout"
-function = "embed"
-command = "datalib-step"
-inputs = ["google_takeout/keyword_index"]
+id = "granola/ingest"
+command = "datalib-step run ingest granola"
+network = "any"
+
+# When to give up on failed requests. The download retries and backs off
+# on its own; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "picard@enterprise.starfleet"
+
+# `since` copies only meetings on or after a day ("2024-01-01"), an RFC
+# 3339 instant, or an offset back from each sync ("-90d"). Your meetings and
+# the ones shared with you always come; `workspace_notes = true` copies the
+# notes your workspace made visible to everyone, too.
+[steps.params.mcp]
+since = "2024-01-01"
+workspace_notes = true
+
+# One document per meeting: its summary, your notes and the transcript.
+# No options.
+[[steps]]
+id = "granola/render_markdown"
+command = "datalib-step run render_markdown granola"
+network = "any"
+inputs = ["granola/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "granola/embed"
+command = "datalib-step run embed granola"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- lightroom by `catalog` ---------------------------------------------
 
@@ -1809,9 +2024,9 @@ name = "Lightroom"
 type = "lightroom"
 
 [[steps]]
-group = "lightroom-catalog"
-function = "ingest"
-command = "datalib-step"
+id = "lightroom-catalog/ingest"
+command = "datalib-step run ingest lightroom"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -1837,14 +2052,15 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 [steps.params.catalog]
 path = "~/Pictures/Lightroom/Enterprise.lrcat"
 
-# Lightroom renders no documents yet: query the raw store with
-# `datalib-doltlite`. This step writes the storage report every source
-# gets, which is what puts Lightroom in the grid.
+# Lightroom's render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from.
 [[steps]]
-group = "lightroom-catalog"
-function = "render_markdown"
-command = "datalib-step"
+id = "lightroom-catalog/render_markdown"
+command = "datalib-step run render_markdown lightroom"
+network = "any"
 inputs = ["lightroom-catalog/ingest"]
+reads = "pinned"
 
 # --- lightroom by `backups` ---------------------------------------------
 
@@ -1856,9 +2072,9 @@ name = "Lightroom"
 type = "lightroom"
 
 [[steps]]
-group = "lightroom-backups"
-function = "ingest"
-command = "datalib-step"
+id = "lightroom-backups/ingest"
+command = "datalib-step run ingest lightroom"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -1887,28 +2103,29 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 [steps.params.backups]
 path = "~/Pictures/Lightroom/Backups"
 
-# Lightroom renders no documents yet: query the raw store with
-# `datalib-doltlite`. This step writes the storage report every source
-# gets, which is what puts Lightroom in the grid.
+# Lightroom's render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from.
 [[steps]]
-group = "lightroom-backups"
-function = "render_markdown"
-command = "datalib-step"
+id = "lightroom-backups/render_markdown"
+command = "datalib-step run render_markdown lightroom"
+network = "any"
 inputs = ["lightroom-backups/ingest"]
+reads = "pinned"
 
 # --- linear by `api` ----------------------------------------------------
 
-# A Linear workspace over its GraphQL API, signed in through latchkey
-# (`latchkey auth browser linear`), with every option set.
+# A Linear workspace over its GraphQL API, signed in through latchkey, with
+# every option set.
 [[groups]]
 id = "linear"
 name = "Linear"
 type = "linear"
 
 [[steps]]
-group = "linear"
-function = "ingest"
-command = "datalib-step"
+id = "linear/ingest"
+command = "datalib-step run ingest linear"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -1928,71 +2145,117 @@ account = "enterprise"
 teams = ["ENG"]                 # by key (any case) or by name
 projects = ["Warp core refit"]  # by name, as Linear shows it
 
-# Nothing renders as documents; this step writes the storage report that
-# puts the source in the grid and counts its issues.
+# Nothing renders as documents; this step counts its issues for the
+# Manage screen.
 [[steps]]
-group = "linear"
-function = "render_markdown"
-command = "datalib-step"
+id = "linear/render_markdown"
+command = "datalib-step run render_markdown linear"
+network = "any"
 inputs = ["linear/ingest"]
+reads = "pinned"
 
 # --- linkedin by `export` -----------------------------------------------
 
 # LinkedIn's "Get a copy of your data" export, unzipped, with every option
-# set, and searchable. Render emits the message threads and your
-# connections as contacts. Unzip each newer export over the folder.
+# set, and searchable. Render emits the message threads, your posts and
+# comments, your skills, and your connections as contacts. Unzip each
+# newer export over the folder.
 [[groups]]
 id = "linkedin"
 name = "LinkedIn"
 type = "linkedin"
 
 [[steps]]
-group = "linkedin"
-function = "ingest"
-command = "datalib-step"
+id = "linkedin/ingest"
+command = "datalib-step run ingest linkedin"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
 
 [[steps]]
-group = "linkedin"
-function = "render_markdown"
-command = "datalib-step"
+id = "linkedin/render_markdown"
+command = "datalib-step run render_markdown linkedin"
+network = "any"
 inputs = ["linkedin/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "linkedin"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["linkedin/render_markdown"]
+id = "linkedin/embed"
+command = "datalib-step run embed linkedin"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- markdown by `fswalk` -----------------------------------------------
+
+# Every markdown file under a folder on this machine, with every option
+# set, and searchable. No account and no credentials. Folders whose names
+# start with a dot (.obsidian, .trash, .git) are never opened.
+[[groups]]
+id = "markdown"
+name = "Notes"
+type = "markdown"
 
 [[steps]]
-group = "linkedin"
-function = "embed"
-command = "datalib-step"
-inputs = ["linkedin/keyword_index"]
+id = "markdown/ingest"
+command = "datalib-step run ingest markdown"
+network = "any"
+
+[steps.params]
+ignore = ["templates/**", "**/archive/**"]  # gitignore-style patterns to skip, on top of any
+                                            # .gitignore in the tree; default none
+max_bytes = "16 MiB"  # skip a larger file, with a warning naming it; the default
+
+# A JSONL copy of every row written, under ingest/events/, for debugging.
+# Nothing reads it and it grows every run.
+[steps.params.common.event_tape]
+enabled = false
+
+[steps.params.fswalk]
+path = "~/Documents/Notes"  # the folder to scan, and everything under it
+
+# Render needs no params: it reads the notes and the scan root back out of
+# the raw store.
+[[steps]]
+id = "markdown/render_markdown"
+command = "datalib-step run render_markdown markdown"
+network = "any"
+inputs = ["markdown/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "markdown/embed"
+command = "datalib-step run embed markdown"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- media by `fswalk` --------------------------------------------------
 
 # A folder of music, photos and video on disk, with every option set. Files
 # are keyed on content hash, so one song in three folders is one row with
-# three locations. See the provider's INGEST.md for queries.
+# three locations. `datalib-step help media` has queries.
 [[groups]]
 id = "media"
 name = "Media"
 type = "media"
 
 [[steps]]
-group = "media"
-function = "ingest"
-command = "datalib-step"
+id = "media/ingest"
+command = "datalib-step run ingest media"
+network = "any"
 
 [steps.params]
 ignore = ["**/.Trash/**", "**/Thumbnails/**"]  # gitignore-style patterns left out of the
                                                # scan, on top of any .gitignore; default none
-max_bytes = "64 GB"            # skip a larger file entirely (no row); unset is no limit
+max_bytes = "64 GB"            # skip a larger file, with a warning naming it; unset is no limit
 payload_max_bytes = "8 GiB"    # above this, skip the tag-independent payload hash
                                # (`payload_blake3` stays NULL); default 8 GiB
 playlists = true               # index .m3u / .m3u8 playlists; default true
@@ -2003,28 +2266,28 @@ skip_dataless = true           # skip cloud placeholders (Dropbox online-only, i
 path = "~/Music"  # the folder to scan
 
 # Media renders no documents: query the raw store with `datalib-doltlite`.
-# This step writes the storage report every source gets, which is what
-# puts Media in the grid.
+# This step counts its files for the Manage screen.
 [[steps]]
-group = "media"
-function = "render_markdown"
-command = "datalib-step"
+id = "media/render_markdown"
+command = "datalib-step run render_markdown media"
+network = "any"
 inputs = ["media/ingest"]
+reads = "pinned"
 
 # --- notion by `api` ----------------------------------------------------
 
-# Notion over its API, signed in through latchkey (`latchkey auth set notion
-# -H "Authorization: Bearer ntn_…" -H "Notion-Version: 2026-03-11"`), with
-# every option set, and searchable.
+# Notion over its API, signed in through latchkey with one stored credential
+# carrying both the token and the version header, with every option set, and
+# searchable.
 [[groups]]
 id = "notion"
 name = "Notion"
 type = "notion"
 
 [[steps]]
-group = "notion"
-function = "ingest"
-command = "datalib-step"
+id = "notion/ingest"
+command = "datalib-step run ingest notion"
+network = "any"
 
 # When to give up on rate limits. The download always honours a 429's
 # Retry-After and backs off; these only decide when to stop.
@@ -2047,50 +2310,47 @@ roots = [
 ]
 refresh_window_days = 7  # whole-workspace mirror: re-list this many days of edits before
                          # the newest seen, so a page shared late is caught; default 0
-max_pages = 5000         # stop after this many pages, a guard against a mis-scoped
-                         # run; unset is no limit (0 is refused)
+max_pages = 5000         # stop after mirroring this many pages, a guard against a
+                         # mis-scoped run; unset is no limit (0 is refused)
 comments = true          # comment threads; default true
 attachments = true       # files attached to pages; default true
 
 [[steps]]
-group = "notion"
-function = "render_markdown"
-command = "datalib-step"
+id = "notion/render_markdown"
+command = "datalib-step run render_markdown notion"
+network = "any"
 inputs = ["notion/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "notion"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["notion/render_markdown"]
-
-[[steps]]
-group = "notion"
-function = "embed"
-command = "datalib-step"
-inputs = ["notion/keyword_index"]
+id = "notion/embed"
+command = "datalib-step run embed notion"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- pdf by `fswalk` ----------------------------------------------------
 
 # Every PDF under a folder on this machine, with every option set, and
 # searchable. No account and no credentials. A scanned, image-only PDF is
-# recorded but gives no text: there is no OCR yet.
+# recorded but gives no text, as there is no OCR yet; one warning counts them.
 [[groups]]
 id = "pdf"
 name = "PDFs"
 type = "pdf"
 
 [[steps]]
-group = "pdf"
-function = "ingest"
-command = "datalib-step"
+id = "pdf/ingest"
+command = "datalib-step run ingest pdf"
+network = "any"
 
 [steps.params]
 ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on top of any
                                         # .gitignore in the tree; default none
-max_bytes = "512 MiB"  # skip a file larger than this; the default
+max_bytes = "512 MiB"  # skip a larger file, with a warning naming it; the default
 ocr = false            # OCR for pages with no text: not supported yet, so it must stay false
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
@@ -2104,24 +2364,21 @@ path = "~/Documents/papers"  # the folder to scan, and everything under it
 # Render needs no params: it reads the scan root back out of the raw
 # store, so it converts exactly the tree the ingest step walked.
 [[steps]]
-group = "pdf"
-function = "render_markdown"
-command = "datalib-step"
+id = "pdf/render_markdown"
+command = "datalib-step run render_markdown pdf"
+network = "any"
 inputs = ["pdf/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "pdf"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["pdf/render_markdown"]
-
-[[steps]]
-group = "pdf"
-function = "embed"
-command = "datalib-step"
-inputs = ["pdf/keyword_index"]
+id = "pdf/embed"
+command = "datalib-step run embed pdf"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- perseus by `github` ------------------------------------------------
 
@@ -2134,9 +2391,9 @@ name = "Perseus"
 type = "perseus"
 
 [[steps]]
-group = "perseus"
-function = "ingest"
-command = "datalib-step"
+id = "perseus/ingest"
+command = "datalib-step run ingest perseus"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -2153,10 +2410,11 @@ files = [
 ]
 
 [[steps]]
-group = "perseus"
-function = "render_markdown"
-command = "datalib-step"
+id = "perseus/render_markdown"
+command = "datalib-step run render_markdown perseus"
+network = "any"
 inputs = ["perseus/ingest"]
+reads = "files"
 
 [steps.params]
 # Edition pairs to align sentence by sentence; default none. Aligning
@@ -2168,19 +2426,15 @@ alignment_pairs = [["perseus-grc2", "perseus-eng4"]]
 # [steps.params.common]
 # input_path = "~/Downloads/perseus-tei"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "perseus"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["perseus/render_markdown"]
-
-[[steps]]
-group = "perseus"
-function = "embed"
-command = "datalib-step"
-inputs = ["perseus/keyword_index"]
+id = "perseus/embed"
+command = "datalib-step run embed perseus"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- signal by `backup` -------------------------------------------------
 
@@ -2194,9 +2448,9 @@ name = "Signal"
 type = "signal"
 
 [[steps]]
-group = "signal"
-function = "ingest"
-command = "datalib-step"
+id = "signal/ingest"
+command = "datalib-step run ingest signal"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -2209,41 +2463,35 @@ aep_env_var = "SIGNAL_BACKUP_PASSPHRASE_PICARD"  # env var holding the passphras
                                                  # default SIGNAL_BACKUP_PASSPHRASE
 
 [[steps]]
-group = "signal"
-function = "render_markdown"
-command = "datalib-step"
+id = "signal/render_markdown"
+command = "datalib-step run render_markdown signal"
+network = "any"
 inputs = ["signal/ingest"]
+reads = "pinned"
 
-[steps.params]
-period = "month"  # span of each rendered doc: month (default), day, year or all
-
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "signal"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["signal/render_markdown"]
-
-[[steps]]
-group = "signal"
-function = "embed"
-command = "datalib-step"
-inputs = ["signal/keyword_index"]
+id = "signal/embed"
+command = "datalib-step run embed signal"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- slack by `api` -----------------------------------------------------
 
-# Slack over its API, signed in through latchkey (`latchkey auth browser
-# slack`), with every option set, and searchable.
+# Slack over its API, signed in through latchkey, with every option set, and
+# searchable.
 [[groups]]
 id = "slack"
 name = "Slack"
 type = "slack"
 
 [[steps]]
-group = "slack"
-function = "ingest"
-command = "datalib-step"
+id = "slack/ingest"
+command = "datalib-step run ingest slack"
+network = "any"
 
 [steps.params.common]
 blob_size_limit_bytes = "1 MB"  # skip an attachment larger than this; unset is no limit
@@ -2265,40 +2513,56 @@ enabled = false
 account = "enterprise"
 
 [steps.params.api]
-since = "2025-01-01"           # oldest message: a day, an RFC 3339 instant, or an offset
-                               # from the sync ("-30d"); default 2024-01-01
+since = "2025-01-01"           # oldest message: a day ("2025-01-01"), an RFC 3339 instant
+                               # ("2025-01-01T09:00:00-08:00"), or an offset back from each
+                               # sync ("-30d", "-2w": a rolling window). Omit it for the whole
+                               # history; a first sync of a big workspace then takes hours
 channels = ["bridge", "engineering"]  # by name, without `#`; omit for every channel you are in
 all_channels = false           # also channels you can see but are not in (ignored with `channels`)
-media = true                   # download attachments into blobs
+archived = false               # also archived channels, each read once; meant with
+                               # `all_channels` (Slack drops members on archive). A
+                               # channel named in `channels` is mirrored either way
+media = true                   # download attachments into blobs; on unless set, so a
+                               # first sync fetches every file in range
+custom_emoji = true            # the workspace's custom emoji and their images; on unless
+                               # set. Off shows each as its :name:
 dms = true                     # direct messages, 1:1 and group: off unless set
 dm_conversations = ["D024BE7LH", "https://enterprise.slack.com/archives/G0ABC12DE"]
                                # only these DMs, by id or pasted link; needs `dms = true`.
-                               # Unset, a DM is read only while it is open in Slack's
-                               # sidebar with new messages
+                               # Unset, every DM: each is read once, then when Slack
+                               # shows it open with new messages, and daily if closed
 refresh_window_days = 30       # re-walk this many trailing days for edits, reactions
                                # and deletions; default 30, 0 turns it off
 refresh_every_minutes = 60     # re-walk that window at most this often; default 60,
                                # 0 re-walks it on every sync
+list_every_hours = 6           # re-read the user list and bookmarks at most this often;
+                               # default 6, 0 re-reads them on every sync. New authors are
+                               # looked up as their messages land either way
+scope = "involves_me"          # walk only the channels where something involves you;
+                               # default "every_conversation". DMs follow `dms` either way
+involves_me = ["mention", "from_me", "broadcast"]
+                               # what counts: a mention of you, your own message,
+                               # @here / @channel; unset is all three
+context_before = "-1d"         # walk a channel from this long before the oldest such
+                               # message; default "-1d"
+context_after = "+2d"          # walk only this long after each one; unset walks up to now
 
 [[steps]]
-group = "slack"
-function = "render_markdown"
-command = "datalib-step"
+id = "slack/render_markdown"
+command = "datalib-step run render_markdown slack"
+network = "any"
 inputs = ["slack/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "slack"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["slack/render_markdown"]
-
-[[steps]]
-group = "slack"
-function = "embed"
-command = "datalib-step"
-inputs = ["slack/keyword_index"]
+id = "slack/embed"
+command = "datalib-step run embed slack"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- sms_backup_restore by `backup` -------------------------------------
 
@@ -2310,9 +2574,9 @@ name = "SMS Backup & Restore"
 type = "sms_backup_restore"
 
 [[steps]]
-group = "sms_backup_restore"
-function = "ingest"
-command = "datalib-step"
+id = "sms_backup_restore/ingest"
+command = "datalib-step run ingest sms_backup_restore"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -2325,39 +2589,36 @@ enabled = false
 path = "~/Downloads/sms-backup"
 
 [[steps]]
-group = "sms_backup_restore"
-function = "render_markdown"
-command = "datalib-step"
+id = "sms_backup_restore/render_markdown"
+command = "datalib-step run render_markdown sms_backup_restore"
+network = "any"
 inputs = ["sms_backup_restore/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "sms_backup_restore"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["sms_backup_restore/render_markdown"]
-
-[[steps]]
-group = "sms_backup_restore"
-function = "embed"
-command = "datalib-step"
-inputs = ["sms_backup_restore/keyword_index"]
+id = "sms_backup_restore/embed"
+command = "datalib-step run embed sms_backup_restore"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- todoist by `api` ---------------------------------------------------
 
-# Your Todoist over its API, signed in through latchkey
-# (`latchkey auth browser todoist`, or paste the API token from
-# Settings → Integrations → Developer), with every option set.
+# Your Todoist over its API, signed in through latchkey (by browser, or with
+# the API token from Settings → Integrations → Developer), with every option
+# set.
 [[groups]]
 id = "todoist"
 name = "Todoist"
 type = "todoist"
 
 [[steps]]
-group = "todoist"
-function = "ingest"
-command = "datalib-step"
+id = "todoist/ingest"
+command = "datalib-step run ingest todoist"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -2371,33 +2632,31 @@ maximum_sequential_failed_requests = 50        # the default
 account = "picard@enterprise.test"
 
 # Open tasks always come. Completed ones come too unless `completed` is
-# false; `completed_since` stops the first run's read of them at a date
-# rather than at the day the account joined Todoist.
+# false; `since` stops the first run's read of them at a day ("2024-01-01"),
+# an RFC 3339 instant, or an offset back from each sync ("-90d"), rather
+# than at the day the account joined Todoist.
 [steps.params.api]
 completed = true
-completed_since = "2024-01-01"
+since = "2024-01-01"
 
 # One document per project: its sections, its tasks and their comments,
 # completed tasks folded under each section. No options.
 [[steps]]
-group = "todoist"
-function = "render_markdown"
-command = "datalib-step"
+id = "todoist/render_markdown"
+command = "datalib-step run render_markdown todoist"
+network = "any"
 inputs = ["todoist/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "todoist"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["todoist/render_markdown"]
-
-[[steps]]
-group = "todoist"
-function = "embed"
-command = "datalib-step"
-inputs = ["todoist/keyword_index"]
+id = "todoist/embed"
+command = "datalib-step run embed todoist"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- whatsapp by `backup` -----------------------------------------------
 
@@ -2410,9 +2669,9 @@ name = "WhatsApp"
 type = "whatsapp"
 
 [[steps]]
-group = "whatsapp"
-function = "ingest"
-command = "datalib-step"
+id = "whatsapp/ingest"
+command = "datalib-step run ingest whatsapp"
+network = "any"
 
 # The decrypted database is mirrored table for table; these pick the tables.
 [steps.params]
@@ -2430,24 +2689,21 @@ key_env_var = "WHATSAPP_ENTERPRISE_PHONE_KEY"  # the variable holding the key as
                                                # default WHATSAPP_BACKUP_DECRYPTION_KEY
 
 [[steps]]
-group = "whatsapp"
-function = "render_markdown"
-command = "datalib-step"
+id = "whatsapp/render_markdown"
+command = "datalib-step run render_markdown whatsapp"
+network = "any"
 inputs = ["whatsapp/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "whatsapp"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["whatsapp/render_markdown"]
-
-[[steps]]
-group = "whatsapp"
-function = "embed"
-command = "datalib-step"
-inputs = ["whatsapp/keyword_index"]
+id = "whatsapp/embed"
+command = "datalib-step run embed whatsapp"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # --- yolink by `api` ----------------------------------------------------
 
@@ -2461,9 +2717,9 @@ name = "YoLink"
 type = "yolink"
 
 [[steps]]
-group = "yolink"
-function = "ingest"
-command = "datalib-step"
+id = "yolink/ingest"
+command = "datalib-step run ingest yolink"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -2498,24 +2754,16 @@ device_udid = "ffeeddccbbaa99887766554433221100"
 # The whole store renders as one page: a summary per device and a chart per
 # quantity (temperature, humidity, water), every device a series.
 [[steps]]
-group = "yolink"
-function = "render_markdown"
-command = "datalib-step"
+id = "yolink/render_markdown"
+command = "datalib-step run render_markdown yolink"
+network = "any"
 inputs = ["yolink/ingest"]
+reads = "pinned"
 
-# Its numbers as time series, for charts and the time-series index: add
-# `yolink/render_time_series` to `unified_time_series_index/time_series_index`'s inputs.
+# Its numbers as time series, for charts and the time-series index.
 [[steps]]
-group = "yolink"
-function = "render_time_series"
-command = "datalib-step"
+id = "yolink/render_time_series"
+command = "datalib-step run render_time_series yolink"
+network = "any"
 inputs = ["yolink/ingest"]
-
-# Free-text search by keyword (BM25). Add it to
-# `unified_document_index/qmd_aggregator`'s inputs. A time-series source
-# takes no `embed` step: its pages are summaries of numbers.
-[[steps]]
-group = "yolink"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["yolink/render_markdown"]
+reads = "pinned"

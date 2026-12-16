@@ -7,7 +7,9 @@
 // hosts; a card with a grid of its own (`GridCard`) calls this and
 // keeps driving its grid itself.
 import type { Column, Formatter, GroupingFormatterItem } from "@slickgrid-universal/common";
-import { contactFromUri, entityFromUri, handleFromUri } from "./chipLinks";
+import { contactFromUri, contactPageFromUri, handleFromUri } from "./chipLinks";
+import { contactPageCell, type PageAnswer } from "./contactPages";
+import { nodeCell } from "./nodeChip";
 import { entityCell, type EntityView } from "./entities";
 import { chipCell, contactCell, type NormalizedContact, type Who } from "./contacts";
 import { CELL_MEASURE, fitChips } from "./chipFit";
@@ -49,8 +51,9 @@ export type SlickColumnOptions<T> = {
   /// out of it, or (`null`) back to not known. Absent, the toggles only
   /// show.
   onMembership?: (row: T, field: string, applies: boolean | null) => void;
-  /// A `markdown_uuid` cell was clicked.
-  onOpenDocument?: (uuid: string, row: T) => void;
+  /// Where the picture an `image` cell names is served, small, or null
+  /// when nothing serves it. Absent, an `image` column draws nothing.
+  picture?: (name: string) => string | null;
   /// Every column can be dragged into the grouping bar. Off, no column
   /// carries a `grouping`, and the bar accepts none.
   groupable?: boolean;
@@ -63,7 +66,6 @@ export type SlickColumnOptions<T> = {
   /// every identity is icon and label.
   chips?: {
     who: (handle: string) => Who | undefined;
-    canLink: () => boolean;
     /// A group or step identity (`Identity.entity`): what is known of it.
     entity?: (uri: string) => EntityView | undefined;
     /// A group or step chip keeps the cell's own label, where the grid
@@ -74,6 +76,9 @@ export type SlickColumnOptions<T> = {
     quiet?: boolean;
     /// One of your contacts, whose id is a `datalib:contact/` URI.
     contact?: (contactId: string) => NormalizedContact | undefined;
+    /// Whoever a contact's page is about, whose id is a
+    /// `datalib:contact_page/` URI.
+    page?: (page: string) => PageAnswer | undefined;
   };
 };
 
@@ -264,8 +269,9 @@ export function membershipRank(m: Membership | null | undefined): number {
 }
 
 /// A `membership` cell: one three-position switch, its knob left for
-/// out, centred for not known, right for in; filled when settled, only
-/// outlined where it is an agent's answer no person has reviewed.
+/// out, centred for not known, right for in; filled where a person
+/// decided it, only outlined where it is an agent's answer no person has
+/// reviewed.
 /// Pressing a third of it hands the host that answer: pressing where the
 /// knob already is does nothing, unless the answer is only proposed,
 /// which the press confirms. Kept per row and column across repaints, as
@@ -324,14 +330,22 @@ function text(value: unknown): string {
 
 const plain: Formatter = (_r, _c, value) => ({ text: text(value), toolTip: text(value) });
 
-/// An identity as the chip it names — a group or step, else a person by
-/// handle — or null for one that names neither, or when the grid draws
-/// no chips.
+/// An identity as the chip it names — a node (a page, or a place above a
+/// row), a group or step, else a person by handle — or null for one that
+/// names none of them, or, for any but a node, when the grid draws no
+/// chips. A node chip is titled by what `nodes` says of it, its label
+/// until then.
 function identityChip<T>(
   v: Identity,
   chips: SlickColumnOptions<T>["chips"],
 ): HTMLAnchorElement | null {
-  if (chips?.entity && v.entity && entityFromUri(v.entity)) {
+  const isEntry = Boolean(v.group || v.step);
+  const node =
+    v.entity && !isEntry
+      ? nodeCell(v.entity, v.label, { icon: v.icon ?? null, detail: v.detail ?? null })
+      : null;
+  if (node) return node;
+  if (chips?.entity && v.entity && isEntry) {
     return entityCell(v.entity, v.label, chips.entity(v.entity), v.icon ?? null, {
       keepShown: chips.keepLabels === true,
       quiet: chips.quiet === true,
@@ -341,8 +355,10 @@ function identityChip<T>(
   if (contactId && chips?.contact) {
     return contactCell(contactId, v.label, chips.contact(contactId));
   }
+  const page = chips?.page ? contactPageFromUri(v.id) : null;
+  if (page && chips?.page) return contactPageCell(page, v.label, chips.page(page));
   const handle = chips ? handleFromUri(v.id) : null;
-  return handle && chips ? chipCell(handle, v.label, chips.who(handle), chips.canLink()) : null;
+  return handle && chips ? chipCell(handle, v.label, chips.who(handle)) : null;
 }
 
 /// Show `text` on a drawn chip in place of its full label, which its
@@ -405,8 +421,6 @@ export function copyText(type: ColumnType, value: unknown): string {
       return (value as Identity).label ?? "";
     case "identities":
       return identitiesText(value);
-    case "markdown_uuid":
-      return typeof value === "string" ? value : ((value as Identity).label ?? "");
     case "status": {
       const s = value as StatusView;
       return s.at ? `${s.label} ${s.at}` : s.label;
@@ -425,6 +439,7 @@ export function copyText(type: ColumnType, value: unknown): string {
       const m = value as Membership;
       return m.applies == null ? "" : m.applies ? "in" : "out";
     }
+    case "image":
     case "text":
     case "count":
     case "number":
@@ -432,6 +447,37 @@ export function copyText(type: ColumnType, value: unknown): string {
     case "timestamp":
     case "datetime":
       return String(value);
+  }
+}
+
+/// What a column's rows group by: a plain value as itself, and a value
+/// drawn from an object by the words it shows, since the grid keys a
+/// group by its value as a string and every object reads
+/// "[object Object]". A status groups by its label alone, not by when
+/// each row reached it.
+function groupGetter<T extends Record<string, unknown>>(
+  type: ColumnType,
+  f: string,
+): string | ((row: T) => string) {
+  switch (type) {
+    case "status":
+      return (row) => (row[f] as StatusView | null)?.label ?? "";
+    case "identity":
+    case "identities":
+    case "chips":
+    case "timeseries":
+    case "quantity":
+    case "membership":
+    case "actions":
+      return (row) => copyText(type, row[f]);
+    case "image":
+    case "text":
+    case "count":
+    case "number":
+    case "bytes":
+    case "timestamp":
+    case "datetime":
+      return f;
   }
 }
 
@@ -459,9 +505,9 @@ export function typedColumns<T extends Record<string, unknown>>(
       field: f as Column<T>["field"],
       name: spec.header,
       toolTip: spec.description,
-      width: WIDTH[spec.type],
+      width: spec.width ?? WIDTH[spec.type],
       hidden: !spec.default_visible,
-      sortable: true,
+      sortable: !spec.unsorted,
       resizable: true,
       reorderable: true,
       // The tests, and anyone reading the DOM, find a cell by the
@@ -474,13 +520,18 @@ export function typedColumns<T extends Record<string, unknown>>(
         ? { editor: { model: Editors.text } }
         : {}),
       ...(opts.groupable
-        ? { grouping: { getter: f, formatter: groupTitle(spec.header), collapsed: false } }
+        ? {
+            grouping: {
+              getter: groupGetter<T>(spec.type, f),
+              formatter: groupTitle(spec.header),
+              collapsed: false,
+            },
+          }
         : {}),
     };
     const typed: Partial<Column<T>> = (() => {
       switch (spec.type) {
         case "identity": {
-          const label = (v: unknown) => (v as Identity | null)?.label ?? "";
           const badges = spec.badges;
           const inner: Formatter<T> = (_r, _c, _v, _col, row) => {
             const v = row?.[f] as Identity | null;
@@ -517,7 +568,7 @@ export function typedColumns<T extends Record<string, unknown>>(
             ...(opts.groupable
               ? {
                   grouping: {
-                    getter: (row: T) => label(row[f]),
+                    ...base.grouping,
                     // The value as its chip, read off the group's first row,
                     // where the rows are loaded and it names one. The grid's
                     // group carries its rows; its declared type leaves them out.
@@ -542,15 +593,6 @@ export function typedColumns<T extends Record<string, unknown>>(
               ),
             sortComparer: (a, b, dir) =>
               compareText(identitiesText(a), identitiesText(b), dir ?? 1),
-            ...(opts.groupable
-              ? {
-                  grouping: {
-                    getter: (row: T) => identitiesText(row[f]),
-                    formatter: groupTitle(spec.header),
-                    collapsed: false,
-                  },
-                }
-              : {}),
           };
         case "status":
           return {
@@ -635,25 +677,25 @@ export function typedColumns<T extends Record<string, unknown>>(
             }),
             sortComparer: (a, b, dir) => compareNumber(a, b, dir ?? 1),
           };
-        case "markdown_uuid":
-          return {
-            formatter: (_r, _c, value, _col, row) => {
-              const v = value as Identity | string | null;
-              const id = typeof v === "string" ? v : v?.id;
-              const a = document.createElement("a");
-              a.className = "tg-link";
-              a.textContent = typeof v === "string" ? v : (v?.label ?? "");
-              a.href = "#";
-              a.addEventListener("click", (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (id) opts.onOpenDocument?.(id, row);
-              });
-              return a;
-            },
-          };
         case "actions":
           return { sortable: false, resizable: false, filterable: false, formatter: Actions };
+        case "image":
+          return {
+            sortable: false,
+            filterable: false,
+            cssClass: "tg-thumb-cell",
+            formatter: (_r, _c, value) => {
+              const src = typeof value === "string" ? opts.picture?.(value) : null;
+              if (!src) return "";
+              const img = document.createElement("img");
+              img.className = "tg-thumb";
+              img.loading = "lazy";
+              img.decoding = "async";
+              img.alt = "";
+              img.src = src;
+              return img;
+            },
+          };
         case "membership":
           return {
             filterable: false,

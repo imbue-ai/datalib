@@ -11,6 +11,7 @@
 //! (docs/dev/data_architecture_ingestion.md, "What is left to fetch").
 
 pub mod api;
+pub mod cowork;
 pub mod db;
 pub mod export;
 mod fetchers;
@@ -26,11 +27,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
 use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
-use datalib_etl::download_problems::{DownloadProblem, RunProblem};
-use datalib_etl::download_run::DownloadRun;
+use datalib_etl::download_problems::{ignored_beside, DownloadProblem, RunProblem};
 use datalib_etl::progress::RunBar;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
@@ -38,36 +37,35 @@ use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Held, Listed, Loop};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{info, info_span, instrument, warn, Instrument};
 
 pub use api::{ClaudeClient, ClaudeError};
 use db::ProjectUpsert;
 pub use db::{db_path_for, Conversation, LoadedConversation, LoadedRaw, RawDb};
-use fetchers::{Conversations, Docs, Files, ProjectListed};
-use schema_raw::{OrgRow, UserRow, ATTACHMENTS, CONVERSATIONS, PROJECTS, PROJECT_DOCS_LISTINGS};
+use fetchers::{Conversations, CoworkListed, CoworkSessions, Docs, Files, ProjectListed};
+use schema_raw::{
+    OrgRow, UserRow, ATTACHMENTS, CONVERSATIONS, COWORK_SESSIONS, PROJECTS, PROJECT_DOCS_LISTINGS,
+};
 
 /// Between one org's listings and the next's.
 pub const SLEEP_BETWEEN: Duration = Duration::from_millis(400);
-pub const DEFAULT_OVERLAP: usize = 3;
 pub(crate) const ATTACH_FILE_TIMEOUT: Duration = Duration::from_secs(600);
 pub(crate) const CLAUDE_ORIGIN: &str = "https://claude.ai";
 
-/// How long a completed `/organizations` listing stays good. Matches
-/// slack's `MANIFEST_TTL`, and for the same reason: the org set is
-/// near-static, so re-listing it on every download is pure waste.
-pub const ORGS_TTL: chrono::Duration = chrono::Duration::hours(6);
+/// How long a completed `/organizations` listing stays good: the six
+/// hours slack's `list_every_hours` defaults to, and for the same
+/// reason. The org set is near-static, so re-listing it on every
+/// download is pure waste.
+pub const ORGS_TTL: SignedDuration = SignedDuration::from_hours(6);
 pub(crate) const ORGS_SWEEP_KEY: &str = "orgs";
 
 /// How long a project's knowledge-doc listing stays good: editing a doc
 /// has not been seen to move its project's `updated_at`.
-pub const PROJECT_DOCS_TTL: chrono::Duration = chrono::Duration::hours(24);
-
-pub(crate) fn project_docs_sweep_key(project_uuid: &str) -> String {
-    format!("project_docs:{project_uuid}")
-}
+pub const PROJECT_DOCS_TTL: SignedDuration = SignedDuration::from_hours(24);
 
 /// Requests in a row that came to nothing before a loop gives up on
 /// this run. A rate limit ends the run on its own; this ends it on an
@@ -95,9 +93,13 @@ pub struct FetchOptions {
     pub export_dir: Option<PathBuf>,
     /// The N most recently updated conversations of each org are
     /// fetched every run, held or not: a check against the live copy.
-    pub overlap: usize,
-    /// Between detail fetches.
-    pub sleep_between: Duration,
+    /// Ignored in `conv_uuids` mode.
+    pub refetch_newest_conversations: Option<usize>,
+    /// Conversations fetched per run, at most. Ignored in `conv_uuids`
+    /// mode.
+    pub max_conversations_per_run: Option<usize>,
+    /// Between conversation fetches, named or listed.
+    pub wait_between_requests: Duration,
     /// Only sync conversations whose listing `updated_at` is at or
     /// after this instant (RFC 3339 or `YYYY-MM-DD`, assumed UTC).
     /// Older conversations are never detail-fetched — the listing walk
@@ -112,6 +114,14 @@ pub struct FetchOptions {
     /// When non-empty, mirror only these project UUIDs. The per-org
     /// listing still runs; everything outside the set is skipped.
     pub project_uuids: Vec<String>,
+    /// Also mirror Cowork tasks run in the cloud that are not chats.
+    pub cowork: bool,
+    /// When non-empty, fetch only these Cowork tasks (`cse_…`,
+    /// `session_…` or a claude.ai URL), whatever `cowork` says.
+    pub cowork_session_ids: Vec<String>,
+    /// Whether a conversation a complete listing no longer names is
+    /// deleted here too or kept.
+    pub when_deleted_upstream: datalib_etl_claude_config::WhenDeletedUpstream,
     pub progress: datalib_etl::progress::Progress,
     /// Cross-provider knobs (the checkpoint cadence, the stop flag).
     pub control: datalib_etl::control::DownloadControl,
@@ -131,12 +141,16 @@ impl FetchOptions {
             latchkey: LatchkeySettings::default(),
             db,
             export_dir: None,
-            overlap: 0,
-            sleep_between: Duration::ZERO,
+            refetch_newest_conversations: None,
+            max_conversations_per_run: None,
+            wait_between_requests: Duration::ZERO,
             since: None,
             conv_uuids: Vec::new(),
             projects: true,
             project_uuids: Vec::new(),
+            cowork: true,
+            cowork_session_ids: Vec::new(),
+            when_deleted_upstream: Default::default(),
             sealer: None,
             progress: Default::default(),
             control: Default::default(),
@@ -164,9 +178,12 @@ pub struct FetchSummary {
     pub non_chat_orgs: usize,
     pub forbidden_orgs: usize,
     /// Conversations an org's complete listing did not name — deleted on
-    /// claude.ai. Never counts rows a `claude_export` ingest wrote (those
+    /// claude.ai. Never counts rows an `export` ingest wrote (those
     /// carry a NULL `org_uuid` and are out of an API sync's scope).
     pub pruned: usize,
+    /// Conversations a complete listing did not name, kept because
+    /// `when_deleted_upstream = "keep_local_copy"`. Counted every run.
+    pub kept_deleted_upstream: usize,
     /// Fetch failures across every loop — conversations, docs listings.
     pub errors: usize,
     pub total: usize,
@@ -178,6 +195,15 @@ pub struct FetchSummary {
     pub project_docs_fetched: usize,
     /// Projects whose docs listing was held and under a day old.
     pub project_docs_skipped: usize,
+    /// Cowork tasks whose log was written this run.
+    pub cowork_fetched: usize,
+    /// Cowork tasks listed and already held at their version.
+    pub cowork_skipped: usize,
+    /// Cowork tasks the session listing names that are also chats in an
+    /// org's conversation listing, mirrored as those chats.
+    pub cowork_as_chats: usize,
+    /// Cowork tasks a complete listing no longer names, deleted here.
+    pub cowork_pruned: usize,
     pub new_blobs: usize,
     /// Edges satisfied from bytes the CAS already held.
     pub skipped_blobs: usize,
@@ -199,28 +225,20 @@ pub struct FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = match &opts.now {
+        Some(s) => datalib_time::parse_strict(s).context("--now")?,
+        None => IsoOffsetTimestamp::now_local(),
+    };
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let db = opts.db.clone();
-    let run_config = json!({
-        "overlap": opts.overlap,
-        "since": opts.since,
-        "conv_uuids": opts.conv_uuids,
-    });
-    let run = DownloadRun::start(db.pool(), &run_config).await?;
     let client = ClaudeClient::with_latchkey(opts.latchkey.clone());
-    // One `now` per fetch — threaded into every bulk upsert so all
-    // `<table>_bookkeeping.fetched_at_utc` stamps from a single sync share
-    // a timestamp.
-    let now = IsoOffsetTimestamp::now_local();
-    let run_now = match &opts.now {
-        Some(s) => datalib_time::parse_strict(s).context("--now")?,
-        None => now.clone(),
-    };
+    let now = found.now().clone();
     // Nothing is known before the org listing returns, so the bar
     // starts with no total rather than a guess.
     let bar = RunBar::new(&opts.progress, 0);
@@ -231,10 +249,10 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         found: &found,
         bar: &bar,
         now,
-        run_now,
         files: Mutex::new(HashMap::new()),
         forbidden_orgs: Mutex::new(BTreeMap::new()),
         config_problems: Mutex::new(Vec::new()),
+        chat_sessions: Mutex::new(HashSet::new()),
         counts: Counts::default(),
     };
     let mut summary = FetchSummary::default();
@@ -254,7 +272,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         .counts
         .forbidden_retry_recoveries
         .load(Ordering::Relaxed) as u64;
-    run.finish(&result, &summary).await;
+    found.summarize_run(&summary);
     result?;
     Ok(summary)
 }
@@ -276,10 +294,9 @@ pub(crate) struct Ctx<'a> {
     pub opts: &'a FetchOptions,
     pub found: &'a RunProblems,
     pub bar: &'a RunBar,
-    /// Stamps the bookkeeping of the rows written outside the loops.
+    /// The run's now: every stamp this download writes, and what the
+    /// sweep markers are aged against.
     pub now: IsoOffsetTimestamp,
-    /// What the sweep markers are stamped with and aged against.
-    pub run_now: IsoOffsetTimestamp,
     /// Per conversation fetched this run, the file objects it names:
     /// what the file loop asks for without reading the row back.
     pub files: Mutex<HashMap<String, Vec<Value>>>,
@@ -291,6 +308,10 @@ pub(crate) struct Ctx<'a> {
     pub forbidden_orgs: Mutex<BTreeMap<String, String>>,
     /// The configured entries upstream has not got.
     pub config_problems: Mutex<Vec<DownloadProblem>>,
+    /// The Cowork tasks this run's conversation listings name as chats
+    /// (`workspace_session_id`), as `cse_…` ids: mirrored as those chats,
+    /// so the Cowork walk leaves them alone.
+    pub chat_sessions: Mutex<HashSet<String>>,
     pub counts: Counts,
 }
 
@@ -305,11 +326,8 @@ impl Ctx<'_> {
         }
     }
 
-    pub fn remember_files(&self, c: &Conversation) {
-        self.files
-            .lock()
-            .unwrap()
-            .insert(c.uuid.clone(), c.files.clone());
+    pub fn remember_files(&self, owner: &str, files: Vec<Value>) {
+        self.files.lock().unwrap().insert(owner.to_string(), files);
     }
 
     /// The conversation's file object for one of its files: from this
@@ -325,10 +343,11 @@ impl Ctx<'_> {
         if let Some(found) = known {
             return Ok(found);
         }
-        let Some(payload) = self.db.load_conversation_payload(conv_uuid).await? else {
-            return Ok(None);
+        let files = match self.db.load_conversation_payload(conv_uuid).await? {
+            Some(payload) => db::files_of(&payload),
+            None => self.db.cowork_files(conv_uuid).await?,
         };
-        Ok(fetchers::find_file(&db::files_of(&payload), file_uuid).cloned())
+        Ok(fetchers::find_file(&files, file_uuid).cloned())
     }
 
     /// The give-up guard tripped: every further request would be refused
@@ -407,7 +426,7 @@ impl Ctx<'_> {
     /// dead sessionKey fails the run right here with setup instructions.
     async fn orgs(&self) -> Result<Vec<Value>> {
         let db = self.db;
-        if let Some(age) = db.sweep_age(ORGS_SWEEP_KEY, &self.run_now).await? {
+        if let Some(age) = db.sweep_age(ORGS_SWEEP_KEY, &self.now).await? {
             if age < ORGS_TTL {
                 let orgs = db.load_orgs().await?;
                 // An empty `orgs` table with a fresh marker must not
@@ -417,8 +436,8 @@ impl Ctx<'_> {
                     info!(
                         event = "claude_orgs_skipped",
                         reason = "ttl",
-                        age_s = age.num_seconds().max(0),
-                        ttl_s = ORGS_TTL.num_seconds(),
+                        age_s = age.as_secs().max(0),
+                        ttl_s = ORGS_TTL.as_secs(),
                         count = orgs.len(),
                         "the org listing is fresh enough; not re-listing"
                     );
@@ -450,8 +469,7 @@ impl Ctx<'_> {
             });
         }
         let mut tx = db.pool().begin().await.context("begin orgs tx")?;
-        db.store_orgs(&mut tx, &rows, &self.now, &self.run_now)
-            .await?;
+        db.store_orgs(&mut tx, &rows, &self.now).await?;
         tx.commit().await.context("commit orgs tx")?;
         Ok(orgs)
     }
@@ -599,7 +617,7 @@ impl Ctx<'_> {
             s.projects_skipped += held_already;
             if !write.is_empty() {
                 let mut tx = self.db.pool().begin().await.context("begin projects tx")?;
-                self.db.store_projects(&mut tx, &write).await?;
+                self.db.store_projects(&mut tx, &write, &self.now).await?;
                 tx.commit().await.context("commit projects tx")?;
                 self.wrote(write.len() as u64).await;
                 s.projects_fetched += write.len();
@@ -632,7 +650,7 @@ impl Ctx<'_> {
                 .into_iter()
                 .map(|l| l.key)
                 .collect();
-        let ages = self.db.project_docs_sweep_ages(&self.run_now).await?;
+        let ages = self.db.project_docs_sweep_ages(&self.now).await?;
         let owed: Vec<Listed> = listed
             .into_iter()
             .filter(|l| {
@@ -664,7 +682,10 @@ impl Ctx<'_> {
     async fn named(&self, orgs: &[Value], s: &mut FetchSummary) -> Result<bool> {
         let named = &self.opts.conv_uuids;
         self.bar.expect(named.len() as u64);
-        for raw in named {
+        for (i, raw) in named.iter().enumerate() {
+            if i > 0 && self.opts.wait_between_requests > Duration::ZERO {
+                sleep(self.opts.wait_between_requests).await;
+            }
             if self.stop().requested() {
                 break;
             }
@@ -739,9 +760,16 @@ impl Ctx<'_> {
                     let c = parse_conversation(org_uuid, &org_name, conv_uuid, &full)?;
                     let mut tx = self.db.pool().begin().await?;
                     self.db.store_conversation(&mut tx, &c).await?;
-                    owed::hold(&mut tx, CONVERSATIONS, conv_uuid, c.updated_at.as_deref()).await?;
+                    owed::hold(
+                        &mut tx,
+                        CONVERSATIONS,
+                        conv_uuid,
+                        c.updated_at.as_deref(),
+                        &self.now,
+                    )
+                    .await?;
                     tx.commit().await?;
-                    self.remember_files(&c);
+                    self.remember_files(&c.uuid, c.files.clone());
                     s.fetched += 1;
                     self.wrote(1).await;
                     info!(
@@ -781,8 +809,14 @@ impl Ctx<'_> {
                 Err(e) => {
                     warn!(event = "claude_fetch_error", uuid = conv_uuid, error = %e, "a conversation could not be fetched");
                     let mut tx = self.db.pool().begin().await?;
-                    dr::record_object_error(&mut tx, CONVERSATIONS, conv_uuid, &e.to_string())
-                        .await?;
+                    dr::record_object_error(
+                        &mut tx,
+                        CONVERSATIONS,
+                        conv_uuid,
+                        &e.to_string(),
+                        &self.now,
+                    )
+                    .await?;
                     tx.commit().await?;
                     s.errors += 1;
                     return Ok(SingleOutcome::Failed);
@@ -803,7 +837,7 @@ impl Ctx<'_> {
     async fn listed(
         &self,
         orgs: &[Value],
-        since: Option<&DateTime<Utc>>,
+        since: Option<&Timestamp>,
         s: &mut FetchSummary,
     ) -> Result<bool> {
         let mut listings_by_org: Vec<(String, String, Vec<Value>)> = Vec::new();
@@ -861,6 +895,12 @@ impl Ctx<'_> {
                 count = listing.len(),
                 "listed one org's conversations"
             );
+            self.chat_sessions.lock().unwrap().extend(
+                listing
+                    .iter()
+                    .filter_map(|c| c.get("workspace_session_id").and_then(Value::as_str))
+                    .filter_map(cowork::session_id),
+            );
             sleep(SLEEP_BETWEEN).await;
             listings_by_org.push((org_uuid.to_string(), org_name, listing));
         }
@@ -884,12 +924,12 @@ impl Ctx<'_> {
         }
 
         let mut listed: Vec<Listed> = Vec::new();
-        let mut overlap: HashSet<String> = HashSet::new();
+        let mut newest: HashSet<String> = HashSet::new();
         let mut org_of: HashMap<String, (String, String)> = HashMap::new();
         for (org_uuid, org_name, listing) in &listings_by_org {
             // `since` gates fetching only: rows already stored stay, so
             // moving it further back later lists the older conversations
-            // as owed. Out-of-scope items are invisible to the overlap too.
+            // as owed. Out-of-scope items are never among the newest either.
             let mut in_scope: Vec<&Value> = Vec::new();
             for c in listing {
                 if updated_at_in_scope(c.get("updated_at").and_then(Value::as_str), since) {
@@ -904,9 +944,12 @@ impl Ctx<'_> {
                 let kb = b.get("updated_at").and_then(Value::as_str).unwrap_or("");
                 kb.cmp(ka)
             });
-            for c in sorted.iter().take(self.opts.overlap) {
+            for c in sorted
+                .iter()
+                .take(self.opts.refetch_newest_conversations.unwrap_or(0))
+            {
                 if let Some(u) = c.get("uuid").and_then(Value::as_str) {
-                    overlap.insert(u.into());
+                    newest.insert(u.into());
                 }
             }
             for item in &in_scope {
@@ -932,7 +975,12 @@ impl Ctx<'_> {
                 .filter_map(|c| c.get("uuid").and_then(Value::as_str))
                 .map(String::from)
                 .collect();
-            s.pruned += self.db.prune_org_conversations(org_uuid, &keep).await?;
+            let (deleted, kept) = self
+                .db
+                .prune_org_conversations(org_uuid, &keep, self.opts.when_deleted_upstream)
+                .await?;
+            s.pruned += deleted;
+            s.kept_deleted_upstream += kept;
         }
         if every_org_listed {
             let keep: HashSet<String> = listings_by_org
@@ -946,13 +994,16 @@ impl Ctx<'_> {
 
         let in_scope = listed.len();
         let mut owed = owed_missing_first(self.db.pool(), CONVERSATIONS, listed.clone()).await?;
-        // The overlap is looked at every run, held or not.
+        // The newest are looked at every run, held or not.
         for l in listed {
-            if overlap.contains(&l.key) && !owed.iter().any(|o| o.key == l.key) {
+            if newest.contains(&l.key) && !owed.iter().any(|o| o.key == l.key) {
                 owed.push(l);
             }
         }
         s.skipped = in_scope - owed.len();
+        if let Some(cap) = self.opts.max_conversations_per_run {
+            owed.truncate(cap);
+        }
         info!(
             event = "claude_priority_split",
             owed = owed.len(),
@@ -976,6 +1027,203 @@ impl Ctx<'_> {
             )
             .await?;
         s.fetched = drained.got;
+        s.errors += drained.failed;
+        Ok(drained.terminal.is_some())
+    }
+
+    /// Every org's Cowork tasks that are sessions only, pruned to what a
+    /// complete listing names, then the log of each not held at its
+    /// version. A task an org's conversation listing names as a chat is
+    /// left to that chat. Whether a rate limit ended it.
+    async fn cowork(
+        &self,
+        orgs: &[Value],
+        since: Option<&Timestamp>,
+        s: &mut FetchSummary,
+    ) -> Result<bool> {
+        let chats = self.chat_sessions.lock().unwrap().clone();
+        let mut listed: Vec<Listed> = Vec::new();
+        let mut by_id: HashMap<String, CoworkListed> = HashMap::new();
+        for org in orgs {
+            let Some((org_uuid, org_name)) = org_identity(org) else {
+                continue;
+            };
+            if self.forbidden_orgs.lock().unwrap().contains_key(org_uuid) {
+                continue;
+            }
+            let listing = match self.client.list_cowork_sessions(org_uuid).await {
+                Ok(l) => l,
+                Err(_) if self.stop().requested() => return Ok(false),
+                Err(ClaudeError::RateLimited(reason, _)) => {
+                    self.give_up("cowork", &reason);
+                    return Ok(true);
+                }
+                // Not pruned: nothing of this org was listed.
+                Err(e) => {
+                    self.found.listing(
+                        &format!("cowork org:{org_uuid}"),
+                        format!("org {org_name:?}: {e}"),
+                    );
+                    s.errors += 1;
+                    continue;
+                }
+            };
+            info!(
+                event = "claude_cowork_listing_count",
+                org = %org_name,
+                count = listing.len(),
+                "listed one org's Cowork tasks"
+            );
+            let mut keep: HashSet<String> = HashSet::new();
+            for session in &listing {
+                let Some(id) = session
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .and_then(cowork::session_id)
+                else {
+                    continue;
+                };
+                if chats.contains(&id) {
+                    s.cowork_as_chats += 1;
+                    continue;
+                }
+                keep.insert(id.clone());
+                let last = session.get("last_event_at").and_then(Value::as_str);
+                if !updated_at_in_scope(last, since) {
+                    s.out_of_scope += 1;
+                    continue;
+                }
+                listed.push(Listed::new(&id, cowork::version_of(session)));
+                by_id.insert(
+                    id,
+                    CoworkListed {
+                        org_uuid: org_uuid.to_string(),
+                        org_name: org_name.clone(),
+                        session: session.clone(),
+                    },
+                );
+            }
+            let (deleted, kept) = self
+                .db
+                .prune_org_cowork(org_uuid, &keep, self.opts.when_deleted_upstream)
+                .await?;
+            s.cowork_pruned += deleted;
+            s.kept_deleted_upstream += kept;
+        }
+        self.drain_cowork(listed, by_id, s).await
+    }
+
+    /// `cowork_session_ids`: exactly the named tasks, each looked up in
+    /// every org in turn. One no org has is a `config:` problem.
+    async fn named_cowork(&self, orgs: &[Value], s: &mut FetchSummary) -> Result<bool> {
+        let mut listed: Vec<Listed> = Vec::new();
+        let mut by_id: HashMap<String, CoworkListed> = HashMap::new();
+        for raw in &self.opts.cowork_session_ids {
+            if self.stop().requested() {
+                return Ok(false);
+            }
+            let Some(id) = cowork::session_id(raw) else {
+                self.config_problems
+                    .lock()
+                    .unwrap()
+                    .push(DownloadProblem::not_found(
+                        "cowork_session_ids",
+                        raw,
+                        "not a Cowork task id (`cse_…`, `session_…`) or a \
+                         https://claude.ai/cowork/… link"
+                            .to_string(),
+                    ));
+                continue;
+            };
+            let mut found = false;
+            let mut refused = false;
+            for org in orgs {
+                let Some((org_uuid, org_name)) = org_identity(org) else {
+                    continue;
+                };
+                match self.client.get_cowork_session(org_uuid, &id).await {
+                    Ok(session) => {
+                        listed.push(Listed::new(&id, cowork::version_of(&session)));
+                        by_id.insert(
+                            id.clone(),
+                            CoworkListed {
+                                org_uuid: org_uuid.to_string(),
+                                org_name: org_name.clone(),
+                                session,
+                            },
+                        );
+                        found = true;
+                        break;
+                    }
+                    Err(_) if self.stop().requested() => return Ok(false),
+                    Err(ClaudeError::RateLimited(reason, _)) => {
+                        self.give_up("cowork", &reason);
+                        return Ok(true);
+                    }
+                    // Another org's task answers 404, or 403 from an org
+                    // whose sessions this credential may not read.
+                    Err(ClaudeError::Forbidden(..)) => continue,
+                    Err(ClaudeError::Permanent(msg, _)) if msg.contains("HTTP 404") => continue,
+                    // claude.ai refuses the id's shape, so every org would.
+                    Err(ClaudeError::Permanent(msg, _)) if msg.contains("HTTP 400") => {
+                        refused = true;
+                        break;
+                    }
+                    Err(e) => {
+                        self.found
+                            .phase("cowork", format!("looking up {id} in {org_name:?}: {e}"));
+                        s.errors += 1;
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if !found {
+                let detail = if refused {
+                    "claude.ai does not accept this as a Cowork task id (HTTP 400)".to_string()
+                } else {
+                    format!(
+                        "no Cowork task with this id in any of {} org(s)",
+                        orgs.len()
+                    )
+                };
+                self.config_problems
+                    .lock()
+                    .unwrap()
+                    .push(DownloadProblem::not_found(
+                        "cowork_session_ids",
+                        raw,
+                        detail,
+                    ));
+            }
+        }
+        self.drain_cowork(listed, by_id, s).await
+    }
+
+    async fn drain_cowork(
+        &self,
+        listed: Vec<Listed>,
+        by_id: HashMap<String, CoworkListed>,
+        s: &mut FetchSummary,
+    ) -> Result<bool> {
+        let in_scope = listed.len();
+        let owed = owed_missing_first(self.db.pool(), COWORK_SESSIONS, listed).await?;
+        s.cowork_skipped = in_scope - owed.len();
+        // `expect(0)` would publish the total again after the count
+        // reached zero.
+        if !owed.is_empty() {
+            self.bar.expect(owed.len() as u64);
+        }
+        let drained = self
+            .drain(
+                COWORK_SESSIONS,
+                "cowork",
+                owed,
+                &CoworkSessions { ctx: self, by_id },
+                1,
+            )
+            .await?;
+        s.cowork_fetched = drained.got;
         s.errors += drained.failed;
         Ok(drained.terminal.is_some())
     }
@@ -1016,12 +1264,35 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     if ctx.opts.projects {
         rate_limited = ctx.projects(&orgs, s).await?;
     }
+    if !ctx.opts.conv_uuids.is_empty() {
+        ctx.config_problems.lock().unwrap().extend(ignored_beside(
+            "conv_uuids",
+            &[
+                ("since", ctx.opts.since.clone()),
+                (
+                    "max_conversations_per_run",
+                    ctx.opts.max_conversations_per_run.map(|n| n.to_string()),
+                ),
+                (
+                    "refetch_newest_conversations",
+                    ctx.opts.refetch_newest_conversations.map(|n| n.to_string()),
+                ),
+            ],
+        ));
+    }
     if !rate_limited {
         rate_limited = if ctx.opts.conv_uuids.is_empty() {
             ctx.listed(&orgs, since.as_ref(), s).await?
         } else {
             ctx.named(&orgs, s).await?
         };
+    }
+    if !rate_limited && !ctx.stop().requested() {
+        if !ctx.opts.cowork_session_ids.is_empty() {
+            rate_limited = ctx.named_cowork(&orgs, s).await?;
+        } else if ctx.opts.cowork {
+            rate_limited = ctx.cowork(&orgs, since.as_ref(), s).await?;
+        }
     }
     if !rate_limited && !ctx.stop().requested() {
         rate_limited = ctx.attachments(s).await?;
@@ -1144,7 +1415,7 @@ pub fn credential_hint(e: ClaudeError) -> anyhow::Error {
          does: observed 2026-08-31, the captured cookie and the browser you\n\
          normally use kept evicting each other, logging both out repeatedly.\n\
          Prefer the paste above until that is understood.\n\
-         See docs/user/getting_your_data.md for the full walkthrough."
+         `datalib-step help claude` has the full walkthrough."
     ))
 }
 
@@ -1291,7 +1562,7 @@ pub(crate) fn parse_conversation(
 
 /// An org whose `capabilities` list is there and leaves out `chat` — an
 /// API-console org — answers 403 to every chat and project request. One
-/// with no list, or something other than a list, is walked as before.
+/// with no list, or something other than a list, is walked like any other.
 fn lacks_chat(org: &Value) -> bool {
     org.get("capabilities")
         .and_then(Value::as_array)
@@ -1339,6 +1610,7 @@ async fn upsert_users(db: &RawDb, payloads: &[Value], now: &IsoOffsetTimestamp) 
 /// The export's `users.json`, `None` when there is none.
 fn read_export_users(export_dir: &Path) -> Result<Option<Vec<Value>>> {
     let path = export_dir.join("users.json");
+    export::refuse_link(&path)?;
     if !path.exists() {
         return Ok(None);
     }
@@ -1358,14 +1630,14 @@ fn pick_user_fields(acct: &Value) -> Value {
     Value::Object(obj)
 }
 
-fn parse_iso_or_utc_date(s: &str) -> Result<DateTime<Utc>> {
+fn parse_iso_or_utc_date(s: &str) -> Result<Timestamp> {
     let t = datalib_time::parse_strict(s)
         .or_else(|_| datalib_time::parse_yyyy_mm_dd_assumed_utc(s))
         .with_context(|| format!("expected RFC 3339 or YYYY-MM-DD, got {s:?}"))?;
-    Ok(t.inner().with_timezone(&Utc))
+    Ok(t.timestamp())
 }
 
-fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&DateTime<Utc>>) -> bool {
+fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&Timestamp>) -> bool {
     let Some(since) = since else {
         return true;
     };
@@ -1373,7 +1645,7 @@ fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&DateTime<Utc>>) 
         return true;
     };
     match datalib_time::parse_strict(s) {
-        Ok(t) => t.inner().with_timezone(&Utc) >= *since,
+        Ok(t) => t.timestamp() >= *since,
         Err(_) => true,
     }
 }
@@ -1381,9 +1653,11 @@ fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&DateTime<Utc>>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
+    use datalib_sql::test_sql;
     /// A 403 from claude.ai reads as "expired key" but is equally the
-    /// signature of a *malformed stored* key — observed 2026-08-31, where
+    /// signature of a *malformed stored* key — seen on a real root, where
     /// `auth set` had been run with `'$(pbpaste)'` in single quotes and
     /// latchkey had been sending those 10 literal characters as the cookie
     /// for hours. The hint has to name that case, because the symptom
@@ -1451,9 +1725,15 @@ mod tests {
     #[test]
     fn since_parses_date_and_rfc3339() {
         let d = parse_iso_or_utc_date("2026-01-15").unwrap();
-        assert_eq!(d.to_rfc3339(), "2026-01-15T00:00:00+00:00");
+        assert_eq!(
+            IsoOffsetTimestamp::utc(d).to_rfc3339(),
+            "2026-01-15T00:00:00+00:00"
+        );
         let t = parse_iso_or_utc_date("2026-01-15T12:30:00Z").unwrap();
-        assert_eq!(t.to_rfc3339(), "2026-01-15T12:30:00+00:00");
+        assert_eq!(
+            IsoOffsetTimestamp::utc(t).to_rfc3339(),
+            "2026-01-15T12:30:00+00:00"
+        );
         assert!(parse_iso_or_utc_date("not-a-date").is_err());
     }
 
@@ -1623,13 +1903,13 @@ mod tests {
     // ── null-vs-absent from the API ──────────────────────────────────
 
     /// The two spellings claude.ai used for the same untouched
-    /// conversation on the 2026-09-18 bake: one replica sent every
+    /// conversation in one sync of a real root: one replica sent every
     /// no-value field of a content block as `null`, the other left it
     /// out. `stop_timestamp: null` is the deliberate kind — an in-flight
     /// message — and reads the same either way.
     fn conversation_with_nulls() -> Value {
         json!({
-            "uuid": "e2afda7d-3b67-42a7-90e6-e84017fee652",
+            "uuid": "1701c000-a000-4000-8000-00000000c003",
             "name": "Warp core diagnostics",
             "updated_at": "2026-09-18T10:00:00Z",
             "chat_messages": [{
@@ -1663,7 +1943,7 @@ mod tests {
 
     fn conversation_without_nulls() -> Value {
         json!({
-            "uuid": "e2afda7d-3b67-42a7-90e6-e84017fee652",
+            "uuid": "1701c000-a000-4000-8000-00000000c003",
             "name": "Warp core diagnostics",
             "updated_at": "2026-09-18T10:00:00Z",
             "chat_messages": [{
@@ -1714,7 +1994,7 @@ mod tests {
         );
     }
 
-    /// The bake's symptom, end to end: two fetches of an unchanged
+    /// That sync's symptom, end to end: two fetches of an unchanged
     /// conversation, one spelling each, must leave one row and no
     /// `modified` delta between the commit and the working set.
     #[tokio::test]
@@ -1723,12 +2003,13 @@ mod tests {
 
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        let uuid = "e2afda7d-3b67-42a7-90e6-e84017fee652";
+        let uuid = "1701c000-a000-4000-8000-00000000c003";
         for (k, v) in [
             ("user.name", "null-test"),
             ("user.email", "null-test@datalib.local"),
         ] {
-            sqlx::query("SELECT dolt_config(?, ?)")
+            test_sql!("SELECT dolt_config(?, ?)")
+                .query()
                 .bind(k)
                 .bind(v)
                 .execute(db.pool())
@@ -1747,7 +2028,8 @@ mod tests {
         let head = commit_run(db.pool(), "first fetch").await.unwrap();
         store(conversation_without_nulls()).await;
 
-        let stored: Vec<String> = sqlx::query_scalar("SELECT json(payload) FROM conversations")
+        let stored: Vec<String> = test_sql!("SELECT json(payload) FROM conversations")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -1758,10 +2040,11 @@ mod tests {
         );
 
         let head = head.expect("doltlite is linked into this test binary");
-        let modified: i64 = sqlx::query_scalar(
+        let modified: i64 = test_sql!(
             "SELECT COUNT(*) FROM dolt_diff_conversations \
-              WHERE from_ref = ? AND to_ref = 'WORKING'",
+              WHERE from_ref = ? AND to_ref = 'WORKING'"
         )
+        .query_scalar()
         .bind(head)
         .fetch_one(db.pool())
         .await

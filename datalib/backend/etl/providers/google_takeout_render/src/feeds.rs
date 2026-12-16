@@ -1,18 +1,16 @@
 //! What the activity feeds share. Gemini, YouTube and Google Maps are
 //! each a timeline of things the account did, so each is one chat datalib
-//! composes, a document per year; YouTube's subscriptions have no dates
-//! and are one document.
+//! composes, one document per feed.
 
-use std::collections::BTreeMap;
-
-use datalib_etl_chat_common::period::by_year;
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, UpstreamRef,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, UpstreamRef,
 };
+use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::inputs::Inputs;
 use datalib_id::Identity;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::Problem;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -33,7 +31,7 @@ pub const PLAY_BOOK: &str = "feed:play_book:";
 pub const ME: &str = "Me";
 
 /// One raw row of a feed table: its id, its payload and, for a table
-/// that has one, its `when_ts`.
+/// that has one, its `occurred_at`.
 #[derive(Debug, Clone)]
 pub struct Row {
     pub id: String,
@@ -46,28 +44,61 @@ pub fn is_feed(chat_id: &str) -> bool {
 }
 
 pub fn profile(chat_id: &str) -> RenderProfile {
-    let (source_label, chat_kind, message_kind) = match chat_id {
-        GEMINI => ("Gemini", "Gemini Activity", "Gemini Prompt"),
-        YOUTUBE_HISTORY => ("YouTube", "YouTube History", "YouTube Watch"),
-        YOUTUBE_SUBSCRIPTIONS => ("YouTube", "YouTube Subscriptions", "YouTube Subscription"),
-        id if id.starts_with(SAVED_LIST) => {
-            ("Google Maps", "Google Maps List", "Google Maps Saved Item")
-        }
-        id if id.starts_with(MY_MAP) => ("My Maps", "My Maps Map", "My Maps Placemark"),
-        id if id.starts_with(PLAY_BOOK) => ("Play Books", "Play Books Book", "Play Books Entry"),
-        _ => ("Google Maps", "Google Maps Activity", "Google Maps Place"),
+    let (source_label, chat_kind, message_kind, reaction_kind) = match chat_id {
+        GEMINI => (
+            "Gemini",
+            crate::kinds::GEMINI_ACTIVITY,
+            crate::kinds::GEMINI_PROMPT,
+            crate::kinds::GEMINI_REACTION,
+        ),
+        YOUTUBE_HISTORY => (
+            "YouTube",
+            crate::kinds::YOUTUBE_HISTORY,
+            crate::kinds::YOUTUBE_WATCH,
+            crate::kinds::YOUTUBE_REACTION,
+        ),
+        YOUTUBE_SUBSCRIPTIONS => (
+            "YouTube",
+            crate::kinds::YOUTUBE_SUBSCRIPTIONS,
+            crate::kinds::YOUTUBE_SUBSCRIPTION,
+            crate::kinds::YOUTUBE_REACTION,
+        ),
+        id if id.starts_with(SAVED_LIST) => (
+            "Google Maps",
+            crate::kinds::GOOGLE_MAPS_LIST,
+            crate::kinds::GOOGLE_MAPS_SAVED_ITEM,
+            crate::kinds::GOOGLE_MAPS_REACTION,
+        ),
+        id if id.starts_with(MY_MAP) => (
+            "My Maps",
+            crate::kinds::MY_MAPS_MAP,
+            crate::kinds::MY_MAPS_PLACEMARK,
+            crate::kinds::MY_MAPS_REACTION,
+        ),
+        id if id.starts_with(PLAY_BOOK) => (
+            "Play Books",
+            crate::kinds::PLAY_BOOKS_BOOK,
+            crate::kinds::PLAY_BOOKS_ENTRY,
+            crate::kinds::PLAY_BOOKS_REACTION,
+        ),
+        _ => (
+            "Google Maps",
+            crate::kinds::GOOGLE_MAPS_ACTIVITY,
+            crate::kinds::GOOGLE_MAPS_PLACE,
+            crate::kinds::GOOGLE_MAPS_REACTION,
+        ),
     };
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::GoogleTakeout,
         source_label: source_label.to_string(),
-        chat_kind: chat_kind.to_string(),
-        message_kind: message_kind.to_string(),
-        reaction_kind: format!("{source_label} Reaction"),
+        chat_kind,
+        message_kind,
+        reaction_kind,
         chat_entity_kind: ids::KIND_FEED,
         render_version: crate::render::RENDER_VERSION,
-        // Each feed builds its markdown itself, escaping what it quotes.
-        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     }
 }
 
@@ -76,27 +107,32 @@ pub fn item(
     id: Identity,
     author: &str,
     date_ms: Option<i64>,
-    kind_label: &str,
+    kind_label: Kind,
     problems: Vec<Problem>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
+        reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: author.to_string(),
         date_ms,
-        text: None,
+        date_offset_secs: None,
+        text: Vec::new(),
         kind: ItemKind::Text,
         attachments: Vec::new(),
         reactions: Vec::new(),
         labels: Vec::new(),
         system_note: None,
         source_url: None,
-        kind_label: Some(kind_label.to_string()),
+        kind_label: Some(kind_label),
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
         problems,
@@ -107,7 +143,7 @@ pub fn item(
 pub fn own_item(
     id: Identity,
     date_ms: Option<i64>,
-    kind_label: &str,
+    kind_label: Kind,
     problems: Vec<Problem>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
@@ -123,30 +159,43 @@ pub fn note_item(source_id: &str, chat_id: &str, note: String) -> NormalizedChat
     NormalizedChatItem {
         kind: ItemKind::System,
         system_note: Some(note),
-        ..item(id, ME, None, "Note", Vec::new())
+        ..item(id, ME, None, crate::kinds::NOTE, Vec::new())
     }
 }
 
 /// What the account wrote about a whole page — a list's or a map's
 /// description — as its first entry, so it is searched with the rest.
-pub fn description_item(source_id: &str, chat_id: &str, text: String) -> NormalizedChatItem {
+pub fn description_item(source_id: &str, chat_id: &str, text: Vec<Block>) -> NormalizedChatItem {
     let id = ids::feed_item(source_id, ids::KIND_FEED_NOTE, chat_id, None);
-    with_text(own_item(id, None, "Description", Vec::new()), Some(text))
+    with_text(
+        own_item(id, None, crate::kinds::DESCRIPTION, Vec::new()),
+        text,
+    )
 }
 
-/// HTML someone wrote (a pin's description, Gemini's answer) as
-/// markdown. Pictures are left to the attachments that carry them.
-pub fn html_markdown(html: &str) -> String {
-    htmd::HtmlToMarkdown::builder()
+/// HTML someone wrote: a pin's description, Gemini's answer. Pictures
+/// are left to the attachments that carry them.
+pub fn html(html: &str) -> Vec<Block> {
+    let md = htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "img"])
         .build()
         .convert(html)
-        .unwrap_or_default()
-        .trim()
-        .to_string()
+        .unwrap_or_default();
+    blocks::markdown(md.trim())
 }
 
-pub fn with_text(mut item: NormalizedChatItem, text: Option<String>) -> NormalizedChatItem {
+/// `value` as a person typed it, or nothing.
+pub fn words(value: Option<&str>) -> Vec<Block> {
+    value.map(blocks::typed).unwrap_or_default()
+}
+
+/// A link named by what it opens, under a mark for what that is.
+pub fn marked_link(mark: &str, url: &str, title: &str) -> Block {
+    let link = blocks::link(url, vec![blocks::text(title)]);
+    Block::Para(vec![blocks::text(format!("{mark} ")), link])
+}
+
+pub fn with_text(mut item: NormalizedChatItem, text: Vec<Block>) -> NormalizedChatItem {
     item.text = text;
     item
 }
@@ -163,8 +212,9 @@ pub fn with_attachments(
 }
 
 /// An attachment whose bytes the feed's bundle holds under `ref_id`,
-/// shown as `name`; its type is read off `file`, the name in the export.
-pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachment {
+/// shown as `name` and linked by `key`; its type is read off `file`, the
+/// name in the export.
+pub fn attachment(ref_id: String, name: &str, file: &str, key: FileKey) -> NormalizedAttachment {
     NormalizedAttachment {
         href: None,
         file_name: Some(name.to_string()),
@@ -172,25 +222,25 @@ pub fn attachment(ref_id: String, name: &str, file: &str) -> NormalizedAttachmen
         byte_len: None,
         source_url: None,
         ref_id: Some(ref_id),
+        key: Some(key),
     }
 }
 
-/// A row's `when_ts` as unix millis. The ingest keeps what the export
-/// wrote: RFC 3339, or — for a Maps photo — unix seconds. A date the
-/// ingest could not read is stored as no `when_ts` beside the export's own
-/// words (`whenStr`), which are offered instead, so the loss is reported.
+/// A row's `occurred_at` as unix millis: the ingest keeps it as RFC 3339.
+/// A date the ingest could not read is stored as no `occurred_at` beside
+/// the export's own words (`whenStr`), which are offered instead, so the
+/// loss is reported.
 pub fn stamp_ms(row: &Row, problems: &mut Vec<Problem>) -> Option<i64> {
     own_stamp_ms(
         row.when
             .as_deref()
             .filter(|s| !s.is_empty())
             .or_else(|| str_at(&row.payload, "/whenStr")),
-        "when_ts",
-        |s| match s.parse::<i64>() {
-            Ok(seconds) => Some(seconds * 1000),
-            Err(_) => datalib_time::parse_strict(s)
+        "occurred_at",
+        |s| {
+            datalib_time::parse_strict(s)
                 .ok()
-                .map(|t| t.to_unix_millis()),
+                .map(|t| t.to_unix_millis())
         },
         problems,
     )
@@ -203,71 +253,52 @@ pub fn str_at<'a>(v: &'a Value, pointer: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-/// The feed `chat_id` as one chat, a document per year.
-pub fn yearly(
+/// A timeline feed as one chat, oldest first; the undated last, in the
+/// order given.
+pub fn timeline(
+    source_id: &str,
+    chat_id: &str,
+    display: &str,
+    mut items: Vec<NormalizedChatItem>,
+    inputs: Inputs,
+) -> NormalizedChat {
+    items.sort_by_key(|i| (i.date_ms.is_none(), i.date_ms));
+    feed_chat(source_id, chat_id, display, items, inputs)
+}
+
+/// The feed `chat_id` as one chat in one document, in the order given.
+pub fn feed_chat(
     source_id: &str,
     chat_id: &str,
     display: &str,
     items: Vec<NormalizedChatItem>,
-    inputs: Inputs,
-) -> NormalizedChat {
-    chat(source_id, chat_id, display, by_year(items), inputs)
-}
-
-/// The feed `chat_id` as one chat in one document.
-pub fn whole(
-    source_id: &str,
-    chat_id: &str,
-    display: &str,
-    items: Vec<NormalizedChatItem>,
-    inputs: Inputs,
-) -> NormalizedChat {
-    chat(
-        source_id,
-        chat_id,
-        display,
-        BTreeMap::from([("all".to_string(), items)]),
-        inputs,
-    )
-}
-
-fn chat(
-    source_id: &str,
-    chat_id: &str,
-    display: &str,
-    periods: BTreeMap<String, Vec<NormalizedChatItem>>,
     inputs: Inputs,
 ) -> NormalizedChat {
     let feed = ids::feed(source_id, chat_id);
     NormalizedChat {
         named_after: Vec::new(),
-        contacts: Vec::new(),
+        account_handles: Vec::new(),
         inputs: inputs.declared(),
         id: chat_id.to_string(),
-        chat_uuid: feed.uuid,
+        containers: vec![crate::render::product_node(
+            source_id,
+            &profile(chat_id).source_label,
+        )],
+        filed_under: Vec::new(),
+        kind: None,
+        chat_uuid: feed.uuid.clone(),
         display: display.to_string(),
         title: None,
         author: Some(ME.to_string()),
-        account: None,
-        project: Some(profile(chat_id).source_label),
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,
-        org_uuid: None,
-        org_name: None,
-        buckets: periods
-            .into_iter()
-            .map(|(period_key, items)| {
-                let period = ids::feed_period(source_id, chat_id, &period_key);
-                NormalizedDoc {
-                    orphan_reactions: Vec::new(),
-                    markdown_uuid: period.uuid,
-                    source_ref: Some(UpstreamRef::new(period.entity_kind, period.natural_key)),
-                    period_key,
-                    items,
-                }
-            })
-            .collect(),
+        render_units: vec![NormalizedDoc {
+            orphan_reactions: Vec::new(),
+            document_uuid: feed.uuid,
+            source_ref: None,
+            items,
+        }],
     }
 }
 
@@ -284,15 +315,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stamp_reads_as_rfc_3339_or_unix_seconds() {
+    fn a_stamp_reads_as_rfc_3339() {
         let mut problems = Vec::new();
         assert_eq!(
             stamp_ms(&row("2364-03-01T09:00:00Z"), &mut problems),
             Some(12_438_608_400_000)
-        );
-        assert_eq!(
-            stamp_ms(&row("12446854200"), &mut problems),
-            Some(12_446_854_200_000)
         );
         assert!(problems.is_empty());
         assert_eq!(stamp_ms(&row("stardate 41153.7"), &mut problems), None);
@@ -300,7 +327,7 @@ mod tests {
     }
 
     /// A YouTube watch whose date the ingest could not read was stored with
-    /// no `when_ts`, and rendered undated with nothing said.
+    /// no `occurred_at`, and rendered undated with nothing said.
     #[test]
     fn a_date_the_ingest_could_not_read_is_said() {
         let unread = Row {

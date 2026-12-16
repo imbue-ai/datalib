@@ -6,52 +6,63 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::run_state::RunState;
-use crate::step::{FailureKind, StepId, StepSpec};
+use crate::step::{StepId, StepSpec};
+use datalib_supervisor_store::run_state::RunState;
 
-/// One event on the stream. `step` tags every event so a single
-/// multiplexed stream (the orchestrator's view) stays attributable.
+/// One event on the stream. `step` tags every event so the one stream
+/// the runner merges every step's events into stays attributable.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    /// First event of a run: every step, in topological order. Lets
+    /// The loop took work on with none open: every step, in topological
+    /// order, and every step a config edit adds while it is busy. Lets
     /// a consumer render the full task board (with pending cells)
     /// before anything has started.
     RunPlan {
         steps: Vec<PlannedStep>,
     },
+    /// The loop started an invocation of this step: one process, one
+    /// attempt, and what it was started for and with. Comes
+    /// before the invocation's first `StepStart`.
+    InvocationStart {
+        step: StepId,
+        invocation: String,
+        /// The `[[groups]]` entry the step is filed under.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+        /// The verb appended to its command, for one a job started.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        verb: Option<datalib_config::Verb>,
+        /// The open requests it serves, or the one job that started it.
+        requests: Vec<String>,
+        /// The `DATALIB_DAG_NOW` it is handed.
+        now: String,
+        fingerprint: String,
+        /// Input path → the version it is started against
+        /// (`DATALIB_READS`).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        reads: BTreeMap<String, String>,
+    },
+    /// The invocation's process is over, and this is how it ended. A
+    /// streaming step goes on in its next invocation.
+    InvocationEnd {
+        step: StepId,
+        invocation: String,
+        status: RunState,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        attempts: u32,
+    },
     /// The scheduler decided to run this step.
     StepStart {
         step: StepId,
         attempt: u32,
-        /// Whether the attempt runs the built-in step program — the
-        /// same build as the runner, which is then the attempt's commit.
-        #[serde(default)]
-        builtin: bool,
     },
-    /// A streaming pass of the step ended: its process is over, and this
-    /// is how, but the step is not — the final pass is still to come, so
-    /// its state stays where it was.
-    PassEnd {
-        step: StepId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        exit_code: Option<i32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        signal: Option<i32>,
-    },
-    /// Terminal state for the step this run.
-    StepFinish {
-        step: StepId,
-        status: RunState,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-        /// How the attempt's process ended, when it was one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        exit_code: Option<i32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        signal: Option<i32>,
-    },
-    /// What this step's *sink* can do, announced once as it starts.
+    /// What this step's *sink* can do, reported once as it starts.
     ///
     /// Separate from [`Event::Checkpoint`], and deliberately: a step may
     /// seal for durability — so a killed run keeps what it had — without
@@ -59,26 +70,32 @@ pub enum Event {
     /// Those are different claims, and collapsing them would let a
     /// consumer read a sink that cannot be read.
     ///
-    /// Announced rather than probed. The alternative was running each
-    /// step's command a second time with a `--capabilities` flag, which
-    /// for a third-party step that ignores unknown flags would start the
-    /// real work. A step is already going to run; it can say this on the
-    /// way past.
+    /// Reported by the step rather than probed. The alternative was
+    /// running each step's command a second time with a `--capabilities`
+    /// flag, which for a third-party step that ignores unknown flags
+    /// would start the real work. A step is already going to run; it can
+    /// say this as it starts.
     Capabilities {
         step: StepId,
         /// P2 in `datalib/backend/dag/README.md` § "What a sink owes its consumers":
         /// may a consumer read this output while it is being written?
+        #[serde(default)]
         streams_output: bool,
+        /// The commit the step's program was built from, which the run
+        /// store records for the attempt's process: what a structured log
+        /// line's file and line are relative to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// A step sealed part of its output and is still running.
     ///
     /// `version` is the same kind of string the terminal `outcome` reports —
-    /// a content version the step vouches for — so a consumer comparing them
+    /// a content version the step reports — so a consumer comparing them
     /// needs no new vocabulary. There is no `path`: a step has exactly one
     /// output, and its id *is* that path.
     ///
     /// **A checkpoint is a hint, never an obligation.** A consumer that
-    /// ignores every one of them does a single pass at the end and is
+    /// ignores every one of them runs once at the end and is
     /// correct, just later. That is what keeps a dropped notification a
     /// performance question rather than a correctness one, and it is worth
     /// protecting: the moment something *needs* these to be right, we have
@@ -153,13 +170,83 @@ pub enum Event {
         step: StepId,
         msg: String,
     },
-    /// One terminal event per run, emitted by the scheduler after
-    /// every step has a status: the whole run report, machine
-    /// readable. This replaces the old `sync_summary_*.json` file —
-    /// callers that want a persisted record tee the stream.
-    RunSummary {
-        steps: Vec<StepSummary>,
+    /// The loop closed a request: how it ended, and how each step it
+    /// reached ended for it, as its `request_steps` rows say.
+    RequestEnd {
+        request: String,
+        outcome: datalib_supervisor_store::store::RequestOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed_step: Option<StepId>,
+        steps: Vec<datalib_supervisor_store::record::RequestStep>,
     },
+}
+
+impl Event {
+    /// The event a step's stdout line reported, filed under `step`, the
+    /// step's real id: the `step` the line named is not read.
+    pub fn from_step(step: &str, event: datalib_step_protocol::Event) -> Event {
+        use datalib_step_protocol::Event as Wire;
+        let step = step.to_string();
+        match event {
+            Wire::Metric {
+                name,
+                labels,
+                value,
+            } => Event::Metric {
+                step,
+                name,
+                labels,
+                value,
+            },
+            Wire::ProgressLength { total } => Event::ProgressLength { step, total },
+            Wire::ProgressInc { delta } => Event::ProgressInc { step, delta },
+            Wire::ProgressMessage { msg } => Event::ProgressMessage { step, msg },
+            Wire::Log {
+                level,
+                msg,
+                ts,
+                target,
+                thread,
+                fields,
+            } => Event::Log {
+                step,
+                level,
+                msg,
+                ts,
+                stream: None,
+                target,
+                thread,
+                fields,
+            },
+            Wire::Hint { msg } => Event::Hint { step, msg },
+            Wire::Checkpoint { version, rows } => Event::Checkpoint {
+                step,
+                version,
+                rows,
+            },
+            Wire::Capabilities {
+                streams_output,
+                version,
+            } => Event::Capabilities {
+                step,
+                streams_output,
+                version,
+            },
+            Wire::NeedsFile(file) => Event::Log {
+                step,
+                level: LogLevel::Info,
+                msg: format!(
+                    "needs {} from {} at {}",
+                    file.file, file.repo, file.revision
+                ),
+                ts: None,
+                stream: None,
+                target: Some("datalib_dag::needed_files".into()),
+                thread: None,
+                fields: None,
+            },
+        }
+    }
 }
 
 /// Per-step entry in [`Event::RunPlan`].
@@ -181,33 +268,12 @@ impl PlannedStep {
     }
 }
 
-/// Per-step entry in [`Event::RunSummary`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StepSummary {
-    pub step: StepId,
-    pub status: RunState,
-    /// Set when `status` is [`RunState::Failed`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failure: Option<FailureKind>,
-    /// Invocations this run (0 when skipped/blocked).
-    pub attempts: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub outputs: Vec<OutputSummary>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OutputSummary {
-    pub path: String,
-    pub version: String,
-    pub changed: bool,
-}
-
 /// The vocabularies the run store keeps, named once, in the schema crate.
 pub use app_schema::runs::{LogLevel, Stream};
 
-/// Where events go. Object-safe so the orchestrator can fan out to a
-/// terminal renderer + an NDJSON file + tests' recorders.
+/// Where events go. Object-safe so the runner can send each event to
+/// several sinks through [`FanOutSink`]: the run store, an NDJSON stream,
+/// a test's recorder.
 pub trait EventSink: Send + Sync {
     fn emit(&self, event: &Event);
 }

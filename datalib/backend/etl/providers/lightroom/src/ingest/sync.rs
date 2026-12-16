@@ -15,12 +15,13 @@ use datalib_etl::download_problems::RecordProblem;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
+use datalib_etl_files::file_changes_scan::{self, ScanOptions};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan::{self, ScanOptions};
 use datalib_etl_sqlite_mirror::{MirrorOptions, MirrorStats};
 
 use super::backups::{self, Backup, Held, Plan, LEDGER, LEDGER_DDL};
 use super::unpack::{self, is_catalog, is_zip};
+use datalib_sql::{sql, sql_id, Sql};
 
 /// What one run reads. At least one of the two is set.
 pub struct Inputs<'a> {
@@ -72,6 +73,7 @@ impl SyncRun {
 
 /// Commits each backup and the live catalog as it mirrors them, and
 /// leaves only the problems for the caller's closing commit.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     pool: &SqlitePool,
     cache: &FingerprintCache,
@@ -79,9 +81,10 @@ pub async fn run(
     options: &MirrorOptions,
     progress: &Progress,
     stop: &StopFlag,
+    now: &datalib_time::IsoOffsetTimestamp,
     label: &str,
 ) -> Result<SyncRun> {
-    run_problems::collecting(pool, stop, |found| async move {
+    run_problems::collecting(pool, stop, now, |found| async move {
         let run =
             mirror_inputs(pool, cache, inputs, options, progress, stop, label, &found).await?;
         // Every run re-plans every backup, so one that was not stopped
@@ -103,7 +106,8 @@ async fn mirror_inputs(
     label: &str,
     found: &RunProblems,
 ) -> Result<SyncRun> {
-    sqlx::query(LEDGER_DDL)
+    Sql::ddl(sql_id!("lightroom.create_snapshots_ledger"), LEDGER_DDL)
+        .query()
         .execute(pool)
         .await
         .context("create the snapshots ledger")?;
@@ -121,7 +125,7 @@ async fn mirror_inputs(
                 progress: progress.clone(),
                 ..ScanOptions::default()
             };
-            let scan = fsscan::scan(cache, dir, &opts, |p| is_zip(p) || is_catalog(p))
+            let scan = file_changes_scan::scan(cache, dir, &opts, |p| is_zip(p) || is_catalog(p))
                 .await
                 .with_context(|| format!("scan the backups folder {}", dir.display()))?;
             scan.report_problems(found, "backups");
@@ -159,14 +163,14 @@ async fn mirror_inputs(
             continue;
         };
         options.gc = false;
-        let hash = fsscan::hex(&backup.file.blake3);
+        let hash = file_changes_scan::hex(&backup.file.blake3);
         backups::record(pool, &backup.name, backup.taken_at, &backup.file.rel, &hash).await?;
         let msg = format!(
             "download {label}: backup {}\n\n{}",
             backup.file.rel,
             stats.summary()
         );
-        // Not announced as a checkpoint: nothing reads this store while
+        // No `progress.checkpoint` call: nothing reads this store while
         // the step runs, so the runner has no use for the version.
         let date = backups::commit_date(backup.taken_at);
         dr::commit_run_dated(pool, &msg, date.as_deref()).await?;
@@ -179,11 +183,14 @@ async fn mirror_inputs(
     }
 
     // HEAD ends on the newest state, mirrored under this run's filters.
-    // When it already is, the mirror changes nothing and commits nothing.
+    // When it already is, the mirror changes nothing.
     if let Some(catalog) = inputs.catalog {
-        let stats = unpack::mirror_file(pool, catalog, &options, progress)
+        let Some(stats) = unpack::mirror_file_or_report(pool, catalog, &options, progress, found)
             .await
-            .with_context(|| format!("mirror the catalog {}", catalog.display()))?;
+            .with_context(|| format!("mirror the catalog {}", catalog.display()))?
+        else {
+            return Ok(run);
+        };
         let msg = format!(
             "download {label}: catalog {}\n\n{}",
             catalog.display(),
@@ -247,7 +254,7 @@ fn newest<'a>(plan: &'a Plan, ledger: &[Held], failed: &[&str]) -> Newest<'a> {
     let on_disk: HashSet<String> = plan
         .found
         .iter()
-        .map(|b| fsscan::hex(&b.file.blake3))
+        .map(|b| file_changes_scan::hex(&b.file.blake3))
         .collect();
     let gone = ledger
         .iter()
@@ -292,8 +299,12 @@ async fn mirror_backup(
 
 /// What is uncommitted, table by table.
 async fn working_set(pool: &SqlitePool) -> Result<Vec<(String, String)>> {
-    sqlx::query_as("SELECT table_name, status FROM dolt_status ORDER BY table_name")
-        .fetch_all(pool)
-        .await
-        .context("read dolt_status")
+    sql!(
+        "lightroom.list_dolt_status",
+        "SELECT table_name, status FROM dolt_status ORDER BY table_name"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("read dolt_status")
 }

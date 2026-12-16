@@ -12,9 +12,10 @@ use datalib_etl::progress::Progress;
 use datalib_etl_codex::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_codex_render::render::render;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
+use datalib_sql::{test_sql, Sql};
 
 const STANZA: &str = "codex";
 const THREAD_1: &str = "41b8781c-6a77-7fbf-9c78-8125d1a37f24";
@@ -29,8 +30,23 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex_tng")
 }
 
-async fn count(pool: &sqlx::SqlitePool, sql: &'static str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+async fn count(pool: &sqlx::SqlitePool, sql: Sql) -> i64 {
+    sql.query_scalar().fetch_one(pool).await.unwrap()
+}
+
+/// The hashes of the files `md` links by their `record_blobs` key, each
+/// looked up in the edges the download wrote.
+fn linked_blobs(
+    md: &str,
+    blob_of: &std::collections::HashMap<String, String>,
+) -> std::collections::BTreeSet<String> {
+    md.split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split(')').next())
+        .filter_map(datalib_blob_store::parse_ref_address)
+        .filter(|key| key.edge == "record_blobs")
+        .filter_map(|key| blob_of.get(&key.r).cloned())
+        .collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -49,6 +65,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         cache: cache.clone(),
         progress: Progress::default(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     };
 
     let s = fetch(opts()).await.unwrap();
@@ -60,14 +77,61 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!((s.transcripts, s.subagents), (4, 1));
     assert_eq!(s.malformed_lines, 1, "the non-JSON line is stepped over");
     assert_eq!((s.not_transcripts, s.unreadable), (0, 0));
-    assert_eq!(s.records, 35 - 1 + 11 + 14 + 29);
+    assert_eq!(s.records, 35 - 1 + 11 + 14 + 31);
+    // The screenshot attached to a prompt is held twice, in the message
+    // and in its `user_message` event; the picture `view_image` returned
+    // once, in the call's output.
+    assert_eq!(s.images, 3, "every inline image moves to the blob store");
     let pool = db.pool();
-    assert_eq!(count(pool, "SELECT COUNT(*) FROM transcripts").await, 4);
+    let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
+    let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
+    let blob_of: std::collections::HashMap<String, String> =
+        test_sql!("SELECT name, blake3 FROM record_blobs")
+            .query_as()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    let edges: Vec<(String, String, String)> = test_sql!(
+        "SELECT owner_id, substr(name, instr(name, '/') + 1), blake3 \
+         FROM record_blobs ORDER BY owner_id, name"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let mut want = vec![
+        (THREAD_2.to_string(), "image0".to_string(), png.clone()),
+        (THREAD_2.to_string(), "image0".to_string(), png.clone()),
+        (THREAD_3.to_string(), "image0".to_string(), gif.clone()),
+    ];
+    want.sort();
+    assert_eq!(edges, want);
+    for hash in [&png, &gif] {
+        assert!(
+            db.cas().get(hash).await.unwrap().is_some(),
+            "{hash} is stored"
+        );
+    }
+    assert_eq!(
+        count(
+            pool,
+            test_sql!("SELECT COUNT(*) FROM records WHERE instr(json(payload), ';base64,') > 0")
+        )
+        .await,
+        0,
+        "no line keeps a data URL"
+    );
+    assert_eq!(
+        count(pool, test_sql!("SELECT COUNT(*) FROM transcripts")).await,
+        4
+    );
     // Every line is a row; its type is read off the payload.
     assert_eq!(
         count(
             pool,
-            "SELECT COUNT(*) FROM records WHERE payload->>'$.type' = 'session_meta'"
+            test_sql!("SELECT COUNT(*) FROM records WHERE payload->>'$.type' = 'session_meta'")
         )
         .await,
         4
@@ -75,30 +139,31 @@ async fn the_tng_fixture_ingests_and_renders() {
     // The line types only the newer Codex writes are stored like any
     // other; nothing renders them.
     for (kind, n) in [("world_state", 2), ("token_usage_record", 2)] {
-        let got: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM records WHERE payload->>'$.type' = ?")
-                .bind(kind)
-                .fetch_one(pool)
-                .await
-                .unwrap();
+        let got: i64 = test_sql!("SELECT COUNT(*) FROM records WHERE payload->>'$.type' = ?")
+            .query_scalar()
+            .bind(kind)
+            .fetch_one(pool)
+            .await
+            .unwrap();
         assert_eq!(got, n, "{kind}");
     }
     assert_eq!(
         count(
             pool,
-            "SELECT COUNT(*) FROM records WHERE payload->>'$.payload.type' = 'function_call'"
+            test_sql!(
+                "SELECT COUNT(*) FROM records WHERE payload->>'$.payload.type' = 'function_call'"
+            )
         )
         .await,
-        3
+        4
     );
     let (title, cwd, parent, rel): (Option<String>, Option<String>, Option<String>, String) =
-        sqlx::query_as(
-            "SELECT title, cwd, parent_thread_id, rel_path FROM transcripts WHERE id = ?",
-        )
-        .bind(THREAD_1)
-        .fetch_one(pool)
-        .await
-        .unwrap();
+        test_sql!("SELECT title, cwd, parent_thread_id, rel_path FROM transcripts WHERE id = ?")
+            .query_as()
+            .bind(THREAD_1)
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(
         title.as_deref(),
         Some("The deflector dish drifts 0.3 degrees every hour. Find out why and fix it."),
@@ -108,11 +173,12 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!(parent, None);
     assert!(rel.starts_with("sessions/2364/04/11/rollout-"), "{rel}");
     let (agent_title, agent_parent, agent_records): (Option<String>, Option<String>, i64) =
-        sqlx::query_as(
+        test_sql!(
             "SELECT t.title, t.parent_thread_id, \
              (SELECT COUNT(*) FROM records r WHERE r.transcript_id = t.id) \
-             FROM transcripts t WHERE t.id = ?",
+             FROM transcripts t WHERE t.id = ?"
         )
+        .query_as()
         .bind(AGENT_1)
         .fetch_one(pool)
         .await
@@ -124,14 +190,16 @@ async fn the_tng_fixture_ingests_and_renders() {
     );
     assert_eq!(agent_parent.as_deref(), Some(THREAD_1));
     assert_eq!(agent_records, 11);
-    let (rel2,): (String,) = sqlx::query_as("SELECT rel_path FROM transcripts WHERE id = ?")
+    let (rel2,): (String,) = test_sql!("SELECT rel_path FROM transcripts WHERE id = ?")
+        .query_as()
         .bind(THREAD_2)
         .fetch_one(pool)
         .await
         .unwrap();
     assert!(rel2.starts_with("archived_sessions/"), "{rel2}");
     // Payloads are JSONB; `json()` gives the text back.
-    let meta: (String,) = sqlx::query_as("SELECT json(payload) FROM transcripts WHERE id = ?")
+    let meta: (String,) = test_sql!("SELECT json(payload) FROM transcripts WHERE id = ?")
+        .query_as()
         .bind(THREAD_1)
         .fetch_one(pool)
         .await
@@ -146,13 +214,13 @@ async fn the_tng_fixture_ingests_and_renders() {
 
     // The 0.155 thread has no `user_message` event to take a title
     // from; the message's own `user.text` tag is what names it.
-    let (title3, cli3): (Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT title, json(payload)->>'$.cli_version' FROM transcripts WHERE id = ?",
-    )
-    .bind(THREAD_3)
-    .fetch_one(pool)
-    .await
-    .unwrap();
+    let (title3, cli3): (Option<String>, Option<String>) =
+        test_sql!("SELECT title, json(payload)->>'$.cli_version' FROM transcripts WHERE id = ?")
+            .query_as()
+            .bind(THREAD_3)
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(
         title3.as_deref(),
         Some("Audit the warp core containment logs and tell me what you find.")
@@ -161,7 +229,9 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!(
         count(
             pool,
-            "SELECT COUNT(*) FROM records WHERE payload->>'$.payload.type' = 'user_message'"
+            test_sql!(
+                "SELECT COUNT(*) FROM records WHERE payload->>'$.payload.type' = 'user_message'"
+            )
         )
         .await,
         4,
@@ -169,7 +239,7 @@ async fn the_tng_fixture_ingests_and_renders() {
          the 0.155 thread carries none"
     );
 
-    // A second pass reads nothing.
+    // A second run reads nothing.
     let again = fetch(opts()).await.unwrap();
     assert_eq!((again.files, again.files_read), (4, 0));
 
@@ -178,11 +248,9 @@ async fn the_tng_fixture_ingests_and_renders() {
         .unwrap();
     db.close().await;
 
-    let out_root = root.join("render");
-    let mut docs: Vec<RenderedMarkdown> = Vec::new();
+    let mut docs: Vec<RenderedDocument> = Vec::new();
     let outcome = render(
         &raw_path,
-        &out_root,
         STANZA,
         &Progress::default(),
         &mut |md| {
@@ -198,10 +266,10 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!(outcome.rendered, 4);
     assert_eq!(docs.len(), 4);
 
-    let title_of = |d: &RenderedMarkdown| {
+    let title_of = |d: &RenderedDocument| {
         d.rows
             .iter()
-            .find_map(|r| r.conversation_name.clone())
+            .find_map(|r| r.name.clone())
             .unwrap_or_default()
     };
     let by_title = |needle: &str| {
@@ -210,7 +278,7 @@ async fn the_tng_fixture_ingests_and_renders() {
             .unwrap_or_else(|| panic!("no document titled like {needle:?}"))
     };
     let t1 = by_title("The deflector dish drifts");
-    let md = std::fs::read_to_string(&t1.md_path).unwrap();
+    let md = t1.body();
     assert!(md.contains("Tool call: shell"), "{md}");
     assert!(md.contains("Tool call: apply_patch"), "{md}");
     assert!(
@@ -248,13 +316,14 @@ async fn the_tng_fixture_ingests_and_renders() {
         2,
         "two typed prompts; the AGENTS.md and turn_aborted injections are harness messages"
     );
-    assert!(t1
-        .rows
-        .iter()
-        .all(|r| r.project.as_deref() == Some("enterprise")));
+    let nodes = t1.nodes();
+    assert!(
+        !nodes.is_empty() && nodes.iter().all(|n| n.parent_uuid.is_some()),
+        "the session sits under its project: {nodes:?}"
+    );
 
     let agent = by_title("Data — sub-agent of The deflector dish");
-    let md = std::fs::read_to_string(&agent.md_path).unwrap();
+    let md = agent.body();
     assert!(md.contains("Tool call: shell"));
     assert!(md.contains("aft-sensors.log"));
 
@@ -262,7 +331,13 @@ async fn the_tng_fixture_ingests_and_renders() {
     // `exec` tool's JavaScript is the call, and a list of content items
     // is its output.
     let t3 = by_title("Audit the warp core containment logs");
-    let md = std::fs::read_to_string(&t3.md_path).unwrap();
+    let md = t3.body();
+    assert!(md.contains("Tool result: view_image"), "{md}");
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [gif.clone()].into(),
+        "the picture view_image returned is linked by its key: {md}"
+    );
     assert!(md.contains("Tool call: exec"), "{md}");
     assert!(md.contains("tools.exec_command"));
     assert!(md.contains("Tool result: exec"));
@@ -297,9 +372,15 @@ async fn the_tng_fixture_ingests_and_renders() {
         .any(|r| r.author.as_deref() == Some("gpt-5.6-terra")));
 
     let t2 = by_title("Why does the replicator return cold Earl Grey");
-    let md = std::fs::read_to_string(&t2.md_path).unwrap();
+    let md = t2.body();
     assert!(md.contains("Tool result: shell (error)"));
-    assert!(md.contains("1 image(s) not shown"));
+    assert_eq!(
+        linked_blobs(&md, &blob_of),
+        [png.clone()].into(),
+        "the screenshot is linked by its key: {md}"
+    );
+    assert!(!md.contains("/blob/"), "{md}");
+    assert!(!md.contains("not shown"), "{md}");
     assert!(md.contains("gpt-5.2-codex"));
     assert!(md.contains("context compacted"), "{md}");
 }

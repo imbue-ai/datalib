@@ -20,6 +20,7 @@ import type {
 import type { ProbeItem, ProbeItemKind } from "@/api";
 import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
 import { stampRowKeys } from "@/grid/rowKeys";
+import { TEXT_ONLY_GRID } from "@/grid/textOnly";
 
 const props = defineProps<{
   items: ProbeItem[];
@@ -115,7 +116,11 @@ const COLUMNS: Record<ProbeItemKind, Layout> = {
         name: "Channel",
         field: "path",
         width: 260,
-        formatter: (_r, _c, _v, _col, item) => ({ text: item ? `#${item.path}` : "" }),
+        // Slack's path is the channel's name, Discord's its id.
+        formatter: (_r, _c, _v, _col, item) => ({
+          text: item ? (item.title ?? `#${item.path}`) : "",
+          toolTip: item?.path ?? "",
+        }),
       },
       { id: "role", name: "Notes", field: "role", width: 180, formatter: (_r, _c, v) => text(v) },
       {
@@ -128,7 +133,7 @@ const COLUMNS: Record<ProbeItemKind, Layout> = {
       },
     ],
   },
-  // A calendar is named by the name the filter matches; its id rides in
+  // A calendar is named by the name the filter matches; its id goes in
   // `title`, shown on hover, and Google's `primary` / `read-only` in role.
   calendar: {
     placeholder: "Search these calendars…",
@@ -166,6 +171,24 @@ const COLUMNS: Record<ProbeItemKind, Layout> = {
         width: 118,
         formatter: (_r, _c, _v, _col, item) => ({ text: byDate(item) }),
       },
+    ],
+  },
+  server: {
+    placeholder: "Search these servers…",
+    columns: [
+      {
+        id: "title",
+        name: "Server",
+        field: "path",
+        width: 280,
+        formatter: (_r, _c, _v, _col, item) => ({ text: byTitle(item), toolTip: item.path ?? "" }),
+      },
+    ],
+  },
+  label: {
+    placeholder: "Search these labels…",
+    columns: [
+      { id: "path", name: "Label", field: "path", width: 280, formatter: (_r, _c, v) => text(v) },
     ],
   },
   address_book: {
@@ -238,7 +261,7 @@ function onSelectedRowsChanged(_e: SlickEventData, args: OnSelectedRowsChangedEv
   );
   // In the order they were chosen, the grid's row order notwithstanding:
   // what was already in the value stays where it was, a new tick goes
-  // on the end. Values from outside this list ride along untouched.
+  // on the end. Values from outside this list are kept as they are.
   const kept = props.modelValue.filter((v) => !listed.has(v) || picked.has(v));
   const added = [...picked].filter((p) => !props.modelValue.includes(p));
   emit("update:modelValue", [...kept, ...added]);
@@ -247,7 +270,7 @@ function onSelectedRowsChanged(_e: SlickEventData, args: OnSelectedRowsChangedEv
 function options(): GridOption {
   return {
     datasetIdPropertyName: "path",
-    enableHtmlRendering: false,
+    ...TEXT_ONLY_GRID,
     enableEmptyDataWarningMessage: false,
     darkMode: document.documentElement.dataset.theme === "dark",
     enableAutoResize: true,
@@ -299,7 +322,7 @@ onBeforeUnmount(() => {
 });
 
 watch(layout, (l) => {
-  if (bundle) bundle.columnDefinitions = l.columns;
+  if (bundle) bundle.columns = l.columns;
 });
 watch(shown, (rows) => {
   if (!bundle) return;

@@ -1,5 +1,9 @@
-import { chatUuidFromHref } from "@/cards/chatLink";
+import { fetchHealth, healthSnapshot } from "@/api";
+import { documentSource } from "@/cards/cardSources";
+import { cardOfName } from "@/router/cardOfName";
 import { encodeColumns } from "@/router/columns";
+import { linkOfPath, routeOfLink } from "@/router/names";
+import { pushToast } from "@/toasts";
 import { createRouter, createWebHistory } from "vue-router";
 
 // History-mode routing. A path naming cards — one segment per card,
@@ -7,6 +11,9 @@ import { createRouter, createWebHistory } from "vue-router";
 // opens those cards as a tab and puts the address back to `/`, since
 // what is open is kept in the library, not the URL. The routed
 // component is `CardsView`.
+//
+// A `/name/<kind>/<id>` address (`router/names.ts`) opens the card what
+// it names opens, before any route is matched.
 //
 // The catchall MUST come after the explicit routes (the
 // `/data_sources` redirect); Vue Router does prefer specific over param routes by
@@ -31,18 +38,36 @@ const router = createRouter({
   ],
 });
 
-// The link every renderer writes into a document body — `/chat/<uuid>`,
-// with or without a `#/` in front — is a page of its own: the document
-// alone. A plain click never gets here (the document card opens the
-// target beside itself); a new tab, a bookmark or a pasted link does.
-export function documentStack(markdownUuid: string): string {
-  return encodeColumns([
-    { code: `documentView(${JSON.stringify(markdownUuid)})`, size: null, state: "" },
-  ]);
+// The address a document had before it had a name, `/chat/<uuid>` (with
+// or without a `#/` in front), which a person may have bookmarked or
+// pasted: the document alone. A page links another by its name now.
+const OLD_DOCUMENT_PATH = /^\/(?:#\/)?chat\/([^/?#]+)/;
+
+function documentStack(documentUuid: string): string {
+  return stackOf(documentSource(documentUuid));
+}
+
+function stackOf(code: string): string {
+  return encodeColumns([{ code, size: null, state: "" }]);
+}
+
+/// A `/name/…` address opens what it names as a tab, and the address goes
+/// back to `/` as a card path's does; one that opens nothing lands on `/`.
+async function stackOfName(link: string): Promise<string> {
+  const here = (healthSnapshot() ?? (await fetchHealth().catch(() => null)))?.library_id ?? null;
+  const route = routeOfLink(link, here);
+  if ("refused" in route) {
+    pushToast(route.refused);
+    return "/";
+  }
+  const card = await cardOfName(route.open);
+  return card ? stackOf(card) : "/";
 }
 
 router.beforeEach((to) => {
-  const uuid = chatUuidFromHref(to.fullPath);
+  const link = linkOfPath(to.fullPath);
+  if (link) return stackOfName(link);
+  const uuid = OLD_DOCUMENT_PATH.exec(to.fullPath)?.[1];
   return uuid ? documentStack(uuid) : true;
 });
 

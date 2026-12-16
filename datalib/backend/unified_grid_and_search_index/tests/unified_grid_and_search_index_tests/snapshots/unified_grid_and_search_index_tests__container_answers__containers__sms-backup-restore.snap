@@ -1,0 +1,28 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# the nodes that are not inside a document
+uuid="00000000-0000-80c2-9db9-21641c1ed118" source_id="sms-backup-restore" kind="Step" name="sms-backup-restore/render_markdown" parent_uuid="00000000-0000-8a7a-97a4-d91f7c13976c" sort_key="" is_place=0 place_uuid="00000000-0000-8a7a-97a4-d91f7c13976c" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
+uuid="00000000-0000-837a-a984-5bd4127c6e63" source_id="sms-backup-restore" kind="Step" name="sms-backup-restore/ingest" parent_uuid="00000000-0000-8a7a-97a4-d91f7c13976c" sort_key="" is_place=0 place_uuid="00000000-0000-8a7a-97a4-d91f7c13976c" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
+uuid="00000000-0000-85d9-b5a3-420c27c71680" source_id="sms-backup-restore" kind="SMS Conversation" name="Geordi La Forge" parent_uuid="00000000-0000-87af-8188-b6ae6ac747d2" sort_key="2369-04-15T11:00:00.000000Z" is_place=1 place_uuid="00000000-0000-87af-8188-b6ae6ac747d2" upstream_entity_kind="conversation" upstream_id="sms:+12025550104" row_document_uuid="00000000-0000-85d9-b5a3-420c27c71680" row_is_document=1 row_provider="sms_backup_restore" row_source_label="SMS"
+uuid="00000000-0000-8709-8732-c5f02579e8d6" source_id="sms-backup-restore" kind="SMS Conversation" name="Deanna Troi" parent_uuid="00000000-0000-87af-8188-b6ae6ac747d2" sort_key="2369-04-14T20:30:00.000000Z" is_place=1 place_uuid="00000000-0000-87af-8188-b6ae6ac747d2" upstream_entity_kind="conversation" upstream_id="sms:+12025550103" row_document_uuid="00000000-0000-8709-8732-c5f02579e8d6" row_is_document=1 row_provider="sms_backup_restore" row_source_label="SMS"
+uuid="00000000-0000-87af-8188-b6ae6ac747d2" source_id="sms-backup-restore" kind="Source Data" name="sms-backup-restore" parent_uuid="00000000-0000-81db-a20e-8812f4f04165" sort_key="" is_place=1 place_uuid="00000000-0000-81db-a20e-8812f4f04165" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
+uuid="00000000-0000-8a32-861f-a85bca667a83" source_id="sms-backup-restore" kind="SMS Conversation" name="Worf" parent_uuid="00000000-0000-87af-8188-b6ae6ac747d2" sort_key="2369-04-14T19:30:00.000000Z" is_place=1 place_uuid="00000000-0000-87af-8188-b6ae6ac747d2" upstream_entity_kind="conversation" upstream_id="sms:+12025550102" row_document_uuid="00000000-0000-8a32-861f-a85bca667a83" row_is_document=1 row_provider="sms_backup_restore" row_source_label="SMS"
+uuid="00000000-0000-8a7a-97a4-d91f7c13976c" source_id="sms-backup-restore" kind="Source" name="sms-backup-restore" parent_uuid="00000000-0000-8c04-acc1-f902c45270fc" sort_key="" is_place=1 place_uuid="00000000-0000-8c04-acc1-f902c45270fc" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
+uuid="00000000-0000-8c57-9571-2bd28212d376" source_id="sms-backup-restore" kind="SMS Conversation" name="Jean-Luc Picard" parent_uuid="00000000-0000-87af-8188-b6ae6ac747d2" sort_key="2369-04-14T18:30:00.000000Z" is_place=1 place_uuid="00000000-0000-87af-8188-b6ae6ac747d2" upstream_entity_kind="conversation" upstream_id="sms:+12025550101" row_document_uuid="00000000-0000-8c57-9571-2bd28212d376" row_is_document=1 row_provider="sms_backup_restore" row_source_label="SMS"
+
+# The Library tree's places, level by level
+source:sms-backup-restore
+  00000000-0000-8c57-9571-2bd28212d376 Some("Jean-Luc Picard") SMS Conversation sort_key="2369-04-14T18:30:00.000000Z" document_uuid=Some("00000000-0000-8c57-9571-2bd28212d376") places_below=false
+  00000000-0000-8a32-861f-a85bca667a83 Some("Worf") SMS Conversation sort_key="2369-04-14T19:30:00.000000Z" document_uuid=Some("00000000-0000-8a32-861f-a85bca667a83") places_below=false
+  00000000-0000-8709-8732-c5f02579e8d6 Some("Deanna Troi") SMS Conversation sort_key="2369-04-14T20:30:00.000000Z" document_uuid=Some("00000000-0000-8709-8732-c5f02579e8d6") places_below=false
+  00000000-0000-85d9-b5a3-420c27c71680 Some("Geordi La Forge") SMS Conversation sort_key="2369-04-15T11:00:00.000000Z" document_uuid=Some("00000000-0000-85d9-b5a3-420c27c71680") places_below=false
+
+# at:<place>
+at:00000000-0000-85d9-b5a3-420c27c71680 -> 00000000-0000-85d9-b5a3-420c27c71680 0b75ba9e-0f80-87ea-8195-0dd6f6b1a834
+at:00000000-0000-8709-8732-c5f02579e8d6 -> 00000000-0000-8709-8732-c5f02579e8d6 0b75b781-8d40-89bb-8299-ebbc766db091
+at:00000000-0000-87af-8188-b6ae6ac747d2 -> 00000000-0000-85d9-b5a3-420c27c71680 00000000-0000-8709-8732-c5f02579e8d6 00000000-0000-8a32-861f-a85bca667a83 00000000-0000-8c57-9571-2bd28212d376
+at:00000000-0000-8a32-861f-a85bca667a83 -> 00000000-0000-8a32-861f-a85bca667a83 0b75b74a-9ec0-83ec-af8b-969533e62bc5 0b75ba67-2100-8632-88c7-4a8d204f4951 0b75ba68-0b60-887e-b930-8855bf9650de
+at:00000000-0000-8a7a-97a4-d91f7c13976c -> 00000000-0000-80c2-9db9-21641c1ed118 00000000-0000-837a-a984-5bd4127c6e63
+at:00000000-0000-8c57-9571-2bd28212d376 -> 00000000-0000-8c57-9571-2bd28212d376 0b75b713-b040-84e2-aa8e-c1c59f7a1ca4 0b75ba30-3280-86c7-ae9c-cdabbd9ac7b8 0b75ba31-1ce0-8c82-9298-4d6c9725a165 0b75ba32-0740-8993-adf7-73c1d3d06442 0b75ba32-f1a0-824c-915f-32273472fad4

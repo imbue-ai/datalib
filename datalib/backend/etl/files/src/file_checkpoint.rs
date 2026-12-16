@@ -1,7 +1,7 @@
 //! Where a file-backed source got to: its resume cursor, per feed.
 //!
 //! The persistent half of "which files changed since this feed last finished
-//! with them?" — [`crate::fsscan`] is the other half, and the crate README
+//! with them?" — [`crate::file_changes_scan`] is the other half, and the crate README
 //! explains why they live apart, why the cursor is a content hash rather than
 //! a stat pair, and what that does not fix.
 //!
@@ -11,9 +11,12 @@
 use std::collections::HashSet;
 
 use anyhow::{Context, Result};
+use datalib_etl::download_problems::ProblemKey;
+use datalib_time::IsoOffsetTimestamp;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
-use crate::fsscan::{FileScanCursor, ScannedFile};
+use crate::file_changes_scan::{FileScanCursor, Listing, ScannedFile};
+use datalib_sql::sql;
 
 /// The cursor table. One row per `(scope, root-relative path)`.
 ///
@@ -22,6 +25,8 @@ use crate::fsscan::{FileScanCursor, ScannedFile};
 /// the caller's responsibility to avoid.
 pub const INGESTED_FILES_TABLE: &str = "ingested_files";
 
+/// Part of each file-backed source's own DDL, so a store has the table
+/// from its first open.
 pub const INGESTED_FILES_DDL: &str = "CREATE TABLE IF NOT EXISTS ingested_files (
     scope TEXT NOT NULL,
     rel_path TEXT NOT NULL,
@@ -32,52 +37,24 @@ pub const INGESTED_FILES_DDL: &str = "CREATE TABLE IF NOT EXISTS ingested_files 
     PRIMARY KEY (scope, rel_path)
 )";
 
-/// Create the table, dropping one written to an older shape.
-///
-/// A store from before the cursor became content-based has `mtime_ns` where
-/// `blake3` now goes, and no migration can invent hashes it never recorded.
-/// Dropping is cheap: this is a cursor, so losing it costs one re-ingest.
-pub async fn ensure_schema(pool: &SqlitePool) -> Result<()> {
-    let cols: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('ingested_files')")
-            .fetch_all(pool)
-            .await
-            .context("inspect ingested_files")?;
-    let current = cols.iter().any(|c| c == "blake3") && cols.iter().any(|c| c == "rel_path");
-    if !cols.is_empty() && !current {
-        sqlx::query("DROP TABLE ingested_files")
-            .execute(pool)
-            .await
-            .context("drop outdated ingested_files")?;
-        tracing::info!(
-            event = "ingested_files_reset",
-            "cursor table predates content hashing; dropped so the next run re-reads",
-        );
-    }
-    sqlx::query(INGESTED_FILES_DDL)
-        .execute(pool)
-        .await
-        .context("create ingested_files")?;
-    Ok(())
-}
-
 /// This scope's cursor: what each file hashed to when this feed last
 /// finished with it.
 ///
-/// Feed it straight to [`crate::fsscan::Scan::changes_since`] — that
+/// Feed it straight to [`crate::file_changes_scan::Scan::changes_since`] — that
 /// pair is the whole "what changed since I last looked?" question.
 pub async fn load_cursor(pool: &SqlitePool, scope: &str) -> Result<FileScanCursor> {
-    ensure_schema(pool).await?;
-    let rows = sqlx::query_as::<_, (String, String)>(
-        "SELECT rel_path, blake3 FROM ingested_files WHERE scope = ?",
+    let rows = sql!(
+        "etl.files.checkpoint.list_file_hashes_of_scope",
+        "SELECT rel_path, blake3 FROM ingested_files WHERE scope = ?"
     )
+    .query_as::<(String, String)>()
     .bind(scope)
     .fetch_all(pool)
     .await
     .with_context(|| format!("load ingested_files scope={scope}"))?;
     Ok(rows
         .into_iter()
-        .filter_map(|(rel, hex)| crate::fsscan::from_hex(&hex).map(|h| (rel, h)))
+        .filter_map(|(rel, hex)| crate::file_changes_scan::from_hex(&hex).map(|h| (rel, h)))
         .collect())
 }
 
@@ -93,24 +70,27 @@ pub async fn record_file(
     tx: &mut Transaction<'_, Sqlite>,
     scope: &str,
     file: &ScannedFile,
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_file_with_problem(tx, scope, file, None).await
+    record_file_with_problem(tx, scope, file, None, now).await
 }
 
 /// [`record_file`], and what this read of the file could not use: a
 /// record that would not parse, one with no key. The file is stamped, so
 /// nothing reads it again until it changes; its problem is a row keyed
-/// `file:<scope>:<rel>` that only the next stamp of it rewrites and only
-/// [`forget_file`] drops. `None` is a clean read and clears the row.
+/// by its `ingested_files` row, `ingested_files:<scope>:<rel>`, that only
+/// the next stamp of it rewrites and only [`delete_file_stamp`] drops. `None` is a clean read and clears the row.
 pub async fn record_file_with_problem(
     tx: &mut Transaction<'_, Sqlite>,
     scope: &str,
     file: &ScannedFile,
     problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
-    replace_file_problem(tx, scope, &file.rel, problem).await?;
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
-    sqlx::query(
+    replace_file_problem(tx, scope, &file.rel, problem, now).await?;
+    let (now, tz_offset) = now.to_utc_and_offset();
+    sql!(
+        "etl.files.checkpoint.upsert_ingested_file",
         "INSERT INTO ingested_files \
             (scope, rel_path, blake3, size_bytes, last_finished_at_utc, tz_offset)
          VALUES (?, ?, ?, ?, ?, ?)
@@ -120,11 +100,12 @@ pub async fn record_file_with_problem(
             last_finished_at_utc = excluded.last_finished_at_utc,
             tz_offset = excluded.tz_offset
          WHERE ingested_files.blake3 != excluded.blake3
-            OR ingested_files.size_bytes != excluded.size_bytes",
+            OR ingested_files.size_bytes != excluded.size_bytes"
     )
+    .query()
     .bind(scope)
     .bind(&file.rel)
-    .bind(crate::fsscan::hex(&file.blake3))
+    .bind(crate::file_changes_scan::hex(&file.blake3))
     .bind(file.size)
     .bind(&now)
     .bind(&tz_offset)
@@ -137,23 +118,28 @@ pub async fn record_file_with_problem(
 /// Drop one path's stamp, inside the transaction that deleted the rows it
 /// produced — so a crash between the two leaves the path still stamped,
 /// and the next run sees it removed again and retries.
-pub async fn forget_file(tx: &mut Transaction<'_, Sqlite>, scope: &str, rel: &str) -> Result<()> {
-    replace_file_problem(tx, scope, rel, None).await?;
-    sqlx::query("DELETE FROM ingested_files WHERE scope = ? AND rel_path = ?")
-        .bind(scope)
-        .bind(rel)
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("forget ingested_files {scope}={rel}"))?;
+pub async fn delete_file_stamp(
+    tx: &mut Transaction<'_, Sqlite>,
+    scope: &str,
+    rel: &str,
+) -> Result<()> {
+    datalib_etl::download_problems::take_fetch_problems(tx, &file_problem_key(scope, rel)).await?;
+    sql!(
+        "etl.files.checkpoint.delete_ingested_file",
+        "DELETE FROM ingested_files WHERE scope = ? AND rel_path = ?"
+    )
+    .query()
+    .bind(scope)
+    .bind(rel)
+    .execute(&mut **tx)
+    .await
+    .with_context(|| format!("delete ingested_files {scope}={rel}"))?;
     Ok(())
 }
 
-fn file_problem_key(scope: &str, rel: &str) -> String {
-    format!("{FILE_PROBLEM_PREFIX}{scope}:{rel}")
+fn file_problem_key(scope: &str, rel: &str) -> ProblemKey {
+    ProblemKey::record(INGESTED_FILES_TABLE, &format!("{scope}:{rel}"))
 }
-
-/// The sweep key's prefix of every row [`record_file_with_problem`] writes.
-pub const FILE_PROBLEM_PREFIX: &str = "file:";
 
 /// Set or clear one file's problem row, stamped by `ProblemRow::stamped`.
 async fn replace_file_problem(
@@ -161,68 +147,43 @@ async fn replace_file_problem(
     scope: &str,
     rel: &str,
     problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
-    use datalib_etl::bulk::BulkUpsertable as _;
-    use datalib_problems::{ProblemRow, Scope, ScopeKind, Stage};
+    use datalib_etl::download_problems::{take_fetch_problems, write_fetch_problems};
     let key = file_problem_key(scope, rel);
-    let earlier = sqlx::query("SELECT * FROM problems WHERE scope_kind = ? AND scope_key = ?")
-        .bind(ScopeKind::Entity.as_str())
-        .bind(&key)
-        .fetch_optional(&mut **tx)
-        .await
-        .with_context(|| format!("read the problem of {key}"))?
-        .map(|r| ProblemRow::from_row(&r))
-        .transpose()?;
-    sqlx::query("DELETE FROM problems WHERE scope_kind = ? AND scope_key = ?")
-        .bind(ScopeKind::Entity.as_str())
-        .bind(&key)
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("clear the problem of {key}"))?;
-    let Some((outcome, problem)) = problem else {
-        return Ok(());
-    };
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
-    let row = ProblemRow::new(
-        "",
-        Stage::Fetch,
-        Scope::Entity(&key),
-        None,
-        outcome,
-        problem,
-        None,
-    )
-    .stamped(earlier.as_ref(), &now, Some(&tz_offset));
-    let sql = datalib_etl::bulk::insert_sql::<ProblemRow>();
-    // Audited: `sql` is built from `ProblemRow`'s associated consts, never
-    // from row data; all values bound.
-    row.bind_into(sqlx::query(sqlx::AssertSqlSafe(sql)))
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("record the problem of {key}"))?;
-    datalib_problems::note_recorded([&row]);
-    Ok(())
+    let earlier = take_fetch_problems(tx, &key).await?;
+    match problem {
+        Some((outcome, problem)) => {
+            write_fetch_problems(tx, &key, outcome, [problem], &earlier, now).await
+        }
+        None => Ok(()),
+    }
 }
 
-/// [`forget_file`] for several paths, in a transaction of its own: for a
+/// [`delete_file_stamp`] for several paths, in a transaction of its own: for a
 /// caller whose deletion already committed, where a crash in between only
 /// means the next run finds the same paths gone and deletes nothing more.
-pub async fn forget_files(pool: &SqlitePool, scope: &str, rels: &[&str]) -> Result<()> {
+pub async fn delete_file_stamps(pool: &SqlitePool, scope: &str, rels: &[&str]) -> Result<()> {
     if rels.is_empty() {
         return Ok(());
     }
     let mut tx = pool.begin().await.context("begin forget_files tx")?;
     for rel in rels {
-        forget_file(&mut tx, scope, rel).await?;
+        delete_file_stamp(&mut tx, scope, rel).await?;
     }
     tx.commit().await.context("commit forget_files tx")?;
     Ok(())
 }
 
 /// [`record_file`] for callers that don't already own a transaction.
-pub async fn record_file_pool(pool: &SqlitePool, scope: &str, file: &ScannedFile) -> Result<()> {
+pub async fn record_file_pool(
+    pool: &SqlitePool,
+    scope: &str,
+    file: &ScannedFile,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     let mut tx = pool.begin().await.context("begin record_file tx")?;
-    record_file(&mut tx, scope, file).await?;
+    record_file(&mut tx, scope, file, now).await?;
     tx.commit().await.context("commit record_file tx")?;
     Ok(())
 }
@@ -239,8 +200,9 @@ pub struct SnapshotCounts {
 /// what it lists, and delete the rows it no longer lists, in one
 /// transaction.
 ///
-/// Takes a [`ScannedFile`] rather than a path because the provider has already
-/// scanned the export root, so the file's existence and its hash are known.
+/// Takes the listing rather than a path because the provider has already
+/// listed the export root, so the file's existence is known, and its hash where
+/// the cache can vouch for it. A file whose stat moved is read to find out.
 ///
 /// `parse` returns every record the file holds, and an empty list
 /// empties the table. A file it cannot read as a whole list — not the
@@ -253,37 +215,47 @@ pub struct SnapshotCounts {
 pub async fn ingest_snapshot<T, F>(
     pool: &SqlitePool,
     scope: &str,
-    file: Option<&ScannedFile>,
+    listing: &Listing,
+    rel: &str,
+    now: &IsoOffsetTimestamp,
     parse: F,
 ) -> Result<SnapshotCounts>
 where
     T: datalib_etl::bulk::BulkUpsertable,
     F: FnOnce(&[u8]) -> Result<Vec<T>>,
 {
-    let Some(f) = file else {
+    let Some(f) = listing.file(rel) else {
         return Ok(SnapshotCounts::default());
     };
-    if crate::fsscan::is_unchanged(&load_cursor(pool, scope).await?, f) {
+    let cursor = load_cursor(pool, scope).await?;
+    if f.known.is_some() && f.known.as_ref() == cursor.get(rel) {
         return Ok(SnapshotCounts::default());
     }
+    let read = listing.read(f).await?;
+    if cursor.get(rel) == Some(&read.file.blake3) {
+        return Ok(SnapshotCounts::default());
+    }
+    let rows = parse(&read.bytes)?;
 
-    let bytes = std::fs::read(&f.path).with_context(|| format!("read {}", f.path.display()))?;
-    let rows = parse(&bytes)?;
-
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = pool
         .begin()
         .await
         .with_context(|| format!("begin {scope} tx"))?;
-    datalib_etl::bulk::bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
+    datalib_etl::bulk::bulk_upsert_in_tx(&mut tx, &rows, now).await?;
     let keep: HashSet<String> = rows.iter().map(|r| r.id().to_string()).collect();
-    let gone = datalib_etl::prune::prune_scope_in_tx(&mut tx, T::TABLE, &[], &keep).await?;
+    let gone = datalib_etl::prune::prune_scope_in_tx(
+        &mut tx,
+        T::TABLE,
+        datalib_etl::prune::Scope::All,
+        &keep,
+    )
+    .await?;
     datalib_etl::prune::record(T::TABLE, keep.len() + gone.len(), gone.len());
     let counts = SnapshotCounts {
         written: rows.len(),
         removed: gone.len(),
     };
-    record_file(&mut tx, scope, f).await?;
+    record_file(&mut tx, scope, &read.file, now).await?;
     tx.commit()
         .await
         .with_context(|| format!("commit {scope} tx"))?;
@@ -293,55 +265,77 @@ where
 /// `DELETE FROM ingested_files WHERE scope = ?`. Use from a provider's
 /// `reset` path when wiping per-feed state.
 pub async fn clear_scope(pool: &SqlitePool, scope: &str) -> Result<()> {
-    ensure_schema(pool).await?;
-    forget_problems_under(pool, &format!("{FILE_PROBLEM_PREFIX}{scope}:")).await?;
-    sqlx::query("DELETE FROM ingested_files WHERE scope = ?")
-        .bind(scope)
-        .execute(pool)
-        .await
-        .with_context(|| format!("clear ingested_files scope={scope}"))?;
+    delete_problems_under(pool, file_problem_key(scope, "").as_str()).await?;
+    sql!(
+        "etl.files.checkpoint.delete_files_of_scope",
+        "DELETE FROM ingested_files WHERE scope = ?"
+    )
+    .query()
+    .bind(scope)
+    .execute(pool)
+    .await
+    .with_context(|| format!("clear ingested_files scope={scope}"))?;
     Ok(())
 }
 
 pub async fn clear_scope_prefix(pool: &SqlitePool, prefix: &str) -> Result<()> {
-    ensure_schema(pool).await?;
-    forget_problems_under(pool, &format!("{FILE_PROBLEM_PREFIX}{prefix}")).await?;
-    sqlx::query("DELETE FROM ingested_files WHERE scope LIKE ?")
-        .bind(format!("{prefix}%"))
-        .execute(pool)
-        .await
-        .with_context(|| format!("clear ingested_files scope LIKE {prefix}%"))?;
+    let under = format!("{}{prefix}", ProblemKey::records_of(INGESTED_FILES_TABLE));
+    delete_problems_under(pool, &under).await?;
+    sql!(
+        "etl.files.checkpoint.delete_files_under_scope_prefix",
+        "DELETE FROM ingested_files WHERE scope LIKE ?"
+    )
+    .query()
+    .bind(format!("{prefix}%"))
+    .execute(pool)
+    .await
+    .with_context(|| format!("clear ingested_files scope LIKE {prefix}%"))?;
     Ok(())
 }
 
-async fn forget_problems_under(pool: &SqlitePool, key_prefix: &str) -> Result<()> {
-    // `INSTR(x, ?) = 1` rather than `LIKE`: `_` in a path is a wildcard to
-    // LIKE.
-    sqlx::query("DELETE FROM problems WHERE scope_kind = ? AND INSTR(scope_key, ?) = 1")
-        .bind(datalib_problems::ScopeKind::Entity.as_str())
-        .bind(key_prefix)
-        .execute(pool)
-        .await
-        .with_context(|| format!("clear the file problems under {key_prefix}"))?;
+async fn delete_problems_under(pool: &SqlitePool, key_prefix: &str) -> Result<()> {
+    let end = datalib_etl::key_range::prefix_end(key_prefix)
+        .with_context(|| format!("no key follows the prefix {key_prefix:?}"))?;
+    sql!(
+        "etl.files.checkpoint.delete_problems_under_prefix",
+        "DELETE FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ?"
+    )
+    .query()
+    .bind(datalib_problems::ScopeKind::Entity.as_str())
+    .bind(key_prefix)
+    .bind(&end)
+    .execute(pool)
+    .await
+    .with_context(|| format!("clear the file problems under {key_prefix}"))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::file_changes_scan;
     use crate::fingerprint_cache::FingerprintCache;
-    use crate::fsscan;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::path::Path;
     use std::str::FromStr;
     use tempfile::tempdir;
 
-    /// The store forgets every cursor when a table is recreated, and it
+    use datalib_sql::{test_sql, test_sql_id, Sql};
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
+
+    fn is_unchanged(cursor: &FileScanCursor, f: &ScannedFile) -> bool {
+        cursor.get(&f.rel) == Some(&f.blake3)
+    }
+
+    /// The store clears every cursor when a table is recreated, and it
     /// finds them by name in `datalib_etl`, which cannot see this crate.
     /// A cursor table missing from that list would survive a schema
     /// change and let the next run skip files the table no longer has.
     #[test]
-    fn the_store_forgets_this_cursor_on_a_schema_change() {
+    fn the_store_clears_this_cursor_on_a_schema_change() {
         assert!(datalib_etl::doltlite_raw::CURSOR_TABLES.contains(&INGESTED_FILES_TABLE));
     }
 
@@ -372,11 +366,20 @@ mod tests {
             .connect_with(opts)
             .await
             .unwrap();
-        ensure_schema(&pool).await.unwrap();
-        sqlx::query(datalib_etl::doltlite_raw::PROBLEMS_DDL)
-            .execute(&pool)
-            .await
-            .unwrap();
+        for ddl in [INGESTED_FILES_DDL, datalib_etl::doltlite_raw::PROBLEMS_DDL]
+            .into_iter()
+            .chain(
+                datalib_etl::doltlite_raw::SHARED_LOOKUP_INDEXES
+                    .iter()
+                    .copied(),
+            )
+        {
+            Sql::dynamic(test_sql_id!(), ddl)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
         let cache = FingerprintCache::open(&dir.path().join("fp.sqlite"))
             .await
             .unwrap();
@@ -389,11 +392,11 @@ mod tests {
     }
 
     impl Env {
-        async fn scan(&self) -> fsscan::Scan {
-            fsscan::scan(
+        async fn scan(&self) -> file_changes_scan::Scan {
+            file_changes_scan::scan(
                 &self.cache,
                 &self.tree,
-                &fsscan::ScanOptions::default(),
+                &file_changes_scan::ScanOptions::default(),
                 |_| true,
             )
             .await
@@ -411,10 +414,12 @@ mod tests {
         e.write("a.txt", b"hello");
         let scan = e.scan().await;
         let f = scan.file("a.txt").unwrap();
-        record_file_pool(&e.pool, "p/feed", f).await.unwrap();
+        record_file_pool(&e.pool, "p/feed", f, &now())
+            .await
+            .unwrap();
 
         let cursor = load_cursor(&e.pool, "p/feed").await.unwrap();
-        assert!(fsscan::is_unchanged(&cursor, f));
+        assert!(is_unchanged(&cursor, f));
         assert_eq!(
             e.scan()
                 .await
@@ -426,7 +431,8 @@ mod tests {
     }
 
     async fn file_problems(pool: &SqlitePool) -> Vec<(String, String)> {
-        sqlx::query_as("SELECT scope_key, first_seen_at_utc FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, first_seen_at_utc FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(pool)
             .await
             .unwrap()
@@ -441,7 +447,7 @@ mod tests {
             )
         });
         let mut tx = e.pool.begin().await.unwrap();
-        record_file_with_problem(&mut tx, scope, f, problem)
+        record_file_with_problem(&mut tx, scope, f, problem, &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -465,7 +471,10 @@ mod tests {
         let first = file_problems(&e.pool).await;
         assert_eq!(
             first.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
-            ["file:p/feed:a.mbox", "file:p/feed:b.mbox"]
+            [
+                "ingested_files:p/feed:a.mbox",
+                "ingested_files:p/feed:b.mbox"
+            ]
         );
 
         stamp(&e, "p/feed", a, Some("message 3 would not parse")).await;
@@ -477,7 +486,9 @@ mod tests {
 
         stamp(&e, "p/feed", a, None).await;
         let mut tx = e.pool.begin().await.unwrap();
-        forget_file(&mut tx, "p/feed", "b.mbox").await.unwrap();
+        delete_file_stamp(&mut tx, "p/feed", "b.mbox")
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         assert!(file_problems(&e.pool).await.is_empty());
 
@@ -492,10 +503,10 @@ mod tests {
         e.write("a.txt", b"hello");
         let scan = e.scan().await;
         let f = scan.file("a.txt").unwrap();
-        record_file_pool(&e.pool, "p/one", f).await.unwrap();
+        record_file_pool(&e.pool, "p/one", f, &now()).await.unwrap();
         // A different scope sees nothing for the same file.
         let other = load_cursor(&e.pool, "p/two").await.unwrap();
-        assert!(!fsscan::is_unchanged(&other, f));
+        assert!(!is_unchanged(&other, f));
     }
 
     #[tokio::test]
@@ -503,7 +514,7 @@ mod tests {
         let e = env().await;
         e.write("a.txt", b"hello");
         let first = e.scan().await;
-        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap())
+        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap(), &now())
             .await
             .unwrap();
 
@@ -521,7 +532,7 @@ mod tests {
         let e = env().await;
         e.write("a.txt", b"hello");
         let first = e.scan().await;
-        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap())
+        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap(), &now())
             .await
             .unwrap();
 
@@ -553,7 +564,7 @@ mod tests {
         let e = env().await;
         e.write("a.txt", b"aaaaa");
         let first = e.scan().await;
-        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap())
+        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap(), &now())
             .await
             .unwrap();
 
@@ -570,43 +581,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_outdated_table_is_dropped_not_read() {
-        let e = env().await;
-        sqlx::query("DROP TABLE ingested_files")
-            .execute(&e.pool)
-            .await
-            .unwrap();
-        sqlx::query(
-            "CREATE TABLE ingested_files (scope TEXT NOT NULL, path TEXT NOT NULL,
-             size_bytes INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
-             last_finished_at_utc TEXT NOT NULL, PRIMARY KEY (scope, path))",
-        )
-        .execute(&e.pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO ingested_files VALUES ('p/feed','a.txt',5,1,'t')")
-            .execute(&e.pool)
-            .await
-            .unwrap();
-
-        // Reading the scope must succeed and report nothing stamped,
-        // rather than failing on the missing column.
-        assert!(load_cursor(&e.pool, "p/feed").await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
     async fn clear_scope_prefix_drops_all_matching() {
         let e = env().await;
         e.write("a.txt", b"hi");
         let scan = e.scan().await;
         let f = scan.file("a.txt").unwrap();
         for scope in ["google_takeout/maps", "google_takeout/youtube", "other/x"] {
-            record_file_pool(&e.pool, scope, f).await.unwrap();
+            record_file_pool(&e.pool, scope, f, &now()).await.unwrap();
         }
         clear_scope_prefix(&e.pool, "google_takeout/")
             .await
             .unwrap();
-        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM ingested_files")
+        let remaining: i64 = test_sql!("SELECT count(*) FROM ingested_files")
+            .query_scalar()
             .fetch_one(&e.pool)
             .await
             .unwrap();

@@ -9,7 +9,8 @@ use sqlx::Row;
 
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
-use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
+use datalib_etl_sqlite_mirror::{mirror, MirrorIndex, MirrorOptions, MirrorStats};
+use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// What `lightroom`'s `skip_xmp` expands to; spelled out here so the
 /// engine's tests do not depend on a provider's config crate.
@@ -74,7 +75,8 @@ impl Fixture {
         let pool = mirror::open_sqlite(&self.catalog, false).await?;
         for s in stmts {
             // Test: `stmts` are literal catalog edits written by the test itself.
-            sqlx::query(sqlx::AssertSqlSafe(*s))
+            Sql::dynamic(test_sql_id!(), *s)
+                .query()
                 .execute(&pool)
                 .await
                 .map_err(|e| anyhow::anyhow!("{s}: {e}"))?;
@@ -97,7 +99,8 @@ fn fixture_catalog() -> PathBuf {
 }
 
 async fn scalar_i64(pool: &SqlitePool, sql: &str) -> i64 {
-    sqlx::query(sqlx::AssertSqlSafe(sql))
+    Sql::dynamic(test_sql_id!(), sql)
+        .query()
         .fetch_one(pool)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -105,7 +108,8 @@ async fn scalar_i64(pool: &SqlitePool, sql: &str) -> i64 {
 }
 
 async fn opt_string(pool: &SqlitePool, sql: &str) -> Option<String> {
-    sqlx::query(sqlx::AssertSqlSafe(sql))
+    Sql::dynamic(test_sql_id!(), sql)
+        .query()
         .fetch_optional(pool)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -119,7 +123,8 @@ async fn commit_count(pool: &SqlitePool) -> i64 {
 async fn diff_types(pool: &SqlitePool, table: &str, commit: &str) -> Vec<String> {
     let sql =
         format!("SELECT diff_type FROM dolt_diff_{table} WHERE to_commit = ? OR from_commit = ?");
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+    let rows = Sql::dynamic(test_sql_id!(), sql.as_str())
+        .query()
         .bind(commit)
         .bind(commit)
         .fetch_all(pool)
@@ -134,23 +139,21 @@ async fn diff_types(pool: &SqlitePool, table: &str, commit: &str) -> Vec<String>
 }
 
 async fn mirror_columns(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "PRAGMA table_xinfo(\"{table}\")"
-    )))
-    .fetch_all(pool)
-    .await
-    .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
+    let rows = Sql::dynamic(test_sql_id!(), format!("PRAGMA table_xinfo(\"{table}\")"))
+        .query()
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
     rows.iter().map(|r| r.get::<String, _>("name")).collect()
 }
 
 /// A table's primary-key columns, in key order.
 async fn mirror_pk(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "PRAGMA table_xinfo(\"{table}\")"
-    )))
-    .fetch_all(pool)
-    .await
-    .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
+    let rows = Sql::dynamic(test_sql_id!(), format!("PRAGMA table_xinfo(\"{table}\")"))
+        .query()
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|e| panic!("table_xinfo({table}): {e}"));
     let mut keyed: Vec<(i64, String)> = rows
         .iter()
         .map(|r| (r.get::<i64, _>("pk"), r.get::<String, _>("name")))
@@ -162,12 +165,30 @@ async fn mirror_pk(pool: &SqlitePool, table: &str) -> Vec<String> {
 
 const CATALOG_TABLES: &[&str] = &[
     "Adobe_AdditionalMetadata",
+    "Adobe_imageDevelopSettings",
     "Adobe_images",
+    "AgHarvestedExifMetadata",
+    "AgHarvestedIptcMetadata",
+    "AgInternedExifCameraModel",
+    "AgInternedExifLens",
+    "AgInternedIptcCity",
+    "AgInternedIptcCountry",
+    "AgInternedIptcCreator",
+    "AgInternedIptcLocation",
+    "AgInternedIptcState",
+    "AgLibraryCollection",
+    "AgLibraryCollectionImage",
+    "AgLibraryFace",
     "AgLibraryFile",
     "AgLibraryFolder",
+    "AgLibraryIPTC",
     "AgLibraryImageChangeCounter",
     "AgLibraryKeyword",
+    "AgLibraryKeywordFace",
     "AgLibraryKeywordImage",
+    "AgLibraryPublishedCollection",
+    "AgLibraryPublishedCollectionImage",
+    "AgLibraryRootFolder",
     "AgMetadataSearchIndex",
     "AgOzSpaceIds",
     "MigrationSchemaVersion",
@@ -194,7 +215,7 @@ async fn first_ingest_lands_every_table_and_row() -> Result<()> {
     }
     assert_eq!(
         stats.rows,
-        4 + 4 + 4 + 2 + 3 + 5 + 4 + 2 + 1 + 4,
+        4 + 2 + 4 + 2 + 2 + 6 + 6 + 5 + 5 + 4 + 3 + 2 + 4 + 12 + 5 + 10 + 2 + 1 + 1 + 4 + 2 + 1,
         "total rows mirrored"
     );
     pool.close().await;
@@ -209,9 +230,11 @@ async fn indexes_and_triggers_are_not_mirrored() -> Result<()> {
     // `sqlite_autoindex_*` rows are excluded because they are the storage
     // engine's, not the source catalog's: doltlite reports an implicit
     // index for every non-INTEGER primary key, as stock SQLite does.
+    // `problems_by_scope` is every raw store's own, on its `problems`.
     const NAMED_INDEXES_AND_TRIGGERS: &str = "SELECT COUNT(*) FROM sqlite_master \
            WHERE type IN ('index', 'trigger') \
-             AND name NOT GLOB 'sqlite_autoindex_*'";
+             AND name NOT GLOB 'sqlite_autoindex_*' \
+             AND name <> 'problems_by_scope'";
 
     // Prove the assertion below is not vacuous: the source really does
     // carry named indexes and a trigger for the mirror to drop.
@@ -231,6 +254,72 @@ async fn indexes_and_triggers_are_not_mirrored() -> Result<()> {
         "the mirror keeps tables only — see lib.rs §What generic costs"
     );
     pool.close().await;
+    Ok(())
+}
+
+const BY_FILE_FORMAT: MirrorIndex = MirrorIndex {
+    name: "adobe_images_by_file_format",
+    table: "Adobe_images",
+    columns: &["fileFormat"],
+    unique: false,
+};
+
+/// An index a provider names is made on its table, and made again by
+/// the next run, which refills the table; a read by its column uses it.
+#[tokio::test]
+async fn an_index_a_provider_names_is_made_each_run() -> Result<()> {
+    let f = Fixture::new();
+    let with_index = || MirrorOptions {
+        indexes: &[BY_FILE_FORMAT],
+        ..f.options()
+    };
+    let plan = "EXPLAIN QUERY PLAN SELECT id_local FROM Adobe_images WHERE fileFormat = 'RAW'";
+    for run in ["first", "second"] {
+        if run == "second" {
+            f.edit_catalog(&[
+                "UPDATE Adobe_images SET rating = 1 WHERE id_global = 'IMAGE-0102-DATA'",
+            ])
+            .await?;
+        }
+        f.ingest_with(with_index()).await?;
+        let pool = f.mirror_pool().await?;
+        let held = scalar_i64(
+            &pool,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+             AND name = 'adobe_images_by_file_format'",
+        )
+        .await;
+        let steps: Vec<(i64, i64, i64, String)> = Sql::dynamic(test_sql_id!(), plan)
+            .query_as()
+            .fetch_all(&pool)
+            .await?;
+        pool.close().await;
+        assert_eq!(held, 1, "{run} run");
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.3.contains("adobe_images_by_file_format")),
+            "{run} run: {steps:?}"
+        );
+    }
+    Ok(())
+}
+
+/// An index over a column the mirror leaves out cannot be made, and the
+/// run says which.
+#[tokio::test]
+async fn an_index_over_a_column_left_out_is_refused() -> Result<()> {
+    let f = Fixture::new();
+    let opts = MirrorOptions {
+        exclude_columns: vec!["Adobe_images.fileFormat".to_string()],
+        indexes: &[BY_FILE_FORMAT],
+        ..f.options()
+    };
+    let err = f.ingest_with(opts).await.expect_err("refused");
+    assert!(
+        format!("{err:#}").contains("names column \"fileFormat\""),
+        "{err:#}"
+    );
     Ok(())
 }
 
@@ -270,9 +359,10 @@ async fn large_values_round_trip_byte_for_byte() -> Result<()> {
     f.ingest().await?;
 
     let src = mirror::open_sqlite(&f.catalog, false).await?;
-    let want: Vec<(String, String)> = sqlx::query(
-        "SELECT id_global, hex(xmp) AS h FROM Adobe_AdditionalMetadata ORDER BY id_global",
+    let want: Vec<(String, String)> = test_sql!(
+        "SELECT id_global, hex(xmp) AS h FROM Adobe_AdditionalMetadata ORDER BY id_global"
     )
+    .query()
     .fetch_all(&src)
     .await?
     .iter()
@@ -281,9 +371,10 @@ async fn large_values_round_trip_byte_for_byte() -> Result<()> {
     src.close().await;
 
     let pool = f.mirror_pool().await?;
-    let got: Vec<(String, String)> = sqlx::query(
-        "SELECT id_global, hex(xmp) AS h FROM Adobe_AdditionalMetadata ORDER BY id_global",
+    let got: Vec<(String, String)> = test_sql!(
+        "SELECT id_global, hex(xmp) AS h FROM Adobe_AdditionalMetadata ORDER BY id_global"
     )
+    .query()
     .fetch_all(&pool)
     .await?
     .iter()
@@ -330,14 +421,11 @@ async fn unchanged_source_produces_no_commit() -> Result<()> {
     let (stats, second) = f.ingest().await?;
     assert!(stats.rows > 0, "the run really did rewrite every row");
     assert_eq!(stats.stale_tables_dropped, 0);
-    // Note what this covers, now that every run drops and recreates
-    // every table: it is not only "no row changed" but "no *schema*
-    // changed either". A `CREATE TABLE` that differed in any way from
-    // the one at HEAD — a stray NOT NULL, a type that didn't round-trip
-    // — would dirty the tree and force a commit here. The earlier
-    // shape-comparing design needed a separate assertion for that, and
-    // still shipped a bug where ten of a real catalog's 133 tables
-    // rebuilt on every run.
+    // Every run drops and recreates every table, so this covers not
+    // only "no row changed" but "no *schema* changed either". A
+    // `CREATE TABLE` that differed in any way from the one at HEAD — a
+    // stray NOT NULL, a type that didn't round-trip — would dirty the
+    // tree and force a commit here.
     assert_eq!(
         second, None,
         "an unchanged catalog must not produce a commit — that is the deduplication"
@@ -501,10 +589,11 @@ async fn history_is_preserved_across_runs() -> Result<()> {
     }
 
     // The edited row's every prior value is still readable.
-    let ratings = sqlx::query(
+    let ratings = test_sql!(
         "SELECT rating FROM dolt_history_Adobe_images \
-         WHERE id_global = 'IMAGE-0102-DATA' ORDER BY rating",
+         WHERE id_global = 'IMAGE-0102-DATA' ORDER BY rating"
     )
+    .query()
     .fetch_all(&pool)
     .await?;
     let ratings: Vec<i64> = ratings.iter().map(|r| r.get::<i64, _>("rating")).collect();
@@ -544,8 +633,8 @@ async fn stable_key_is_used_where_available_and_declared_key_elsewhere() -> Resu
     let f = Fixture::new();
     let stats = f.ingest().await?.0;
     assert_eq!(
-        stats.tables_restably_keyed, 5,
-        "the five tables with id_global"
+        stats.tables_restably_keyed, 6,
+        "the six tables with id_global"
     );
 
     let pool = f.mirror_pool().await?;
@@ -563,7 +652,8 @@ async fn stable_key_is_used_where_available_and_declared_key_elsewhere() -> Resu
 }
 
 async fn mirror_key(pool: &SqlitePool, table: &str) -> Vec<String> {
-    sqlx::query_scalar("SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk")
+    test_sql!("SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk")
+        .query_scalar()
         .bind(table)
         .fetch_all(pool)
         .await
@@ -763,17 +853,27 @@ async fn table_filters_select_what_is_mirrored() -> Result<()> {
     opts.include_tables = vec!["Ag*".to_string()];
     opts.exclude_tables = vec!["*Oz*".to_string()];
     let (stats, _) = f.ingest_with(opts).await?;
-    assert_eq!(stats.tables, 6, "the six Ag* tables that aren't Oz");
+    let ag_not_oz: Vec<&str> = CATALOG_TABLES
+        .iter()
+        .copied()
+        .filter(|t| t.starts_with("Ag") && !t.contains("Oz"))
+        .collect();
+    assert_eq!(
+        stats.tables,
+        ag_not_oz.len(),
+        "the Ag* tables that aren't Oz"
+    );
 
     let pool = f.mirror_pool().await?;
-    let mut names: Vec<String> = sqlx::query(
+    let mut names: Vec<String> = test_sql!(
         // `sqlite_%` is SQLite's internal `sqlite_sequence`, which the
         // AUTOINCREMENT in the store's bookkeeping brings along; the
         // store's own tables (`doltlite_raw::SHARED_TABLES`) are
         // filtered below. Neither is mirrored content.
         "SELECT name FROM sqlite_master WHERE type = 'table' \
-         AND name NOT LIKE 'sqlite_%' ORDER BY name",
+         AND name NOT LIKE 'sqlite_%' ORDER BY name"
     )
+    .query()
     .fetch_all(&pool)
     .await?
     .iter()
@@ -781,17 +881,7 @@ async fn table_filters_select_what_is_mirrored() -> Result<()> {
     .filter(|n| !datalib_etl::doltlite_raw::SHARED_TABLES.contains(&n.as_str()))
     .collect();
     names.sort();
-    assert_eq!(
-        names,
-        vec![
-            "AgLibraryFile",
-            "AgLibraryFolder",
-            "AgLibraryImageChangeCounter",
-            "AgLibraryKeyword",
-            "AgLibraryKeywordImage",
-            "AgMetadataSearchIndex",
-        ]
-    );
+    assert_eq!(names, ag_not_oz);
     pool.close().await;
     Ok(())
 }
@@ -880,7 +970,7 @@ async fn source_dropping_a_column_is_mirrored() -> Result<()> {
     assert!(cols.contains(&"pathFromRoot".to_string()));
     assert_eq!(
         scalar_i64(&pool, "SELECT COUNT(*) FROM AgLibraryFolder").await,
-        2,
+        3,
         "the rows are re-copied under the new shape"
     );
     pool.close().await;
@@ -995,18 +1085,21 @@ async fn a_dropped_columns_values_survive_at_their_commit() -> Result<()> {
     // statements must run on one connection: doltlite's active branch is
     // per-connection.
     let mut conn = pool.acquire().await?;
-    sqlx::query("SELECT dolt_branch(?, ?)")
+    test_sql!("SELECT dolt_branch(?, ?)")
+        .query()
         .bind("before_drop")
         .bind(&before)
         .execute(&mut *conn)
         .await?;
-    sqlx::query("SELECT dolt_checkout(?)")
+    test_sql!("SELECT dolt_checkout(?)")
+        .query()
         .bind("before_drop")
         .execute(&mut *conn)
         .await?;
-    let recovered: i64 = sqlx::query(
-        "SELECT parentId FROM AgLibraryFolder WHERE id_global = 'FOLDER-0002-TENFORWARD'",
+    let recovered: i64 = test_sql!(
+        "SELECT parentId FROM AgLibraryFolder WHERE id_global = 'FOLDER-0002-TENFORWARD'"
     )
+    .query()
     .fetch_one(&mut *conn)
     .await
     .expect("the dropped column reads back on the pre-drop branch")
@@ -1015,7 +1108,8 @@ async fn a_dropped_columns_values_survive_at_their_commit() -> Result<()> {
 
     // Leave the connection on `main` so the pool isn't handed back
     // pointing at the recovery branch.
-    sqlx::query("SELECT dolt_checkout(?)")
+    test_sql!("SELECT dolt_checkout(?)")
+        .query()
         .bind("main")
         .execute(&mut *conn)
         .await?;
@@ -1149,7 +1243,8 @@ async fn column_defaults_are_not_mirrored_and_the_rows_still_land() -> Result<()
 /// The tables a mirror holds of its source, sorted: not the store's own.
 async fn mirrored_tables(pool: &SqlitePool) -> Result<Vec<String>> {
     let names: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        test_sql!("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .query_scalar()
             .fetch_all(pool)
             .await?;
     Ok(names
@@ -1212,17 +1307,78 @@ async fn nothing_to_mirror_is_a_problem_inside_a_collector() -> Result<()> {
     std::fs::write(&f.catalog, b"")?;
     let pool = mirror::open_mirror(&f.mirror).await?;
     let stop = datalib_etl::stop::StopFlag::new();
-    let ran = datalib_etl::run_problems::collecting(&pool, &stop, |found| {
-        let (pool, opts) = (pool.clone(), f.options());
-        async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
-    })
+    let ran = datalib_etl::run_problems::collecting(
+        &pool,
+        &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| {
+            let (pool, opts) = (pool.clone(), f.options());
+            async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
+        },
+    )
     .await?;
     assert!(ran.is_none());
     assert_eq!(mirrored_tables(&pool).await?, CATALOG_TABLES);
-    let keys: Vec<String> = sqlx::query_scalar("SELECT scope_key FROM problems")
+    let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems")
+        .query_scalar()
         .fetch_all(&pool)
         .await?;
     assert_eq!(keys, ["phase:source"]);
+    pool.close().await;
+    Ok(())
+}
+
+/// A source table named like the store's own `problems` failed the step
+/// with nothing in the problems table, for every source but the two that
+/// caught every error themselves. The same source without it mirrors
+/// and says nothing.
+#[tokio::test]
+async fn a_colliding_table_is_a_problem_inside_a_collector() -> Result<()> {
+    let f = Fixture::new();
+    f.ingest().await?;
+    let pool = mirror::open_mirror(&f.mirror).await?;
+    let stop = datalib_etl::stop::StopFlag::new();
+    let ran = datalib_etl::run_problems::collecting(
+        &pool,
+        &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| {
+            let (pool, opts) = (pool.clone(), f.options());
+            async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
+        },
+    )
+    .await?;
+    assert!(ran.is_some(), "a clean source mirrors");
+    let clean: i64 = test_sql!("SELECT COUNT(*) FROM problems")
+        .query_scalar()
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(clean, 0);
+    pool.close().await;
+
+    f.edit_catalog(&["CREATE TABLE Problems (id INTEGER PRIMARY KEY, what TEXT)"])
+        .await?;
+    let pool = mirror::open_mirror(&f.mirror).await?;
+    let stop = datalib_etl::stop::StopFlag::new();
+    let ran = datalib_etl::run_problems::collecting(
+        &pool,
+        &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| {
+            let (pool, opts) = (pool.clone(), f.options());
+            async move { mirror::run_or_report(&pool, &opts, &Progress::noop(), &found).await }
+        },
+    )
+    .await?;
+    assert!(ran.is_none());
+    assert_eq!(mirrored_tables(&pool).await?, CATALOG_TABLES);
+    let rows: Vec<(String, String)> = test_sql!("SELECT scope_key, sample FROM problems")
+        .query_as()
+        .fetch_all(&pool)
+        .await?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "phase:source");
+    assert!(rows[0].1.contains("\"Problems\""), "{}", rows[0].1);
     pool.close().await;
     Ok(())
 }

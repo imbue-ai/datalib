@@ -12,16 +12,33 @@ use crate::source_type::SourceType;
 /// named, else the one the params hold, else the source's only live one.
 /// A source with several live ways in and none named is refused, naming
 /// them.
+/// The ways in a probe can ask through: the ones that reach a service.
+pub fn live_methods(source_type: SourceType) -> Vec<&'static str> {
+    crate::methods::ingest_methods(source_type)
+        .iter()
+        .filter(|m| m.reach == Reach::Origin)
+        .map(|m| m.path)
+        .collect()
+}
+
+/// The probe command a page prints for `source_type`, naming `--method`
+/// where [`with_method`] would refuse a probe without one.
+pub fn probe_command(source_type: SourceType) -> String {
+    match live_methods(source_type).as_slice() {
+        live @ [_, _, ..] => format!(
+            "datalib-step probe {source_type} --method <{}>",
+            live.join("|")
+        ),
+        _ => format!("datalib-step probe {source_type}"),
+    }
+}
+
 pub fn with_method(
     source_type: SourceType,
     params: &serde_json::Value,
     method: Option<&str>,
 ) -> Result<serde_json::Value> {
-    let live: Vec<&str> = crate::methods::ingest_methods(source_type)
-        .iter()
-        .filter(|m| m.reach == Reach::Origin)
-        .map(|m| m.path)
-        .collect();
+    let live = live_methods(source_type);
     let held: Vec<&str> = crate::methods::held(params, crate::methods::ingest_methods(source_type))
         .iter()
         .filter(|m| m.reach == Reach::Origin)
@@ -39,7 +56,7 @@ pub fn with_method(
             named(&live)
         ),
         (Some(m), [h], _) if *h != m => {
-            anyhow::bail!("`--method {m}`, but the params file selects `{h}`; name one of them")
+            anyhow::bail!("`--method {m}`, but the params select `{h}`; name one of them")
         }
         (Some(m), _, _) => m,
         (None, [_, ..], _) => return Ok(params.clone()),
@@ -113,6 +130,20 @@ pub async fn run(
             let report = datalib_etl_slack::probe::probe(&config, ask, progress).await?;
             Ok(serde_json::to_value(report)?)
         }
+        SourceType::Discord => {
+            let config: datalib_etl_discord_config::DiscordConfig =
+                serde_json::from_value(params.clone())
+                    .context("parse the params as a discord download config")?;
+            let report = datalib_etl_discord::probe::probe(&config, ask, progress).await?;
+            Ok(serde_json::to_value(report)?)
+        }
+        SourceType::GoogleChat => {
+            let config: datalib_etl_google_chat_config::GoogleChatConfig =
+                serde_json::from_value(params.clone())
+                    .context("parse the params as a google_chat download config")?;
+            let report = datalib_etl_google_chat::probe::probe(&config, ask, progress).await?;
+            Ok(serde_json::to_value(report)?)
+        }
         SourceType::Garmin => {
             let config: datalib_etl_garmin_config::GarminConfig =
                 serde_json::from_value(params.clone())
@@ -141,10 +172,26 @@ pub async fn run(
             let report = datalib_etl_todoist::probe::probe(&config, ask).await?;
             Ok(serde_json::to_value(report)?)
         }
+        SourceType::Granola => {
+            let config: datalib_etl_granola_config::GranolaConfig =
+                serde_json::from_value(params.clone())
+                    .context("parse the params as a granola download config")?;
+            let report = datalib_etl_granola::probe::probe(&config, ask).await?;
+            Ok(serde_json::to_value(report)?)
+        }
+        SourceType::Github => {
+            let config: datalib_etl_github_config::GithubConfig =
+                serde_json::from_value(params.clone())
+                    .context("parse the params as a github download config")?;
+            let report = datalib_etl_github::probe::probe(&config, ask).await?;
+            Ok(serde_json::to_value(report)?)
+        }
         other => anyhow::bail!(
             "no probe for source type `{other}`. Probing means asking a live service what an \
              account can reach; only `calendar`, `contacts`, `email`, `claude`, `chatgpt`, \
-             `garmin`, `linear`, `notion`, `slack` and `todoist` implement it so far."
+             `discord`, `garmin`, `github`, `google_chat`, `granola`, `linear`, `notion`, `slack` and \
+             `todoist` implement \
+             it so far."
         ),
     }
 }
@@ -163,17 +210,13 @@ fn one_attempt() -> std::sync::Arc<datalib_etl_web::retry::RetryGuard> {
     )
 }
 
-/// The `probe` subcommand end to end: read the params file, run the
-/// provider's probe, and write the answer where the caller reads it —
-/// the report on stdout, or on failure `{"failure": {issue, detail}}`
-/// there and the error chain on stderr. Never returns.
+/// The `probe` subcommand end to end: read the params from
+/// `DATALIB_DAG_PARAMS`, run the provider's probe, and write the answer
+/// where the caller reads it — the report on stdout, or on failure
+/// `{"failure": {issue, detail}}` there and the error chain on stderr.
+/// Never returns.
 #[allow(clippy::disallowed_macros)]
-pub async fn run_cli(
-    source_type: &str,
-    method: Option<&str>,
-    list: Option<&str>,
-    params_file: Option<&std::path::Path>,
-) -> ! {
+pub async fn run_cli(source_type: &str, method: Option<&str>, list: Option<&str>) -> ! {
     let report = async {
         let source_type = SourceType::parse(source_type).ok_or_else(|| {
             anyhow::anyhow!(
@@ -187,11 +230,7 @@ pub async fn run_cli(
                 anyhow::anyhow!("no list called {name:?} — a probe lists one of a picker's lists")
             })?),
         };
-        let params = with_method(
-            source_type,
-            &crate::source::read_params(params_file)?,
-            method,
-        )?;
+        let params = with_method(source_type, &crate::source::params_from_env()?, method)?;
         let progress = |p: datalib_probe::ProbeProgress| eprintln!("{}", p.line());
         datalib_etl_web::retry::scope(one_attempt(), run(source_type, &params, ask, &progress))
             .await
@@ -245,9 +284,9 @@ mod tests {
         );
     }
 
-    /// What the params file says stands; `--method` only adds a table.
+    /// What the params say stands; `--method` only adds a table.
     #[test]
-    fn the_params_file_keeps_its_settings() {
+    fn the_params_keep_their_settings() {
         let params = json!({ "gmail": { "user_id": "me" }, "only_extract_labels": ["Inbox"] });
         assert_eq!(
             with_method(SourceType::Email, &params, None).unwrap(),
@@ -260,7 +299,7 @@ mod tests {
         let err = with_method(SourceType::Email, &params, Some("jmap"))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("selects `gmail`"), "{err}");
+        assert!(err.contains("select `gmail`"), "{err}");
     }
 
     /// A file-reading way in has no connection to test.

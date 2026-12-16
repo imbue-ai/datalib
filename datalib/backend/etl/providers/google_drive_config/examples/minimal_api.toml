@@ -1,22 +1,23 @@
 # A backup of a Google account's Docs, Sheets and Slides, signed in through
-# four latchkey services as the same account: `latchkey auth browser
-# google-drive`, then the same for google-docs, google-sheets and google-slides.
+# four latchkey services as the same account: google-drive, google-docs,
+# google-sheets and google-slides.
 [[groups]]
 id = "google_drive"
 name = "Google Drive"
 type = "google_drive"
 
 [[steps]]
-group = "google_drive"
-function = "ingest"
-command = "datalib-step"
+id = "google_drive/ingest"
+command = "datalib-step run ingest google_drive"
+network = "any"
 
 [steps.params.api]
 
-# Each Doc as one document, its comment threads folded in; Sheets and
-# Slides are kept but not rendered yet.
+# Each Doc, Sheet and Slides deck as one document, its comment threads
+# folded in.
 [[steps]]
-group = "google_drive"
-function = "render_markdown"
-command = "datalib-step"
+id = "google_drive/render_markdown"
+command = "datalib-step run render_markdown google_drive"
+network = "any"
 inputs = ["google_drive/ingest"]
+reads = "pinned"

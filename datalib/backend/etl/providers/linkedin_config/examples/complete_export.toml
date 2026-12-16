@@ -1,35 +1,33 @@
 # LinkedIn's "Get a copy of your data" export, unzipped, with every option
-# set, and searchable. Render emits the message threads and your
-# connections as contacts. Unzip each newer export over the folder.
+# set, and searchable. Render emits the message threads, your posts and
+# comments, your skills, and your connections as contacts. Unzip each
+# newer export over the folder.
 [[groups]]
 id = "linkedin"
 name = "LinkedIn"
 type = "linkedin"
 
 [[steps]]
-group = "linkedin"
-function = "ingest"
-command = "datalib-step"
+id = "linkedin/ingest"
+command = "datalib-step run ingest linkedin"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
 
 [[steps]]
-group = "linkedin"
-function = "render_markdown"
-command = "datalib-step"
+id = "linkedin/render_markdown"
+command = "datalib-step run render_markdown linkedin"
+network = "any"
 inputs = ["linkedin/ingest"]
+reads = "pinned"
 
-# Free-text search: keyword (BM25), then embeddings for search by meaning.
-# Add both to `unified_document_index/qmd_aggregator`'s inputs.
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
 [[steps]]
-group = "linkedin"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["linkedin/render_markdown"]
-
-[[steps]]
-group = "linkedin"
-function = "embed"
-command = "datalib-step"
-inputs = ["linkedin/keyword_index"]
+id = "linkedin/embed"
+command = "datalib-step run embed linkedin"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

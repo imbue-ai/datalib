@@ -5,6 +5,7 @@ use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
 
 use datalib_etl::bulk::BulkUpsertable;
+use datalib_etl::doltlite_raw::{self as dr, Migration};
 
 use super::kind::{Container, MediaClass};
 use super::meta::{AudioMeta, VisualMeta};
@@ -12,6 +13,33 @@ use super::meta::{AudioMeta, VisualMeta};
 /// Path-keyed tables, reconciled at the **end** of a scan rather than
 /// truncated at the start.
 pub const DATA_TABLES: &[&str] = &["media_files", "media_playlists", "media_playlist_entries"];
+
+/// The raw store's migration ladder (etl/README.md §"The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "media_items.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "media_items",
+                &[("size", "size_bytes")],
+            ))
+        },
+    },
+    Migration {
+        version: 2,
+        name: "media_scan_meta.abs_root is root: it is the folder as the config names it, often relative",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "media_scan_meta",
+                &[("abs_root", "root")],
+            ))
+        },
+    },
+];
 
 /// All tables, for DDL.
 pub const ALL_TABLES: &[&str] = &[
@@ -26,7 +54,7 @@ pub const ALL_TABLES: &[&str] = &[
 
 pub const MEDIA_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS media_items (
     blake3          TEXT PRIMARY KEY,
-    size            INTEGER NOT NULL,
+    size_bytes      INTEGER NOT NULL,
     media_class     TEXT NOT NULL,
     container       TEXT NOT NULL,
     codec           TEXT NULL,
@@ -39,7 +67,7 @@ pub const MEDIA_ITEMS_INDEXES: &[&str] = &[
     // The query the column exists for: every file that is the same
     // recording or the same exposure, regardless of how it was tagged.
     // A point lookup against a column with no other access path, at
-    // item scale rather than fsindex scale, so the index earns its
+    // item scale rather than file_inventory scale, so the index earns its
     // keep.
     "CREATE INDEX IF NOT EXISTS idx_media_items_payload \
      ON media_items (payload_blake3)",
@@ -150,10 +178,10 @@ pub const MEDIA_PLAYLIST_ENTRIES_INDEXES: &[&str] = &[
 /// Where the scan actually ran.
 pub const MEDIA_SCAN_META_DDL: &str = "CREATE TABLE IF NOT EXISTS media_scan_meta (
     id           TEXT PRIMARY KEY,
-    abs_root     TEXT NOT NULL
+    root     TEXT NOT NULL
 )";
 
-/// The tables written through the paired sidecar: when a row was last
+/// The tables written through the paired sidecar: when a row was first
 /// written is `<table>_bookkeeping.fetched_at_utc`, not a column of the
 /// row, so a scan that finds nothing changed changes no content row.
 /// For the content-keyed `media_items` that stamp is when the item was
@@ -199,7 +227,7 @@ pub fn full_ddl() -> Vec<String> {
 pub struct MediaItemRow {
     /// Lowercase hex blake3 of the file bytes. The item's identity.
     pub blake3: String,
-    pub size: i64,
+    pub size_bytes: i64,
     pub media_class: MediaClass,
     pub container: Container,
     pub codec: Option<String>,
@@ -224,7 +252,7 @@ impl BulkUpsertable for MediaItemRow {
     // ad-hoc query and join against `media_files.blake3`.
     const ID_COLUMN: &'static str = "blake3";
     const TYPED_COLUMNS: &'static [&'static str] = &[
-        "size",
+        "size_bytes",
         "media_class",
         "container",
         "codec",
@@ -243,7 +271,7 @@ impl BulkUpsertable for MediaItemRow {
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
         q.bind(&self.blake3)
-            .bind(self.size)
+            .bind(self.size_bytes)
             .bind(self.media_class.as_str())
             .bind(self.container.as_str())
             .bind(self.codec.as_deref())
@@ -493,12 +521,12 @@ impl BulkUpsertable for MediaPlaylistEntryRow {
 pub struct MediaScanMetaRow {
     /// The source name from config (`tng_media`), not the path.
     pub id: String,
-    pub abs_root: String,
+    pub root: String,
 }
 
 impl BulkUpsertable for MediaScanMetaRow {
     const TABLE: &'static str = "media_scan_meta";
-    const TYPED_COLUMNS: &'static [&'static str] = &["abs_root"];
+    const TYPED_COLUMNS: &'static [&'static str] = &["root"];
     const PAYLOAD_COLUMN: Option<&'static str> = None;
 
     fn id(&self) -> &str {
@@ -509,7 +537,7 @@ impl BulkUpsertable for MediaScanMetaRow {
         &'q self,
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
-        q.bind(&self.id).bind(&self.abs_root)
+        q.bind(&self.id).bind(&self.root)
     }
 }
 

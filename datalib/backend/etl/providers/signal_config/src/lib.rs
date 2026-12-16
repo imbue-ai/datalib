@@ -1,6 +1,6 @@
-//! Provider-owned config schema for the `signal` source (Program A
-//! goal #1). Schema-only (serde + anyhow), so the orchestrator can name
-//! `SignalConfig` without linking the provider.
+//! Provider-owned config schema for the `signal` source. Schema-only
+//! (serde + anyhow), so `datalib-step` can name `SignalConfig`
+//! without linking the provider.
 
 use std::path::PathBuf;
 
@@ -27,8 +27,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SignalConfig {
-    /// Shared per-source envelope (paths + cross-source tunables), resolved by
-    /// the orchestrator's `normalize()`.
+    /// Settings every download takes: the attachment size limit, when
+    /// to give up, the JSONL tape, and whether to download at all.
     #[serde(default)]
     pub common: SourceCommon,
     #[serde(default)]
@@ -43,16 +43,12 @@ impl SignalConfig {
 
 /// Params for the signal **render** step. Split from [`SignalConfig`]
 /// (the download-step params) so each step's params carry only what
-/// that wave reads.
+/// that step reads.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SignalRenderConfig {
     #[serde(default)]
     pub common: RenderCommon,
-    /// How much time each rendered document spans — `month` (default),
-    /// `day`, `year`, or `all`. Every chat source offers the same choice.
-    #[serde(default)]
-    pub period: Option<String>,
 }
 
 /// The `backup` table. The extractor reads every `signal-backup-*`
@@ -72,13 +68,6 @@ pub struct SignalSync {
     /// Name a different one per source to keep two accounts' passphrases apart.
     #[serde(default)]
     pub aep_env_var: Option<String>,
-    /// Where `period` used to go. It now belongs on the render step's
-    /// params; an older config that still sets it here loads, and the
-    /// ingest step refuses it with a pointer to the render step. Out of
-    /// the schema, so `datalib-step help` does not offer it.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub period: Option<String>,
 }
 
 impl SignalSync {

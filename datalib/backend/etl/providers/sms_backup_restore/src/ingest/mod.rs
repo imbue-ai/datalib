@@ -4,35 +4,39 @@ pub mod parse;
 pub mod schema_raw;
 
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::download_problems::RunProblem;
 use datalib_etl::progress::Progress;
 use datalib_etl::prune;
+use datalib_etl::read_marks::{self, ReadMarkRow};
 use datalib_etl::run_problems::{self, RunProblems};
+use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
-use datalib_etl_files::fsscan;
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_etl_files::fswalk;
+use datalib_problems::{Outcome, Problem, Reason, Severity};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use serde_json::json;
 use sqlx::{Sqlite, Transaction};
-use tracing::warn;
 
 use self::parse::{CallRecord, MmsRecord, RootKind, SmsRecord};
-use self::schema_raw::{full_ddl, ns_id, sha8, SmsAttachmentRow, SmsCallRow, SmsMessageRow};
+use self::schema_raw::{
+    full_ddl, hash8, ns_id, SmsAttachmentRow, SmsCallRow, SmsMessageRow, LADDER,
+};
+use datalib_sql::sql;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
 const SCOPE: &str = "sms_backup_restore/xml";
 
-datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -49,6 +53,8 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -68,19 +74,25 @@ pub struct FetchSummary {
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_backups(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_backups(opts, found)).await
 }
 
 async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
 
     // One scan answers what `.xml` files are there and which have
-    // changed since the last pass — walk, hash, and the decision not
+    // changed since the last run — walk, hash, and the decision not
     // to re-hash what the host cache can vouch for, all in the utility.
-    let scan = fsscan::scan(
+    let scan = file_changes_scan::scan(
         &opts.cache,
         &opts.input_path,
-        &fsscan::ScanOptions::default(),
+        &file_changes_scan::ScanOptions {
+            // An export can be made by anyone (`etl/files/README.md`).
+            links: fswalk::Links::Refused,
+            progress: opts.progress.clone(),
+            ..Default::default()
+        },
         |p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xml")),
     )
     .await?;
@@ -91,16 +103,17 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     let read_all = changes.may_have_dropped_records()
         || changes.needs_reading().count() == scan.files.len()
         || an_mms_lacks_its_addrs(db.pool()).await?;
-    let to_read: Vec<&fsscan::ScannedFile> = if read_all {
+    let to_read: Vec<&file_changes_scan::ScannedFile> = if read_all {
         scan.files.iter().collect()
     } else {
         changes.needs_reading().collect()
     };
 
     let mut message_rows: Vec<SmsMessageRow> = Vec::new();
+    let mut reads: Vec<Read> = Vec::new();
     let mut call_rows: Vec<SmsCallRow> = Vec::new();
     let mut acc = CasEdgeAccumulator::new();
-    let mut done: Vec<&fsscan::ScannedFile> = Vec::new();
+    let mut done: Vec<&file_changes_scan::ScannedFile> = Vec::new();
     let mut summary = FetchSummary::default();
     // Files that would not open. They are left unstamped, so the next run
     // reads them again.
@@ -108,8 +121,11 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     // Files that opened and would not parse. Reading them again gets the
     // same answer, so they are stamped with their problem and read again
     // only once they change.
-    let mut unparsed: Vec<(&fsscan::ScannedFile, String)> = Vec::new();
+    let mut unparsed: Vec<(&file_changes_scan::ScannedFile, String)> = Vec::new();
+    // XML that is not an export: stamped with its problem the same way.
+    let mut foreign: Vec<&file_changes_scan::ScannedFile> = Vec::new();
 
+    let mut parts_without_data: HashMap<&str, usize> = HashMap::new();
     for f in to_read {
         let path = &f.path;
         let xml = match std::fs::read_to_string(path) {
@@ -123,15 +139,27 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
                 continue;
             }
         };
-        match parse::detect_root(&xml) {
-            Ok(RootKind::Smses) => match parse::parse_smses(&xml) {
+        // The parsers read whatever the file holds, so a panic in one is
+        // this file's failure, not the run's.
+        let smses = || run_problems::catching_panics(|| parse::parse_smses(&xml));
+        let calls = || run_problems::catching_panics(|| parse::parse_calls(&xml));
+        match run_problems::catching_panics(|| parse::detect_root(&xml)) {
+            Ok(RootKind::Smses) => match smses() {
                 Ok((smses, mmses)) => {
                     for s in smses {
-                        ingest_sms(&s, &mut message_rows);
+                        ingest_sms(&s, &mut message_rows, &mut reads);
                         summary.sms += 1;
                     }
                     for m in mmses {
-                        ingest_mms(&m, &mut message_rows, &mut acc, &mut summary.attachments);
+                        *parts_without_data.entry(f.rel.as_str()).or_default() +=
+                            m.parts_without_data;
+                        ingest_mms(
+                            &m,
+                            &mut message_rows,
+                            &mut reads,
+                            &mut acc,
+                            &mut summary.attachments,
+                        );
                         summary.mms += 1;
                     }
                     done.push(f);
@@ -142,7 +170,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
                     summary.parse_errors += 1;
                 }
             },
-            Ok(RootKind::Calls) => match parse::parse_calls(&xml) {
+            Ok(RootKind::Calls) => match calls() {
                 Ok(calls) => {
                     for c in calls {
                         ingest_call(&c, &mut call_rows);
@@ -156,12 +184,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
                     summary.parse_errors += 1;
                 }
             },
-            // Stamped, so it is not read again until it changes.
-            Ok(RootKind::Other) => {
-                warn!(event = "sms_unknown_xml", path = %path.display(),
-                      "not an <smses>/<calls> export; skipping");
-                done.push(f);
-            }
+            Ok(RootKind::Other) => foreign.push(f),
             Err(e) => {
                 unparsed.push((f, format!("{e:#}")));
                 summary.parse_errors += 1;
@@ -188,11 +211,12 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
 
     // The attachments land before the files that name them are stamped:
     // a flush that fails leaves the files to be read again.
-    acc.flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
+    let now = found.now().clone();
+    acc.flush(db.pool(), db.cas(), &now, |owning, ref_id, blake3| {
         SmsAttachmentRow {
             id: SmsAttachmentRow::pk_recipe(owning, ref_id),
-            message_id: owning.to_string(),
-            ref_name: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     })
@@ -200,7 +224,6 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
 
     // The prune lands with the stamps: a stamp that committed without it
     // would tell the next run the rewritten file was already dealt with.
-    let now = IsoOffsetTimestamp::now_local();
     let mut tx = db
         .pool()
         .begin()
@@ -208,11 +231,36 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         .context("begin sms_backup_restore tx")?;
     bulk_upsert_in_tx(&mut tx, &message_rows, &now).await?;
     bulk_upsert_in_tx(&mut tx, &call_rows, &now).await?;
+    let (marks, unknown) = last_word_on_each(&reads);
+    read_marks::write(&mut tx, &marks).await?;
+    read_marks::delete(&mut tx, &unknown).await?;
     for f in done
         .iter()
         .filter(|f| deletes || !rewritten.contains(f.rel.as_str()))
     {
-        file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+        // One row a file: a backup taken without media is missing every part.
+        match parts_without_data.get(f.rel.as_str()) {
+            Some(&n) if n > 0 => {
+                let problem = Problem::explained(
+                    Reason::DeliberateLoss,
+                    None,
+                    &format!(
+                        "{n} MMS part(s) hold no data, as in a backup taken without media, so \
+                         they are not in the mirror"
+                    ),
+                )
+                .severity(Severity::Warning);
+                file_checkpoint::record_file_with_problem(
+                    &mut tx,
+                    SCOPE,
+                    f,
+                    Some((Outcome::Nulled, problem)),
+                    &now,
+                )
+                .await?;
+            }
+            _ => file_checkpoint::record_file(&mut tx, SCOPE, f, &now).await?,
+        }
     }
     for (f, why) in &unparsed {
         let problem = Problem::record(
@@ -224,6 +272,22 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             SCOPE,
             f,
             Some((Outcome::Dropped, problem)),
+            &now,
+        )
+        .await?;
+    }
+    for f in &foreign {
+        let problem = Problem::record(
+            Reason::Undeserializable,
+            "the file is XML but not an <smses> or <calls> export, so nothing in it was read",
+        )
+        .severity(Severity::Warning);
+        file_checkpoint::record_file_with_problem(
+            &mut tx,
+            SCOPE,
+            f,
+            Some((Outcome::Dropped, problem)),
+            &now,
         )
         .await?;
     }
@@ -232,7 +296,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         let gone = changes.gone();
         summary.files_removed = gone.len();
         for rel in gone {
-            file_checkpoint::forget_file(&mut tx, SCOPE, rel).await?;
+            file_checkpoint::delete_file_stamp(&mut tx, SCOPE, rel).await?;
         }
     }
     tx.commit().await.context("commit sms_backup_restore tx")?;
@@ -240,7 +304,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     scan.report_problems(&found, "files");
     let mut problems = unread;
     if !deletes && read_all && changes.walk_errors == 0 && changes.may_have_dropped_records() {
-        problems.push(fsscan::Scan::deletions_held_back(
+        problems.push(file_changes_scan::Scan::deletions_held_back(
             summary.parse_errors + scan.present_unread.len(),
         ));
     }
@@ -249,21 +313,23 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     Ok(summary)
 }
 
-/// Delete the messages and calls no file holds, with their attachment
-/// edges. Only right after reading every file. Returns how
-/// many records went.
 /// An MMS stored before its `addrs` were kept: every file is read again,
 /// once, so a root from before has them too.
 async fn an_mms_lacks_its_addrs(pool: &sqlx::SqlitePool) -> Result<bool> {
-    sqlx::query_scalar(
+    sql!(
+        "sms_backup_restore.find_mms_without_addrs",
         "SELECT EXISTS (SELECT 1 FROM sms_messages \
-         WHERE kind = 'mms' AND json_extract(payload, '$.addrs') IS NULL)",
+         WHERE kind = 'mms' AND json_extract(payload, '$.addrs') IS NULL)"
     )
+    .query_scalar()
     .fetch_one(pool)
     .await
     .context("look for an MMS stored without its addrs")
 }
 
+/// Delete the messages and calls no file holds, with their attachment
+/// edges and read marks. Only right after reading every file. Returns how
+/// many records went.
 async fn prune_unseen(
     tx: &mut Transaction<'_, Sqlite>,
     messages: &[SmsMessageRow],
@@ -274,9 +340,18 @@ async fn prune_unseen(
         .map(|r| r.id_and_payload.id.clone())
         .collect();
     let keep_calls: HashSet<String> = calls.iter().map(|r| r.id_and_payload.id.clone()).collect();
-    let gone_messages = prune::prune_scope_in_tx(tx, "sms_messages", &[], &keep_messages).await?;
-    prune::delete_owned_in_tx(tx, "sms_attachments", "message_id", &gone_messages).await?;
-    let gone_calls = prune::prune_scope_in_tx(tx, "sms_calls", &[], &keep_calls).await?;
+    let gone_messages =
+        prune::prune_scope_in_tx(tx, "sms_messages", prune::Scope::All, &keep_messages).await?;
+    prune::delete_owned_in_tx(
+        tx,
+        SmsAttachmentRow::TABLE,
+        SmsAttachmentRow::OWNED_BY,
+        &gone_messages,
+    )
+    .await?;
+    read_marks::delete(tx, &gone_messages).await?;
+    let gone_calls =
+        prune::prune_scope_in_tx(tx, "sms_calls", prune::Scope::All, &keep_calls).await?;
     prune::record(
         "sms_messages",
         keep_messages.len() + gone_messages.len(),
@@ -290,7 +365,32 @@ async fn prune_unseen(
     Ok(gone_messages.len() + gone_calls.len())
 }
 
-fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>) {
+/// What one backup file says of whether a message was read; `None` when
+/// it says nothing.
+type Read = (String, Option<bool>);
+
+/// The marks to write, and the ids whose marks to delete
+/// (`read_marks::delete`). A message the person sent has no mark, as in
+/// every other source: its read flag is `None`. A message is in several
+/// backups; the file read last has the last word, as it does on the
+/// message's row.
+fn last_word_on_each(reads: &[Read]) -> (Vec<ReadMarkRow>, Vec<String>) {
+    let last: std::collections::BTreeMap<&str, Option<bool>> = reads
+        .iter()
+        .map(|(id, read)| (id.as_str(), *read))
+        .collect();
+    let mut marks = Vec::new();
+    let mut unknown = Vec::new();
+    for (id, read) in last {
+        match read {
+            Some(read) => marks.push(ReadMarkRow::read(id, read)),
+            None => unknown.push(id.to_string()),
+        }
+    }
+    (marks, unknown)
+}
+
+fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>, reads: &mut Vec<Read>) {
     let tel = normalize_tel(&s.address);
     let display = conversation_display(&tel, s.contact_name.as_deref());
     let is_me = s.type_ == 2;
@@ -300,7 +400,7 @@ fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>) {
         "sms:{tel}:{}:{}:{}",
         s.date_ms,
         s.type_,
-        sha8(&s.body)
+        hash8(&s.body)
     ));
     let payload = json!({
         "id": id,
@@ -313,19 +413,19 @@ fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>) {
         "is_me": is_me,
         "address": s.address,
         "body": s.body,
-        "read": s.read,
         "date_sent": s.date_sent_ms,
         "readable_date": s.readable_date,
         "contact_name": s.contact_name,
         "attachments": Vec::<String>::new(),
     });
+    reads.push((id.clone(), s.read.filter(|_| !is_me)));
     rows.push(SmsMessageRow {
         id_and_payload: WirePayload {
             id,
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         kind: Some("sms".to_string()),
         box_kind: Some(box_kind.to_string()),
     });
@@ -334,6 +434,7 @@ fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>) {
 fn ingest_mms(
     m: &MmsRecord,
     rows: &mut Vec<SmsMessageRow>,
+    reads: &mut Vec<Read>,
     acc: &mut CasEdgeAccumulator,
     n_attachments: &mut usize,
 ) {
@@ -349,7 +450,7 @@ fn ingest_mms(
         .m_id
         .clone()
         .or_else(|| m.tr_id.clone())
-        .unwrap_or_else(|| sha8(&m.text));
+        .unwrap_or_else(|| hash8(&m.text));
     let id = ns_id(&format!("mms:{tel}:{}:{stable}", m.date_ms));
 
     let mut attachment_refs: Vec<String> = Vec::new();
@@ -391,7 +492,6 @@ fn ingest_mms(
         "text": m.text,
         "m_id": m.m_id,
         "tr_id": m.tr_id,
-        "read": m.read,
         "date_sent": m.date_sent_ms,
         "readable_date": m.readable_date,
         "contact_name": m.contact_name,
@@ -402,13 +502,14 @@ fn ingest_mms(
             .map(|a| json!({"address": a.address, "type": a.type_}))
             .collect::<Vec<_>>(),
     });
+    reads.push((id.clone(), m.read.filter(|_| !is_me)));
     rows.push(SmsMessageRow {
         id_and_payload: WirePayload {
             id,
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         kind: Some("mms".to_string()),
         box_kind: Some(box_kind.to_string()),
     });
@@ -442,7 +543,7 @@ fn ingest_call(c: &CallRecord, rows: &mut Vec<SmsCallRow>) {
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         call_type: Some(call_type.to_string()),
     });
 }
@@ -511,14 +612,10 @@ fn call_type_str(t: i64) -> &'static str {
 }
 
 fn ms_to_rfc3339(ms: i64) -> Option<String> {
-    use chrono::TimeZone;
     if ms <= 0 {
         return None;
     }
-    chrono::Utc
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
+    datalib_time::IsoOffsetTimestamp::from_unix_millis(ms).map(|t| t.to_rfc3339_millis())
 }
 
 #[cfg(test)]
@@ -546,6 +643,7 @@ mod tests {
                 ..Default::default()
             },
             &mut msgs,
+            &mut Vec::new(),
         );
         let mut calls = Vec::new();
         ingest_call(

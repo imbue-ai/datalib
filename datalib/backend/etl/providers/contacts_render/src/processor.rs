@@ -1,15 +1,18 @@
-//! The render wave for the contacts source: its planner and the
-//! [`RenderProcessor`] it plans.
+//! The render step's processor for the contacts source: its planner and
+//! the [`RenderProcessor`] it plans.
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_contacts::ingest;
 use datalib_etl_contacts_config::ContactsRenderConfig;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, NodeName, RenderCtx, RenderProcessor, SourceRender,
+};
+use datalib_schema::providers::Provider;
 use std::path::Path;
 
-/// Render wave: always present (renders whatever is in the raw store).
+/// Always planned: it renders whatever is in the raw store.
 pub fn plan_render(
     ctx: PlanContext,
     config: ContactsRenderConfig,
@@ -21,8 +24,9 @@ pub fn plan_render(
     ))
 }
 
-/// Contacts' render processor — reads the raw store and emits one
-/// rendered markdown per contact through the fused-Load callback.
+/// Contacts' render processor — reads the raw store and hands one
+/// rendered markdown per contact to the `DocCallback`, which stores each
+/// as it comes.
 pub struct ContactsRender;
 
 #[async_trait]
@@ -31,6 +35,10 @@ impl SourceRender for ContactsRender {
 
     fn render_version(&self) -> u32 {
         crate::render::render::RENDER_VERSION
+    }
+
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        crate::render::nodes_of_record(source_id, table, id)
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
@@ -43,17 +51,26 @@ impl SourceRender for ContactsRender {
             return Ok("no raw store yet".into());
         };
 
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: render::CONTAINERS_RENDER_UNIT,
+                reads: render::CONTAINERS_READ,
+                provider: Provider::Contacts,
+                source_label: render::SOURCE_LABEL,
+                render_version: render::RENDER_VERSION,
+            },
+            || Ok(render::containers(&parsed, ctx.name)),
+        )?;
         let mut on_doc = |md| ctx.emit_doc(md);
-        let buckets = render::render_all(
+        let render_units = render::render_all(
             &parsed,
-            ctx.root,
             ctx.name,
             ctx.progress,
             ctx.raw_range(),
             &mut on_doc,
         )
         .context("contacts render_all")?;
-        ctx.finish(&buckets, parsed.head.as_deref())?;
+        ctx.finish(&render_units, parsed.head.as_deref())?;
         Ok("rendered".into())
     }
 }

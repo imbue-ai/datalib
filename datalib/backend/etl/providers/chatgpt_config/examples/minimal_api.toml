@@ -1,21 +1,21 @@
 # ChatGPT conversations over chatgpt.com's web API, signed in through
-# latchkey (register the `chatgpt` service, then `latchkey auth browser
-# chatgpt`; see getting_your_data.md). An empty `api` table mirrors every
-# conversation.
+# latchkey's `chatgpt` service, which has to be registered first. An empty
+# `api` table mirrors every conversation.
 [[groups]]
 id = "chatgpt"
 name = "ChatGPT"
 type = "chatgpt"
 
 [[steps]]
-group = "chatgpt"
-function = "ingest"
-command = "datalib-step"
+id = "chatgpt/ingest"
+command = "datalib-step run ingest chatgpt"
+network = "any"
 
 [steps.params.api]
 
 [[steps]]
-group = "chatgpt"
-function = "render_markdown"
-command = "datalib-step"
+id = "chatgpt/render_markdown"
+command = "datalib-step run render_markdown chatgpt"
+network = "any"
 inputs = ["chatgpt/ingest"]
+reads = "pinned"

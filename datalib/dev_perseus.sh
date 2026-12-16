@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launch the datalib dev UI pointed at a one-shot data root that
+# Launch the Datalib dev UI pointed at a one-shot data root that
 # only contains the Perseus tiny fixture — Thucydides 1.1, two
 # sections, both languages. Useful for eyeballing the bilingual
 # `edges` UI without populating a real on-disk data root.
@@ -12,24 +12,15 @@
 #
 # Invoke via `bazelisk run //datalib:dev_perseus`.
 
-set -eo pipefail
-
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
+set -euo pipefail
 
 BIN_DIR="$(rlocation _main/datalib/backend/bin)"
-DAG_BIN="$BIN_DIR/datalib-dag"
+DAG_BIN="$BIN_DIR/datalib-pipeline"
 SERVE_SH="$(rlocation _main/datalib/serve_dev.sh)"
 # `:tiny_fixture` ships the two TEI XMLs at this runfiles path.
 # rlocation gives us one file's path; the dir is its parent.
 GRC_XML="$(rlocation _main/datalib/backend/etl/providers/perseus/tests/fixtures/perseus_tiny/tlg0003.tlg001.perseus-grc2.xml)"
-[[ -x "$DAG_BIN" ]]              || { echo "ERROR: datalib-dag not found at $DAG_BIN" >&2; exit 1; }
+[[ -x "$DAG_BIN" ]]              || { echo "ERROR: datalib-pipeline not found at $DAG_BIN" >&2; exit 1; }
 [[ -x "$BIN_DIR/datalib-step" ]] || { echo "ERROR: datalib-step not found in $BIN_DIR" >&2; exit 1; }
 [[ -x "$SERVE_SH" ]]  || { echo "ERROR: serve_dev.sh not found at $SERVE_SH" >&2; exit 1; }
 [[ -f "$GRC_XML" ]]   || { echo "ERROR: perseus tiny fixture not found at $GRC_XML" >&2; exit 1; }
@@ -40,8 +31,8 @@ trap 'rm -rf "$ROOT"' EXIT INT TERM
 echo "Perseus data root: $ROOT" >&2
 
 # Render-only DAG config: no download step, so the render step reads
-# the TEI XMLs directly from `input_path`. We build the qmd index here
-# even though we won't use the search bar, because the `unified_document_index`
+# the TEI XMLs directly from `input_path`. We build the search index here
+# even though we won't use the search bar, because the `unified_grid_and_search_index`
 # applet serves the grid off both indexes and paying for it once is
 # easier than special-casing it out.
 #
@@ -52,55 +43,57 @@ cat > "$ROOT/config.toml" <<EOF
 data_root = "$ROOT"
 binary_dir = "$BIN_DIR"
 
+[[programs]]
+command = "datalib-step"
+verbs = ["reset", "prepare", "compact", "collect", "check"]
+
+[[locks]]
+name = "index"
+slots = 2
+
+[[locks]]
+name = "embedder"
+slots = 1
+
 [[groups]]
 id = "perseus"
 type = "perseus"
 
 [[steps]]
-group = "perseus"
-function = "render_markdown"
+id = "perseus/render_markdown"
+command = "datalib-step run render_markdown perseus"
+network = "any"
+reads = "files"
 [steps.params.common]
 input_path = "$PERSEUS_FIXTURE_DIR"
 
-[[steps]]
-group = "perseus"
-function = "keyword_index"
-inputs = ["perseus/render_markdown"]
-
-[[steps]]
-group = "perseus"
-function = "embed"
-inputs = ["perseus/keyword_index"]
-
 [[groups]]
-id = "unified_document_index"
+id = "unified_grid_and_search_index"
 
 [[steps]]
-group = "unified_document_index"
-function = "grid_index"
-inputs = ["perseus/render_markdown"]
+id = "unified_grid_and_search_index/unified_grid_and_search_index"
+command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
+network = "none"
+inputs = ["*/render_markdown"]
+reads = "pinned"
+locks = ["index"]
 
 [[steps]]
-group = "unified_document_index"
-function = "qmd_aggregator"
-inputs = ["perseus/keyword_index", "perseus/embed"]
+id = "perseus/embed"
+command = "datalib-step run embed perseus"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
 # Serves the grid, the document view and the document picker.
 [[applets]]
-group = "unified_document_index"
-id = "unified_document_index"
-command = "datalib-applet unified_document_index"
+group = "unified_grid_and_search_index"
+id = "unified_grid_and_search_index"
+command = "datalib-applet unified_grid_and_search_index"
+network = "any"
 EOF
-
-# Mirror the model-cache symlink that materialize_tng_root.sh sets up,
-# so qmd-indexer can find the GGUF weights without re-downloading them
-# on every launch. Path matches qmd's own default; the cache itself is
-# populated externally (per README's first-time setup).
-SHARED_MODELS="${HOME:-.}/.cache/qmd/models"
-if [[ -d "$SHARED_MODELS" ]]; then
-  mkdir -p "$ROOT/qmd"
-  ln -sfn "$SHARED_MODELS" "$ROOT/qmd/models"
-fi
 
 # Deterministic `--now` so re-runs of this script don't bump the
 # row's rendered_at and confuse the user when comparing across
@@ -109,6 +102,6 @@ fi
 echo "[dev_perseus] running render+index against $PERSEUS_FIXTURE_DIR" >&2
 # No --binary-dir: the runner falls back to its own directory to find
 # `datalib-step`, and //datalib/backend:bin puts them side by side.
-"$DAG_BIN" "$ROOT/config.toml" --now '2369-04-15T00:00:00+00:00'
+"$DAG_BIN" sync "$ROOT" --now '2369-04-15T00:00:00+00:00'
 
 exec "$SERVE_SH" "$ROOT"

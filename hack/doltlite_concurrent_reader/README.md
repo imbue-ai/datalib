@@ -33,12 +33,6 @@ ways to read one commit, are in
 [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md) § "Three ways to
 read one commit" and § "Diffs".
 
-## What the runner built on it
-
-A consumer reads its producer at a pinned commit and holds no lock on
-it, and may start on a producer still running when that producer
-declares `streams_output`, reading each seal as it lands
-([`datalib/backend/dag/README.md`](../../datalib/backend/dag/README.md)
-§ "What keeps steps apart: locks"; the reader side is
-`doltlite_raw::open_reader`, which opens the commit read-only and
-detached — [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md#three-ways-to-read-one-commit)).
+What the runner built on it is in
+[`datalib/backend/dag/README.md`](../../datalib/backend/dag/README.md)
+§ "What keeps steps apart: locks".

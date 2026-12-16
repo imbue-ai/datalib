@@ -8,24 +8,25 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::blob_cas::{CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::download_problems::{RunProblem, SkippedRecord};
 use datalib_etl::progress::Progress;
 use datalib_etl::prune;
 use datalib_etl::run_problems::RunProblems;
+use datalib_etl_files::export_files::is_regular_file;
+use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
-use datalib_etl_files::fsscan;
-use datalib_problems::{Problem, Reason};
-use datalib_time::IsoOffsetTimestamp;
+use datalib_problems::{Problem, Reason, Severity};
 use serde_json::json;
 use sqlx::{Sqlite, Transaction};
 
 use self::parse::{parse_bills, parse_chat_log, parse_haudio, record_of, CallKind, Party, Record};
 use self::schema_raw::{
-    ns_id, sha8, VoiceAttachmentRow, VoiceBillRow, VoiceGreetingRow, VoiceMessageRow,
+    hash8, ns_id, VoiceAttachmentRow, VoiceBillRow, VoiceGreetingRow, VoiceMessageRow,
 };
 use super::db::RawDb;
+use super::schema_raw::VOICE_MESSAGES_BY_FOLDER;
 
 const SCOPE: &str = "google_takeout/google_voice";
 
@@ -47,7 +48,7 @@ pub struct VoiceSummary {
 
 pub async fn ingest(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Scan,
     include_spam: bool,
     progress: &Progress,
     found: &RunProblems,
@@ -59,44 +60,49 @@ pub async fn ingest(
     let changes = scan.changes_since(&prev);
     // Records are keyed by what they say, not by file, so only a read of
     // every Voice file says which records left the input.
-    let voice_files: Vec<&fsscan::ScannedFile> = scan
+    let voice_files: Vec<&file_changes_scan::ScannedFile> = scan
         .files
         .iter()
-        .filter(|f| fsscan::is_under(&f.rel, "Voice"))
+        .filter(|f| file_changes_scan::is_under(&f.rel, "Voice"))
         .collect();
     let read_all = changes.may_have_dropped_records()
         || changes.needs_reading_under("Voice").count() == voice_files.len();
-    let changed: Vec<&fsscan::ScannedFile> = if read_all {
+    let changed: Vec<&file_changes_scan::ScannedFile> = if read_all {
         voice_files
     } else {
         changes.needs_reading_under("Voice").collect()
     };
-    let under =
-        |f: &fsscan::ScannedFile, dir: &str| fsscan::is_under(&f.rel, &format!("Voice/{dir}"));
+    let under = |f: &file_changes_scan::ScannedFile, dir: &str| {
+        file_changes_scan::is_under(&f.rel, &format!("Voice/{dir}"))
+    };
     // A file that would not read, or one an attachment of which would
     // not, is left unstamped, so the next run reads it again and its row
     // is re-reported until it reads.
     let mut skipped: Vec<SkippedRecord> = Vec::new();
-    let mut unread = |f: &fsscan::ScannedFile, reason: Reason, detail: String| {
+    let mut unread = |f: &file_changes_scan::ScannedFile, reason: Reason, detail: String| {
         skipped.push(SkippedRecord {
             entry: f.rel.clone(),
             problem: Problem::record(
                 reason,
                 &format!("{}: {detail}", crate::ingest::shape::shape_rel(&f.rel)),
-            ),
+            )
+            .severity(match reason {
+                Reason::NotFound => Severity::Warning,
+                _ => Severity::Error,
+            }),
         });
     };
     // Files that would not read at all; their records are unknown.
     let mut failed = 0usize;
     // Files that read, but an attachment of which did not.
-    let mut incomplete: Vec<&fsscan::ScannedFile> = Vec::new();
+    let mut incomplete: Vec<&file_changes_scan::ScannedFile> = Vec::new();
 
     let mut message_rows: Vec<VoiceMessageRow> = Vec::new();
     let mut bill_rows: Vec<VoiceBillRow> = Vec::new();
     // Each with the ref its bytes went into the accumulator under, which
     // names the key the flush gives them.
     let mut greetings: Vec<(String, VoiceGreetingRow)> = Vec::new();
-    let mut done: Vec<&fsscan::ScannedFile> = Vec::new();
+    let mut done: Vec<&file_changes_scan::ScannedFile> = Vec::new();
     let mut acc = CasEdgeAccumulator::new();
     let mut n_attachments = 0usize;
 
@@ -109,7 +115,7 @@ pub async fn ingest(
         } else {
             continue;
         };
-        let mut missing: Vec<String> = Vec::new();
+        let mut missing = Missing::default();
         match ingest_record(
             folder,
             &f.path,
@@ -119,19 +125,13 @@ pub async fn ingest(
             &mut missing,
         ) {
             Ok(false) => {}
-            Ok(true) if missing.is_empty() => done.push(f),
-            Ok(true) => {
-                unread(
-                    f,
-                    Reason::FetchFailed,
-                    format!(
-                        "{} attachments could not be read; first: {}",
-                        missing.len(),
-                        missing[0]
-                    ),
-                );
-                incomplete.push(f);
-            }
+            Ok(true) => match missing.reason_and_detail() {
+                None => done.push(f),
+                Some((reason, detail)) => {
+                    unread(f, reason, detail);
+                    incomplete.push(f);
+                }
+            },
             Err(e) => {
                 unread(f, Reason::Undeserializable, e.root_cause().to_string());
                 failed += 1;
@@ -157,7 +157,7 @@ pub async fn ingest(
             }
             Ok((headers, rows)) => {
                 for cells in rows {
-                    let key = sha8(&cells.join("\u{1f}"));
+                    let key = hash8(&cells.join("\u{1f}"));
                     let payload = json!({
                         "kind": "bill",
                         "headers": headers,
@@ -218,30 +218,34 @@ pub async fn ingest(
     let unread_voice = scan
         .present_unread
         .iter()
-        .filter(|rel| fsscan::is_under(rel, "Voice"))
+        .filter(|rel| file_changes_scan::is_under(rel, "Voice"))
         .count();
     let deletes = read_all
         && changes.walk_errors == 0
-        && super::product_exported(scan, "Voice")
+        && scan.any_under("Voice")
         && failed == 0
         && unread_voice == 0;
     // A rewritten file keeps its old stamp on a run that deleted nothing,
     // so the next run still sees it rewritten and reads every file again.
     let rewritten: HashSet<&str> = changes.modified.iter().map(|f| f.rel.as_str()).collect();
-    let stamp = |f: &&&fsscan::ScannedFile| deletes || !rewritten.contains(f.rel.as_str());
+    let stamp =
+        |f: &&&file_changes_scan::ScannedFile| deletes || !rewritten.contains(f.rel.as_str());
 
     // The attachments land before the files that name them are stamped:
     // a flush that fails leaves the files to be read again.
     let blobs_stored = acc.fetched_len();
     let stored = acc
-        .flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
-            VoiceAttachmentRow {
+        .flush(
+            db.pool(),
+            db.cas(),
+            found.now(),
+            |owning, ref_id, blake3| VoiceAttachmentRow {
                 id: VoiceAttachmentRow::pk_recipe(owning, ref_id),
-                message_id: owning.to_string(),
-                ref_name: ref_id.to_string(),
+                owner_id: owning.to_string(),
+                name: ref_id.to_string(),
                 blake3: blake3.map(str::to_string),
-            }
-        })
+            },
+        )
         .await?;
     let greeting_rows: Vec<VoiceGreetingRow> = greetings
         .into_iter()
@@ -251,13 +255,13 @@ pub async fn ingest(
         })
         .collect();
 
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin google_voice tx")?;
-    bulk_upsert_in_tx(&mut tx, &message_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &bill_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &greeting_rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &message_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &bill_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &greeting_rows, now).await?;
     for f in done.iter().filter(stamp) {
-        file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
     }
     // An incomplete file is read again next run. Its old stamp would say
     // "rewritten" for good and make every run read every file, so once
@@ -274,7 +278,7 @@ pub async fn ingest(
     // would not be seen rewritten again, and what it dropped would stay.
     if deletes {
         for f in &incomplete {
-            file_checkpoint::forget_file(&mut tx, SCOPE, &f.rel).await?;
+            file_checkpoint::delete_file_stamp(&mut tx, SCOPE, &f.rel).await?;
         }
         let kept = Kept {
             messages: message_rows
@@ -294,10 +298,12 @@ pub async fn ingest(
         let gone = changes.gone();
         summary.files_removed = gone.len();
         for rel in gone {
-            file_checkpoint::forget_file(&mut tx, SCOPE, rel).await?;
+            file_checkpoint::delete_file_stamp(&mut tx, SCOPE, rel).await?;
         }
     } else if failed + unread_voice > 0 && changes.may_have_dropped_records() {
-        summary.held_back = Some(fsscan::Scan::deletions_held_back(failed + unread_voice));
+        summary.held_back = Some(file_changes_scan::Scan::deletions_held_back(
+            failed + unread_voice,
+        ));
     }
     tx.commit().await.context("commit google_voice tx")?;
     found.skipped("google_voice", skipped);
@@ -328,14 +334,70 @@ async fn prune_unseen(
     let mut owners: Vec<String> = Vec::new();
     for folder in folders {
         owners.extend(
-            prune::prune_scope_in_tx(tx, "voice_messages", &[("folder", folder)], &kept.messages)
-                .await?,
+            prune::prune_scope_in_tx(
+                tx,
+                "voice_messages",
+                prune::Scope::by(VOICE_MESSAGES_BY_FOLDER, &[("folder", folder)]),
+                &kept.messages,
+            )
+            .await?,
         );
     }
-    owners.extend(prune::prune_scope_in_tx(tx, "voice_greetings", &[], &kept.greetings).await?);
-    let bills = prune::prune_scope_in_tx(tx, "voice_bills", &[], &kept.bills).await?;
-    prune::delete_owned_in_tx(tx, "voice_attachments", "message_id", &owners).await?;
+    owners.extend(
+        prune::prune_scope_in_tx(tx, "voice_greetings", prune::Scope::All, &kept.greetings).await?,
+    );
+    let bills = prune::prune_scope_in_tx(tx, "voice_bills", prune::Scope::All, &kept.bills).await?;
+    prune::delete_owned_in_tx(
+        tx,
+        VoiceAttachmentRow::TABLE,
+        VoiceAttachmentRow::OWNED_BY,
+        &owners,
+    )
+    .await?;
     Ok(owners.len() + bills.len())
+}
+
+/// The attachments a file names and could not supply. One the export does
+/// not hold is a fact about the export, which no run can change, while one
+/// that would not read may read next time.
+#[derive(Debug, Default)]
+struct Missing {
+    unmatched: Vec<String>,
+    unreadable: Vec<String>,
+}
+
+impl Missing {
+    fn reason_and_detail(&self) -> Option<(Reason, String)> {
+        let attachments = |n: usize| match n {
+            1 => "1 attachment".to_string(),
+            n => format!("{n} attachments"),
+        };
+        let (unread, absent) = (self.unreadable.len(), self.unmatched.len());
+        Some(
+            match (self.unreadable.first(), self.unmatched.first()) {
+                (Some(first), None) => (
+                    Reason::FetchFailed,
+                    format!("{} could not be read; first: {first}", attachments(unread)),
+                ),
+                (Some(first), Some(_)) => (
+                    Reason::FetchFailed,
+                    format!(
+                        "{} could not be read, and {} more could not be matched to a file in the export; first: {first}",
+                        attachments(unread),
+                        attachments(absent),
+                    ),
+                ),
+                (None, Some(first)) => (
+                    Reason::NotFound,
+                    format!(
+                        "{} could not be matched to a file in the export; first: {first}",
+                        attachments(absent)
+                    ),
+                ),
+                (None, None) => return None,
+            },
+        )
+    }
 }
 
 /// Parse one `Calls/`/`Spam/` file into message rows + CAS edges.
@@ -350,7 +412,7 @@ fn ingest_record(
     rows: &mut Vec<VoiceMessageRow>,
     acc: &mut CasEdgeAccumulator,
     n_attachments: &mut usize,
-    missing: &mut Vec<String>,
+    missing: &mut Missing,
 ) -> Result<bool> {
     let name = file_name(path);
     let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name);
@@ -436,7 +498,7 @@ fn ingest_text_thread(
     rows: &mut Vec<VoiceMessageRow>,
     acc: &mut CasEdgeAccumulator,
     n_attachments: &mut usize,
-    missing: &mut Vec<String>,
+    missing: &mut Missing,
 ) -> Result<()> {
     let msgs = parse_chat_log(html);
     // Voice writes a thread file only for a thread with messages, so one
@@ -462,26 +524,26 @@ fn ingest_text_thread(
         let id = ns_id(&format!(
             "voice:msg:{folder}:{conversation_key}:{}:{sender_id}:{}",
             when.as_deref().unwrap_or(&m.dt),
-            sha8(&m.body),
+            hash8(&m.body),
         ));
         // Attachments: resolve each img src to a sibling blob.
         let mut attachment_refs: Vec<String> = Vec::new();
         for src in &m.attachments {
-            if let Some(blob_path) = resolve_sibling(path, src) {
-                let ref_name = file_name(&blob_path);
-                match std::fs::read(&blob_path) {
-                    Ok(bytes) => {
-                        acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
-                        *n_attachments += 1;
-                        attachment_refs.push(ref_name);
+            match resolve_sibling(path, src) {
+                Ok(blob_path) => {
+                    let ref_name = file_name(&blob_path);
+                    match std::fs::read(&blob_path) {
+                        Ok(bytes) => {
+                            acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
+                            *n_attachments += 1;
+                            attachment_refs.push(ref_name);
+                        }
+                        Err(e) => missing
+                            .unreadable
+                            .push(format!("read {}: {e}", shown_name(&blob_path))),
                     }
-                    Err(e) => missing.push(format!("read {}: {e}", shown_name(&blob_path))),
                 }
-            } else {
-                missing.push(format!(
-                    "{} is not in the export",
-                    shown_name(Path::new(src))
-                ));
+                Err(why) => missing.unmatched.push(why),
             }
         }
         let payload = json!({
@@ -503,7 +565,7 @@ fn ingest_text_thread(
                 payload: payload.to_string(),
             },
             conversation_key: Some(conversation_key.clone()),
-            when_ts: when,
+            occurred_at: when,
             kind: Some("text".to_string()),
             folder: Some(folder.to_string()),
         });
@@ -521,7 +583,7 @@ fn ingest_event(
     rows: &mut Vec<VoiceMessageRow>,
     acc: &mut CasEdgeAccumulator,
     n_attachments: &mut usize,
-    missing: &mut Vec<String>,
+    missing: &mut Missing,
 ) -> Result<()> {
     let ev = parse_haudio(html);
     if ev.published.trim().is_empty() {
@@ -541,21 +603,21 @@ fn ingest_event(
     if let Some(src) = &ev.audio_src {
         // Google cuts a long name short on disk but not in the link, so
         // the recording is also the one named like its record.
-        if let Some(blob_path) = resolve_sibling(path, src).or_else(|| audio_beside(path)) {
-            let ref_name = file_name(&blob_path);
-            match std::fs::read(&blob_path) {
-                Ok(bytes) => {
-                    acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
-                    *n_attachments += 1;
-                    audio_ref = Some(ref_name);
+        match resolve_sibling(path, src).or_else(|why| audio_beside(path).ok_or(why)) {
+            Ok(blob_path) => {
+                let ref_name = file_name(&blob_path);
+                match std::fs::read(&blob_path) {
+                    Ok(bytes) => {
+                        acc.add_fetched(&id, &ref_name, bytes, guess_content_type(&blob_path));
+                        *n_attachments += 1;
+                        audio_ref = Some(ref_name);
+                    }
+                    Err(e) => missing
+                        .unreadable
+                        .push(format!("read {}: {e}", shown_name(&blob_path))),
                 }
-                Err(e) => missing.push(format!("read {}: {e}", shown_name(&blob_path))),
             }
-        } else {
-            missing.push(format!(
-                "{} is not in the export",
-                shown_name(Path::new(src))
-            ));
+            Err(why) => missing.unmatched.push(why),
         }
     }
     let payload = json!({
@@ -577,7 +639,7 @@ fn ingest_event(
             payload: payload.to_string(),
         },
         conversation_key: Some(conversation_key),
-        when_ts: when,
+        occurred_at: when,
         kind: Some(kind.as_str().to_string()),
         folder: Some(folder.to_string()),
     });
@@ -594,7 +656,7 @@ fn ingest_orphan_audio(
     rows: &mut Vec<VoiceMessageRow>,
     acc: &mut CasEdgeAccumulator,
     n_attachments: &mut usize,
-    missing: &mut Vec<String>,
+    missing: &mut Missing,
 ) {
     let party = Party {
         tel: label.starts_with('+').then(|| label.to_string()),
@@ -616,7 +678,9 @@ fn ingest_orphan_audio(
             acc.add_fetched(&id, &ref_name, bytes, guess_content_type(path));
             *n_attachments += 1;
         }
-        Err(e) => missing.push(format!("read {}: {e}", shown_name(path))),
+        Err(e) => missing
+            .unreadable
+            .push(format!("read {}: {e}", shown_name(path))),
     }
     let payload = json!({
         "id": id.clone(),
@@ -636,7 +700,7 @@ fn ingest_orphan_audio(
             payload: payload.to_string(),
         },
         conversation_key: Some(conversation_key),
-        when_ts: when,
+        occurred_at: when,
         kind: Some(kind.as_str().to_string()),
         folder: Some(folder.to_string()),
     });
@@ -706,7 +770,7 @@ fn derive_channel(label: &str, tels: &[String]) -> (String, String) {
             (key, display)
         }
         n => {
-            let key = format!("group:{}", sha8(&distinct.join(",")));
+            let key = format!("group:{}", hash8(&distinct.join(",")));
             let display = if label.is_empty() {
                 format!("Group ({n} people)")
             } else {
@@ -723,39 +787,25 @@ fn normalize_ts(raw: &str) -> Option<String> {
         .map(|t| t.to_rfc3339_millis())
 }
 
-/// Resolve an HTML `src`/`href` to a sibling file. Audio `src` carries
-/// the full filename (exact match); MMS `img src` drops the extension,
-/// so fall back to a stem match.
 /// The recording named like the record it belongs to: `<stem>.mp3`.
 fn audio_beside(html_path: &Path) -> Option<PathBuf> {
     ["mp3", "m4a", "amr", "ogg", "wav"]
         .iter()
         .map(|ext| html_path.with_extension(ext))
-        .find(|p| p.is_file())
+        .find(|p| is_regular_file(p))
 }
 
-fn resolve_sibling(html_path: &Path, src: &str) -> Option<PathBuf> {
-    if !super::attachment_path::is_plain_file_name(src) {
-        return None;
-    }
-    let dir = html_path.parent()?;
-    let exact = dir.join(src);
-    if exact.is_file() {
-        return Some(exact);
-    }
-    // Stem match: a sibling whose name minus its extension equals `src`.
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let p = entry.path();
-        if !p.is_file() {
-            continue;
-        }
-        let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        let stem = n.rsplit_once('.').map(|(s, _)| s).unwrap_or(n);
-        if stem == src {
-            return Some(p);
+/// The file an HTML `src` names beside its record, or why there is none.
+fn resolve_sibling(html_path: &Path, src: &str) -> Result<PathBuf, String> {
+    let shown = shown_name(Path::new(src));
+    let dir = html_path.parent().unwrap_or(Path::new(""));
+    match super::attachment_path::resolve(dir, src, "html") {
+        super::attachment_path::Resolved::Found(p) => Ok(p),
+        super::attachment_path::Resolved::Missing => Err(format!("{shown} is not in the export")),
+        super::attachment_path::Resolved::Ambiguous(n) => {
+            Err(format!("{shown} could be any of {n} files in the export"))
         }
     }
-    None
 }
 
 fn guess_content_type(path: &Path) -> Option<String> {
@@ -787,6 +837,41 @@ fn shown_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An attachment the export never held read as "could not be read",
+    /// though its reason said the export lacked it.
+    #[test]
+    fn a_missing_attachment_says_whether_the_export_holds_it() {
+        let missing = |unreadable: &[&str], unmatched: &[&str]| Missing {
+            unreadable: unreadable.iter().map(|s| s.to_string()).collect(),
+            unmatched: unmatched.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(missing(&[], &[]).reason_and_detail(), None);
+        assert_eq!(
+            missing(&[], &["riker.mp3"]).reason_and_detail(),
+            Some((
+                Reason::NotFound,
+                "1 attachment could not be matched to a file in the export; first: riker.mp3"
+                    .to_string()
+            ))
+        );
+        assert_eq!(
+            missing(&["troi.mp3", "data.mp3"], &[]).reason_and_detail(),
+            Some((
+                Reason::FetchFailed,
+                "2 attachments could not be read; first: troi.mp3".to_string()
+            ))
+        );
+        assert_eq!(
+            missing(&["troi.mp3"], &["riker.mp3"]).reason_and_detail(),
+            Some((
+                Reason::FetchFailed,
+                "1 attachment could not be read, and 1 attachment more could not be matched \
+                 to a file in the export; first: troi.mp3"
+                    .to_string()
+            ))
+        );
+    }
 
     #[test]
     fn parse_filename_three_segments() {

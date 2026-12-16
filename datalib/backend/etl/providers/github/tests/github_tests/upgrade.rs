@@ -3,20 +3,22 @@
 //! it left as skipped opens under this build holding what it held,
 //! owing what it had not fetched whole, searching on from where the
 //! cursors stood, and with the cap's rows gone: rung 1 of
-//! `schema_raw::LADDER`.
+//! `schema_raw::LADDER`. A store from before the images were listed opens
+//! with every image its pull requests load listed: rung 2.
 
 use datalib_etl::bulk::bulk_upsert;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_github::ingest::schema_raw::{
-    pr_pk, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, SelfIdentityRow,
-    DATA_TABLES, ISSUE_COMMENTS_BY_PR_INDEX_DDL, PR_REVIEWS_BY_PR_INDEX_DDL,
-    PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL, PULL_REQUESTS_BY_REPO_INDEX_DDL,
+    full_ddl, pr_pk, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, ATTACHMENTS,
+    ISSUE_COMMENTS_BY_PR_INDEX_DDL, LADDER, PR_REVIEWS_BY_PR_INDEX_DDL,
+    PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL, REMOTE_MEDIA,
 };
 use datalib_etl_github::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed;
 use serde_json::json;
 
 use crate::support::*;
+use datalib_sql::{test_sql, Sql};
 
 /// The sidecar as the build before `held_version` wrote it.
 fn old_bookkeeping_ddl(table: &str) -> String {
@@ -28,14 +30,15 @@ fn old_bookkeeping_ddl(table: &str) -> String {
     )
 }
 
+/// An index the build before it was dropped made.
+const PULL_REQUESTS_BY_REPO_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS pull_requests_by_repo ON pull_requests(repo_full_name, pr_number)";
+
 const T1: &str = "2369-04-10T00:00:00Z";
 const T2: &str = "2369-04-12T00:00:00Z";
 
-async fn strings(pool: &sqlx::SqlitePool, sql: &'static str) -> Vec<String> {
-    sqlx::query_scalar::<_, String>(sql)
-        .fetch_all(pool)
-        .await
-        .unwrap()
+async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
+    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -44,7 +47,9 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut ddl = vec![
-        SelfIdentityRow::ddl(),
+        "CREATE TABLE IF NOT EXISTS self_identity (id TEXT PRIMARY KEY, payload TEXT NULL, \
+         login TEXT NULL, html_url TEXT NULL)"
+            .to_string(),
         PullRequestRow::ddl(),
         PULL_REQUESTS_BY_REPO_INDEX_DDL.to_string(),
         IssueCommentRow::ddl(),
@@ -54,7 +59,17 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         PrReviewCommentRow::ddl(),
         PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL.to_string(),
     ];
-    ddl.extend(DATA_TABLES.iter().map(|t| old_bookkeeping_ddl(t)));
+    ddl.extend(
+        [
+            "self_identity",
+            "pull_requests",
+            "issue_comments",
+            "pr_reviews",
+            "pr_review_comments",
+        ]
+        .iter()
+        .map(|t| old_bookkeeping_ddl(t)),
+    );
     let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
     let pool = dr::open(&path, &ddl).await.unwrap();
     let key = |n: u32| pr_pk(REPO, n);
@@ -66,9 +81,10 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
             &[PullRequestRow::from_payload(
                 REPO,
                 num,
-                &json!({"number": num, "title": "Safety protocols", "updated_at": at}),
+                &json!({"id": 1_701_000 + num, "number": num, "title": "Safety protocols", "updated_at": at}),
             )
             .unwrap()],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();
@@ -79,33 +95,40 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         "pull_requests",
         &key(2),
         "could not list its reviews: HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
-    dr::record_object_error(&mut tx, "pull_requests", &key(3), "HTTP 500")
-        .await
-        .unwrap();
+    dr::record_object_error(
+        &mut tx,
+        "pull_requests",
+        &key(3),
+        "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     dr::record_object_skipped(
         &mut tx,
         "pull_requests",
         &key(4),
         datalib_problems::Reason::OverSizeLimit,
         "over this run's cap of 1 PRs",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    dr::upsert_scope_state(&pool, "author:@me", "2369-04-15T00:00:00.000000+00:00")
+    let at = datalib_time::parse_strict("2369-04-15T00:00:00.000000+00:00").unwrap();
+    dr::upsert_scope_stamp(&pool, "author:@me", &at)
         .await
         .unwrap();
     // The table an older build declared, and its record.
-    sqlx::query("CREATE TABLE IF NOT EXISTS sync_scope_config (scope TEXT PRIMARY KEY, config TEXT NOT NULL, updated_at_utc TEXT NOT NULL, tz_offset TEXT NULL)")
+    test_sql!("CREATE TABLE IF NOT EXISTS sync_scope_config (scope TEXT PRIMARY KEY, config TEXT NOT NULL, updated_at_utc TEXT NOT NULL, tz_offset TEXT NULL)").query()
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO sync_scope_config VALUES ('github:download', '{\"refresh_window_days\":30}', '2369-04-15T00:00:00Z', NULL)",
-    )
+    test_sql!("INSERT INTO sync_scope_config VALUES ('github:download', '{\"refresh_window_days\":30}', '2369-04-15T00:00:00Z', NULL)").query()
     .execute(&pool)
     .await
     .unwrap();
@@ -114,10 +137,11 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
 
     let db = RawDb::open(&path).await.expect("the rung carries it");
     let pool = db.pool();
-    let held: Vec<(String, bool, Option<String>)> = sqlx::query_as(
+    let held: Vec<(String, bool, Option<String>)> = test_sql!(
         "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-         FROM pull_requests_bookkeeping ORDER BY id",
+         FROM pull_requests_bookkeeping ORDER BY id"
     )
+    .query_as()
     .fetch_all(pool)
     .await
     .unwrap();
@@ -132,7 +156,8 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         "a PR fetched whole is held at the updated_at its record carries; a stale one is not"
     );
     let listed: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT id, updated_at FROM listed_change_requests ORDER BY id")
+        test_sql!("SELECT id, version FROM listed_change_requests ORDER BY id")
+            .query_as()
             .fetch_all(pool)
             .await
             .unwrap();
@@ -161,7 +186,8 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
     .collect();
     assert_eq!(owed, [key(2), key(3), key(4)]);
     let spans: Vec<(String, String, String)> =
-        sqlx::query_as("SELECT scope, lo, hi FROM coverage ORDER BY scope")
+        test_sql!("SELECT scope, lo, hi FROM coverage ORDER BY scope")
+            .query_as()
             .fetch_all(pool)
             .await
             .unwrap();
@@ -175,19 +201,26 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         "the cursor is the top of a span from the beginning of time"
     );
     assert_eq!(
-        strings(pool, "SELECT scope_key FROM problems ORDER BY scope_key").await,
+        strings(
+            pool,
+            test_sql!("SELECT scope_key FROM problems ORDER BY scope_key")
+        )
+        .await,
         [
             format!("pull_requests:{}", key(2)),
             format!("pull_requests:{}", key(3)),
         ],
         "what a cap left needs no row; what failed keeps its row"
     );
-    assert!(strings(pool, "SELECT scope FROM sync_scope_state")
-        .await
-        .is_empty());
-    let retired: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sync_scope_config'",
+    assert!(
+        strings(pool, test_sql!("SELECT scope FROM sync_scope_state"))
+            .await
+            .is_empty()
+    );
+    let retired: i64 = test_sql!(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sync_scope_config'"
     )
+    .query_scalar()
     .fetch_one(pool)
     .await
     .unwrap();
@@ -195,10 +228,69 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
     assert_eq!(
         strings(
             pool,
-            "SELECT value FROM _datalib_meta WHERE key = 'schema_version'"
+            test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         )
         .await,
-        ["1"]
+        [LADDER.len().to_string()]
+    );
+    db.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
+    let d = tempfile::tempdir().unwrap();
+    let path = db_path_for(d.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let before: Vec<String> = full_ddl()
+        .into_iter()
+        .filter(|ddl| !ddl.contains(ATTACHMENTS) && !ddl.contains(REMOTE_MEDIA))
+        .collect();
+    let before: Vec<&str> = before.iter().map(String::as_str).collect();
+    let pool = dr::open_migrating(&path, &before, &LADDER[..1])
+        .await
+        .unwrap();
+    let upload = "https://github.com/user-attachments/assets/0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e";
+    let pr = json!({"id": 1_701_001, "number": 1, "body": format!("Warp field ![shot]({upload})")});
+    bulk_upsert(
+        &pool,
+        &[PullRequestRow::from_payload(REPO, 1, &pr).unwrap()],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    let comment = json!({
+        "id": 11,
+        "body": "<img src=\"https://cdn.example/bridge.png\"> `![x](https://cdn.example/code.png)`",
+    });
+    bulk_upsert(
+        &pool,
+        &[IssueCommentRow::from_payload(REPO, 1, &comment).unwrap()],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    dr::commit_run(&pool, "pull requests before their images")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let db = RawDb::open(&path).await.unwrap();
+    let pr = pr_pk(REPO, 1);
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!("SELECT owner_id || ' ' || name FROM github_attachments")
+        )
+        .await,
+        [format!("{pr} {upload}")]
+    );
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!("SELECT owner_id || ' ' || name FROM github_remote_media")
+        )
+        .await,
+        [format!("{pr} https://cdn.example/bridge.png")]
     );
     db.close().await;
 }

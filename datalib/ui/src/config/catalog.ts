@@ -5,7 +5,7 @@
 // docs/dev/wizard_file_pickers.md (a path field offers a native picker).
 
 import { shallowRef } from "vue";
-import type { PackageApplet } from "@/api";
+import type { PackageApplet, PackageCommand } from "@/api";
 import { NAME_IT_HELP } from "./accountNaming";
 
 /// A form field, mapped onto a dotted path into a step's `params` tree
@@ -20,6 +20,10 @@ type FieldBase = {
   /// Only shown, and only written, while the `bool` field at this
   /// target is on.
   requires?: string;
+  /// A download field whose value the render step needs too, written
+  /// into the render step's params at this target as well: Apple Photos'
+  /// library, where the photos applet finds the pictures.
+  alsoRender?: string;
 };
 
 export type Field =
@@ -112,7 +116,8 @@ export type ProbeNoun =
   | "calendars"
   | "addressbooks"
   | "teams"
-  | "projects";
+  | "projects"
+  | "servers";
 
 /// One answer to a section's question. Choosing it writes `sets` and
 /// shows `fields` under it; the fields of the answers not chosen are
@@ -175,10 +180,9 @@ export type CatalogEntry = {
   /// False → in the picker for completeness, but no form exists yet.
   wizard: boolean;
   /// False for a download-only provider, whose render step writes no
-  /// documents: only the storage report and the download's problems,
-  /// which is all that puts such a source in the grid. It always gets
-  /// that step, and the wizard offers no choice to render and no search
-  /// steps, since there is no markdown to search.
+  /// documents and only counts the source's items for the Manage screen.
+  /// It always gets that step, and the wizard offers no choice to render
+  /// and no search steps, since there is no markdown to search.
   rendersDocuments?: boolean;
   /// The latchkey service name, when the source needs credentials. The
   /// wizard shows its account row only while the params the form
@@ -198,7 +202,8 @@ export type CatalogEntry = {
   /// latchkey already holds is left exactly as its owner set it up.
   credentialRegister?: import("@/api").ServiceRegistration;
   /// Shown beside the Connect button, when connecting this way costs
-  /// something the person should decide about before clicking.
+  /// something the person should decide about before clicking, or the
+  /// sign-in page asks for a choice the download depends on.
   credentialConnectWarning?: string;
   /// The "Paste a key" tab. `help` says where the credential
   /// comes from; `headers` replaces the shape latchkey's own example
@@ -223,16 +228,18 @@ export type CatalogEntry = {
   /// Params this entry always writes, with no field to edit them.
   preset?: Preset[];
   /// Offer "Check connection", and a "Load" on every `probe:` field.
-  /// Requires a `datalib-step probe <type>` on the backend side; see
-  /// `datalib/backend/datalib_step/src/probe.rs`.
+  /// Requires a probe of the type on the backend side: a package's
+  /// `probe` command, or `datalib-step probe <type>`
+  /// (`datalib/backend/datalib_step/src/probe.rs`).
   canProbe?: boolean;
   /// One sentence above the form on what this source copies, where
   /// the tile's blurb does not say enough.
   intro?: string;
   /// "Before you start": what the person has to have in hand, for a
   /// source that cannot be set up from this dialog alone. A `needs`
-  /// item may hold `code` in backticks.
-  before?: { text: string; needs: string[] };
+  /// item may hold `code` in backticks. `terminalSignIn` says the steps
+  /// are latchkey commands, which cannot reach a protected library.
+  before?: { text: string; needs: string[]; terminalSignIn?: boolean };
   /// The form, top to bottom. A field no section names is an advanced
   /// one, drawn under its own label in Advanced options.
   sections?: Section[];
@@ -240,18 +247,22 @@ export type CatalogEntry = {
   /// Set on an entry a package added (docs/dev/packages.md): its steps
   /// run the package's programs instead of `datalib-step`.
   package?: PackageOrigin;
+  /// The id of the built-in applet that shows this source's data
+  /// (`builtinApplets.ts`), which the form offers to turn on.
+  applet?: string;
 };
 
 /// Which package an entry came from, where it is unpacked relative to the
 /// data root, the command each of its steps runs inside it, by function
-/// (`ingest`, `render_markdown`, `render_time_series`), and the applets a
-/// source of it gets.
+/// (`ingest`, `render_markdown`, `render_time_series`), the slots of each
+/// lock those steps hold, and the applets a source of it gets.
 export type PackageOrigin = {
   id: string;
   name: string;
   version: string;
   dir: string;
-  commands: Record<string, string>;
+  commands: Record<string, PackageCommand>;
+  locks: Record<string, number>;
   applets: PackageApplet[];
 };
 
@@ -296,6 +307,7 @@ export const CATALOG: CatalogEntry[] = [
           { label: "Only the channels I choose", fields: ["api.channels"] },
         ],
       },
+      { heading: "All of each channel?", fields: ["api.scope"] },
       {
         heading: "Direct messages?",
         answers: [
@@ -307,8 +319,8 @@ export const CATALOG: CatalogEntry[] = [
           {
             label: "All my direct messages",
             help:
-              "One-to-one and group conversations. Only the ones open in Slack's sidebar with " +
-              "new messages are read on each sync; a closed one is read when it reopens.",
+              "One-to-one and group conversations. Each is read in full once; after that, a sync " +
+              "reads the ones open in Slack's sidebar with new messages, and the closed ones once a day.",
             sets: { "api.dms": true },
           },
           {
@@ -326,6 +338,8 @@ export const CATALOG: CatalogEntry[] = [
         ],
       },
       { heading: "Files people shared", fields: ["api.media", "common.blob_size_limit_bytes"] },
+      { heading: "Archived channels", fields: ["api.archived"], advanced: true },
+      { heading: "Custom emoji", fields: ["api.custom_emoji"], advanced: true },
     ],
     fields: [
       {
@@ -334,6 +348,20 @@ export const CATALOG: CatalogEntry[] = [
         target: "api.channels",
         label: "Channels",
         help: "A channel named here is copied whether or not you're a member of it.",
+      },
+      {
+        kind: "select",
+        target: "api.scope",
+        label: "Copy",
+        default: "every_conversation",
+        options: [
+          { value: "every_conversation", label: "Everything in those channels" },
+          { value: "involves_me", label: "Only the channels that involve me" },
+        ],
+        help:
+          "The second copies only the channels where you're mentioned, you posted, or someone " +
+          "wrote @here or @channel, from a day before. A first sync takes minutes rather than " +
+          "hours. Direct messages follow the next question either way.",
       },
       {
         kind: "date",
@@ -373,6 +401,25 @@ export const CATALOG: CatalogEntry[] = [
       },
       {
         kind: "bool",
+        target: "api.custom_emoji",
+        label: "Download the workspace's custom emoji",
+        default: true,
+        help:
+          "Each emoji's picture, so a message shows it. A large workspace can have " +
+          "thousands. Off shows a custom emoji as its :name: and keeps any already downloaded.",
+      },
+      {
+        kind: "bool",
+        target: "api.archived",
+        label: "Copy archived channels too",
+        default: false,
+        help:
+          "Use it with every channel in the workspace: Slack drops almost everyone from a " +
+          "channel it archives, so with every channel you're in it adds almost nothing. Each " +
+          "archived channel is copied once. One you choose by name is copied either way.",
+      },
+      {
+        kind: "bool",
         target: "api.dms",
         label: "Download direct messages",
         default: false,
@@ -406,6 +453,190 @@ export const CATALOG: CatalogEntry[] = [
           "How long after the last re-query a sync re-queries a conversation's window again. " +
           "New messages are fetched on every sync either way. Empty is 60; 0 re-queries every sync.",
       },
+      {
+        kind: "int",
+        target: "api.list_every_hours",
+        label: "Re-read the user list and bookmarks every (hours)",
+        help:
+          "How long after the last read a sync reads the workspace's user list and bookmarks again. " +
+          "A new author is looked up as their first message lands either way. Empty is 6; 0 re-reads every sync.",
+      },
+      {
+        kind: "string_list",
+        target: "api.involves_me",
+        label: "What involves me",
+        help:
+          "With Copy set to the channels that involve you: any of mention, from_me, and " +
+          "broadcast (@here and @channel). Empty is all three.",
+      },
+      {
+        kind: "text",
+        target: "api.context_before",
+        label: "Start before the first one",
+        help:
+          "An offset such as -1d or -3h: how long before the oldest message that involves you " +
+          "a channel is copied from. Empty is -1d.",
+      },
+      {
+        kind: "text",
+        target: "api.context_after",
+        label: "Stop after each one",
+        help:
+          "An offset such as +1d: copy only this long after each message that involves you. " +
+          "Empty copies up to now.",
+      },
+    ],
+  },
+  {
+    type: "discord",
+    method: "api",
+    label: "Discord",
+    blurb: "Copy your direct messages and the servers you choose.",
+    keywords: ["discord", "chat", "server", "channels", "threads", "dms", "messages"],
+    kind: "api",
+    icon: "discord",
+    defaultName: "discord",
+    nameHint: "Personal Discord",
+    wizard: true,
+    intro:
+      "Datalib reads Discord as you, through your own sign-in. Discord forbids automating a " +
+      "personal account and may close one it catches, so decide whether that risk is worth it. " +
+      "A sync only reads, one request at a time.",
+    credentialService: "discord",
+    credentialConnectWarning: "Discord may close an account it catches being automated.",
+    // latchkey's own example is a bot's, which sees no direct messages
+    // and may not list threads.
+    credentialPaste: {
+      headers: ["Authorization: {secret}"],
+      help:
+        "Your own account's token: the Authorization header of any request a signed-in " +
+        "discord.com tab makes. A bot's token does not work here.",
+    },
+    canProbe: true,
+    sections: [
+      {
+        heading: "Which servers?",
+        answers: [
+          { label: "None, only my direct messages", sets: { "api.all_servers": false } },
+          {
+            label: "Only the servers I choose",
+            sets: { "api.all_servers": false },
+            fields: ["api.servers", "api.channels"],
+          },
+          {
+            label: "Every server I'm in",
+            help: "A first sync of a big public server takes hours.",
+            sets: { "api.all_servers": true },
+          },
+        ],
+      },
+      { heading: "Threads and forum posts", fields: ["api.threads"] },
+      {
+        heading: "Direct messages?",
+        answers: [
+          { label: "All my direct messages", sets: { "api.dms": true } },
+          {
+            label: "Only the conversations I choose",
+            sets: { "api.dms": true },
+            fields: ["api.dm_conversations"],
+          },
+          { label: "Leave them out", sets: { "api.dms": false } },
+        ],
+      },
+      {
+        heading: "How far back?",
+        answers: [
+          { label: "Everything", help: "Discord hands over 100 messages at a time." },
+          { label: "Only messages since a date I choose", fields: ["api.since"] },
+        ],
+      },
+      { heading: "Files people shared", fields: ["api.media", "common.blob_size_limit_bytes"] },
+    ],
+    fields: [
+      {
+        kind: "string_list",
+        probe: "servers",
+        target: "api.servers",
+        label: "Servers",
+      },
+      {
+        kind: "string_list",
+        probe: "channels",
+        target: "api.channels",
+        label: "Only these channels",
+        help: "Empty copies every channel you can read. A category copies the channels in it.",
+      },
+      {
+        kind: "bool",
+        target: "api.all_servers",
+        label: "Copy every server",
+        default: false,
+      },
+      {
+        kind: "bool",
+        target: "api.threads",
+        label: "Copy them",
+        default: true,
+      },
+      {
+        kind: "bool",
+        target: "api.dms",
+        label: "Copy direct messages",
+        default: true,
+      },
+      {
+        kind: "string_list",
+        probe: "conversations",
+        target: "api.dm_conversations",
+        requires: "api.dms",
+        label: "Conversations",
+        help: "A link to a conversation works too.",
+      },
+      {
+        kind: "date",
+        target: "api.since",
+        label: "Start date",
+        help: "Choosing an earlier date later brings in the older messages on the next sync.",
+      },
+      {
+        kind: "bool",
+        target: "api.media",
+        label: "Download them",
+        default: true,
+        help: "Off keeps each file's name and details, without the file.",
+      },
+      {
+        kind: "bytes",
+        target: "common.blob_size_limit_bytes",
+        requires: "api.media",
+        label: "Skip files bigger than",
+        default: 5_000_000,
+        help: "Clear the number for no limit; raising it later brings in the files it skipped.",
+      },
+      {
+        kind: "int",
+        target: "api.refresh_window_days",
+        label: "Edit-catcher window (days)",
+        help:
+          "Re-reads the trailing N days of conversations that already have history, for edits, " +
+          "reactions and deletions. Not a range bound. Empty is 7; 0 turns it off.",
+      },
+      {
+        kind: "int",
+        target: "api.refresh_every_minutes",
+        label: "Re-read that window every (minutes)",
+        help:
+          "How long after the last re-read a sync re-reads a conversation's window again. New " +
+          "messages are fetched on every sync either way. Empty is 360; 0 re-reads every sync.",
+      },
+      {
+        kind: "int",
+        target: "api.list_every_hours",
+        label: "List roles and threads every (hours)",
+        help:
+          "How long after the last listing a sync lists a server's roles and a channel's threads " +
+          "again. Empty is 6; 0 lists them every sync.",
+      },
     ],
   },
   {
@@ -430,8 +661,8 @@ export const CATALOG: CatalogEntry[] = [
       login_flow_params: { cookieKeys: ["sessionKey"] },
     },
     // Kept to one line on purpose: the point is that clicking has a
-    // cost, not the history of how we found out (2026-08-31, the
-    // captured cookie and the everyday browser evicting each other).
+    // cost, not why (the captured cookie and the session in the person's
+    // everyday browser log each other out).
     credentialConnectWarning: "Signing in again may log out your other claude.ai session.",
     // latchkey offers a service it did not ship the generic Bearer
     // example; claude.ai's credential is the cookie.
@@ -452,16 +683,12 @@ export const CATALOG: CatalogEntry[] = [
             help: "Useful for a first sync of a large account.",
             fields: ["api.conv_uuids"],
           },
-        ],
-      },
-      {
-        heading: "How far back?",
-        answers: [
-          { label: "Everything" },
           { label: "Only conversations updated since a date I choose", fields: ["api.since"] },
         ],
       },
       { heading: "Projects", fields: ["api.projects"] },
+      { heading: "Cowork", fields: ["api.cowork"] },
+      { heading: "Deleted chats", fields: ["when_deleted_upstream"] },
     ],
     fields: [
       {
@@ -484,10 +711,29 @@ export const CATALOG: CatalogEntry[] = [
         help: "Each project's description, custom instructions and knowledge documents.",
       },
       {
+        kind: "bool",
+        target: "api.cowork",
+        label: "Also copy Cowork tasks",
+        default: true,
+        help: "Each task that ran in the cloud, as a conversation: your prompts, Claude's steps and its answers.",
+      },
+      {
         kind: "int",
-        target: "api.refresh_most_recent_n_chat_count",
-        label: "Force-refresh the N most recent chats each sync",
-        help: "Empty relies on updated_at alone.",
+        target: "api.max_conversations_per_run",
+        label: "Most conversations to fetch per sync",
+        help: "The ones never fetched come first; the next sync fetches the rest. Empty is no limit.",
+      },
+      {
+        kind: "int",
+        target: "api.refetch_newest_conversations",
+        label: "Fetch the N newest again each sync",
+        help: "Even when updated_at says they have not changed, in each org. Empty fetches only what changed.",
+      },
+      {
+        kind: "int",
+        target: "api.seconds_between_requests",
+        label: "Seconds between requests",
+        help: "Empty waits none; a rate limit is still waited out.",
       },
       {
         kind: "string_list",
@@ -495,6 +741,19 @@ export const CATALOG: CatalogEntry[] = [
         target: "api.conv_uuids",
         label: "Conversations",
         help: "Chat links work too: paste one in the box.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a chat is deleted on claude.ai",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Delete my copy too" },
+          { value: "keep_local_copy", label: "Keep my copy" },
+        ],
+        help:
+          "Keep your copy if you mean to delete chats there for privacy and still have them " +
+          "here. Check the copy before you delete anything: it can't be downloaded again.",
       },
     ],
   },
@@ -516,7 +775,7 @@ export const CATALOG: CatalogEntry[] = [
     credentialService: "chatgpt",
     // The credential is the bearer token chatgpt.com's own session
     // endpoint hands the page, so token-capture is the flow that fits.
-    // Same registration `docs/user/getting_your_data.md` gives by hand.
+    // Same registration `docs/user/sources/chatgpt.md` gives by hand.
     credentialRegister: {
       base_api_url: "https://chatgpt.com/",
       login_url: "https://chatgpt.com/auth/login",
@@ -537,12 +796,6 @@ export const CATALOG: CatalogEntry[] = [
             help: "Useful for a first sync of a large account.",
             fields: ["api.conv_uuids"],
           },
-        ],
-      },
-      {
-        heading: "How far back?",
-        answers: [
-          { label: "Everything" },
           { label: "Only conversations updated since a date I choose", fields: ["api.since"] },
         ],
       },
@@ -560,6 +813,7 @@ export const CATALOG: CatalogEntry[] = [
           },
         ],
       },
+      { heading: "Deleted chats", fields: ["when_deleted_upstream"] },
     ],
     fields: [
       {
@@ -592,23 +846,110 @@ export const CATALOG: CatalogEntry[] = [
         label: "Conversations",
         help: "Chat links work too: paste one in the box.",
       },
+      {
+        kind: "int",
+        target: "api.max_conversations_per_run",
+        label: "Most conversations to fetch per sync",
+        help: "The ones never fetched come first; the next sync fetches the rest. Empty is no limit.",
+      },
+      {
+        kind: "int",
+        target: "api.refetch_newest_conversations",
+        label: "Fetch the N newest again each sync",
+        help: "Even when update_time says they have not changed. Empty fetches only what changed.",
+      },
+      {
+        kind: "int",
+        target: "api.seconds_between_requests",
+        label: "Seconds between requests",
+        help: "Empty waits none; a rate limit is still waited out.",
+      },
+      {
+        kind: "int",
+        target: "api.max_listing_pages",
+        label: "Stop listing after (pages of 100)",
+        help: "A listing cut short deletes nothing here. Empty lists them all.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a chat is deleted on chatgpt.com",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Delete my copy too" },
+          { value: "keep_local_copy", label: "Keep my copy" },
+        ],
+        help:
+          "Keep your copy if you mean to delete chats there for privacy and still have them " +
+          "here. Check the copy before you delete anything: it can't be downloaded again.",
+      },
     ],
   },
 
-  // GitHub and GitLab are listed for completeness; no form yet.
   {
     type: "github",
     method: "api",
     label: "GitHub",
     blurb: "Copy pull requests and their review threads.",
-    keywords: ["github", "pr", "code", "review"],
+    keywords: ["github", "pr", "pull request", "code", "review"],
     kind: "api",
     icon: "github",
     defaultName: "github",
     nameHint: "Work GitHub",
-    wizard: false,
+    wizard: true,
+    intro:
+      "Each pull request becomes a document you can read and search, with its comments and " +
+      "reviews. Issues and code are not copied.",
     credentialService: "github",
+    // What latchkey's GitHub login does: it ticks nearly every scope on
+    // GitHub's token form and leaves the expiry at the form's 30 days
+    // (`services/github.js` in latchkey).
+    credentialConnectWarning:
+      "Signing in creates a token on your GitHub account that can also change and delete " +
+      "things, and that expires in 30 days. Copying only reads.",
+    credentialPaste: {
+      help:
+        "Make a token at github.com/settings/tokens. A classic token with the repo scope reads " +
+        "every repository you can. A fine-grained one reads only the repositories you pick, " +
+        "and needs read access to their pull requests.",
+    },
+    canProbe: true,
+    sections: [
+      {
+        heading: "Which pull requests?",
+        answers: [
+          {
+            label: "Every one I'm part of",
+            help: "The ones you opened, commented on or were mentioned in, in any repository.",
+          },
+          { label: "Only the pull requests I choose", fields: ["api.pull_requests"] },
+        ],
+      },
+    ],
+    fields: [
+      {
+        kind: "string_list",
+        target: "api.pull_requests",
+        label: "Pull requests",
+        help: "Paste a pull request's link, or write it as owner/repo#123.",
+      },
+      {
+        kind: "int",
+        target: "api.refresh_window_days",
+        label: "Search back (days)",
+        help:
+          "Each sync searches only the stretch of time no earlier search covered, back this " +
+          "many days. Empty or 0 is no limit.",
+      },
+      {
+        kind: "int",
+        target: "api.max_prs",
+        label: "Pull requests per sync",
+        help: "Fetch at most this many in one sync; the rest wait for the next. Empty is no cap.",
+      },
+    ],
   },
+  // GitLab is listed for completeness; no form yet.
   {
     type: "gitlab",
     method: "api",
@@ -777,12 +1118,121 @@ export const CATALOG: CatalogEntry[] = [
       { kind: "bool", target: "api.completed", label: "Copy completed tasks", default: true },
       {
         kind: "date",
-        target: "api.completed_since",
+        target: "api.since",
         label: "Completed since",
         requires: "api.completed",
         help:
           "How far back the first sync reads completed tasks. Empty reads back to the day " +
           "the account joined Todoist.",
+      },
+    ],
+  },
+
+  {
+    type: "granola",
+    method: "mcp",
+    label: "Granola",
+    blurb: "Copy your meeting notes: Granola's summaries, your notes and the transcripts.",
+    keywords: ["granola", "meetings", "meeting notes", "transcripts", "calls", "notes"],
+    kind: "api",
+    icon: "granola",
+    defaultName: "granola",
+    nameHint: "Work Granola",
+    wizard: true,
+    intro:
+      "Each meeting becomes a document you can read and search: Granola's summary, the " +
+      "notes you typed, and the transcript. On Granola's free plan only the last 30 days " +
+      "come, without transcripts.",
+    credentialService: "granola-mcp",
+    canProbe: true,
+    sections: [
+      {
+        heading: "Whose meetings?",
+        answers: [
+          {
+            label: "Mine and the ones shared with me",
+            sets: { "mcp.workspace_notes": false },
+          },
+          {
+            label: "Also every note my workspace can see",
+            help: "Brings colleagues' meetings you were not in.",
+            sets: { "mcp.workspace_notes": true },
+          },
+        ],
+      },
+      {
+        heading: "How far back?",
+        answers: [
+          { label: "Everything" },
+          { label: "Only meetings since a date I choose", fields: ["mcp.since"] },
+        ],
+      },
+    ],
+    fields: [
+      {
+        kind: "bool",
+        target: "mcp.workspace_notes",
+        label: "Copy the workspace's notes",
+        default: false,
+      },
+      {
+        kind: "date",
+        target: "mcp.since",
+        label: "Meetings since",
+        help: "Empty copies every meeting Granola keeps.",
+      },
+    ],
+  },
+
+  {
+    type: "baby_connect",
+    method: "api",
+    label: "Baby Connect",
+    blurb: "Copy everything you logged for your children: feeds, sleeps, diapers and notes.",
+    keywords: ["baby connect", "baby", "babyconnect", "tracker", "feeding", "sleep", "diaper"],
+    kind: "api",
+    icon: "baby_connect",
+    defaultName: "baby_connect",
+    nameHint: "Baby Connect",
+    wizard: true,
+    intro:
+      "Each child's month becomes a document you can read and search: every entry, with " +
+      "who logged it and the notes you typed. The first sync asks for one day at a time, " +
+      "from your eldest child's birthday.",
+    credentialService: "babyconnect",
+    // A session is two cookies: `seacloud1`, set at sign-in, and `srf`,
+    // which the home page's token must match.
+    credentialRegister: {
+      base_api_url: "https://app.babyconnect.com/",
+      login_url: "https://app.babyconnect.com/login",
+      login_flow: "cookie-capture",
+      login_flow_params: { cookieKeys: ["seacloud1", "srf"] },
+    },
+    credentialConnectWarning:
+      "Tick Remember Me when you sign in. Without it the session can end within a day, " +
+      "and every sync after that fails until you sign in again.",
+    fields: [
+      {
+        kind: "text",
+        phase: "render",
+        target: "time_zone",
+        label: "Time zone",
+        help:
+          "Where you were when you logged, as a zone name such as America/Los_Angeles. " +
+          "Baby Connect keeps times without one; empty reads them as UTC. Changing it " +
+          "re-renders; it never re-downloads.",
+      },
+      {
+        kind: "date",
+        target: "api.since",
+        label: "From",
+        help: "The first day to copy. Empty starts at your eldest child's birthday.",
+      },
+      {
+        kind: "date",
+        target: "api.until",
+        label: "Until",
+        help: "The last day to copy. Empty copies up to today.",
       },
     ],
   },
@@ -985,9 +1435,75 @@ export const CATALOG: CatalogEntry[] = [
       },
     ],
   },
+  {
+    type: "email",
+    variantKey: "apple_mail",
+    label: "Apple Mail (Local)",
+    blurb: "Copy the accounts of the Mail app on this Mac, from its own files.",
+    keywords: ["apple", "mail", "email", "mac", "emlx", "inbox", "icloud"],
+    kind: "local",
+    icon: "apple_mail",
+    defaultName: "apple-mail",
+    nameHint: "Mail on this Mac",
+    wizard: true,
+    intro:
+      "Copies the mail of every account in the Mail app on this Mac, with its mailboxes " +
+      "and read state. " +
+      "A message Mail has not downloaded yet is copied once Mail has it.",
+    sections: [
+      { heading: "Mail folder", fields: ["apple_mail.path"] },
+      {
+        heading: "Which mail?",
+        answers: [
+          { label: "Every mailbox" },
+          { label: "Only the mailboxes I choose", fields: ["only_extract_labels"] },
+        ],
+      },
+    ],
+    fields: [
+      {
+        kind: "path",
+        // Choosing the folder is what grants the app access to it on macOS
+        // (docs/dev/wizard_file_pickers.md), as for ~/Library/Messages.
+        picks: "dir",
+        pickTitle: "Choose your Mail folder",
+        startIn: "~/Library/Mail",
+        required: true,
+        target: "apple_mail.path",
+        label: "Mail folder",
+        guarded: "Let Datalib read your Mail folder",
+        help: "The folder the Mail app keeps its mail in, ~/Library/Mail. A copy of it works too.",
+      },
+      {
+        kind: "string_list",
+        target: "only_extract_labels",
+        label: "Mailboxes",
+        help:
+          "Named as Mail shows them. A mailbox inside another is named in full " +
+          "([Gmail]/Sent Mail), and choosing a parent does not include its children.",
+      },
+      {
+        kind: "text",
+        target: "apple_mail.account",
+        label: "Only this Mail account",
+        help:
+          "apple_mail.account: copy just this account, by the name of its folder under " +
+          "~/Library/Mail/V10. Empty copies every account in Mail, each under its own id.",
+      },
+      {
+        kind: "string_list",
+        phase: "render",
+        target: "only_render_labels",
+        label: "Render only these mailboxes",
+        help:
+          "A narrower filter applied at render. Empty renders everything copied. Changing it " +
+          "re-renders; it never copies again.",
+      },
+    ],
+  },
   // The catch-all `email` entry, and deliberately last: it has no
-  // `variantKey`, so it is what an email step matches when neither of
-  // the two above does — an mbox source, or a JMAP server that is not
+  // `variantKey`, so it is what an email step matches when none of
+  // the three above does — an mbox source, or a JMAP server that is not
   // Fastmail. No form, because the thing it stands for is "some other
   // way of getting mail", which is not one form.
   {
@@ -1160,6 +1676,7 @@ export const CATALOG: CatalogEntry[] = [
     // the Connect flow cannot do. The help text says how.
     canProbe: true,
     before: {
+      terminalSignIn: true,
       text: "The sign-in for this server is set up in a terminal, with latchkey:",
       needs: [
         "`latchkey services register` a service for this host.",
@@ -1316,8 +1833,8 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Work Drive",
     wizard: true,
     intro:
-      "Each Doc becomes a document you can read and search, its comments beside the text. " +
-      "Sheets and Slides are kept, but not shown yet.",
+      "Each Doc, Sheet and Slides deck becomes a document you can read and search, " +
+      "its comments beside the text.",
     credentialService: "google-drive",
     credentialAlso: [
       { service: "google-docs", label: "Google Docs" },
@@ -1386,10 +1903,135 @@ export const CATALOG: CatalogEntry[] = [
       },
     ],
   },
+  {
+    type: "google_chat",
+    method: "api",
+    label: "Google Chat",
+    blurb: "Copy the spaces, group chats and direct messages on a Google account.",
+    keywords: ["google", "chat", "hangouts", "spaces", "dms", "messages", "workspace"],
+    kind: "api",
+    icon: "google_chat",
+    defaultName: "google_chat",
+    nameHint: "Work Chat",
+    wizard: true,
+    intro:
+      "Each space becomes a document you can read and search. The sign-in only reads, and " +
+      "later syncs read just what changed.",
+    credentialService: "google-chat",
+    canProbe: true,
+    sections: [
+      {
+        heading: "Which spaces?",
+        answers: [
+          { label: "Every space, group chat and direct message I'm in" },
+          { label: "Only the spaces I choose", fields: ["api.spaces"] },
+        ],
+      },
+      {
+        heading: "How far back?",
+        answers: [
+          { label: "Everything", help: "Google Chat hands over 100 messages at a time." },
+          { label: "Only messages since a date I choose", fields: ["api.since"] },
+        ],
+      },
+      { heading: "Files people shared", fields: ["api.media", "common.blob_size_limit_bytes"] },
+    ],
+    fields: [
+      {
+        kind: "text",
+        latchkey: true,
+        target: "latchkey_settings.account",
+        label: "Google account",
+        help: "Which stored Google login to copy. Leave it empty if only one is stored.",
+      },
+      {
+        kind: "string_list",
+        probe: "conversations",
+        target: "api.spaces",
+        label: "Spaces",
+        help: "A space's name, or a link to it as the address bar shows it.",
+      },
+      {
+        kind: "date",
+        target: "api.since",
+        label: "Start date",
+        help: "Choosing an earlier date later brings in the older messages on the next sync.",
+      },
+      {
+        kind: "bool",
+        target: "api.media",
+        label: "Download them",
+        default: true,
+        help: "Off keeps each file's name and details, without the file. A Drive file stays a link.",
+      },
+      {
+        kind: "bytes",
+        target: "common.blob_size_limit_bytes",
+        requires: "api.media",
+        label: "Skip files bigger than",
+        default: 5_000_000,
+        help: "Clear the number for no limit; raising it later brings in the files it skipped.",
+      },
+      {
+        kind: "int",
+        target: "api.refresh_every_minutes",
+        label: "Read edits and deletions every (minutes)",
+        help:
+          "How long after a quiet space's edits, reactions and deletions were last read before " +
+          "a sync reads them again. A space with a new message has them read on the same sync. " +
+          "Empty is 360; 0 reads them every sync.",
+      },
+      {
+        kind: "int",
+        target: "api.list_every_hours",
+        label: "List members every (hours)",
+        help:
+          "How long after a space's members were last listed before a sync lists them again. " +
+          "Empty is 6; 0 lists them every sync.",
+      },
+    ],
+  },
   // ── the `contacts` variants ───────────────────────────────────────
   //
   // Like `calendar`: one type, an entry per way in, keyed on its method
   // table, and a form for each, so no catch-all.
+  {
+    type: "contacts",
+    variantKey: "google",
+    method: "google",
+    label: "Google Contacts",
+    blurb: "Copy a Google account's contacts, labels and photos through Google's API.",
+    keywords: ["google", "contacts", "gmail", "people", "address book", "labels"],
+    kind: "api",
+    icon: "google_contacts",
+    defaultName: "google_contacts",
+    nameHint: "Personal contacts",
+    wizard: true,
+    credentialService: "google-people",
+    canProbe: true,
+    mailboxNoun: "labels",
+    sections: [
+      {
+        heading: "Which contacts?",
+        answers: [
+          { label: "Every contact" },
+          { label: "Only the contacts with the labels I choose", fields: ["google.labels"] },
+        ],
+      },
+    ],
+    fields: [
+      {
+        kind: "text",
+        latchkey: true,
+        target: "latchkey_settings.account",
+        label: "Google account",
+        help:
+          "Which stored Google login to copy. Leave it empty if only one is stored " +
+          "for google-people.",
+      },
+      { kind: "string_list", probe: "labels", target: "google.labels", label: "Labels" },
+    ],
+  },
   {
     type: "contacts",
     variantKey: "fastmail",
@@ -1456,6 +2098,7 @@ export const CATALOG: CatalogEntry[] = [
     // app password, which the Connect flow cannot do.
     canProbe: true,
     before: {
+      terminalSignIn: true,
       text: "The sign-in for this server is set up in a terminal, with latchkey:",
       needs: [
         "`latchkey services register` a service for this host.",
@@ -1615,7 +2258,10 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "claude-export",
     nameHint: "Claude export",
     wizard: true,
-    sections: [{ heading: "Export folder", fields: ["export.path"] }],
+    sections: [
+      { heading: "Export folder", fields: ["export.path"] },
+      { heading: "Deleted chats", fields: ["when_deleted_upstream"] },
+    ],
     fields: [
       {
         kind: "path",
@@ -1627,7 +2273,20 @@ export const CATALOG: CatalogEntry[] = [
         help:
           "The folder you unpacked the Claude export into: the one holding conversations.json, ~/Downloads/claude-export say. " +
           "The export is a complete snapshot: a conversation it no longer mentions is dropped " +
-          "from the copy.",
+          "from the copy, unless you keep it below.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a newer export leaves a chat out",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Delete my copy too" },
+          { value: "keep_local_copy", label: "Keep my copy" },
+        ],
+        help:
+          "Keep your copy if you mean to delete chats there for privacy and still have them " +
+          "here. Check the copy before you delete anything: it can't be downloaded again.",
       },
     ],
   },
@@ -1642,7 +2301,10 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "chatgpt-export",
     nameHint: "ChatGPT export",
     wizard: true,
-    sections: [{ heading: "Export file", fields: ["export.path"] }],
+    sections: [
+      { heading: "Export file", fields: ["export.path"] },
+      { heading: "Deleted chats", fields: ["when_deleted_upstream"] },
+    ],
     fields: [
       {
         kind: "path",
@@ -1656,7 +2318,20 @@ export const CATALOG: CatalogEntry[] = [
           "The .zip ChatGPT emailed you a link to, as it downloaded: ~/Downloads/chatgpt-export.zip " +
           "say. Ask for one in ChatGPT's Settings → Data controls → Export data. The folder you " +
           "unzipped it into works too; type its path. The export is a complete snapshot: a " +
-          "conversation it no longer mentions is dropped from the copy.",
+          "conversation it no longer mentions is dropped from the copy, unless you keep it below.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a newer export leaves a chat out",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Delete my copy too" },
+          { value: "keep_local_copy", label: "Keep my copy" },
+        ],
+        help:
+          "Keep your copy if you mean to delete chats there for privacy and still have them " +
+          "here. Check the copy before you delete anything: it can't be downloaded again.",
       },
     ],
   },
@@ -1666,7 +2341,7 @@ export const CATALOG: CatalogEntry[] = [
     // is the standard store: every Claude Code on this machine keeps its
     // transcripts under ~/.claude/projects.
     method: "sessions",
-    label: "Claude Code",
+    label: "Claude Code (Local)",
     blurb:
       "Copy your Claude Code sessions — terminal, desktop and IDE — from their store on this machine.",
     keywords: ["claude", "code", "anthropic", "agent", "sessions", "transcripts", "coding"],
@@ -1702,7 +2377,7 @@ export const CATALOG: CatalogEntry[] = [
     // With nothing filled in the form still writes `sessions = {}`, which
     // is the standard home: Codex keeps its rollouts under ~/.codex.
     method: "sessions",
-    label: "Codex",
+    label: "Codex (Local)",
     blurb: "Copy your Codex CLI sessions from their store on this machine.",
     keywords: ["codex", "openai", "agent", "sessions", "rollouts", "transcripts", "coding"],
     kind: "local",
@@ -1951,20 +2626,6 @@ export const CATALOG: CatalogEntry[] = [
         envVar: { default: "SIGNAL_BACKUP_PASSPHRASE", holds: "passphrase" },
         help: "Name of the environment variable holding the passphrase, not the passphrase itself.",
       },
-      {
-        kind: "select",
-        target: "period",
-        phase: "render",
-        label: "Document span",
-        default: "month",
-        options: [
-          { value: "day", label: "A day" },
-          { value: "month", label: "A month" },
-          { value: "year", label: "A year" },
-          { value: "all", label: "The whole conversation" },
-        ],
-        help: "How much of a conversation goes in one rendered page.",
-      },
     ],
   },
   {
@@ -2039,7 +2700,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     type: "beeper",
-    label: "Beeper",
+    label: "Beeper (Local)",
     blurb:
       "Copy the chats Beeper keeps on this Mac, from every network it connects. Poorly " +
       "supported — expect rough edges.",
@@ -2093,26 +2754,12 @@ export const CATALOG: CatalogEntry[] = [
         default: true,
         help: "Only the ones Beeper has downloaded. Off, a message still says what was attached.",
       },
-      {
-        kind: "select",
-        target: "period",
-        phase: "render",
-        label: "Document span",
-        default: "month",
-        options: [
-          { value: "day", label: "A day" },
-          { value: "month", label: "A month" },
-          { value: "year", label: "A year" },
-          { value: "all", label: "The whole conversation" },
-        ],
-        help: "How much of a conversation goes in one rendered page.",
-      },
     ],
   },
 
   {
     type: "pdf",
-    label: "Local PDFs",
+    label: "PDFs (Local)",
     blurb: "Convert a directory tree of PDFs into searchable markdown.",
     keywords: ["pdf", "documents", "papers", "files"],
     kind: "local",
@@ -2150,13 +2797,52 @@ export const CATALOG: CatalogEntry[] = [
     ],
   },
   {
-    type: "fsindex",
-    label: "Local file index",
-    blurb: "Index a directory tree — paths, sizes, content hashes.",
-    keywords: ["files", "filesystem", "index", "directory", "disk"],
+    type: "markdown",
+    label: "Markdown (Local)",
+    blurb: "Make a folder of markdown notes searchable, such as an Obsidian vault.",
+    keywords: ["markdown", "notes", "obsidian", "vault", "md", "zettelkasten", "files"],
     kind: "local",
-    icon: "fsindex",
-    defaultName: "fsindex",
+    icon: "markdown",
+    defaultName: "notes",
+    nameHint: "My Obsidian vault",
+    wizard: true,
+    sections: [{ heading: "Notes folder", fields: ["fswalk.path"] }],
+    fields: [
+      {
+        kind: "path",
+        picks: "dir",
+        pickTitle: "Choose the folder of notes to index",
+        required: true,
+        target: "fswalk.path",
+        label: "Notes folder",
+        help:
+          "Every .md file in this folder and the folders inside it. Folders whose names " +
+          "start with a dot, such as .obsidian and .trash, are skipped.",
+      },
+      {
+        kind: "string_list",
+        target: "ignore",
+        label: "Ignore patterns",
+        help:
+          "Gitignore-shaped patterns, comma-separated (templates/**, **/archive/**), on top " +
+          "of any .gitignore in the tree.",
+      },
+      {
+        kind: "bytes",
+        target: "max_bytes",
+        label: "Skip files larger than",
+        help: "Empty is the 16 MiB default.",
+      },
+    ],
+  },
+  {
+    type: "file_inventory",
+    label: "File inventory (Local)",
+    blurb: "Keep a record of a directory tree — paths, sizes, content hashes.",
+    keywords: ["files", "filesystem", "index", "inventory", "directory", "disk"],
+    kind: "local",
+    icon: "file_inventory",
+    defaultName: "file_inventory",
     nameHint: "My home folder",
     wizard: true,
     sections: [
@@ -2173,8 +2859,8 @@ export const CATALOG: CatalogEntry[] = [
         label: "Folder",
         help:
           "Records the path, kind, size and content hash of everything in this folder and the " +
-          "folders inside it. Files are not turned into pages: this source appears in Datalib " +
-          "as a storage report.",
+          "folders inside it. Files are not turned into pages: the Manage screen shows how " +
+          "many this source holds.",
       },
       {
         kind: "bool",
@@ -2182,7 +2868,7 @@ export const CATALOG: CatalogEntry[] = [
         label: "Write UUID breadcrumbs into the tree",
         default: false,
         help:
-          "Off keeps the scan read-only. On writes a UUID into the .fsindex.toml of any " +
+          "Off keeps the scan read-only. On writes a UUID into the .file_inventory.toml of any " +
           "directory that set stamp_me_with_uuid = true, so it keeps one identity across moves " +
           "and renames.",
       },
@@ -2190,7 +2876,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     type: "media",
-    label: "Local media",
+    label: "Media (Local)",
     blurb: "Index a media tree — tags, EXIF, playlists, and a metadata-free content hash.",
     keywords: ["music", "photos", "video", "mp3", "jpeg", "raw", "dng", "playlists", "media"],
     kind: "local",
@@ -2240,7 +2926,7 @@ export const CATALOG: CatalogEntry[] = [
   {
     type: "airvisual",
     method: "export",
-    label: "IQAir AirVisual",
+    label: "IQAir AirVisual (Local)",
     blurb: "IQAir AirVisual Pros' own history, read off each unit's network share.",
     keywords: ["airvisual", "iqair", "air quality", "co2", "pm2.5", "sensor", "samba"],
     kind: "local",
@@ -2254,7 +2940,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     type: "lightroom",
-    label: "Lightroom",
+    label: "Lightroom (Local)",
     blurb: "Copy a Lightroom Classic catalog, with full history.",
     keywords: ["lightroom", "photos", "adobe", "catalog", "sqlite", "images", "backup", "zip"],
     kind: "local",
@@ -2262,9 +2948,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "lightroom",
     nameHint: "Lightroom catalog",
     wizard: true,
-    // Download-only: a photo catalog isn't chat-shaped, so nothing is
-    // rendered and no render step is declared.
-    rendersDocuments: false,
+    applet: "photos",
     requiresOneOf: ["catalog.path", "backups.path"],
     intro:
       "Copies a Lightroom Classic catalog, with full history. Choose the catalog, the backups " +
@@ -2326,7 +3010,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     type: "apple_messages",
-    label: "Apple Messages",
+    label: "Apple Messages (Local)",
     blurb: "Copy the Messages app's own database, with full history.",
     keywords: ["apple", "messages", "imessage", "sms", "texts", "chat.db", "iphone"],
     kind: "local",
@@ -2390,7 +3074,7 @@ export const CATALOG: CatalogEntry[] = [
   },
   {
     type: "apple_photos",
-    label: "Apple Photos",
+    label: "Apple Photos (Local)",
     blurb: "Copy an Apple Photos library's database, with full history.",
     keywords: ["apple", "photos", "photoslibrary", "iphone", "icloud", "sqlite", "images"],
     kind: "local",
@@ -2398,8 +3082,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "apple_photos",
     nameHint: "Photos library",
     wizard: true,
-    // Download-only, like lightroom: nothing is rendered.
-    rendersDocuments: false,
+    applet: "photos",
     intro:
       "Copies the database inside your Photos library (database/Photos.sqlite), with full history.",
     sections: [
@@ -2418,6 +3101,7 @@ export const CATALOG: CatalogEntry[] = [
         startIn: "~/Pictures",
         required: true,
         target: "library.path",
+        alsoRender: "library_path",
         label: "Photos library",
         guarded: "Let Datalib read your Photos library",
         help:
@@ -2487,6 +3171,11 @@ const packageEntries = shallowRef<CatalogEntry[]>([]);
 
 export function setPackageEntries(entries: CatalogEntry[]): void {
   packageEntries.value = entries;
+}
+
+/// The slots of every lock a package's steps hold, by lock name.
+export function packageLockSlots(): Record<string, number> {
+  return Object.assign({}, ...packageEntries.value.map((e) => e.package?.locks ?? {}));
 }
 
 function allEntries(): CatalogEntry[] {

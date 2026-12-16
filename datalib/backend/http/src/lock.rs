@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use datalib_dag::lock::FileLock;
+use datalib_flock::FileLock;
 
 /// Why the data root could not be claimed.
 #[derive(Debug)]
@@ -25,7 +25,7 @@ impl std::fmt::Display for LockError {
                     f,
                     "another datalib-http already owns this data root{}.\n\
                      Only one server may write a root's system/ directory: they would \
-                     overwrite each other's job and feedback stores and each other's API \
+                     overwrite each other's stores and each other's API \
                      token. Stop the other one, or point this server at a different root.\n\
                      (lock: {})",
                     match holder {
@@ -77,7 +77,7 @@ impl DataRootLock {
     /// Record where this server can be reached, so a later would-be
     /// owner's refusal can point at it. Called once the listener has a
     /// port; failure to write is not worth failing a boot over.
-    pub fn announce(&mut self, base_url: &str) {
+    pub fn write_url(&mut self, base_url: &str) {
         self.0.describe(&format!(
             "served at {base_url} by pid {}",
             std::process::id()
@@ -100,7 +100,7 @@ mod tests {
     fn a_second_claim_on_one_root_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let mut first = DataRootLock::acquire(tmp.path()).expect("first claim");
-        first.announce("http://127.0.0.1:8731");
+        first.write_url("http://127.0.0.1:8731");
 
         let err = DataRootLock::acquire(tmp.path()).expect_err("second claim must fail");
         let msg = err.to_string();

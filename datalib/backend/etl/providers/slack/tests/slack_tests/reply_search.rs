@@ -4,11 +4,12 @@
 
 use std::path::Path;
 
-use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb};
+use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{record_call, History};
 use serde_json::{json, Value};
 
 use crate::support::{fetch_into, msg, record_general, stored_ts, Tree};
+use datalib_sql::test_sql;
 
 /// A thread from long before either run, and the channel's newest
 /// top-level message.
@@ -37,7 +38,7 @@ fn record_replies(api: &Path, messages: Value) {
     record_call(
         api,
         "conversations.replies",
-        json!({"channel": "C1", "ts": ROOT, "limit": "200"}),
+        json!({"channel": "C1", "ts": ROOT, "limit": MESSAGES_PER_PAGE}),
         json!({"ok": true, "has_more": false, "messages": messages}),
     )
     .unwrap();
@@ -61,12 +62,12 @@ async fn run(playback: &Path, out: &Path, now: &str) {
 
 async fn search_problems(out: &Path) -> Vec<String> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT scope_key FROM problems WHERE scope_key LIKE '%search.messages%'",
-    )
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
+    let rows: Vec<String> =
+        test_sql!("SELECT scope_key FROM problems WHERE scope_key LIKE '%search.messages%'")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     db.close().await;
     rows
 }
@@ -76,8 +77,8 @@ async fn search_problems(out: &Path) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_late_reply_to_an_old_thread_is_found_by_search() {
     // The first run walks the channel cold, so every root it has is read
-    // fresh: its reply time is settled without a search, which the tape
-    // could not answer.
+    // fresh: its reply time is stored as covered without a search, which
+    // the tape could not answer.
     let first = Tree::new();
     record_general(&first.api);
     History::cold("C1")

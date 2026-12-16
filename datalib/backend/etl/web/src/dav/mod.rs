@@ -265,7 +265,9 @@ pub fn http_request(
         body: Some(body.as_bytes().to_vec()),
         timeout: Duration::from_secs(180),
         bypass_latchkey: false,
+        max_bytes: crate::http::DEFAULT_MAX_BYTES,
         latchkey: latchkey.clone(),
+        attempts: None,
     }
 }
 
@@ -603,12 +605,12 @@ mod tests {
         let refused_by_latchkey = |url: &str| {
             Some(DavError::Transport {
                 service: HttpService::Caldav,
-                source: crate::http::HttpError::Curl {
-                    service: HttpService::Caldav,
-                    url: url.into(),
-                    exit: 1,
-                    stderr: "Multiple accounts are stored for service 'fastmail-dav'".into(),
-                },
+                source: crate::http::HttpError::curl_exit(
+                    HttpService::Caldav,
+                    url,
+                    1,
+                    "Multiple accounts are stored for service 'fastmail-dav'",
+                ),
             })
         };
         let misses = vec![

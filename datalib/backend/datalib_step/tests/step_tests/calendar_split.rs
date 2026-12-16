@@ -1,6 +1,7 @@
 //! A calendar series split with "this and following events", against
 //! the real binary: the ingest and render steps over an `.ics` folder,
 //! before and after the edit.
+use datalib_sql::test_sql;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -21,15 +22,16 @@ fn step(root: &Path, function: &str) {
     .unwrap();
     let mut cmd = Command::new(std::env::var_os("DATALIB_STEP_BIN").expect("DATALIB_STEP_BIN"));
     if function == "ingest" {
-        cmd.arg("--params-file").arg(&params);
+        cmd.env(
+            "DATALIB_DAG_PARAMS",
+            std::fs::read_to_string(&params).unwrap(),
+        );
     } else {
         cmd.env("DATALIB_DAG_INPUTS", "bridge/ingest");
     }
     let out = cmd
         .env("DATALIB_DAG_STEP", format!("bridge/{function}"))
-        .env("DATALIB_DAG_GROUP", "bridge")
-        .env("DATALIB_DAG_GROUP_TYPE", "calendar")
-        .env("DATALIB_DAG_FUNCTION", function)
+        .args(["run", function, "calendar"])
         .env("DATALIB_DAG_DATA_ROOT", root)
         .env("DATALIB_CACHE_DIR", root.join("cache"))
         .stdin(Stdio::null())
@@ -59,15 +61,16 @@ async fn rendered(root: &Path) -> (Vec<String>, i64) {
         .unwrap()
         .expect("a render store with a main");
     let titles: Vec<String> =
-        sqlx::query_scalar("SELECT title FROM markdowns WHERE kind <> 'storage' ORDER BY title")
+        test_sql!("SELECT name FROM datalib_nodes WHERE is_document = 1 ORDER BY name")
+            .query_scalar()
             .fetch_all(reader.pool())
             .await
             .unwrap();
-    let kept: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM problems WHERE reason = 'no_document'")
-            .fetch_one(reader.pool())
-            .await
-            .unwrap();
+    let kept: i64 = test_sql!("SELECT COUNT(*) FROM problems WHERE reason = 'no_document'")
+        .query_scalar()
+        .fetch_one(reader.pool())
+        .await
+        .unwrap();
     reader.close().await;
     (titles, kept)
 }
@@ -121,13 +124,13 @@ async fn a_split_series_lists_each_occurrence_once() {
     let params = root.join("occurrences.json");
     std::fs::write(&params, r#"{"days_back": 14, "days_ahead": 30}"#).unwrap();
     let out = Command::new(std::env::var_os("DATALIB_STEP_BIN").expect("DATALIB_STEP_BIN"))
-        .arg("--params-file")
-        .arg(&params)
+        .env(
+            "DATALIB_DAG_PARAMS",
+            std::fs::read_to_string(&params).unwrap(),
+        )
         .env("DATALIB_DAG_INPUTS", "bridge/ingest")
         .env("DATALIB_DAG_STEP", "bridge/render_occurrences")
-        .env("DATALIB_DAG_GROUP", "bridge")
-        .env("DATALIB_DAG_GROUP_TYPE", "calendar")
-        .env("DATALIB_DAG_FUNCTION", "render_occurrences")
+        .args(["run", "render_occurrences", "calendar"])
         .env("DATALIB_DAG_DATA_ROOT", root)
         .env("DATALIB_DAG_NOW", "2026-10-15T12:00:00-07:00")
         .env("DATALIB_CACHE_DIR", root.join("cache"))
@@ -147,15 +150,16 @@ async fn a_split_series_lists_each_occurrence_once() {
         .unwrap()
         .expect("an occurrences store with a main");
     let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT start_time, title FROM occurrences ORDER BY start_utc")
+        test_sql!("SELECT start_time, title FROM occurrences ORDER BY start_utc")
+            .query_as()
             .fetch_all(reader.pool())
             .await
             .unwrap();
-    let window: (String, String) =
-        sqlx::query_as("SELECT from_utc, until_utc FROM occurrences_window")
-            .fetch_one(reader.pool())
-            .await
-            .unwrap();
+    let window: (String, String) = test_sql!("SELECT from_utc, until_utc FROM occurrences_window")
+        .query_as()
+        .fetch_one(reader.pool())
+        .await
+        .unwrap();
     reader.close().await;
     assert_eq!(
         window,

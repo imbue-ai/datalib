@@ -3,13 +3,41 @@
 //! disk usage sampler — in one place, so every packaging boots
 //! identically.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use datalib_core::app_store::AppStore;
 use datalib_core::repo::DynAppRepo;
 
-use crate::{auth::ApiToken, embed::FrameAncestors, supervisor, usage, AppState};
+use crate::{
+    allowed_hosts::AllowedHosts, auth::ApiToken, embed::FrameAncestors, supervisor, usage, AppState,
+};
+
+/// Empties `system/tmp`, where the desktop app points a protected library's
+/// `TMPDIR` (`datalib/tauri/src/protected.rs`). Call it holding the root's
+/// lock, so no other server is using the folder. Nothing else would clear
+/// it: macOS only clears its own temp dir. In any other library a
+/// `system/tmp` is not ours.
+pub fn clear_protected_temp(root: &Path) {
+    if std::env::var_os(datalib_env::DATALIB_PROTECTED_LIBRARY).is_none() {
+        return;
+    }
+    let temp = datalib_core::layout::system_dir(root).join("tmp");
+    let Ok(entries) = std::fs::read_dir(&temp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let removed = if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        if let Err(e) = removed {
+            tracing::warn!("could not clear {}: {e}", path.display());
+        }
+    }
+}
 
 /// Open the data root (creating it if absent) and assemble the served
 /// [`AppState`]: the stores it owns, `<root>/config.toml`, and the
@@ -18,8 +46,9 @@ use crate::{auth::ApiToken, embed::FrameAncestors, supervisor, usage, AppState};
 /// `binary_dir` goes first on every step's `PATH`, ahead of the config's
 /// own `binary_dir`; `now`, when given, stands in for the clock in every
 /// sync the loop runs (`--now`); `frame_ancestors` names who may frame the
-/// app page (`crate::embed`). Presentation
-/// concerns (browser opening, the `--url-file` handshake) live in the
+/// app page (`crate::embed`), and `allowed_hosts` the `Host` names besides
+/// loopback the server answers to (`crate::allowed_hosts`). Presentation
+/// concerns (browser opening, telling a parent the URL) live in the
 /// binary's main, not here.
 pub async fn build_state(
     root: PathBuf,
@@ -27,6 +56,7 @@ pub async fn build_state(
     now: Option<String>,
     api_token: ApiToken,
     frame_ancestors: FrameAncestors,
+    allowed_hosts: AllowedHosts,
 ) -> anyhow::Result<AppState> {
     datalib_core::layout::create_data_root(&root)
         .map_err(|e| anyhow::anyhow!("create data root {}: {e}", root.display()))?;
@@ -43,6 +73,7 @@ pub async fn build_state(
     // as this user (an agent the UI handed a wayfinder to, a curl in a
     // terminal) reads it from here instead of scraping our stderr.
     api_token.write_token_file()?;
+    crate::library_id::ensure(&root)?;
 
     // A root a newer line of datalib wrote is not opened at all: this
     // server then boots only to show the gate that says so, with a repo
@@ -54,13 +85,15 @@ pub async fn build_state(
             tracing::error!("{n}");
         }
         let (root_tx, _) = tokio::sync::broadcast::channel(64);
-        crate::watch::spawn((*root).clone(), root_tx.clone());
+        let echoes = crate::loop_guard::Echoes::default();
+        crate::watch::spawn((*root).clone(), root_tx.clone(), echoes.clone());
         return Ok(AppState {
             root: root.clone(),
             app: Arc::new(NewerRootRepo(newer_root.clone())),
             sync: supervisor::SyncControl::new(root.clone()),
             root_tx,
-            // No entries: nothing starts, and the unified_document_index applet
+            echoes,
+            // No entries: nothing starts, and the unified_grid_and_search_index applet
             // never opens the index this build must not read as its own.
             applets: Arc::new(crate::applets::AppletRegistry::build(
                 Vec::new(),
@@ -69,6 +102,7 @@ pub async fn build_state(
             )),
             api_token,
             frame_ancestors: frame_ancestors.clone(),
+            allowed_hosts: allowed_hosts.clone(),
             usage: Arc::new(usage::UsageMonitor::new()),
             newer_root,
             shutting_down: Default::default(),
@@ -77,7 +111,7 @@ pub async fn build_state(
 
     tracing::info!(
         "stores: {}",
-        datalib_core::layout::feedback_db(&root).display(),
+        datalib_core::layout::remote_media_db(&root).display(),
     );
     let app: DynAppRepo = Arc::new(
         AppStore::open(&root)
@@ -85,12 +119,31 @@ pub async fn build_state(
             .map_err(|e| anyhow::anyhow!("open the app stores under {}: {e}", root.display()))?,
     );
 
+    // Before the loop, so its first read is of the current shape, and
+    // before the watcher, whose first act opens the loop's store,
+    // `system/supervisor.sqlite`: the moves carry its rows over only when
+    // the file was there before this server started.
+    let data_root = (*root).clone();
+    let bin_override = binary_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::frontend::rekey_by_blake3(&data_root);
+        crate::config_upgrade::upgrade(&data_root);
+        if let Ok(checked) = datalib_step_graph::config_check::load_config(&data_root) {
+            crate::library_bin::bring_forward(&data_root, &checked, bin_override.as_deref());
+        }
+    })
+    .await?;
+    crate::config_upgrade::move_index_dir(&root).await;
+    crate::config_upgrade::move_index_step_dir(&root).await;
+    crate::config_upgrade::move_case_folders(&root).await;
+
     // Everything the UI shows that changes. One watcher per
-    // process, replacing the timers every UI surface used to keep — see
+    // process, rather than a timer per UI surface — see
     // `crate::watch`. Started before the loop so a sync that begins
     // during startup is already being reported on.
     let (root_tx, _) = tokio::sync::broadcast::channel(64);
-    let nudge = crate::watch::spawn((*root).clone(), root_tx.clone());
+    let echoes = crate::loop_guard::Echoes::default();
+    let nudge = crate::watch::spawn((*root).clone(), root_tx.clone(), echoes.clone());
     {
         let (runs_store, nudge) = (datalib_runs::runs_path(&root), nudge.clone());
         datalib_runs::after_every_write(move |store| {
@@ -99,26 +152,25 @@ pub async fn build_state(
             }
         });
     }
-
-    // Before the loop, so its first read is of the current shape.
-    let data_root = (*root).clone();
-    let bin_override = binary_dir.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::config_upgrade::upgrade(&data_root);
-        if let Ok(checked) = supervisor::load_config(&data_root) {
-            crate::library_bin::bring_forward(&data_root, &checked, bin_override.as_deref());
-        }
-    })
-    .await?;
-    crate::config_upgrade::move_index_dir(&root).await;
     crate::config_upgrade::watch((*root).clone(), root_tx.subscribe());
 
     let sync = supervisor::SyncControl::new(root.clone());
+    // Made here, before the runner starts and before any handler reads
+    // them: two processes making one of these files at once can leave
+    // it unreadable.
+    if let Err(e) = sync.supervisor_store().await {
+        tracing::error!("supervisor: cannot open the request store: {e:#}");
+    }
+    if let Err(e) = datalib_runs::prepare_store(&root).await {
+        tracing::error!("cannot make the run store: {e:#}");
+    }
     tokio::spawn(supervisor::run(supervisor::HostConfig {
         control: sync.clone(),
+        pipeline: crate::binaries::resolve_pipeline_bin(),
         binary_dir: binary_dir.clone(),
         now,
-        announce: Some(root_tx.clone()),
+        stream: Some(root_tx.clone()),
+        nudge: Some(nudge.clone()),
     }));
 
     // Bytes on disk, over time: a walk of the root folded into a
@@ -166,9 +218,11 @@ pub async fn build_state(
         app,
         sync,
         root_tx,
+        echoes,
         applets,
         api_token,
         frame_ancestors,
+        allowed_hosts,
         usage: monitor,
         newer_root: Vec::new(),
         shutting_down: Default::default(),
@@ -194,12 +248,6 @@ impl NewerRootRepo {
 
 #[async_trait::async_trait]
 impl datalib_core::repo::AppRepo for NewerRootRepo {
-    async fn insert_feedback(
-        &self,
-        _row: app_schema::feedback::FeedbackRow,
-    ) -> Result<(), datalib_core::repo::RepoError> {
-        self.refuse()
-    }
     async fn recent_disk_usage(
         &self,
         _limit: usize,
@@ -212,6 +260,7 @@ impl datalib_core::repo::AppRepo for NewerRootRepo {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
     /// Regression guard for the web/Tauri drift this module exists to
     /// prevent: the state must open its stores at the layout helpers'
     /// paths, not some packaging-local filename at the root.
@@ -226,10 +275,11 @@ mod tests {
             None,
             token,
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
-        let p = layout::feedback_db(root.path());
+        let p = layout::remote_media_db(root.path());
         assert!(p.is_file(), "expected {} to be created", p.display());
         assert_eq!(state.root.as_path(), root.path());
         assert!(state.newer_root.is_empty());
@@ -255,14 +305,16 @@ mod tests {
                 None,
                 token.clone(),
                 Default::default(),
+                Default::default(),
             )
             .await
             .unwrap(),
         );
-        let feedback = datalib_core::layout::feedback_db(root.path());
+        let remote_media = datalib_core::layout::remote_media_db(root.path());
         {
-            let pool = datalib_core::store::open_pool(&feedback).await.unwrap();
-            sqlx::query("UPDATE _datalib_meta SET value = '99.0.0' WHERE key = 'datalib_version'")
+            let pool = datalib_core::store::open_pool(&remote_media).await.unwrap();
+            test_sql!("UPDATE _datalib_meta SET value = '99.0.0' WHERE key = 'datalib_version'")
+                .query()
                 .execute(&pool)
                 .await
                 .unwrap();
@@ -275,6 +327,7 @@ mod tests {
             None,
             token.clone(),
             Default::default(),
+            Default::default(),
         )
         .await
         .expect("boots to show the gate");
@@ -286,9 +339,9 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(err.contains("written by datalib 99.0.0"), "{err}");
+        assert!(err.contains("written by Datalib 99.0.0"), "{err}");
         // Not opened: still says what the newer release wrote.
-        let meta = datalib_store_meta::guard::read_at(&feedback)
+        let meta = datalib_store_meta::guard::read_at(&remote_media)
             .await
             .unwrap()
             .unwrap();
@@ -313,7 +366,7 @@ mod tests {
         assert_eq!(v["newer_root"]["stores"][0]["wrote"], "99.0.0");
         assert_eq!(
             v["newer_root"]["stores"][0]["store"],
-            "system/feedback.doltlite_db"
+            "system/remote_media.doltlite_db"
         );
         assert_eq!(
             v["newer_root"]["running"],
@@ -333,21 +386,21 @@ mod tests {
             None,
             token,
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
         assert!(
-            !layout::unified_document_index_dir(root.path()).exists(),
+            !layout::unified_grid_and_search_index_dir(root.path()).exists(),
             "booting the server created {}, which belongs to the applet",
-            layout::unified_document_index_dir(root.path()).display()
+            layout::unified_grid_and_search_index_dir(root.path()).display()
         );
     }
 
-    /// Feedback is not inside the tree the pipeline tags as rebuildable
-    /// cache: it is not regenerable and must survive a
-    /// `--exclude-caches` backup.
+    /// What remote media a person let load is not inside the index tree,
+    /// which a sync rebuilds: nothing regenerates it.
     #[tokio::test]
-    async fn build_state_keeps_feedback_out_of_the_cache() {
+    async fn build_state_keeps_remote_media_out_of_the_cache() {
         use datalib_core::layout;
         let root = tempfile::tempdir().unwrap();
         let token = ApiToken::from_value("split-test-token", root.path());
@@ -357,13 +410,18 @@ mod tests {
             None,
             token,
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
 
-        let feedback = layout::feedback_db(root.path());
-        let derived = layout::unified_document_index_dir(root.path());
-        assert!(!feedback.starts_with(&derived), "{}", feedback.display());
+        let remote_media = layout::remote_media_db(root.path());
+        let derived = layout::unified_grid_and_search_index_dir(root.path());
+        assert!(
+            !remote_media.starts_with(&derived),
+            "{}",
+            remote_media.display()
+        );
     }
 
     /// The token has to reach disk during boot — it is how an agent
@@ -379,6 +437,7 @@ mod tests {
             None,
             None,
             token,
+            Default::default(),
             Default::default(),
         )
         .await

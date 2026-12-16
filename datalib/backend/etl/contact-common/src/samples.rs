@@ -22,9 +22,8 @@ pub fn sample_profile() -> ContactRenderProfile {
     ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".to_string(),
-        contact_kind: "Contact".to_string(),
+        contact_kind: crate::kinds::CONTACT,
         contact_entity_kind: "contact",
-        account: None,
         render_version: 1,
     }
 }
@@ -44,6 +43,8 @@ fn doc(n: u8, contact: NormalizedContact, group_label: &str) -> ContactDoc {
         contact,
         doc_uuid: format!("00000000-0000-4000-8000-0000000000{n:02}"),
         group_label: group_label.to_string(),
+        address_book: None,
+        groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
         inputs: Vec::new(),
@@ -157,18 +158,19 @@ pub fn sample_contacts() -> Vec<ContactDoc> {
     ]
 }
 
-/// Render every sample into `out_dir` as a source named `samples`, and
-/// return the `.md` paths in corpus order.
+/// Render every sample, write each as `<id>.md` into `out_dir`, and
+/// return the paths in corpus order.
 pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
     let mut paths = Vec::new();
     render_all(
         &sample_profile(),
         &sample_contacts(),
-        out_dir,
         "samples",
         &Progress::default(),
         &mut |doc| {
-            paths.push(doc.md_path.display().to_string());
+            let path = out_dir.join(format!("{}.md", doc.document_uuid));
+            std::fs::write(&path, doc.markdown())?;
+            paths.push(path.display().to_string());
             Ok(())
         },
     )?;
@@ -194,7 +196,7 @@ mod tests {
         assert!(has(
             "# [Jean-Luc Picard](mailto:picard@enterprise.starfleet"
         ));
-        assert!(has("# Q\n"));
+        assert!(has("# [Q](datalib:contact_page/"));
         assert!(has("<div class=\"contact-photo\">"));
         assert!(has("## Members"));
         assert!(has("<a class=\"source-link\""));

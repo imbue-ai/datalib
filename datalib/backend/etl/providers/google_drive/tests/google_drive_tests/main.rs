@@ -5,4 +5,5 @@
 mod interrupt;
 mod live;
 mod playback;
+mod rung;
 mod tape;

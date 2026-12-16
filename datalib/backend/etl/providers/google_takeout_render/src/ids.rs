@@ -11,16 +11,14 @@ use datalib_time::RecordStampPrecision;
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::GoogleTakeout;
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
+pub const KIND_PRODUCT: &str = "product";
 pub const KIND_SPACE: &str = "space";
-pub const KIND_SPACE_MONTH: &str = "space_month";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_MESSAGE_VERSION: &str = "message_version";
 pub const KIND_MESSAGE_REACTION: &str = "message_reaction";
 pub const KIND_VOICE_CONVERSATION: &str = "voice_conversation";
-pub const KIND_VOICE_MONTH: &str = "voice_month";
 pub const KIND_VOICE_MESSAGE: &str = "voice_message";
 pub const KIND_FEED: &str = "feed";
-pub const KIND_FEED_YEAR: &str = "feed_year";
 pub const KIND_GEMINI_PROMPT: &str = "gemini_prompt";
 pub const KIND_GEMINI_RESPONSE: &str = "gemini_response";
 pub const KIND_YOUTUBE_WATCH: &str = "youtube_watch";
@@ -36,17 +34,13 @@ pub const KIND_FEED_NOTE: &str = "feed_note";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
-pub fn space(source_id: &str, space: &str) -> Identity {
-    IDS.mint(source_id, KIND_SPACE, space.to_string(), None)
+/// One of Google's products, by the name its folder in the export has.
+pub fn product(source_id: &str, name: &str) -> Identity {
+    IDS.mint(source_id, KIND_PRODUCT, name.to_string(), None)
 }
 
-pub fn space_month(source_id: &str, space: &str, period_key: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_SPACE_MONTH,
-        composite_key(&[space, period_key]),
-        None,
-    )
+pub fn space(source_id: &str, space: &str) -> Identity {
+    IDS.mint(source_id, KIND_SPACE, space.to_string(), None)
 }
 
 pub fn message(source_id: &str, message_id: &str, date_ms: Option<i64>) -> Identity {
@@ -78,21 +72,12 @@ pub fn message_reaction(source_id: &str, message_id: &str, reactor: &str, emoji:
     )
 }
 
-/// `chat_id` carries its `voice:` prefix, as the bucket does.
+/// `chat_id` carries its `voice:` prefix, as the render unit does.
 pub fn voice_conversation(source_id: &str, chat_id: &str) -> Identity {
     IDS.mint(
         source_id,
         KIND_VOICE_CONVERSATION,
         chat_id.to_string(),
-        None,
-    )
-}
-
-pub fn voice_month(source_id: &str, chat_id: &str, period_key: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_VOICE_MONTH,
-        composite_key(&[chat_id, period_key]),
         None,
     )
 }
@@ -104,15 +89,6 @@ pub fn voice_message(source_id: &str, row_id: &str, date_ms: Option<i64>) -> Ide
 /// An activity feed datalib composes — `gemini`, `maps`, …
 pub fn feed(source_id: &str, name: &str) -> Identity {
     IDS.mint(source_id, KIND_FEED, name.to_string(), None)
-}
-
-pub fn feed_period(source_id: &str, name: &str, period_key: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_FEED_YEAR,
-        composite_key(&[name, period_key]),
-        None,
-    )
 }
 
 /// One item of a feed: `kind` names the raw table `row_id` is from.
@@ -136,15 +112,12 @@ mod tests {
     fn natural_key_regenerates_the_uuid() {
         for got in [
             space("src", "s"),
-            space_month("src", "s", "2024-03"),
             message("src", "s/t/m", MS),
             message_version("src", "s/t/m", 0, MS),
             message_reaction("src", "s/t/m", "data@enterprise.starfleet", "🖖"),
             voice_conversation("src", "voice:+1555"),
-            voice_month("src", "voice:+1555", "2024-03"),
             voice_message("src", "r1", MS),
             feed("src", "gemini"),
-            feed_period("src", "gemini", "2364"),
             feed_item("src", KIND_GEMINI_PROMPT, "r1", MS),
         ] {
             assert_eq!(
@@ -172,7 +145,7 @@ mod tests {
             Some(1_700_000_000_000)
         );
         assert_eq!(stamp_of(&space("src", "s").uuid), None);
-        assert_eq!(stamp_of(&voice_month("src", "v", "2024-01").uuid), None);
+        assert_eq!(stamp_of(&voice_conversation("src", "v").uuid), None);
     }
 
     #[test]

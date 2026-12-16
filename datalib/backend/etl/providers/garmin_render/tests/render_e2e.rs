@@ -16,8 +16,9 @@ use datalib_etl_garmin_render::render::render::{
     activity_uuid, daily_log_uuid, document_uuid, listings_uuid, metric_page_uuid, render_all,
 };
 use datalib_etl_garmin_render::render::time_series;
-use datalib_etl_render::grid_index::{doc_md_path, RenderedMarkdown};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::section::join;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 
@@ -41,10 +42,11 @@ async fn ingest(raw: &Path, playback: &Path) {
             since: Some("2369-04-01".into()),
             ..Default::default()
         },
-        today: chrono::NaiveDate::from_ymd_opt(2369, 4, 15).unwrap(),
+        today: jiff::civil::date(2369, 4, 15),
         progress: Progress::noop(),
         control: DownloadControl::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let s = playback::scope(playback, download).await.unwrap();
     assert_eq!(s.errors, 0, "{}", s.line());
@@ -56,22 +58,18 @@ async fn ingest(raw: &Path, playback: &Path) {
     db.close().await;
 }
 
-fn render_once(
-    raw: &Path,
-    root: &Path,
-    pin: Option<&str>,
-) -> (Vec<RenderedMarkdown>, Option<String>) {
+fn render_once(raw: &Path, pin: Option<&str>) -> (Vec<RenderedDocument>, Option<String>) {
     let mut emitted = Vec::new();
     let range = RawRange {
         pin,
         ..RawRange::cold()
     };
     let parsed = parse(raw, range).unwrap();
-    let mut on_doc = |md: RenderedMarkdown| {
+    let mut on_doc = |md: RenderedDocument| {
         emitted.push(md);
         Ok(())
     };
-    render_all(&parsed, root, SOURCE, &Progress::noop(), &mut on_doc).unwrap();
+    render_all(&parsed, SOURCE, &Progress::noop(), &mut on_doc).unwrap();
     (emitted, parsed.head.clone())
 }
 
@@ -83,11 +81,11 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     std::fs::create_dir_all(&raw).unwrap();
     ingest(&raw, &root.join("playback")).await;
 
-    let (emitted, cursor) = render_once(&raw, root, None);
+    let (emitted, cursor) = render_once(&raw, None);
     let titles: Vec<&str> = emitted
         .iter()
         .map(|d| d.rows.iter().find(|r| r.is_document).unwrap())
-        .map(|r| r.conversation_name.as_deref().unwrap())
+        .map(|r| r.name.as_deref().unwrap())
         .collect();
     assert_eq!(
         titles,
@@ -106,9 +104,9 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     );
     for d in &emitted {
         assert_eq!(
-            d.bucket_key.as_deref(),
+            d.render_unit_key.as_deref(),
             Some(document_uuid(SOURCE).as_str()),
-            "every document is in the one bucket"
+            "every document is in the one render unit"
         );
         let doc_rows: Vec<_> = d.rows.iter().filter(|r| r.is_document).collect();
         assert_eq!(doc_rows.len(), 1);
@@ -118,7 +116,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         );
     }
     let doc = &emitted[0];
-    assert_eq!(doc.markdown_uuid, document_uuid(SOURCE));
+    assert_eq!(doc.document_uuid, document_uuid(SOURCE));
     assert_eq!(doc.rows.len(), 2, "1 page row + 1 device row");
     let page_row = doc.rows.iter().find(|r| r.kind == "Garmin Weight").unwrap();
     assert_eq!(page_row.author.as_deref(), Some("Jean-Luc Picard"));
@@ -131,22 +129,18 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         "{:?}",
         page_row.created_at
     );
-    let device_row = doc.rows.iter().find(|r| r.kind == "Garmin Device").unwrap();
-    assert_eq!(device_row.channel.as_deref(), Some("Forerunner 265"));
+    assert!(doc.rows.iter().any(|r| r.kind == "Garmin Device"));
 
-    let page_dir = root.join(SOURCE).join("render_markdown");
-    let md = std::fs::read_to_string(doc_md_path(&page_dir, &document_uuid(SOURCE))).unwrap();
+    let md = doc.markdown();
     assert!(md.contains(">Garmin — Jean-Luc Picard</h1>"), "{md}");
     assert!(md.contains("**77.6 kg**"), "{md}");
-    let chart =
-        |ids: Vec<String>| datalib_etl_timeseries_render::time_series::time_series_chart(&ids);
+    let chart = |ids: Vec<String>| {
+        let chart = datalib_etl_timeseries_render::time_series::time_series_chart(&ids);
+        datalib_etl_render::blocks::draw(&[chart])
+    };
     assert!(
         md.contains(&chart(time_series::weight_chart(SOURCE))),
         "{md}"
-    );
-    assert!(
-        !page_dir.join("plots").exists(),
-        "charts are drawn from the time-series store, not written as pages"
     );
     assert!(
         md.contains("| <time datetime=\"2369-04-14T"),
@@ -161,8 +155,13 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         "commit messages must not reach the page:\n{md}"
     );
 
-    let sleep_page = doc_md_path(&page_dir, &metric_page_uuid(SOURCE, Family::Sleep));
-    let sleep = std::fs::read_to_string(sleep_page).unwrap();
+    let sleep = join(
+        &emitted
+            .iter()
+            .find(|d| d.document_uuid == metric_page_uuid(SOURCE, Family::Sleep))
+            .unwrap()
+            .sections,
+    );
     assert!(
         sleep.contains("**<time datetime=\"2369-04-14\">Mon Apr 14th, 2369</time>:** Sleep score 84 · Asleep 7 h 20 min"),
         "{sleep}"
@@ -184,7 +183,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let activity_pages: Vec<String> = emitted
         .iter()
         .filter(|d| d.rows.iter().any(|r| r.kind == "Garmin Activity"))
-        .map(|d| std::fs::read_to_string(&d.md_path).unwrap())
+        .map(|d| d.markdown())
         .collect();
     let run_chart = chart(time_series::activity_chart(SOURCE, "17010413001"));
     assert_eq!(
@@ -198,7 +197,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
 
     let log = emitted
         .iter()
-        .find(|d| d.markdown_uuid == daily_log_uuid(SOURCE))
+        .find(|d| d.document_uuid == daily_log_uuid(SOURCE))
         .unwrap();
     let days: Vec<&str> = log
         .rows
@@ -227,7 +226,6 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         .unwrap();
     let run_row = &run.rows[0];
     assert_eq!(run_row.kind, "Garmin Activity");
-    assert_eq!(run_row.channel.as_deref(), Some("Running"));
     assert_eq!(
         run_row.created_at.as_deref(),
         Some("2369-04-13T06:30:00+00:00")
@@ -238,16 +236,16 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
         run_row.preview
     );
     assert_eq!(
-        run.markdown_uuid,
+        run.document_uuid,
         activity_uuid(SOURCE, "17010413001", Some(12600081000000))
     );
-    let run_md = std::fs::read_to_string(&run.md_path).unwrap();
+    let run_md = join(&run.sections);
     assert!(run_md.contains("| Pace | 5:00 /km |"), "{run_md}");
     assert!(run_md.contains("| Device | Forerunner 265 |"), "{run_md}");
 
     let records = emitted
         .iter()
-        .find(|d| d.markdown_uuid == listings_uuid(SOURCE))
+        .find(|d| d.document_uuid == listings_uuid(SOURCE))
         .unwrap();
     let kinds: Vec<&str> = records.rows.iter().map(|r| r.kind.as_str()).collect();
     assert_eq!(
@@ -271,9 +269,9 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     // Unchanged store, read at the same commit: identical rows, so the
     // render store records no change.
     let cursor = cursor.expect("a successful render pins the commit it consumed");
-    let (again, cursor_2) = render_once(&raw, root, Some(&cursor));
+    let (again, cursor_2) = render_once(&raw, Some(&cursor));
     assert_eq!(cursor_2.as_deref(), Some(cursor.as_str()));
-    let texts = |docs: &[RenderedMarkdown]| {
+    let texts = |docs: &[RenderedDocument]| {
         docs.iter()
             .flat_map(|d| d.rows.iter())
             .map(|r| (r.uuid.clone(), r.preview.clone()))
@@ -297,7 +295,7 @@ async fn time_series_are_stored_then_left_alone_when_nothing_moved() {
 
     let read = time_series::read(&raw, SOURCE, None).unwrap();
     assert!(read.head.is_some());
-    let unreadable: Vec<&str> = read.unreadable.iter().map(|(id, _)| id.as_str()).collect();
+    let unreadable: Vec<&str> = read.unreadable.iter().map(|u| u.record.as_str()).collect();
     assert_eq!(unreadable, ["17010414002"]);
     let all = read.time_series;
     let run: Vec<&datalib_time_series_schema::TimeSeries> =

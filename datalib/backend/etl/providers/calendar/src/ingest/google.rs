@@ -14,19 +14,19 @@ use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
-use datalib_etl::upstream::Upstream;
-use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, percent_encode, HttpRequest, HttpResponse,
-    HttpService, LatchkeySettings, Retryability,
-};
+use datalib_etl_web::google::{ApiError, GoogleApi};
+use datalib_etl_web::http::{percent_encode, HttpService, LatchkeySettings};
 use serde_json::Value;
-use tracing::warn;
+use tracing::{info, warn};
 
 use super::db::RawDb;
 use super::schema_raw::{AccountRow, CalendarRow, GoogleEventRow, GOOGLE_EVENT_VOLATILE_PATHS};
-use super::{select_calendars, FetchSummary, Window};
+use super::{select_calendars, summarized, FetchSummary, Window};
 
-pub const HTTP_SERVICE: HttpService = HttpService::GoogleCalendar;
+pub const API: GoogleApi = GoogleApi {
+    service: HttpService::GoogleCalendar,
+    latchkey_service: "google-calendar",
+};
 pub const BASE: &str = "https://www.googleapis.com/calendar/v3";
 
 pub struct FetchOptions {
@@ -39,15 +39,19 @@ pub struct FetchOptions {
     pub latchkey: LatchkeySettings,
     pub progress: Progress,
     pub control: DownloadControl,
-    /// Seals as pages land, when the step driver hands one over.
+    /// Told after each page is stored, so it seals when a seal is due;
+    /// the processor passes the one `RunCtx::run_store` gives it.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
-        sync_account(opts, found)
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        summarized(found.clone(), sync_account(opts, found))
     })
     .await
 }
@@ -65,16 +69,19 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
 
     let list = list_calendars(lk, &mut summary).await?;
     let login = primary_id(&list);
-    db.upsert_account(&AccountRow {
-        id: "google".into(),
-        method: "google".into(),
-        server_url: Some(BASE.into()),
-        principal_href: None,
-        login,
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: "google".into(),
+            method: "google".into(),
+            server_url: Some(BASE.into()),
+            principal_href: None,
+            login,
+        },
+        found.now(),
+    )
     .await?;
     let rows: Vec<CalendarRow> = list.iter().filter_map(calendar_row).collect();
-    db.upsert_calendars(&rows).await?;
+    db.upsert_calendars(&rows, found.now()).await?;
     let unidentified = list.len() - rows.len();
     if unidentified == 0 {
         let listed: Vec<String> = rows.iter().map(|c| c.id.clone()).collect();
@@ -109,6 +116,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             window: opts.window.as_ref(),
             lk,
             sealer: opts.sealer.as_ref(),
+            now: found.now(),
         };
         match sync_calendar(&cal_opts, &cal.id, &mut summary).await {
             Ok(None) => {}
@@ -131,7 +139,7 @@ pub(crate) async fn list_calendars(
     loop {
         let url = calendar_list_url(page.as_deref());
         summary.requests += 1;
-        let v = get_json(&url, lk).await.context("list calendars")?;
+        let v = API.get_json(&url, lk).await.context("list calendars")?;
         // As with events, Google sends `items` on every reply; without it
         // this is not a listing, and reading it as one would delete every
         // stored calendar.
@@ -184,14 +192,16 @@ struct CalendarOptions<'a> {
     window: Option<&'a Window>,
     lk: &'a LatchkeySettings,
     sealer: Option<&'a Sealer>,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 /// One calendar: the changes since its sync token, or everything when
 /// it has none. A full listing is the calendar as it is, so what it
-/// does not name is dropped — unless it listed an event it could not
-/// identify, which could be any stored one; then nothing is, and the
-/// returned reason says why. Each page is one transaction; the token
-/// moves with the prune, in the last.
+/// does not name is dropped. Each page is one transaction; what goes
+/// is settled in the last, where the token moves. A listing that held an
+/// event it could not identify, which could be any stored one, drops
+/// nothing it did not name and leaves the token, and the returned reason
+/// says why.
 async fn sync_calendar(
     o: &CalendarOptions<'_>,
     calendar_id: &str,
@@ -209,15 +219,14 @@ async fn sync_calendar(
     let known = db.google_event_payloads(calendar_id).await?;
     let mut seen = Seen::default();
     let mut page: Option<String> = None;
-    let next_sync = loop {
+    loop {
         let url = match window {
             Some(w) => windowed_events_url(calendar_id, w, page.as_deref()),
             None => events_url(calendar_id, token.as_deref(), page.as_deref()),
         };
         summary.requests += 1;
-        let v = match get_json(&url, lk).await {
+        let v = match API.get_json(&url, lk).await {
             Ok(v) => v,
-            // The token expired or Google dropped it: list again.
             Err(e) if token.is_some() && is_gone(&e) => {
                 warn!(
                     event = "google_calendar_sync_token_expired",
@@ -241,34 +250,52 @@ async fn sync_calendar(
         page = str_of(&v, "nextPageToken");
         let last = page.is_none();
         let mut tx = db.pool().begin().await.context("begin a page")?;
-        let wrote_rows = apply(&mut tx, calendar_id, &items, &known, &mut seen, summary).await?;
-        let held_back = (full && seen.unidentified > 0).then(|| {
-            format!(
-                "the listing named {} event(s) with no id, which could be any stored event, \
-                 so nothing it did not name was deleted",
-                seen.unidentified
-            )
-        });
-        if last {
-            if full && held_back.is_none() {
-                let gone: Vec<String> = known
-                    .keys()
-                    .filter(|id| !seen.listed.contains(*id))
-                    .cloned()
-                    .collect();
-                summary.events_deleted += gone.len();
-                RawDb::delete_google_events(&mut tx, calendar_id, &gone).await?;
-            }
-            let next_sync = str_of(&v, "nextSyncToken").filter(|_| window.is_none());
-            RawDb::set_sync_token(&mut tx, calendar_id, next_sync.as_deref()).await?;
+        let mut wrote_rows = apply(
+            &mut tx,
+            calendar_id,
+            &items,
+            &known,
+            &mut seen,
+            summary,
+            o.now,
+        )
+        .await?;
+        if !last {
+            tx.commit().await.context("commit a page")?;
+            wrote(o.sealer, wrote_rows).await;
+            continue;
         }
+        let held_back = seen.held_back();
+        let settled = settle(&known, seen, full && held_back.is_none());
+        wrote_rows += store(&mut tx, &settled.called_off, &known, summary, o.now).await?;
+        summary.events_deleted += settled
+            .gone
+            .iter()
+            .filter(|id| known.contains_key(*id))
+            .count();
+        wrote_rows += settled.gone.len() as u64;
+        RawDb::delete_google_events(&mut tx, calendar_id, &settled.gone).await?;
+        let list_whole = held_back.is_none() && !settled.unanswered.is_empty();
+        let next_sync = match held_back {
+            Some(_) => token.clone(),
+            None if list_whole => None,
+            None => str_of(&v, "nextSyncToken").filter(|_| window.is_none()),
+        };
+        RawDb::set_sync_token(&mut tx, calendar_id, next_sync.as_deref()).await?;
         tx.commit().await.context("commit a page")?;
         wrote(o.sealer, wrote_rows).await;
-        if last {
-            break held_back;
+        if list_whole {
+            info!(
+                event = "google_calendar_cancelled_series_listed_whole",
+                calendar = %calendar_id,
+                occurrences = settled.unanswered.len(),
+                "Google cancelled a series without saying whether its stored occurrences \
+                 stand; listing the calendar whole"
+            );
+            return Box::pin(sync_calendar(o, calendar_id, summary)).await;
         }
-    };
-    Ok(next_sync)
+        return Ok(held_back);
+    }
 }
 
 /// The listing of one window: every event with some part inside it —
@@ -305,13 +332,10 @@ pub fn events_url(calendar_id: &str, sync_token: Option<&str>, page: Option<&str
     url
 }
 
-/// Store a page of events in `tx`. A cancelled occurrence is kept — it
-/// is how a series says one of its dates is off — but a cancelled event
-/// or series is a deletion, and takes its occurrences with it. Pages
-/// come in no particular order, so `cancelled` carries the deleted
-/// series across them: an occurrence listed after its series' deletion
-/// is not stored, and one stored before it is removed with it. Returns
-/// how many rows the page wrote or removed.
+/// Store a page's live events in `tx`, and note in `seen` what it
+/// cancelled. Pages come in no particular order, so whether a cancelled
+/// occurrence is kept is known only once the listing ends (`settle`).
+/// Returns how many rows the page wrote.
 async fn apply(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     calendar_id: &str,
@@ -319,9 +343,9 @@ async fn apply(
     known: &HashMap<String, Value>,
     seen: &mut Seen,
     summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<u64> {
-    let mut deleted: Vec<String> = Vec::new();
-    let mut kept = Vec::new();
+    let mut live = Vec::new();
     for item in items {
         let (content, volatile) = dr::split_volatile(item, GOOGLE_EVENT_VOLATILE_PATHS);
         let Some(row) = GoogleEventRow::new(calendar_id, &content) else {
@@ -329,23 +353,22 @@ async fn apply(
             seen.unidentified += 1;
             continue;
         };
-        if row.status.as_deref() == Some("cancelled") && row.recurring_event_id.is_none() {
-            seen.cancelled.insert(row.event_id.clone());
-            deleted.push(row.event_id.clone());
-        } else {
-            kept.push((row, volatile));
+        let event = Listed { row, volatile };
+        if seen.note(&event) {
+            live.push(event);
         }
     }
-    let (rows, volatile): (Vec<GoogleEventRow>, Vec<Option<Value>>) = kept
-        .into_iter()
-        .filter(|(r, _)| {
-            !r.recurring_event_id
-                .as_ref()
-                .is_some_and(|series| seen.cancelled.contains(series))
-        })
-        .unzip();
-    for row in &rows {
-        seen.listed.insert(row.event_id.clone());
+    store(tx, &live, known, summary, now).await
+}
+
+async fn store(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    events: &[Listed],
+    known: &HashMap<String, Value>,
+    summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<u64> {
+    for Listed { row, .. } in events {
         // Google re-stamps `etag` and `updated` on events nobody edited;
         // those are volatile, so the content compared here is without them.
         match known.get(&row.event_id) {
@@ -361,86 +384,122 @@ async fn apply(
             Some(_) => {}
         }
     }
-    RawDb::upsert_google_events_in_tx(tx, &rows, &volatile).await?;
-    let mut wrote = rows.len() as u64;
-    if !deleted.is_empty() {
-        let mut gone = RawDb::google_occurrences_of(tx, calendar_id, &deleted).await?;
-        gone.extend(deleted);
-        for id in &gone {
-            seen.listed.remove(id);
-        }
-        // Only what an earlier run stored is a deletion; the rest were
-        // stored and removed within this one.
-        summary.events_deleted += gone.iter().filter(|id| known.contains_key(*id)).count();
-        wrote += gone.len() as u64;
-        RawDb::delete_google_events(tx, calendar_id, &gone).await?;
-    }
-    Ok(wrote)
+    let (rows, volatile): (Vec<GoogleEventRow>, Vec<Option<Value>>) = events
+        .iter()
+        .map(|e| (e.row.clone(), e.volatile.clone()))
+        .unzip();
+    RawDb::upsert_google_events_in_tx(tx, &rows, &volatile, now).await?;
+    Ok(rows.len() as u64)
+}
+
+/// One event a listing named, split for storing.
+#[derive(Clone)]
+struct Listed {
+    row: GoogleEventRow,
+    volatile: Option<Value>,
 }
 
 /// What one calendar's listing has shown so far, across its pages.
 #[derive(Default)]
 struct Seen {
-    /// Every event stored by this listing.
-    listed: HashSet<String>,
-    /// Series the listing deleted.
+    /// Every live event, stored as its page came.
+    live: HashSet<String>,
+    /// One-off events and series listed as cancelled.
     cancelled: HashSet<String>,
+    /// Occurrences listed as cancelled, by event id.
+    called_off: HashMap<String, Listed>,
     /// Events listed without an id, which no stored row can be matched to.
     unidentified: usize,
 }
 
-async fn get_json(url: &str, lk: &LatchkeySettings) -> Result<Value> {
-    let req = HttpRequest::get(HTTP_SERVICE, url)
-        .header("Accept", "application/json")
-        .latchkey(lk.clone());
-    let resp = latchkey_curl_classified(&req, retryability)
-        .await
-        .with_context(|| format!("GET {url}"))?;
-    if resp.status != 200 {
-        return Err(api_error(url, &resp));
+impl Seen {
+    /// Files one listed event, the last listing of it counting, and says
+    /// whether it is live.
+    fn note(&mut self, event: &Listed) -> bool {
+        let id = &event.row.event_id;
+        self.live.remove(id);
+        self.cancelled.remove(id);
+        self.called_off.remove(id);
+        let is_live = event.row.status.as_deref() != Some("cancelled");
+        if is_live {
+            self.live.insert(id.clone());
+        } else if event.row.recurring_event_id.is_none() {
+            self.cancelled.insert(id.clone());
+        } else {
+            self.called_off.insert(id.clone(), event.clone());
+        }
+        is_live
     }
-    serde_json::from_slice(&resp.body).with_context(|| format!("parse JSON from {url}"))
-}
 
-/// Google answers a per-user rate limit with a 403 whose body says so;
-/// that one is worth waiting out. Every other 403 is about access.
-fn retryability(resp: &HttpResponse) -> Retryability {
-    let body = resp.body_str();
-    if resp.status == 403
-        && (body.contains("rateLimitExceeded") || body.contains("userRateLimitExceeded"))
-    {
-        return Retryability::Retry { retry_after: None };
-    }
-    default_retryability(resp)
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-struct Gone(String);
-
-fn is_gone(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<Gone>().is_some()
-}
-
-fn api_error(url: &str, resp: &HttpResponse) -> anyhow::Error {
-    let body = resp.body_str();
-    let message = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|v| {
-            v.pointer("/error/message")
-                .and_then(Value::as_str)
-                .map(str::to_string)
+    fn held_back(&self) -> Option<String> {
+        (self.unidentified > 0).then(|| {
+            format!(
+                "the listing named {} event(s) with no id, which were not stored and could be any \
+                 stored event, so nothing it did not name was deleted; the next run asks again",
+                self.unidentified
+            )
         })
-        .unwrap_or_else(|| body.chars().take(300).collect());
-    match resp.status {
-        410 => Gone(format!("GET {url}: 410: {message}")).into(),
-        401 | 403 => anyhow::Error::new(Upstream::CredentialRefused).context(format!(
-            "GET {url}: {}: {message}. Log in with `latchkey auth browser google-calendar` \
-             and approve every scope it asks for.",
-            resp.status
-        )),
-        s => Upstream::error(Upstream::of_status(s), format!("GET {url}: {s}: {message}")),
     }
+}
+
+/// What the end of a listing does to the store.
+#[derive(Default)]
+struct Settled {
+    /// Cancelled occurrences to store: each is how its series says one of
+    /// its dates is off.
+    called_off: Vec<Listed>,
+    /// Event ids to delete.
+    gone: Vec<String>,
+    /// Stored occurrences whose series the listing cancelled while saying
+    /// nothing of them.
+    unanswered: Vec<String>,
+}
+
+/// `known` is what the store held when the listing began. `whole` says
+/// the listing named everything the calendar has, so a stored event it
+/// did not name is gone.
+///
+/// A cancelled series does not take its confirmed occurrences with it:
+/// Google can cancel the one and leave the others on the calendar. A
+/// cancelled occurrence is kept only beside its series.
+fn settle(known: &HashMap<String, Value>, seen: Seen, whole: bool) -> Settled {
+    let Seen {
+        live,
+        cancelled,
+        called_off,
+        ..
+    } = seen;
+    let held = |id: &String| {
+        live.contains(id) || (!whole && known.contains_key(id) && !cancelled.contains(id))
+    };
+    let mut out = Settled::default();
+    for (id, event) in known {
+        if live.contains(id) || cancelled.contains(id) || called_off.contains_key(id) {
+            continue;
+        }
+        let of_cancelled_series =
+            str_of(event, "recurringEventId").is_some_and(|series| cancelled.contains(&series));
+        if whole || (of_cancelled_series && str_of(event, "status").as_deref() == Some("cancelled"))
+        {
+            out.gone.push(id.clone());
+        } else if of_cancelled_series {
+            out.unanswered.push(id.clone());
+        }
+    }
+    for (id, event) in called_off {
+        if event.row.recurring_event_id.as_ref().is_some_and(held) {
+            out.called_off.push(event);
+        } else {
+            out.gone.push(id);
+        }
+    }
+    out.gone.extend(cancelled);
+    out
+}
+
+/// The token expired or Google dropped it.
+fn is_gone(e: &anyhow::Error) -> bool {
+    ApiError::in_chain(e).is_some_and(|e| e.status == 410)
 }
 
 fn str_of(v: &Value, key: &str) -> Option<String> {
@@ -464,28 +523,6 @@ mod tests {
         assert!(url.contains("singleEvents=false"));
         let url = events_url("picard@enterprise.test", Some("tok+1"), Some("p2"));
         assert!(url.ends_with("&syncToken=tok%2B1&pageToken=p2"), "{url}");
-    }
-
-    #[test]
-    fn a_403_is_retried_only_when_it_is_a_rate_limit() {
-        let resp = |body: &str| HttpResponse {
-            status: 403,
-            headers: Default::default(),
-            body: body.as_bytes().to_vec(),
-            duration_ms: 0,
-        };
-        assert!(matches!(
-            retryability(&resp(
-                r#"{"error":{"errors":[{"reason":"rateLimitExceeded"}]}}"#
-            )),
-            Retryability::Retry { .. }
-        ));
-        assert!(matches!(
-            retryability(&resp(
-                r#"{"error":{"errors":[{"reason":"insufficientPermissions"}]}}"#
-            )),
-            Retryability::Accept
-        ));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `pdf` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name [`PdfConfig`] without
+//! (serde + anyhow), so `datalib-step` can name [`PdfConfig`] without
 //! linking the provider.
 
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};
@@ -24,8 +24,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PdfConfig {
-    /// Shared per-source envelope (paths + cross-source tunables),
-    /// resolved by the orchestrator's `normalize()`.
+    /// Settings every download takes: the attachment size limit, when
+    /// to give up, the JSONL tape, and whether to download at all.
     #[serde(default)]
     pub common: SourceCommon,
 
@@ -34,7 +34,8 @@ pub struct PdfConfig {
     pub fswalk: Option<LocalPath>,
 
     /// Gitignore-shaped patterns pruned from the scan, in addition to
-    /// any `.gitignore` files found in the tree. Matched the way ripgrep
+    /// the `.gitignore` files inside a git repository and any `.ignore`
+    /// files in the tree. Matched the way ripgrep
     /// matches them, so `**`, anchored `/`, and character classes all
     /// behave as expected.
     #[serde(default)]
@@ -115,7 +116,8 @@ mod tests {
             ..Default::default()
         };
         let err = c.validate().unwrap_err().to_string();
-        // It once said "omit it for no limit"; omitting it gives 512 MiB.
+        // Omitting it gives 512 MiB, so the message must not say "omit
+        // it for no limit".
         assert!(err.contains("512 MiB"), "{err}");
     }
 

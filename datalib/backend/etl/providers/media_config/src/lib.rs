@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `media` source. Schema-only
-//! (serde + anyhow), so the orchestrator can name [`MediaConfig`]
+//! (serde + anyhow), so `datalib-step` can name [`MediaConfig`]
 //! without linking the provider.
 
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};
@@ -24,8 +24,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MediaConfig {
-    /// Shared per-source envelope (paths + cross-source tunables),
-    /// resolved by the orchestrator's `normalize()`.
+    /// Settings every download takes: the attachment size limit, when
+    /// to give up, the JSONL tape, and whether to download at all.
     #[serde(default)]
     pub common: SourceCommon,
 
@@ -34,13 +34,15 @@ pub struct MediaConfig {
     pub fswalk: Option<LocalPath>,
 
     /// Gitignore-shaped patterns pruned from the scan, in addition to
-    /// any `.gitignore` files found in the tree. Matched by the
+    /// the `.gitignore` files inside a git repository and any `.ignore`
+    /// files in the tree. Matched by the
     /// `ignore` crate (the one ripgrep uses), so `**`, anchored `/`,
     /// and character classes all behave as expected.
     #[serde(default)]
     pub ignore: Vec<String>,
 
-    /// Skip files larger than this entirely — no row at all. Bytes, or
+    /// Skip files larger than this: such a file is not read, a warning
+    /// names it, and a row an earlier scan wrote for it stays. Bytes, or
     /// a string like `"4 GB"`.
     #[serde(default, deserialize_with = "byte_size::deserialize_opt")]
     #[schemars(with = "Option<byte_size::ByteSize>")]
@@ -106,7 +108,7 @@ impl MediaConfig {
 /// Params for the render step. `media` is download-only, so this is the
 /// shared bare envelope and the provider's `plan_render` returns no
 /// processors — "download-only" is structural (a missing processor),
-/// not a flag. Same shape as `fsindex`.
+/// not a flag. Same shape as `file_inventory`.
 pub type MediaRenderConfig = datalib_source_common::BareRenderConfig;
 
 impl datalib_source_common::IngestMethods for MediaConfig {

@@ -7,7 +7,7 @@
 #   ./manual_e2e_run.sh --config   # validate the config only (offline, no creds)
 #
 # There is no compare mode, and the test itself refuses to run without
-# INSTA_UPDATE — a comparison costs three pipeline passes against real
+# INSTA_UPDATE — a comparison costs three pipeline runs against real
 # APIs to report a diff that was always going to be accepted, because
 # upstream moves whether or not our code does. Bake, then read the diff
 # with `git diff` in $DATALIB_MANUAL_E2E_DIR.
@@ -114,11 +114,11 @@ echo "[manual-e2e] LATCHKEY_CURL=$LATCHKEY_CURL" >&2
 
 # ── The Node runtime latchkey runs from ─────────────────────────────────
 #
-# The binaries spawn `latchkey` (and `qmd`) from a `runtime/` tree of
-# pinned Node plus the package trees, found beside themselves or through
+# The binaries spawn `latchkey` from a `runtime/` tree of pinned Node
+# plus its package tree, found beside themselves or through
 # DATALIB_RUNTIME_DIR (docs/dev/runtime_fetch.md). A checkout build has
 # neither a tree beside the binaries nor the manifest a release uses to
-# fetch one, and the `npx` fallback is opt-in — so without this every
+# fetch one, so without this every
 # latchkey-backed source fails at its first request with "spawn latchkey
 # failed: no bundled runtime", before any credential is looked at. Stage
 # one out of Bazel the way first_time_dev.md says to for a hand-run
@@ -130,6 +130,9 @@ if [[ -z "${DATALIB_RUNTIME_DIR:-}" ]]; then
   export DATALIB_RUNTIME_DIR
 fi
 echo "[manual-e2e] DATALIB_RUNTIME_DIR=$DATALIB_RUNTIME_DIR" >&2
+# The runner hands a step only the variables it lists, and this one only
+# where DATALIB_CHILD_ENV names it.
+export DATALIB_CHILD_ENV="${DATALIB_CHILD_ENV:+$DATALIB_CHILD_ENV,}DATALIB_RUNTIME_DIR"
 
 case "${1:-}" in
   --config)

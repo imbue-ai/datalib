@@ -34,7 +34,8 @@ impl EntityStore {
         Self::open_migrating(db_path, ddl, &[]).await
     }
 
-    /// [`Self::open`], climbing the provider's migration ladder first
+    /// [`Self::open`], first running the rungs of the provider's
+    /// migration ladder the store has not had
     /// (etl/README.md §"The migration ladder").
     pub async fn open_migrating<S: AsRef<str>>(
         db_path: &Path,
@@ -58,7 +59,7 @@ impl EntityStore {
     /// discard the downloader's in-flight rows, reconcile the schema and
     /// commit on the way in. The store is in this build's shape because a
     /// launch migrates every raw store before any render runs
-    /// (`docs/dev/plans/upgrade_on_launch.md`). See [`dr::open_reader`].
+    /// (`dag/README.md` §"Upgrading a root"). See [`dr::open_reader`].
     pub async fn open_reader(db_path: &Path, commit: Option<&str>) -> Result<Option<Self>> {
         let Some(reader) = dr::open_reader(db_path, commit).await? else {
             return Ok(None);

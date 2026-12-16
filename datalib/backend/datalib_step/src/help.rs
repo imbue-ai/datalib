@@ -1,8 +1,13 @@
 //! `datalib-step help`: what an agent setting datalib up from a shell reads
 //! in place of the app's wizard. Every page is built here as a string from
 //! what this binary already knows (its source types, their ingest methods,
-//! its functions) and from the docs compiled into it; `main` prints them.
+//! its functions) and from the docs compiled into it
+//! (`datalib_agent_docs`); `main` prints them.
 
+use datalib_agent_docs::sources::{
+    heading, page_of, subsections, IS_THE_COPY_COMPLETE, LIMITATIONS, READING_THE_COPY,
+};
+use datalib_agent_docs::{Doc, DOCS, SOURCES};
 use datalib_cli_help::Example;
 use datalib_source_common::Reach;
 use strum::VariantArray;
@@ -11,30 +16,12 @@ use datalib_source_common::ExampleKind;
 
 use crate::function::Function;
 use crate::methods::ingest_methods;
+use crate::probe::probe_command;
 use crate::source_docs::{fields, source_docs, Field};
 use crate::source_type::SourceType;
 
-const AGENT_GUIDE: &str = include_str!("../../../../docs/agent_user.md");
-const AGENT_GUIDE_PATH: &str = "docs/agent_user.md";
-pub const RAW_STORES: &str = include_str!("../../../../docs/user/raw_stores.md");
-const BUILDING_ON_DATALIB: &str = include_str!("../../../../docs/user/building_on_datalib.md");
-const SEARCHING: &str = include_str!("../../../../docs/user/searching.md");
-
-/// The guides printed whole, by topic word: `(word, text, path in the repo)`.
-/// A release writes each beside the binaries (`scripts/release/stage_tarball.sh`).
-const GUIDES: &[(&str, &str, &str)] = &[
-    ("agent", AGENT_GUIDE, AGENT_GUIDE_PATH),
-    ("raw-stores", RAW_STORES, "docs/user/raw_stores.md"),
-    (
-        "apps",
-        BUILDING_ON_DATALIB,
-        "docs/user/building_on_datalib.md",
-    ),
-    ("search", SEARCHING, "docs/user/searching.md"),
-];
-const GETTING_YOUR_DATA: &str = include_str!("../../../../docs/user/getting_your_data.md");
-const GETTING_YOUR_DATA_PATH: &str = "docs/user/getting_your_data.md";
-const REPO: &str = "https://github.com/imbue-ai/datalib";
+/// The topic that lists every doc compiled in.
+const DOCS_TOPIC: &str = "docs";
 
 /// One step of setting a source up: what to do, and the commands that do
 /// it. A command here is one a test runs through its binary's parser.
@@ -46,21 +33,24 @@ struct SetupStep {
 const SETUP: &[SetupStep] = &[
     SetupStep {
         say: "Make a data root: one directory holding config.toml and everything synced \
-              into it. `datalib-dag init` writes a starter config with the index steps and \
-              no sources, and nothing else. The commented example config, \
-              `configs/dag_example.toml`, is in the repo and beside the binaries in a release.",
+              into it. `datalib-pipeline init` writes a starter config with the index steps and \
+              no sources, and nothing else. `datalib-step help dag-example` prints a \
+              complete config with every line commented.",
         commands: &[Example {
             what: "start a data root",
-            command: "datalib-dag init ~/datalib",
+            command: "datalib-pipeline init ~/datalib",
         }],
     },
     SetupStep {
         say: "Add a source: a [[groups]] entry with its `type`, and its steps. The source's \
               page says what it mirrors, how it signs in and which ingest methods it has. \
-              `examples --append` adds its least config and puts its steps in the index \
-              steps' `inputs`; name the method with `--method` when it has more than one, \
-              and give it an id of its own with `--id` to add a second account. Then set \
-              its options in the config; `examples` without `--append` shows every one.",
+              `examples --append` adds its least config, which the index steps read by \
+              pattern; name the method with `--method` when it has more than one, \
+              and give it an id of its own with `--id` to add a second account. \
+              `--ingest-only` adds its download alone, with no render step and no index: \
+              the copy is read from its raw store, and the grid and search do not show it. \
+              Then set its options in the config; `examples` without `--append` shows \
+              every one.",
         commands: &[
             Example {
                 what: "what the Slack source needs",
@@ -74,15 +64,17 @@ const SETUP: &[SetupStep] = &[
     },
     SetupStep {
         say: "Sign it in. A web source signs in through latchkey, which ships beside these \
-              binaries; its page has the command (`latchkey auth browser slack` for Slack). \
-              A source that reads files needs only their path in its params.",
+              binaries; its page has the command (`latchkey auth browser slack` for Slack), \
+              and what to do instead when a latchkey gateway holds the credentials. A source \
+              that reads files needs only their path in its params.",
         commands: &[],
     },
     SetupStep {
-        say: "Check the config. Every problem is reported at once, each with its line.",
+        say: "Check the config. Every problem is reported at once, each with its line, \
+              and each source's params are read the way a sync would read them.",
         commands: &[Example {
             what: "check the config",
-            command: "datalib-dag --check ~/datalib/config.toml",
+            command: "datalib-pipeline check ~/datalib/config.toml",
         }],
     },
     SetupStep {
@@ -98,47 +90,134 @@ const SETUP: &[SetupStep] = &[
         say: "Sync the source, and everything that reads it.",
         commands: &[Example {
             what: "sync it",
-            command: "datalib-dag ~/datalib/config.toml --sync slack/ingest --by claude",
+            command: "datalib-pipeline sync ~/datalib slack/ingest --by claude",
         }],
+    },
+    SetupStep {
+        say: "Before answering from it, check the sync is over and the copy is complete, \
+              and know what it covers: `datalib-step help <type> limitations` says what the \
+              source can never see, `datalib-step help <type> check` how to check it owes \
+              nothing, and `datalib-step help agent` § \
+              \"Before you answer from the copy\" has the checks every source shares.",
+        commands: &[],
     },
     SetupStep {
         say: "Read what came in. Search it as the app's search box does, with no server, \
               and get JSON back: `datalib-applet search <data_root> 'from:picard \
               after:2026-10-01'` (`''` lists every row; `datalib-applet search --help` has \
               the flags). For SQL, `datalib-doltlite -readonly \
-              <data_root>/unified_document_index/grid_index/db.doltlite_db \"SELECT provider, \
-              count(*) FROM grid_rows GROUP BY 1\"` (stock sqlite3 cannot open it). Or serve \
-              the app with `datalib-http <data_root>`. `datalib-step help search` has the \
-              search's query language, and `datalib-step help agent` the rest.",
+              <data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \"SELECT provider, \
+              count(*) FROM datalib_nodes GROUP BY 1\"`. Or serve the app with `datalib-http \
+              <data_root>`: then `POST /applet/unified_grid_and_search_index/sql` runs a \
+              `SELECT` against any store over HTTP, with nothing else installed \
+              (`datalib-step help applets`). `datalib-step help search` has the search's \
+              query language, and `datalib-step help agent` the rest.",
+        commands: &[],
+    },
+    SetupStep {
+        say: "Say who is who. Sources know a person only by handles: an address here, a \
+              number there. The contacts app links them into one contact, which every chip \
+              and `with:contact:<id>` search then follows; you propose the links, and the \
+              person confirms them. `datalib-step help contacts-app` says how.",
         commands: &[],
     },
 ];
 
 pub fn page(topic: &[String], commands: &[String], git_ref: &str) -> Result<String, String> {
-    let base = format!("{REPO}/blob/{git_ref}");
     if let [word] = topic {
-        if let Some((_, text, path)) = GUIDES.iter().find(|(w, ..)| w == word) {
-            return Ok(absolute_links(text, path, &base));
+        if word == DOCS_TOPIC {
+            return Ok(docs_page());
+        }
+        if let Some(doc) = datalib_agent_docs::doc(word) {
+            return Ok(datalib_agent_docs::page(doc, git_ref));
         }
     }
     let source = topic.first().and_then(|w| SourceType::parse(w));
     match (topic, source) {
         ([], _) => Ok(overview(commands)),
-        ([_], Some(t)) => Ok(source_page(t, &base)),
-        ([_, method], Some(t)) => Ok(method_page(t, known_method(t, method)?)),
-        ([word], None) => match Function::parse(word) {
-            Some(f) => Ok(function_page(f)),
-            None => Err(format!(
-                "no help on {word:?}. Try `datalib-step help` for the topics: \
-                 `agent`, `raw-stores`, `apps`, `search`, a source type, a function or a \
-                 command."
+        ([_], Some(t)) => Ok(source_page(t, git_ref)),
+        ([_, word], Some(t)) => match Part::parse(word) {
+            Some(part) => source_part(t, None, part, git_ref),
+            None => Ok(method_page(
+                t,
+                known_method(t, word)
+                    .map_err(|e| format!("{e}; its page's parts: {}", Part::names()))?,
             )),
         },
+        ([_, method, word], Some(t)) => {
+            let method = known_method(t, method)?;
+            let part = Part::parse(word).ok_or_else(|| {
+                format!(
+                    "no part {word:?} of a source's page; its parts: {}",
+                    Part::names()
+                )
+            })?;
+            source_part(t, Some(method), part, git_ref)
+        }
+        ([word], None) => match Function::parse(word) {
+            Some(f) => Ok(function_page(f)),
+            None => match applet_doc(word) {
+                Some(doc) => Ok(datalib_agent_docs::page(doc, git_ref)),
+                None => Err(format!(
+                    "no help on {word:?}. Try `datalib-step help` for the topics: `agent`, \
+                     `applets`, `docs` for every guide and reference, a source type, a \
+                     function or a command."
+                )),
+            },
+        },
         _ => Err(format!(
-            "no help on `{}`: a topic is one word, or a source type and one of its methods",
+            "no help on `{}`: a topic is one word; a source type and one of its methods or \
+             parts; or a source type, a method and a part",
             topic.join(" ")
         )),
     }
+}
+
+/// The doc on an applet, by the applet's name. A source type of the same
+/// name (`slack`) is its own page, and the applet is on `help applets`.
+fn applet_doc(name: &str) -> Option<&'static Doc> {
+    let applet = datalib_agent_docs::APPLETS
+        .iter()
+        .find(|a| a.name == name)?;
+    datalib_agent_docs::doc(applet.topic)
+}
+
+// One line per doc, `<topic> <path>`, which `scripts/release/stage_tarball.sh`
+// reads to write each beside the binaries; what it is for under it.
+fn docs_page() -> String {
+    use datalib_agent_docs::Kind;
+    let mut out = wrap(
+        "The docs compiled into datalib-step. `datalib-step help <topic>` prints one whole, \
+         and a release carries each beside its binaries at the path shown. A link from \
+         one to another prints as the command that prints it; a link to anything else in \
+         the repo, as its raw file on GitHub at this build's commit, which a sandbox \
+         may not reach.",
+        0,
+        0,
+    );
+    for (kind, heading) in [
+        (Kind::Guide, "Guides, for using Datalib:"),
+        (
+            Kind::Reference,
+            "References, written for Datalib's contributors too:",
+        ),
+        (Kind::Config, "Example configs, each one that loads:"),
+    ] {
+        out.push_str(&format!("\n{heading}\n"));
+        for d in DOCS.iter().filter(|d| d.kind == kind) {
+            out.push_str(&doc_line(d));
+        }
+    }
+    out.push_str("\nSource pages, each printed by `datalib-step help <type>`:\n");
+    for d in SOURCES {
+        out.push_str(&format!("  {:<18} {}\n", d.topic, d.path));
+    }
+    out.truncate(out.trim_end().len());
+    out
+}
+
+fn doc_line(d: &Doc) -> String {
+    format!("  {:<18} {}\n{}", d.topic, d.path, wrap(d.about, 21, 21))
 }
 
 fn known_method(t: SourceType, method: &str) -> Result<&'static str, String> {
@@ -156,16 +235,27 @@ fn known_method(t: SourceType, method: &str) -> Result<&'static str, String> {
         })
 }
 
-pub fn examples_page(word: &str) -> Result<String, String> {
+pub fn examples_page(word: &str, method: Option<&str>) -> Result<String, String> {
     let t = SourceType::parse(word)
         .ok_or_else(|| format!("no source type {word:?}. `datalib-step help` lists them."))?;
+    let methods = ingest_methods(t);
+    if let Some(m) = method.filter(|m| !methods.iter().any(|known| known.path == *m)) {
+        let names: Vec<&str> = methods.iter().map(|known| known.path).collect();
+        return Err(format!(
+            "{t} has no method {m:?}; its methods: {}",
+            names.join(", ")
+        ));
+    }
     let docs = source_docs(t);
     let mut out = format!("Config stanzas for {t}\n\n");
     for paragraph in examples_intro(t) {
         out.push_str(&wrap(&paragraph, 0, 0));
         out.push('\n');
     }
-    for m in ingest_methods(t) {
+    for m in methods
+        .iter()
+        .filter(|m| method.is_none_or(|want| want == m.path))
+    {
         for &kind in ExampleKind::VARIANTS {
             if let Some(example) = docs.example(kind, m.path) {
                 out.push_str(&format!(
@@ -183,12 +273,17 @@ pub fn examples_page(word: &str) -> Result<String, String> {
 
 fn examples_intro(t: SourceType) -> Vec<String> {
     let methods: Vec<&str> = ingest_methods(t).iter().map(|m| m.path).collect();
+    let sign_in = if t.uses_latchkey_account() {
+        format!(" `datalib-step help {t}` says how to sign it in.")
+    } else {
+        String::new()
+    };
     let time_series = if t.renders_time_series() {
         " `render_time_series` does the same for its numbers over time, for the charts \
          and the time-series index."
     } else if t.renders_occurrences() {
-        " `render_occurrences` lists every occurrence of every event in a window of days \
-         around now, one row each, the way Google's `singleEvents=true` does: \
+        " `render_occurrences` lists every occurrence of every event, past and up to \
+         400 days ahead, one row each, the way Google's `singleEvents=true` does: \
          `<id>/render_occurrences/occurrences.doltlite_db`, table `occurrences`."
     } else {
         ""
@@ -222,7 +317,7 @@ fn examples_intro(t: SourceType) -> Vec<String> {
              table and only what it cannot do without, so everything else takes its \
              default. `complete` sets every option the params take, each with a comment \
              saying what it does and what leaving it out means; most also add the \
-             `keyword_index` and `embed` steps that put the source in free-text search. \
+             `embed` step that puts the source in the search by meaning. \
              Start from either: trim the complete one, or add to the minimal one. \
              `datalib-step help {t} <method>` lists every option with its type and default."
         ),
@@ -231,45 +326,48 @@ fn examples_intro(t: SourceType) -> Vec<String> {
             "Every stanza names its group after its type, `{t}`. The group's `id` is the \
              folder under the data root its data goes in, and the first half of each of \
              its step ids (`{t}/ingest`), so it must be unique in the config; choose it \
-             once. To use another id, change the group's `id`, each step's `group`, and the \
-             `{t}/` at the start of every step named in an `inputs` list. Leave `type` as \
-             it is. `name` is free text the app shows, and can be anything."
+             once. To use another id, change the group's `id`, and the `{t}/` at the start \
+             of each step's `id` and of every step named in an `inputs` list. Leave `type`, \
+             and the type at the end of each step's `command`, as they are. `name` is free text the app shows, and can be anything."
         ),
         format!(
             "`datalib-step examples {t} --append <config>` appends the minimal stanza for \
              you, with `--method` to pick one and `--id` to rename its group, and does the \
-             wiring below; it refuses an id the config already has, and a result \
-             `datalib-dag --check` would refuse."
+             wiring below; `--ingest-only` appends its group and `ingest` step alone, with \
+             nothing to wire. It refuses an id the config already has, and a result \
+             `datalib-pipeline check` would refuse."
         ),
         format!(
-            "A source's documents reach the grid and search only through the index groups, \
-             which name the steps they read. After appending by hand, add \
-             `<id>/render_markdown` to the `inputs` of `unified_document_index/grid_index`, \
-             and if the stanza has `keyword_index` and `embed` steps, add both to the \
-             `inputs` of `unified_document_index/qmd_aggregator`.{}",
+            "A source's documents reach the grid and search only through the index groups. \
+             Their steps read every source by pattern (`inputs = [\"*/render_markdown\"]`), \
+             so a source appended by hand is read with no further edit. A config whose \
+             index steps name their inputs one by one needs `<id>/render_markdown` added to \
+             `unified_grid_and_search_index/unified_grid_and_search_index`'s, and the stanza's `embed` to \
+             `unified_grid_and_search_index/embedding_map`'s.{}",
             if t.renders_time_series() {
-                " Add `<id>/render_time_series` to the `inputs` of \
-                 `unified_time_series_index/time_series_index`."
+                " There `<id>/render_time_series` goes in \
+                 `unified_time_series_index/time_series_index`'s too."
             } else {
                 ""
             }
         ),
         format!(
-            "Then `datalib-dag --check <config>` reports every problem with the config at \
-             once, each at its line; `datalib-step probe {t}` asks the service which \
+            "Then `datalib-pipeline check <data_root>` reports every problem with the config at \
+             once, each at its line, every param a sync would refuse among them; `{}` asks the service which \
              account the credentials reach, if the method reaches one; and \
-             `datalib-dag <config> --sync <id>/ingest --by <you>` syncs the source and \
-             everything that reads it."
+             `datalib-pipeline sync <data_root> <id>/ingest --by <you>` syncs the source and \
+             everything that reads it.{sign_in}",
+            probe_command(t)
         ),
     ]
 }
 
 fn overview(commands: &[String]) -> String {
-    let mut out = String::from("datalib-step help: setting datalib up from a shell\n\n");
+    let mut out = String::from("datalib-step help: setting Datalib up from a shell\n\n");
     out.push_str(&wrap(
-        "datalib mirrors a person's data (chats, email, messages, contacts, …) into one \
+        "Datalib mirrors a person's data (chats, email, messages, contacts, …) into one \
          directory, the data root, and indexes it for search. Its config.toml lists the \
-         sources, and datalib-dag syncs them. To set a source up:",
+         sources, and datalib-pipeline syncs them. To set a source up:",
         0,
         0,
     ));
@@ -288,20 +386,26 @@ fn overview(commands: &[String]) -> String {
              troubleshooting",
         ),
         (
-            "datalib-step help raw-stores",
-            "what each source's raw store holds, and how to read and follow it",
+            "datalib-step help contacts-app",
+            "who a handle is: linking handles to contacts, labelling people and senders",
         ),
         (
-            "datalib-step help apps",
-            "building an app on datalib: syncing, freshness, a step of your own",
+            "datalib-step help applets",
+            "the servers the app runs, listed below: what each serves, how to call them, \
+             SQL over HTTP against any store",
         ),
         (
-            "datalib-step help search",
-            "the search's query language: keys, people, `me`, free text",
+            "datalib-step help docs",
+            "every doc compiled in: raw stores, apps, search, a step of your own, …",
         ),
         (
             "datalib-step help <type>",
-            "one source: what it mirrors, how it signs in, its ingest methods",
+            "one source: what it mirrors and what it cannot, how it signs in, its \
+             ingest methods, how to read and check its raw store",
+        ),
+        (
+            "datalib-step help <type> <part>",
+            "one part of that page: setup, limitations, reading, check or tables",
         ),
         (
             "datalib-step examples <type>",
@@ -324,39 +428,188 @@ fn overview(commands: &[String]) -> String {
     out.push_str("\nSource types:\n");
     out.push_str(&wrap(&types.join(", "), 2, 2));
     out.push_str("\nFunctions (a step's id is <group>/<function>):\n");
+    let width = Function::VARIANTS
+        .iter()
+        .map(|f| f.as_str().len())
+        .max()
+        .unwrap_or(0);
     for f in Function::VARIANTS {
         out.push_str(&format!(
-            "  {:<20} {}\n",
+            "  {:<width$} {}\n",
             f.as_str(),
             first_sentence(f.describe())
         ));
     }
+    out.push_str("\nApplets (reached at /applet/<id>/ on datalib-http once the app runs):\n");
+    let width = datalib_agent_docs::APPLETS
+        .iter()
+        .map(|a| a.name.len())
+        .max()
+        .unwrap_or(0);
+    for a in datalib_agent_docs::APPLETS {
+        out.push_str(&format!("  {:<width$} {}\n", a.name, a.does));
+    }
     out.push_str("\nCommands:\n");
     out.push_str(&wrap(&commands.join(", "), 2, 2));
     out.push_str(
-        "\nThe guides also ship beside the binaries, as docs/agent_user.md, \
-         docs/raw_stores.md, docs/building_on_datalib.md and docs/searching.md.",
+        "\nA release also carries every doc beside the binaries, at the path \
+         `datalib-step help docs` shows; the agent guide is docs/agent_user.md.",
     );
     out
 }
 
-fn source_page(t: SourceType, base: &str) -> String {
+/// A part of a source's page, printed alone by `datalib-step help <type>
+/// <part>`. An agent reads a source's page before its first sync, and the
+/// whole page (setup, every limitation with its cause, every table with
+/// its columns, example queries) runs to 3,800 words for Linear and 7,400
+/// for email; each part is what one stage of the work needs. Together the
+/// parts hold everything the whole page does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Setup,
+    Limitations,
+    Reading,
+    Check,
+    Tables,
+}
+
+impl Part {
+    pub const ALL: [Part; 5] = [
+        Part::Setup,
+        Part::Limitations,
+        Part::Reading,
+        Part::Check,
+        Part::Tables,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Part::Setup => "setup",
+            Part::Limitations => "limitations",
+            Part::Reading => "reading",
+            Part::Check => "check",
+            Part::Tables => "tables",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Part> {
+        Part::ALL.into_iter().find(|p| p.as_str() == word)
+    }
+
+    fn names() -> String {
+        Part::ALL.map(Part::as_str).join(", ")
+    }
+
+    fn holds(self) -> &'static str {
+        match self {
+            Part::Setup => "what it copies, how it signs in, its methods and least config",
+            Part::Limitations => "what it leaves out by default and can never see, and why",
+            Part::Reading => "how its records refer to each other, its ids, example queries",
+            Part::Check => "how to check the copy owes nothing",
+            Part::Tables => "every raw table's columns",
+        }
+    }
+}
+
+fn source_page(t: SourceType, git_ref: &str) -> String {
     let mut out = String::new();
-    for section in sections_for(t) {
-        out.push_str(&absolute_links(
-            section.trim_end(),
-            GETTING_YOUR_DATA_PATH,
-            base,
+    let sections = sections_for(t);
+    if let Some(line) = ways_line(&sections) {
+        out.push_str(&line);
+    }
+    let parts: Vec<String> = Part::ALL
+        .iter()
+        .map(|p| format!("`{}` ({})", p.as_str(), p.holds()))
+        .collect();
+    let mut parts_line = format!(
+        "Each part of this page prints alone, by `datalib-step help {t} <part>`: {}.",
+        parts.join("; ")
+    );
+    if sections.len() > 1 {
+        parts_line.push_str(&format!(
+            " `datalib-step help {t} <method> <part>` keeps a part to the ways in that \
+             use that method."
         ));
+    }
+    out.push_str(&wrap(&parts_line, 0, 0));
+    out.push('\n');
+    for section in sections {
+        out.push_str(&print_source(t, section.trim_end(), git_ref));
         out.push_str("\n\n");
     }
+    out.push_str(&config_text(t, None));
+    out.push('\n');
+    out.push_str(&wrap(
+        "What this source's raw store holds, table by table. `datalib-step help \
+         raw-stores` says how to open a store and what every store has besides these:",
+        0,
+        0,
+    ));
+    out.push('\n');
+    out.push_str(&print_source(
+        t,
+        page_of(t.as_str()).raw_store.trim_end(),
+        git_ref,
+    ));
+    out.truncate(out.trim_end().len());
+    out
+}
+
+/// Part of a source's page, with its links printed for a reader who has
+/// that page.
+fn print_source(t: SourceType, text: &str, git_ref: &str) -> String {
+    let path = datalib_agent_docs::sources::source(t.as_str())
+        .expect("every source type has a page")
+        .path;
+    datalib_agent_docs::print_links(
+        text,
+        path,
+        git_ref,
+        datalib_agent_docs::Reader::SourcePage(t.as_str()),
+    )
+}
+
+/// For a type with several ways in, the line naming them: each section is
+/// one way in, and the first alone reads as the whole.
+fn ways_line(sections: &[&str]) -> Option<String> {
+    if sections.len() < 2 {
+        return None;
+    }
+    let headings: Vec<&str> = sections
+        .iter()
+        .filter_map(|s| s.lines().next()?.strip_prefix("## "))
+        .collect();
+    Some(wrap(
+        &format!(
+            "This type covers {} ways in, one section each: {}.",
+            headings.len(),
+            headings.join(", ")
+        ),
+        0,
+        0,
+    ))
+}
+
+/// The page's text after its ways in: the note on
+/// a latchkey gateway, the ingest methods and the least config of each
+/// (of `method` alone, when one is given).
+fn config_text(t: SourceType, method: Option<&str>) -> String {
+    let mut out = String::new();
+    if t.uses_latchkey_account() {
+        out.push_str(&wrap(&behind_a_gateway(t), 0, 0));
+        out.push('\n');
+    }
+    let methods: Vec<_> = ingest_methods(t)
+        .iter()
+        .filter(|m| method.is_none_or(|only| m.path == only))
+        .collect();
     out.push_str(&wrap(
         "Ingest methods: the `ingest` step's params hold one of these tables, \
          `[steps.params.<method>]`:",
         0,
         0,
     ));
-    for m in ingest_methods(t) {
+    for m in &methods {
         let reach = match m.reach {
             Reach::Origin => "reaches a live service",
             Reach::Local => "reads files on disk",
@@ -364,7 +617,7 @@ fn source_page(t: SourceType, base: &str) -> String {
         out.push_str(&format!("  {:<12} {reach}\n", m.path));
     }
     let docs = source_docs(t);
-    for m in ingest_methods(t) {
+    for m in &methods {
         if let Some(example) = docs.example(ExampleKind::Minimal, m.path) {
             out.push('\n');
             out.push_str(&wrap(
@@ -389,8 +642,109 @@ fn source_page(t: SourceType, base: &str) -> String {
         0,
         0,
     ));
-    out.truncate(out.trim_end().len());
     out
+}
+
+/// One part of a source's page; with a method, only the ways in whose
+/// section names that method.
+fn source_part(
+    t: SourceType,
+    method: Option<&str>,
+    part: Part,
+    git_ref: &str,
+) -> Result<String, String> {
+    let sections = match method {
+        Some(m) => sections_naming(t, m),
+        None => sections_for(t),
+    };
+    if sections.is_empty() {
+        return Err(format!(
+            "no section of `datalib-step help {t}` names the method {:?}",
+            method.unwrap_or_default()
+        ));
+    }
+    let print = |text: &str| print_source(t, text, git_ref);
+    let (raw_intro, raw_subs) = subsections(page_of(t.as_str()).raw_store);
+    let mut out = String::new();
+    match part {
+        Part::Setup => {
+            if method.is_none() {
+                if let Some(line) = ways_line(&sections) {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+            for section in &sections {
+                let (intro, subs) = subsections(section);
+                let mut text = intro.trim_end().to_string();
+                for sub in subs
+                    .iter()
+                    .filter(|s| ![LIMITATIONS, READING_THE_COPY].contains(&heading(s)))
+                {
+                    text.push_str("\n\n");
+                    text.push_str(sub.trim_end());
+                }
+                out.push_str(&print(&text));
+                out.push_str("\n\n");
+            }
+            out.push_str(&config_text(t, method));
+        }
+        Part::Limitations | Part::Reading => {
+            let name = if part == Part::Limitations {
+                LIMITATIONS
+            } else {
+                READING_THE_COPY
+            };
+            for section in &sections {
+                let (_, subs) = subsections(section);
+                for sub in subs.iter().filter(|s| heading(s) == name) {
+                    let title = section.lines().next().unwrap_or_default();
+                    out.push_str(&print(&format!("{title}\n\n{}", sub.trim_end())));
+                    out.push_str("\n\n");
+                }
+            }
+            if part == Part::Reading {
+                out.push_str(&print(raw_intro.trim_end()));
+            }
+        }
+        Part::Check | Part::Tables => {
+            out.push_str(raw_intro.lines().next().unwrap_or_default());
+            out.push_str("\n\n");
+            let check = |s: &&&str| heading(s) == IS_THE_COPY_COMPLETE;
+            let chosen: Vec<&&str> = if part == Part::Check {
+                raw_subs.iter().filter(check).collect()
+            } else {
+                raw_subs.iter().filter(|s| !check(s)).collect()
+            };
+            if chosen.is_empty() {
+                out.push_str(&wrap(
+                    "This source keeps no check of its own. `datalib-step help agent` § \
+                     \"Before you answer from the copy\" has the checks every source shares.",
+                    0,
+                    0,
+                ));
+            }
+            for sub in chosen {
+                out.push_str(&print(sub.trim_end()));
+                out.push_str("\n\n");
+            }
+        }
+    }
+    out.truncate(out.trim_end().len());
+    Ok(out)
+}
+
+// Printed whatever this process's environment says, so a page reads the
+// same wherever it is printed and written beside the binaries.
+fn behind_a_gateway(t: SourceType) -> String {
+    format!(
+        "The `latchkey auth` commands above sign in on the machine you run them on. If \
+         `LATCHKEY_GATEWAY` is set in your environment, a latchkey gateway holds the \
+         credentials instead, and those commands may be refused or sign in somewhere else: \
+         sign in, or ask for access, wherever that gateway is managed. Either way, \
+         `{}` says whether the sign-in works.",
+        probe_command(t)
+    )
 }
 
 fn method_page(t: SourceType, method: &'static str) -> String {
@@ -459,10 +813,16 @@ fn function_page(f: Function) -> String {
     let id = example_step_id(f);
     let (sync, reset) = run_commands(f);
     let mut out = format!(
-        "{f}\n\n{}\n{}  {sync}\n",
+        "{f}\n\n{}\n{}\n{}\n{}  {sync}\n",
         wrap(f.describe(), 0, 0),
         wrap(
-            "To run one, ask datalib-dag, which runs every step that reads it after it \
+            "Its entry in config.toml, as `examples --append` writes it:",
+            0,
+            0
+        ),
+        indent(&example_entry(f), 2),
+        wrap(
+            "To run one, ask datalib-pipeline, which runs every step that reads it after it \
              and records what it published; running datalib-step by hand records \
              nothing, so the steps that read it never learn it moved:",
             0,
@@ -473,8 +833,9 @@ fn function_page(f: Function) -> String {
     match (f, reset) {
         (Function::Ingest, _) => out.push_str(&wrap(
             &format!(
-                "A synced ingest step always runs. `--reset {id}` empties what it \
-                 downloaded, so its next sync fetches everything again."
+                "A synced ingest step always runs. `datalib-pipeline reset <data_root> \
+                 {id}` empties what it downloaded, so its next sync fetches everything \
+                 again."
             ),
             0,
             0,
@@ -482,7 +843,7 @@ fn function_page(f: Function) -> String {
         (_, Some(reset)) => {
             out.push_str(&wrap(
                 "It runs only if what it reads moved since its last run. To rebuild it \
-                 anyway, reset it in the same command:",
+                 anyway, reset it first, then sync it as above:",
                 0,
                 0,
             ));
@@ -499,94 +860,80 @@ fn function_page(f: Function) -> String {
     out
 }
 
+// The group a function's page shows it under, and that group's type: a
+// source's, or none for a step that reads every source.
+fn example_group(f: Function) -> (&'static str, Option<&'static str>) {
+    match f {
+        Function::Ingest | Function::RenderMarkdown | Function::Embed => ("slack", Some("slack")),
+        Function::RenderTimeSeries => ("garmin", Some("garmin")),
+        Function::RenderOccurrences => ("calendar", Some("calendar")),
+        Function::EmbedImages => ("lightroom", Some("lightroom")),
+        Function::UnifiedGridAndSearchIndex | Function::EmbeddingMap => (
+            datalib_runtime::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR,
+            None,
+        ),
+        Function::TimeSeriesIndex => (datalib_runtime::layout::UNIFIED_TIME_SERIES_INDEX_DIR, None),
+    }
+}
+
 fn example_step_id(f: Function) -> String {
-    let group = match f {
-        Function::Ingest | Function::RenderMarkdown | Function::KeywordIndex | Function::Embed => {
-            "slack"
+    format!("{}/{f}", example_group(f).0)
+}
+
+fn example_entry(f: Function) -> String {
+    let (group, ty) = example_group(f);
+    let ingest = format!("{group}/ingest");
+    let index = format!(
+        "{0}/{0}",
+        datalib_runtime::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR
+    );
+    let inputs: Vec<&str> = match f {
+        Function::Ingest => vec![],
+        Function::RenderMarkdown | Function::RenderTimeSeries | Function::RenderOccurrences => {
+            vec![&ingest]
         }
-        Function::RenderTimeSeries => "garmin",
-        Function::RenderOccurrences => "calendar",
-        Function::GridIndex | Function::QmdAggregator | Function::EmbeddingMap => {
-            datalib_runtime::layout::UNIFIED_DOCUMENT_INDEX_DIR
-        }
-        Function::TimeSeriesIndex => datalib_runtime::layout::UNIFIED_TIME_SERIES_INDEX_DIR,
+        Function::UnifiedGridAndSearchIndex => vec!["*/render_markdown"],
+        Function::Embed | Function::EmbedImages => vec![&index],
+        Function::EmbeddingMap => vec!["*/embed"],
+        Function::TimeSeriesIndex => vec!["*/render_time_series"],
     };
-    format!("{group}/{f}")
+    crate::step_entry::entry(group, f, ty, &inputs)
+}
+
+fn indent(text: &str, by: usize) -> String {
+    let pad = " ".repeat(by);
+    text.lines().map(|l| format!("{pad}{l}\n")).collect()
 }
 
 // The sync, and for a step that can be rebuilt from what it reads, the
-// reset that forces it.
+// reset that makes its next sync rebuild it.
 fn run_commands(f: Function) -> (String, Option<String>) {
     let id = example_step_id(f);
-    let sync = format!("datalib-dag ~/datalib/config.toml --sync {id} --by claude");
+    let sync = format!("datalib-pipeline sync ~/datalib {id} --by claude");
     let reset = (f.resets() && f != Function::Ingest)
-        .then(|| format!("datalib-dag ~/datalib/config.toml --reset {id} --sync {id} --by claude"));
+        .then(|| format!("datalib-pipeline reset ~/datalib {id}"));
     (sync, reset)
 }
 
 // A type reached several ways (email by JMAP, the Gmail API or an mbox)
-// has one section per way. `//:lint_repo` holds the doc to a section for
-// every type.
+// has one section per way.
 fn sections_for(t: SourceType) -> Vec<&'static str> {
-    let declaration = format!("`type = \"{}\"`", t.as_str());
-    let doc = GETTING_YOUR_DATA;
-    let starts: Vec<usize> = doc.match_indices("\n## ").map(|(i, _)| i + 1).collect();
-    starts
-        .iter()
-        .enumerate()
-        .map(|(n, &start)| &doc[start..starts.get(n + 1).copied().unwrap_or(doc.len())])
-        .filter(|s| s.lines().any(|l| l.starts_with(&declaration)))
+    page_of(t.as_str()).ways_in
+}
+
+// A section's introduction names the methods it covers in backticks:
+// "(`gmail`)", "(`fswalk.path`)", "with an `apple_mail` table", "And
+// `backups.path`".
+fn sections_naming(t: SourceType, method: &str) -> Vec<&'static str> {
+    let named = format!("`{method}`");
+    let dotted = format!("`{method}.");
+    sections_for(t)
+        .into_iter()
+        .filter(|s| {
+            let (intro, _) = subsections(s);
+            intro.contains(&named) || intro.contains(&dotted)
+        })
         .collect()
-}
-
-// A copy read outside the repo (a tarball, a terminal, one section of a
-// doc) has no tree for a relative link or a bare `#anchor` to lead into,
-// so each points at its file under `base`.
-pub fn absolute_links(markdown: &str, doc_path: &str, base: &str) -> String {
-    let mut out = String::with_capacity(markdown.len());
-    let mut rest = markdown;
-    while let Some(i) = rest.find("](") {
-        let (before, after) = rest.split_at(i + 2);
-        out.push_str(before);
-        let Some(end) = after.find(')') else {
-            rest = after;
-            break;
-        };
-        out.push_str(&absolute_link(&after[..end], doc_path, base));
-        rest = &after[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn absolute_link(target: &str, doc_path: &str, base: &str) -> String {
-    if target.contains("://") || target.starts_with("mailto:") {
-        return target.to_string();
-    }
-    if target.starts_with('#') {
-        return format!("{base}/{doc_path}{target}");
-    }
-    let doc_dir = doc_path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let (path, fragment) = match target.split_once('#') {
-        Some((p, f)) => (p, Some(f)),
-        None => (target, None),
-    };
-    let mut parts: Vec<&str> = doc_dir.split('/').filter(|s| !s.is_empty()).collect();
-    for segment in path.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s),
-        }
-    }
-    let mut url = format!("{base}/{}", parts.join("/"));
-    if let Some(f) = fragment {
-        url.push('#');
-        url.push_str(f);
-    }
-    url
 }
 
 fn first_sentence(s: &str) -> &str {
@@ -620,49 +967,79 @@ fn wrap(text: &str, first: usize, rest: usize) -> String {
 mod tests {
     use super::*;
 
-    const BASE: &str = "https://github.com/imbue-ai/datalib/blob/abc123";
-
     fn commands() -> Vec<String> {
         vec!["probe".into(), "pull-runtime".into()]
     }
 
     fn relative_links(page: &str) -> Vec<String> {
-        page.split("](")
-            .skip(1)
-            .filter_map(|rest| rest.split(')').next())
-            .filter(|t| !t.starts_with("https://"))
-            .map(str::to_string)
+        datalib_agent_docs::links(page)
+            .into_iter()
+            .filter(|l| {
+                datalib_agent_docs::resolve(l.target, "page.md")
+                    != datalib_agent_docs::Target::External
+            })
+            .map(|l| l.target.to_string())
             .collect()
-    }
-
-    #[test]
-    fn links_resolve_against_the_docs_own_directory() {
-        let md = "[a](../AGENTS.md) [b](dev/x.md#sec) [c](#here) [d](https://e.org/f) \
-                  [g](user/config_examples/all_sources.toml)";
-        assert_eq!(
-            absolute_links(md, "docs/guide.md", BASE),
-            format!(
-                "[a]({BASE}/AGENTS.md) [b]({BASE}/docs/dev/x.md#sec) \
-                 [c]({BASE}/docs/guide.md#here) [d](https://e.org/f) \
-                 [g]({BASE}/docs/user/config_examples/all_sources.toml)"
-            )
-        );
     }
 
     /// A guide is read outside the repo: from a tarball, or printed in a
     /// terminal. A relative link there leads nowhere.
     #[test]
-    fn no_guide_has_a_relative_link_left() {
+    fn every_doc_prints_by_its_topic_with_no_relative_link_left() {
         for (word, title) in [
-            ("agent", "# datalib — agent user guide"),
+            ("agent", "# Datalib — agent user guide"),
             ("raw-stores", "# Reading the raw stores"),
-            ("apps", "# Building an app on datalib"),
+            ("apps", "# Building an app on Datalib"),
             ("search", "# Searching your mirror"),
+            ("step-protocol", "# Writing a step command"),
         ] {
             let page = page(&[word.into()], &commands(), "abc123").unwrap();
             assert!(page.starts_with(title), "{word}");
-            assert_eq!(relative_links(&page), Vec::<String>::new(), "{word}");
         }
+        for d in DOCS {
+            let page = page(&[d.topic.into()], &commands(), "abc123").unwrap();
+            assert_eq!(page, datalib_agent_docs::page(d, "abc123"), "{}", d.topic);
+            assert_eq!(relative_links(&page), Vec::<String>::new(), "{}", d.topic);
+        }
+    }
+
+    /// A doc's topic is looked up before a source type or a function, and
+    /// a command's own help before both, so one spelled like any of them
+    /// would hide it or be hidden.
+    #[test]
+    fn no_doc_topic_is_a_type_a_function_or_a_command() {
+        use clap::CommandFactory;
+        let commands: Vec<String> = crate::Cli::command()
+            .get_subcommands()
+            .map(|c| c.get_name().to_string())
+            .collect();
+        for d in DOCS {
+            assert!(SourceType::parse(d.topic).is_none(), "{}", d.topic);
+            assert!(Function::parse(d.topic).is_none(), "{}", d.topic);
+            assert!(!commands.iter().any(|c| c == d.topic), "{}", d.topic);
+            assert_ne!(d.topic, DOCS_TOPIC);
+        }
+    }
+
+    /// The release script writes `datalib-step help <topic>` to `<path>`
+    /// for each line of `help docs` whose second word is a doc's path.
+    #[test]
+    fn the_docs_page_names_every_doc_as_the_release_script_reads_it() {
+        let page = page(&[DOCS_TOPIC.into()], &commands(), "abc123").unwrap();
+        let read: Vec<(&str, &str)> = page
+            .lines()
+            .filter_map(|l| {
+                let mut words = l.split_whitespace();
+                let (topic, path) = (words.next()?, words.next()?);
+                (path.ends_with(".md") || path.ends_with(".toml")).then_some((topic, path))
+            })
+            .collect();
+        let want: Vec<(&str, &str)> = DOCS
+            .iter()
+            .chain(SOURCES)
+            .map(|d| (d.topic, d.path))
+            .collect();
+        assert_eq!(read, want, "{page}");
     }
 
     #[test]
@@ -671,9 +1048,14 @@ mod tests {
             let page = page(&[t.as_str().into()], &commands(), "abc123").unwrap();
             assert!(
                 page.contains(&format!("`type = \"{}\"`", t.as_str())),
-                "{t}: getting_your_data.md has no section for it:\n{page}"
+                "{t}: its page has no way in:\n{page}"
             );
-            assert!(page.starts_with("## "), "{t}: {page}");
+            assert!(
+                ["## ", "This type covers", "Each part of this page"]
+                    .iter()
+                    .any(|start| page.starts_with(start)),
+                "{t}: {page}"
+            );
             assert_eq!(relative_links(&page), Vec::<String>::new(), "{t}");
             for m in ingest_methods(t) {
                 assert!(page.contains(m.path), "{t}: method {} missing", m.path);
@@ -681,11 +1063,384 @@ mod tests {
         }
     }
 
+    /// Every source type has a page, and every page is a source type's.
+    /// What a page holds is `datalib_agent_docs::sources::parse`'s to check.
+    #[test]
+    fn there_is_one_source_page_per_source_type() {
+        let types: Vec<&str> = SourceType::VARIANTS.iter().map(|t| t.as_str()).collect();
+        let pages: Vec<&str> = SOURCES.iter().map(|d| d.topic).collect();
+        let mut sorted = types.clone();
+        sorted.sort_unstable();
+        assert_eq!(pages, sorted);
+    }
+
+    /// A refused credential's hint prints the page's sign-in commands, so a
+    /// source that signs in through latchkey must show them in a fenced
+    /// block. Slack's hint once said to paste a token while its page had
+    /// moved to the browser login.
+    #[test]
+    fn every_latchkey_source_page_shows_how_to_sign_in() {
+        let missing: Vec<&str> = SourceType::VARIANTS
+            .iter()
+            .filter(|t| t.uses_latchkey_account())
+            .map(|t| t.as_str())
+            .filter(|t| datalib_agent_docs::sources::sign_in(t).is_empty())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no fenced `latchkey …` block in a way in's opening text on these pages: {missing:?}"
+        );
+    }
+
+    /// A page's browser login is the one the wizard runs, scopes and all.
+    #[test]
+    fn a_pages_browser_login_is_the_wizards() {
+        let mut wrong = Vec::new();
+        for t in SourceType::VARIANTS {
+            for (way, block) in datalib_agent_docs::sources::sign_in(t.as_str()) {
+                for line in block.lines() {
+                    let Some(rest) = line.strip_prefix("latchkey auth browser ") else {
+                        continue;
+                    };
+                    let service = rest.split_whitespace().next().unwrap_or_default();
+                    let wizard = datalib_runtime::latchkey_login::browser_login_command(service);
+                    if line != wizard {
+                        wrong.push(format!("{t} ({way}): {line:?}, the wizard runs {wizard:?}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The README's source grid has one cell per way into a source,
+    /// linking to that way's section of the source's page. It is kept by
+    /// hand, and the table it replaced had quietly dropped three sources.
+    #[test]
+    fn the_readme_grid_has_a_cell_for_every_way_in_and_no_other() {
+        let rel = "_main/README.md";
+        let path = runfiles::Runfiles::create()
+            .expect("runfiles tree")
+            .rlocation(rel)
+            .unwrap_or_else(|| panic!("rlocation for {rel}"));
+        let readme = std::fs::read_to_string(path).unwrap();
+        let prefix = "<a href=\"docs/user/sources/";
+        let cells: Vec<String> = readme
+            .match_indices(prefix)
+            .map(|(i, _)| {
+                let rest = &readme[i + prefix.len()..];
+                rest[..rest.find('"').unwrap()].to_string()
+            })
+            .collect();
+        let ways: Vec<String> = SOURCES
+            .iter()
+            .flat_map(|d| {
+                datalib_agent_docs::sources::page_of(d.topic)
+                    .ways_in
+                    .into_iter()
+                    .map(move |w| {
+                        format!("{}.md#{}", d.topic, datalib_agent_docs::slug(heading(w)))
+                    })
+            })
+            .collect();
+        let missing: Vec<&String> = ways.iter().filter(|w| !cells.contains(w)).collect();
+        let extra: Vec<&String> = cells.iter().filter(|c| !ways.contains(c)).collect();
+        let mut unique = cells.clone();
+        unique.sort();
+        unique.dedup();
+        assert!(
+            missing.is_empty() && extra.is_empty() && unique.len() == cells.len(),
+            "README.md § Supported data sources has one cell per way in, \
+             `<a href=\"docs/user/sources/<type>.md#<way in>\">`; no cell for {missing:?}, \
+             and {extra:?} name no way in"
+        );
+    }
+
     #[test]
     fn a_type_reached_several_ways_shows_every_way() {
         let page = page(&["email".into()], &commands(), "abc123").unwrap();
         for heading in ["## Email", "## Fastmail\n", "## Gmail"] {
             assert!(page.contains(heading), "{heading} missing:\n{page}");
+        }
+    }
+
+    /// `help email` said Gmail and Fastmail were at `datalib-step help
+    /// email`, the page being read, when their sections are on it.
+    #[test]
+    fn a_source_page_never_sends_the_reader_to_itself() {
+        for &t in SourceType::VARIANTS {
+            let page = page(&[t.as_str().into()], &commands(), "abc123").unwrap();
+            let itself = format!("(`datalib-step help {t}`)");
+            assert!(!page.contains(&itself), "{t}:\n{page}");
+        }
+        let email = page_of(&["email"]);
+        assert!(email.contains("Fastmail (§ \"Fastmail\")"), "{email}");
+    }
+
+    /// Whether `latchkey auth` works here depends on whether a gateway holds
+    /// the credentials, which a page cannot know and a person can check.
+    #[test]
+    fn a_page_with_a_sign_in_says_what_to_do_behind_a_gateway() {
+        for &t in SourceType::VARIANTS {
+            let page = page(&[t.as_str().into()], &commands(), "abc123").unwrap();
+            assert_eq!(
+                page.contains("LATCHKEY_GATEWAY"),
+                t.uses_latchkey_account(),
+                "{t}:\n{page}"
+            );
+        }
+    }
+
+    /// The page with every line break a space, so a command `wrap` broke
+    /// across lines still reads as one.
+    fn part_of(t: SourceType, words: &[&str]) -> String {
+        let mut topic = vec![t.as_str().to_string()];
+        topic.extend(words.iter().map(|w| w.to_string()));
+        page(&topic, &commands(), "abc123").unwrap()
+    }
+
+    /// An agent setting Linear up printed its whole page, 3,800 words,
+    /// before its first sync, most of it reference it had no question
+    /// for yet. Each part prints alone, and between them the parts hold
+    /// every subsection and table the whole page does.
+    #[test]
+    fn every_subsection_of_a_source_page_is_in_its_part() {
+        for &t in SourceType::VARIANTS {
+            let whole = one_line(&part_of(t, &[]));
+            let parts = Part::ALL.map(|p| (p, one_line(&part_of(t, &[p.as_str()]))));
+            let part = |p: Part| &parts.iter().find(|(q, _)| *q == p).unwrap().1;
+            for (p, text) in &parts {
+                assert!(
+                    text.split(' ').count() < whole.split(' ').count(),
+                    "{t} {}: no shorter than the whole page",
+                    p.as_str()
+                );
+            }
+            for section in sections_for(t) {
+                let (intro, subs) = subsections(section);
+                let first = one_line(intro.split("\n\n").nth(1).unwrap_or_default());
+                // Up to its first link, which the page prints with its target.
+                let first = first.split('[').next().unwrap_or_default().to_string();
+                assert!(
+                    part(Part::Setup).contains(&first),
+                    "{t}: setup lacks {first:?}"
+                );
+                for sub in subs {
+                    let p = match heading(sub) {
+                        LIMITATIONS => Part::Limitations,
+                        READING_THE_COPY => Part::Reading,
+                        _ => Part::Setup,
+                    };
+                    // Its last line with text and no link, which the page prints as it is.
+                    let body = one_line(
+                        sub.lines()
+                            .rev()
+                            .find(|l| !l.trim().is_empty() && !l.contains("]("))
+                            .unwrap_or_default(),
+                    );
+                    assert!(
+                        part(p).contains(&one_line(heading(sub))) && part(p).contains(&body),
+                        "{t}: {} lacks {:?}",
+                        p.as_str(),
+                        heading(sub)
+                    );
+                }
+            }
+            for m in ingest_methods(t) {
+                assert!(
+                    part(Part::Setup).contains(m.path),
+                    "{t}: setup lacks {}",
+                    m.path
+                );
+            }
+            let raw = datalib_agent_docs::sources::page_of(t.as_str()).raw_store;
+            let (intro, subs) = subsections(raw);
+            let lead = one_line(intro.split("\n\n").nth(1).unwrap_or_default());
+            assert!(
+                part(Part::Reading).contains(&lead),
+                "{t}: reading lacks {lead:?}"
+            );
+            for sub in subs {
+                let p = if heading(sub) == IS_THE_COPY_COMPLETE {
+                    Part::Check
+                } else {
+                    Part::Tables
+                };
+                assert!(
+                    part(p).contains(&one_line(heading(sub))),
+                    "{t}: {} lacks {:?}",
+                    p.as_str(),
+                    heading(sub)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_whole_page_names_each_part() {
+        for &t in SourceType::VARIANTS {
+            let whole = one_line(&part_of(t, &[]));
+            assert!(
+                whole.contains(&format!("`datalib-step help {t} <part>`")),
+                "{t}"
+            );
+            for p in Part::ALL {
+                assert!(
+                    whole.contains(&format!("`{}`", p.as_str())),
+                    "{t}: {}",
+                    p.as_str()
+                );
+            }
+        }
+    }
+
+    /// `help <type> <word>` is a method's options or a part, so no method
+    /// may share a part's name; and each method finds the ways in that use
+    /// it, for `help <type> <method> <part>`.
+    #[test]
+    fn every_method_names_a_way_in_and_no_part() {
+        for &t in SourceType::VARIANTS {
+            for m in ingest_methods(t) {
+                assert!(
+                    Part::parse(m.path).is_none(),
+                    "{t}: method {} is a part",
+                    m.path
+                );
+                assert!(
+                    !sections_naming(t, m.path).is_empty(),
+                    "{t}: no section names the method {}",
+                    m.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_method_keeps_a_part_to_its_ways_in() {
+        let gmail = part_of(SourceType::Email, &["gmail", "limitations"]);
+        assert!(gmail.contains("## Gmail"), "{gmail}");
+        assert!(!gmail.contains("## Fastmail"), "{gmail}");
+        assert!(!gmail.contains("## Apple Mail"), "{gmail}");
+        let setup = part_of(SourceType::Email, &["gmail", "setup"]);
+        assert!(!setup.contains("  mbox "), "{setup}");
+        assert!(!setup.contains("ways in, one section each"), "{setup}");
+        let all = part_of(SourceType::Email, &["limitations"]);
+        assert!(
+            all.contains("## Fastmail") && all.contains("## Gmail"),
+            "{all}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_part_or_method_is_refused_naming_both() {
+        let err = page(&["linear".into(), "limits".into()], &commands(), "abc123").unwrap_err();
+        assert!(err.contains("api") && err.contains("limitations"), "{err}");
+        let err = page(
+            &["email".into(), "gmail".into(), "limits".into()],
+            &commands(),
+            "abc123",
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("\"limits\"") && err.contains("tables"),
+            "{err}"
+        );
+    }
+
+    fn one_line(page: &str) -> String {
+        page.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// `help calendar` told a person to run `datalib-step probe calendar`,
+    /// which the probe refuses for a source with several ways in.
+    #[test]
+    fn every_probe_command_a_page_prints_is_one_the_probe_takes() {
+        for &t in SourceType::VARIANTS {
+            let pages = [
+                page(&[t.as_str().into()], &commands(), "abc123").unwrap(),
+                examples_page(t.as_str(), None).unwrap(),
+            ]
+            .map(|p| one_line(&p));
+            let bare = format!("`datalib-step probe {t}`");
+            let refused = crate::probe::live_methods(t).len() > 1;
+            assert!(
+                !refused || crate::probe::with_method(t, &serde_json::json!({}), None).is_err(),
+                "{t}: the probe takes a bare probe after all"
+            );
+            for page in pages {
+                assert!(
+                    !(refused && page.contains(&bare)),
+                    "{t}: the probe refuses {bare} with no --method:\n{page}"
+                );
+            }
+        }
+        let calendar = one_line(&page(&["calendar".into()], &commands(), "abc123").unwrap());
+        assert!(
+            calendar.contains("datalib-step probe calendar --method <"),
+            "{calendar}"
+        );
+    }
+
+    /// A stanza's comment ends up in a person's config, away from anything
+    /// that could say when a sign-in command does not apply, so the command
+    /// stays on the source's page.
+    #[test]
+    fn no_stanza_comment_names_a_sign_in_command() {
+        for &t in SourceType::VARIANTS {
+            let page = examples_page(t.as_str(), None).unwrap();
+            for command in ["latchkey auth browser", "latchkey auth set"] {
+                assert!(!page.contains(command), "{t}:\n{page}");
+            }
+        }
+    }
+
+    /// `help calendar` opened on "## Calendar (CalDAV)", so it read as if
+    /// Google Calendar were not one of its ways in.
+    #[test]
+    fn a_type_reached_several_ways_names_them_all_first() {
+        let page = page(&["calendar".into()], &commands(), "abc123").unwrap();
+        let intro = page
+            .split("## ")
+            .next()
+            .unwrap_or_default()
+            .replace('\n', " ");
+        for way in [
+            "Calendar (CalDAV)",
+            "Calendly",
+            "Fastmail Calendar",
+            "Google Calendar",
+        ] {
+            assert!(intro.contains(way), "{way} missing from {intro:?}");
+        }
+    }
+
+    /// Whether the text ending at `before` is inside a link's `[…]`.
+    fn in_link_text(before: &str) -> bool {
+        before.rfind('[') > before.rfind(']')
+    }
+
+    /// A release has no source tree, so a path into it in a guide is a
+    /// link to the raw file at this build's commit, never bare text.
+    #[test]
+    fn no_guide_names_a_source_tree_path_outside_a_link() {
+        let mut topics: Vec<String> = SourceType::VARIANTS
+            .iter()
+            .map(|t| t.as_str().into())
+            .collect();
+        topics.extend(
+            DOCS.iter()
+                .filter(|d| d.kind == datalib_agent_docs::Kind::Guide)
+                .map(|d| d.topic.to_string()),
+        );
+        for topic in topics {
+            let page = page(std::slice::from_ref(&topic), &commands(), "abc123").unwrap();
+            for (i, _) in page.match_indices("datalib/backend/") {
+                assert!(
+                    page[..i].ends_with("abc123/") || in_link_text(&page[..i]),
+                    "{topic}: a bare source path: {}",
+                    &page[i.saturating_sub(40)..(i + 60).min(page.len())]
+                );
+            }
         }
     }
 
@@ -712,10 +1467,13 @@ mod tests {
     #[test]
     fn the_examples_page_shows_every_stanza_of_every_method() {
         for &t in SourceType::VARIANTS {
-            let page = examples_page(t.as_str()).unwrap();
+            let page = examples_page(t.as_str(), None).unwrap();
             for m in ingest_methods(t) {
                 for &kind in ExampleKind::VARIANTS {
-                    let example = source_docs(t).example(kind, m.path).unwrap();
+                    let Some(example) = source_docs(t).example(kind, m.path) else {
+                        assert_eq!(kind, ExampleKind::Sections, "{t}/{}", m.path);
+                        continue;
+                    };
                     assert!(
                         page.contains(&format!("## {t} by `{}`, {}", m.path, kind.as_str())),
                         "{t}/{}: no heading:\n{page}",
@@ -725,15 +1483,30 @@ mod tests {
                 }
             }
         }
-        let email = examples_page("email").unwrap();
+        let email = examples_page("email", None).unwrap();
         assert!(email.contains("jmap, gmail, mbox"), "{email}");
-        let garmin = examples_page("garmin").unwrap();
+        let garmin = examples_page("garmin", None).unwrap();
         assert!(
             garmin.contains("unified_time_series_index/time_series_index"),
             "{garmin}"
         );
-        let err = examples_page("slak").unwrap_err();
+        let err = examples_page("slak", None).unwrap_err();
         assert!(err.contains("\"slak\""), "{err}");
+    }
+
+    /// `--method` prints one method's stanzas, to read before appending.
+    #[test]
+    fn the_examples_page_narrows_to_one_method() {
+        let gmail = examples_page("email", Some("gmail")).unwrap();
+        assert!(gmail.contains("## email by `gmail`, minimal"), "{gmail}");
+        assert!(gmail.contains("## email by `gmail`, complete"), "{gmail}");
+        assert!(!gmail.contains("## email by `jmap`"), "{gmail}");
+        assert!(!gmail.contains("## email by `mbox`"), "{gmail}");
+        let err = examples_page("email", Some("imap")).unwrap_err();
+        assert!(
+            err.contains("no method \"imap\"") && err.contains("gmail"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -795,7 +1568,32 @@ mod tests {
                 command: Box::leak(c.clone().into_boxed_str()),
             })
             .collect();
-        datalib_cli_help::assert_examples_parse(datalib_dag::cli::Cli::command(), &examples);
+        datalib_cli_help::assert_examples_parse(
+            datalib_pipeline_cli::cli::Cli::command(),
+            &examples,
+        );
+    }
+
+    /// A function's page once named its inputs by hand and nothing else of
+    /// its entry, so `embed_images` read as needing no `network`, `reads`
+    /// or `locks`. The page now prints the entry `step_entry` writes.
+    #[test]
+    fn every_function_page_shows_an_entry_that_runs_that_function() {
+        for &f in Function::VARIANTS {
+            let entry = example_entry(f);
+            assert!(function_page(f).contains(&indent(&entry, 2)), "{f}");
+            let command = entry
+                .lines()
+                .find_map(|l| l.strip_prefix("command = "))
+                .unwrap_or_else(|| panic!("{f}: no command in {entry}"))
+                .trim_matches('"');
+            let args = crate::step_entry::run_args(command).unwrap().unwrap();
+            assert_eq!(args.function, f.as_str(), "{entry}");
+            assert!(
+                entry.contains(&format!("id = \"{}\"", example_step_id(f))),
+                "{entry}"
+            );
+        }
     }
 
     /// The setup steps quote commands for two binaries; each has to parse
@@ -810,9 +1608,9 @@ mod tests {
                 what: e.what,
                 command: e.command,
             })
-            .partition(|e| e.command.starts_with("datalib-dag "));
+            .partition(|e| e.command.starts_with("datalib-pipeline "));
         assert!(!dag.is_empty() && !step.is_empty());
-        datalib_cli_help::assert_examples_parse(datalib_dag::cli::Cli::command(), &dag);
+        datalib_cli_help::assert_examples_parse(datalib_pipeline_cli::cli::Cli::command(), &dag);
         datalib_cli_help::assert_examples_parse(crate::Cli::command(), &step);
     }
 }

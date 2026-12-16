@@ -8,7 +8,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { lookupPackage, type PackageLookup } from "@/api";
 import { formatBytes } from "@/config/bytes";
 import { GALLERY, type GalleryEntry } from "@/config/packageGallery";
-import { packagesState } from "@/config/packages";
+import { homepageLink, packagesState } from "@/config/packages";
 
 const props = defineProps<{
   /// Does the add (or the update) once the person agrees. Throws with
@@ -49,7 +49,11 @@ const programs = computed(() => {
   const m = found.value?.manifest;
   if (!m) return [];
   const words = m.sources
-    .flatMap((s) => [...Object.values(s.commands), ...s.applets.map((a) => a.command)])
+    .flatMap((s) => [
+      ...Object.values(s.commands).map((c) => c.command),
+      ...(s.probe ? [s.probe] : []),
+      ...s.applets.map((a) => a.command),
+    ])
     .map((c) => c.trim().split(/\s+/)[0]);
   return [...new Set(words)];
 });
@@ -88,6 +92,8 @@ const host = computed(() => {
   const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(url);
   return m ? `github.com/${m[1]}` : url.replace(/^https:\/\//, "").replace(/\/[^/]*$/, "");
 });
+
+const homepage = computed(() => homepageLink(found.value?.manifest.homepage));
 
 /// Gallery entries, each marked when this library already has it.
 const gallery = computed(() => {
@@ -150,7 +156,7 @@ onMounted(() => {
   <section class="pkr">
     <template v-if="!found && !props.current">
       <div v-if="gallery.length" class="pkr-gallery">
-        <span class="pkr-label">From the datalib gallery</span>
+        <span class="pkr-label">From the Datalib gallery</span>
         <ul class="pkr-list">
           <li v-for="g in gallery" :key="g.source" class="pkr-item">
             <span class="pkr-item-text">
@@ -203,7 +209,7 @@ onMounted(() => {
         <dd>{{ found.manifest.version }}</dd>
         <dt>From</dt>
         <dd>
-          <a v-if="found.manifest.homepage" :href="found.manifest.homepage" target="_blank">{{
+          <a v-if="homepage" :href="homepage" target="_blank" rel="noopener noreferrer">{{
             host
           }}</a>
           <template v-else>{{ host }}</template>
@@ -212,8 +218,7 @@ onMounted(() => {
         <dd>
           <template v-if="adds.length">
             <div v-for="a in adds" :key="a.name">
-              {{ a.what }}, <b>{{ a.name }}</b
-              >, {{ a.where }}
+              {{ a.what }}, <b>{{ a.name }}</b>, {{ a.where }}
             </div>
           </template>
           <template v-else>Nothing it declares</template>
@@ -229,15 +234,14 @@ onMounted(() => {
       </dl>
       <p v-if="!unchanged" class="pkr-warn">
         <b>A package runs as you.</b> Its programs can read everything in this library and anything
-        else your account can. Add it only if you trust whoever publishes <b>{{ host }}</b
-        >.
+        else your account can. Add it only if you trust whoever publishes <b>{{ host }}</b>.
       </p>
       <details v-if="!unchanged" class="pkr-details">
         <summary>Details</summary>
         <p>
-          manifest <code>{{ found.url }}</code
-          ><br />sha256 <code>{{ found.sha256 }}</code
-          ><br />pinned in config.toml, so this exact build is what runs until you update.
+          manifest <code>{{ found.url }}</code><br />sha256
+          <code>{{ found.sha256 }}</code><br />pinned in config.toml, so this exact build is what
+          runs until you update.
         </p>
       </details>
       <div class="pkr-actions">

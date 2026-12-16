@@ -1,6 +1,6 @@
-//! SIGINT to a running `datalib-step` ingest ends it at the next unit
-//! boundary with a final commit — the last seal — and a `cancelled`
-//! outcome. The real binary runs a slack playback slowed by
+//! SIGINT or SIGTERM to a running `datalib-step` ingest ends it at the
+//! next unit boundary with a final commit — the last seal — and a
+//! `cancelled` outcome. The real binary runs a slack playback slowed by
 //! `DATALIB_HTTP_PLAYBACK_DELAY_MS`; the signal is sent when its stdout
 //! reports the first channel done, so nothing here waits on the clock.
 use std::fs;
@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 const STEP: &str = "work-slack/ingest";
 
-fn doltlite(db: &Path, sql: &str) -> Vec<String> {
+pub(crate) fn doltlite(db: &Path, sql: &str) -> Vec<String> {
     let bin = std::env::var_os("DOLTLITE_BIN").expect("DOLTLITE_BIN");
     let out = Command::new(bin)
         .arg("-readonly")
@@ -37,6 +37,18 @@ fn doltlite(db: &Path, sql: &str) -> Vec<String> {
 
 #[test]
 fn sigint_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
+    stops_at_a_channel_boundary_with_a_final_commit(rustix::process::Signal::INT);
+}
+
+/// SIGTERM is what a process manager (supervisord, Docker) sends to stop
+/// a program, giving it a while before SIGKILL. It ended a step at once,
+/// discarding what it had fetched since its last seal.
+#[test]
+fn sigterm_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
+    stops_at_a_channel_boundary_with_a_final_commit(rustix::process::Signal::TERM);
+}
+
+fn stops_at_a_channel_boundary_with_a_final_commit(signal: rustix::process::Signal) {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().join("root");
     let api = d.path().join("input_raw");
@@ -56,12 +68,12 @@ fn sigint_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
 
     let bin = std::env::var_os("DATALIB_STEP_BIN").expect("DATALIB_STEP_BIN");
     let mut child = Command::new(bin)
-        .arg("--params-file")
-        .arg(&params)
+        .env(
+            "DATALIB_DAG_PARAMS",
+            std::fs::read_to_string(&params).unwrap(),
+        )
         .env("DATALIB_DAG_STEP", STEP)
-        .env("DATALIB_DAG_GROUP", "work-slack")
-        .env("DATALIB_DAG_GROUP_TYPE", "slack")
-        .env("DATALIB_DAG_FUNCTION", "ingest")
+        .args(["run", "ingest", "slack"])
         .env("DATALIB_DAG_DATA_ROOT", &root)
         .env("DATALIB_DAG_NOW", "2026-09-21T00:00:00+00:00")
         .env("DATALIB_HTTP_PLAYBACK", &playback)
@@ -86,9 +98,9 @@ fn sigint_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
             if !signalled {
                 if let Ok(v) = serde_json::from_str::<Value>(&line) {
                     if v["event"] == "progress_inc" && v["step"] == STEP {
-                        // Safety: our own child, still running (we hold
-                        // its handle), a valid signal.
-                        unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) };
+                        // Our own child, still running: we hold its handle.
+                        let pid = rustix::process::Pid::from_raw(pid as i32).unwrap();
+                        rustix::process::kill_process(pid, signal).unwrap();
                         signalled = true;
                     }
                 }
@@ -132,9 +144,9 @@ fn sigint_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
 
     // The store is at a commit the run made on its way out, not at the
     // working set the signal found: `finish` ran, and what the walk had
-    // done stands. The interrupt landed after channel 1 and before the
-    // loop reached channel 3 at the latest; nothing after the boundary
-    // was started.
+    // done stands. The walk asks for three channels' first pages at once,
+    // so the interrupt landed after channel 1 and before the answers of
+    // any channel after the third were written.
     let db = root.join("work-slack/ingest/entities.doltlite_db");
     let messages = doltlite(
         &db,
@@ -146,13 +158,21 @@ fn sigint_ends_the_ingest_at_a_channel_boundary_with_a_final_commit() {
     );
     let dirty = doltlite(&db, "SELECT count(*) FROM dolt_status");
     assert_eq!(dirty, vec!["0"], "everything the run kept is committed");
+    assert_eq!(
+        doltlite(
+            &db,
+            "SELECT status FROM sync_runs ORDER BY run_id DESC LIMIT 1"
+        ),
+        vec!["partial"],
+        "a run told to stop did not read everything, so its row must not say `ok`"
+    );
     let channels = doltlite(
         &db,
         "SELECT count(DISTINCT channel_id) FROM dolt_at_messages('HEAD')",
     );
     let n: usize = channels[0].parse().unwrap();
     assert!(
-        (1..=2).contains(&n),
-        "one channel finished before the signal and at most one was in flight; got {n}"
+        (1..=3).contains(&n),
+        "one channel finished before the signal, and at most the two asked for with it; got {n}"
     );
 }

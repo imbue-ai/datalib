@@ -1,0 +1,23 @@
+# An index of a local directory tree: path, kind, size and blake3 hash
+# for every entry, in the source's raw store. Nothing to sign in to; the
+# scan only reads the folder `path` names.
+[[groups]]
+id = "file_inventory"
+name = "Local files"
+type = "file_inventory"
+
+[[steps]]
+id = "file_inventory/ingest"
+command = "datalib-step run ingest file_inventory"
+network = "any"
+
+[steps.params.fswalk]
+path = "~/Documents/starfleet"
+
+# Renders no documents; counts the files for the Manage screen.
+[[steps]]
+id = "file_inventory/render_markdown"
+command = "datalib-step run render_markdown file_inventory"
+network = "any"
+inputs = ["file_inventory/ingest"]
+reads = "pinned"

@@ -6,12 +6,14 @@
 // deleted step left behind. Read from `GET /api/pipeline/storage`, which
 // the backend walks on a tick *while a sync runs* and otherwise on
 // request. The free space is `GET /api/pipeline/disk`, looked at every
-// ten seconds; while the config's `[disk_space]` floor holds the steps it
-// turns red and a toast says syncs are paused. A right-click on the size
-// offers to compact the library's history; the size drops when the walk
-// at the end of that busy period says so.
+// ten seconds; while it is under the config's `[disk_space]` floor, so
+// the loop starts no step, it turns red and a toast says syncs are
+// paused. A right-click on the size offers to compact the library
+// (`CompactDialog.vue`); the toolbar's compaction pill says how it
+// goes, and the size drops when the walk at the end of that run says so.
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
+import CompactDialog from "@/components/CompactDialog.vue";
 import { adoptStyles } from "@/cards/documentStyles";
 import { type DiskFree, type PipelineStorage } from "@/api";
 import { useApi } from "@/cards/cardApi";
@@ -21,13 +23,13 @@ import { sparkTrack } from "@/cards/cellRenderers";
 // one is `tg-` prefixed, so loading it here styles nothing else.
 import "@/cards/tableGrid.css";
 import { changed, subscribeLive } from "@/live";
-import { confirmAction, isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
+import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { copyToClipboard } from "@/clipboard";
 import { dismissToast, pushToast } from "@/toasts";
 import { CLEARED_MESSAGE, diskCrossing, diskTitle, lowDiskMessage } from "@/config/diskFree";
 import { PATH_GLYPHS } from "@/config/glyphs";
 
-const { fetchPipelineStorage, fetchPipelineDisk, compactHistory } = useApi();
+const { fetchPipelineStorage, fetchPipelineDisk, compactLibrary } = useApi();
 adoptStyles(ChipMenu);
 
 const storage = ref<PipelineStorage | null>(null);
@@ -82,7 +84,7 @@ async function loadDisk() {
   const crossing = diskCrossing(wasLow, disk.value);
   wasLow = disk.value.low;
   if (crossing === "low") {
-    // Sticky: it stands for as long as the syncs are held.
+    // Sticky: it stands for as long as the syncs are paused.
     lowToast = pushToast(lowDiskMessage(disk.value), "warn", null);
   } else if (crossing === "cleared") {
     if (lowToast !== null) dismissToast(lowToast);
@@ -124,30 +126,23 @@ async function copyPath() {
 }
 
 const menuAt = ref<{ x: number; y: number } | null>(null);
-const MENU = [{ id: "compact", label: "Compact history…" }];
+const MENU = [{ id: "compact", label: "Compact the library…" }];
+const asking = ref(false);
 
-const COMPACT_CONFIRM =
-  "Compact the library’s history?\n\n" +
-  "Every source’s rendered documents and the search index keep one commit " +
-  "of history instead of one per run, and the disk the rest held is given " +
-  "back. Your documents and downloads stay as they are, and so does the " +
-  "history of each download. " +
-  "Syncs reading these stores wait until it is done, a minute or two on a " +
-  "large library.";
-
-async function compact() {
+function openDialog() {
   menuAt.value = null;
-  if (!(await confirmAction(COMPACT_CONFIRM))) return;
+  asking.value = true;
+}
+
+async function onAnswer(a: { ok: boolean; dropOldVersions: boolean }) {
+  asking.value = false;
+  if (!a.ok) return;
+  // How far it has got, and what it gave back, is the toolbar's
+  // compaction pill's to say (`pass.ts`); only a refusal is said here.
   try {
-    const done = await compactHistory();
-    pushToast(
-      done === "done"
-        ? "Compacted the history."
-        : "Compacting the history. The size here drops when it is done.",
-      "info",
-    );
+    await compactLibrary(a.dropOldVersions);
   } catch (e) {
-    pushToast(`Could not compact the history: ${e instanceof Error ? e.message : e}`, "error");
+    pushToast(`Could not compact the library: ${e instanceof Error ? e.message : e}`, "error");
   }
 }
 
@@ -211,9 +206,12 @@ onBeforeUnmount(() => unsubscribe?.());
       :entries="MENU"
       :x="menuAt.x"
       :y="menuAt.y"
-      @pick="compact"
+      @pick="openDialog"
       @close="menuAt = null"
     />
+    <Teleport to="body">
+      <CompactDialog v-if="asking" @answer="onAnswer" />
+    </Teleport>
     <span
       class="root-bar-spark root-bar-free"
       :class="{ 'root-bar-low': disk?.low }"
@@ -258,7 +256,7 @@ onBeforeUnmount(() => unsubscribe?.());
   display: flex;
   width: 140px;
 }
-/* Under the config's floor: the syncs are held, and this is why. */
+/* Under the config's floor: the syncs are paused, and this is why. */
 .root-bar-low :deep(.tg-plot) {
   background: var(--datalib-error-bg);
   box-shadow: inset 0 0 0 1px var(--datalib-error-border);

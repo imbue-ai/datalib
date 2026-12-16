@@ -1,6 +1,6 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
-# Shared observability init for every datalib Rust binary: stderr
+# Shared observability init for every Datalib Rust binary: stderr
 # fmt layer (pretty or JSON), an `IndicatifWriter` that coordinates
 # log emission with a shared `MultiProgress` (exposed via
 # `shared_multi()`), optional OTLP exporter, and EnvFilter wired to
@@ -8,20 +8,24 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # their clap parser and call `init`.
 rust_library(
     name = "datalib_obs",
-    srcs = glob(["src/**/*.rs"]),
+    srcs = glob(
+        ["src/**/*.rs"],
+        exclude = ["src/bin/**"],
+    ),
     crate_name = "datalib_obs",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/log_filter:datalib_log_filter",
         "//datalib/backend/status_line:datalib_status_line",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:clap",
         "@datalib_crates//:indicatif",
+        "@datalib_crates//:log",
         "@datalib_crates//:opentelemetry",
         "@datalib_crates//:opentelemetry-otlp",
         "@datalib_crates//:opentelemetry_sdk",
-        "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
         "@datalib_crates//:tracing-indicatif",
         "@datalib_crates//:tracing-opentelemetry",
@@ -29,10 +33,24 @@ rust_library(
     ],
 )
 
+# A step that logs one line through `init` and exits, for the runner's
+# test of how a built-in step's line is filed.
+rust_binary(
+    name = "log_probe",
+    testonly = True,
+    srcs = ["src/bin/log_probe.rs"],
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        ":datalib_obs",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:tracing",
+    ],
+)
+
 # Runs this crate's inline `#[cfg(test)]` unit tests under `bazel test`.
-# Present (even with no tests today) so that the moment one is added it
-# actually runs, and to satisfy the repo-wide invariant enforced by
-# //tools/check_rust_unit_tests.sh.
+# Required by the repo-wide invariant //tools/check_rust_unit_tests.sh
+# enforces.
 rust_test(
     name = "datalib_obs_unittests",
     size = "small",

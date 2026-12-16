@@ -2,17 +2,20 @@
 //! moment its message is stored, and every run fetches the edges without
 //! bytes from the stored message, which the second run never lists again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use datalib_etl::blob_cas::blake3_hex;
-use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb};
+use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{record_call, History};
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
+use datalib_etl_web::owed_files::SizeLimit;
 use datalib_etl_web::synthesize::write_fixture;
 use serde_json::{json, Value};
 
 use crate::support::{fetch_into, record_general, Tree};
+use datalib_sql::test_sql;
 
 const TS: &str = "1735689600.000100";
 const FILE_ID: &str = "F_DELTA_SHIELD";
@@ -72,7 +75,7 @@ fn first_world_failing_after_the_first_page(file_status: u16) -> Tree {
             "channel": "C1",
             "include_all_metadata": "true",
             "inclusive": "true",
-            "limit": "200",
+            "limit": MESSAGES_PER_PAGE,
             "oldest": datalib_etl_slack::recorded::DEFAULT_SINCE_TS,
         }),
         json!({
@@ -115,16 +118,16 @@ struct Attachment {
 
 async fn attachment(out: &Path) -> Attachment {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let (blake3, severity, reason): (Option<String>, Option<String>, Option<String>) =
-        sqlx::query_as(
-            "SELECT a.blake3, p.severity, p.reason FROM slack_attachments a \
+    let (blake3, severity, reason): (Option<String>, Option<String>, Option<String>) = test_sql!(
+        "SELECT a.blake3, p.severity, p.reason FROM slack_attachments a \
              LEFT JOIN problems p ON p.scope_key = 'slack_attachments:' || a.id \
-             WHERE a.file_id = ?",
-        )
-        .bind(FILE_ID)
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+             WHERE a.name = ?"
+    )
+    .query_as()
+    .bind(FILE_ID)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
     let bytes = match &blake3 {
         Some(h) => db.cas().get(h).await.unwrap().map(|o| o.bytes),
         None => None,
@@ -146,9 +149,13 @@ fn landed() -> Attachment {
 }
 
 async fn run(playback: &Path, out: &Path, limit: Option<u64>) -> usize {
+    run_limited(playback, out, SizeLimit::bytes(limit)).await
+}
+
+async fn run_limited(playback: &Path, out: &Path, size_limit: SizeLimit) -> usize {
     let summary = fetch_into(playback, out, |o| FetchOptions {
         media: true,
-        blob_size_limit_bytes: limit,
+        size_limit,
         ..o
     })
     .await
@@ -201,6 +208,31 @@ async fn a_raised_size_limit_fetches_a_skipped_file_without_a_rewalk() {
     assert_eq!(attachment(&t.out).await, landed());
 }
 
+/// A file skipped for being over the size limit is fetched once a person
+/// asks for it, while the limit stays as it was and nothing is walked
+/// again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_a_person_asked_for_is_fetched_over_the_limit() {
+    let t = first_world(200);
+    run(&t.playback, &t.out, Some(4)).await;
+    assert_eq!(
+        attachment(&t.out).await.problem,
+        Some(("warning".to_string(), "over_size_limit".to_string()))
+    );
+
+    let second = second_world();
+    let asked = SizeLimit {
+        bytes: Some(4),
+        asked_for: Arc::new(HashSet::from([FILE_ID.to_string()])),
+    };
+    assert_eq!(
+        run_limited(&second.playback, &t.out, asked).await,
+        0,
+        "the message is not listed again"
+    );
+    assert_eq!(attachment(&t.out).await, landed());
+}
+
 /// A file recorded as a failed fetch that today's limit would skip is
 /// re-judged, and its problem says so: the shape a store written before
 /// size skips had their own reason is left in.
@@ -228,7 +260,8 @@ async fn a_file_stamped_fetched_without_bytes_is_still_owed() {
     let t = first_world(500);
     run(&t.playback, &t.out, None).await;
     let db = RawDb::open(&db_path_for(&t.out)).await.unwrap();
-    sqlx::query("UPDATE slack_attachments_bookkeeping SET fetched_at_utc = last_attempt_at_utc")
+    test_sql!("UPDATE slack_attachments_bookkeeping SET fetched_at_utc = last_attempt_at_utc")
+        .query()
         .execute(db.pool())
         .await
         .unwrap();
@@ -265,12 +298,11 @@ async fn a_channel_that_fails_partway_still_records_its_attachments() {
 
 async fn history_problems(out: &Path) -> i64 {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let n = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM problems WHERE scope_key LIKE 'listing:%history%'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let n = test_sql!("SELECT COUNT(*) FROM problems WHERE scope_key LIKE 'listing:%history%'")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     db.close().await;
     n
 }
@@ -312,12 +344,12 @@ fn later_message_with_the_same_file() -> Value {
 /// Every edge to the file, with its hash.
 async fn edges(out: &Path) -> Vec<(String, Option<String>)> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let rows =
-        sqlx::query_as("SELECT id, blake3 FROM slack_attachments WHERE file_id = ? ORDER BY id")
-            .bind(FILE_ID)
-            .fetch_all(db.pool())
-            .await
-            .unwrap();
+    let rows = test_sql!("SELECT id, blake3 FROM slack_attachments WHERE name = ? ORDER BY id")
+        .query_as()
+        .bind(FILE_ID)
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
     db.close().await;
     rows
 }

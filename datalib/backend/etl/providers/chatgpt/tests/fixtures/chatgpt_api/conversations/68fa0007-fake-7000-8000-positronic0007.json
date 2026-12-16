@@ -1,0 +1,82 @@
+{
+  "title": "Locate Commander Riker",
+  "create_time": 12648297600.0,
+  "update_time": 12648297660.0,
+  "conversation_id": "68fa0007-fake-7000-8000-positronic0007",
+  "is_archived": false,
+  "is_starred": false,
+  "default_model_slug": "gpt-5",
+  "gizmo_id": "g-fake1701shipscomputer",
+  "gizmo_type": "gpt",
+  "conversation_template_id": "g-fake1701shipscomputer",
+  "current_node": "msg-fake-computer-0002",
+  "mapping": {
+    "client-created-root": {
+      "id": "client-created-root",
+      "message": null,
+      "parent": null,
+      "children": [
+        "msg-fake-computer-0001"
+      ]
+    },
+    "msg-fake-computer-0001": {
+      "id": "msg-fake-computer-0001",
+      "message": {
+        "id": "msg-fake-computer-0001",
+        "author": {
+          "role": "user",
+          "name": null,
+          "metadata": {}
+        },
+        "create_time": 12648297600.0,
+        "update_time": null,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Computer, locate Commander Riker."
+          ]
+        },
+        "status": "finished_successfully",
+        "end_turn": true,
+        "weight": 1.0,
+        "metadata": {},
+        "recipient": "all",
+        "channel": null
+      },
+      "parent": "client-created-root",
+      "children": [
+        "msg-fake-computer-0002"
+      ]
+    },
+    "msg-fake-computer-0002": {
+      "id": "msg-fake-computer-0002",
+      "message": {
+        "id": "msg-fake-computer-0002",
+        "author": {
+          "role": "assistant",
+          "name": null,
+          "metadata": {}
+        },
+        "create_time": 12648297660.0,
+        "update_time": null,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Commander Riker is in Ten Forward."
+          ]
+        },
+        "status": "finished_successfully",
+        "end_turn": true,
+        "weight": 1.0,
+        "metadata": {
+          "model_slug": "gpt-5",
+          "gizmo_id": "g-fake1701shipscomputer"
+        },
+        "recipient": "all",
+        "channel": null
+      },
+      "parent": "msg-fake-computer-0001",
+      "children": []
+    }
+  }
+}

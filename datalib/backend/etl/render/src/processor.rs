@@ -3,11 +3,11 @@
 //! Split from [`datalib_etl::processor`], which keeps the download
 //! half. The two contexts share no fields: a render pass wants the raw
 //! cursor and the three document sinks, a download wants the
-//! store handle, the metrics scope and the interrupt hooks. Fusing
-//! them into one struct meant every field was `Option` and half the
-//! accessors panicked on the wrong phase — and, because the sinks
-//! carry `RenderedMarkdown`, it also put `datalib_schema` in front of
-//! every downloader.
+//! store handle, the metrics scope and the interrupt hooks. In one
+//! struct every field would be an `Option` and half the accessors
+//! would panic on the wrong phase — and, because the sinks carry
+//! `RenderedDocument`, it would put `datalib_schema` in front of every
+//! downloader.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -20,12 +20,15 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 
-use crate::grid_index::RenderedMarkdown;
+use crate::grid_index::{RenderedDocument, RenderedNode};
 pub use crate::indexed_markdown::Input;
-use crate::inputs::{Bucket, RawRange};
+use crate::inputs::{RawRange, RenderUnit};
 use crate::pages::PageSize;
+pub use crate::problem::NodeName;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::providers::Provider;
 
-/// One source's render wave, as a unit the step driver can run.
+/// One processor of a source's render step, as the step driver runs it.
 #[async_trait]
 pub trait RenderProcessor: Send + Sync {
     fn id(&self) -> &str;
@@ -39,9 +42,9 @@ pub trait RenderProcessor: Send + Sync {
         None
     }
 
-    /// The knobs that shape this processor's output — a period, a label
-    /// filter. The driver stores them beside the cursor and, when they
-    /// differ from the stored ones, renders every bucket again rather
+    /// The knobs that shape this processor's output — a label filter, a
+    /// size cap. The driver stores them beside the cursor and, when they
+    /// differ from the stored ones, renders every render unit again rather
     /// than only the changed ones. A processor with no knobs returns the
     /// empty object, which never differs from itself. Every key of a
     /// render config but `common` is such a knob, and
@@ -51,25 +54,16 @@ pub trait RenderProcessor: Send + Sync {
         serde_json::json!({})
     }
 
-    /// The `grid_rows.uuid` of the row a raw entity — `id` in raw table
-    /// `table` — is, or belongs to: how a download's problem, which
-    /// knows only the raw key, reaches the row a person can open. `None`
-    /// where this processor has no row for it. The driver keeps the
-    /// answer only when the store holds that row.
-    fn item_of_entity(&self, _source_id: &str, _table: &str, _id: &str) -> Option<String> {
-        None
-    }
-
-    /// Where [`item_of_entity`](Self::item_of_entity) cannot mint the
-    /// uuid, because it embeds a stamp the raw key does not carry: the
-    /// row's `(upstream_entity_kind, upstream_id)`, which the driver
-    /// looks up in the store.
-    fn upstream_of_entity(&self, _table: &str, _id: &str) -> Option<(&'static str, String)> {
-        None
+    /// The nodes the raw record `id` of `table` belongs to, nearest first:
+    /// the one it is, then those that hold it or would. A download's
+    /// problem, which knows only the raw key, is filed under the first the
+    /// store holds. Empty where this processor cannot place the record.
+    fn nodes_of_record(&self, _source_id: &str, _table: &str, _id: &str) -> Vec<NodeName> {
+        Vec::new()
     }
 }
 
-/// What a provider writes to render a source whose render wave is one
+/// What a provider writes to render a source whose render step runs one
 /// processor over its raw store — every source but one. The processor
 /// around it, [`plan_source_render`], carries the step id and the raw
 /// path; this carries the knobs and the work.
@@ -87,20 +81,16 @@ pub trait SourceRender: Send + Sync + 'static {
         serde_json::json!({})
     }
 
-    /// See [`RenderProcessor::item_of_entity`].
-    fn item_of_entity(&self, _source_id: &str, _table: &str, _id: &str) -> Option<String> {
-        None
-    }
-
-    /// See [`RenderProcessor::upstream_of_entity`].
-    fn upstream_of_entity(&self, _table: &str, _id: &str) -> Option<(&'static str, String)> {
-        None
+    /// See [`RenderProcessor::nodes_of_record`].
+    fn nodes_of_record(&self, _source_id: &str, _table: &str, _id: &str) -> Vec<NodeName> {
+        Vec::new()
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String>;
 }
 
-/// The render wave for a source rendered by one [`SourceRender`].
+/// The render step's processors for a source rendered by one
+/// [`SourceRender`]: one.
 pub fn plan_source_render<R: SourceRender>(
     ctx: PlanContext,
     raw_path: &Path,
@@ -137,28 +127,73 @@ impl<R: SourceRender> RenderProcessor for SourceRenderProcessor<R> {
         self.render.render_params()
     }
 
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        self.render.item_of_entity(source_id, table, id)
-    }
-
-    fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {
-        self.render.upstream_of_entity(table, id)
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        self.render.nodes_of_record(source_id, table, id)
     }
 }
 
-/// A render processor emits each finished document through this callback;
-/// Program A keeps Load fused into it (the orchestrator's sink upserts the
-/// doc inline). `Send` so a render processor's `run` future stays `Send`
-/// like every other processor's.
-pub type DocCallback<'a> = dyn FnMut(RenderedMarkdown) -> Result<()> + Send + 'a;
+/// The render unit a source emits its containers under: which tables it
+/// reads whole, and what each node's row says of the source.
+pub struct Containers<'a> {
+    pub render_unit_key: &'a str,
+    pub reads: &'a [&'static str],
+    pub provider: Provider,
+    pub source_label: &'a str,
+    pub render_version: u32,
+}
 
-/// How a run ended one bucket it looked at.
+/// What a render emits: a document, or a node in no document
+/// (a folder, a label). Both belong to the render unit
+/// they name.
+#[derive(Debug, Clone)]
+pub enum Emitted {
+    Document(RenderedDocument),
+    Node(RenderedNode),
+}
+
+impl From<RenderedDocument> for Emitted {
+    fn from(md: RenderedDocument) -> Self {
+        Emitted::Document(md)
+    }
+}
+
+impl From<RenderedNode> for Emitted {
+    fn from(node: RenderedNode) -> Self {
+        Emitted::Node(node)
+    }
+}
+
+impl Emitted {
+    /// The uuid it is stored under, a document's or a node's.
+    pub fn owner(&self) -> &str {
+        match self {
+            Emitted::Document(md) => &md.document_uuid,
+            Emitted::Node(n) => n.uuid(),
+        }
+    }
+
+    pub fn render_unit_key(&self) -> Option<&str> {
+        match self {
+            Emitted::Document(md) => md.render_unit_key.as_deref(),
+            Emitted::Node(n) => Some(&n.render_unit_key),
+        }
+    }
+}
+
+/// A render processor emits each finished document and node through this
+/// callback. The one the render step passes (`datalib_step/lib/src/render.rs`,
+/// `render_diff.rs` for a diff group) writes it into the render store.
+/// `Send` so a render processor's `run` future stays `Send` like every
+/// other processor's.
+pub type DocCallback<'a> = dyn FnMut(Emitted) -> Result<()> + Send + 'a;
+
+/// How a run ended one render unit it looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BucketEnd<'a> {
+pub enum RenderUnitEnd<'a> {
     /// Built, from these raw rows — every one it asked for, found or
-    /// not, so a later change to any of them names the bucket again.
-    /// What the store holds under the bucket that the run did not emit
-    /// is gone. A bucket declared with no rows that emitted nothing is
+    /// not, so a later change to any of them names the render unit again.
+    /// What the store holds under the render unit that the run did not emit
+    /// is gone. A render unit declared with no rows that emitted nothing is
     /// gone only when the diff says the rows it was last built from
     /// left; otherwise its documents stay, with a warning.
     Read(&'a [Input]),
@@ -170,12 +205,12 @@ pub enum BucketEnd<'a> {
     Failed(&'a str),
 }
 
-/// Where a processor says how each bucket it looked at ended.
-pub type DeclareCallback<'a> = dyn FnMut(&str, BucketEnd<'_>) -> Result<()> + Send + 'a;
+/// Where a processor says how each render unit it looked at ended.
+pub type DeclareCallback<'a> = dyn FnMut(&str, RenderUnitEnd<'_>) -> Result<()> + Send + 'a;
 
 /// A processor reports what it could not do with raw entities — a
-/// payload that would not deserialize has no document to hang a
-/// problem off — and the driver stores the rows under those entities.
+/// payload that would not deserialize has no document to file a
+/// problem under — and the driver stores the rows under those entities.
 /// The [`ReadScope`] says what the report is complete for: every
 /// parse-stage row on an entity of a table the parse read whole is
 /// replaced by the report, so a row that reads cleanly again is
@@ -193,7 +228,7 @@ pub enum ReadScope {
     /// Only some rows were read — the changed ones. The report adds
     /// to what the store holds and clears nothing it does not name.
     Partial,
-    /// One document, by `markdown_uuid`, that this run could not
+    /// One document, by `document_uuid`, that this run could not
     /// produce at all — a conversion that failed. Replaces the
     /// document's rows, the way emitting it would; the run that does
     /// produce it clears them again.
@@ -202,9 +237,10 @@ pub enum ReadScope {
 
 /// One raw row a parse could not read: the table and id that name it
 /// in the raw store, and what the payload looked like. What a provider
-/// records instead of `continue`ing past the row — the half of R1
-/// ("drop, count, log; never abort, never hide") that a silent skip
-/// loses.
+/// records instead of `continue`ing past the row, so the row is counted
+/// and reported rather than only dropped
+/// (`docs/dev/data_architecture_parse_and_render.md` §"R1 — Drop, count,
+/// log; never abort, never hide").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unparsed {
     pub table: &'static str,
@@ -234,27 +270,30 @@ impl Unparsed {
 
 /// The problem a document carries when a run could not produce it
 /// again: [`RenderCtx::report_document_failed`]'s row, and the one the
-/// driver writes on each document of a failed bucket. One recipe, so the
+/// driver writes on each document of a failed render unit. One recipe, so the
 /// two are one row when both are written.
 pub fn document_failed(
     source_id: &str,
-    markdown_uuid: &str,
+    document_uuid: &str,
     error: &str,
     render_version: Option<u32>,
 ) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Render,
-        Scope::Markdown(markdown_uuid),
-        Some(markdown_uuid),
+        Scope::Markdown(document_uuid),
+        Some(document_uuid),
         Outcome::Dropped,
         Problem::record(Reason::RenderFailed, error),
         render_version,
     )
 }
 
-/// Interior-mutable wrapper around the orchestrator's fused-Load callback so
-/// a render processor can emit through a shared `&RenderCtx`. The `Mutex`
+/// Interior-mutable wrapper around the [`DocCallback`] passed to
+/// [`RenderCtx::new`],
+/// which [`RenderCtx::emit_doc`] calls with each rendered document, so a
+/// render processor can hand documents over through a shared
+/// `&RenderCtx`. The `Mutex`
 /// keeps [`RenderCtx`] `Sync` (hence every `run` future `Send`); per-source
 /// render is sequential, so the lock is never actually contended.
 struct DocSink<'a> {
@@ -283,25 +322,29 @@ pub struct RenderCtx<'a> {
     pub progress: &'a Progress,
     /// The raw-store commit the previous render consumed: the `from_ref`
     /// for this run's `dolt_diff` scan. `None` means render everything —
-    /// there is no earlier render, or the driver wants every bucket again
+    /// there is no earlier render, or the driver wants every render unit again
     /// (renderer version or params changed).
     pub raw_cursor: Option<&'a str>,
     /// The raw-store commit the driver pinned for this run, when it did.
     /// A provider pins the same one (`Pin::at`) rather than sampling HEAD,
-    /// so what it loads is what `stale_buckets` was computed against.
+    /// so what it loads is what `stale_render_units` was computed against.
     pub raw_pin: Option<&'a str>,
-    /// Buckets whose declared inputs changed since `raw_cursor`, from the
+    /// Render units whose declared inputs changed since `raw_cursor`, from the
     /// driver's reverse lookup in `render_inputs`: render these, plus
     /// whatever the provider's own forward scan adds. `None` when the
     /// driver could not say — no cursor, or nothing declared yet — and
     /// the provider's scan is on its own.
-    pub stale_buckets: Option<&'a HashSet<String>>,
+    pub stale_render_units: Option<&'a HashSet<String>>,
     /// How much of the raw store to read at once.
     pub page_size: PageSize,
     emit: DocSink<'a>,
     declare: DeclareSink<'a>,
     problems: ProblemsSink<'a>,
     consumed: Mutex<Option<String>>,
+    /// The render units [`Self::emit_containers`] declared this run.
+    containers: Mutex<HashSet<String>>,
+    /// [`Self::emit_containers`] emits whatever the stale set says.
+    every_container: bool,
 }
 
 impl<'a> RenderCtx<'a> {
@@ -313,7 +356,7 @@ impl<'a> RenderCtx<'a> {
         progress: &'a Progress,
         raw_cursor: Option<&'a str>,
         raw_pin: Option<&'a str>,
-        stale_buckets: Option<&'a HashSet<String>>,
+        stale_render_units: Option<&'a HashSet<String>>,
         on_doc: &'a mut DocCallback<'a>,
         on_declare: &'a mut DeclareCallback<'a>,
         on_problems: &'a mut ProblemsCallback<'a>,
@@ -325,7 +368,7 @@ impl<'a> RenderCtx<'a> {
             progress,
             raw_cursor,
             raw_pin,
-            stale_buckets,
+            stale_render_units,
             page_size: PageSize::DEFAULT,
             emit: DocSink {
                 cb: Mutex::new(on_doc),
@@ -337,6 +380,8 @@ impl<'a> RenderCtx<'a> {
                 cb: Mutex::new(on_problems),
             },
             consumed: Mutex::new(None),
+            containers: Mutex::new(HashSet::new()),
+            every_container: false,
         }
     }
 
@@ -344,76 +389,137 @@ impl<'a> RenderCtx<'a> {
         Self { page_size, ..self }
     }
 
+    /// A diff group's side: it names the containers above every document
+    /// that changed, so it needs them whether or not their own rows did.
+    pub fn emitting_every_container(self) -> Self {
+        Self {
+            every_container: true,
+            ..self
+        }
+    }
+
     /// The raw store as this run should read it — see [`RawRange`].
     pub fn raw_range(&self) -> RawRange<'a> {
         RawRange {
             cursor: self.raw_cursor,
             pin: self.raw_pin,
-            stale: self.stale_buckets,
+            stale: self.stale_render_units,
         }
     }
 
-    /// This run rendered `bucket_key`, and `inputs` is every raw row it
+    /// This run rendered `render_unit_key`, and `inputs` is every raw row it
     /// asked for — found or not: a thread rendered while its author's
     /// `users` row had not arrived records `(users, U123)` anyway, so the
-    /// row's arrival names the thread. See [`BucketEnd::Read`] for what
+    /// row's arrival names the thread. See [`RenderUnitEnd::Read`] for what
     /// happens to the documents the store holds under it.
     ///
-    /// Only for a bucket the run looked at; a bucket it skipped says
+    /// Only for a render unit the run looked at; a render unit it skipped says
     /// nothing about its documents. Every emitted document carries its
-    /// `bucket_key` — that is how the driver knows which are the
-    /// bucket's.
-    pub fn declare_bucket(&self, bucket_key: &str, inputs: &[Input]) -> Result<()> {
-        self.end_bucket(bucket_key, BucketEnd::Read(inputs))
+    /// `render_unit_key` — that is how the driver knows which are the
+    /// render unit's.
+    pub fn declare_render_unit(&self, render_unit_key: &str, inputs: &[Input]) -> Result<()> {
+        self.end_render_unit(render_unit_key, RenderUnitEnd::Read(inputs))
     }
 
-    /// The renderer leaves `bucket_key` out on purpose, so its
-    /// documents go: see [`BucketEnd::Excluded`].
-    pub fn exclude_bucket(&self, bucket_key: &str) -> Result<()> {
-        self.end_bucket(bucket_key, BucketEnd::Excluded)
+    /// The renderer leaves `render_unit_key` out on purpose, so its
+    /// documents go: see [`RenderUnitEnd::Excluded`].
+    pub fn exclude_render_unit(&self, render_unit_key: &str) -> Result<()> {
+        self.end_render_unit(render_unit_key, RenderUnitEnd::Excluded)
     }
 
-    /// `bucket_key`'s build failed, for reason `why`: its documents
-    /// stay — see [`BucketEnd::Failed`]. A bucket that holds no document
+    /// `render_unit_key`'s build failed, for reason `why`: its documents
+    /// stay — see [`RenderUnitEnd::Failed`]. A render unit that holds no document
     /// yet has nothing to keep, and nothing carries `why`; report the
     /// raw rows it could not read as well.
-    pub fn fail_bucket(&self, bucket_key: &str, why: &str) -> Result<()> {
-        self.end_bucket(bucket_key, BucketEnd::Failed(why))
+    pub fn fail_render_unit(&self, render_unit_key: &str, why: &str) -> Result<()> {
+        self.end_render_unit(render_unit_key, RenderUnitEnd::Failed(why))
     }
 
-    fn end_bucket(&self, bucket_key: &str, end: BucketEnd<'_>) -> Result<()> {
+    /// A unit [`Self::declare_whole_tables`] declared keeps that word: it
+    /// reads whole tables, so the driver's stale set names it, and a
+    /// renderer that declares every stale key it has no rows for as built
+    /// from nothing would otherwise keep what went.
+    fn end_render_unit(&self, render_unit_key: &str, end: RenderUnitEnd<'_>) -> Result<()> {
+        let from_nothing = matches!(end, RenderUnitEnd::Read(inputs) if inputs.is_empty());
+        if from_nothing && self.containers.lock().unwrap().contains(render_unit_key) {
+            return Ok(());
+        }
         let mut cb = self.declare.cb.lock().unwrap();
-        (cb)(bucket_key, end)
+        (cb)(render_unit_key, end)
     }
 
-    /// Every bucket a render pass produced, each with the rows it read.
-    pub fn declare_buckets(&self, buckets: &[Bucket]) -> Result<()> {
-        for bucket in buckets {
-            self.declare_bucket(&bucket.key, &bucket.inputs)?;
+    /// Every render unit a render pass produced, each with the rows it read.
+    pub fn declare_render_units(&self, render_units: &[RenderUnit]) -> Result<()> {
+        for render_unit in render_units {
+            self.declare_render_unit(&render_unit.key, &render_unit.inputs)?;
         }
         Ok(())
     }
 
-    /// Buckets this run looked at and produced nothing for: each is
+    /// Render units this run looked at and produced nothing for: each is
     /// declared with no inputs, so its documents go if the diff says its
     /// rows left. A pass that renders some of them declares those
     /// again, after, and they stay.
     pub fn declare_empty<'k>(&self, keys: impl IntoIterator<Item = &'k str>) -> Result<()> {
         for key in keys {
-            self.declare_bucket(key, &[])?;
+            self.declare_render_unit(key, &[])?;
         }
         Ok(())
     }
 
-    pub fn emit_doc(&self, md: RenderedMarkdown) -> Result<()> {
+    pub fn emit_doc(&self, md: RenderedDocument) -> Result<()> {
         let mut cb = self.emit.cb.lock().unwrap();
-        (cb)(md)
+        (cb)(Emitted::Document(md))
+    }
+
+    /// A data node that is no document, under its render unit: what the
+    /// unit does not emit again goes, as its documents do.
+    pub fn emit_node(&self, node: RenderedNode) -> Result<()> {
+        let mut cb = self.emit.cb.lock().unwrap();
+        (cb)(Emitted::Node(node))
+    }
+
+    /// A source's containers, emitted under one render unit that reads
+    /// `inputs`, when the driver finds it stale or the run wants every
+    /// container: `nodes` is called only then. Returns whether it ran.
+    pub fn emit_containers(
+        &self,
+        unit: &Containers<'_>,
+        nodes: impl FnOnce() -> Result<Vec<DataNodeRow>>,
+    ) -> Result<bool> {
+        if !self.every_container && !self.raw_range().is_stale(unit.render_unit_key) {
+            return Ok(false);
+        }
+        for node in nodes()? {
+            self.emit_node(RenderedNode::new(
+                node,
+                unit.provider,
+                unit.source_label,
+                unit.render_unit_key,
+                unit.render_version,
+            ))?;
+        }
+        self.declare_whole_tables(unit)?;
+        Ok(true)
+    }
+
+    /// `unit` was built from the whole of each table it reads, emitted
+    /// or not; what it held and did not emit goes. It keeps that word
+    /// against a later declaration of its key as built from nothing.
+    pub fn declare_whole_tables(&self, unit: &Containers<'_>) -> Result<()> {
+        let inputs: Vec<Input> = unit.reads.iter().map(|t| Input::whole_table(*t)).collect();
+        self.declare_render_unit(unit.render_unit_key, &inputs)?;
+        self.containers
+            .lock()
+            .unwrap()
+            .insert(unit.render_unit_key.to_string());
+        Ok(())
     }
 
     /// What this run could not do with raw entities, before it knew
     /// which documents they were for; `scope` says which tables the
     /// report is complete for. A problem that belongs to a document
-    /// goes on the document's `RenderedMarkdown::problems` instead,
+    /// goes on the document's `RenderedDocument::problems` instead,
     /// where its sweep is.
     pub fn report_entity_problems(&self, scope: &ReadScope, rows: &[ProblemRow]) -> Result<()> {
         let mut cb = self.problems.cb.lock().unwrap();
@@ -453,12 +559,12 @@ impl<'a> RenderCtx<'a> {
     /// row like any other. `sample` is the error.
     pub fn report_document_failed(
         &self,
-        markdown_uuid: &str,
+        document_uuid: &str,
         error: &str,
         render_version: Option<u32>,
     ) -> Result<()> {
-        let row = document_failed(self.name, markdown_uuid, error, render_version);
-        self.report_entity_problems(&ReadScope::Document(markdown_uuid.to_string()), &[row])
+        let row = document_failed(self.name, document_uuid, error, render_version);
+        self.report_entity_problems(&ReadScope::Document(document_uuid.to_string()), &[row])
     }
 
     /// This run pinned `raw_commit` and rendered from it. The driver
@@ -473,8 +579,8 @@ impl<'a> RenderCtx<'a> {
     /// The end of most runs: declare what the pass rendered, then the
     /// commit it read, when it read one — a store with no commit yet
     /// leaves the cursor where it was.
-    pub fn finish(&self, buckets: &[Bucket], head: Option<&str>) -> Result<()> {
-        self.declare_buckets(buckets)?;
+    pub fn finish(&self, render_units: &[RenderUnit], head: Option<&str>) -> Result<()> {
+        self.declare_render_units(render_units)?;
         if let Some(head) = head {
             self.consumed(head);
         }
@@ -483,5 +589,54 @@ impl<'a> RenderCtx<'a> {
 
     pub fn consumed_commit(&self) -> Option<String> {
         self.consumed.lock().unwrap().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A containers unit is declared by `emit_containers` with the tables it
+    /// reads; a renderer that later declares it built from nothing, as one
+    /// does every stale key it has no rows for, does not undo that, so the
+    /// containers a listing emptied of go rather than stay with a warning.
+    #[test]
+    fn a_containers_unit_keeps_the_word_emit_containers_gave() {
+        let progress = Progress::noop();
+        let ends: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+        let mut on_doc = |_: Emitted| Ok(());
+        let mut on_declare = |key: &str, end: RenderUnitEnd<'_>| {
+            let empty = matches!(end, RenderUnitEnd::Read(inputs) if inputs.is_empty());
+            ends.lock().unwrap().push((key.to_string(), empty));
+            Ok(())
+        };
+        let mut on_problems = |_: &ReadScope, _: &[ProblemRow]| Ok(());
+        let root = std::path::PathBuf::from("/nonexistent");
+        let ctx = RenderCtx::new(
+            "src",
+            &root,
+            "2364-01-01T00:00:00+00:00",
+            &progress,
+            None,
+            None,
+            None,
+            &mut on_doc,
+            &mut on_declare,
+            &mut on_problems,
+        );
+        let unit = Containers {
+            render_unit_key: "folders",
+            reads: &["paths"],
+            provider: Provider::Test,
+            source_label: "Test",
+            render_version: 1,
+        };
+        assert!(ctx.emit_containers(&unit, || Ok(Vec::new())).unwrap());
+        ctx.declare_empty(["folders", "doc-1"]).unwrap();
+        drop(ctx);
+        assert_eq!(
+            ends.into_inner().unwrap(),
+            [("folders".to_string(), false), ("doc-1".to_string(), true)]
+        );
     }
 }

@@ -1,0 +1,66 @@
+diff --git a/tools/mtmd/mtmd-image.cpp b/tools/mtmd/mtmd-image.cpp
+--- a/tools/mtmd/mtmd-image.cpp
++++ b/tools/mtmd/mtmd-image.cpp
+@@ -116,6 +116,7 @@
+         // applied before min/max_pixels, so min_pixels can push an edge back above longest_edge
+         int longest_edge = 0; // 0 = disabled
+         bool round_half_even = false; // Python round() instead of std::round
++        bool fill_max_pixels = false; // scale to max_pixels and align down, whatever the image's size
+     };
+ 
+     // calculate the size of the **resized** image, while preserving the aspect ratio and
+@@ -135,6 +136,23 @@
+         auto ceil_by_factor  = [f = opts.align_size](float x) { return static_cast<int>(std::ceil(x / static_cast<float>(f))) * f; };
+         auto floor_by_factor = [f = opts.align_size](float x) { return static_cast<int>(std::floor(x / static_cast<float>(f))) * f; };
+ 
++        if (opts.fill_max_pixels && opts.max_pixels > 0) {
++            // transformers' get_aspect_ratio_preserving_size, in double as Python computes it
++            const double factor = std::sqrt(static_cast<double>(opts.max_pixels) / (static_cast<double>(height) * width));
++            const int    f      = opts.align_size;
++            int h_fill = static_cast<int>(std::floor(factor * height / f)) * f;
++            int w_fill = static_cast<int>(std::floor(factor * width  / f)) * f;
++            const int max_side = (opts.max_pixels / (f * f)) * f;
++            if (h_fill == 0) {
++                h_fill = f;
++                w_fill = std::min((width / height) * f, max_side);
++            } else if (w_fill == 0) {
++                w_fill = f;
++                h_fill = std::min((height / width) * f, max_side);
++            }
++            return {w_fill, h_fill};
++        }
++
+         int w_bar, h_bar;
+         if (opts.longest_edge > 0) {
+             const float scale = std::min(static_cast<float>(opts.longest_edge) / width,
+@@ -804,6 +822,7 @@
+             /* max_pixels      */ hparams.image_max_pixels,
+             /* longest_edge    */ 0,
+             /* round_half_even */ hparams.image_round_half_even,
++            /* fill_max_pixels */ hparams.image_fill_max_pixels,
+         });
+ }
+ 
+diff --git a/tools/mtmd/mtmd-model.cpp b/tools/mtmd/mtmd-model.cpp
+--- a/tools/mtmd/mtmd-model.cpp
++++ b/tools/mtmd/mtmd-model.cpp
+@@ -641,6 +641,8 @@
+                             hparams.n_merge = 1;
+                         }
+                         hparams.set_limit_image_tokens(70, 1120);
++                        // as the HF processor's get_aspect_ratio_preserving_size
++                        hparams.image_fill_max_pixels = true;
+                         hparams.set_warmup_n_tokens(256); // avoid OOM on warmup
+                     } break;
+ 
+diff --git a/tools/mtmd/mtmd-model.h b/tools/mtmd/mtmd-model.h
+--- a/tools/mtmd/mtmd-model.h
++++ b/tools/mtmd/mtmd-model.h
+@@ -89,6 +89,7 @@
+     resize_algo image_resize_algo = RESIZE_ALGO_BICUBIC;
+     pad_style image_resize_pad = PAD_CEIL; // padding style when resizing
+     bool image_round_half_even = false;    // smart_resize rounds .5 to even, like Python round() in the HF processor
++    bool image_fill_max_pixels = false;    // scale every image, up or down, to the most aligned pixels within max_pixels
+     bool image_floor_before_align = false;
+     std::array<uint8_t, 3> image_pad_color = {0, 0, 0};
+ 

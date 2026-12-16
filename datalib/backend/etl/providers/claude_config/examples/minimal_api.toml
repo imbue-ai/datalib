@@ -1,6 +1,6 @@
 # Claude.ai conversations and projects over its web API, signed in through
 # latchkey's `claude-ai` service with your browser's `sessionKey` cookie
-# (see "Claude" in getting_your_data.md). An empty `api` table mirrors every
+# (see docs/user/sources/claude.md). An empty `api` table mirrors every
 # conversation in every org.
 [[groups]]
 id = "claude"
@@ -8,14 +8,15 @@ name = "Claude"
 type = "claude"
 
 [[steps]]
-group = "claude"
-function = "ingest"
-command = "datalib-step"
+id = "claude/ingest"
+command = "datalib-step run ingest claude"
+network = "any"
 
 [steps.params.api]
 
 [[steps]]
-group = "claude"
-function = "render_markdown"
-command = "datalib-step"
+id = "claude/render_markdown"
+command = "datalib-step run render_markdown claude"
+network = "any"
 inputs = ["claude/ingest"]
+reads = "pinned"

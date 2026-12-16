@@ -7,15 +7,17 @@ name = "WhatsApp"
 type = "whatsapp"
 
 [[steps]]
-group = "whatsapp"
-function = "ingest"
-command = "datalib-step"
+id = "whatsapp/ingest"
+command = "datalib-step run ingest whatsapp"
+network = "any"
 
 [steps.params.backup]
 path = "~/Downloads/whatsapp-backup"  # holds Databases/msgstore.db.crypt15 and Media/
+key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"  # the variable holding the key
 
 [[steps]]
-group = "whatsapp"
-function = "render_markdown"
-command = "datalib-step"
+id = "whatsapp/render_markdown"
+command = "datalib-step run render_markdown whatsapp"
+network = "any"
 inputs = ["whatsapp/ingest"]
+reads = "pinned"

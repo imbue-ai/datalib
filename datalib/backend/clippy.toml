@@ -1,4 +1,4 @@
-# Clippy config for the datalib Rust workspace.
+# Clippy config for the Datalib Rust workspace.
 #
 # Anything here that fires becomes a hard error in pre-commit, which
 # runs `bazelisk build --config=clippy //...`. The .bazelrc block for
@@ -12,12 +12,34 @@
 # `MultiProgress` and wires it into an `IndicatifWriter` that the
 # tracing fmt layer uses, so every log emission suspends bar draws
 # before writing. A second `MultiProgress` somewhere else in the
-# workspace would race for stderr and reintroduce the flicker we
-# already debugged out of existence.
+# workspace would race for stderr, and its bars would flicker over the
+# log lines.
 #
 # If a new caller needs progress bars, pull the shared MP via
 # `datalib_obs::shared_multi()` and attach bars there.
+# Every SQL statement is a named `datalib_sql::Sql` (datalib/backend/sql):
+# `sql!("<package>.<what_it_does>", "…").query()`, or
+# `Sql::dynamic(sql_id!("…"), text)` for text built while running, and its
+# work is counted under that name. sqlx's own entry points take a bare
+# string, so they are refused everywhere but in `datalib_sql` itself.
 disallowed-methods = [
+    { path = "sqlx::query", reason = "Name the statement: `sql!(\"<package>.<what_it_does>\", \"…\").query()`, or `Sql::dynamic(sql_id!(…), text).query()` (datalib/backend/sql)." },
+    { path = "sqlx::query_as", reason = "Name the statement: `sql!(…).query_as()` (datalib/backend/sql)." },
+    { path = "sqlx::query_scalar", reason = "Name the statement: `sql!(…).query_scalar()` (datalib/backend/sql)." },
+    { path = "sqlx::query_with", reason = "Name the statement: `sql!(…).query()` and bind (datalib/backend/sql)." },
+    { path = "sqlx::query_as_with", reason = "Name the statement: `sql!(…).query_as()` and bind (datalib/backend/sql)." },
+    { path = "sqlx::query_scalar_with", reason = "Name the statement: `sql!(…).query_scalar()` and bind (datalib/backend/sql)." },
+    { path = "sqlx::raw_sql", reason = "Name the statement: `sql!(…).raw()` (datalib/backend/sql)." },
+    { path = "sqlx::QueryBuilder::new", reason = "Build the text, then name it: `Sql::dynamic(sql_id!(…), text)` (datalib/backend/sql)." },
+    { path = "sqlx::Executor::execute", reason = "An executor handed a string runs it unnamed: `sql!(…).query().execute(executor)` (datalib/backend/sql)." },
+    { path = "sqlx::Executor::execute_many", reason = "Name each statement: `sql!(…).raw().execute(executor)` (datalib/backend/sql)." },
+    { path = "sqlx::Executor::fetch", reason = "Name the statement: `sql!(…).query().fetch(executor)` (datalib/backend/sql)." },
+    { path = "sqlx::Executor::fetch_many", reason = "Name the statement (datalib/backend/sql)." },
+    { path = "sqlx::Executor::fetch_all", reason = "Name the statement: `sql!(…).query().fetch_all(executor)` (datalib/backend/sql)." },
+    { path = "sqlx::Executor::fetch_one", reason = "Name the statement: `sql!(…).query().fetch_one(executor)` (datalib/backend/sql)." },
+    { path = "sqlx::Executor::fetch_optional", reason = "Name the statement: `sql!(…).query().fetch_optional(executor)` (datalib/backend/sql)." },
+    { path = "sqlx::Executor::prepare", reason = "Name the statement (datalib/backend/sql)." },
+    { path = "sqlx::Executor::prepare_with", reason = "Name the statement (datalib/backend/sql)." },
     { path = "indicatif::MultiProgress::new", reason = "Use `datalib_obs::shared_multi()` to get the process-wide MultiProgress that's coordinated with the tracing writer. A second MultiProgress races for stderr and flickers." },
 ]
 
@@ -25,7 +47,7 @@ disallowed-methods = [
 # corrupt the progress display whenever they fire during a phase that
 # has live bars. Two safe alternatives, depending on intent:
 #
-#   1. Status banners (`[qmd-indexer] ...`,
+#   1. Status banners (`[models] ...`,
 #      `[translate] ...`, error summaries, SIGINT-handler messages):
 #      use the `datalib_obs::status_line!` macro. It routes
 #      through the shared `MultiProgress::println`, which suspends bar
@@ -44,4 +66,12 @@ disallowed-methods = [
 disallowed-macros = [
     { path = "std::eprintln", reason = "Bypasses bar suspension and corrupts the progress display. Use `datalib_obs::status_line!` for status banners or `tracing::{info,warn,error}!` for log events." },
     { path = "std::println", reason = "Same as eprintln above. Stdout sinks (CLI piped-output tools) that genuinely need stdout add `#[allow(clippy::disallowed_macros)]`." },
+]
+
+# A hash Datalib picks for itself is BLAKE3 (AGENTS.md §"Hashes"). SHA-256
+# is refused everywhere but where a format or an upstream fixes it, and
+# each of those places carries an `#[allow(clippy::disallowed_types)]`
+# saying which.
+disallowed-types = [
+    { path = "sha2::Sha256", reason = "Hash with blake3 (AGENTS.md §\"Hashes\"). Where a format or an upstream fixes SHA-256, allow it at that site and say which." },
 ]

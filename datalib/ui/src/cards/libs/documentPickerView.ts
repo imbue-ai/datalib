@@ -1,5 +1,5 @@
 // Builtin view: pick a document to read. `documentView` needs a
-// markdown UUID argument, so it can't be created from the gallery
+// document UUID argument, so it can't be created from the gallery
 // directly; `documentPickerView()` is its parameter-less gallery
 // stand-in — a list of every rendered document (the applet's
 // `/docs`), newest
@@ -58,7 +58,7 @@ export function documentPickerView(): CardRender {
           const row = document.createElement("div");
           row.className = "dp-row";
           row.addEventListener("click", () =>
-            ctx.host.setSource(`documentView(${JSON.stringify(doc.markdown_uuid)})`),
+            ctx.host.setSource(`documentView(${JSON.stringify(doc.document_uuid)})`),
           );
 
           const title = document.createElement("span");
@@ -67,7 +67,7 @@ export function documentPickerView(): CardRender {
             title.textContent = doc.title;
           } else {
             title.classList.add("dp-title--untitled");
-            title.textContent = doc.markdown_uuid;
+            title.textContent = doc.document_uuid;
           }
           const kind = document.createElement("span");
           kind.className = "dp-kind";

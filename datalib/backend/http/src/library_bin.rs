@@ -1,15 +1,14 @@
 //! A library's own programs live in its `system/bin/`
 //! (`datalib_runtime::layout::BIN_DIR_REL`), which every step's and
-//! applet's `PATH` names. They used to be looked up in `~/.datalib/bin`,
-//! one directory shared by every library on the machine. At boot, a
-//! program the config runs that only that old directory has is copied
-//! into the library, so a config that ran before still runs.
+//! applet's `PATH` names. The old place for them is `~/.datalib/bin`, one
+//! directory shared by every library on the machine. At boot, a program
+//! the config runs that only that old directory has is copied into the
+//! library, so a config that ran from there still runs.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use datalib_dag::config::ConfigCheck;
-use datalib_dag::step::StepRun;
+use datalib_step_graph::config_check::ConfigCheck;
 
 /// The old shared directory, `~/.datalib/bin`.
 fn home_bin_dir() -> Option<PathBuf> {
@@ -23,10 +22,11 @@ fn home_bin_dir() -> Option<PathBuf> {
 /// Every program the config runs by a bare name, which `PATH` resolves.
 /// A package's programs and any path with a `/` are not looked up there.
 pub fn bare_programs(checked: &ConfigCheck) -> BTreeSet<String> {
-    let steps = checked.graph.steps.iter().filter_map(|s| match &s.run {
-        StepRun::Subprocess { argv, .. } => argv.first().cloned(),
-        StepRun::InProcess(_) => None,
-    });
+    let steps = checked
+        .graph
+        .steps
+        .iter()
+        .filter_map(|s| s.run.argv.first().cloned());
     let applets = checked
         .cfg
         .applets
@@ -61,7 +61,7 @@ pub fn bring_forward(root: &Path, checked: &ConfigCheck, binary_dir: Option<&Pat
 
 fn bring_forward_from(root: &Path, checked: &ConfigCheck, binary_dir: Option<&Path>, old: &Path) {
     let bin = root.join(datalib_runtime::layout::BIN_DIR_REL);
-    let first = datalib_dag::config::resolve_binary_dir(&checked.cfg, binary_dir);
+    let first = datalib_config::resolve_binary_dir(&checked.cfg, binary_dir, root);
     let programs = bare_programs(checked);
     let bring = to_bring(
         &programs,
@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     fn checked(text: &str) -> ConfigCheck {
-        datalib_dag::config::check_text(text)
+        datalib_step_graph::config_check::check_text(text)
     }
 
     const CONFIG: &str = r#"
@@ -122,8 +122,7 @@ mod tests {
 id = "w"
 
 [[steps]]
-group = "w"
-function = "ingest"
+id = "w/ingest"
 command = "my-fetcher --out ."
 
 [[steps]]

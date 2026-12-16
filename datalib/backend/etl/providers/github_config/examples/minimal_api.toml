@@ -1,20 +1,21 @@
 # GitHub pull requests and their review threads, over GitHub's API, signed
-# in through latchkey (`latchkey auth browser github`). An empty `api`
-# table mirrors every PR you wrote, commented on or were mentioned in.
+# in through latchkey. An empty `api` table mirrors every PR you wrote,
+# commented on or were mentioned in.
 [[groups]]
 id = "github"
 name = "GitHub"
 type = "github"
 
 [[steps]]
-group = "github"
-function = "ingest"
-command = "datalib-step"
+id = "github/ingest"
+command = "datalib-step run ingest github"
+network = "any"
 
 [steps.params.api]
 
 [[steps]]
-group = "github"
-function = "render_markdown"
-command = "datalib-step"
+id = "github/render_markdown"
+command = "datalib-step run render_markdown github"
+network = "any"
 inputs = ["github/ingest"]
+reads = "pinned"

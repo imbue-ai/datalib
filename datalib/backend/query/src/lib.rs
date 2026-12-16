@@ -1,16 +1,17 @@
 //! The search-bar grammar every grid here shares.
 //!
 //! A query is whitespace-separated tokens. `key:value` is a term, and a
-//! leading `-` negates it; a link (`https://…`) is not a term. A double-quoted span may hold spaces, colons
-//! and quotes (`\"` and `\\` escape inside it). Anything else is free
-//! text, kept exactly as typed — quotes and leading `-` included — so a
-//! consumer that forwards it to a search engine can keep its meaning.
+//! leading `-` negates it; a link (`https://…`, `datalib:node/…`) is not a
+//! term. A double-quoted span may hold spaces, colons and quotes (`\"`
+//! and `\\` escape inside it). Anything else is free text, kept exactly
+//! as typed — quotes and leading `-` included — so a consumer that
+//! forwards it to a search engine can keep its meaning.
 //!
 //! What a key names, and what free text matches, belongs to whoever
-//! serves the rows: the unified grid maps keys to `grid_rows` columns and
-//! sends free text to qmd; the run log maps them to `log` columns and
-//! reads free text as a substring. A table can say so in its schema:
-//! `table` is the shape of that description.
+//! serves the rows: the unified grid maps keys to `datalib_nodes` columns and
+//! sends free text to the search index; the run log maps them to `log`
+//! columns and reads free text as a substring. A table can say so in its
+//! schema: `table` is the shape of that description.
 
 pub mod table;
 
@@ -42,7 +43,7 @@ pub fn parse(s: &str) -> Vec<Token> {
             };
             match split_term(body) {
                 Some((key, value, quoted))
-                    if !key.is_empty() && !value.is_empty() && !value.starts_with("//") =>
+                    if !key.is_empty() && !value.is_empty() && !is_link(key, &value) =>
                 {
                     Token::Term(Term {
                         key: key.to_string(),
@@ -105,6 +106,11 @@ pub fn free_text(token: &str) -> (String, bool) {
         _ => (false, token),
     };
     (unquote(body), negate)
+}
+
+/// `scheme://…`, or a name in Datalib's own scheme, which has no `//`.
+fn is_link(key: &str, value: &str) -> bool {
+    value.starts_with("//") || key == "datalib"
 }
 
 fn split_term(tok: &str) -> Option<(&str, String, bool)> {
@@ -279,6 +285,18 @@ mod tests {
         );
     }
 
+    /// A `datalib:node/…` link a 🔗 copied was read as a key named
+    /// `datalib`, so pasting it found nothing.
+    #[test]
+    fn a_datalib_link_is_free_text() {
+        let link = "datalib:node/Ten-Forward-00000000-0000-8000-a000-000000000001";
+        assert_eq!(parse(link), vec![Token::Free(link.into())]);
+        assert_eq!(
+            parse(&format!("-{link}")),
+            vec![Token::Free(format!("-{link}"))]
+        );
+    }
+
     /// Every value but the empty one: `k:""` reads back as free text, as
     /// an empty value always has, so no grid offers it as a filter.
     #[test]
@@ -289,6 +307,8 @@ mod tests {
             "a:b",
             "-leading",
             "say \"hi\" \\ done",
+            // U+0085 is whitespace to the tokenizer; JS `\s` lacks it.
+            "a\u{85}-source:gmail",
         ] {
             let tok = term("k", value, true);
             let quoted = if tok.ends_with('"') { tq } else { t };

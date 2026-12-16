@@ -12,13 +12,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
+use datalib_etl::account;
 use datalib_etl::blob_cas::{CasEdgeRow as _, CasInsert};
-use datalib_etl::bulk::bulk_upsert_first_seen_in_tx;
-use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::run_problems::{self, RunProblems};
+use datalib_etl_files::file_changes_scan::{self, Changes, Scan, ScanOptions};
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan::{self, Changes, Scan, ScanOptions};
 use datalib_etl_web::owed::{self, Listed};
 use serde::Serialize;
 use serde_json::Value;
@@ -26,7 +25,7 @@ use tracing::{info, instrument};
 
 use super::db::{FileRef, RawDb};
 use super::export_archive::ExportArchive;
-use super::schema_raw::{ConversationAttachmentRow, MeRow, ATTACHMENTS, CONVERSATIONS};
+use super::schema_raw::{ConversationAttachmentRow, ATTACHMENTS, CONVERSATIONS};
 use super::{attachment_targets, parse_conversation, version_of};
 
 /// Attachment bytes read before they are written: a few large files at
@@ -60,6 +59,9 @@ pub struct IngestOptions {
     /// (`export.path`).
     pub input_path: PathBuf,
     pub reading: Reading,
+    /// Whether a conversation a snapshot no longer holds is deleted here
+    /// too or kept. A `FillGaps` reading deletes nothing either way.
+    pub when_deleted_upstream: datalib_etl_chatgpt_config::WhenDeletedUpstream,
     /// The host's file fingerprints, which say whether the export changed
     /// since it was last read.
     pub cache: FingerprintCache,
@@ -82,6 +84,9 @@ pub struct IngestSummary {
     pub unchanged: usize,
     /// Conversations dropped because the export no longer has them.
     pub pruned: usize,
+    /// Conversations the export no longer has, kept because
+    /// `when_deleted_upstream = "keep_local_copy"`.
+    pub kept_deleted_upstream: usize,
     /// Conversations the export holds with no id to store them under.
     pub without_id: usize,
     pub new_blobs: usize,
@@ -94,7 +99,8 @@ pub struct IngestSummary {
 #[instrument(skip_all, fields(export = %opts.input_path.display()))]
 pub async fn ingest(opts: IngestOptions) -> Result<IngestSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_export(opts, found)).await
+    let now = datalib_time::parse_strict(&opts.now).context("run-pinned now")?;
+    run_problems::collecting(&pool, &stop, &now, |found| read_export(opts, found)).await
 }
 
 async fn read_export(opts: IngestOptions, found: RunProblems) -> Result<IngestSummary> {
@@ -124,16 +130,19 @@ async fn read_export(opts: IngestOptions, found: RunProblems) -> Result<IngestSu
     drop(conversations);
     attachments(&opts, &mut archive, &files, &mut summary, &found).await?;
     if !opts.control.stop.requested() {
-        mark_read(&opts.db, &scan, &changes).await?;
+        mark_read(&opts.db, &scan, &changes, found.now()).await?;
     }
     Ok(summary)
 }
 
 async fn changes_since_last_read(opts: &IngestOptions) -> Result<(Scan, Changes)> {
-    let scan = fsscan::scan(
+    let scan = file_changes_scan::scan(
         &opts.cache,
         &opts.input_path,
-        &ScanOptions::default(),
+        &ScanOptions {
+            progress: opts.progress.clone(),
+            ..ScanOptions::default()
+        },
         |_| true,
     )
     .await?;
@@ -144,13 +153,18 @@ async fn changes_since_last_read(opts: &IngestOptions) -> Result<(Scan, Changes)
 
 /// Stamped only once the whole export has been read, so a run cut off
 /// partway reads it all again.
-async fn mark_read(db: &RawDb, scan: &Scan, changes: &Changes) -> Result<()> {
+async fn mark_read(
+    db: &RawDb,
+    scan: &Scan,
+    changes: &Changes,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     let mut tx = db.pool().begin().await.context("begin export stamp tx")?;
     for f in &scan.files {
-        file_checkpoint::record_file(&mut tx, EXPORT_SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, EXPORT_SCOPE, f, now).await?;
     }
     for rel in changes.gone() {
-        file_checkpoint::forget_file(&mut tx, EXPORT_SCOPE, rel).await?;
+        file_checkpoint::delete_file_stamp(&mut tx, EXPORT_SCOPE, rel).await?;
     }
     tx.commit().await.context("commit export stamp tx")?;
     Ok(())
@@ -174,11 +188,11 @@ fn read_conversations(archive: &mut ExportArchive) -> Result<Vec<Value>> {
 /// An export of one account read into a store holding another would
 /// prune every conversation the store holds.
 async fn check_account(db: &RawDb, user: Option<&Value>) -> Result<()> {
-    let (Some(user), Some(held)) = (user, db.load_me().await?) else {
+    let (Some(user), Some((ours, _))) = (user, account::load(db.pool()).await?) else {
         return Ok(());
     };
-    let (theirs, ours) = (user["id"].as_str(), held["id"].as_str());
-    if ours.is_some() && theirs != ours {
+    let theirs = user["id"].as_str();
+    if theirs != Some(ours.as_str()) {
         bail!(
             "this export is of account {theirs:?}, and this source holds {ours:?}; \
              add a new source for that account's export"
@@ -219,13 +233,14 @@ async fn conversations_in_one_tx(
         listed.iter().map(|(l, _)| l.key.as_str()),
     )
     .await?;
-    let has_me = db.load_me().await?.is_some();
+    let has_account = account::load(db.pool()).await?.is_some();
 
-    let now = datalib_time::parse_strict(&opts.now).context("run-pinned now")?;
+    let now = found.now().clone();
     opts.progress.set_length(Some(listed.len() as u64));
     let mut tx = db.pool().begin().await.context("begin export ingest tx")?;
-    if let (Some(user), false) = (user, has_me) {
-        bulk_upsert_first_seen_in_tx(&mut tx, &[me_row(user)?], &now).await?;
+    if let (Some(user), false) = (user, has_account) {
+        let id = user["id"].as_str().context("user.json names no id")?;
+        account::write(&mut tx, id, user, None, &now).await?;
     }
     let keeps = |h: &owed::Held, version: &Option<String>| match opts.reading {
         Reading::Snapshot => h.satisfies(version),
@@ -239,18 +254,30 @@ async fn conversations_in_one_tx(
         }
         db.store_conversation(&mut tx, &parse_conversation(&l.key, c)?)
             .await?;
-        owed::hold(&mut tx, CONVERSATIONS, &l.key, l.version.as_deref()).await?;
+        owed::hold(&mut tx, CONVERSATIONS, &l.key, l.version.as_deref(), &now).await?;
         summary.conversations += 1;
     }
     if opts.reading == Reading::FillGaps {
         // Only a complete API listing says a conversation is gone.
     } else if conversations.is_empty() || !listed.is_empty() {
         let keep: HashSet<String> = files.keys().cloned().collect();
-        let gone =
-            datalib_etl::prune::prune_scope_in_tx(&mut tx, CONVERSATIONS, &[], &keep).await?;
-        datalib_etl::prune::delete_owned_in_tx(&mut tx, ATTACHMENTS, "conversation_id", &gone)
-            .await?;
-        summary.pruned = gone.len();
+        let unlisted = datalib_etl::prune::follow_deletions_in_tx(
+            &mut tx,
+            opts.when_deleted_upstream,
+            CONVERSATIONS,
+            datalib_etl::prune::Scope::All,
+            &keep,
+        )
+        .await?;
+        datalib_etl::prune::delete_owned_in_tx(
+            &mut tx,
+            ATTACHMENTS,
+            ConversationAttachmentRow::OWNED_BY,
+            &unlisted.deleted,
+        )
+        .await?;
+        summary.pruned = unlisted.deleted.len();
+        summary.kept_deleted_upstream = unlisted.kept.len();
     } else {
         found.phase(
             "conversations.json",
@@ -280,19 +307,11 @@ async fn conversations_in_one_tx(
             "dropped conversations the export no longer contains",
         );
     }
+    datalib_etl::prune::record_kept(
+        "chatgpt export conversations",
+        summary.kept_deleted_upstream,
+    );
     Ok(files)
-}
-
-fn me_row(user: &Value) -> Result<MeRow> {
-    let str_at = |k: &str| user.get(k).and_then(Value::as_str).map(String::from);
-    Ok(MeRow {
-        id_and_payload: WirePayload {
-            id: str_at("id").unwrap_or_default(),
-            payload: serde_json::to_string(user).context("serialize user.json")?,
-        },
-        email: str_at("email"),
-        name: str_at("name"),
-    })
 }
 
 /// Every attachment edge the store owes, its bytes taken from the
@@ -322,7 +341,7 @@ async fn attachments(
         }
         opts.progress.inc(1);
         let (Some(conv_id), Some((_, file_id))) = (
-            ConversationAttachmentRow::owning_id_of(&edge.key),
+            ConversationAttachmentRow::owner_id_of(&edge.key),
             edge.key.rsplit_once('#'),
         ) else {
             continue;
@@ -347,11 +366,11 @@ async fn attachments(
         };
         batch.push((edge, bytes));
         if batch_bytes >= BLOB_BATCH_BYTES {
-            store_blobs(db, std::mem::take(&mut batch)).await?;
+            store_blobs(db, std::mem::take(&mut batch), found.now()).await?;
             batch_bytes = 0;
         }
     }
-    store_blobs(db, batch).await?;
+    store_blobs(db, batch, found.now()).await?;
     // Beside `api`, the API run that follows fetches them.
     if summary.not_in_export > 0 && opts.reading == Reading::Snapshot {
         found.phase(
@@ -417,7 +436,11 @@ enum Bytes {
     Read(Vec<u8>, Option<String>),
 }
 
-async fn store_blobs(db: &RawDb, batch: Vec<(Listed, Bytes)>) -> Result<()> {
+async fn store_blobs(
+    db: &RawDb,
+    batch: Vec<(Listed, Bytes)>,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
     }
@@ -440,7 +463,14 @@ async fn store_blobs(db: &RawDb, batch: Vec<(Listed, Bytes)>) -> Result<()> {
             Bytes::Read(..) => &stored[edge.key.as_str()],
         };
         db.store_blob(&mut tx, &edge.key, blake3).await?;
-        owed::hold(&mut tx, ATTACHMENTS, &edge.key, edge.version.as_deref()).await?;
+        owed::hold(
+            &mut tx,
+            ATTACHMENTS,
+            &edge.key,
+            edge.version.as_deref(),
+            now,
+        )
+        .await?;
     }
     tx.commit().await.context("commit export blobs tx")?;
     Ok(())
@@ -452,6 +482,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    use datalib_sql::test_sql;
     const NOW: &str = "2026-10-22T00:00:00-07:00";
 
     fn write(dir: &Path, rel: &str, v: &Value) {
@@ -472,6 +503,7 @@ mod tests {
             db: db.clone(),
             input_path: export.to_path_buf(),
             reading: Reading::Snapshot,
+            when_deleted_upstream: Default::default(),
             cache: cache.clone(),
             now: NOW.to_string(),
             progress: Default::default(),
@@ -503,14 +535,16 @@ mod tests {
     }
 
     async fn ids(db: &RawDb) -> Vec<String> {
-        sqlx::query_scalar("SELECT id FROM conversations ORDER BY id")
+        test_sql!("SELECT id FROM conversations ORDER BY id")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap()
     }
 
     async fn problem_keys(db: &RawDb) -> Vec<String> {
-        sqlx::query_scalar("SELECT scope_key FROM problems ORDER BY 1")
+        test_sql!("SELECT scope_key FROM problems ORDER BY 1")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap()
@@ -548,7 +582,10 @@ mod tests {
         let s = ingest(opts(&db, ex.path(), &cache)).await.unwrap();
         assert_eq!((s.conversations, s.new_blobs, s.not_in_export), (2, 1, 0));
         assert_eq!(ids(&db).await, ["c1", "c2"]);
-        assert_eq!(db.load_me().await.unwrap().unwrap()["id"], "user-data");
+        assert_eq!(
+            account::load(db.pool()).await.unwrap().unwrap().0,
+            "user-data"
+        );
 
         let listed = vec![
             Listed::new("c1", Some("1710959331")),
@@ -570,8 +607,8 @@ mod tests {
     }
 
     /// An export whose bytes are what was last read is not read again,
-    /// so a sync over it commits nothing; rewriting the same bytes (a
-    /// download of it again) is no change either.
+    /// so a sync over it commits only its `sync_runs` row; rewriting the
+    /// same bytes (a download of it again) is no change either.
     #[tokio::test]
     async fn an_unchanged_export_is_not_read_again() {
         let ex = tempfile::tempdir().unwrap();
@@ -583,6 +620,7 @@ mod tests {
         std::fs::write(ex.path().join("file-AbC1-log.txt"), b"Captain's log").unwrap();
         let db = RawDb::open(&db_path_for(raw.path())).await.unwrap();
         let mut runs = Vec::new();
+        let mut head: Option<String> = None;
         for (i, now) in [
             NOW,
             "2026-10-22T00:05:00-07:00",
@@ -602,8 +640,23 @@ mod tests {
             .unwrap();
             let commit = datalib_etl::doltlite_raw::commit_run(db.pool(), "test")
                 .await
-                .unwrap();
-            runs.push((s.export_unchanged, s.conversations, commit.is_some()));
+                .unwrap()
+                .expect("every run commits its sync_runs row");
+            let changed_more_than_its_run = match &head {
+                None => true,
+                Some(prev) => {
+                    datalib_etl::doltlite_raw::tables_changed(db.pool(), prev, &commit)
+                        .await
+                        .unwrap()
+                        != ["sync_runs"]
+                }
+            };
+            head = Some(commit);
+            runs.push((
+                s.export_unchanged,
+                s.conversations,
+                changed_more_than_its_run,
+            ));
         }
         db.close().await;
         assert_eq!(runs[0], (false, 1, true));
@@ -638,7 +691,8 @@ mod tests {
         ingest(fill()).await.unwrap();
         let api_payload = |id: &str| -> String { format!("{id} as the API stored it") };
         for id in ["c1", "c2", "c3"] {
-            sqlx::query("UPDATE conversations SET title = ? WHERE id = ?")
+            test_sql!("UPDATE conversations SET title = ? WHERE id = ?")
+                .query()
                 .bind(api_payload(id))
                 .bind(id)
                 .execute(db.pool())
@@ -658,12 +712,12 @@ mod tests {
         let s = ingest(fill()).await.unwrap();
         assert_eq!((s.conversations, s.unchanged, s.pruned), (1, 2, 0));
         assert_eq!(ids(&db).await, ["c1", "c2", "c3", "c4"]);
-        let titles: Vec<String> = sqlx::query_scalar(
-            "SELECT title FROM conversations WHERE id IN ('c1','c2') ORDER BY id",
-        )
-        .fetch_all(db.pool())
-        .await
-        .unwrap();
+        let titles: Vec<String> =
+            test_sql!("SELECT title FROM conversations WHERE id IN ('c1','c2') ORDER BY id")
+                .query_scalar()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
         assert_eq!(titles, [api_payload("c1"), api_payload("c2")]);
         db.close().await;
     }
@@ -692,11 +746,43 @@ mod tests {
         assert_eq!(ids(&db).await, ["c1"]);
         assert!(db.attachments_listed().await.unwrap().is_empty());
         let orphans: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM conversations_bookkeeping WHERE id = 'c2'")
+            test_sql!("SELECT COUNT(*) FROM conversations_bookkeeping WHERE id = 'c2'")
+                .query_scalar()
                 .fetch_one(db.pool())
                 .await
                 .unwrap();
         assert_eq!(orphans, 0, "the sidecar went with its row");
+        db.close().await;
+    }
+
+    /// With `keep_local_copy`, a conversation a newer export leaves out
+    /// (deleted on chatgpt.com) stays, with its attachment edge, and the
+    /// run says how many it kept.
+    #[tokio::test]
+    async fn keep_local_copy_keeps_what_a_shrinking_export_dropped() {
+        let ex = tempfile::tempdir().unwrap();
+        let raw = tempfile::tempdir().unwrap();
+        let cache = cache_in(raw.path()).await;
+        let db = RawDb::open(&db_path_for(raw.path())).await.unwrap();
+        let keeping = || IngestOptions {
+            when_deleted_upstream: datalib_etl_chatgpt_config::WhenDeletedUpstream::KeepLocalCopy,
+            ..opts(&db, ex.path(), &cache)
+        };
+        write(
+            ex.path(),
+            "conversations.json",
+            &json!([conv("c1", 1.0, &[]), conv("c2", 2.0, &["file-AbC2"])]),
+        );
+        ingest(keeping()).await.unwrap();
+        write(
+            ex.path(),
+            "conversations.json",
+            &json!([conv("c1", 1.0, &[])]),
+        );
+        let s = ingest(keeping()).await.unwrap();
+        assert_eq!((s.pruned, s.kept_deleted_upstream), (0, 1));
+        assert_eq!(ids(&db).await, ["c1", "c2"]);
+        assert_eq!(db.attachments_listed().await.unwrap().len(), 1);
         db.close().await;
     }
 

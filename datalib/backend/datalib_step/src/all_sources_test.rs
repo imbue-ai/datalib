@@ -5,6 +5,7 @@
 
 use strum::VariantArray;
 
+use crate::function::Function;
 use crate::methods::ingest_methods;
 use crate::source_docs::{source_docs, with_group_id};
 use crate::source_type::SourceType;
@@ -12,7 +13,7 @@ use datalib_source_common::ExampleKind;
 
 const REL: &str = "docs/user/config_examples/all_sources.toml";
 
-const HEAD: &str = r#"# Every source datalib can mirror, one group per way in, ready to copy.
+const HEAD: &str = r#"# Every source Datalib can mirror, one group per way in, ready to copy.
 #
 # GENERATED: each group below is its source's complete example stanza,
 # `datalib/backend/etl/providers/<type>_config/examples/complete_<method>.toml`,
@@ -26,22 +27,25 @@ const HEAD: &str = r#"# Every source datalib can mirror, one group per way in, r
 #
 # This is a reference, not a turn-key config: running it would sync every
 # source at once, and most need credentials (through latchkey), a backup
-# pulled off a phone, or an export on disk. Copy the groups you want, and
-# the index groups' inputs that name them.
+# pulled off a phone, or an export on disk; `datalib-step help <type>` says
+# how to sign one in or where its data comes from. Copy the groups you want:
+# the index groups read every source by pattern (`*/render_markdown`).
 #
-# Shape: each source is a `[[groups]]` entry with a `type`, and steps under
-# it, each declared as `group` + `function`. `ingest` brings the data into
-# `<group>/ingest` (its `params` hold one method table, `[steps.params.api]`,
-# `[steps.params.export]`, …, and the options every method shares);
-# `render_markdown` turns that raw store into documents under
-# `<group>/render_markdown`; `keyword_index` and `embed` put them in the
-# search index; a source whose data is also numbers over time adds
-# `render_time_series`. Neither writes a `command`: a step without one is
-# the built-in `datalib-step`. A step's id is `<group>/<function>`, never
-# written; it is what another step's `inputs` name.
+# Shape: each source is a `[[groups]]` entry with a `type`, and steps whose
+# `id` is `<group>/<function>`: the tree the step writes, and what another
+# step's `inputs` name. Each runs `datalib-step run <function> <type>`.
+# `ingest` brings the data into `<group>/ingest` (its `params` hold one
+# method table, `[steps.params.api]`, `[steps.params.export]`, …, and the
+# options every method shares); `render_markdown` turns that raw store into
+# documents under `<group>/render_markdown`, which
+# `unified_grid_and_search_index` puts in the grid and the keyword search;
+# `embed` puts them in the search by meaning; a source
+# whose data is also numbers over time adds `render_time_series`. `reads`
+# and `locks` say what a step may run beside; the `[[programs]]` entry,
+# which verbs `datalib-step` takes.
 #
 # TOML shape: a table header ends the table it sits in, so within a step
-# the plain keys (`group`, `function`, `inputs`) come first and the params
+# the plain keys (`id`, `command`, `inputs`) come first and the params
 # headers last, and `data_root` comes before the first `[[…]]` header.
 #
 # A group's `id` is the folder under `data_root` its data goes in, chosen
@@ -55,13 +59,12 @@ const HEAD: &str = r#"# Every source datalib can mirror, one group per way in, r
 data_root = "~/datalib"
 "#;
 
-const DOCUMENT_INDEX: &str = "unified_document_index";
+const DOCUMENT_INDEX: &str = "unified_grid_and_search_index";
 const TIME_SERIES_INDEX: &str = "unified_time_series_index";
 
 struct Source {
     title: String,
     text: String,
-    steps: Vec<(String, String)>,
 }
 
 fn sources() -> Vec<Source> {
@@ -78,31 +81,21 @@ fn sources() -> Vec<Source> {
             } else {
                 format!("{t}-{}", m.path)
             };
-            let text = with_group_id(example.toml, t.as_str(), &id);
-            let steps = datalib_dag::config::check_text(&text)
-                .cfg
-                .steps
-                .iter()
-                .filter_map(|s| Some((s.id.clone(), s.function.clone()?)))
-                .collect();
             out.push(Source {
                 title: format!("{t} by `{}`", m.path),
-                text,
-                steps,
+                text: with_group_id(example.toml, t.as_str(), &id),
             });
         }
     }
     out
 }
 
-fn inputs(sources: &[Source], functions: &[&str]) -> String {
-    let ids: Vec<String> = sources
-        .iter()
-        .flat_map(|s| &s.steps)
-        .filter(|(_, f)| functions.contains(&f.as_str()))
-        .map(|(id, _)| format!("  \"{id}\",\n"))
-        .collect();
-    format!("inputs = [\n{}]\n", ids.concat())
+/// The `[[steps]]` entry of the index step `group/function`, reading
+/// every source's steps of each of `functions` by pattern.
+fn index_step(group: &str, function: Function, functions: &[&str]) -> String {
+    let patterns: Vec<String> = functions.iter().map(|f| format!("*/{f}")).collect();
+    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    crate::step_entry::entry(group, function, None, &patterns)
 }
 
 fn rule(title: &str) -> String {
@@ -117,26 +110,48 @@ fn generate() -> String {
     let sources = sources();
     let mut out = String::from(HEAD);
     out.push('\n');
+    out.push_str(&rule("The program and the locks its steps hold"));
+    out.push('\n');
+    out.push_str(&crate::step_entry::programs_entry());
+    for (name, _) in crate::step_entry::LOCKS {
+        out.push('\n');
+        out.push_str(&crate::step_entry::locks_entry(name).expect("one of LOCKS"));
+    }
+    out.push('\n');
     out.push_str(&rule("The indexes every source feeds"));
     out.push_str(&format!(
-        "\n# The SQL index behind the grid and search reads every source's documents;\n\
-         # the search index's aggregator reads every source's keyword index and\n\
-         # embeddings, and keeps the search index to the sources it names.\n\
-         [[groups]]\nid = \"{DOCUMENT_INDEX}\"\nname = \"Document Index\"\n\n\
-         [[steps]]\ngroup = \"{DOCUMENT_INDEX}\"\nfunction = \"grid_index\"\ncommand = \"datalib-step\"\n{}\n\
-         [[steps]]\ngroup = \"{DOCUMENT_INDEX}\"\nfunction = \"qmd_aggregator\"\ncommand = \"datalib-step\"\n{}\n\
+        "\n# The SQL index behind the grid and search reads every source's documents\n\
+         # into the grid and the keyword search; `params.not_searched` would keep a\n\
+         # source out of search.\n\
+         [[groups]]\nid = \"{DOCUMENT_INDEX}\"\nname = \"Grid and Search Index\"\n\n\
+         {}\n\
          # The app's search, grid and document view.\n\
          [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"{DOCUMENT_INDEX}\"\n\
-         command = \"datalib-applet {DOCUMENT_INDEX}\"\n\n\
+         command = \"datalib-applet {DOCUMENT_INDEX}\"\nnetwork = \"any\"\n\n\
+         # The contacts app: your own record of who a handle is, which the person\n\
+         # chips and search read. `datalib-step help contacts-app`.\n\
+         [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"datalib_contacts\"\n\
+         command = \"datalib-applet datalib_contacts\"\nnetwork = \"any\"\n\n\
+         # The Annotations app: labels, stars, thumbs and comments on anything, the\n\
+         # contacts' labels among them. `datalib-step help annotations-app`.\n\
+         [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"datalib_annotations\"\n\
+         command = \"datalib-applet datalib_annotations\"\nnetwork = \"any\"\n\n\
          # The time-series index reads every source's time series, without copying\n\
          # the points, for the charts.\n\
          [[groups]]\nid = \"{TIME_SERIES_INDEX}\"\nname = \"Time Series Index\"\n\n\
-         [[steps]]\ngroup = \"{TIME_SERIES_INDEX}\"\nfunction = \"time_series_index\"\ncommand = \"datalib-step\"\n{}\n\
+         {}\n\
          [[applets]]\ngroup = \"{TIME_SERIES_INDEX}\"\nid = \"{TIME_SERIES_INDEX}\"\n\
-         command = \"datalib-applet {TIME_SERIES_INDEX}\"\n",
-        inputs(&sources, &["render_markdown"]),
-        inputs(&sources, &["keyword_index", "embed"]),
-        inputs(&sources, &["render_time_series"]),
+         command = \"datalib-applet {TIME_SERIES_INDEX}\"\nnetwork = \"any\"\n",
+        index_step(
+            DOCUMENT_INDEX,
+            Function::UnifiedGridAndSearchIndex,
+            &["render_markdown"]
+        ),
+        index_step(
+            TIME_SERIES_INDEX,
+            Function::TimeSeriesIndex,
+            &["render_time_series"]
+        ),
     ));
     for s in &sources {
         out.push('\n');

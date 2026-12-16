@@ -16,13 +16,23 @@ describe("browseColumns", () => {
   });
 
   /// The text column is the reason the grid is worth looking at. No
-  /// preset may drop it, and only what the row is and what it is called
+  /// preset may drop it but a photo library's, whose picture is what a
+  /// row says, and only what the row is and what it is called
   /// come before it, so it is on screen however narrow the card. An
   /// address book's row is a person, and who they are and how to reach
-  /// them is what it is called.
+  /// them is what it is called; a photo's picture is what it is.
   it("shows the contents right after the row's kind and name", () => {
-    const naming = ["kind", "subject_ref", "diff_status", "diff_changed_columns", "phone", "email"];
-    for (const type of [...browsePresetTypes(), "some_type_we_never_heard_of", "diff"]) {
+    const naming = [
+      "kind",
+      "name_ref",
+      "diff_status",
+      "diff_changed_columns",
+      "phone",
+      "email",
+      "image",
+    ];
+    const types = browsePresetTypes().filter((t) => t !== "lightroom");
+    for (const type of [...types, "some_type_we_never_heard_of", "diff"]) {
       const cols = browseColumns(type)!;
       const before = cols.slice(0, cols.indexOf("snippet"));
       expect(cols).toContain("snippet");
@@ -42,17 +52,23 @@ describe("browseColumns", () => {
 
   /// An address book reads as one: the contact as a chip (its subject),
   /// how to reach them, what the card says, and the address book it is
-  /// filed in last, as the channel — never as the name of the row.
+  /// filed in last — never as the name of the row.
   it("browses an address book by who", () => {
     expect(browseColumns("contacts")).toEqual([
-      "subject_ref",
+      "name_ref",
       "phone",
       "email",
       "snippet",
       "touched_at",
       "kind",
-      "channel",
+      "above_ref",
     ]);
+  });
+
+  /// A photo library opens on its pictures, not a column of captions.
+  it("leaves a photo library's captions out", () => {
+    expect(browseColumns("lightroom")).toContain("image");
+    expect(browseColumns("lightroom")).not.toContain("snippet");
   });
 
   it("repeats no column", () => {
@@ -82,17 +98,15 @@ describe("browseColumns", () => {
   it("shows size and item count only where they are per-row facts", () => {
     expect(browseColumns("pdf")).toContain("item_count");
     expect(browseColumns("slack")).not.toContain("item_count");
-    expect(browseColumns("slack")).not.toContain("byte_size");
+    expect(browseColumns("slack")).not.toContain("size_bytes");
   });
 
-  /// Columns that would be dead weight for a source never appear, which
-  /// is the half the adaptive rule cannot do on its own: it hides what
-  /// is empty, not what is meaningless.
-  it("keeps irrelevant columns out per type", () => {
-    expect(browseColumns("github")).not.toContain("channel");
-    expect(browseColumns("whatsapp")).not.toContain("project");
-    expect(browseColumns("claude")).toContain("org_name");
-    expect(browseColumns("slack")).not.toContain("org_name");
+  /// Where a row sits is one column for every source, whatever the
+  /// source calls the place: a channel, a project, a folder.
+  it("shows where each source's rows sit in one column", () => {
+    for (const type of [...browsePresetTypes(), "some_type_we_never_heard_of"]) {
+      expect(browseColumns(type)).toContain("above_ref");
+    }
   });
 
   /// One stamp per browse: when a document was last touched, except a
@@ -111,22 +125,20 @@ describe("browseColumns", () => {
     }
   });
 
-  /// A chat's conversation is its subject, and nothing else repeats it:
-  /// no Channel, no Conversation, no Contact beside the Subject.
-  it("names a chat once, by its subject", () => {
+  /// A chat is named once, in its Name, and nothing else repeats it: no
+  /// Contact beside the Name.
+  it("names a chat once, by its name", () => {
     for (const type of ["slack", "whatsapp", "signal", "email", "facebook", "linkedin"]) {
       const cols = browseColumns(type)!;
-      expect(cols).toContain("subject_ref");
-      expect(cols).not.toContain("conversation_name");
+      expect(cols).toContain("name_ref");
       expect(cols).not.toContain("contact_ref");
-      if (type !== "linkedin") expect(cols).not.toContain("channel");
     }
   });
 });
 
 describe("browseQuery", () => {
   /// A group id is its directory under the data root, and `source:`
-  /// matches the first segment of a row's `qmd_path` — the same string.
+  /// matches a row's `source_id` — the same string.
   it("filters on the group id", () => {
     expect(browseQuery("tiny-slack")).toBe("source:tiny-slack is:document");
   });

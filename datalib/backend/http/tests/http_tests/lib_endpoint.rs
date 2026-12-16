@@ -81,6 +81,7 @@ async fn app_for(root: &Path) -> axum::Router {
         sync: datalib_http::supervisor::SyncControl::new(root.clone()),
         app: Arc::new(app),
         root_tx: tokio::sync::broadcast::channel(16).0,
+        echoes: Default::default(),
         // No sampler running here, so the monitor is empty and every
         // tree reports as absent — the state a root nobody has walked
         // is in.
@@ -89,6 +90,7 @@ async fn app_for(root: &Path) -> axum::Router {
         shutting_down: Default::default(),
         api_token: ApiToken::from_value(TEST_TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
+        allowed_hosts: Default::default(),
         applets: Arc::new(AppletRegistry::build(Vec::new(), (*root).clone(), None)),
     })
 }
@@ -134,8 +136,7 @@ async fn put_writes_the_two_files_that_define_a_component() {
     assert_eq!(body, source);
 }
 
-/// The capability the old name-only format could not express: a
-/// component that appears in the gallery *with* arguments.
+/// A component can appear in the gallery *with* arguments.
 #[tokio::test]
 async fn component_args_round_trip() {
     let tmp = tempfile::tempdir().unwrap();
@@ -337,9 +338,8 @@ async fn put_rejects_names_that_are_not_identifiers() {
     }
 }
 
-/// Namespacing removed the need to reserve builtin view names: a
-/// component called `gridView` is `comp.user.gridView`, which cannot
-/// shadow the builtin `gridView()`.
+/// Builtin view names need no reserving: a component called `gridView` is
+/// `comp.user.gridView`, which cannot shadow the builtin `gridView()`.
 #[tokio::test]
 async fn a_component_may_take_a_builtin_view_name() {
     let tmp = tempfile::tempdir().unwrap();

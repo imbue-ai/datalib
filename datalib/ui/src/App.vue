@@ -7,13 +7,15 @@ import AgentHandoffModal from "@/components/AgentHandoffModal.vue";
 import FirstRunView from "@/views/FirstRunView.vue";
 import ConfigErrorView from "@/views/ConfigErrorView.vue";
 import NewerRootView from "@/views/NewerRootView.vue";
-import UpgradeIndicator from "@/components/UpgradeIndicator.vue";
-import RerenderDialog from "@/components/RerenderDialog.vue";
+import PassIndicator from "@/components/PassIndicator.vue";
 import { fetchConfig, openRequest, type ConfigResponse } from "@/api";
 import { newestAnswer, subscribeLive } from "@/live";
 import CommandBox from "@/components/CommandBox.vue";
 import LibraryCrumb from "@/components/LibraryCrumb.vue";
 import { isDesktopApp } from "@/desktop";
+import { compactionView, missingData, upgradeView } from "@/pass";
+import { useUpgradeRows } from "@/upgradeRows";
+import { heldErrors, holdErrors } from "@/toasts";
 
 // The app window has no browser chrome, so it draws the two buttons a
 // tab would have; the browser keeps its own.
@@ -35,7 +37,11 @@ const gate = computed<"first-run" | "newer-root" | "config-error" | null>(() => 
   // "not ready" are both consequences of it, not states of their own.
   if (c.newer_root) return "newer-root";
   if (!c.exists) return "first-run";
-  return c.app_ready ? null : "config-error";
+  if (!c.app_ready) return "config-error";
+  // An upgrade does not close the library: while it runs, what the app
+  // shows may be incomplete, and the chip says so (AGENTS.md §"While an
+  // upgrade runs, the app may show less").
+  return null;
 });
 
 /// Set once the cards have been shown. From then on the gate hides
@@ -53,9 +59,9 @@ watch(
 
 /// Only the newest answer is kept: an older "not ready" landing after a
 /// newer "ready" would put the gate up over a config that is fine. One
-/// fetch at a time, at most four a second: a launch's migrate pass sends
-/// two `upgrade_changed` per step, milliseconds apart, and the pill need
-/// not show every one.
+/// fetch at a time, at most four a second: every move of the loop's
+/// record sends a `pass_changed`, a pass over the steps moves it twice
+/// per step, milliseconds apart, and the pill need not show every one.
 const refresh = newestAnswer(
   () => fetchConfig().catch(() => null),
   (next) => {
@@ -73,28 +79,60 @@ function onInitialized() {
   refresh();
 }
 
-// The launch's re-render offer, asked once per page: a launch of the
-// desktop app is a page load, and the next launch asks again while the
-// steps have not run. A step the pass could not ask does not open it on
-// its own: that is a failed run on the step's row and in its log.
-const rerenderAnswered = ref(false);
-const rerenderAsked = computed(() => {
-  const u = config.value?.upgrade;
-  if (!u || gate.value || rerenderAnswered.value) return false;
-  return u.rerender.length > 0;
-});
-
-async function onRerender(yes: boolean) {
-  rerenderAnswered.value = true;
-  if (yes && config.value) await openRequest(config.value.upgrade.rerender, "upgrade");
+// The toolbar's pills. A failed upgrade, or steps the launch found in a
+// shape this version does not read, come back on the next page load;
+// a finished "Compact the library" stays dismissed, by its id, in this
+// browser, or it would greet every reload until the server restarts.
+const upgradeDismissed = ref(false);
+const upgradeRows = useUpgradeRows(() => config.value?.upgrade.request ?? null);
+const upgradePill = computed(() =>
+  config.value
+    ? upgradeView(config.value.upgrade, upgradeRows.value, upgradeDismissed.value)
+    : null,
+);
+const DISMISSED_KEY = "datalib.dismissedCompaction";
+function readDismissed(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
 }
+const compactionDismissed = ref<string[]>(readDismissed());
+const compactionPill = computed(() => {
+  const pass = config.value?.compaction ?? null;
+  return compactionView(pass, !!pass && compactionDismissed.value.includes(pass.id));
+});
+function dismissCompaction() {
+  const id = config.value?.compaction?.id;
+  if (!id) return;
+  compactionDismissed.value = [...compactionDismissed.value, id].slice(-20);
+  try {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(compactionDismissed.value));
+  } catch {
+    // Private windows and blocked storage: dismissed for this page only.
+  }
+}
+
+// While the line under the toolbar says the library is being updated,
+// errors are held there rather than toasted (`toasts.ts`): it turns red,
+// counts them, and lists them on a click.
+const updating = computed(() => !gate.value && !!config.value && missingData(config.value.upgrade));
+const unsure = computed(() => !checked.value || !!config.value?.upgrade.migrating);
+watch(() => updating.value || (unsure.value ? null : false), holdErrors, { immediate: true });
+const heldShown = ref(false);
+const heldLabel = computed(() => {
+  const n = heldErrors.length;
+  return `${n} ${n === 1 ? "error" : "errors"}`;
+});
 
 let stop: (() => void) | null = null;
 onMounted(() => {
   refresh();
   stop = subscribeLive({
     root: (e) => {
-      if (e.kind === "config_changed" || e.kind === "upgrade_changed") refresh();
+      if (e.kind === "config_changed" || e.kind === "pass_changed") refresh();
     },
     resync: refresh,
   });
@@ -103,7 +141,7 @@ onUnmounted(() => stop?.());
 </script>
 
 <template>
-  <main class="datalib-shell" data-feedback-root>
+  <main class="datalib-shell">
     <!-- The toolbar: the app and library names, and the search box. The
          first-run screen keeps the names, which are the way back to the
          other libraries; there is nothing yet to sync or search. -->
@@ -119,15 +157,50 @@ onUnmounted(() => stop?.());
       </div>
       <template v-if="!gate">
         <div class="datalib-toolbar-sync" data-tauri-drag-region>
-          <UpgradeIndicator v-if="config" :upgrade="config.upgrade" />
+          <PassIndicator
+            :view="upgradePill"
+            testid="upgrade-pill"
+            @dismiss="upgradeDismissed = true"
+            @act="(steps) => openRequest(steps, 'upgrade')"
+          />
+          <PassIndicator
+            :view="compactionPill"
+            testid="compaction-pill"
+            @dismiss="dismissCompaction"
+          />
           <SyncProgressChrome />
         </div>
         <div class="datalib-toolbar-search"><CommandBox /></div>
       </template>
     </nav>
+    <div
+      v-if="updating"
+      class="datalib-upgrade-strip"
+      :class="{ 'datalib-upgrade-strip--errors': heldErrors.length > 0 }"
+      role="status"
+      data-testid="upgrade-strip"
+    >
+      <p>
+        Updating your library for this version of Datalib. Search and some documents may be missing
+        until it finishes. Nothing is being downloaded again.
+        <button
+          v-if="heldErrors.length > 0"
+          type="button"
+          class="datalib-upgrade-strip-toggle"
+          :aria-expanded="heldShown"
+          data-testid="upgrade-strip-errors"
+          @click="heldShown = !heldShown"
+        >
+          {{ heldLabel }}
+        </button>
+      </p>
+      <ul v-if="heldShown && heldErrors.length > 0" class="datalib-upgrade-strip-list">
+        <li v-for="m in heldErrors" :key="m">{{ m }}</li>
+      </ul>
+    </div>
 
-    <!-- The gates had the shell's padding before the cards went
-         edge to edge; they keep it here. -->
+    <!-- The cards go edge to edge; the gates keep the shell's
+         padding, set here. -->
     <div v-if="gate" class="datalib-gate">
       <FirstRunView
         v-if="gate === 'first-run' && config"
@@ -144,7 +217,6 @@ onUnmounted(() => stop?.());
     <div v-if="cardsShown" v-show="!gate" class="datalib-cards">
       <RouterView />
     </div>
-    <RerenderDialog v-if="rerenderAsked && config" :upgrade="config.upgrade" @answer="onRerender" />
     <ToastStack />
     <!-- Agent hand-off instructions dialog; opened via handoff.ts from
          the card surface and the config editor. -->
@@ -168,6 +240,41 @@ onUnmounted(() => stop?.());
   flex-direction: column;
   min-height: 100vh;
   box-sizing: border-box;
+}
+.datalib-upgrade-strip {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 3px 14px;
+  border-bottom: 1px solid var(--datalib-warn-border);
+  background: var(--datalib-warn-bg);
+  color: var(--datalib-warn-fg);
+  font-size: var(--datalib-font-size-small);
+}
+.datalib-upgrade-strip p {
+  margin: 0;
+}
+.datalib-upgrade-strip--errors {
+  border-bottom-color: var(--datalib-error-border);
+  background: var(--datalib-error-bg);
+  color: var(--datalib-error-fg);
+}
+.datalib-upgrade-strip-toggle {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.datalib-upgrade-strip-list {
+  margin: 4px 0 2px;
+  padding-left: 18px;
+  max-height: 30vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 .datalib-gate {
   flex: 1 1 auto;

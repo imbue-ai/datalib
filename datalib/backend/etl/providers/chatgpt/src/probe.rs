@@ -141,8 +141,8 @@ fn update_time_iso(v: &Value) -> Option<String> {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => {
             let secs = n.as_f64()?;
-            let t = chrono::DateTime::from_timestamp(secs.trunc() as i64, 0)?;
-            Some(t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            let t = jiff::Timestamp::from_second(secs.trunc() as i64).ok()?;
+            Some(datalib_time::IsoOffsetTimestamp::from_timestamp(t).to_rfc9557_secs())
         }
         _ => None,
     }
@@ -165,8 +165,8 @@ fn credential_hint(e: ChatGPTError) -> anyhow::Error {
         "chatgpt.com credentials are not set up.\n\
          Sign in through latchkey, which captures the access token itself:\n  \
          {lk} auth browser chatgpt\n\
-         If that says the service has no browser login, see the ChatGPT section of\n\
-         docs/user/getting_your_data.md for the one-time registration."
+         If that says the service has no browser login, `datalib-step help chatgpt`\n\
+         has the one-time registration."
     ))
 }
 

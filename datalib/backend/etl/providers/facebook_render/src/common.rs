@@ -5,11 +5,12 @@
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::BulkUpsertable as _;
 pub use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
 };
 use datalib_etl_facebook::ingest::schema_raw::MediaBlobRow;
+use datalib_etl_render::blocks::Block;
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
 use datalib_id::Identity;
@@ -17,47 +18,30 @@ use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-/// Bump when the item shape or column mapping changes meaningfully.
-/// v2: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and an item's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved.
-/// v4: the comments and reactions feeds are one document per year.
-/// v5: a friend is their own conversation, and the friends list is the
-///     channel alone.
-/// v6: Messenger conversations, one document per year; a comment's link;
-///     a problem row for every field render leaves unread.
-/// v7: a post's and a comment's earlier versions, from the edit files.
-/// v8: group posts in the posts feed, group comments in the comments feed.
-/// v9: a friend's page is led by their chip; the owner is a chip on
-///     their posts, albums, comments, reactions and edits.
-/// v10: a life event's edits are its versions; a friend's Contents
-///     leaves out their `name/` handle; a post on another page repeating
-///     its own stamp is no problem.
-/// v11: a post's "Edited" is a `<time>` stamp.
-/// v12: the owner is marked as the account's own, by their name and the
-///     profile's address, so search reads both as `me`.
-pub const RENDER_VERSION: u32 = 12;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 18;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 
 /// `chat_entity_kind` is the `datalib_id` kind of the chat's own id — a
 /// post's, an album's, a feed's.
 pub fn profile(
-    chat_kind: &str,
-    message_kind: &str,
+    chat_kind: datalib_schema::kinds::Kind,
+    message_kind: datalib_schema::kinds::Kind,
     chat_entity_kind: &'static str,
-    text_format: TextFormat,
 ) -> RenderProfile {
     RenderProfile {
         stamp_precision: crate::ids::STAMP_PRECISION,
         provider: Provider::Facebook,
         source_label: SOURCE_LABEL.to_string(),
-        chat_kind: chat_kind.to_string(),
-        message_kind: message_kind.to_string(),
-        reaction_kind: "Facebook Reaction".to_string(),
+        chat_kind,
+        message_kind,
+        reaction_kind: crate::kinds::FACEBOOK_REACTION,
         chat_entity_kind,
         render_version: RENDER_VERSION,
-        text_format,
+        layout: datalib_etl_chat_common::Layout::Conversation,
+        remote_media: None,
     }
 }
 
@@ -151,6 +135,7 @@ pub fn media_attachment(
         byte_len: None,
         source_url: None,
         ref_id: Some(uri.to_string()),
+        key: Some(datalib_etl_chat_common::FileKey::of::<MediaBlobRow>(uri)),
     })
 }
 
@@ -169,15 +154,18 @@ pub fn chat_item(
     item_id: Identity,
     (author_display, author_handle, author_kind): (String, Option<Handle>, AuthorKind),
     date_ms: Option<i64>,
-    text: Option<String>,
+    text: Vec<Block>,
     attachments: Vec<NormalizedAttachment>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
+        reply_to: None,
         message_uuid: item_id.uuid,
         author_handle,
         author_kind,
         author_display,
         date_ms,
+        date_offset_secs: None,
         text,
         kind: if attachments.is_empty() {
             ItemKind::Text
@@ -192,8 +180,10 @@ pub fn chat_item(
         kind_label: None,
         source_ref: Some(UpstreamRef::new(item_id.entity_kind, item_id.natural_key)),
         is_aside: false,
+        message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
         problems: Vec::new(),

@@ -1,16 +1,26 @@
-//! The render wave for the slack source: its planner and the
-//! [`RenderProcessor`] it plans.
+//! The render step's processor for the slack source: its planner and
+//! the [`RenderProcessor`] it plans.
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_render::processor::{
-    plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
+    plan_source_render, Containers, NodeName, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
+use datalib_schema::providers::Provider;
+use std::collections::BTreeSet;
+
+use crate::render::render::{
+    containers, directory, people_profile, CONTAINERS_READ, CONTAINERS_RENDER_UNIT, PEOPLE_READ,
+    RENDER_VERSION, SOURCE_LABEL,
+};
+use crate::render::Shared;
+use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
 use datalib_etl_slack_config::SlackRenderConfig;
 use std::path::Path;
 
-/// Render wave: always present (renders whatever is in the raw store).
+/// The render step's processor: always present (renders whatever is in
+/// the raw store).
 pub fn plan_render(
     ctx: PlanContext,
     config: SlackRenderConfig,
@@ -36,67 +46,52 @@ impl SourceRender for SlackRender {
         datalib_etl_chat_common::render::layout_params()
     }
 
-    /// A message is its own row; an attachment is its message's; a
-    /// thread's replies are its root's, whose key the thread's own row
-    /// shares.
-    fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
+    fn nodes_of_record(&self, source_id: &str, table: &str, id: &str) -> Vec<NodeName> {
+        use crate::render::ids;
         use datalib_etl::blob_cas::CasEdgeRow;
         use datalib_etl::bulk::BulkUpsertable;
         use datalib_etl_slack::ingest::schema_raw::{
             split_key, MessageRow, SlackAttachmentRow, THREADS,
         };
-        let message_key = if table == MessageRow::TABLE || table == THREADS {
-            id
-        } else if table == SlackAttachmentRow::TABLE {
-            SlackAttachmentRow::owning_id_of(id)?
-        } else {
-            return None;
+        let key = match table {
+            t if t == MessageRow::TABLE || t == THREADS => Some(id),
+            t if t == SlackAttachmentRow::TABLE => SlackAttachmentRow::owner_id_of(id),
+            _ => None,
         };
-        let (team, channel, ts) = split_key(message_key)?;
-        Some(crate::render::ids::message(source_id, team, channel, ts).uuid)
+        let Some((team, channel, ts)) = key.and_then(split_key) else {
+            return Vec::new();
+        };
+        vec![
+            ids::message(source_id, team, channel, ts).into(),
+            ids::thread(source_id, team, channel, ts).into(),
+            ids::channel(source_id, team, channel).into(),
+            ids::workspace(source_id, team).into(),
+        ]
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::render::{render_all, render_store, PageEnd};
-        use crate::render::{open, parse_raw_json_dir};
+        use crate::render::open;
+        use crate::render::render::render_store;
 
-        let Some(store) = open(raw_path, ctx.name, ctx.raw_range())
+        let Some(store) = open(raw_path, ctx.raw_range())
             .with_context(|| format!("slack open {}", raw_path.display()))?
         else {
-            // No store and no legacy tree: this source has never been
-            // downloaded. That is the normal state of every source in a
-            // freshly scaffolded config, not an error — render nothing
-            // and succeed. See docs/dev/step_protocol.md, "Rendering a
-            // source with no data".
-            if datalib_etl_slack::ingest::db::db_path_for(raw_path).exists() || !raw_path.is_dir() {
-                return Ok("rendered".into());
-            }
-            let parsed = parse_raw_json_dir(raw_path)?;
-            let mut on_doc = |md| ctx.emit_doc(md);
-            let summary = render_all(&parsed, ctx.root, ctx.name, ctx.progress, &mut on_doc)
-                .context("slack render_all")?;
-            ctx.declare_buckets(&summary.buckets)?;
+            // This source has never been downloaded: the normal state of
+            // every source in a freshly scaffolded config, not an error.
+            // See docs/dev/step_protocol.md, "Rendering a source with no
+            // data".
             return Ok("rendered".into());
         };
-        // A thread this run looked at that has no message left builds no
-        // chat, so chat-common never sees it: declared with nothing, its
-        // documents go. The rendered ones follow and replace that. Each
-        // page is declared before the next is read.
+        emit_containers(ctx, &store.shared, || store.conversations())?;
+        emit_people(ctx, &store.shared)?;
         let mut unparsed = store.unparsed.clone();
-        let mut on_page = |page: PageEnd| -> Result<()> {
-            ctx.declare_empty(page.looked_at.iter().map(String::as_str))?;
-            ctx.declare_buckets(&page.buckets)?;
-            unparsed.extend(page.unparsed);
-            Ok(())
-        };
         let rendered = render_store(
             &store,
-            ctx.root,
             ctx.name,
             ctx.page_size,
             ctx.progress,
             &mut |md| ctx.emit_doc(md),
-            &mut on_page,
+            &mut |page| page.declare(ctx, &mut unparsed),
         )
         .context("slack render");
         let narrowed = store.scan.render.is_some();
@@ -118,13 +113,49 @@ impl SourceRender for SlackRender {
     }
 }
 
+/// The workspaces and channels, emitted once their render unit is stale;
+/// `conversations` lists each `(team, channel)` a thread is in.
+fn emit_containers(
+    ctx: &RenderCtx<'_>,
+    shared: &Shared,
+    conversations: impl FnOnce() -> Result<BTreeSet<(String, String)>>,
+) -> Result<()> {
+    ctx.emit_containers(
+        &Containers {
+            render_unit_key: CONTAINERS_RENDER_UNIT,
+            reads: CONTAINERS_READ,
+            provider: Provider::Slack,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        || Ok(containers(ctx.name, shared, &conversations()?)),
+    )?;
+    Ok(())
+}
+
+/// Each workspace's `People` and everyone's card in it.
+fn emit_people(ctx: &RenderCtx<'_>, shared: &Shared) -> Result<()> {
+    emit_directory(
+        ctx,
+        &Containers {
+            render_unit_key: PEOPLE_RENDER_UNIT,
+            reads: PEOPLE_READ,
+            provider: Provider::Slack,
+            source_label: SOURCE_LABEL,
+            render_version: RENDER_VERSION,
+        },
+        &people_profile(),
+        || Ok(directory(ctx.name, shared)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use datalib_etl::blob_cas::CasEdgeRow;
     use datalib_etl_slack::ingest::schema_raw::{slack_message_key, SlackAttachmentRow};
 
-    /// A download's problem about an attachment reaches the grid row of
+    /// A download's problem about an attachment reaches the node of
     /// its message: the key the download wrote, taken apart, mints the id
     /// the render gives that message.
     #[test]
@@ -132,8 +163,13 @@ mod tests {
         let ts = "1700000000.000100";
         let message_key = slack_message_key("T1", "C1", ts);
         let attachment = SlackAttachmentRow::pk_recipe(&message_key, "F1");
-        let message = crate::render::ids::message("src", "T1", "C1", ts).uuid;
-        let item = |table, id| SlackRender.item_of_entity("src", table, id);
+        let message = NodeName::from(crate::render::ids::message("src", "T1", "C1", ts));
+        let item = |table, id| {
+            SlackRender
+                .nodes_of_record("src", table, id)
+                .into_iter()
+                .next()
+        };
         assert_eq!(
             item("slack_attachments", &attachment),
             Some(message.clone())

@@ -3,14 +3,14 @@
 //!
 //! Unlike the root's size (`usage.rs`), this is sampled on a timer whether
 //! or not a run is going: every process on the volume moves it, nothing
-//! announces that, and a look is one `statvfs`, not a walk. Each recorded
+//! reports that, and a look is one `statvfs`, not a walk. Each recorded
 //! sample is appended to the `disk_free` table of
 //! `system/disk_stats.sqlite`, which seeds the line again after a restart.
 //!
-//! The loop holds every step while the disk is under the config's
-//! `[disk_space]` floor (`datalib_dag::disk_space`); this module only
-//! reports it, and says `low` by the same two-line rule so the UI can say
-//! why.
+//! The loop starts no step, and stops the running ones, while the disk is
+//! under the config's `[disk_space]` floor (`datalib_config::disk_floor`);
+//! this module only reports it, and says `low` by the same two-line rule
+//! so the UI can say why.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -18,8 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app_schema::disk_free::DiskFreeRow;
+use datalib_config::disk_floor::DiskFloor;
 use datalib_core::repo::DynAppRepo;
-use datalib_dag::disk_space::{self, DiskFloor, Space};
+use datalib_disk_space::{self as disk_space, Space};
 use serde::Serialize;
 use tokio::sync::RwLock;
 
@@ -28,9 +29,9 @@ use crate::watch::{RootEvent, RootFrame, RootTx, Table};
 
 pub const SAMPLE_EVERY: Duration = Duration::from_secs(10);
 
-/// A move smaller than this is not recorded, stored or announced: free
-/// space drifts by a few megabytes a minute on a busy volume, a frame is a
-/// refetch in every open window, and the store keeps every row.
+/// A move smaller than this is not stored, and no frame is sent for it:
+/// free space drifts by a few megabytes a minute on a busy volume, a frame
+/// is a refetch in every open window, and the store keeps every row.
 const MIN_RECORDED_MOVE: u64 = 10_000_000;
 
 /// How many rows to read back at startup: far more than the window holds
@@ -47,8 +48,8 @@ pub struct DiskFree {
     /// The config's `[disk_space]` lines, defaults filled in.
     pub pause_below_bytes: u64,
     pub resume_at_bytes: u64,
-    /// The steps are held: the disk went under the pause line and has not
-    /// yet climbed back to the resume line.
+    /// The loop starts no step: the disk went under the pause line and has
+    /// not yet risen back to the resume line.
     pub low: bool,
     /// Samples inside the window, oldest first, with the one before it
     /// as the carry-in, like every `history` in `usage.rs`.
@@ -73,7 +74,7 @@ pub struct DiskFreeMonitor {
 #[derive(Debug, Default, PartialEq)]
 pub struct Observed {
     /// A reader should fetch again: the value moved enough to record, the
-    /// steps were held or let go, or the floor moved.
+    /// disk crossed a line, or the floor moved.
     pub refetch: bool,
     /// The sample to append to the store, when the value moved enough.
     pub record: Option<DiskFreeRow>,
@@ -83,7 +84,7 @@ impl DiskFreeMonitor {
     pub async fn observe(&self, space: Space, floor: DiskFloor, now_iso: &str) -> Observed {
         let now = datalib_time::split_stamp(now_iso);
         let mut st = self.state.write().await;
-        let held = floor.holds(st.held, space.available);
+        let held = floor.pauses(st.held, space.available);
         let crossed = held != st.held;
         let floor_moved = st.floor != Some(floor);
         st.last = Some(space);
@@ -154,7 +155,7 @@ impl DiskFreeMonitor {
 pub fn floor_of(config_path: &Path) -> DiskFloor {
     std::fs::read_to_string(config_path)
         .ok()
-        .and_then(|text| datalib_dag::config::parse_graded(&text).0.disk_space)
+        .and_then(|text| datalib_config::parse_graded(&text).0.disk_space)
         .unwrap_or_default()
 }
 
@@ -168,7 +169,7 @@ pub async fn run(
         Ok(rows) => monitor.free.seed(rows).await,
         Err(e) => tracing::warn!("disk: could not read the recorded free space: {e}"),
     }
-    let config_path = datalib_dag::config::root_config_path(&root);
+    let config_path = datalib_config::root_config_path(&root);
     let mut said_unmeasured = false;
     let mut every = tokio::time::interval(SAMPLE_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -218,8 +219,8 @@ mod tests {
         }
     }
 
-    /// Drift under the recording step is neither stored nor announced,
-    /// but the number on screen is always the last look.
+    /// Drift under the recording step is neither stored nor sent as a
+    /// frame, but the number on screen is always the last look.
     #[tokio::test]
     async fn small_drift_is_not_recorded_but_is_shown() {
         let m = DiskFreeMonitor::default();
@@ -247,11 +248,11 @@ mod tests {
         assert!(!snap.low);
     }
 
-    /// The two lines, as the status bar sees them: held from under the
-    /// pause line until the resume line, and each crossing announced
-    /// however small the move that made it.
+    /// The two lines, as the status bar sees them: `low` from under the
+    /// pause line until the resume line, and a frame sent for each
+    /// crossing however small the move that made it.
     #[tokio::test]
-    async fn held_from_the_pause_line_to_the_resume_line() {
+    async fn low_from_the_pause_line_to_the_resume_line() {
         let m = DiskFreeMonitor::default();
         let floor = DiskFloor::default();
         let at = |s: u64| format!("2026-10-10T10:00:{s:02}-07:00");
@@ -274,9 +275,12 @@ mod tests {
     #[tokio::test]
     async fn seeding_restores_the_value_and_the_window() {
         let m = DiskFreeMonitor::default();
-        let now = chrono::Utc::now();
+        let now = jiff::Timestamp::now();
         let row = |ago_secs: i64, available: i64| DiskFreeRow {
-            measured_at_utc: (now - chrono::Duration::seconds(ago_secs)).to_rfc3339(),
+            measured_at_utc: datalib_time::IsoOffsetTimestamp::utc(
+                now - jiff::SignedDuration::from_secs(ago_secs),
+            )
+            .to_rfc3339(),
             tz_offset: None,
             available_bytes: available,
             total_bytes: 100,

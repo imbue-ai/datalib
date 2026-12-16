@@ -2,12 +2,17 @@
 # The `build` job's "Stage tarball" step of release.yml, minus the
 # upload: lay out `datalib-<version>-<triple>/` from the binaries bazel
 # built, with the `latchkey` launcher, the commit hash, the manifest of
-# the runtime asset the binaries fetch on first use, the guides, the
-# example configs the agent guide points at and the third-party notices;
+# the assets the binaries fetch on first use, every doc
+# `datalib-step help` prints and the third-party notices;
 # then tar it. Writes `datalib-<triple>.tar.gz` and its `.sha256` sidecar
 # into the current directory and prints the tarball's name.
 #
-#   scripts/release/stage_tarball.sh <ref-name> <triple>
+#   RELEASE_ASSETS_DIR=<dir> scripts/release/stage_tarball.sh <ref-name> <triple>
+#
+# RELEASE_ASSETS_DIR holds the assets the manifest names, with their
+# .sha256 sidecars: the `runtime` job's artifact in release.yml (and, for
+# x86_64 gnu, the `cuda` job's), since the release is still a draft a
+# read-only token cannot see.
 #
 # The binaries are read from `bazel-bin` as `//datalib/backend:bin` laid
 # them out — one list of shipped names, kept there — so the caller has
@@ -20,9 +25,6 @@
 # through these variables:
 #
 #   RELEASE_BAZEL_BIN    a tree laid out like bazel-bin (the test's runfiles)
-#   RELEASE_ASSETS_DIR   the runtime assets and their .sha256 sidecars as
-#                        local files, in place of `gh release` on the
-#                        published release
 #   GITHUB_SHA           the commit, in place of `git rev-parse HEAD`
 #   GITHUB_REPOSITORY    where the manifest's URLs point (default
 #                        imbue-ai/datalib)
@@ -35,6 +37,7 @@ fi
 ref_name="$1"
 triple="$2"
 version="${ref_name#v}"
+: "${RELEASE_ASSETS_DIR:?names the directory holding the runtime assets}"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
@@ -57,10 +60,10 @@ rm -rf "$stage"
 mkdir -p "$stage"
 
 # `//datalib/backend:bin` is the shipped binaries under their public
-# names — `datalib-dag`, `datalib-doltlite`, the two curl shims — so
+# names — `datalib-pipeline`, `datalib-doltlite`, the two curl shims — so
 # the list lives there and nowhere else. `-L`: bazel-bin (and a runfiles
 # tree all the more) may hold them as links, and the tarball holds
-# files. `datalib-dag`/`datalib-step` keep those exact names:
+# files. `datalib-pipeline`/`datalib-step` keep those exact names:
 # datalib-http resolves them via sibling lookup (http/src/worker.rs
 # resolve_bin), datalib-step looks for `latchkey-curl-router` next to
 # itself (datalib/backend/etl/web/src/latchkey.rs) and the router for
@@ -68,10 +71,20 @@ mkdir -p "$stage"
 [[ -d "$bin/datalib/backend/bin" ]] || fail "no $bin/datalib/backend/bin — build //datalib/backend:bin first"
 log "copying the binaries from $bin/datalib/backend/bin"
 cp -RL "$bin/datalib/backend/bin/." "$stage/"
+# A bazel output directory is read-only and `cp -R` keeps that, and the next
+# install's `rm -rf` of the old tree could not empty it.
+chmod -R u+w "$stage"
 chmod +x "$stage"/*
-for required in datalib-dag datalib-step datalib-http datalib-doltlite latchkey-curl-router curl-impersonate; do
+for required in datalib-pipeline datalib-step datalib-http datalib-doltlite latchkey-curl-router curl-impersonate; do
     [[ -x "$stage/$required" ]] || fail "$required missing from //datalib/backend:bin"
 done
+# The engine as a library, for a program of someone else's to call. Static
+# musl builds have none: //third-party/doltlite:shipped_library.
+case "$triple" in
+    *-musl) ;;
+    *) [[ -f "$stage/lib/libdoltlite.so" || -f "$stage/lib/libdoltlite.dylib" ]] \
+        || fail "lib/libdoltlite missing from //datalib/backend:bin" ;;
+esac
 
 # The `latchkey` launcher: runs the bundled latchkey with the router
 # curl beside it, from `runtime/` when one is staged beside it (the
@@ -93,28 +106,24 @@ else
     git -C "$repo_root" rev-parse HEAD > "$stage/git-hash"
 fi
 
-# The guides, written by the `datalib-step` they ship beside, so each
-# file and its `datalib-step help` page cannot disagree; their links name
-# the commit just written. A directory, because install.sh links every
-# file at the top into the user's PATH.
-mkdir -p "$stage/docs"
-"$stage/datalib-step" help agent > "$stage/docs/agent_user.md"
-"$stage/datalib-step" help raw-stores > "$stage/docs/raw_stores.md"
-"$stage/datalib-step" help apps > "$stage/docs/building_on_datalib.md"
-"$stage/datalib-step" help search > "$stage/docs/searching.md"
+# Every doc compiled into `datalib-step` (the guides, the references they
+# send an agent to, the example configs), written by the `datalib-step`
+# they ship beside, so each file and its `datalib-step help` page cannot
+# disagree; a link to a file not compiled in names the commit just
+# written. At its path in the repo, under a directory.
+# `help docs` prints a `<topic> <path>` line per doc.
+"$stage/datalib-step" help docs | awk '$2 ~ /\.(md|toml)$/ { print $1, $2 }' > "$stage/.docs"
+while read -r topic path; do
+    mkdir -p "$stage/$(dirname "$path")"
+    "$stage/datalib-step" help "$topic" > "$stage/$path"
+done < "$stage/.docs"
+rm -f "$stage/.docs"
 
-# The example configs the guide points at, at their paths in the repo so
-# an agent with no network finds them: the commented one, and every
-# source with every option set.
-# `cp` of a link copies what it names: in the test these are runfiles.
-mkdir -p "$stage/configs" "$stage/docs/user/config_examples"
-cp "$repo_root/configs/dag_example.toml" "$stage/configs/"
-cp "$repo_root/docs/user/config_examples/all_sources.toml" "$stage/docs/user/config_examples/"
-chmod 0644 "$stage/configs/dag_example.toml" "$stage/docs/user/config_examples/all_sources.toml"
-
-# `runtime.manifest`: which runtime asset of THIS release the binaries
-# fetch on first use, with its sha256 and size read back from what the
-# `runtime` job published. The musl legs name their gnu sibling's
+# `runtime.manifest`: which assets of THIS release the binaries fetch on
+# first use, with each one's sha256 and size read back from what the
+# `runtime` and `cuda` jobs staged: the Node runtime, and for x86_64 gnu
+# alone the CUDA module, which the embedder fetches only where there is
+# an NVIDIA driver (docs/dev/runtime_fetch.md § "The CUDA module"). The musl legs name their gnu sibling's
 # asset: the Node in it is a glibc build (nodejs.org ships no musl
 # one), and a musl datalib on a glibc host — the common case — runs it
 # fine; a musl host is refused by the resolver with the reason named.
@@ -123,17 +132,10 @@ runtime_triple="${triple/-musl/-gnu}"
 base_url="https://github.com/${repository}/releases/download/${ref_name}"
 asset_sha_and_bytes() { # asset name -> "<sha> <bytes>"
     local name="$1" sha bytes
-    if [[ -n "${RELEASE_ASSETS_DIR:-}" ]]; then
-        sha="$(cut -d' ' -f1 "$RELEASE_ASSETS_DIR/$name.sha256")"
-        bytes="$(wc -c < "$RELEASE_ASSETS_DIR/$name" | tr -d ' ')"
-    else
-        gh release download "$ref_name" --pattern "$name.sha256" --clobber --dir manifest-src
-        sha="$(cut -d' ' -f1 "manifest-src/$name.sha256")"
-        bytes="$(gh release view "$ref_name" --json assets \
-            --jq ".assets[] | select(.name == \"$name\") | .size")"
-    fi
+    sha="$(cut -d' ' -f1 "$RELEASE_ASSETS_DIR/$name.sha256")"
+    bytes="$(wc -c < "$RELEASE_ASSETS_DIR/$name" | tr -d ' ')"
     [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || fail "bad sha256 for $name: '$sha'"
-    [[ "$bytes" =~ ^[0-9]+$ ]] || fail "no size for $name on the release"
+    [[ "$bytes" =~ ^[0-9]+$ ]] || fail "no size for $name in $RELEASE_ASSETS_DIR"
     echo "$sha $bytes"
 }
 manifest_line() { # kind, asset name
@@ -143,10 +145,10 @@ manifest_line() { # kind, asset name
 }
 log "writing runtime.manifest for runtime-${runtime_triple}"
 {
-    echo "# The Node runtime these binaries fetch on first use — docs/dev/runtime_fetch.md"
+    echo "# What these binaries fetch on first use — docs/dev/runtime_fetch.md"
     manifest_line cpu "runtime-${runtime_triple}.tar.gz"
-    if [[ "$runtime_triple" == "x86_64-unknown-linux-gnu" ]]; then
-        manifest_line cuda "runtime-${runtime_triple}-cuda.tar.gz"
+    if [[ "$triple" == x86_64-unknown-linux-gnu ]]; then
+        manifest_line cuda "ggml-cuda-${triple}.tar.gz"
     fi
 } > "$stage/runtime.manifest"
 cat "$stage/runtime.manifest" >&2

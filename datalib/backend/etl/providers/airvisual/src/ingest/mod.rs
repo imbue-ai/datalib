@@ -6,6 +6,7 @@
 //! every few minutes and is re-read whole each run; the rest cost a
 //! `stat`.
 
+pub mod clock;
 pub mod parse;
 pub mod schema_raw;
 
@@ -21,13 +22,14 @@ use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
+use datalib_etl_files::file_changes_scan::{self, ListedFile, ScannedFile};
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan::{self, ScannedFile};
 
 use datalib_etl_airvisual_config::AirvisualDevice;
 use datalib_problems::{Outcome, Problem, Reason};
 
+use datalib_sql::sql;
 use schema_raw::{
     cursor_scope, full_ddl, AirvisualDeviceRow, AirvisualSampleRow, AirvisualUnplacedSampleRow,
 };
@@ -36,8 +38,9 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 
 const HISTORY_SUFFIX: &str = "_AirVisual_values.txt";
 const LATEST_JSON: &str = "latest_config_measurements.json";
+const CLOCK_HISTORY: &str = "history.txt";
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), schema_raw::LADDER);
 
 pub struct FetchOptions {
     /// The store this run writes into, opened and closed by the caller.
@@ -49,6 +52,8 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -129,7 +134,7 @@ pub fn identify(dev: &AirvisualDevice, info: &DeviceInfo) -> Result<Identity> {
     Ok(Identity { id, name })
 }
 
-/// The raw table a file's `record:` problem row names; the id is
+/// The raw table a file's `<table>:<id>` problem row names; the id is
 /// `<device>/<path under its folder>`.
 pub const FILES_TABLE: &str = "airvisual_files";
 
@@ -148,7 +153,8 @@ struct Reached {
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_devices(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_devices(opts, found)).await
 }
 
 async fn read_devices(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -167,7 +173,16 @@ async fn read_devices(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         if opts.control.stop.requested() {
             break;
         }
-        fetch_device(&db, dev, &opts.cache, &opts.progress, &mut s, &mut reached).await?;
+        fetch_device(
+            &db,
+            dev,
+            &opts.cache,
+            &opts.progress,
+            found.now(),
+            &mut s,
+            &mut reached,
+        )
+        .await?;
     }
     // A stop leaves devices unvisited, and any serial could be one of them.
     let any_unread = reached.unidentified || opts.control.stop.requested();
@@ -181,6 +196,74 @@ async fn read_devices(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     Ok(s)
 }
 
+/// Store what `history.txt` says about the device's clock, and say what
+/// is wrong with it. A file that will not read leaves the changes held.
+async fn read_clock(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    device: &str,
+    root: &Path,
+    scan: &file_changes_scan::Listing,
+) -> Result<Vec<String>> {
+    let mut trouble = Vec::new();
+    match std::fs::read_to_string(root.join(CLOCK_HISTORY)) {
+        Ok(text) => {
+            let (changes, bad) = clock::parse_history(&text);
+            trouble.extend(bad);
+            schema_raw::replace_clock_changes(tx, device, &changes).await?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            schema_raw::replace_clock_changes(tx, device, &[]).await?;
+        }
+        Err(e) => trouble.push(format!("read {CLOCK_HISTORY}: {e}")),
+    }
+    let changes = schema_raw::load_clock_changes(&mut **tx, device).await?;
+    let timezone: Option<String> = sql!(
+        "airvisual.read_device_timezone",
+        "SELECT timezone FROM airvisual_devices WHERE id = ?"
+    )
+    .query_scalar()
+    .bind(device)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten();
+    let (model, doubts) = clock::clock_model(&changes, timezone.as_deref());
+    trouble.extend(doubts);
+    trouble.extend(model.unplaced_archives(scan.files.iter().map(|f| f.rel.as_str())));
+    let newest: Option<(i64, String)> = sql!(
+        "airvisual.find_newest_sample_of_device",
+        "SELECT wall_ms, source_file FROM airvisual_samples WHERE device_id = ? \
+         ORDER BY wall_ms DESC LIMIT 1"
+    )
+    .query_as()
+    .bind(device)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some((wall_ms, source_file)) = newest {
+        let now_ms = jiff::Timestamp::now().as_millisecond();
+        trouble.extend(clock::ahead_of_now(
+            model.real_ms(&source_file, wall_ms),
+            now_ms,
+        ));
+    }
+    Ok(trouble)
+}
+
+/// What is wrong with a device's folder when there is nothing in it to
+/// read: `None` for a folder holding anything, or one that failed some
+/// other way, which the reads after this report. macOS leaves its own
+/// dotfiles in an unmounted mount point, so those do not count.
+fn bare_folder(path: &Path, listing: std::io::Result<Vec<String>>) -> Option<String> {
+    let state = match listing {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "is missing",
+        Ok(names) if names.iter().all(|n| n.starts_with('.')) => "is empty",
+        _ => return None,
+    };
+    Some(format!(
+        "airvisual: {} {state}; if it is a network share, check that it is mounted",
+        path.display()
+    ))
+}
+
 /// One device's folder. A folder that cannot be read costs that device
 /// and leaves a `listing:device <name>` row; only the store failing is
 /// an `Err`.
@@ -189,6 +272,7 @@ async fn fetch_device(
     dev: &AirvisualDevice,
     cache: &FingerprintCache,
     progress: &Progress,
+    now: &datalib_time::IsoOffsetTimestamp,
     s: &mut FetchSummary,
     reached: &mut Reached,
 ) -> Result<()> {
@@ -205,6 +289,19 @@ async fn fetch_device(
         found.listing(&label, detail);
     };
     let started = std::time::Instant::now();
+    // Before anything else, since an unmounted share has no serial to find
+    // and, with one configured, would otherwise read as a device with no
+    // files. Its rows stay for when it is back.
+    let listing = std::fs::read_dir(&root).and_then(|entries| {
+        entries
+            .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect()
+    });
+    if let Some(detail) = bare_folder(&dev.path, listing) {
+        device_failed(s, detail);
+        reached.unidentified = true;
+        return Ok(());
+    }
     let (info, info_error) = match read_device_info(&root) {
         Ok(info) => (info, None),
         Err(e) => (DeviceInfo::default(), Some(e)),
@@ -224,11 +321,19 @@ async fn fetch_device(
     let scope = cursor_scope(&who.id);
     let identified_ms = started.elapsed().as_millis();
 
-    let scan = match fsscan::scan(cache, &root, &fsscan::ScanOptions::default(), |p| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.ends_with(HISTORY_SUFFIX))
-    })
+    let scan = match file_changes_scan::list(
+        cache,
+        &root,
+        &file_changes_scan::ScanOptions {
+            progress: progress.clone(),
+            ..Default::default()
+        },
+        |p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(HISTORY_SUFFIX))
+        },
+    )
     .await
     {
         Ok(scan) => scan,
@@ -250,7 +355,6 @@ async fn fetch_device(
         event = "airvisual_scan",
         device = %who.id,
         files = scan.files.len(),
-        hashed = scan.stats.hashed,
         identified_ms,
         scan_ms = started.elapsed().as_millis() - identified_ms,
         "scanned the export tree"
@@ -262,21 +366,33 @@ async fn fetch_device(
     }
 
     let prev = file_checkpoint::load_cursor(db.pool(), &scope).await?;
-    let changes = scan.changes_since(&prev);
+    let changes = scan.changes_since(&prev, |_| true);
     s.files += scan.files.len();
-    s.files_skipped += changes.unchanged;
     progress.set_message(&format!("airvisual: {}", who.name));
 
     // Sorted so the same timestamp appearing in two files (an archive
     // boundary, or a `corrupt_`/`restored_` pair) resolves the same way
     // every run: the later path wins.
-    let mut todo: Vec<&ScannedFile> = changes.needs_reading().collect();
+    let mut todo: Vec<&ListedFile> = changes.to_read().to_vec();
     todo.sort_by(|a, b| a.rel.cmp(&b.rel));
     let mut tx = db.pool().begin().await?;
     upsert_device(&mut tx, &who, &info, info_error.is_none()).await?;
     for f in todo {
         let file_started = std::time::Instant::now();
-        let read = match read_one(f) {
+        let bytes = match changes.read_if_changed(f).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(e) => {
+                // Not stamped, so the next run reads it again.
+                s.errors += 1;
+                file_failed(
+                    &f.rel,
+                    format!("read {}: {}", f.path.display(), e.root_cause()),
+                );
+                continue;
+            }
+        };
+        let read = match read_one(&bytes, file_started.elapsed().as_millis()) {
             Ok(read) => read,
             Err(Unread::Read(why)) => {
                 // Not stamped, so the next run reads it again.
@@ -292,14 +408,15 @@ async fn fetch_device(
                 file_checkpoint::record_file_with_problem(
                     &mut tx,
                     &scope,
-                    f,
+                    &bytes.file,
                     Some((Outcome::Dropped, problem)),
+                    now,
                 )
                 .await?;
                 continue;
             }
         };
-        let (stats, timing) = write_one(&mut tx, &who.id, &scope, f, read).await?;
+        let (stats, timing) = write_one(&mut tx, &who.id, &scope, &bytes.file, read, now).await?;
         s.lines += stats.lines;
         s.samples += stats.samples;
         s.sentinels += stats.sentinels;
@@ -320,16 +437,25 @@ async fn fetch_device(
             "ingested one measurement file"
         );
     }
-    sqlx::query(
-        "UPDATE airvisual_devices SET last_ts_ms =
-            (SELECT MAX(ts_ms) FROM airvisual_samples WHERE device_id = ?)
-         WHERE id = ?",
+    sql!(
+        "airvisual.update_device_last_sample_time",
+        "UPDATE airvisual_devices SET last_wall_ms =
+            (SELECT MAX(wall_ms) FROM airvisual_samples WHERE device_id = ?)
+         WHERE id = ?"
     )
+    .query()
     .bind(&who.id)
     .bind(&who.id)
     .execute(&mut *tx)
     .await?;
+    let clock_trouble = read_clock(&mut tx, &who.id, &root, &scan).await?;
     tx.commit().await?;
+    if !clock_trouble.is_empty() {
+        s.errors += 1;
+        found.listing(&format!("clock {}", who.id), clock_trouble.join("; "));
+    }
+    s.files_skipped += changes.unchanged();
+    scan.finish().await?;
     progress.inc(1);
     Ok(())
 }
@@ -353,7 +479,7 @@ async fn upsert_device(
         app_version: info.app_version.clone(),
         system_version: info.system_version.clone(),
         timezone: info.timezone.clone(),
-        last_ts_ms: None,
+        last_wall_ms: None,
     };
     type Stored = (
         String,
@@ -363,10 +489,12 @@ async fn upsert_device(
         Option<String>,
         Option<String>,
     );
-    let stored: Option<Stored> = sqlx::query_as(
+    let stored: Option<Stored> = sql!(
+        "airvisual.read_device_info",
         "SELECT name, model, mac_address, app_version, system_version, timezone \
-           FROM airvisual_devices WHERE id = ?",
+           FROM airvisual_devices WHERE id = ?"
     )
+    .query_as()
     .bind(&row.id)
     .fetch_optional(&mut **tx)
     .await?;
@@ -408,18 +536,21 @@ enum Unread {
     Parse(String),
 }
 
-/// Read and parse one file. An `Err` costs that file and nothing else.
-fn read_one(f: &ScannedFile) -> std::result::Result<ReadFile, Unread> {
+/// Parse one file's bytes. An `Err` costs that file and nothing else.
+fn read_one(
+    bytes: &file_changes_scan::ReadFile,
+    read_ms: u128,
+) -> std::result::Result<ReadFile, Unread> {
+    let f = &bytes.file;
     let t = std::time::Instant::now();
-    let body = std::fs::read_to_string(&f.path)
+    let body = std::str::from_utf8(&bytes.bytes)
         .map_err(|e| Unread::Read(format!("read {}: {e}", f.path.display())))?;
-    let read_ms = t.elapsed().as_millis();
-    let parsed = parse::parse(&body, &f.rel)
-        .map_err(|e| Unread::Parse(format!("parse {}: {e:#}", f.rel)))?;
+    let parsed =
+        parse::parse(body, &f.rel).map_err(|e| Unread::Parse(format!("parse {}: {e:#}", f.rel)))?;
     Ok(ReadFile {
         parsed,
         read_ms,
-        parse_ms: t.elapsed().as_millis() - read_ms,
+        parse_ms: t.elapsed().as_millis(),
     })
 }
 
@@ -431,6 +562,7 @@ async fn write_one(
     scope: &str,
     f: &ScannedFile,
     read: ReadFile,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<(parse::ParseStats, FileTiming)> {
     let t = std::time::Instant::now();
     let ReadFile {
@@ -438,7 +570,7 @@ async fn write_one(
         read_ms,
         parse_ms,
     } = read;
-    let problem = bad_lines_problem(&parsed);
+    let problem = file_problem(&parsed);
     let rows: Vec<AirvisualSampleRow> = parsed
         .samples
         .into_iter()
@@ -455,12 +587,12 @@ async fn write_one(
             device_id: device.to_string(),
             source_file: f.rel.clone(),
             line_no: u.line_no,
-            device_ts_s: u.device_ts_s,
+            since_boot_s: u.since_boot_s,
         })
         .collect();
     schema_raw::upsert_samples(tx, &rows).await?;
     bulk_upsert_entity_in_tx(tx, &unplaced).await?;
-    file_checkpoint::record_file_with_problem(tx, scope, f, problem).await?;
+    file_checkpoint::record_file_with_problem(tx, scope, f, problem, now).await?;
     let upsert_ms = t.elapsed().as_millis();
     Ok((
         parsed.stats,
@@ -472,10 +604,20 @@ async fn write_one(
     ))
 }
 
-/// The file's one problem row, when some of its lines could not be
-/// used: it stands until the file changes and is read again.
-fn bad_lines_problem(parsed: &parse::Parsed) -> Option<(Outcome, Problem)> {
-    let first = parsed.first_bad.as_deref()?;
+/// The file's one problem row, when some of its lines could not be used or
+/// a column of it is not stored: it stands until the file changes and is read
+/// again.
+fn file_problem(parsed: &parse::Parsed) -> Option<(Outcome, Problem)> {
+    let columns = (!parsed.unknown_columns.is_empty())
+        .then(|| format!("columns not stored: {}", parsed.unknown_columns.join(", ")));
+    let Some(first) = parsed.first_bad.as_deref() else {
+        return columns.map(|said| {
+            (
+                Outcome::Nulled,
+                Problem::explained(Reason::UncoveredType, None, &said),
+            )
+        });
+    };
     let (bad, dropped) = (parsed.stats.bad_lines, parsed.lines_dropped);
     let outcome = if dropped > 0 {
         Outcome::Dropped
@@ -507,6 +649,7 @@ mod tests {
     use sqlx::sqlite::SqlitePool;
     use std::path::PathBuf;
 
+    use datalib_sql::{test_sql, Sql};
     const HEADER: &str = "Date;Time;Timestamp;PM2_5(ug/m3);AQI(US);AQI(CN);PM10(ug/m3);PM1(ug/m3);Outdoor AQI(US);Outdoor AQI(CN);Temperature(C);Temperature(F);Humidity(%RH);CO2(ppm);\n";
 
     fn line(ts: i64, pm25: &str, co2: &str) -> String {
@@ -537,6 +680,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("airvisual");
         std::fs::create_dir_all(root.join("archive1")).unwrap();
+        write_clock(&root);
         let db = RawDb::open(&dir.path().join("av.doltlite_db"))
             .await
             .unwrap();
@@ -546,6 +690,16 @@ mod tests {
             cache: test_cache().await,
             _dir: dir,
         }
+    }
+
+    /// One jump, from before the stamps these tests use, so a folder's
+    /// clock has nothing wrong with it.
+    fn write_clock(root: &Path) {
+        std::fs::write(
+            root.join(CLOCK_HISTORY),
+            r#"{"archive":1,"previous_t":"1730000000","after_t":"1730003600","after_timezone":"America/Los_Angeles"}"#,
+        )
+        .unwrap();
     }
 
     fn device(path: &Path, serial: Option<&str>, name: Option<&str>) -> AirvisualDevice {
@@ -563,6 +717,7 @@ mod tests {
             cache: e.cache.clone(),
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 
@@ -570,13 +725,14 @@ mod tests {
         vec![device(&e.root, Some("KITCHEN01"), Some("kitchen"))]
     }
 
-    async fn count(pool: &SqlitePool, sql: &'static str) -> i64 {
-        sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+    async fn count(pool: &SqlitePool, sql: Sql) -> i64 {
+        sql.query_scalar().fetch_one(pool).await.unwrap()
     }
 
     /// Every `problems` row, `(scope_key, sample)`.
     async fn problems(pool: &SqlitePool) -> Vec<(String, String)> {
-        sqlx::query_as("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(pool)
             .await
             .unwrap()
@@ -603,8 +759,8 @@ mod tests {
             format!("{HEADER}{}", line(1736185260, "3.0", "500")),
         )
         .unwrap();
-        // Not a history file: never read.
-        std::fs::write(e.root.join("history.txt"), "{}").unwrap();
+        // Not a values file: never read as one.
+        write_clock(&e.root);
 
         let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
         assert_eq!(
@@ -613,18 +769,23 @@ mod tests {
         );
         assert_eq!(s.samples, 3);
         assert_eq!(
-            count(e.db.pool(), "SELECT COUNT(*) FROM airvisual_samples").await,
+            count(
+                e.db.pool(),
+                test_sql!("SELECT COUNT(*) FROM airvisual_samples")
+            )
+            .await,
             3
         );
         let co2: f64 =
-            sqlx::query_scalar("SELECT co2_ppm FROM airvisual_samples WHERE ts_ms = 1788221736000")
+            test_sql!("SELECT co2_ppm FROM airvisual_samples WHERE wall_ms = 1788221736000")
+                .query_scalar()
                 .fetch_one(e.db.pool())
                 .await
                 .unwrap();
         assert_eq!(co2, 430.0);
         let last: i64 = count(
             e.db.pool(),
-            "SELECT last_ts_ms FROM airvisual_devices WHERE id = 'KITCHEN01'",
+            test_sql!("SELECT last_wall_ms FROM airvisual_devices WHERE id = 'KITCHEN01'"),
         )
         .await;
         assert_eq!(last, 1_788_221_736_000);
@@ -635,9 +796,10 @@ mod tests {
     }
 
     /// The fixture pipeline asserts an unchanged run reads nothing
-    /// downstream, which holds only if an unchanged run writes nothing.
+    /// downstream, which holds only if an unchanged run writes nothing
+    /// but its own `sync_runs` row.
     #[tokio::test]
-    async fn an_unchanged_run_leaves_the_working_set_clean() {
+    async fn an_unchanged_run_writes_only_its_run() {
         let e = env().await;
         std::fs::write(
             e.root.join(LATEST_JSON),
@@ -656,11 +818,19 @@ mod tests {
         fetch(opts(&e, vec![device(&e.root, None, None)]))
             .await
             .unwrap();
-        let dirty: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dolt_status")
-            .fetch_one(e.db.pool())
-            .await
-            .unwrap();
-        assert_eq!(dirty, 0, "a second identical run must not touch the store");
+        let dirty: Vec<String> = test_sql!(
+            "SELECT DISTINCT table_name FROM dolt_status \
+                 WHERE table_name != 'sqlite_sequence' ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(e.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            dirty,
+            ["sync_runs"],
+            "a second identical run must touch nothing but its run's row"
+        );
         e.db.close().await;
     }
 
@@ -682,7 +852,11 @@ mod tests {
         let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
         assert_eq!(s.files_skipped, 0);
         assert_eq!(
-            count(e.db.pool(), "SELECT COUNT(*) FROM airvisual_samples").await,
+            count(
+                e.db.pool(),
+                test_sql!("SELECT COUNT(*) FROM airvisual_samples")
+            )
+            .await,
             2
         );
         e.db.close().await;
@@ -710,7 +884,8 @@ mod tests {
             Option<String>,
             Option<String>,
             Option<String>,
-        ) = sqlx::query_as("SELECT id, name, model, mac_address, timezone FROM airvisual_devices")
+        ) = test_sql!("SELECT id, name, model, mac_address, timezone FROM airvisual_devices")
+            .query_as()
             .fetch_one(e.db.pool())
             .await
             .unwrap();
@@ -727,7 +902,7 @@ mod tests {
         assert_eq!(
             count(
                 e.db.pool(),
-                "SELECT COUNT(*) FROM airvisual_samples WHERE device_id = '4133wv2jb9z'"
+                test_sql!("SELECT COUNT(*) FROM airvisual_samples WHERE device_id = '4133wv2jb9z'")
             )
             .await,
             1
@@ -751,7 +926,8 @@ mod tests {
         fetch(opts(&e, vec![device(&e.root, Some("OVERRIDE"), None)]))
             .await
             .unwrap();
-        let row: (String, String) = sqlx::query_as("SELECT id, name FROM airvisual_devices")
+        let row: (String, String) = test_sql!("SELECT id, name FROM airvisual_devices")
+            .query_as()
             .fetch_one(e.db.pool())
             .await
             .unwrap();
@@ -764,6 +940,7 @@ mod tests {
         let e = env().await;
         let b = e.root.parent().unwrap().join("second");
         std::fs::create_dir_all(&b).unwrap();
+        write_clock(&b);
         std::fs::write(
             e.root.join("202609_AirVisual_values.txt"),
             format!("{HEADER}{}", line(1788220836, "1.0", "425")),
@@ -789,13 +966,17 @@ mod tests {
         assert_eq!(
             count(
                 e.db.pool(),
-                "SELECT COUNT(*) FROM airvisual_samples WHERE device_id = 'B'"
+                test_sql!("SELECT COUNT(*) FROM airvisual_samples WHERE device_id = 'B'")
             )
             .await,
             2
         );
         assert_eq!(
-            count(e.db.pool(), "SELECT COUNT(*) FROM ingested_files").await,
+            count(
+                e.db.pool(),
+                test_sql!("SELECT COUNT(*) FROM ingested_files")
+            )
+            .await,
             2,
             "one cursor row per (device, file)"
         );
@@ -821,24 +1002,61 @@ mod tests {
             assert_eq!(s.samples, 0, "nothing placeable in time");
         }
         assert_eq!(
-            count(e.db.pool(), "SELECT COUNT(*) FROM airvisual_samples").await,
+            count(
+                e.db.pool(),
+                test_sql!("SELECT COUNT(*) FROM airvisual_samples")
+            )
+            .await,
             0
         );
         assert_eq!(
             count(
                 e.db.pool(),
-                "SELECT COUNT(*) FROM airvisual_unplaced_samples"
+                test_sql!("SELECT COUNT(*) FROM airvisual_unplaced_samples")
             )
             .await,
             2
         );
-        let id: String = sqlx::query_scalar(
-            "SELECT id FROM airvisual_unplaced_samples ORDER BY line_no LIMIT 1",
-        )
-        .fetch_one(e.db.pool())
-        .await
-        .unwrap();
+        let id: String =
+            test_sql!("SELECT id FROM airvisual_unplaced_samples ORDER BY line_no LIMIT 1")
+                .query_scalar()
+                .fetch_one(e.db.pool())
+                .await
+                .unwrap();
         assert_eq!(id, "KITCHEN01#archive1/197001_AirVisual_values.txt#2");
+        e.db.close().await;
+    }
+
+    /// A column the parser does not know is lost from every line of the
+    /// file, which only the log said. It is the file's row, and it goes
+    /// when a file without the column is read.
+    #[tokio::test]
+    async fn a_column_we_do_not_store_is_the_files_row() {
+        let e = env().await;
+        let file = e.root.join("202609_AirVisual_values.txt");
+        let serial = Some("KITCHEN01");
+        std::fs::write(
+            &file,
+            format!(
+                "{}Radon(Bq/m3);\n{}7;\n",
+                HEADER.trim_end(),
+                line(1788220836, "1.0", "425").trim_end()
+            ),
+        )
+        .unwrap();
+        let s = fetch(opts(&e, vec![device(&e.root, serial, None)]))
+            .await
+            .unwrap();
+        assert_eq!((s.errors, s.samples), (0, 1), "the line is still read");
+        let rows = problems(e.db.pool()).await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].1.contains("Radon(Bq/m3)"), "{rows:?}");
+
+        std::fs::write(&file, format!("{HEADER}{}", line(1788220836, "1.0", "425"))).unwrap();
+        fetch(opts(&e, vec![device(&e.root, serial, None)]))
+            .await
+            .unwrap();
+        assert!(problems(e.db.pool()).await.is_empty());
         e.db.close().await;
     }
 
@@ -875,6 +1093,108 @@ mod tests {
         e.db.close().await;
     }
 
+    /// Guards a clock nobody checked: a device's times were wrong for years
+    /// and no row said so. What is doubtful is one row, and it goes when
+    /// the file is put right.
+    #[tokio::test]
+    async fn a_clock_that_cannot_be_trusted_is_a_row_until_it_can() {
+        let e = env().await;
+        std::fs::write(
+            e.root.join("202609_AirVisual_values.txt"),
+            format!("{HEADER}{}", line(1788220836, "1.0", "425")),
+        )
+        .unwrap();
+        fetch(opts(&e, kitchen(&e))).await.unwrap();
+        assert!(problems(e.db.pool()).await.is_empty());
+        assert_eq!(
+            count(
+                e.db.pool(),
+                test_sql!("SELECT COUNT(*) FROM airvisual_clock_changes")
+            )
+            .await,
+            1
+        );
+
+        std::fs::write(
+            e.root.join(CLOCK_HISTORY),
+            r#"{"archive":1,"previous_t":"1730000000","after_t":"1730003600","after_timezone":"Earth/Vulcan"}"#,
+        )
+        .unwrap();
+        let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
+        assert_eq!(s.errors, 1);
+        let rows = problems(e.db.pool()).await;
+        assert_eq!(keys(&rows), ["listing:clock KITCHEN01"]);
+        assert!(rows[0].1.contains("Earth/Vulcan"), "{rows:?}");
+
+        write_clock(&e.root);
+        let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
+        assert_eq!(s.errors, 0);
+        assert!(problems(e.db.pool()).await.is_empty());
+        e.db.close().await;
+    }
+
+    /// Guards the share that came unmounted: its row blamed a missing
+    /// `serial`, and with a serial configured there was no row at all.
+    #[tokio::test]
+    async fn a_share_that_is_not_mounted_says_so() {
+        let e = env().await;
+        let mount = e.root.join("mnt");
+        std::fs::create_dir(&mount).unwrap();
+        std::fs::write(mount.join(".DS_Store"), "").unwrap();
+        let gone = e.root.join("gone");
+        for (path, serial, says) in [
+            (&mount, None, "is empty"),
+            (&mount, Some("KITCHEN01"), "is empty"),
+            (&gone, None, "is missing"),
+            (&gone, Some("KITCHEN01"), "is missing"),
+        ] {
+            let s = fetch(opts(&e, vec![device(path, serial, None)]))
+                .await
+                .unwrap();
+            assert_eq!((s.errors, s.samples), (1, 0), "{path:?} {serial:?}");
+            let rows = problems(e.db.pool()).await;
+            assert_eq!(
+                keys(&rows),
+                [format!("listing:device {}", path.display())],
+                "{path:?} {serial:?}"
+            );
+            assert!(rows[0].1.contains(says), "{rows:?}");
+            assert!(rows[0].1.contains("mounted"), "{rows:?}");
+            assert!(!rows[0].1.contains("serial"), "{rows:?}");
+        }
+
+        write_clock(&mount);
+        std::fs::write(
+            mount.join("202609_AirVisual_values.txt"),
+            format!("{HEADER}{}", line(1788220836, "1.0", "425")),
+        )
+        .unwrap();
+        let s = fetch(opts(&e, vec![device(&mount, Some("KITCHEN01"), None)]))
+            .await
+            .unwrap();
+        assert_eq!((s.errors, s.samples), (0, 1), "mounted again");
+        assert!(problems(e.db.pool()).await.is_empty());
+        e.db.close().await;
+    }
+
+    /// A reading that lands in the future is kept, and said to be impossible.
+    #[tokio::test]
+    async fn a_reading_in_the_future_is_a_row() {
+        let e = env().await;
+        let now_s = jiff::Timestamp::now().as_second();
+        std::fs::write(
+            e.root.join("202609_AirVisual_values.txt"),
+            format!("{HEADER}{}", line(now_s, "1.0", "425")),
+        )
+        .unwrap();
+        let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
+        assert_eq!(s.samples, 1, "the reading is kept");
+        let rows = problems(e.db.pool()).await;
+        assert_eq!(keys(&rows), ["listing:clock KITCHEN01"]);
+        assert!(rows[0].1.contains("in the future"), "{rows:?}");
+        e.db.close().await;
+    }
+
     /// A file that will not parse would not parse next run either: it is
     /// stamped with its problem, not read again until it changes, and the
     /// row goes when it does.
@@ -891,7 +1211,7 @@ mod tests {
         let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
         assert_eq!((s.errors, s.samples), (1, 1), "the other file still landed");
         let rows = problems(e.db.pool()).await;
-        let key = "file:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt";
+        let key = "ingested_files:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt";
         assert_eq!(keys(&rows), [key]);
         assert!(rows[0].1.contains("no Timestamp column"), "{rows:?}");
 
@@ -912,6 +1232,10 @@ mod tests {
 
     /// A folder the walk cannot enter is named, and the rest is read.
     #[tokio::test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+    )]
     async fn an_unreadable_folder_is_a_problem_until_it_reads() {
         use std::os::unix::fs::PermissionsExt;
         let e = env().await;
@@ -927,20 +1251,17 @@ mod tests {
         .unwrap();
         let archive = e.root.join("archive1");
         std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // Root reads a mode-000 folder (CI's container runs as root), so
-        // there is nothing to test there.
-        if std::fs::read_dir(&archive).is_ok() {
-            std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o755)).unwrap();
-            e.db.close().await;
-            return;
-        }
+        assert!(
+            std::fs::read_dir(&archive).is_err(),
+            "this user lists a mode-000 folder"
+        );
         let s = fetch(opts(&e, kitchen(&e))).await;
         std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o755)).unwrap();
         let s = s.unwrap();
         assert_eq!((s.errors, s.samples), (1, 1), "{s:?}");
         let rows = problems(e.db.pool()).await;
         assert_eq!(keys(&rows), ["listing:files KITCHEN01"]);
-        assert!(rows[0].1.starts_with(".: "), "{rows:?}");
+        assert!(rows[0].1.starts_with("archive1: "), "{rows:?}");
 
         let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
         assert_eq!((s.errors, s.samples), (0, 1));
@@ -948,9 +1269,9 @@ mod tests {
         e.db.close().await;
     }
 
-    /// A `latest_config_measurements.json` that will not parse used to
-    /// read as an empty one, and the device row's model, firmware and
-    /// timezone were overwritten with nothing.
+    /// Guards against reading a `latest_config_measurements.json` that
+    /// will not parse as an empty one, which overwrote the device row's
+    /// model, firmware and timezone with nothing.
     #[tokio::test]
     async fn an_unreadable_description_leaves_the_device_row_alone() {
         let e = env().await;
@@ -966,14 +1287,15 @@ mod tests {
         std::fs::write(&json, r#"{"serial_number": "KITCH"#).unwrap();
         let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
         assert_eq!(s.errors, 1);
-        let tz: Option<String> = sqlx::query_scalar("SELECT timezone FROM airvisual_devices")
+        let tz: Option<String> = test_sql!("SELECT timezone FROM airvisual_devices")
+            .query_scalar()
             .fetch_one(e.db.pool())
             .await
             .unwrap();
         assert_eq!(tz.as_deref(), Some("Europe/Zurich"));
         assert_eq!(
             keys(&problems(e.db.pool()).await),
-            ["record:airvisual_files:KITCHEN01/latest_config_measurements.json"]
+            ["airvisual_files:KITCHEN01/latest_config_measurements.json"]
         );
 
         std::fs::write(&json, latest_json("KITCHEN01", "kitchen")).unwrap();
@@ -990,7 +1312,7 @@ mod tests {
         let json = e.root.join(LATEST_JSON);
         std::fs::write(&json, r#"{"serial_number": "KITCH"#).unwrap();
         fetch(opts(&e, kitchen(&e))).await.unwrap();
-        let row = "record:airvisual_files:KITCHEN01/latest_config_measurements.json";
+        let row = "airvisual_files:KITCHEN01/latest_config_measurements.json";
         assert_eq!(keys(&problems(e.db.pool()).await), [row]);
 
         let away = e.root.with_file_name("airvisual-away");
@@ -1027,7 +1349,7 @@ mod tests {
         let rows = problems(e.db.pool()).await;
         assert_eq!(
             keys(&rows),
-            ["file:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt"]
+            ["ingested_files:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt"]
         );
         assert!(rows[0].1.contains("line 3"), "{rows:?}");
 

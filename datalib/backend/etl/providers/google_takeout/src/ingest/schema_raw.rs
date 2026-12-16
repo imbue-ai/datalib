@@ -2,6 +2,7 @@
 
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
+use datalib_sql::{sql, sql_id, Sql};
 use uuid::Uuid;
 
 /// Entity tables. [`full_ddl`] gives each of these, and each of
@@ -30,6 +31,7 @@ pub const EDGE_TABLES: &[&str] = &[
     "chat_attachments",
     "gemini_attachments",
     "voice_attachments",
+    "maps_photo_files",
 ];
 
 /// Per-provider uuidv5 namespace constant. Recipes are kebab-ish
@@ -53,26 +55,51 @@ pub fn ns_id(recipe: &str) -> String {
 #[wire_payload_row(table = "maps_reviews")]
 pub struct MapsReviewRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `maps_saved_places` — one row per "saved place" (starred, wantgo,
 /// list entry, etc.). PK recipe:
-/// `uuidv5(NS, "maps_saved:{ftid_or_cid}:{date}")`.
+/// `uuidv5(NS, "maps_saved:{ftid, else cid, else q= query}:{date}")`.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "maps_saved_places")]
 pub struct MapsSavedPlaceRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
-/// `maps_photos` — one row per photo the user uploaded to a place.
+/// `maps_photos` — one row per photo the user uploaded to a place. Its
+/// media's bytes are a [`MapsPhotoFileRow`]'s.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "maps_photos")]
 pub struct MapsPhotoRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
+}
+
+/// `maps_photo_files` — per-provider CAS edge for a Maps photo's media.
+/// `owner_id` is the photo's row and `name` the media's name in
+/// `Maps/Photos and videos/`, which is also the photo's id; a page links
+/// the media by that key.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "maps_photo_files")]
+pub struct MapsPhotoFileRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
+}
+
+impl MapsPhotoFileRow {
+    pub fn new(photo_id: &str, blake3: Option<&str>) -> Self {
+        use datalib_etl::blob_cas::CasEdgeRow as _;
+        Self {
+            id: Self::pk_recipe(photo_id, photo_id),
+            owner_id: photo_id.to_string(),
+            name: photo_id.to_string(),
+            blake3: blake3.map(str::to_string),
+        }
+    }
 }
 
 // ── YouTube ─────────────────────────────────────────────────────────
@@ -82,14 +109,14 @@ pub struct MapsPhotoRow {
 #[wire_payload_row(table = "youtube_watch_history")]
 pub struct YoutubeWatchRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
     pub video_id: Option<String>,
     pub channel_id: Option<String>,
 }
 
 /// `youtube_subscriptions` — one row per channel the user subscribes
 /// to. PK is the upstream `Channel Id` (`UC…`). Not event-shaped; no
-/// `when_ts`.
+/// `occurred_at`.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "youtube_subscriptions")]
 pub struct YoutubeSubscriptionRow {
@@ -126,7 +153,7 @@ pub struct MyMapsPlacemarkRow {
 pub struct PlayBooksAnnotationRow {
     pub id_and_payload: WirePayload,
     pub file: String,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 // ── Google Chat ─────────────────────────────────────────────────────
@@ -158,20 +185,35 @@ pub struct ChatMessageRow {
     pub id_and_payload: WirePayload,
     pub group_id: String,
     pub sender_email: Option<String>,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `chat_attachments` — per-provider CAS edge for attachments
-/// referenced by chat messages. Owning entity: `message_id`. Ref:
-/// `export_name` (the filename Takeout used to land the bytes
-/// alongside `messages.json`).
+/// referenced by chat messages. `owner_id` is the message's row and
+/// `name` `<message_id>/<export_name>` ([`Self::attachment`]):
+/// the filename Takeout used to land the bytes alongside
+/// `messages.json` repeats across groups, so the message makes it the
+/// file's own, and a page links it by that key.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "chat_attachments")]
 pub struct ChatAttachmentRow {
     pub id: String,
-    pub message_id: String,
-    pub export_name: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
+}
+
+impl ChatAttachmentRow {
+    /// The ref of the file `export_name` names as `message_id` attaches it.
+    pub fn attachment(message_id: &str, export_name: &str) -> String {
+        format!("{message_id}/{export_name}")
+    }
+
+    /// The row id of that edge.
+    pub fn edge_id(message_id: &str, export_name: &str) -> String {
+        use datalib_etl::blob_cas::CasEdgeRow as _;
+        Self::pk_recipe(message_id, &Self::attachment(message_id, export_name))
+    }
 }
 
 // ── Gemini Apps ─────────────────────────────────────────────────────
@@ -181,22 +223,62 @@ pub struct ChatAttachmentRow {
 #[wire_payload_row(table = "gemini_activity")]
 pub struct GeminiActivityRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `gemini_attachments` — per-provider CAS edge for files Gemini
-/// surfaced inline in a cell. Owning entity: `activity_id`. Ref:
-/// `filename` (the sibling file the cell's anchor pointed at).
+/// surfaced inline in a cell. `owner_id` is the cell's row and `name`
+/// `<activity_id>/<filename>` ([`Self::attachment`]): the
+/// sibling file the cell's anchor pointed at, whose name a later export
+/// can give another file, as the activity attaches it.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "gemini_attachments")]
 pub struct GeminiAttachmentRow {
     pub id: String,
-    pub activity_id: String,
-    pub filename: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
+impl GeminiAttachmentRow {
+    /// The ref of the file `filename` names as `activity_id` attaches it.
+    pub fn attachment(activity_id: &str, filename: &str) -> String {
+        format!("{activity_id}/{filename}")
+    }
+
+    /// The row id of that edge.
+    pub fn edge_id(activity_id: &str, filename: &str) -> String {
+        use datalib_etl::blob_cas::CasEdgeRow as _;
+        Self::pk_recipe(activity_id, &Self::attachment(activity_id, filename))
+    }
+}
+
 // ── DDL composition ────────────────────────────────────────────────
+
+/// What a read prunes by: a re-read file's rows (`per_file`), a re-read
+/// group's messages (`google_chat`). Without them each file or group
+/// read walks its whole table.
+pub const SCOPE_INDEXES: &[(&str, &str, &str)] = &[
+    ("chat_messages", "group_id", CHAT_MESSAGES_BY_GROUP),
+    ("maps_saved_lists", "file", MAPS_SAVED_LISTS_BY_FILE),
+    ("my_maps_placemarks", "file", MY_MAPS_PLACEMARKS_BY_FILE),
+    (
+        "play_books_annotations",
+        "file",
+        PLAY_BOOKS_ANNOTATIONS_BY_FILE,
+    ),
+    ("voice_messages", "folder", VOICE_MESSAGES_BY_FOLDER),
+];
+
+pub const CHAT_MESSAGES_BY_GROUP: &str = "chat_messages_by_group";
+pub const MAPS_SAVED_LISTS_BY_FILE: &str = "maps_saved_lists_by_file";
+pub const MY_MAPS_PLACEMARKS_BY_FILE: &str = "my_maps_placemarks_by_file";
+pub const PLAY_BOOKS_ANNOTATIONS_BY_FILE: &str = "play_books_annotations_by_file";
+pub const VOICE_MESSAGES_BY_FOLDER: &str = "voice_messages_by_folder";
+
+fn scope_index_ddl((table, column, index): &(&str, &str, &str)) -> String {
+    format!("CREATE INDEX IF NOT EXISTS {index} ON {table}({column})")
+}
 
 pub fn full_ddl() -> Vec<String> {
     use datalib_etl::blob_cas::CasEdgeRow as _;
@@ -219,9 +301,11 @@ pub fn full_ddl() -> Vec<String> {
     ];
     out.extend(ChatAttachmentRow::all_ddl());
     out.extend(GeminiAttachmentRow::all_ddl());
+    out.extend(MapsPhotoFileRow::all_ddl());
     // Google Voice feed's own tables (entity + CAS edge DDL); the
     // bookkeeping loop below covers its `_bookkeeping` sidecars.
     out.extend(super::google_voice::schema_raw::voice_table_ddl());
+    out.extend(SCOPE_INDEXES.iter().map(scope_index_ddl));
     for table in DATA_TABLES.iter().chain(EDGE_TABLES.iter()) {
         out.push(dr::bookkeeping_ddl_for(table));
     }
@@ -252,7 +336,194 @@ pub const LADDER: &[Migration] = &[
         name: "the Voice files are read again for the calls whose names do not say what they are",
         apply: |conn| Box::pin(read_again(conn, REREAD_V4)),
     },
+    Migration {
+        version: 5,
+        name: "the Voice files are read again: a message's, a bill's and a group's ids hash \
+               with blake3",
+        apply: |conn| Box::pin(read_again(conn, REREAD_V5)),
+    },
+    Migration {
+        version: 6,
+        name: "a Chat or Gemini attachment is keyed by its owner and its name, a Maps \
+               photo's media by its file",
+        apply: |conn| Box::pin(files_keyed(conn)),
+    },
+    Migration {
+        version: 7,
+        name: "a record's own time is occurred_at, and a Maps photo's is RFC 9557",
+        apply: |conn| Box::pin(occurred_at(conn)),
+    },
 ];
+
+/// Rung 7. The tables that kept a record's time as `when_ts`.
+const KEPT_WHEN_TS: [&str; 8] = [
+    "chat_messages",
+    "gemini_activity",
+    "maps_photos",
+    "maps_reviews",
+    "maps_saved_places",
+    "play_books_annotations",
+    "voice_messages",
+    "youtube_watch_history",
+];
+
+/// Rung 7. A Maps photo's Unix seconds become the text
+/// `maps_photos::unix_seconds_as_rfc9557` writes; anything else is kept.
+const MAPS_PHOTO_TIMES: [dr::Statement; 1] = [dr::Statement {
+    what: "writing each Maps photo's Unix time as RFC 9557",
+    sql: "UPDATE maps_photos \
+          SET occurred_at = strftime('%Y-%m-%dT%H:%M:%SZ', CAST(occurred_at AS INTEGER), 'unixepoch') \
+          WHERE occurred_at <> '' AND occurred_at NOT GLOB '*[^0-9]*'",
+}];
+
+async fn occurred_at(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    for table in KEPT_WHEN_TS {
+        dr::rename_columns(conn, table, &[("when_ts", "occurred_at")]).await?;
+    }
+    if dr::table_exists(&mut *conn, "maps_photos").await? {
+        dr::run_statements(conn, &MAPS_PHOTO_TIMES).await?;
+    }
+    Ok(())
+}
+
+async fn files_keyed(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    attachments_keyed_by_owner(conn).await?;
+    maps_photo_media_becomes_an_edge(conn).await
+}
+
+/// A Maps photo kept its media's hash on its own row, so no key named the
+/// media. It moves to `maps_photo_files`, which this creates with its
+/// sidecar rather than leave to the open, whose new table would make
+/// every file of the export be read again.
+async fn maps_photo_media_becomes_an_edge(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use datalib_etl::blob_cas::CasEdgeRow as _;
+    use datalib_etl::bulk::BulkUpsertable as _;
+    if !column_exists(conn, "maps_photos", "blake3").await? {
+        return Ok(());
+    }
+    let mut statements = MapsPhotoFileRow::all_ddl();
+    statements.push(dr::bookkeeping_ddl_for(MapsPhotoFileRow::TABLE));
+    statements.push(
+        "INSERT INTO maps_photo_files (id, owner_id, name, blake3) \
+         SELECT id || '#' || id, id, id, blake3 FROM maps_photos WHERE length(blake3) = 64"
+            .to_string(),
+    );
+    if table_exists(conn, "maps_photos_bookkeeping").await? {
+        statements.push(
+            // Every column but `held_version`, which an older store's
+            // sidecar lacks until the open adds it; this edge is held at no
+            // version.
+            "INSERT INTO maps_photo_files_bookkeeping \
+                    (id, fetched_at_utc, attempt_count, last_attempt_at_utc, last_error, \
+                     volatile_payload, tz_offset) \
+             SELECT b.id || '#' || b.id, b.fetched_at_utc, b.attempt_count, \
+                    b.last_attempt_at_utc, b.last_error, b.volatile_payload, b.tz_offset \
+               FROM maps_photos_bookkeeping b JOIN maps_photos p ON p.id = b.id \
+              WHERE length(p.blake3) = 64"
+                .to_string(),
+        );
+    }
+    statements.push("ALTER TABLE maps_photos DROP COLUMN blake3".to_string());
+    for statement in statements {
+        // Audited: the edge table's own DDL and literals.
+        Sql::dynamic(
+            sql_id!("google_takeout.rung_maps_photo_files"),
+            statement.clone(),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("move maps_photos' media to an edge: {statement}"))?;
+    }
+    Ok(())
+}
+
+/// The two edges whose name was a file name that repeats.
+const OWNER_KEYED: [&str; 2] = ["chat_attachments", "gemini_attachments"];
+
+/// A Chat attachment's ref was its export name, which another group's
+/// file can share, and a Gemini one's its file name, which a later export
+/// can give another file; a key named by either could resolve to another
+/// file's bytes. Each name becomes `<owner>/<name>`
+/// ([`ChatAttachmentRow::attachment`]), with the row id, its sidecar row
+/// and its problem rows moved to the id that makes. The shared ladder has
+/// already named the columns `owner_id` and `name`, so a row is still
+/// to move while its name does not start with its owner.
+async fn attachments_keyed_by_owner(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    let has_problems = table_exists(conn, "problems").await?;
+    for table in OWNER_KEYED {
+        if !table_exists(conn, table).await? {
+            continue;
+        }
+        let new_id = "a.owner_id || '#' || a.owner_id || '/' || a.name";
+        let unmoved = "substr(name, 1, length(owner_id) + 1) != owner_id || '/'";
+        let mut statements = vec![];
+        if table_exists(conn, &format!("{table}_bookkeeping")).await? {
+            statements.push(format!(
+                "UPDATE {table}_bookkeeping \
+                    SET id = (SELECT {new_id} FROM {table} a WHERE a.id = {table}_bookkeeping.id) \
+                  WHERE id IN (SELECT id FROM {table} WHERE {unmoved})"
+            ));
+        }
+        if has_problems {
+            statements.push(format!(
+                "UPDATE problems \
+                    SET scope_key = (SELECT '{table}:' || {new_id} FROM {table} a \
+                                      WHERE '{table}:' || a.id = problems.scope_key) \
+                  WHERE scope_key IN (SELECT '{table}:' || id FROM {table} WHERE {unmoved})"
+            ));
+        }
+        statements.push(format!(
+            "UPDATE {table} \
+                SET name = owner_id || '/' || name, \
+                    id = owner_id || '#' || owner_id || '/' || name \
+              WHERE {unmoved}"
+        ));
+        for statement in statements {
+            // Audited: tables and columns from `OWNER_KEYED`, literals.
+            Sql::dynamic(
+                sql_id!("google_takeout.rung_owner_keyed"),
+                statement.clone(),
+            )
+            .query()
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("key {table} by owner: {statement}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `table` has `column`: a rung changes only the shape it finds.
+async fn column_exists(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    column: &str,
+) -> anyhow::Result<bool> {
+    Ok(sql!(
+        "google_takeout.rung_find_column",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master m, pragma_table_info(m.name) c
+                        WHERE m.type = 'table' AND m.name = ? AND c.name = ?)"
+    )
+    .query_scalar()
+    .bind(table)
+    .bind(column)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
+async fn table_exists(conn: &mut sqlx::SqliteConnection, name: &str) -> anyhow::Result<bool> {
+    Ok(sql!(
+        "google_takeout.rung_find_table",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)"
+    )
+    .query_scalar()
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await?)
+}
 
 /// The feeds whose reader changed what it makes of an unchanged file:
 /// a Maps photo's media, a saved place keyed by its address, entity
@@ -283,23 +554,31 @@ pub const REREAD_V3: &[&str] = &["google_takeout/google_chat"];
 /// were marked read, so only this brings it back.
 pub const REREAD_V4: &[&str] = &["google_takeout/google_voice"];
 
-/// Forget what these feeds' files hashed to, so the next sync reads
-/// them whole, as if new. Which archive parts were read goes too, or an
-/// export kept zipped would never be unpacked for that read.
+/// A Voice message's, bill's and group conversation's ids hash their text
+/// with blake3. The feed deletes what its files no longer hold, so reading
+/// every file writes each under its new id and deletes it under the old.
+pub const REREAD_V5: &[&str] = &["google_takeout/google_voice"];
+
+/// Delete these feeds' stamps from `ingested_files`, so the next sync
+/// reads their files whole, as if new. The `google_takeout/archives`
+/// rows, which archive parts were read, are deleted too, or an export
+/// kept zipped would never be unpacked for that read.
 async fn read_again(conn: &mut sqlx::SqliteConnection, scopes: &[&str]) -> anyhow::Result<()> {
-    let has_cursor: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')",
-    )
+    let has_cursor: bool = sql!("google_takeout.rung_read_again.find_ingested_files", "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')").query_scalar()
     .fetch_one(&mut *conn)
     .await?;
     if !has_cursor {
         return Ok(());
     }
     for scope in scopes.iter().chain([&super::unpack::SCOPE]) {
-        sqlx::query("DELETE FROM ingested_files WHERE scope = ?")
-            .bind(scope)
-            .execute(&mut *conn)
-            .await?;
+        sql!(
+            "google_takeout.rung_read_again.delete_ingested_files",
+            "DELETE FROM ingested_files WHERE scope = ?"
+        )
+        .query()
+        .bind(scope)
+        .execute(&mut *conn)
+        .await?;
     }
     Ok(())
 }
@@ -307,8 +586,8 @@ async fn read_again(conn: &mut sqlx::SqliteConnection, scopes: &[&str]) -> anyho
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl::bulk::BulkUpsertable;
 
+    use datalib_sql::{test_sql_id, Sql};
     #[test]
     fn namespace_is_stable() {
         // Stable bytes-to-bytes: same recipe always hashes to the
@@ -327,6 +606,56 @@ mod tests {
         );
     }
 
+    /// Every file read again prunes its table by `file`, every chat
+    /// group's messages by `group_id` and every Voice folder's messages
+    /// by `folder`: each prune names its index, which must fit the
+    /// column it searches, or `INDEXED BY` walks the index whole.
+    #[tokio::test]
+    async fn a_read_prunes_its_file_or_group_by_index() {
+        use sqlx::Row;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in full_ddl() {
+            Sql::dynamic(test_sql_id!(), sql)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (table, column, index) in SCOPE_INDEXES {
+            let sql = datalib_etl::prune::scope_ids_sql(
+                table,
+                datalib_etl::prune::Scope::by(index, &[(column, "x")]),
+            );
+            // Audited: a table and column of this module's constants.
+            let plan: Vec<String> =
+                Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))
+                    .query()
+                    .bind("x")
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .map(|r| r.get::<String, _>("detail"))
+                    .collect();
+            let (start, end) = (
+                format!("SEARCH {table} USING "),
+                format!("INDEX {index} ({column}=?)"),
+            );
+            assert!(
+                plan.iter()
+                    .any(|d| d.starts_with(&start) && d.ends_with(&end)),
+                "{sql}: {plan:?}"
+            );
+        }
+        pool.close().await;
+    }
+
     #[test]
     fn full_ddl_compiles_every_table() {
         let stmts = full_ddl();
@@ -339,20 +668,5 @@ mod tests {
             );
         }
         assert!(blob.contains("ingested_files"));
-    }
-
-    #[test]
-    fn cas_edge_columns_match_design() {
-        assert_eq!(ChatAttachmentRow::TABLE, "chat_attachments");
-        assert_eq!(GeminiAttachmentRow::TABLE, "gemini_attachments");
-        // TYPED_COLUMNS for a CasEdgeRow are (owning, ref, blake3).
-        assert_eq!(
-            ChatAttachmentRow::TYPED_COLUMNS,
-            &["message_id", "export_name", "blake3"]
-        );
-        assert_eq!(
-            GeminiAttachmentRow::TYPED_COLUMNS,
-            &["activity_id", "filename", "blake3"]
-        );
     }
 }

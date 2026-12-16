@@ -1,4 +1,4 @@
-//! Program-A `DataProcessor` for the `lightroom` source.
+//! The download `DataProcessor` for the `lightroom` source.
 
 use std::path::PathBuf;
 
@@ -11,7 +11,7 @@ use datalib_etl_lightroom_config::LightroomConfig;
 
 use datalib_etl_files::fingerprint_cache::{self, FingerprintCache};
 
-use crate::ingest::{self, sync, MirrorOptions};
+use crate::ingest::{sync, MirrorOptions};
 
 /// The engine's options for this config. `source_path` is the catalog,
 /// else the backups folder, which the engine never reads itself: each
@@ -31,12 +31,13 @@ pub fn mirror_options(config: &LightroomConfig) -> Result<MirrorOptions> {
         stable_key_columns: config.stable_key_columns.clone(),
         primary_keys: config.primary_keys.clone(),
         gc: config.gc,
+        indexes: crate::schema_raw::CATALOG_INDEXES,
         ..MirrorOptions::new(source_path)
     })
 }
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
-    let pool = ingest::mirror::open_mirror(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
+    let pool = crate::schema_raw::open(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
     pool.close().await;
     Ok(())
 }
@@ -56,8 +57,7 @@ pub fn plan_ingest(
 }
 
 /// The mirror processor. Owns its doltlite store end to end (open,
-/// register the interrupt hook, mirror, commit + close via
-/// `run_store`).
+/// mirror, commit + close via `run_store`).
 struct LightroomIngest {
     id: String,
     raw_path: PathBuf,
@@ -74,7 +74,7 @@ impl DataProcessor for LightroomIngest {
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let entity_db = raw_layout::entities_db(&self.raw_path);
-        let pool = ingest::mirror::open_mirror(&entity_db).await?;
+        let pool = crate::schema_raw::open(&entity_db).await?;
         ctx.run_store(pool.clone(), None, |_| async {
             let cache = FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?;
             let run = sync::run(
@@ -87,6 +87,7 @@ impl DataProcessor for LightroomIngest {
                 &self.options,
                 ctx.progress,
                 &ctx.control.stop,
+                &ctx.run_now()?,
                 ctx.name,
             )
             .await?;

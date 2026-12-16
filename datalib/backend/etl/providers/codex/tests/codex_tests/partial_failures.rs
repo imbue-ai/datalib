@@ -9,6 +9,7 @@ use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_codex::ingest::{db_path_for, fetch, FetchOptions, FetchSummary, RawDb};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_sql::test_sql;
 
 fn fixture_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CODEX_FIXTURE_DIR") {
@@ -63,12 +64,14 @@ impl Env {
             cache: self.cache.clone(),
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
     }
 
     async fn problems(&self) -> Vec<(String, String)> {
-        sqlx::query_as("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(self.db.pool())
             .await
             .unwrap()
@@ -102,7 +105,8 @@ async fn a_missing_sessions_folder_fails_only_a_first_run() {
     let s = env.fetch().await.unwrap();
     assert_eq!(s.files, 0);
     assert_eq!(env.problem_keys().await, ["listing:codex/sessions"]);
-    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts")
+    let stored: i64 = test_sql!("SELECT COUNT(*) FROM transcripts")
+        .query_scalar()
         .fetch_one(env.db.pool())
         .await
         .unwrap();
@@ -113,9 +117,8 @@ async fn a_missing_sessions_folder_fails_only_a_first_run() {
     assert_eq!(env.problem_keys().await, Vec::<String>::new());
 }
 
-/// An entry the walk could not read, a bad line inside a rollout, and a
-/// rollout that could not be opened each leave a row, and each row
-/// clears when the thing is read cleanly.
+/// An entry the walk could not read and a bad line inside a rollout each
+/// leave a row, and each row clears when the thing is read cleanly.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
     let env = Env::new().await;
@@ -132,7 +135,10 @@ async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
         [
-            format!("file:codex/sessions:{}", &BAD_ROLLOUT["sessions/".len()..]),
+            format!(
+                "ingested_files:codex/sessions:{}",
+                &BAD_ROLLOUT["sessions/".len()..]
+            ),
             "listing:codex/sessions".to_string(),
         ],
         "the fixture's own non-JSON line is its last, so it is not a row"
@@ -151,27 +157,41 @@ async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
     std::fs::write(&bad, format!("{meta}\n{meta}\n")).unwrap();
     env.fetch().await.unwrap();
     assert_eq!(env.problem_keys().await, Vec::<String>::new());
+}
 
-    // A rollout this source must read again — its stamp forgotten — but
-    // cannot open. The host cache is made to vouch for its bytes, so the
-    // walk itself does not open it.
+/// A rollout that could not be opened leaves a row, which stands while
+/// its folder will not list and clears once the rollout reads.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
+async fn a_rollout_that_will_not_open_is_a_row_until_it_reads() {
+    let env = Env::new().await;
+    copy_tree(&fixture_dir(), &env.home);
+    env.fetch().await.unwrap();
+    assert_eq!(env.problem_keys().await, Vec::<String>::new());
+
+    // A rollout this source must read again — its `ingested_files` row
+    // deleted — but cannot open. The host cache is made to vouch for its
+    // bytes, so the walk itself does not open it.
     let victim =
         "2364/04/13/rollout-2364-04-13T09-15-00-72fb0cda-0eb6-754e-8bfd-a7dcc8d6c8f4.jsonl";
-    sqlx::query("DELETE FROM ingested_files WHERE rel_path = ?")
+    test_sql!("DELETE FROM ingested_files WHERE rel_path = ?")
+        .query()
         .bind(victim)
         .execute(env.db.pool())
         .await
         .unwrap();
     let path = env.home.join("sessions").join(victim);
     set_mode(&path, 0o000);
-    if std::fs::read(&path).is_ok() {
-        // Root reads through any mode; CI's container runs as root.
-        set_mode(&path, 0o644);
-        return;
-    }
+    assert!(
+        std::fs::read(&path).is_err(),
+        "this user reads a mode-000 file"
+    );
     env.cache.restamp_for_test(&path).await.unwrap();
     let s = env.fetch().await.unwrap();
-    let row = format!("record:transcripts:sessions/{victim}");
+    let row = format!("transcripts:sessions/{victim}");
     assert_eq!(s.unreadable, 1);
     assert_eq!(env.problem_keys().await, std::slice::from_ref(&row));
 
@@ -209,7 +229,8 @@ async fn a_gone_rollout_takes_its_file_row_with_it() {
     std::fs::remove_file(&bad).unwrap();
     env.fetch().await.unwrap();
     assert_eq!(env.problem_keys().await, Vec::<String>::new());
-    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE id = 'bad-thread'")
+    let kept: i64 = test_sql!("SELECT COUNT(*) FROM transcripts WHERE id = 'bad-thread'")
+        .query_scalar()
         .fetch_one(env.db.pool())
         .await
         .unwrap();

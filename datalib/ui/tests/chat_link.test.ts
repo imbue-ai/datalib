@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { chatUuidFromHref, linkFromClick, rewriteIdButtonsForCopy } from "../src/cards/chatLink";
+import {
+  finishFrameClick,
+  linkFromClick,
+  linkOfButton,
+  rewriteLinkButtonsForCopy,
+} from "../src/cards/chatLink";
 import { copyWithHandles } from "../src/cards/contacts";
+import { takeHow } from "../src/cards/openHow";
 
 // Forge a MouseEvent-shaped object whose `target` is an `<a>` carrying
 // the given href (or an arbitrary descendant of it). jsdom's
@@ -42,17 +48,16 @@ function clickOn(
 
 describe("linkFromClick", () => {
   it("names the link as written, resolved, and how it was clicked", () => {
-    const link = linkFromClick(clickOn("/chat/abc-123"));
+    const link = linkFromClick(clickOn("datalib:node/abc-123"));
     expect(link).toEqual({
-      href: "/chat/abc-123",
-      resolved: new URL("/chat/abc-123", document.baseURI).href,
+      href: "datalib:node/abc-123",
+      resolved: "datalib:node/abc-123",
       browserClick: false,
     });
-    expect(chatUuidFromHref(link!.href)).toBe("abc-123");
   });
 
   it("walks up to find an ancestor <a>", () => {
-    expect(linkFromClick(clickOn("/chat/u2", {}, true))?.href).toBe("/chat/u2");
+    expect(linkFromClick(clickOn("datalib:node/u2", {}, true))?.href).toBe("datalib:node/u2");
   });
 
   it("is null when the click isn't on a link with an href", () => {
@@ -62,61 +67,135 @@ describe("linkFromClick", () => {
     expect(linkFromClick({ target: null } as unknown as MouseEvent)).toBeNull();
   });
 
-  it("leaves a same-page anchor to the body, but not a hash /chat/ link", () => {
+  it("leaves a same-page anchor to the body", () => {
     expect(linkFromClick(clickOn("#section-2"))).toBeNull();
-    expect(linkFromClick(clickOn("#/chat/xyz-789"))?.href).toBe("#/chat/xyz-789");
   });
 
   it("keeps an off-site link, for the card to send to the browser", () => {
     expect(linkFromClick(clickOn("https://example.com/x"))?.resolved).toBe("https://example.com/x");
   });
 
-  it("says when a modifier or non-primary button asked for a new tab", () => {
-    for (const opts of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
-      expect(linkFromClick(clickOn("/chat/u4", opts))?.browserClick).toBe(true);
+  /** A modifier is the app's (a tab of its own, or beside the view), so
+   *  the click is noted for the open it asks for; a button other than the
+   *  first stays the browser's. */
+  it("leaves the browser only a click of another button, and notes how a modifier asked", () => {
+    expect(linkFromClick(clickOn("datalib:node/u4", { button: 1 }))?.browserClick).toBe(true);
+    const asked: [MouseEventInit, string][] = [
+      [{ metaKey: true }, "tab"],
+      [{ ctrlKey: true, shiftKey: true }, "front"],
+      [{ altKey: true }, "beside"],
+      [{}, "here"],
+    ];
+    for (const [opts, how] of asked) {
+      expect(linkFromClick(clickOn("datalib:node/u4", opts))?.browserClick).toBe(false);
+      expect(takeHow()).toBe(how);
     }
   });
 });
 
-describe("chatUuidFromHref", () => {
-  it("accepts the three shapes renderers emit", () => {
-    expect(chatUuidFromHref("/chat/abc")).toBe("abc");
-    expect(chatUuidFromHref("#/chat/abc")).toBe("abc");
-    expect(chatUuidFromHref("/#/chat/abc?x=1")).toBe("abc");
+/// The frame's last listener: a click the app did not take is cancelled,
+/// so no kind of link in a body follows itself, whatever the sanitizer
+/// let through (`ChatBody.ce.vue`).
+describe("finishFrameClick", () => {
+  /** Whether a click on the element `pick` finds in `html` keeps the
+   *  browser's own action after the frame's last listener. */
+  function keptAfterClick(html: string, pick: string, init: MouseEventInit = {}): boolean {
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    document.body.append(root);
+    document.addEventListener("click", finishFrameClick);
+    document.addEventListener("auxclick", finishFrameClick);
+    try {
+      const ev = new MouseEvent(init.button === 1 ? "auxclick" : "click", {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      });
+      root.querySelector(pick)!.dispatchEvent(ev);
+      return !ev.defaultPrevented;
+    } finally {
+      document.removeEventListener("click", finishFrameClick);
+      document.removeEventListener("auxclick", finishFrameClick);
+      root.remove();
+    }
+  }
+
+  it("cancels every kind of link, plain click or not", () => {
+    const area = `<map name="m"><area id="t" shape="rect" coords="0,0,9,9" href="https://x.example/" target="_top"></map>`;
+    const svg = `<svg><a xlink:href="https://x.example/" target="_top"><text id="t">s</text></a></svg>`;
+    const math = `<math><mi id="t" href="https://x.example/">x</mi></math>`;
+    const anchor = `<a href="https://x.example/" target="_top"><span id="t">a</span></a>`;
+    for (const html of [area, svg, math, anchor]) {
+      expect(keptAfterClick(html, "#t"), html).toBe(false);
+      expect(keptAfterClick(html, "#t", { metaKey: true }), html).toBe(false);
+      expect(keptAfterClick(html, "#t", { button: 1 }), html).toBe(false);
+    }
   });
-  it("ignores a card stack and an off-site link", () => {
-    expect(chatUuidFromHref("/gridView()/documentView(%22abc%22)")).toBeNull();
-    expect(chatUuidFromHref("https://claude.ai/chat/abc")).toBeNull();
+
+  it("keeps a summary opening its details, and a media element's controls", () => {
+    expect(
+      keptAfterClick(`<details><summary><b id="t">3 tool calls</b></summary></details>`, "#t"),
+    ).toBe(true);
+    expect(keptAfterClick(`<video id="t" controls></video>`, "#t")).toBe(true);
+    expect(keptAfterClick(`<audio id="t" controls></audio>`, "#t")).toBe(true);
+  });
+
+  it("does not keep a link that sits in a summary", () => {
+    expect(
+      keptAfterClick(
+        `<details><summary><a id="t" href="https://x.example/">x</a></summary></details>`,
+        "#t",
+      ),
+    ).toBe(false);
+  });
+
+  it("scrolls a same-page anchor itself rather than let the frame navigate", () => {
+    expect(keptAfterClick(`<a id="t" href="#fn-1">1</a><p id="fn-1">note</p>`, "#t")).toBe(false);
   });
 });
 
-describe("rewriteIdButtonsForCopy", () => {
-  /** A selection copied across a 🆔 keeps the 🆔 and its uuid, as a
-   *  `datalib://` link to its section, or to the document for the page
+describe("linkOfButton", () => {
+  /** A message's 🔗 copies a link to the message's own node; the page
+   *  title's, to the page's. Either carries the page's title. */
+  it("names the message or the page by its node", () => {
+    const btn = (uuid: string) => {
+      const b = document.createElement("button");
+      b.dataset.uuid = uuid;
+      return b;
+    };
+    expect(linkOfButton(btn("sec-2"))).toBe("datalib:node/sec-2");
+    expect(linkOfButton(btn("doc-1"))).toBe("datalib:node/doc-1");
+    expect(linkOfButton(btn("sec-2"), "Ten Forward")).toBe("datalib:node/Ten-Forward-sec-2");
+  });
+});
+
+describe("rewriteLinkButtonsForCopy", () => {
+  /** A selection copied across a 🔗 keeps the 🔗 and its uuid, as a
+   *  `datalib:node/` link to its message, or to the page for the page
    *  title's. */
-  it("turns each copied 🆔 button into a link to what it names", () => {
+  it("turns each copied 🔗 button into the link it copies", () => {
     const root = document.createElement("div");
     root.innerHTML =
-      `<h1 data-page-title-uuid="doc-1">Title <button type="button" class="copy-uuid" data-uuid="doc-1">🆔</button></h1>` +
-      `<div data-section-uuid="sec-2"><button type="button" class="copy-uuid" data-uuid="sec-2">🆔</button> hello</div>`;
-    expect(rewriteIdButtonsForCopy(root, "doc-1")).toBe(true);
+      `<h1 data-page-title-uuid="doc-1">Title <button type="button" class="copy-link" data-uuid="doc-1">🔗</button></h1>` +
+      `<div data-section-uuid="sec-2"><button type="button" class="copy-link" data-uuid="sec-2">✓</button> hello</div>`;
+    expect(rewriteLinkButtonsForCopy(root)).toBe(true);
     expect(root.querySelector("button")).toBeNull();
     const links = Array.from(root.querySelectorAll("a"), (a) => [
       a.getAttribute("href"),
       a.textContent,
     ]);
     expect(links).toEqual([
-      ["datalib:doc/doc-1", "🆔 doc-1"],
-      ["datalib:doc/doc-1#sec-2", "🆔 sec-2"],
+      ["datalib:node/doc-1", "🔗 doc-1"],
+      ["datalib:node/sec-2", "🔗 sec-2"],
     ]);
-    expect(rewriteIdButtonsForCopy(root, "doc-1")).toBe(false);
+    expect(rewriteLinkButtonsForCopy(root)).toBe(false);
   });
 
   /** The copy hook carries the rewrite to the clipboard's HTML, for a
    *  selection with no contact chip in it as much as one with. */
-  it("puts the 🆔 link in a copied selection's html", () => {
+  it("puts the 🔗 link in a copied selection's html", () => {
     const root = document.createElement("div");
-    root.innerHTML = `<p data-section-uuid="sec-2">hello <button type="button" class="copy-uuid" data-uuid="sec-2">🆔</button> there</p>`;
+    root.innerHTML = `<p data-section-uuid="sec-2">hello <button type="button" class="copy-link" data-uuid="sec-2">🔗</button> there</p>`;
     document.body.append(root);
     const range = document.createRange();
     range.selectNodeContents(root);
@@ -129,11 +208,11 @@ describe("rewriteIdButtonsForCopy", () => {
       clipboardData: { setData: (type: string, value: string) => (data[type] = value) },
       preventDefault: () => (prevented = true),
     } as unknown as ClipboardEvent;
-    copyWithHandles(ev, root, (f) => rewriteIdButtonsForCopy(f, "doc-1"));
+    copyWithHandles(ev, root, (f) => rewriteLinkButtonsForCopy(f));
     root.remove();
 
     expect(prevented).toBe(true);
-    expect(data["text/html"]).toContain('<a href="datalib:doc/doc-1#sec-2">🆔 sec-2</a>');
+    expect(data["text/html"]).toContain('<a href="datalib:node/sec-2">🔗 sec-2</a>');
     expect(data["text/html"]).not.toContain("<button");
   });
 });

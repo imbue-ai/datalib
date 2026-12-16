@@ -1,26 +1,24 @@
-//! The `embedding_map` function end to end, the real binary over the qmd
-//! index the TNG fixture builds: a first run lays every embedded
+//! The `embedding_map` function end to end, the real binary over the
+//! search index the TNG fixture builds: a first run lays every embedded
 //! document out afresh, a second starts from the first, and a reset
 //! deletes the map so the next run starts over.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-const STEP: &str = "unified_document_index/embedding_map";
+const STEP: &str = "unified_grid_and_search_index/embedding_map";
 
 fn materialize(root: &Path) {
-    let tar = std::env::var_os("QMD_INDEX_TAR").expect("QMD_INDEX_TAR");
-    std::fs::create_dir_all(root).unwrap();
-    let status = Command::new("tar")
-        .arg("-xf")
-        .arg(tar)
-        .arg("-C")
-        .arg(root)
-        .arg("--strip-components=1")
-        .status()
-        .expect("spawn tar");
-    assert!(status.success(), "extracting the qmd index: {status}");
+    let from = |var: &str| PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("{var}")));
+    let grid = datalib_runtime::layout::grid_index_db(root);
+    std::fs::create_dir_all(grid.parent().unwrap()).unwrap();
+    std::fs::write(&grid, std::fs::read(from("SEARCH_INDEX_GRID")).unwrap()).unwrap();
+    datalib_search_index::vector_file::copy_cache(
+        &from("SEARCH_INDEX_CACHE"),
+        &datalib_runtime::layout::inference_cache_db(root),
+    )
+    .unwrap();
 }
 
 /// Run the step and return its outcome line.
@@ -28,17 +26,13 @@ fn run(root: &Path, reset: bool) -> Value {
     let bin = std::env::var_os("DATALIB_STEP_BIN").expect("DATALIB_STEP_BIN");
     let mut cmd = Command::new(bin);
     cmd.env("DATALIB_DAG_STEP", STEP)
-        .env("DATALIB_DAG_GROUP", "unified_document_index")
-        .env("DATALIB_DAG_FUNCTION", "embedding_map")
-        .env(
-            "DATALIB_DAG_INPUTS",
-            r#"["unified_document_index/qmd_aggregator"]"#,
-        )
+        .args(["run", "embedding_map"])
+        .env("DATALIB_DAG_INPUTS", r#"["slack/embed"]"#)
         .env("DATALIB_DAG_DATA_ROOT", root)
         .env("DATALIB_DAG_NOW", "2026-09-25T00:00:00+00:00")
         .stdin(Stdio::null());
     if reset {
-        cmd.args(["--reset", "store"]);
+        cmd.arg("--reset");
     }
     let out = cmd.output().expect("spawn datalib-step");
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -56,7 +50,7 @@ fn run(root: &Path, reset: bool) -> Value {
 }
 
 fn map(root: &Path) -> Option<Value> {
-    let path = root.join("unified_document_index/embedding_map/embedding_map.json");
+    let path = root.join("unified_grid_and_search_index/embedding_map/embedding_map.json");
     std::fs::read(path)
         .ok()
         .map(|b| serde_json::from_slice(&b).expect("the map parses"))
@@ -80,10 +74,7 @@ fn a_map_is_laid_out_then_kept_then_reset() {
     assert_eq!(first["seed"]["kept"], 0);
     assert_eq!(first["unembedded"], 0);
     for p in first["points"].as_array().unwrap() {
-        assert!(
-            p["path"].as_str().unwrap().contains("/render_markdown/"),
-            "{p}"
-        );
+        assert!(!p["document"].as_str().unwrap().is_empty(), "{p}");
         assert!(p["x"].as_f64().unwrap().is_finite());
     }
 

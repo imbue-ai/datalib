@@ -1,13 +1,10 @@
 //! Turn a whole YoLink raw store into one markdown page plus its plots,
 //! through the sensor page every time-series source shares.
 
-use std::fmt::Write as _;
-use std::path::Path;
-
 use anyhow::Result;
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
-use datalib_etl_render::html::escape_md_inline;
+use datalib_etl_render::blocks::{facts, heading, text as plain, Block};
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_timeseries_render::page::{Device, Page, PageProfile};
 use datalib_etl_timeseries_render::text::{stamp, thousands};
 use datalib_id::IdNamespace;
@@ -32,11 +29,11 @@ pub const PROFILE: PageProfile = PageProfile {
     decimals: 3,
     metrics: METRICS,
     quantities: QUANTITIES,
-    no_devices: "*(no devices configured)*",
+    no_devices: "(no devices configured)",
     // Device secrets stay out of the document on purpose — say so, so
     // nobody "fixes" the omission later.
     devices_preamble: Some(
-        "Per-device read credentials (`family_device_id`, `device_udid`) are \
+        "Per-device read credentials (family_device_id, device_udid) are \
          deliberately omitted: the pair grants access to that device's entire \
          history.",
     ),
@@ -46,7 +43,7 @@ pub const PROFILE: PageProfile = PageProfile {
     render_version: RENDER_VERSION,
 };
 
-/// The page's `markdown_uuid`, keyed by the source id: there is nothing
+/// The page's `document_uuid`, keyed by the source id: there is nothing
 /// upstream behind it.
 pub fn document_uuid(source_id: &str) -> String {
     PROFILE.document_uuid(source_id)
@@ -62,10 +59,9 @@ pub fn device_uuid(source_id: &str, device: &str) -> String {
 
 pub fn render_all(
     parsed: &ParsedYolink,
-    root: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
     let page = Page {
         head: parsed.head.as_deref(),
@@ -77,7 +73,6 @@ pub fn render_all(
     datalib_etl_timeseries_render::page::render_all(
         &PROFILE,
         &page,
-        root,
         source_id,
         progress,
         on_doc_complete,
@@ -85,15 +80,14 @@ pub fn render_all(
 }
 
 fn device(dev: &super::parse::DeviceRow) -> Device {
-    let facts = format!(
-        "{} · configured from {}{}",
-        escape_md_inline(&dev.kind),
+    let mut facts = vec![
+        plain(format!("{} · configured from ", dev.kind)),
         stamp(dev.start_ms),
-        match dev.last_ts_ms.map(stamp) {
-            Some(t) => format!(" · last reading {t}"),
-            None => " · no readings fetched yet".to_string(),
-        },
-    );
+    ];
+    match dev.last_ts_ms {
+        Some(t) => facts.extend([plain(" · last reading "), stamp(t)]),
+        None => facts.push(plain(" · no readings fetched yet")),
+    }
     Device {
         key: dev.name.clone(),
         name: dev.name.clone(),
@@ -105,18 +99,18 @@ fn device(dev: &super::parse::DeviceRow) -> Device {
 
 /// The store's own provenance — the doltlite HEAD hash and the commit
 /// log — is deliberately NOT rendered here, only the counts.
-fn store_section(parsed: &ParsedYolink) -> String {
-    let mut out = String::new();
-    out.push_str("## Store\n\n");
-    out.push_str("| | |\n| --- | --- |\n");
-    let _ = writeln!(out, "| Readings | {} |", thousands(parsed.reading_count));
-    let _ = writeln!(
-        out,
-        "| Readings with a recorded fetch error | {} |",
-        thousands(parsed.reading_errors)
-    );
-    out.push('\n');
-    out
+fn store_section(parsed: &ParsedYolink) -> Vec<Block> {
+    let count = |n: i64| vec![plain(thousands(n))];
+    vec![
+        heading(2, "Store"),
+        facts([
+            ("Readings", count(parsed.reading_count)),
+            (
+                "Readings with a recorded fetch error",
+                count(parsed.reading_errors),
+            ),
+        ]),
+    ]
 }
 
 #[cfg(test)]
@@ -133,12 +127,10 @@ mod tests {
             last_ts_ms: None,
             family_device_id: "secret".into(),
         };
+        let facts = datalib_etl_render::blocks::inline(&device(&dev).facts);
         assert!(
-            device(&dev)
-                .facts
-                .starts_with("&lt;script&gt;x&lt;/script&gt; &amp; co · "),
-            "{}",
-            device(&dev).facts
+            facts.starts_with("&lt;script&gt;x&lt;/script&gt; &amp; co · "),
+            "{facts}"
         );
     }
 

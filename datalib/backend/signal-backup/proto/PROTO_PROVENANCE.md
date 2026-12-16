@@ -39,13 +39,13 @@ for f in Backup.proto LocalArchive.proto; do
     -o "$work/$(echo $f | sed 's/Backup/backup/; s/LocalArchive/local_archive/')"
 done
 protoc -I "$work" --descriptor_set_out="$work/upstream.pb" "$work"/*.proto
-python3 tools/proto_from_descriptor.py "$work/upstream.pb" datalib/backend/signal-backup/proto \
+uv run python tools/proto_from_descriptor.py "$work/upstream.pb" datalib/backend/signal-backup/proto \
   signal.backup.BackupInfo signal.backup.Frame \
   signal.backup.local.Metadata signal.backup.local.FilesFrame
 ```
 
 `protoc` is the one Bazel already fetched:
-`$(bazelisk info output_base)/external/toolchains_protoc++protoc+toolchains_protoc_hub.<os_arch>/bin/protoc`
+`$(bazelisk info output_base)/external/protobuf++protoc+prebuilt_protoc.<os_arch>/bin/protoc`
 (`<os_arch>` is e.g. `osx_aarch_64` or `linux_x86_64`).
 The upstream download is an input to the generator and must not be
 committed. Then `bazelisk test //datalib/backend/signal-backup/... //datalib/backend/etl/providers/signal/...`.

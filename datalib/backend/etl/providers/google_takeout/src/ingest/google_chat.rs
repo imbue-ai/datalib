@@ -1,27 +1,29 @@
 //! `Google Chat/` walker.
 
 use datalib_etl::prune;
-use datalib_etl_files::fsscan;
+use datalib_etl_files::file_changes_scan;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_checkpoint;
 use datalib_problems::{Problem, Reason};
-use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
 use super::attachment_path;
 use super::db::RawDb;
-use super::schema_raw::{ChatAttachmentRow, ChatGroupRow, ChatMessageRow, ChatUserRow};
+use super::schema_raw::{
+    ChatAttachmentRow, ChatGroupRow, ChatMessageRow, ChatUserRow, CHAT_MESSAGES_BY_GROUP,
+};
 use super::time as time_parser;
 use datalib_etl::doltlite_raw::WirePayload;
+use datalib_sql::sql;
 
 const SCOPE: &str = "google_takeout/google_chat";
 
@@ -41,7 +43,7 @@ pub struct ChatSummary {
 
 /// The name of the directory a scanned file sits in — a Chat user id
 /// or group id, which is how the export names them.
-fn parent_dir_name(f: &fsscan::ScannedFile) -> Option<String> {
+fn parent_dir_name(f: &file_changes_scan::ListedFile) -> Option<String> {
     let name = f
         .path
         .parent()?
@@ -51,24 +53,37 @@ fn parent_dir_name(f: &fsscan::ScannedFile) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-fn read_json(f: &fsscan::ScannedFile) -> Result<Value> {
-    let bytes = std::fs::read(&f.path).with_context(|| format!("read {}", f.path.display()))?;
-    serde_json::from_slice(&bytes).with_context(|| format!("parse {}", f.path.display()))
+fn parse_json(file: &file_changes_scan::ReadFile) -> Result<Value> {
+    let path = file.file.path.display();
+    serde_json::from_slice(&file.bytes).with_context(|| format!("parse {path}"))
+}
+
+/// A file's bytes and what they hold: `None` when they are what the cursor
+/// says, `Err` when they would not read or parse.
+async fn read_json<'a>(
+    changes: &file_changes_scan::ListingChanges<'a>,
+    f: &'a file_changes_scan::ListedFile,
+) -> Result<Option<(file_changes_scan::ScannedFile, Value)>> {
+    let Some(file) = changes.read_if_changed_by_path(f).await? else {
+        return Ok(None);
+    };
+    let value = parse_json(&file)?;
+    Ok(Some((file.file, value)))
 }
 
 pub async fn ingest(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Listing,
     progress: &Progress,
     found: &RunProblems,
 ) -> Result<ChatSummary> {
     let prev = file_checkpoint::load_cursor(db.pool(), SCOPE).await?;
-    let changes = scan.changes_since(&prev);
+    let changes = scan.changes_since(&prev, |rel| chat_file(rel).is_some());
     let mut summary = ChatSummary::default();
     // A file that will not read or parse is left unstamped, so the next
     // run reads it again and its row is re-reported until it reads.
     let mut skipped: Vec<SkippedRecord> = Vec::new();
-    let mut unread = |f: &fsscan::ScannedFile, e: anyhow::Error| {
+    let mut unread = |f: &file_changes_scan::ListedFile, e: anyhow::Error| {
         skipped.push(SkippedRecord {
             entry: f.rel.clone(),
             problem: Problem::record(
@@ -80,19 +95,18 @@ pub async fn ingest(
 
     // ── Users ──────────────────────────────────────────────────────
     let mut user_rows: Vec<ChatUserRow> = Vec::new();
-    let mut user_files: Vec<&fsscan::ScannedFile> = Vec::new();
-    for f in changes
-        .needs_reading_by_path()
-        .filter(|f| fsscan::is_under(&f.rel, "Google Chat/Users"))
+    let mut user_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    for &f in changes
+        .to_read()
+        .iter()
+        .filter(|f| file_changes_scan::is_under(&f.rel, "Google Chat/Users"))
     {
-        if f.path.file_name().and_then(|s| s.to_str()) != Some("user_info.json") {
-            continue;
-        }
         let Some(dir_name) = parent_dir_name(f) else {
             continue;
         };
-        let payload = match read_json(f) {
-            Ok(payload) => payload,
+        let (file, payload) = match read_json(&changes, f).await {
+            Ok(Some(read)) => read,
+            Ok(None) => continue,
             Err(e) => {
                 unread(f, e);
                 continue;
@@ -104,14 +118,14 @@ pub async fn ingest(
                 payload: payload.to_string(),
             },
         });
-        user_files.push(f);
+        user_files.push(file);
     }
 
     // ── Groups + messages ──────────────────────────────────────────
     let mut group_rows: Vec<ChatGroupRow> = Vec::new();
-    let mut group_files: Vec<&fsscan::ScannedFile> = Vec::new();
+    let mut group_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
     let mut message_rows: Vec<ChatMessageRow> = Vec::new();
-    let mut messages_files: Vec<&fsscan::ScannedFile> = Vec::new();
+    let mut messages_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
     let mut acc = CasEdgeAccumulator::new();
     let mut n_attachments: usize = 0;
     // A group's `messages.json` is all of its messages: what a re-read one
@@ -123,9 +137,10 @@ pub async fn ingest(
     // A group is a directory holding `group_info.json` and
     // `messages.json`. Both are just changed files in the scan, so
     // dispatch on which one this is rather than walking the tree.
-    for f in changes
-        .needs_reading_by_path()
-        .filter(|f| fsscan::is_under(&f.rel, "Google Chat/Groups"))
+    for &f in changes
+        .to_read()
+        .iter()
+        .filter(|f| file_changes_scan::is_under(&f.rel, "Google Chat/Groups"))
     {
         let Some(dir_name) = parent_dir_name(f) else {
             continue;
@@ -135,8 +150,9 @@ pub async fn ingest(
         };
         match f.path.file_name().and_then(|s| s.to_str()) {
             Some("group_info.json") => {
-                let payload = match read_json(f) {
-                    Ok(payload) => payload,
+                let (file, payload) = match read_json(&changes, f).await {
+                    Ok(Some(read)) => read,
+                    Ok(None) => continue,
                     Err(e) => {
                         unread(f, e);
                         continue;
@@ -148,11 +164,12 @@ pub async fn ingest(
                         payload: payload.to_string(),
                     },
                 });
-                group_files.push(f);
+                group_files.push(file);
             }
             Some("messages.json") => {
-                let parsed = match read_json(f) {
-                    Ok(parsed) => parsed,
+                let (file, parsed) = match read_json(&changes, f).await {
+                    Ok(Some(read)) => read,
+                    Ok(None) => continue,
                     Err(e) => {
                         unread(f, e);
                         continue;
@@ -184,7 +201,7 @@ pub async fn ingest(
                     message_rows.push(row);
                 }
                 reread_groups.insert(dir_name);
-                messages_files.push(f);
+                messages_files.push(file);
             }
             _ => {}
         }
@@ -202,27 +219,30 @@ pub async fn ingest(
     // The attachments land before the files that name them are stamped:
     // a flush that fails leaves the files to be read again.
     let blobs_stored = acc.fetched_len();
-    acc.flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
-        ChatAttachmentRow {
+    acc.flush(
+        db.pool(),
+        db.cas(),
+        found.now(),
+        |owning, ref_id, blake3| ChatAttachmentRow {
             id: ChatAttachmentRow::pk_recipe(owning, ref_id),
-            message_id: owning.to_string(),
-            export_name: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
-        }
-    })
+        },
+    )
     .await?;
 
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin google_chat tx")?;
-    bulk_upsert_in_tx(&mut tx, &group_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &user_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &message_rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &group_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &user_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &message_rows, now).await?;
     for f in user_files
         .iter()
         .chain(group_files.iter())
         .chain(messages_files.iter())
     {
-        file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
     }
     // What the re-read files dropped and what the gone files held go in the
     // transaction that stamps the files: a stamp without its prune would
@@ -244,7 +264,7 @@ pub async fn ingest(
         .iter()
         .filter_map(|f| chat_file(&f.rel))
         .collect();
-    let gone = if super::product_exported(scan, "Google Chat") {
+    let gone = if scan.any_under("Google Chat") {
         changes.gone_by_path(&read)
     } else {
         Vec::new()
@@ -255,12 +275,12 @@ pub async fn ingest(
         };
         summary.removed += match &record {
             ChatFile::User(id) => {
-                prune::delete_owned_in_tx(&mut tx, "chat_users", "id", std::slice::from_ref(id))
-                    .await? as usize
+                prune::delete_ids_in_tx(&mut tx, "chat_users", std::slice::from_ref(id)).await?
+                    as usize
             }
             ChatFile::Group(id) => {
-                prune::delete_owned_in_tx(&mut tx, "chat_groups", "id", std::slice::from_ref(id))
-                    .await? as usize
+                prune::delete_ids_in_tx(&mut tx, "chat_groups", std::slice::from_ref(id)).await?
+                    as usize
             }
             ChatFile::Messages(group) => {
                 delete_group_messages(&mut tx, group, &HashSet::new()).await?
@@ -269,7 +289,7 @@ pub async fn ingest(
     }
     summary.files_removed = gone.len();
     for rel in &gone {
-        file_checkpoint::forget_file(&mut tx, SCOPE, rel).await?;
+        file_checkpoint::delete_file_stamp(&mut tx, SCOPE, rel).await?;
     }
     tx.commit().await.context("commit google_chat tx")?;
     found.skipped("google_chat", skipped);
@@ -300,36 +320,29 @@ fn attached_export_names(msg: &Value) -> impl Iterator<Item = &str> {
         .filter(move |name| seen.insert(*name))
 }
 
-/// Google truncates long on-disk names while keeping the full name in the
-/// JSON, so the name is resolved by prefix rather than joined (issue #64).
 fn attach(acc: &mut CasEdgeAccumulator, group_dir: &Path, owning: &str, export_name: &str) {
-    let resolved = match attachment_path::resolve(group_dir, export_name) {
-        attachment_path::Resolved::Exact(p) | attachment_path::Resolved::Truncated(p) => p,
+    let shown = super::shape::shape_name(export_name);
+    let attachment = ChatAttachmentRow::attachment(owning, export_name);
+    let resolved = match attachment_path::resolve(group_dir, export_name, "json") {
+        attachment_path::Resolved::Found(p) => p,
         attachment_path::Resolved::Missing => {
-            acc.add_skipped(
-                owning,
-                export_name,
-                Reason::NotFound,
-                format!(
-                    "{} is not in the export",
-                    super::shape::shape_name(export_name)
-                ),
-            );
+            let detail = format!("{shown} is not in the export");
+            acc.add_skipped(owning, &attachment, Reason::NotFound, detail);
+            return;
+        }
+        attachment_path::Resolved::Ambiguous(n) => {
+            let detail = format!("{shown} could be any of {n} files in the export");
+            acc.add_skipped(owning, &attachment, Reason::NotFound, detail);
             return;
         }
     };
     match std::fs::read(&resolved) {
         Ok(bytes) => {
-            // Truncation keeps the extension, so the resolved name says
-            // what the bytes are.
+            // The file on disk has the extension, where the name may not.
             let ct = guess_content_type(&resolved);
-            acc.add_fetched(owning, export_name, bytes, ct);
+            acc.add_fetched(owning, &attachment, bytes, ct);
         }
-        Err(e) => acc.add_failed(
-            owning,
-            export_name,
-            format!("read {}: {e}", super::shape::shape_name(export_name)),
-        ),
+        Err(e) => acc.add_failed(owning, &attachment, format!("read {shown}: {e}")),
     }
 }
 
@@ -337,15 +350,17 @@ fn attach(acc: &mut CasEdgeAccumulator, group_dir: &Path, owning: &str, export_n
 /// so this is the only retry it gets unless its group is re-read.
 async fn retry_unfetched_attachments(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Listing,
     reread_groups: &HashSet<String>,
     acc: &mut CasEdgeAccumulator,
 ) -> Result<()> {
-    let unfetched: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT a.message_id, a.export_name, m.group_id \
-         FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id \
-         WHERE a.blake3 IS NULL",
+    let unfetched: Vec<(String, String, String)> = sql!(
+        "google_takeout.list_chat_attachments_unfetched",
+        "SELECT a.owner_id, a.name, m.group_id \
+         FROM chat_attachments a JOIN chat_messages m ON m.id = a.owner_id \
+         WHERE a.blake3 IS NULL"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await
     .context("list chat attachments with no bytes")?;
@@ -355,15 +370,18 @@ async fn retry_unfetched_attachments(
     let group_dirs: HashMap<String, &Path> = scan
         .files
         .iter()
-        .filter(|f| fsscan::is_under(&f.rel, "Google Chat/Groups"))
+        .filter(|f| file_changes_scan::is_under(&f.rel, "Google Chat/Groups"))
         .filter_map(|f| Some((parent_dir_name(f)?, f.path.parent()?)))
         .collect();
-    for (message_id, export_name, group) in unfetched {
+    for (message_id, attachment, group) in unfetched {
         if reread_groups.contains(&group) {
             continue;
         }
+        let Some(export_name) = attachment.strip_prefix(&format!("{message_id}/")) else {
+            continue;
+        };
         if let Some(dir) = group_dirs.get(&group) {
-            attach(acc, dir, &message_id, &export_name);
+            attach(acc, dir, &message_id, export_name);
         }
     }
     Ok(())
@@ -376,8 +394,20 @@ async fn delete_group_messages(
     group: &str,
     keep: &HashSet<String>,
 ) -> Result<usize> {
-    let gone = prune::prune_scope_in_tx(tx, "chat_messages", &[("group_id", group)], keep).await?;
-    prune::delete_owned_in_tx(tx, "chat_attachments", "message_id", &gone).await?;
+    let gone = prune::prune_scope_in_tx(
+        tx,
+        "chat_messages",
+        prune::Scope::by(CHAT_MESSAGES_BY_GROUP, &[("group_id", group)]),
+        keep,
+    )
+    .await?;
+    prune::delete_owned_in_tx(
+        tx,
+        ChatAttachmentRow::TABLE,
+        ChatAttachmentRow::OWNED_BY,
+        &gone,
+    )
+    .await?;
     Ok(gone.len())
 }
 
@@ -394,9 +424,9 @@ fn chat_file(rel: &str) -> Option<ChatFile> {
     let mut parts = rel.rsplitn(3, '/');
     let name = parts.next()?;
     let dir = parts.next()?.to_string();
-    if fsscan::is_under(rel, "Google Chat/Users") && name == "user_info.json" {
+    if file_changes_scan::is_under(rel, "Google Chat/Users") && name == "user_info.json" {
         Some(ChatFile::User(dir))
-    } else if fsscan::is_under(rel, "Google Chat/Groups") {
+    } else if file_changes_scan::is_under(rel, "Google Chat/Groups") {
         match name {
             "group_info.json" => Some(ChatFile::Group(dir)),
             "messages.json" => Some(ChatFile::Messages(dir)),
@@ -418,7 +448,7 @@ fn build_message_row(group_id: &str, msg: &Value) -> Option<ChatMessageRow> {
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let when_str = msg.get("created_date").and_then(|v| v.as_str());
-    let when_ts = when_str.and_then(time_parser::parse_chat_long_form);
+    let occurred_at = when_str.and_then(time_parser::parse_chat_long_form);
     let payload = serde_json::to_string(msg).ok()?;
     Some(ChatMessageRow {
         id_and_payload: WirePayload {
@@ -427,7 +457,7 @@ fn build_message_row(group_id: &str, msg: &Value) -> Option<ChatMessageRow> {
         },
         group_id: group_id.to_string(),
         sender_email,
-        when_ts,
+        occurred_at,
     })
 }
 

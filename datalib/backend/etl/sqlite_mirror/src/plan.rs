@@ -1,6 +1,7 @@
 //! Schema introspection and DDL synthesis for the SQLite→doltlite mirror.
 
 use anyhow::{Context, Result};
+use datalib_sql::{sql, sql_id, Sql};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::Row;
 
@@ -22,8 +23,9 @@ pub struct ColumnSpec {
 impl ColumnSpec {
     /// The `"name" TYPE [NOT NULL]` fragment, usable both inside
     /// `CREATE TABLE` and after `ALTER TABLE … ADD COLUMN`. No
-    /// `DEFAULT`: see the module docs for why the mirror does not carry
-    /// one.
+    /// `DEFAULT`: the mirror names every column in its `INSERT … SELECT`,
+    /// so a default could never apply (`lightroom/INGEST.md` §"What gets
+    /// mirrored").
     pub fn decl(&self) -> String {
         let mut s = quote_ident(&self.name);
         if !self.decl_type.is_empty() {
@@ -133,14 +135,7 @@ impl TableSpec {
     }
 }
 
-/// Double-quote an identifier, escaping embedded quotes. Table and
-/// column names here come out of `sqlite_master` rather than from the
-/// user, but they still get quoted: SQLite permits spaces, keywords, and
-/// punctuation in identifiers, and a mirror that only worked on
-/// well-behaved schemas would be a mirror with a footgun in it.
-pub fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
-}
+pub use datalib_etl::doltlite_raw::quote_ident;
 
 /// How SQLite classifies an entry in `sqlite_master`. Only two kinds
 /// hold rows we copy; the others exist so the mirror can say why it
@@ -168,10 +163,12 @@ pub struct SourceTable {
 /// not listed. `PRAGMA table_list` is what tells a shadow table from a
 /// real one; `sqlite_master` calls both `table`.
 pub async fn source_tables(conn: &mut SqliteConnection, schema: &str) -> Result<Vec<SourceTable>> {
-    let rows = sqlx::query(
+    let rows = sql!(
+        "etl.sqlite_mirror.list_source_tables",
         "SELECT name, type FROM pragma_table_list \
-         WHERE schema = ? AND name NOT LIKE 'sqlite_%' ORDER BY name",
+         WHERE schema = ? AND name NOT LIKE 'sqlite_%' ORDER BY name"
     )
+    .query()
     .bind(schema)
     .fetch_all(&mut *conn)
     .await
@@ -217,30 +214,34 @@ pub async fn table_columns(
     schema: &str,
     table: &str,
 ) -> Result<Vec<SourceColumn>> {
-    let sql = format!(
-        "PRAGMA {}.table_xinfo({})",
-        quote_ident(schema),
-        quote_ident(table)
+    let sql = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.list_table_columns"),
+        format!(
+            "PRAGMA {}.table_xinfo({})",
+            quote_ident(schema),
+            quote_ident(table)
+        ),
     );
-    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+    let rows = sql
+        .query()
         .fetch_all(&mut *conn)
         .await
         .with_context(|| format!("table_xinfo({schema}.{table})"))?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        let name: String = r.try_get("name").unwrap_or_default();
+        let name: String = r.try_get("name")?;
         if name.is_empty() {
             continue;
         }
-        let hidden: i64 = r.try_get("hidden").unwrap_or(0);
-        let not_null: i64 = r.try_get("notnull").unwrap_or(0);
+        let hidden: i64 = r.try_get("hidden")?;
+        let not_null: i64 = r.try_get("notnull")?;
         out.push(SourceColumn {
             spec: ColumnSpec {
                 name,
-                decl_type: r.try_get("type").unwrap_or_default(),
+                decl_type: r.try_get("type")?,
                 not_null: not_null != 0,
             },
-            pk_seq: r.try_get("pk").unwrap_or(0),
+            pk_seq: r.try_get("pk")?,
             generated: hidden == 2 || hidden == 3,
         });
     }
@@ -263,39 +264,50 @@ pub async fn unique_indexes(
     schema: &str,
     table: &str,
 ) -> Result<Vec<UniqueIndex>> {
-    let sql = format!(
-        "PRAGMA {}.index_list({})",
-        quote_ident(schema),
-        quote_ident(table)
+    let sql = Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.list_table_indexes"),
+        format!(
+            "PRAGMA {}.index_list({})",
+            quote_ident(schema),
+            quote_ident(table)
+        ),
     );
-    let idx_rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+    let idx_rows = sql
+        .query()
         .fetch_all(&mut *conn)
         .await
         .with_context(|| format!("index_list({schema}.{table})"))?;
     let mut out = Vec::new();
     for r in &idx_rows {
-        let unique: i64 = r.try_get("unique").unwrap_or(0);
-        let partial: i64 = r.try_get("partial").unwrap_or(0);
+        let unique: i64 = r.try_get("unique")?;
+        let partial: i64 = r.try_get("partial")?;
         if unique == 0 || partial != 0 {
             continue;
         }
-        let idx_name: String = r.try_get("name").unwrap_or_default();
+        let idx_name: String = r.try_get("name")?;
         if idx_name.is_empty() {
             continue;
         }
-        let info_sql = format!(
-            "PRAGMA {}.index_info({})",
-            quote_ident(schema),
-            quote_ident(&idx_name)
+        let info_sql = Sql::dynamic(
+            sql_id!("etl.sqlite_mirror.list_index_columns"),
+            format!(
+                "PRAGMA {}.index_info({})",
+                quote_ident(schema),
+                quote_ident(&idx_name)
+            ),
         );
-        let cols = sqlx::query(sqlx::AssertSqlSafe(info_sql))
+        let cols = info_sql
+            .query()
             .fetch_all(&mut *conn)
             .await
             .with_context(|| format!("index_info({schema}.{idx_name})"))?;
         // A NULL name is an expression, not a column.
         let columns: Vec<String> = cols
             .iter()
-            .filter_map(|c| c.try_get::<Option<String>, _>("name").ok().flatten())
+            .map(|c| c.try_get::<Option<String>, _>("name"))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
             .collect();
         if !columns.is_empty() && columns.len() == cols.len() {
             out.push(UniqueIndex {

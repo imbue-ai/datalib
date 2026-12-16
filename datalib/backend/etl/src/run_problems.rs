@@ -7,38 +7,44 @@
 //! collector sweeps exactly that: see `docs/dev/data_architecture_ingestion.md`
 //! §"Error handling" for the rule and what each kind covers.
 //!
-//! Adding a row needs no coverage, so a streaming download's rows ride
-//! each seal ([`collecting_sealed`]) and a consumer reading a checkpoint
-//! sees them. Only the sweep of listing and phase rows waits for the end,
-//! because only then is it known that every one of them ran.
+//! Adding a row needs no coverage, so a streaming download's rows are
+//! written ahead of each seal ([`collecting_sealed`]) and a consumer
+//! reading a checkpoint sees them. Only the sweep of listing and phase
+//! rows waits for the end, because only then is it known that every one
+//! of them ran.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
 use anyhow::Result;
+use datalib_time::IsoOffsetTimestamp;
 
 use crate::download_problems::{
     self as rows, DownloadProblem, RecordProblem, RunProblem, RunProblemKind, SilentEntry,
     SkippedRecord, Sweep, Untried,
 };
+use crate::download_run::OpenRun;
 use crate::raw_store::Sealer;
 use crate::stop::StopFlag;
 
 /// Run a download's `body` with a collector, and write what it collected
 /// when the body returns, whichever way it returns. Writing never fails
 /// the run: a store that cannot take the rows is said and passed over.
+/// The run's row in `sync_runs` opens before the body starts and closes
+/// after those rows are written, so its deltas count them too.
 pub async fn collecting<T, Fut>(
     pool: &sqlx::SqlitePool,
     stop: &StopFlag,
+    now: &IsoOffsetTimestamp,
     body: impl FnOnce(RunProblems) -> Fut,
 ) -> Result<T>
 where
     Fut: Future<Output = Result<T>>,
 {
-    collecting_sealed(pool, stop, None, body).await
+    collecting_sealed(pool, stop, None, now, body).await
 }
 
 /// [`collecting`] for a download that seals as it goes: each seal first
@@ -48,6 +54,39 @@ pub async fn collecting_sealed<T, Fut>(
     pool: &sqlx::SqlitePool,
     stop: &StopFlag,
     sealer: Option<&Sealer>,
+    now: &IsoOffsetTimestamp,
+    body: impl FnOnce(RunProblems) -> Fut,
+) -> Result<T>
+where
+    Fut: Future<Output = Result<T>>,
+{
+    collect(pool, stop, sealer, now, true, body).await
+}
+
+/// [`collecting_sealed`] for work a step does after its download's
+/// collector has closed, on the same store: fetching the files the
+/// download listed. It writes its problems and adds no row to
+/// `sync_runs`, so the download's row stays the newest, and its status
+/// says how the download ended.
+pub async fn collecting_after_the_run<T, Fut>(
+    pool: &sqlx::SqlitePool,
+    stop: &StopFlag,
+    sealer: Option<&Sealer>,
+    now: &IsoOffsetTimestamp,
+    body: impl FnOnce(RunProblems) -> Fut,
+) -> Result<T>
+where
+    Fut: Future<Output = Result<T>>,
+{
+    collect(pool, stop, sealer, now, false, body).await
+}
+
+async fn collect<T, Fut>(
+    pool: &sqlx::SqlitePool,
+    stop: &StopFlag,
+    sealer: Option<&Sealer>,
+    now: &IsoOffsetTimestamp,
+    opens_a_row: bool,
     body: impl FnOnce(RunProblems) -> Fut,
 ) -> Result<T>
 where
@@ -56,7 +95,11 @@ where
     let problems = RunProblems {
         state: Arc::default(),
         stop: stop.clone(),
+        now: now.clone(),
     };
+    if opens_a_row {
+        crate::download_run::open(&problems, pool).await?;
+    }
     if let Some(sealer) = sealer {
         sealer.carry(Some(problems.clone()));
     }
@@ -64,28 +107,43 @@ where
     if let Some(sealer) = sealer {
         sealer.carry(None);
     }
+    if result.is_ok() {
+        problems.note_unfinished();
+    }
     let ran = if result.is_ok() {
         Ran::ToItsEnd
     } else {
         Ran::PartWay
     };
     problems.write_or_say(pool, ran).await;
+    if let Some(run) = problems.take_run() {
+        run.close(pool, problems.ended_early(), &result).await;
+    }
     result
 }
 
-tokio::task_local! {
-    static GIVE_UP: Arc<Mutex<Option<String>>>;
+/// What the downloads in one step did not finish, for the step to end on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunEnd {
+    /// What the first download that gave up said.
+    pub gave_up: Option<String>,
+    /// The listings and phases that failed while the rest went on, each
+    /// with its failure.
+    pub unfinished: Option<String>,
 }
 
-/// Run `fut`, and say what the first download inside it that gave up
-/// said. It is a scope rather than an error because the store is
-/// committed only on `Ok`: what a run that gave up did get must still
-/// be published.
-pub async fn noting_give_up<F: Future>(fut: F) -> (F::Output, Option<String>) {
-    let note = Arc::new(Mutex::new(None));
-    let out = GIVE_UP.scope(note.clone(), fut).await;
-    let said = note.lock().unwrap().take();
-    (out, said)
+tokio::task_local! {
+    static RUN_END: Arc<Mutex<RunEnd>>;
+}
+
+/// Run `fut`, and say what the downloads inside it did not finish. It is
+/// a scope rather than an error because the store is committed only on
+/// `Ok`: what an unfinished run did get must still be published.
+pub async fn noting_run_end<F: Future>(fut: F) -> (F::Output, RunEnd) {
+    let note = Arc::new(Mutex::new(RunEnd::default()));
+    let out = RUN_END.scope(note.clone(), fut).await;
+    let end = std::mem::take(&mut *note.lock().unwrap());
+    (out, end)
 }
 
 /// The error a step ends with when a download gave up with work left.
@@ -100,6 +158,19 @@ impl std::fmt::Display for GaveUp {
 
 impl std::error::Error for GaveUp {}
 
+/// The error a step ends with when a listing or a phase of its download
+/// failed and the rest went on.
+#[derive(Debug)]
+pub struct Unfinished(pub String);
+
+impl std::fmt::Display for Unfinished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "part of the download failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for Unfinished {}
+
 /// Whether the body has returned `Ok`: the one thing a write in the
 /// middle of a run cannot know, and what the sweep of listing and phase
 /// rows waits for.
@@ -111,10 +182,13 @@ pub(crate) enum Ran {
 
 /// A cheap, cloneable handle on one run's problems; every clone adds to
 /// the same set.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct RunProblems {
     state: Arc<Mutex<State>>,
     stop: StopFlag,
+    /// The run's now, which every row and the run's `sync_runs` row are
+    /// stamped with.
+    now: IsoOffsetTimestamp,
 }
 
 impl std::fmt::Debug for RunProblems {
@@ -133,6 +207,9 @@ struct State {
     records: BTreeMap<String, Records>,
     skipped: BTreeMap<String, Vec<SkippedRecord>>,
     silent: Option<Vec<SilentEntry>>,
+    /// The run's row in `sync_runs`, which closes after this set is
+    /// written.
+    open_run: Option<OpenRun>,
 }
 
 #[derive(Default)]
@@ -156,14 +233,26 @@ impl RunProblems {
     /// A collector nothing will write: for a test of one piece of a
     /// download, or a caller with no store. A download gets its own from
     /// [`collecting`].
-    pub fn unwritten() -> Self {
-        Self::default()
+    pub fn unwritten(now: &IsoOffsetTimestamp) -> Self {
+        Self {
+            state: Arc::default(),
+            stop: StopFlag::default(),
+            now: now.clone(),
+        }
     }
 
     /// A listing that did not come back as an enumeration, so what is
     /// stored under it was left alone.
     pub fn listing(&self, name: &str, detail: impl Into<String>) {
         self.push(RunProblem::listing(name, detail));
+    }
+
+    /// A listing that was answered and still is not the whole: cut off
+    /// however it is asked, or naming something it does not identify.
+    /// Asking again gets the same, so it does not keep a run from being
+    /// done.
+    pub fn listing_cut_off(&self, name: &str, detail: impl Into<String>) {
+        self.push(RunProblem::listing_cut_off(name, detail));
     }
 
     /// A whole phase that failed before it did its work.
@@ -209,14 +298,39 @@ impl RunProblems {
 
     /// The run gave up with work still owed. It is cut short, and the
     /// step running it ends `incomplete` once the store is committed
-    /// ([`noting_give_up`]). A run that covers less on purpose, such as
+    /// ([`noting_run_end`]). A run that covers less on purpose, such as
     /// one page, is only [`Self::cut_short`].
     pub fn gave_up(&self, said: impl Into<String>) {
         self.cut_short();
         let said = said.into();
-        let _ = GIVE_UP.try_with(|g| {
-            g.lock().unwrap().get_or_insert(said);
+        let _ = RUN_END.try_with(|end| {
+            end.lock().unwrap().gave_up.get_or_insert(said);
         });
+    }
+
+    /// Tell the step which listings and phases failed, so a provider that
+    /// records one and goes on need not also remember to say so. An error
+    /// is a request that failed; what was answered, refused or left out on
+    /// purpose is a warning or less, and asking again would not change it.
+    fn note_unfinished(&self) {
+        if self.stop.requested() {
+            return;
+        }
+        let failed = unfinished(&self.lock().run);
+        let Some(failed) = failed else { return };
+        let _ = RUN_END.try_with(|end| {
+            let mut end = end.lock().unwrap();
+            end.unfinished = Some(match end.unfinished.take() {
+                Some(before) => format!("{before}; {failed}"),
+                None => failed,
+            });
+        });
+    }
+
+    /// Whether the run ended before it reached everything: told to stop,
+    /// given up, or cut short. `sync_runs.status` says so.
+    pub fn ended_early(&self) -> bool {
+        self.stop.requested() || self.lock().cut_short
     }
 
     /// The configured entries upstream does not have, once every one has
@@ -248,7 +362,10 @@ impl RunProblems {
 
     /// This run tried every record of `table`, so a row of an earlier
     /// run that is not among this run's failures is one that fetched.
-    /// A stopped run did not try them all, and clears none.
+    /// A stopped run did not try them all, and clears none. Every row
+    /// keyed `<table>:` is cleared, a fetch attempt's included, so a
+    /// table's records are reported here or through
+    /// `record_object_attempt`, never both.
     pub fn records_tried_all(&self, table: &str) {
         self.changed()
             .records
@@ -342,7 +459,7 @@ impl RunProblems {
             }
             out.extend(rows::run_rows(&state.run));
             for (table, records) in &state.records {
-                let prefix = rows::record_prefix(table);
+                let prefix = rows::ProblemKey::records_of(table);
                 match &records.tried {
                     Tried::OnlyTheFailed => {}
                     Tried::All if stopped => {}
@@ -367,7 +484,30 @@ impl RunProblems {
         if sweeps.is_empty() && out.is_empty() {
             return Ok(());
         }
-        rows::apply(pool, &sweeps, out).await
+        rows::apply(pool, &sweeps, out, self.now()).await
+    }
+
+    /// The run's now: what every stamp this download writes says.
+    pub fn now(&self) -> &IsoOffsetTimestamp {
+        &self.now
+    }
+
+    pub(crate) fn open_run(&self, run: OpenRun) {
+        self.lock().open_run = Some(run);
+    }
+
+    /// What the run's `sync_runs` row's `summary` says, besides the
+    /// fields every run's has. A body that returns before it gets here
+    /// leaves only those.
+    pub fn summarize_run<S: serde::Serialize>(&self, summary: &S) {
+        let summary = serde_json::to_value(summary).unwrap_or(serde_json::Value::Null);
+        if let Some(run) = self.lock().open_run.as_mut() {
+            run.summary = summary;
+        }
+    }
+
+    fn take_run(&self) -> Option<OpenRun> {
+        self.lock().open_run.take()
     }
 
     fn changed(&self) -> MutexGuard<'_, State> {
@@ -381,6 +521,26 @@ impl RunProblems {
         // holds a whole set.
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
+}
+
+/// The listings and phases among `run` that failed, as one line.
+fn unfinished(run: &[RunProblem]) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let failed: Vec<String> = run
+        .iter()
+        .filter(|p| p.severity == datalib_problems::Severity::Error && seen.insert(p.key()))
+        .map(|p| format!("{}: {}", p.name, p.detail))
+        .collect();
+    (!failed.is_empty()).then(|| failed.join("; "))
+}
+
+/// Run one record's work so that a panic in it, a third-party parser's
+/// on a malformed file, is that record's error and not the step's. The
+/// work must not be holding anything shared that a panic would leave
+/// half-changed.
+pub fn catching_panics<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(AssertUnwindSafe(work))
+        .unwrap_or_else(|panic| Err(anyhow::anyhow!("panicked: {}", panic_message(&*panic))))
 }
 
 /// Unwind safety: a piece that panics mid-write drops its transaction, and
@@ -409,8 +569,13 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
     use datalib_problems::{Problem, Reason, Severity};
 
+    use datalib_sql::test_sql;
     async fn store(dir: &tempfile::TempDir) -> sqlx::SqlitePool {
         crate::doltlite_raw::open(&dir.path().join("p.doltlite_db"), &[])
             .await
@@ -418,7 +583,8 @@ mod tests {
     }
 
     async fn keys(pool: &sqlx::SqlitePool) -> Vec<String> {
-        sqlx::query_scalar("SELECT scope_key FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key FROM problems ORDER BY scope_key")
+            .query_scalar()
             .fetch_all(pool)
             .await
             .unwrap()
@@ -429,7 +595,7 @@ mod tests {
     }
 
     async fn run_with(pool: &sqlx::SqlitePool, stop: &StopFlag, body: impl FnOnce(&RunProblems)) {
-        collecting(pool, stop, |problems| async move {
+        collecting(pool, stop, &now(), |problems| async move {
             body(&problems);
             Ok(())
         })
@@ -446,10 +612,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store(&d).await;
         let rows = || async {
-            sqlx::query_as::<_, (String, String, String, String)>(
+            test_sql!(
                 "SELECT scope_key, severity, reason, first_seen_at_utc FROM problems \
-                 ORDER BY scope_key",
+                 ORDER BY scope_key"
             )
+            .query_as::<(String, String, String, String)>()
             .fetch_all(&pool)
             .await
             .unwrap()
@@ -530,7 +697,7 @@ mod tests {
         .await;
         assert_eq!(keys(&pool).await, ["listing:workouts", "phase:fetch"]);
 
-        let failed: Result<()> = collecting(&pool, &StopFlag::new(), |p| async move {
+        let failed: Result<()> = collecting(&pool, &StopFlag::new(), &now(), |p| async move {
             p.listing("devices", "HTTP 502");
             anyhow::bail!("the credential was refused")
         })
@@ -594,10 +761,7 @@ mod tests {
         .await;
         assert_eq!(
             keys(&pool).await,
-            [
-                "record:contacts:/dav/worf.vcf",
-                "record:media_files:holodeck/b.mp4"
-            ]
+            ["contacts:/dav/worf.vcf", "media_files:holodeck/b.mp4"]
         );
 
         // A stopped run did not try them all.
@@ -607,7 +771,7 @@ mod tests {
         assert_eq!(keys(&pool).await.len(), 2);
 
         run(&pool, |p| p.records_tried_all("media_files")).await;
-        assert_eq!(keys(&pool).await, ["record:contacts:/dav/worf.vcf"]);
+        assert_eq!(keys(&pool).await, ["contacts:/dav/worf.vcf"]);
         pool.close().await;
     }
 
@@ -627,7 +791,8 @@ mod tests {
         })
         .await;
         let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT scope_key, severity, sample FROM problems ORDER BY scope_key")
+            test_sql!("SELECT scope_key, severity, sample FROM problems ORDER BY scope_key")
+                .query_as()
                 .fetch_all(&pool)
                 .await
                 .unwrap();
@@ -635,12 +800,12 @@ mod tests {
             rows,
             [
                 (
-                    "record:gmail_messages:1a0b".to_string(),
+                    "gmail_messages:1a0b".to_string(),
                     Severity::Error.as_str().to_string(),
                     "HTTP 404".to_string()
                 ),
                 (
-                    "record:gmail_messages:1a0c".to_string(),
+                    "gmail_messages:1a0c".to_string(),
                     Severity::Error.as_str().to_string(),
                     "HTTP 500".to_string()
                 ),
@@ -700,7 +865,8 @@ mod tests {
         })
         .await;
         let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT scope_key, severity, reason FROM problems")
+            test_sql!("SELECT scope_key, severity, reason FROM problems")
+                .query_as()
                 .fetch_all(&pool)
                 .await
                 .unwrap();
@@ -717,10 +883,74 @@ mod tests {
         pool.close().await;
     }
 
+    /// A parser that panicked on one malformed file once ended the
+    /// whole step, on every run.
+    #[test]
+    fn a_record_that_panics_is_that_records_error() {
+        let got: Result<()> = catching_panics(|| panic!("byte index 8 is not a char boundary"));
+        assert_eq!(
+            got.unwrap_err().to_string(),
+            "panicked: byte index 8 is not a char boundary"
+        );
+        let owned = format!("index {} out of range", 9);
+        let got: Result<()> = catching_panics(|| panic!("{owned}"));
+        assert_eq!(
+            got.unwrap_err().to_string(),
+            "panicked: index 9 out of range"
+        );
+        assert_eq!(catching_panics(|| Ok(2)).unwrap(), 2);
+        assert!(catching_panics(|| Err::<(), _>(anyhow::anyhow!("not a PDF"))).is_err());
+    }
+
+    /// A Google calendar whose one listing got no answer once ended
+    /// `succeeded`: the row was written and the step driver never heard.
+    #[tokio::test]
+    async fn a_listing_or_phase_that_failed_is_told_to_the_step() {
+        let d = tempfile::tempdir().unwrap();
+        let pool = store(&d).await;
+        let ((), ended) = noting_run_end(run(&pool, |p| {
+            p.listing("calendar Bridge duty", "curl exit 16");
+            p.phase("weight", "HTTP 500");
+        }))
+        .await;
+        assert_eq!(ended.gave_up, None, "the source went on asking");
+        assert_eq!(
+            ended.unfinished.as_deref(),
+            Some("calendar Bridge duty: curl exit 16; weight: HTTP 500")
+        );
+        pool.close().await;
+    }
+
+    /// Only what a later run could mend keeps a download from being done:
+    /// every request behind these was answered, or was never made.
+    #[tokio::test]
+    async fn what_was_answered_or_left_out_does_not_make_a_run_unfinished() {
+        let d = tempfile::tempdir().unwrap();
+        let pool = store(&d).await;
+        let ((), ended) = noting_run_end(run(&pool, |p| {
+            p.push(RunProblem::forbidden("org Section 31", "HTTP 403"));
+            p.push(RunProblem::not_asked("counts", "unknown_method"));
+            p.push(RunProblem::listing_cut_off("search", "1000 results"));
+            p.record_failed("messages", "1a0b", "HTTP 404");
+            p.config([DownloadProblem::not_found("calendars", "x", "no such")]);
+        }))
+        .await;
+        assert_eq!(ended.unfinished, None);
+
+        let stop = StopFlag::new();
+        let ((), ended) = noting_run_end(run_with(&pool, &stop, |p| {
+            p.listing("devices", "HTTP 502");
+            stop.request();
+        }))
+        .await;
+        assert_eq!(ended.unfinished, None, "a stopped run says it was stopped");
+        pool.close().await;
+    }
+
     /// A panic inside one Takeout feed once ended the whole step.
     #[tokio::test]
     async fn a_phase_that_panics_costs_only_itself() {
-        let problems = RunProblems::unwritten();
+        let problems = RunProblems::unwritten(&now());
         let got: Option<()> = problems
             .run_phase("youtube_watch_history", async {
                 panic!("sliced through a character")

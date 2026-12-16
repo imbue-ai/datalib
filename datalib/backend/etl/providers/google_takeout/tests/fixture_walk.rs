@@ -8,6 +8,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_google_takeout::ingest::{self, FetchOptions, RawDb, SyncFlags};
+use datalib_sql::{test_sql, test_sql_id, Sql};
 
 fn fixture_root() -> PathBuf {
     let rel =
@@ -25,15 +26,23 @@ fn fixture_root() -> PathBuf {
 
 /// A temp cache per run: tests must never touch this host's real one.
 async fn opts(work: &Path, db: &RawDb, sync: SyncFlags) -> FetchOptions {
+    // The fixture as a person would have it, unpacked: the tree bazel stages
+    // is links, and an export's reader does not follow one.
+    let unpacked = work.join("unpacked");
+    if !unpacked.exists() {
+        std::fs::create_dir_all(&unpacked).unwrap();
+        copy_tree(&fixture_root(), &unpacked);
+    }
     FetchOptions {
         db: db.clone(),
-        input_path: fixture_root(),
+        input_path: unpacked,
         cache: FingerprintCache::open(&work.join("fingerprints.sqlite"))
             .await
             .unwrap(),
         sync,
         progress: Progress::noop(),
         control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     }
 }
 
@@ -85,21 +94,23 @@ async fn maps_photo_lands_row_and_blob() {
     let db = RawDb::open(&db_path).await.unwrap();
     let rows = db.load_payloads("maps_photos").await.unwrap();
     assert_eq!(rows.len(), 1);
-    // blake3 column populated from JPEG bytes.
-    let blake3: Option<String> = sqlx::query_scalar("SELECT blake3 FROM maps_photos WHERE id = ?")
-        .bind("2026-06-04-tenfwd.jpg")
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+    // Its media's edge holds the hash of the JPEG bytes.
+    let blake3: Option<String> =
+        test_sql!("SELECT blake3 FROM maps_photo_files WHERE owner_id = ?")
+            .query_scalar()
+            .bind("2026-06-04-tenfwd.jpg")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     let blake3 = blake3.expect("blake3 populated");
     assert_eq!(blake3.len(), 64);
     // CAS has the bytes.
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM cas_objects WHERE blake3 = ?)")
-            .bind(&blake3)
-            .fetch_one(db.cas().pool())
-            .await
-            .unwrap();
+    let exists: bool = test_sql!("SELECT EXISTS(SELECT 1 FROM cas_objects WHERE blake3 = ?)")
+        .query_scalar()
+        .bind(&blake3)
+        .fetch_one(db.cas().pool())
+        .await
+        .unwrap();
     assert!(exists, "photo bytes in CAS");
 }
 
@@ -108,12 +119,12 @@ async fn youtube_subscriptions_handles_quoted_titles() {
     let (_work, summary, db_path) = run_all().await;
     assert_eq!(summary.youtube_subscriptions, 3);
     let db = RawDb::open(&db_path).await.unwrap();
-    let title: String = sqlx::query_scalar(
-        "SELECT channel_title FROM youtube_subscriptions WHERE id = 'UCriker002'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let title: String =
+        test_sql!("SELECT channel_title FROM youtube_subscriptions WHERE id = 'UCriker002'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!(title, "Riker, William T.");
 }
 
@@ -124,17 +135,18 @@ async fn youtube_watch_history_parses_cells_and_timestamps() {
     let db = RawDb::open(&db_path).await.unwrap();
     // video_id promoted column populated for each row.
     let count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM youtube_watch_history WHERE video_id IS NOT NULL")
+        test_sql!("SELECT count(*) FROM youtube_watch_history WHERE video_id IS NOT NULL")
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .unwrap();
     assert_eq!(count, 3);
-    let when: Option<String> = sqlx::query_scalar(
-        "SELECT when_ts FROM youtube_watch_history WHERE video_id = 'trekS01E01'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let when: Option<String> =
+        test_sql!("SELECT occurred_at FROM youtube_watch_history WHERE video_id = 'trekS01E01'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     // Parsed PDT-relative; the rfc3339 wallclock is the local 11:48
     // turned into a -07:00 offset.
     assert!(when.unwrap().starts_with("2026-06-04T11:48:37"));
@@ -156,12 +168,12 @@ async fn a_multibyte_char_before_the_timestamp_lands_with_it() {
 
     let (_work, _summary, db_path) = run_all().await;
     let db = RawDb::open(&db_path).await.unwrap();
-    let when: Option<String> = sqlx::query_scalar(
-        "SELECT when_ts FROM youtube_watch_history WHERE video_id = 'trekS04E02'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let when: Option<String> =
+        test_sql!("SELECT occurred_at FROM youtube_watch_history WHERE video_id = 'trekS04E02'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert!(when.unwrap().starts_with("2026-06-06T09:00:00"));
 }
 
@@ -170,14 +182,23 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
     let (_work, summary, db_path) = run_all().await;
     assert_eq!(summary.chat_groups, 3);
     assert_eq!(summary.chat_users, 1);
-    assert_eq!(summary.chat_messages, 2 + SPACE_MESSAGES as usize);
-    // One of the DM's is named by its message and absent from the export;
-    // the Space's are a file with no extension and one an earlier version
-    // of the message names too.
-    assert_eq!(summary.chat_attachments, 2 + SPACE_ATTACHMENTS as usize);
+    assert_eq!(
+        summary.chat_messages,
+        (DM_MESSAGES + SPACE_MESSAGES) as usize
+    );
+    // One of the DM's is named by its message and absent from the export,
+    // and three Google wrote under other names
+    // (`a_chat_attachment_is_found_under_the_name_google_wrote`); the
+    // Space's are a file with no extension and one an earlier version of
+    // the message names too.
+    assert_eq!(
+        summary.chat_attachments,
+        (DM_ATTACHMENTS + SPACE_ATTACHMENTS) as usize
+    );
     let db = RawDb::open(&db_path).await.unwrap();
     // The DM group key is the takeout directory name verbatim.
-    let group_ids: Vec<String> = sqlx::query_scalar("SELECT id FROM chat_groups ORDER BY id")
+    let group_ids: Vec<String> = test_sql!("SELECT id FROM chat_groups ORDER BY id")
+        .query_scalar()
         .fetch_all(db.pool())
         .await
         .unwrap();
@@ -185,29 +206,150 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
         group_ids,
         vec!["DM EMPTYdm01", "DM TNG-BRIDGE", "Space AAAATenFwd"]
     );
-    let stored: Vec<String> = sqlx::query_scalar(
-        "SELECT export_name FROM chat_attachments \
-         WHERE message_id = 'AAAATenFwd/N1/N2' AND blake3 IS NOT NULL ORDER BY export_name",
+    let stored: Vec<String> = test_sql!(
+        "SELECT substr(name, length(owner_id) + 2) AS name FROM chat_attachments \
+         WHERE owner_id = 'AAAATenFwd/N1/N2' AND blake3 IS NOT NULL ORDER BY name"
     )
+    .query_scalar()
     .fetch_all(db.pool())
     .await
     .unwrap();
     assert_eq!(stored, ["nexus notes", "nexus-draft.txt"]);
     // The fetched attachment's edge row has the CAS blake3 set.
-    let blake3: Option<String> = sqlx::query_scalar(
-        "SELECT blake3 FROM chat_attachments WHERE export_name = 'course-laid-in.txt'",
+    let blake3: Option<String> = test_sql!(
+        "SELECT blake3 FROM chat_attachments WHERE name = owner_id || '/course-laid-in.txt'"
     )
+    .query_scalar()
     .fetch_one(db.pool())
     .await
     .unwrap();
     let blake3 = blake3.expect("blake3 set");
-    let bytes: Vec<u8> = sqlx::query_scalar("SELECT bytes FROM cas_objects WHERE blake3 = ?")
+    let bytes: Vec<u8> = test_sql!("SELECT bytes FROM cas_objects WHERE blake3 = ?")
+        .query_scalar()
         .bind(&blake3)
         .fetch_one(db.cas().pool())
         .await
         .unwrap();
     let s = String::from_utf8(bytes).unwrap();
     assert!(s.contains("Course 314"));
+}
+
+/// Google writes a Chat attachment's `?` and `%` as `_`, cuts a long
+/// name short, and numbers the files two names became; each came out as
+/// "not in the export", and a numbered pair could hand one message the
+/// other's file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_attachment_is_found_under_the_name_google_wrote() {
+    let (_work, _summary, db_path) = run_all().await;
+    let db = RawDb::open(&db_path).await.unwrap();
+    let rows: Vec<(String, Option<String>)> = test_sql!(
+        "SELECT substr(name, length(owner_id) + 2) AS name, blake3 FROM chat_attachments \
+         WHERE owner_id = 'TNG-BRIDGE/T3/T3' ORDER BY name"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    let landed: Vec<(&str, bool)> = rows
+        .iter()
+        .map(|(name, blake3)| (name.as_str(), blake3.is_some()))
+        .collect();
+    assert_eq!(
+        landed,
+        [
+            ("File-2364030112?preview_px=1.jpg", true),
+            (
+                "File-holodeck?program=%2Fsherlock%2Fmoriarty&arch=enabled.png",
+                true
+            ),
+            ("File-tricorder-scan", false),
+        ]
+    );
+    let bytes: Vec<u8> = test_sql!("SELECT bytes FROM cas_objects WHERE blake3 = ?")
+        .query_scalar()
+        .bind(rows[1].1.as_deref().unwrap())
+        .fetch_one(db.cas().pool())
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"TNG fixture: holodeck program\n");
+    let sample: String = test_sql!("SELECT sample FROM problems WHERE scope_key = ?")
+        .query_scalar()
+        .bind(CHAT_AMBIGUOUS)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    assert!(
+        sample.ends_with("could be any of 2 files in the export"),
+        "{sample}"
+    );
+}
+
+/// A Voice picture is linked by a name with no extension, and Google
+/// cuts that name to 50 bytes before it adds one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_picture_is_found_under_the_name_google_cut() {
+    let (_work, _summary, db_path) = run_all().await;
+    let db = RawDb::open(&db_path).await.unwrap();
+    let stored: Vec<String> = test_sql!(
+        "SELECT name FROM voice_attachments \
+         WHERE name LIKE 'Reginald E Barclay%' AND blake3 IS NOT NULL"
+    )
+    .query_scalar()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    db.close().await;
+    assert_eq!(
+        stored,
+        ["Reginald E Barclay - Text - 2364-03-07T12_00_00Z-1.jpg"]
+    );
+}
+
+/// Two Voice pictures whose names Google cut to one are `<name>.jpg` and
+/// `<name>(1).jpg`, and nothing says which is which: neither is guessed.
+#[tokio::test(flavor = "multi_thread")]
+async fn voice_pictures_cut_to_one_name_are_not_guessed() {
+    let e = Export::new();
+    let stem = "Voice/Calls/Ensign Ro Laren, Ops - Text - 2364-03-08T13_00_00Z";
+    let who = "Ensign Ro Laren, Ops - Text - 2364-03-08T13_00_00Z";
+    let message = |minute: u8, src: &str| {
+        format!(
+            "<div class=\"message\"><abbr class=\"dt\" title=\"2364-03-08T13:{minute:02}:00.000-08:00\">Mar 8</abbr>:\n\
+             <cite class=\"sender vcard\"><a class=\"tel\" href=\"tel:+12025550149\"><span class=\"fn\">Ro Laren</span></a></cite>:\n\
+             <q>A picture.</q>\n<div><img src=\"{src}\" alt=\"Image MMS Attachment\" /></div></div>\n"
+        )
+    };
+    let html = format!(
+        "<html><head><title>Me to Ro Laren</title></head><body><div class=\"hChatLog hfeed\">\n{}{}</div></body></html>\n",
+        message(0, &format!("{who}-1-1")),
+        message(1, &format!("{who}-2-1")),
+    );
+    std::fs::write(e.root.join(format!("{stem}.html")), html).unwrap();
+    std::fs::write(e.root.join(format!("{stem}.jpg")), b"one").unwrap();
+    std::fs::write(e.root.join(format!("{stem}(1).jpg")), b"other").unwrap();
+
+    e.sync().await;
+    assert_eq!(e.skipped_parts().await, ["skipped:google_voice"]);
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    let sample: String =
+        test_sql!("SELECT sample FROM problems WHERE scope_key LIKE 'skipped:google_voice:%'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    let stored: i64 =
+        test_sql!("SELECT count(*) FROM voice_attachments WHERE name LIKE 'Ensign Ro Laren%'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    db.close().await;
+    assert!(
+        sample.contains("2 attachments could not be matched"),
+        "{sample}"
+    );
+    assert_eq!(stored, 0);
 }
 
 /// The fixture's cells are laid out as Google writes them: "Prompted …",
@@ -251,7 +393,8 @@ async fn gemini_apps_splits_each_cell_into_prompt_and_response() {
     by_prompt("How does a warp coil work?");
 
     let when_count: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM gemini_activity WHERE when_ts IS NOT NULL")
+        test_sql!("SELECT count(*) FROM gemini_activity WHERE occurred_at IS NOT NULL")
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -269,11 +412,14 @@ async fn gemini_apps_stores_every_file_a_cell_names() {
     assert_eq!(e.keys().await, Vec::<String>::new());
 
     let db = RawDb::open(&e.db_path).await.unwrap();
-    let rows: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT filename, blake3 FROM gemini_attachments ORDER BY filename")
-            .fetch_all(db.pool())
-            .await
-            .unwrap();
+    let rows: Vec<(String, Option<String>)> = test_sql!(
+        "SELECT substr(name, length(owner_id) + 2) AS name, blake3 \
+             FROM gemini_attachments ORDER BY name"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
     db.close().await;
     let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(
@@ -337,6 +483,34 @@ async fn google_voice_lands_the_bills() {
     assert!(summary.voice_bills > 0, "{summary:?}");
 }
 
+/// A feed reads every file the walk lists, so a link in an unpacked export
+/// could store any file on the machine. It is not read, and the run says
+/// so rather than reading as though what it hid had gone.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_in_an_unpacked_export_is_not_read() {
+    const VOICE_LINK: &str = "Voice/Calls/Worf - Text - leaked.html";
+    let e = Export::new();
+    let outside = e.work.path().join("outside.html");
+    std::fs::write(&outside, "<html>not from the export</html>").unwrap();
+    std::os::unix::fs::symlink(&outside, e.root.join(VOICE_LINK)).unwrap();
+
+    e.sync().await;
+
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    let samples: Vec<String> =
+        test_sql!("SELECT sample FROM problems WHERE scope_key = 'listing:files'")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    db.close().await;
+    assert!(
+        samples.iter().any(|s| s.contains("symbolic link")),
+        "{samples:?}"
+    );
+}
+
 // ── #898: a file that is gone takes its records with it ─────────────
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -393,7 +567,8 @@ impl Export {
 
     async fn count(&self, table: &str) -> i64 {
         let db = RawDb::open(&self.db_path).await.unwrap();
-        let n = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}")))
+        let n = Sql::dynamic(test_sql_id!(), format!("SELECT count(*) FROM {table}"))
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -403,20 +578,27 @@ impl Export {
 }
 
 const MESSAGES: &str = "Google Chat/Groups/DM TNG-BRIDGE/messages.json";
+/// The fixture's DM: its last message names the three files Google
+/// wrote under other names.
+const DM_MESSAGES: i64 = 3;
+const DM_ATTACHMENTS: i64 = 5;
 /// The fixture's Space, which the tests of the DM leave alone.
-const SPACE_MESSAGES: i64 = 4;
+const SPACE_MESSAGES: i64 = 5;
 const SPACE_ATTACHMENTS: i64 = 2;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_chat_file_takes_its_records() {
     let e = Export::new();
     e.sync().await;
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
-    assert_eq!(e.count("chat_attachments").await, 2 + SPACE_ATTACHMENTS);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
+    assert_eq!(
+        e.count("chat_attachments").await,
+        DM_ATTACHMENTS + SPACE_ATTACHMENTS
+    );
 
     e.remove(MESSAGES);
     let s = e.sync().await;
-    assert_eq!(s.removed, 2);
+    assert_eq!(s.removed, DM_MESSAGES as usize);
     assert_eq!(e.count("chat_messages").await, SPACE_MESSAGES);
     assert_eq!(e.count("chat_attachments").await, SPACE_ATTACHMENTS);
     assert_eq!(
@@ -446,11 +628,14 @@ async fn a_message_dropped_from_a_reread_file_is_gone() {
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 1);
-    assert_eq!(e.count("chat_messages").await, 1 + SPACE_MESSAGES);
+    assert_eq!(
+        e.count("chat_messages").await,
+        DM_MESSAGES - 1 + SPACE_MESSAGES
+    );
     assert_eq!(
         e.count("chat_attachments").await,
-        SPACE_ATTACHMENTS,
-        "T2 carried the attachment"
+        2 + SPACE_ATTACHMENTS,
+        "T3's three went, T2's two stay"
     );
 }
 
@@ -464,7 +649,7 @@ async fn a_messages_file_without_a_list_deletes_nothing() {
     std::fs::write(e.root.join(MESSAGES), b"{}").unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 0);
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -511,7 +696,7 @@ async fn a_walk_error_deletes_nothing() {
     std::os::unix::fs::symlink(e.root.join("nowhere"), e.root.join("dangling.json")).unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 0);
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 }
 
 /// Every kind of file no feed reads is one row, named by its shape: a
@@ -522,10 +707,11 @@ async fn unread_files_are_rows_by_shape() {
     let e = Export::new();
     e.sync().await;
     let db = RawDb::open(&e.db_path).await.unwrap();
-    let rows: Vec<(String, String)> = sqlx::query_as(
+    let rows: Vec<(String, String)> = test_sql!(
         "SELECT severity, sample FROM problems \
-         WHERE scope_key LIKE 'skipped:unread_files:%' ORDER BY sample",
+         WHERE scope_key LIKE 'skipped:unread_files:%' ORDER BY sample"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await
     .unwrap();
@@ -566,8 +752,12 @@ const DIPLOMACY: &str = "Google Play Books/The Art of Diplomacy/The Art of Diplo
 async fn payloads_of(e: &Export, table: &str, file: &str) -> Vec<serde_json::Value> {
     let db = RawDb::open(&e.db_path).await.unwrap();
     // Audited: `table` is a literal at every call; `file` is bound.
-    let sql = format!("SELECT json(payload) FROM {table} WHERE file = ? ORDER BY id");
-    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+    let sql = Sql::dynamic(
+        test_sql_id!(),
+        format!("SELECT json(payload) FROM {table} WHERE file = ? ORDER BY id"),
+    );
+    let rows: Vec<String> = sql
+        .query_scalar()
         .bind(file)
         .fetch_all(db.pool())
         .await
@@ -672,7 +862,8 @@ async fn play_books_land_a_row_per_entry() {
     assert_eq!(note["section"], "My notes");
     let db = RawDb::open(&e.db_path).await.unwrap();
     let when: Vec<Option<String>> =
-        sqlx::query_scalar("SELECT when_ts FROM play_books_annotations ORDER BY when_ts")
+        test_sql!("SELECT occurred_at FROM play_books_annotations ORDER BY occurred_at")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -769,6 +960,43 @@ async fn a_watch_dropped_from_a_newer_export_is_gone() {
     let s = e.sync().await;
     assert_eq!(s.removed, 1, "{s:?}");
     assert_eq!(e.count("youtube_watch_history").await, 2);
+}
+
+/// A history entry with no link, as Takeout writes for a video since
+/// removed, was passed over with nothing to say so. Thousands of them are
+/// one row with a count.
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_history_entries_with_no_link_are_one_row_with_a_count() {
+    const NO_LINK: Sql =
+        test_sql!("SELECT sample FROM problems WHERE rule = 'youtube_watch_no_link'");
+    let e = Export::new();
+    e.sync().await;
+    let said = |e: &Export| {
+        let db_path = e.db_path.clone();
+        async move {
+            let db = RawDb::open(&db_path).await.unwrap();
+            let rows: Vec<String> = NO_LINK.query_scalar().fetch_all(db.pool()).await.unwrap();
+            db.close().await;
+            rows
+        }
+    };
+    assert_eq!(said(&e).await, Vec::<String>::new());
+
+    let removed = "<div class=\"outer-cell\"><div class=\"content-cell\">\
+                   Watched a video that has been removed<br>Apr 13, 2364</div></div>";
+    let original = std::fs::read_to_string(e.root.join(WATCH_HISTORY)).unwrap();
+    e.rewrite(WATCH_HISTORY, |html| {
+        html.replace("</body>", &format!("{removed}{removed}</body>"))
+    });
+    e.sync().await;
+    assert_eq!(e.count("youtube_watch_history").await, 3);
+    let rows = said(&e).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].starts_with("2 entries "), "{}", rows[0]);
+
+    e.rewrite(WATCH_HISTORY, |_| original);
+    e.sync().await;
+    assert_eq!(said(&e).await, Vec::<String>::new());
 }
 
 /// The dropped cell is the one with the attachment, so its CAS edge must
@@ -869,20 +1097,21 @@ async fn a_product_missing_from_the_export_deletes_nothing() {
     }
 }
 
-/// Holding the deletions back keeps the cursor, so a product that comes
-/// back smaller still loses what it dropped.
+/// A run over an export missing a product deletes nothing and keeps that
+/// product's stamps, so when it comes back smaller the next run still
+/// deletes what it dropped.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_product_that_returns_smaller_loses_what_it_dropped() {
     let e = Export::new();
     e.sync().await;
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 
     let aside = e.set_aside("Google Chat");
     e.sync().await;
     std::fs::remove_file(aside.join("Groups/DM TNG-BRIDGE/messages.json")).unwrap();
     e.put_back("Google Chat", &aside);
     let s = e.sync().await;
-    assert_eq!(s.removed, 2, "{s:?}");
+    assert_eq!(s.removed, DM_MESSAGES as usize, "{s:?}");
     assert_eq!(e.count("chat_messages").await, SPACE_MESSAGES);
     assert_eq!(e.count("chat_groups").await, 3);
 }
@@ -895,19 +1124,23 @@ const CHAT_ATTACHMENT: &str = "Google Chat/Groups/DM TNG-BRIDGE/course-laid-in.t
 const GEMINI_ATTACHMENT: &str =
     "My Activity/Gemini Apps/Prime Directive summary-1701236400000001.txt";
 const VOICE_MMS: &str = "Voice/Calls/Jean-Luc Picard - Text - 2364-03-01T09_00_00Z-1-1.jpg";
+/// An attachment named with no extension, which Google wrote as
+/// `File-tricorder-scan.jpg` and `File-tricorder-scan(1).jpg`.
+const CHAT_AMBIGUOUS: &str =
+    "chat_attachments:TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan";
 const VOICE_MISSED: &str = "Voice/Calls/Wesley Crusher - Missed - 2364-03-03T11_00_00Z.html";
 
-/// The rows the fixture leaves on a clean run, built in on purpose: a
-/// saved place with no key, a watch-history entry that is not a video,
-/// and a Chat attachment the export lacks.
-/// What the checked-in export makes on every run: the entries it holds
-/// that are not stored, and the files no feed reads
+/// What the checked-in export makes on every run, built in on purpose:
+/// a saved place with no key, a watch-history entry that is not a
+/// video, a Chat attachment the export lacks, one Google wrote two
+/// numbered files for, and the files no feed reads
 /// (`unread_files_are_rows_by_shape` tests those).
 fn from_the_fixture(key: &str) -> bool {
     key.starts_with("skipped:unread_files:")
         || key.starts_with("skipped:maps_saved_places:")
         || key.starts_with("skipped:youtube_watch_history:")
-        || key == "chat_attachments:TNG-BRIDGE/T2/T2#risa-shore-leave.png"
+        || key == "chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/risa-shore-leave.png"
+        || key == CHAT_AMBIGUOUS
 }
 
 impl Export {
@@ -916,7 +1149,8 @@ impl Export {
     async fn problems(&self) -> Vec<(String, String, String)> {
         let db = RawDb::open(&self.db_path).await.unwrap();
         let rows: Vec<(String, String, String)> =
-            sqlx::query_as("SELECT scope_key, severity, reason FROM problems ORDER BY scope_key")
+            test_sql!("SELECT scope_key, severity, reason FROM problems ORDER BY scope_key")
+                .query_as()
                 .fetch_all(db.pool())
                 .await
                 .unwrap();
@@ -1021,11 +1255,11 @@ async fn a_chat_file_or_attachment_that_did_not_read_is_tried_again() {
 
     std::fs::write(e.root.join(MESSAGES), good).unwrap();
     e.sync().await;
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
     assert_eq!(
         e.problems().await,
         [(
-            "chat_attachments:TNG-BRIDGE/T2/T2#course-laid-in.txt".to_string(),
+            "chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/course-laid-in.txt".to_string(),
             "warning".to_string(),
             "not_found".to_string()
         )]
@@ -1052,7 +1286,7 @@ async fn a_gemini_attachment_not_in_the_export_is_tried_again() {
         problems[0].0.starts_with("gemini_attachments:")
             && problems[0]
                 .0
-                .ends_with("#Prime Directive summary-1701236400000001.txt"),
+                .ends_with("/Prime Directive summary-1701236400000001.txt"),
         "{problems:?}"
     );
     assert_eq!(
@@ -1067,13 +1301,20 @@ async fn a_gemini_attachment_not_in_the_export_is_tried_again() {
 }
 
 /// A Voice file whose attachment is not in the export is named and read
-/// again next run, and the read that finds it clears the row.
+/// again next run, and the read that finds it clears the row. No run can
+/// change what an export holds, so it is a warning: it read as a failure
+/// on every run for as long as the export stayed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_voice_attachment_not_in_the_export_is_tried_again() {
     let e = Export::new();
     let mms = e.take(VOICE_MMS);
     e.sync().await;
     assert_eq!(e.skipped_parts().await, ["skipped:google_voice"]);
+    let rows = e.problems().await;
+    assert_eq!(
+        (rows[0].1.as_str(), rows[0].2.as_str()),
+        ("warning", "not_found")
+    );
     e.sync().await;
     assert_eq!(
         e.skipped_parts().await,
@@ -1089,11 +1330,11 @@ async fn a_voice_attachment_not_in_the_export_is_tried_again() {
     assert_eq!(s.voice_messages, 0, "stamped once it read whole: {s:?}");
 }
 
-/// A run that holds deletions back must leave the rewritten file looking
+/// A run that deletes nothing must leave the rewritten file looking
 /// rewritten, or the next run reads only what changed, deletes nothing,
 /// and the record the rewrite dropped stays for good.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_rewrite_seen_on_a_held_back_run_is_acted_on_by_the_next() {
+async fn a_rewrite_seen_on_a_run_that_deletes_nothing_is_acted_on_by_the_next() {
     let e = Export::new();
     e.sync().await;
     let before = e.count("voice_messages").await;
@@ -1159,9 +1400,10 @@ async fn a_feed_that_fails_is_a_problem_row_and_the_rest_land() {
     assert_eq!(s.youtube_watch_history, 3, "{s:?}");
 
     let db = RawDb::open(&e.db_path).await.unwrap();
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT scope_key, severity, sample FROM problems WHERE scope_key LIKE 'phase:%'",
+    let rows: Vec<(String, String, String)> = test_sql!(
+        "SELECT scope_key, severity, sample FROM problems WHERE scope_key LIKE 'phase:%'"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await
     .unwrap();
@@ -1172,9 +1414,9 @@ async fn a_feed_that_fails_is_a_problem_row_and_the_rest_land() {
     assert!(rows[0].2.starts_with("parse Saved Places.json"), "{rows:?}");
 }
 
-/// An entry read and not stored once reached only the log, one identical
-/// `warn!` per entry: 321 saved places with no key, 36 watch-history
-/// entries that are not videos. Each is now a `problems` row.
+/// An entry read and not stored is a `problems` row, not only a `warn!`
+/// per entry in the log, where 321 saved places with no key and 36
+/// watch-history entries that are not videos reached nobody.
 #[tokio::test(flavor = "multi_thread")]
 async fn entries_read_and_not_stored_are_problem_rows() {
     let (_work, summary, db_path) = run_all().await;
@@ -1189,11 +1431,12 @@ async fn entries_read_and_not_stored_are_problem_rows() {
         Option<String>,
         String,
     );
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows: Vec<Row> = test_sql!(
         "SELECT scope_key, severity, reason, rule, field, sample FROM problems \
          WHERE scope_key LIKE 'skipped:%' AND scope_key NOT LIKE 'skipped:unread_files:%' \
-         ORDER BY scope_key",
+         ORDER BY scope_key"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await
     .unwrap();
@@ -1230,10 +1473,11 @@ async fn an_unchanged_file_keeps_its_skipped_rows() {
     e.sync().await;
     let skipped = || async {
         let db = RawDb::open(&e.db_path).await.unwrap();
-        let n: i64 = sqlx::query_scalar(
+        let n: i64 = test_sql!(
             "SELECT count(*) FROM problems WHERE scope_key LIKE 'skipped:%' \
-                 AND scope_key NOT LIKE 'skipped:unread_files:%'",
+                 AND scope_key NOT LIKE 'skipped:unread_files:%'"
         )
+        .query_scalar()
         .fetch_one(db.pool())
         .await
         .unwrap();
@@ -1258,9 +1502,10 @@ async fn an_unchanged_file_keeps_its_skipped_rows() {
 impl Export {
     async fn phase_problems(&self) -> Vec<String> {
         let db = RawDb::open(&self.db_path).await.unwrap();
-        let keys = sqlx::query_scalar(
-            "SELECT scope_key FROM problems WHERE scope_key LIKE 'phase:%' ORDER BY scope_key",
+        let keys = test_sql!(
+            "SELECT scope_key FROM problems WHERE scope_key LIKE 'phase:%' ORDER BY scope_key"
         )
+        .query_scalar()
         .fetch_all(db.pool())
         .await
         .unwrap();
@@ -1298,11 +1543,11 @@ struct Rewrite {
     edit: Edit,
 }
 
-/// A newer export in a layout this reader does not know used to read as
-/// a file that lists nothing — every watch, subscription, review or
-/// Gemini activity deleted — or, for a Maps file with no `features`,
-/// as a quiet `warn!` with the file marked read (audit 2026-10-02 §4).
-/// Now it deletes nothing and fails its feed where a person sees it.
+/// A newer export in a layout this reader does not know deletes nothing
+/// and fails its feed where a person sees it. Read as a file that lists
+/// nothing, it deleted every watch, subscription, review or Gemini
+/// activity; a Maps file with no `features` was a quiet `warn!` with the
+/// file marked read.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_in_a_layout_this_reader_does_not_know_deletes_nothing_and_says_so() {
     let reviews = |edit| Rewrite {
@@ -1392,9 +1637,9 @@ async fn a_file_that_lists_nothing_empties_its_table() {
 // ── A unit read whole is replaced in one transaction ────────────────
 
 impl Export {
-    async fn exec(&self, sql: &'static str) {
+    async fn exec(&self, sql: Sql) {
         let db = RawDb::open(&self.db_path).await.unwrap();
-        sqlx::query(sql).execute(db.pool()).await.unwrap();
+        sql.query().execute(db.pool()).await.unwrap();
         db.commit_all("test").await.unwrap();
         db.close().await;
     }
@@ -1405,7 +1650,8 @@ impl Export {
 impl Export {
     async fn schema_version(&self) -> String {
         let db = RawDb::open(&self.db_path).await.unwrap();
-        let v = sqlx::query_scalar("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
+        let v = test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
+            .query_scalar()
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -1416,22 +1662,24 @@ impl Export {
 
 /// An unchanged file is not read again, so a store an earlier build
 /// synced would never meet the fixed Maps, YouTube and Gemini readers.
-/// Rung 1 of the ladder forgets those feeds' files, and only theirs.
+/// Rung 1 of the ladder deletes those feeds' stamps, and only theirs.
 #[tokio::test(flavor = "multi_thread")]
 async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     let e = Export::new();
     e.sync().await;
     assert_eq!(
         e.schema_version().await,
-        "4",
+        "7",
         "a new store starts at the top"
     );
     assert_eq!(e.sync().await.gemini_activity, 0, "nothing changed");
 
-    e.exec("UPDATE _datalib_meta SET value = '0' WHERE key = 'schema_version'")
-        .await;
+    e.exec(test_sql!(
+        "UPDATE _datalib_meta SET value = '0' WHERE key = 'schema_version'"
+    ))
+    .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
+    assert_eq!(e.schema_version().await, "7");
     assert_eq!(
         (
             s.maps_photos,
@@ -1449,18 +1697,21 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     );
 }
 
-/// Rung 2 forgets the files whose timestamps name a zone, and only those.
+/// Rung 2 deletes the stamps of the files whose timestamps name a zone,
+/// and only those.
 #[tokio::test(flavor = "multi_thread")]
 async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     let e = Export::new();
     e.sync().await;
-    e.exec("UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'")
-        .await;
+    e.exec(test_sql!(
+        "UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'"
+    ))
+    .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
+    assert_eq!(e.schema_version().await, "7");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.chat_messages),
-        (3, 3, 2 + SPACE_MESSAGES as usize),
+        (3, 3, (DM_MESSAGES + SPACE_MESSAGES) as usize),
         "{s:?}"
     );
     assert_eq!(
@@ -1475,18 +1726,24 @@ async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     );
 }
 
-/// Rung 3 forgets the Chat files, whose reader now stores the files a
-/// message's earlier versions name, and only those. Without it a store
-/// synced before keeps an earlier version's file unstored.
+/// Rung 3 deletes the stamps of the Chat files, whose reader now stores
+/// the files a message's earlier versions name, and only those. Without
+/// it a store synced before keeps an earlier version's file unstored.
 #[tokio::test(flavor = "multi_thread")]
 async fn rung_3_reads_the_chat_files_again() {
     let e = Export::new();
     e.sync().await;
-    e.exec("UPDATE _datalib_meta SET value = '2' WHERE key = 'schema_version'")
-        .await;
+    e.exec(test_sql!(
+        "UPDATE _datalib_meta SET value = '2' WHERE key = 'schema_version'"
+    ))
+    .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
-    assert_eq!(s.chat_messages, 2 + SPACE_MESSAGES as usize, "{s:?}");
+    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(
+        s.chat_messages,
+        (DM_MESSAGES + SPACE_MESSAGES) as usize,
+        "{s:?}"
+    );
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.maps_photos),
         (0, 0, 0),
@@ -1494,22 +1751,110 @@ async fn rung_3_reads_the_chat_files_again() {
     );
 }
 
-/// Rung 4 forgets the Voice files, whose reader now reads a call whose
-/// name leaves its type out by its markup, and only those.
+/// Rung 4 deletes the stamps of the Voice files, whose reader now reads
+/// a call whose name leaves its type out by its markup, and only those.
 #[tokio::test(flavor = "multi_thread")]
 async fn rung_4_reads_the_voice_files_again() {
     let e = Export::new();
     e.sync().await;
-    e.exec("UPDATE _datalib_meta SET value = '3' WHERE key = 'schema_version'")
-        .await;
+    e.exec(test_sql!(
+        "UPDATE _datalib_meta SET value = '3' WHERE key = 'schema_version'"
+    ))
+    .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "4");
+    assert_eq!(e.schema_version().await, "7");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
         (s.chat_messages, s.gemini_activity, s.maps_photos),
         (0, 0, 0),
         "a feed whose reader did not change is not read again: {s:?}"
     );
+}
+
+/// Rung 5 deletes the stamps of the Voice files, whose message, bill and
+/// group ids now hash their text with blake3. Reading them again writes
+/// each record under its new id and deletes it under the old.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_5_rekeys_the_voice_records_by_reading_their_files_again() {
+    let e = Export::new();
+    e.sync().await;
+    let ids = || async {
+        let db = RawDb::open(&e.db_path).await.unwrap();
+        let ids: Vec<String> = test_sql!(
+            "SELECT id FROM voice_messages UNION ALL SELECT id FROM voice_bills ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        ids
+    };
+    let fresh = ids().await;
+    assert!(!fresh.is_empty());
+    e.exec(test_sql!("UPDATE voice_messages SET id = 'old-' || id"))
+        .await;
+    e.exec(test_sql!("UPDATE voice_bills SET id = 'old-' || id"))
+        .await;
+    e.exec(test_sql!(
+        "UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'"
+    ))
+    .await;
+    let s = e.sync().await;
+    assert_eq!(e.schema_version().await, "7");
+    assert!(s.voice_messages > 0, "{s:?}");
+    assert_eq!(
+        (s.chat_messages, s.gemini_activity, s.maps_photos),
+        (0, 0, 0),
+        "a feed whose reader did not change is not read again: {s:?}"
+    );
+    assert_eq!(ids().await, fresh, "every record under this build's id");
+}
+
+/// Rung 7 renames `when_ts` to `occurred_at`, and writes a Maps photo's
+/// Unix seconds, which an older build stored as the export wrote them, as
+/// the RFC 9557 time the ingest writes now.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_7_names_a_records_time_occurred_at_and_writes_a_maps_photos_as_rfc_9557() {
+    let e = Export::new();
+    e.sync().await;
+    let db_path = e.db_path.clone();
+    let times = |column: &'static str| {
+        let db_path = db_path.clone();
+        async move {
+            let db = RawDb::open(&db_path).await.unwrap();
+            let sql = Sql::dynamic(
+                test_sql_id!(),
+                format!("SELECT {column} FROM maps_photos ORDER BY id"),
+            );
+            let times: Vec<Option<String>> = sql.query_scalar().fetch_all(db.pool()).await.unwrap();
+            db.close().await;
+            times
+        }
+    };
+    let fresh = times("occurred_at").await;
+    assert!(
+        fresh.iter().flatten().all(|t| t.ends_with('Z')),
+        "the ingest writes RFC 9557: {fresh:?}"
+    );
+    assert!(
+        fresh.iter().any(Option::is_some),
+        "the fixture has a dated photo"
+    );
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    for sql in [
+        test_sql!("ALTER TABLE maps_photos RENAME COLUMN occurred_at TO when_ts"),
+        test_sql!("ALTER TABLE chat_messages RENAME COLUMN occurred_at TO when_ts"),
+        test_sql!("UPDATE maps_photos SET when_ts = CAST(unixepoch(when_ts) AS TEXT)"),
+        test_sql!("UPDATE _datalib_meta SET value = '6' WHERE key = 'schema_version'"),
+    ] {
+        sql.query().execute(db.pool()).await.unwrap();
+    }
+    db.commit_all("an older build").await.unwrap();
+    db.close().await;
+
+    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(times("occurred_at").await, fresh);
 }
 
 /// Google names some calls `<who> - <stamp>.html`, with no type, and cuts
@@ -1522,9 +1867,7 @@ async fn a_voice_file_whose_name_leaves_its_type_out_is_read_by_its_markup() {
     e.sync().await;
     assert_eq!(e.skipped_parts().await, Vec::<String>::new());
     let db = RawDb::open(&e.db_path).await.unwrap();
-    let kinds: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT kind, count(*) FROM voice_messages WHERE folder = 'calls' GROUP BY kind ORDER BY kind",
-    )
+    let kinds: Vec<(String, i64)> = test_sql!("SELECT kind, count(*) FROM voice_messages WHERE folder = 'calls' GROUP BY kind ORDER BY kind").query_as()
     .fetch_all(db.pool())
     .await
     .unwrap();
@@ -1534,19 +1877,19 @@ async fn a_voice_file_whose_name_leaves_its_type_out_is_read_by_its_markup() {
         [
             ("missed".to_string(), 1),
             ("placed".to_string(), 2),
-            ("text".to_string(), 5),
+            ("text".to_string(), 6),
             ("voicemail".to_string(), 2),
         ]
     );
     // A cut-short voicemail's link names its recording in full, and the
     // recording on disk is cut short like the record.
     let db = RawDb::open(&e.db_path).await.unwrap();
-    let audio: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT ref_name, blake3 FROM voice_attachments WHERE ref_name LIKE '% - Voi.mp3'",
-    )
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
+    let audio: Vec<(String, Option<String>)> =
+        test_sql!("SELECT name, blake3 FROM voice_attachments WHERE name LIKE '% - Voi.mp3'")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     db.close().await;
     assert_eq!(audio.len(), 1, "{audio:?}");
     assert!(audio[0].1.is_some(), "{audio:?}");
@@ -1577,9 +1920,11 @@ impl Export {
     async fn count_timed(&self, table: &str) -> i64 {
         let db = RawDb::open(&self.db_path).await.unwrap();
         // `table` is a literal at every callsite.
-        let n = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM {table} WHERE when_ts LIKE '%+02:00'"
-        )))
+        let n = Sql::dynamic(
+            test_sql_id!(),
+            format!("SELECT count(*) FROM {table} WHERE occurred_at LIKE '%+02:00'"),
+        )
+        .query_scalar()
         .fetch_one(db.pool())
         .await
         .unwrap();
@@ -1606,14 +1951,14 @@ async fn a_voice_run_that_fails_before_its_prune_prunes_on_the_next() {
             "2364-03-03T12:00:00.000-08:00",
         )
     });
-    e.exec(
+    e.exec(test_sql!(
         "CREATE TRIGGER refuse_prune BEFORE DELETE ON voice_messages \
-         BEGIN SELECT RAISE(ABORT, 'crash at the prune'); END",
-    )
+         BEGIN SELECT RAISE(ABORT, 'crash at the prune'); END"
+    ))
     .await;
     let failed = e.sync().await;
     assert_eq!(failed.feeds_failed, 1, "{failed:?}");
-    e.exec("DROP TRIGGER refuse_prune").await;
+    e.exec(test_sql!("DROP TRIGGER refuse_prune")).await;
 
     e.sync().await;
     assert_eq!(
@@ -1635,19 +1980,19 @@ async fn a_chat_run_that_fails_before_its_prune_prunes_on_the_next() {
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     doc["messages"].as_array_mut().unwrap().pop();
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
-    e.exec(
+    e.exec(test_sql!(
         "CREATE TRIGGER refuse_prune BEFORE DELETE ON chat_messages \
-         BEGIN SELECT RAISE(ABORT, 'crash at the prune'); END",
-    )
+         BEGIN SELECT RAISE(ABORT, 'crash at the prune'); END"
+    ))
     .await;
     let failed = e.sync().await;
     assert_eq!(failed.feeds_failed, 1, "{failed:?}");
-    e.exec("DROP TRIGGER refuse_prune").await;
+    e.exec(test_sql!("DROP TRIGGER refuse_prune")).await;
 
     e.sync().await;
     assert_eq!(
         e.count("chat_messages").await,
-        1 + SPACE_MESSAGES,
+        DM_MESSAGES - 1 + SPACE_MESSAGES,
         "the message the file dropped goes"
     );
 }
@@ -1666,12 +2011,15 @@ async fn a_messages_file_none_of_whose_entries_has_an_id_deletes_nothing() {
     .unwrap();
     let s = e.sync().await;
     assert_eq!(s.removed, 0, "{s:?}");
-    assert_eq!(e.count("chat_messages").await, 2 + SPACE_MESSAGES);
+    assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
     assert_eq!(e.skipped_parts().await, ["skipped:google_chat"]);
 
     std::fs::write(e.root.join(MESSAGES), br#"{"messages": []}"#).unwrap();
     let s = e.sync().await;
-    assert_eq!(s.removed, 2, "a list of no messages empties the group");
+    assert_eq!(
+        s.removed, DM_MESSAGES as usize,
+        "a list of no messages empties the group"
+    );
     assert_eq!(e.count("chat_messages").await, SPACE_MESSAGES);
 }
 
@@ -1702,12 +2050,12 @@ async fn a_voice_file_that_is_recognizably_nothing_deletes_nothing() {
     }
 }
 
-/// Reading an unchanged export again must leave the store as it was: a
-/// re-stamped sidecar is a commit, and a bigger store, on every sync. The
-/// Chat attachment the fixture leaves out stays out: a problem recorded
-/// again unchanged changes nothing either.
+/// Reading an unchanged export again must leave the store as it was but
+/// for the run's own `sync_runs` row: a re-stamped sidecar is a bigger
+/// store on every sync. The Chat attachment the fixture leaves out stays
+/// out: a problem recorded again unchanged changes nothing either.
 #[tokio::test(flavor = "multi_thread")]
-async fn reading_an_unchanged_export_again_commits_nothing() {
+async fn reading_an_unchanged_export_again_commits_only_its_run() {
     let e = Export::new();
     let mut commits = Vec::new();
     for _ in 0..2 {
@@ -1725,24 +2073,32 @@ async fn reading_an_unchanged_export_again_commits_nothing() {
         );
         db.close().await;
     }
-    assert!(commits[0].is_some());
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    let changed = datalib_etl::doltlite_raw::tables_changed(
+        db.pool(),
+        commits[0].as_deref().expect("the first read commits"),
+        commits[1]
+            .as_deref()
+            .expect("the second commits its run's row"),
+    )
+    .await
+    .unwrap();
+    db.close().await;
     assert_eq!(
-        commits[1], None,
-        "reading an unchanged export again changes nothing in the store"
+        changed,
+        ["sync_runs"],
+        "reading an unchanged export again changes nothing in the store but its run's row"
     );
 }
 
-/// Make `path` unreadable, or `false` where the test cannot: root reads
-/// through any mode, and CI's container runs as root.
 #[cfg(unix)]
-fn lock(path: &Path) -> bool {
+fn lock(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    if std::fs::read(path).is_ok() {
-        unlock(path);
-        return false;
-    }
-    true
+    assert!(
+        std::fs::read(path).is_err(),
+        "this user reads a mode-000 file"
+    );
 }
 
 #[cfg(unix)]
@@ -1756,6 +2112,10 @@ fn unlock(path: &Path) {
 /// error before; once it was not, the prune took what only it held.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_voice_file_that_will_not_open_holds_deletions_back() {
     let e = Export::new();
     e.sync().await;
@@ -1769,9 +2129,7 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
         )
     });
     let locked = e.root.join("Voice/Bills.html");
-    if !lock(&locked) {
-        return;
-    }
+    lock(&locked);
     let s = e.sync().await;
     unlock(&locked);
     assert_eq!(s.removed, 0, "{s:?}");
@@ -1779,7 +2137,7 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
     let keys = e.keys().await;
     assert_eq!(
         keys,
-        ["listing:removed_records", "record:files:Voice/Bills.html"],
+        ["files:Voice/Bills.html", "listing:removed_records"],
         "{keys:?}"
     );
 
@@ -1793,6 +2151,10 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
 /// a row of its own saying why, until the sidecar opens.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 async fn a_maps_photo_sidecar_that_will_not_open_keeps_its_row() {
     let e = Export::new();
     e.sync().await;
@@ -1800,14 +2162,16 @@ async fn a_maps_photo_sidecar_that_will_not_open_keeps_its_row() {
 
     let rel = MAPS_PHOTO_SIDECAR;
     let locked = e.root.join(rel);
-    if !lock(&locked) {
-        return;
-    }
+    lock(&locked);
     let s = e.sync().await;
     unlock(&locked);
     assert_eq!(s.removed, 0, "{s:?}");
     assert_eq!(e.count("maps_photos").await, 1);
-    assert_eq!(e.keys().await, [format!("record:files:{rel}")]);
+    let keys = e.keys().await;
+    assert!(
+        matches!(&keys[..], [only] if only.starts_with("skipped:maps_photos:")),
+        "{keys:?}"
+    );
 
     e.sync().await;
     assert_eq!(e.keys().await, Vec::<String>::new());
@@ -1914,7 +2278,8 @@ async fn unchanged_parts_are_not_unpacked_again() {
     let cache = FingerprintCache::open(&work.path().join("fingerprints.sqlite"))
         .await
         .unwrap();
-    let rows: Vec<String> = sqlx::query_scalar("SELECT abs_path FROM fingerprints")
+    let rows: Vec<String> = test_sql!("SELECT abs_path FROM fingerprints")
+        .query_scalar()
         .fetch_all(cache.pool())
         .await
         .unwrap();
@@ -1935,7 +2300,7 @@ async fn a_feed_turned_on_later_unpacks_the_parts_again() {
         ..SyncFlags::default()
     };
     let first = fetch_from(work.path(), &parts, chat.clone()).await;
-    assert_eq!(first.chat_messages, 2 + SPACE_MESSAGES as usize);
+    assert_eq!(first.chat_messages, (DM_MESSAGES + SPACE_MESSAGES) as usize);
     assert_eq!(first.voice_bills, 0);
 
     let with_voice = SyncFlags {
@@ -1976,4 +2341,151 @@ async fn a_rewritten_part_is_unpacked_and_read_again() {
         again.chat_messages, 0,
         "an unchanged file is not read again"
     );
+}
+
+/// A Chat attachment's ref was its export name and a Gemini one's its
+/// file name, which another group's or a later export's file can share,
+/// and a Maps photo's media hash sat on the photo's row, which no key
+/// names. Rung 6 keys the first two by owner and name, moving each row
+/// id with its sidecar and problem rows, and moves the Maps hash to its
+/// own edge, sidecar and all.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
+    let work = tempfile::tempdir().unwrap();
+    let db_path = work.path().join("gt.doltlite_db");
+    let (h1, h2, h3) = ("1".repeat(64), "2".repeat(64), "3".repeat(64));
+    {
+        let pool = datalib_etl::doltlite_raw::open(
+            &db_path,
+            &[
+                "CREATE TABLE chat_attachments( id TEXT PRIMARY KEY, message_id TEXT NOT NULL, \
+                 export_name TEXT NOT NULL, blake3 TEXT NULL, \
+                 CHECK(blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX chat_attachments_by_export_name ON chat_attachments(export_name, blake3)",
+                "CREATE TABLE gemini_attachments( id TEXT PRIMARY KEY, activity_id TEXT NOT NULL, \
+                 filename TEXT NOT NULL, blake3 TEXT NULL, \
+                 CHECK(blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX gemini_attachments_by_filename ON gemini_attachments(filename, blake3)",
+                "CREATE TABLE maps_photos( id TEXT PRIMARY KEY, payload TEXT NULL, \
+                 occurred_at TEXT NULL, blake3 TEXT NULL)",
+                &datalib_etl::doltlite_raw::bookkeeping_ddl_for("chat_attachments"),
+                &datalib_etl::doltlite_raw::bookkeeping_ddl_for("maps_photos"),
+            ],
+        )
+        .await
+        .unwrap();
+        for (sql, binds) in [
+            (
+                test_sql!(
+                    "INSERT INTO chat_attachments VALUES ('G/M1#bridge.png', 'G/M1', 'bridge.png', ?)"
+                ),
+                vec![h1.clone()],
+            ),
+            (
+                test_sql!(
+                    "INSERT INTO chat_attachments_bookkeeping (id, attempt_count) \
+                     VALUES ('G/M1#bridge.png', 2)"
+                ),
+                vec![],
+            ),
+            (
+                test_sql!(
+                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                     reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                     VALUES ('p1', 'gt', 'ingest', 'warning', 'skipped', 'not_found', 'record', \
+                     'chat_attachments:G/M1#bridge.png', 'bridge.png', '2026', '2026')"
+                ),
+                vec![],
+            ),
+            (
+                test_sql!("INSERT INTO gemini_attachments VALUES ('A1#image.png', 'A1', 'image.png', ?)"),
+                vec![h2.clone()],
+            ),
+            (
+                test_sql!("INSERT INTO maps_photos VALUES ('tenfwd.jpg', '{}', NULL, ?)"),
+                vec![h3.clone()],
+            ),
+            (
+                test_sql!(
+                    "INSERT INTO maps_photos_bookkeeping (id, fetched_at_utc, attempt_count) \
+                     VALUES ('tenfwd.jpg', '2026-11-30T10:00:00Z', 1)"
+                ),
+                vec![],
+            ),
+            (
+                test_sql!("UPDATE _datalib_meta SET value = '5' WHERE key = 'schema_version'"),
+                vec![],
+            ),
+            (
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'"
+                ),
+                vec![],
+            ),
+        ] {
+            let mut q = sql.query();
+            for b in binds {
+                q = q.bind(b);
+            }
+            q.execute(&pool).await.unwrap();
+        }
+        datalib_etl::doltlite_raw::commit_run(&pool, "rung 5's rows")
+            .await
+            .unwrap();
+        pool.close().await;
+    }
+
+    let db = RawDb::open(&db_path).await.expect("rung 6 carries it");
+    let strings = |sql: Sql| {
+        let pool = db.pool().clone();
+        async move { sql.query_scalar::<String>().fetch_all(&pool).await.unwrap() }
+    };
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || name || '|' || blake3 FROM chat_attachments"
+        ))
+        .await,
+        [format!("G/M1#G/M1/bridge.png|G/M1/bridge.png|{h1}")]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || attempt_count FROM chat_attachments_bookkeeping"
+        ))
+        .await,
+        ["G/M1#G/M1/bridge.png|2"]
+    );
+    assert_eq!(
+        strings(test_sql!("SELECT scope_key FROM problems")).await,
+        ["chat_attachments:G/M1#G/M1/bridge.png"]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || name || '|' || blake3 FROM gemini_attachments"
+        ))
+        .await,
+        [format!("A1#A1/image.png|A1/image.png|{h2}")]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || owner_id || '|' || name || '|' || blake3 FROM maps_photo_files"
+        ))
+        .await,
+        [format!("tenfwd.jpg#tenfwd.jpg|tenfwd.jpg|tenfwd.jpg|{h3}")]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT id || '|' || fetched_at_utc FROM maps_photo_files_bookkeeping"
+        ))
+        .await,
+        ["tenfwd.jpg#tenfwd.jpg|2026-11-30T10:00:00Z"]
+    );
+    assert_eq!(
+        strings(test_sql!(
+            "SELECT c.name FROM pragma_table_info('maps_photos') c ORDER BY c.cid"
+        ))
+        .await,
+        ["id", "payload", "occurred_at"],
+        "the hash is the edge's alone"
+    );
+    db.close().await;
 }

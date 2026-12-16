@@ -5,65 +5,107 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use datalib_contact_schema::Photo;
+use datalib_contact_schema::{ContactHandle, Detail, Photo};
 
+use datalib_etl::blob_cas::Described;
+use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl_contacts::ingest::api::{
-    split_vcards, vcard_all, vcard_categories, vcard_created, vcard_is_group, vcard_members,
+    cards_of, vcard_all, vcard_categories, vcard_created, vcard_is_group, vcard_members,
     vcard_n_family_given, vcard_rev, vcard_uid, VcardProp,
 };
 use datalib_etl_contacts::ingest::db::{LoadedRawContact, RawDb};
 use datalib_etl_contacts::ingest::photo::card_photo;
+use datalib_etl_contacts::ingest::schema_raw::GooglePhotoRow;
 use datalib_etl_render::inputs::{changed_rows, Input, RawRange};
 use datalib_etl_render::photo;
 
-/// One parsed vCard, with everything render cares about pulled
-/// out so render doesn't have to re-walk the text.
+use super::google;
+
+/// One card, whichever way it was stored, with everything render cares
+/// about pulled out of the raw row.
 #[derive(Debug, Clone)]
 pub struct ParsedContact {
-    /// Stable identifier from the vCard's `UID:`. A card without one
-    /// (every card of a Google export) takes the id its download gave
-    /// its row, from the name or the file position; that id is the
-    /// card's alone, where the row's href is shared by a whole file.
+    /// The vCard's `UID:`, or Google's resource name (`people/c1701`). A
+    /// card without a `UID:` (every card of a Google export) takes the id
+    /// its download gave its row, from the name or the file position;
+    /// that id is the card's alone, where the row's href is shared by a
+    /// whole file.
     pub uid: String,
+    /// Whether `uid` is the card's own (a `UID:` line, a Google resource
+    /// name) rather than one its download made up.
+    pub uid_is_its_own: bool,
     /// Addressbook label — the file stem of the `.vcf` this contact
-    /// came from. Shows up on grid rows as `channel` and groups
+    /// came from. Shows up on nodes as `channel` and groups
     /// contacts together in the UI.
     pub addressbook: String,
+    /// The `addressbooks` row the card is in: upstream's id for the
+    /// address book, which a rename keeps. `None` for a row that names
+    /// none.
+    pub addressbook_id: Option<String>,
     /// `FN` (formatted name). `None` for nameless cards — the
     /// render path falls back to the UID.
     pub display_name: Option<String>,
-    /// `REV:` (revision timestamp). Render uses it for `modified_at`;
-    /// null when absent.
+    /// The other names the card gives.
+    pub other_names: Vec<String>,
+    /// When the card was last changed (`REV:`), as written. Render uses
+    /// it for `modified_at`; null when absent.
     pub revision: Option<String>,
     /// `CREATED:`, which Fastmail writes; render's `created_at`.
     pub created: Option<String>,
     /// A contact group, whose `members` name the cards in it.
     pub is_group: bool,
     pub members: Vec<String>,
-    /// `CATEGORIES`, as written: Google's export files a contact under
-    /// its labels this way rather than with group cards.
+    /// The groups it is in that have no card of their own: a vCard's
+    /// `CATEGORIES`, as written, which is how Google's export files a
+    /// contact under its labels.
     pub categories: Vec<String>,
     /// Multi-valued properties surfaced in document order.
-    pub emails: Vec<VcardProp>,
-    pub phones: Vec<VcardProp>,
-    pub addresses: Vec<VcardProp>,
-    /// `ORG:` parts, unescaped, in order: the company, then its units.
+    pub emails: Vec<ContactHandle>,
+    pub phones: Vec<ContactHandle>,
+    /// Its addresses and anything else it says.
+    pub details: Vec<Detail>,
+    /// The company, then its units.
     pub org: Vec<String>,
     pub title: Option<String>,
     pub note: Option<String>,
-    /// The blake3 of the inline `PHOTO`'s decoded bytes, which the
-    /// download keeps in the blob store. `None` for a URL-only photo,
-    /// which is `photo_url`.
+    /// The blake3 of the photo in the blob store, where the download put
+    /// it. `None` for a vCard's URL-only photo, which is `photo_url`.
     pub photo: Option<String>,
     pub photo_url: Option<String>,
-    /// The raw rows this card came from: its `contacts` row and the
+    /// A Google contact's photo's ref on `google_photos`, which a page
+    /// links it by. `None` for a card's photo, which is held whenever its
+    /// card is and is linked at its hash.
+    pub photo_source: Option<String>,
+    /// The contact's page at the service, where it has one.
+    pub source_url: Option<String>,
+    /// The raw rows this card came from: its own row and the
     /// `addressbooks` row its label is read off.
     pub inputs: Vec<Input>,
+}
+
+impl ParsedContact {
+    /// The address book this card is in, as the store keys it: its id,
+    /// else its label for a row that names no book.
+    pub fn book(&self) -> &str {
+        self.addressbook_id.as_deref().unwrap_or(&self.addressbook)
+    }
+
+    /// Its id: by its own `UID` wherever it is, or by a made-up one in
+    /// its book.
+    pub fn identity(&self, source_id: &str) -> datalib_id::Identity {
+        if self.uid_is_its_own {
+            super::ids::contact(source_id, &self.uid)
+        } else {
+            super::ids::contact_without_uid(source_id, self.book(), &self.uid)
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct ParsedContacts {
     pub contacts: Vec<ParsedContact>,
+    /// The signed-in account, where the source has one.
+    pub login: Option<String>,
     /// The rows the diff names as changed since the cursor, per table.
     /// `None` when there is no cursor: everything renders. A changed row
     /// maps to its cards through `ParsedContact::inputs`, which is how a
@@ -71,13 +113,26 @@ pub struct ParsedContacts {
     pub changed: Option<std::collections::HashMap<String, std::collections::HashSet<String>>>,
     /// The commit this parse read.
     pub head: Option<String>,
-    /// Each card photo the blob store holds, by hash. A card's photo
-    /// missing here is one the store lacks.
-    pub held_photos: HashMap<String, Photo>,
+    /// Each contact photo the blob store holds. A photo missing here is
+    /// one the store lacks.
+    pub held_photos: HeldPhotos,
+    /// Every address book the store lists, by id, with its label.
+    pub addressbooks: Vec<(String, String)>,
 }
 
-/// Load every contact from the raw doltlite store at `db_path` and parse each
-/// vCard. `None` when the store is absent or cannot be read — a render
+/// The raw tables a card's `inputs` name rows of.
+const INPUT_TABLES: &[&str] = &[
+    "accounts",
+    "addressbooks",
+    "contacts",
+    "contact_photos",
+    "google_people",
+    "google_contact_groups",
+    "google_photos",
+];
+
+/// Load every contact from the raw doltlite store at `db_path` and parse
+/// it. `None` when the store is absent or cannot be read — a render
 /// path must not fail hard because the download has not run yet, and an
 /// unreadable store is not one that lost every contact it had.
 pub fn parse(db_path: &Path, range: RawRange<'_>) -> Result<Option<ParsedContacts>> {
@@ -92,10 +147,18 @@ pub fn parse(db_path: &Path, range: RawRange<'_>) -> Result<Option<ParsedContact
             };
             let loaded = async {
                 let rows = db.load_all_for_render_and_index_md().await?;
+                let addressbooks = db.load_addressbooks().await?;
+                let people = db.load_google_people().await?;
+                let groups = db.load_google_groups().await?;
+                let login = db.google_login().await?;
                 let pin = db.pin().expect("open_reader returns a pinned handle");
-                let changed =
-                    changed_rows(db.pool(), range, pin, &["contacts", "addressbooks"]).await?;
+                let changed = changed_rows(db.pool(), range, pin, INPUT_TABLES).await?;
                 let mut parsed = parse_loaded(rows);
+                parsed
+                    .contacts
+                    .extend(google::parse(&people, &groups, login.as_deref()));
+                parsed.login = login;
+                parsed.addressbooks = addressbooks;
                 parsed.changed = changed;
                 parsed.head = Some(pin.commit().to_string());
                 if let Some(cas) = db.cas() {
@@ -104,12 +167,10 @@ pub fn parse(db_path: &Path, range: RawRange<'_>) -> Result<Option<ParsedContact
                         .iter()
                         .filter_map(|c| c.photo.as_deref())
                         .collect();
-                    parsed.held_photos = cas
-                        .describe_many(&hashes)
-                        .await?
-                        .into_iter()
-                        .map(|(hash, held)| (hash, photo::stored(cas.step(), &held)))
-                        .collect();
+                    parsed.held_photos = HeldPhotos {
+                        step: cas.step().to_string(),
+                        by_hash: cas.describe_many(&hashes).await?.into_iter().collect(),
+                    };
                 }
                 Ok::<_, anyhow::Error>(parsed)
             }
@@ -126,18 +187,9 @@ pub fn parse_loaded(rows: Vec<LoadedRawContact>) -> ParsedContacts {
     let mut out = ParsedContacts::default();
     for row in rows {
         let source_path = PathBuf::from(&row.href);
-        let blocks = split_vcards(&row.vcard);
-        // A row that carries no recognizable block is still useful —
-        // treat the whole payload as one block (the CardDAV path
-        // stores one vCard per row without surrounding delimiters in
-        // some servers' responses).
-        let iter: Vec<String> = if blocks.is_empty() {
-            vec![row.vcard.clone()]
-        } else {
-            blocks
-        };
-        for (idx, block) in iter.into_iter().enumerate() {
-            let mut c = parse_block(&block, &row.addressbook_label);
+        for (idx, block) in cards_of(&row.vcard).into_iter().enumerate() {
+            let photo = row.photos.get(&idx).cloned();
+            let mut c = parse_block(&block, &row.addressbook_label, photo.clone());
             if c.uid.is_empty() {
                 c.uid = match idx {
                     _ if row.uid.is_empty() => {
@@ -148,9 +200,14 @@ pub fn parse_loaded(rows: Vec<LoadedRawContact>) -> ParsedContacts {
                 };
             }
             c.inputs.push(Input::new("contacts", &row.id));
+            if photo.is_some() {
+                c.inputs
+                    .push(Input::new("contact_photos", format!("{}#{idx}", row.id)));
+            }
             if let Some(book) = &row.addressbook_id {
                 c.inputs.push(Input::new("addressbooks", book));
             }
+            c.addressbook_id = row.addressbook_id.clone();
             out.contacts.push(c);
         }
     }
@@ -167,31 +224,56 @@ pub fn parse_loaded(rows: Vec<LoadedRawContact>) -> ParsedContacts {
 /// of these keeps `None` and is titled by its id downstream — but an
 /// address-book export routinely holds cards that are just an email
 /// address, and `contacts:#93:0` says nothing where `weishi@x.test` does.
-fn display_name(block: &str, emails: &[VcardProp], phones: &[VcardProp]) -> Option<String> {
-    let nonblank = |s: String| (!s.trim().is_empty()).then(|| s.trim().to_string());
-    single_text(block, "FN")
-        .and_then(nonblank)
-        .or_else(|| {
-            vcard_n_family_given(block)
-                .and_then(|(family, given)| nonblank([given, family].join(" ")))
-        })
-        .or_else(|| emails.first().and_then(|e| nonblank(e.value.clone())))
-        .or_else(|| phones.first().and_then(|p| nonblank(p.value.clone())))
-        .or_else(|| nonblank(org(block).join(" — ")))
+fn display_name(block: &str, emails: &[ContactHandle], phones: &[ContactHandle]) -> Option<String> {
+    let own = single_text(block, "FN").and_then(nonblank).or_else(|| {
+        vcard_n_family_given(block).and_then(|(family, given)| nonblank([given, family].join(" ")))
+    });
+    own.or_else(|| name_from_the_rest(emails, phones, &org(block)))
 }
 
-fn parse_block(block: &str, addressbook: &str) -> ParsedContact {
+/// What a card with no name is called: its first email, else its first
+/// phone, else its organization.
+pub(super) fn name_from_the_rest(
+    emails: &[ContactHandle],
+    phones: &[ContactHandle],
+    org: &[String],
+) -> Option<String> {
+    emails
+        .first()
+        .and_then(|e| nonblank(e.value.clone()))
+        .or_else(|| phones.first().and_then(|p| nonblank(p.value.clone())))
+        .or_else(|| nonblank(org.join(" — ")))
+}
+
+pub(super) fn nonblank(s: String) -> Option<String> {
+    (!s.trim().is_empty()).then(|| s.trim().to_string())
+}
+
+/// One card. `photo` is the blake3 of its inline photo, from
+/// `contact_photos`; a card with none may name its photo by URL.
+fn parse_block(block: &str, addressbook: &str, photo: Option<String>) -> ParsedContact {
     let uid = vcard_uid(block).unwrap_or_default();
-    let emails = vcard_all(block, "EMAIL");
-    let phones = vcard_all(block, "TEL");
-    let addresses = vcard_all(block, "ADR");
-    let (photo, photo_url) = card_photo(block);
-    let photo = photo.map(|p| datalib_etl::blob_cas::blake3_hex(&p.bytes));
+    let emails: Vec<ContactHandle> = vcard_all(block, "EMAIL")
+        .iter()
+        .map(|e| ContactHandle::email(e.label(), e.value.clone()))
+        .collect();
+    let phones: Vec<ContactHandle> = vcard_all(block, "TEL")
+        .iter()
+        .map(|p| ContactHandle::phone(p.label(), phone_number(&p.value)))
+        .collect();
+    let details = vcard_all(block, "ADR").iter().map(address).collect();
+    let photo_url = match photo {
+        Some(_) => None,
+        None => card_photo(block).1,
+    };
     ParsedContact {
+        addressbook_id: None,
         inputs: Vec::new(),
+        uid_is_its_own: !uid.is_empty(),
         uid,
         addressbook: addressbook.to_string(),
         display_name: display_name(block, &emails, &phones),
+        other_names: Vec::new(),
         revision: vcard_rev(block),
         created: vcard_created(block),
         is_group: vcard_is_group(block),
@@ -199,12 +281,68 @@ fn parse_block(block: &str, addressbook: &str) -> ParsedContact {
         categories: vcard_categories(block),
         emails,
         phones,
-        addresses,
+        details,
         org: org(block),
         title: single_text(block, "TITLE"),
         note: single_text(block, "NOTE"),
         photo,
         photo_url,
+        photo_source: None,
+        source_url: None,
+    }
+}
+
+/// The contact photos the blob store holds, by hash, and the step whose
+/// store that is.
+#[derive(Debug, Clone, Default)]
+pub struct HeldPhotos {
+    pub step: String,
+    pub by_hash: HashMap<String, Described>,
+}
+
+impl HeldPhotos {
+    /// The photo `hash` names, linked by its key, `source` on
+    /// `google_photos`, where it has one and at its hash where not;
+    /// `None` for a photo the store lacks, which no page then draws.
+    pub fn photo(&self, hash: &str, source: Option<&str>) -> Option<Photo> {
+        let held = self.by_hash.get(hash)?;
+        Some(match source {
+            Some(file) => photo::keyed(&self.step, GooglePhotoRow::TABLE, file, held),
+            None => photo::stored(&self.step, held),
+        })
+    }
+}
+
+/// A vCard 4 `TEL;VALUE=uri:tel:+1-…` carries the number as a URI; the
+/// card means the number.
+fn phone_number(value: &str) -> String {
+    let v = value.trim();
+    match v.get(..4) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("tel:") => v[4..].to_string(),
+        _ => v.to_string(),
+    }
+}
+
+/// `ADR` is `;`-separated: PO box; ext; street; locality; region;
+/// postcode; country. Most cards leave most of them empty.
+fn address(a: &VcardProp) -> Detail {
+    let parts: Vec<String> = a
+        .text_list(';')
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    Detail::new(
+        field_label("Address", a.label().as_deref()),
+        parts.join(", "),
+    )
+}
+
+/// A detail's label and the source's word for which one: `Address (home)`.
+pub(super) fn field_label(base: &str, which: Option<&str>) -> String {
+    match which {
+        Some(w) if !w.is_empty() => format!("{base} ({w})"),
+        _ => base.to_string(),
     }
 }
 
@@ -227,6 +365,7 @@ fn derive_uid_from_path(addressbook: &str, path: &Path, block_index: usize) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_contacts::ingest::api::split_vcards;
 
     fn make_row(label: &str, uid: &str, vcard: &str) -> LoadedRawContact {
         LoadedRawContact {
@@ -236,6 +375,7 @@ mod tests {
             href: format!("{label}.vcf"),
             addressbook_label: label.into(),
             vcard: vcard.into(),
+            photos: Default::default(),
         }
     }
 
@@ -244,9 +384,9 @@ mod tests {
     /// `contacts:#10:0` — the `#` is the only thing saying *which*
     /// card, since every card in the file has the same file stem.
     ///
-    /// That key then goes to `composite_key`, which used to refuse a
-    /// part containing `#`: the live contacts source brought the whole
-    /// render step down with it. Dropping or flattening the `#`
+    /// That key then goes to `composite_key`. Guards against it refusing
+    /// a part containing `#`, which took the whole render step of a live
+    /// contacts source down with it. Dropping or flattening the `#`
     /// instead would be worse than the panic — every nameless card in
     /// the file would collapse onto one id and all but one would
     /// vanish from the grid.
@@ -262,6 +402,7 @@ mod tests {
             href: href.into(),
             addressbook_label: "Borg".into(),
             vcard: vcard.into(),
+            photos: Default::default(),
         };
         let parsed = parse_loaded(vec![
             row(
@@ -293,6 +434,7 @@ mod tests {
             href: href.into(),
             addressbook_label: "contacts".into(),
             vcard: "BEGIN:VCARD\nEMAIL:someone@x.test\nEND:VCARD".into(),
+            photos: Default::default(),
         };
         let parsed = parse_loaded(vec![row("#10"), row("#11")]);
         let uids: Vec<&str> = parsed.contacts.iter().map(|c| c.uid.as_str()).collect();
@@ -301,17 +443,18 @@ mod tests {
         let ids: Vec<String> = parsed
             .contacts
             .iter()
-            .map(|c| crate::render::ids::contact("tng_contacts", &c.addressbook, &c.uid).uuid)
+            .map(|c| c.identity("tng_contacts").uuid)
             .collect();
         assert_ne!(ids[0], ids[1], "two nameless cards collapsed onto one id");
+        assert!(parsed.contacts.iter().all(|c| !c.uid_is_its_own));
     }
 
-    /// A card with no `FN` used to be titled by its synthesized uid
-    /// (`contacts:#93:0`), which is how a real address book's
-    /// email-only cards rendered.
+    /// A card with no `FN` is titled by its name, email, number or
+    /// organization rather than by its synthesized uid (`contacts:#93:0`),
+    /// which says nothing on a real address book's email-only cards.
     #[test]
     fn nameless_card_is_titled_by_what_it_does_have() {
-        let name = |block: &str| parse_block(block, "book").display_name;
+        let name = |block: &str| parse_block(block, "book", None).display_name;
         assert_eq!(
             name("BEGIN:VCARD\nN:Picard;Jean-Luc;;;\nEMAIL:jlp@x.test\nEND:VCARD").as_deref(),
             Some("Jean-Luc Picard")
@@ -353,14 +496,31 @@ mod tests {
             NOTE:Make it so.\\nTea\\, Earl Grey\\, hot.\n\
             ADR;TYPE=WORK:;;Ready Room\\, Deck 1;;;;\n\
             END:VCARD";
-        let c = parse_block(card, "book");
+        let c = parse_block(card, "book", None);
         assert_eq!(c.display_name.as_deref(), Some("Picard, Jean-Luc"));
         assert_eq!(c.org, ["Starfleet; Command", "USS Enterprise, NCC-1701-D"]);
         assert_eq!(c.title.as_deref(), Some("Captain; Diplomat"));
         assert_eq!(c.note.as_deref(), Some("Make it so.\nTea, Earl Grey, hot."));
         assert_eq!(
-            c.addresses[0].text_list(';'),
-            ["", "", "Ready Room, Deck 1", "", "", "", ""]
+            c.details,
+            [Detail::new("Address (work)", "Ready Room, Deck 1")],
+            "empty parts are left out"
+        );
+    }
+
+    /// A vCard 4 number written as a URI (`TEL;VALUE=uri:tel:+1-…`) is
+    /// the number: it reads and links as one.
+    #[test]
+    fn a_tel_uri_is_its_number() {
+        let c = parse_block(
+            "BEGIN:VCARD\nFN:Worf\nTEL;TYPE=cell;VALUE=uri:tel:+1-202-555-0101\nEND:VCARD",
+            "book",
+            None,
+        );
+        assert_eq!(c.phones[0].value, "+1-202-555-0101");
+        assert_eq!(
+            c.phones[0].handle.as_ref().map(|h| h.as_str()),
+            Some("tel:+12025550101")
         );
     }
 
@@ -425,24 +585,31 @@ mod tests {
         }
     }
 
+    /// A card's photo is the one `contact_photos` names at its place in
+    /// the row; the card's own `PHOTO` is not decoded again, so a card the
+    /// table names no photo for has none, whatever its text carries.
     #[test]
-    fn parse_loaded_picks_inline_base64_photo() {
+    fn a_cards_photo_is_the_one_contact_photos_names() {
         let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAAAXRSTlMAQObYZgAAAApJREFUCNdjYAAAAAIAAeIhvDMAAAAASUVORK5CYII=";
-        let vcard = format!(
-            "BEGIN:VCARD\nVERSION:3.0\nUID:picard\nFN:Jean-Luc Picard\nPHOTO;ENCODING=b;TYPE=PNG:{png_b64}\nEND:VCARD\n"
+        let card = |uid: &str| {
+            format!(
+                "BEGIN:VCARD\nVERSION:3.0\nUID:{uid}\nFN:{uid}\nPHOTO;ENCODING=b;TYPE=PNG:{png_b64}\nEND:VCARD\n"
+            )
+        };
+        let mut row = make_row(
+            "contacts",
+            "bridge",
+            &[card("picard"), card("riker")].concat(),
         );
-        let rows = vec![make_row("contacts", "picard", &vcard)];
-        let parsed = parse_loaded(rows);
-        let c = &parsed.contacts[0];
-        use base64::Engine;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(png_b64)
-            .unwrap();
-        assert_eq!(
-            c.photo.as_deref(),
-            Some(datalib_etl::blob_cas::blake3_hex(&bytes).as_str()),
-            "the photo is named by its decoded bytes"
-        );
+        let named = "1".repeat(64);
+        row.photos.insert(1, named.clone());
+        let parsed = parse_loaded(vec![row]);
+        let photo = |uid: &str| {
+            let c = parsed.contacts.iter().find(|c| c.uid == uid).unwrap();
+            (c.photo.clone(), c.photo_url.clone(), c.inputs.len())
+        };
+        assert_eq!(photo("riker"), (Some(named), None, 3));
+        assert_eq!(photo("picard"), (None, None, 2));
     }
 
     #[test]

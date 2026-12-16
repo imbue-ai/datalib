@@ -5,9 +5,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use datalib_etl_chatgpt_render::render::parse::parse_api_dir;
 use datalib_etl_chatgpt_render::render::render::render_all;
 use serde_json::json;
+
+use crate::support::parse_through_store;
 
 /// `(id, parent, role, text)`; each message a second after the last.
 type Message<'a> = (&'a str, &'a str, &'a str, &'a str);
@@ -48,9 +49,9 @@ fn write_conversation(dir: &Path, id: &str, title: &str, messages: &[Message<'_>
 /// Rendering every branch (#1055) put the original's copy of a branched
 /// prefix on its page beside the branch's own, and a message id keyed
 /// alone minted one row uuid for both: the index load refused the
-/// second with "UNIQUE constraint failed: grid_rows.uuid".
-#[test]
-fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
+/// second with "UNIQUE constraint failed: datalib_nodes.uuid".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
     let tmp = tempfile::tempdir().unwrap();
     let api = tmp.path().join("chatgpt_api");
     fs::create_dir_all(api.join("conversations")).unwrap();
@@ -105,12 +106,26 @@ fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
         ],
     );
 
-    let parsed = parse_api_dir(&api, "chatgpt_api").expect("parse");
+    fs::write(
+        api.join("me.json"),
+        json!({"id": "user-picard", "email": "picard@enterprise.starfleet"}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        api.join("conversations.json"),
+        json!([
+            {"id": "68fb0001-fake-7000-8000-holodeck00001", "title": "Dixon Hill"},
+            {"id": "68fb0002-fake-7000-8000-holodeck00002", "title": "Dixon Hill, branched"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let (_store, parsed) = parse_through_store(&api).await;
     let mut docs = Vec::new();
     render_all(
         &parsed,
-        &tmp.path().join("out"),
         "chatgpt_api",
+        "chatgpt_api/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
             docs.push(doc);
@@ -124,10 +139,10 @@ fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
     let mut owner: HashMap<String, String> = HashMap::new();
     for doc in &docs {
         for row in &doc.rows {
-            if let Some(other) = owner.insert(row.uuid.clone(), doc.markdown_uuid.clone()) {
+            if let Some(other) = owner.insert(row.uuid.clone(), doc.document_uuid.clone()) {
                 panic!(
                     "row {} ({:?}) is in markdown {other} and {}",
-                    row.uuid, row.upstream_id, doc.markdown_uuid
+                    row.uuid, row.upstream_id, doc.document_uuid
                 );
             }
         }

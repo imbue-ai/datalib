@@ -4,15 +4,15 @@
 // (UmapCard.ce.vue) draws and listens; everything it decides is here.
 
 import type { MapPoint } from "@/api";
+import { stepToml } from "@/config/sourceSteps";
 
-export type ColorBy = "provider" | "source" | "kind" | "year" | "account";
+export type ColorBy = "provider" | "source" | "kind" | "year";
 
 export const COLOR_BY: { key: ColorBy; label: string }[] = [
   { key: "provider", label: "Type" },
   { key: "source", label: "Source" },
   { key: "kind", label: "Kind" },
   { key: "year", label: "Year" },
-  { key: "account", label: "Account" },
 ];
 
 export function parseColorBy(s: string | null | undefined): ColorBy {
@@ -176,33 +176,6 @@ export class PointGrid {
   }
 }
 
-/// The opening of a document's body as plain text, for a hover card:
-/// markup and markdown syntax dropped, whitespace folded, cut at a word.
-export function previewText(body: string, max = 360): string {
-  const text = body
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
-    // A table's rule rows go, and its cells run on separated by a dot.
-    .replace(/^[\s|:-]*-{3,}[\s|:-]*$/gm, "")
-    .replace(/(\s*\|\s*)+/g, " · ")
-    .replace(/[*_`~]+/g, "")
-    .replace(/\s+/g, " ")
-    .replace(/^(\s*·\s*)+|(\s*·\s*)+$/g, "")
-    .trim();
-  if (text.length <= max) return text;
-  const cut = text.slice(0, max);
-  const space = cut.lastIndexOf(" ");
-  return `${space > max * 0.6 ? cut.slice(0, space) : cut}…`;
-}
-
 /// What the card keeps across a re-run: the filter, the colouring and
 /// the point last opened. Opaque to the host; written only on a change
 /// a person made, so a pristine card keeps clean state.
@@ -221,22 +194,20 @@ export function encodeState(st: MapState): string {
   return p.toString();
 }
 
-/// The step that runs after every source's `embed`, and so the one the
-/// map reads.
-export const QMD_AGGREGATOR_STEP = "unified_document_index/qmd_aggregator";
-
 /// The TOML stanza that declares the step, for a config that lacks it:
-/// it reads every source's embeddings, so it runs after the aggregator —
-/// where there is one to name; without it nothing is embedded.
-export function stepStanza(hasAggregator: boolean): string {
-  const inputs = hasAggregator ? JSON.stringify(QMD_AGGREGATOR_STEP) : "";
+/// it reads every source's embeddings by pattern, so it runs after every
+/// `embed`. A config it is added to also needs the `index` lock
+/// (`withDeclarations`).
+export function stepStanza(): string {
+  const step = stepToml({
+    group: "unified_grid_and_search_index",
+    fn: "embedding_map",
+    type: null,
+    inputs: ["*/embed"],
+  });
   return `
-# qmd's document embeddings laid out on a plane, for the map card. Each
-# run starts from the last map; resetting the step lays one out afresh.
-[[steps]]
-group = "unified_document_index"
-function = "embedding_map"
-command = "datalib-step"
-inputs = [${inputs}]
+# The search index's document embeddings laid out on a plane, for the map card.
+# Each run starts from the last map; resetting the step lays one out afresh.
+${step}
 `;
 }

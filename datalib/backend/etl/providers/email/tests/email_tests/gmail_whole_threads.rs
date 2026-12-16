@@ -12,12 +12,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use datalib_etl::read_marks::ReadMark;
 use serde_json::{json, Value};
 
 use crate::support::{
     gmail_get_url, gmail_history_url, gmail_list_url, gmail_message, inbox_label, put_gmail,
     put_gmail_account, put_gmail_all_mail, Mirror,
 };
+use datalib_sql::test_sql;
 
 /// Archived out of the inbox, under `away team`: the thread's start.
 const HAIL: &str = "18c9f2a1b2c3d801";
@@ -41,7 +43,7 @@ async fn the_rest_of_a_kept_messages_thread_is_mirrored() {
     let again = h.run(json!({})).await;
     assert!(again.get("walked").is_none(), "{again}");
     assert_eq!(again["emails_upserted"], 0, "{again}");
-    assert_eq!(again["quota_units_spent"], 4, "{again}");
+    assert_eq!(again["quota_units_spent"], 9, "{again}");
 }
 
 /// `since` narrows the inbox's walk, not a kept reply's thread: the
@@ -52,8 +54,8 @@ async fn a_kept_messages_thread_reaches_back_past_since() {
     let since = "2026-09-01T00:00:00+00:00";
     let secs = datalib_time::parse_strict(since)
         .unwrap()
-        .inner()
-        .timestamp();
+        .to_unix_millis()
+        .div_euclid(1000);
     put_gmail(
         &h.0.playback,
         &format!("{}&q=after%3A{secs}", gmail_list_url(&["INBOX"])),
@@ -137,10 +139,19 @@ async fn a_thread_the_filter_no_longer_keeps_goes_whole() {
 }
 
 /// Gmail's ids in the API's hex, the thread's as the message's, and its
-/// labels as it spells them, with `UNREAD` and `STARRED` back among them.
+/// labels as it spells them, `STARRED` back among them; `UNREAD` is the
+/// email's read mark, not one of its labels.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_email_carries_gmails_ids_and_labels() {
     let h = Harness::new();
+    let mut system = labels();
+    for id in ["STARRED", "UNREAD"] {
+        system
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "id": id, "name": id, "type": "system" }));
+    }
+    put_gmail_account(&h.0.playback, "1000", system);
     put_gmail(
         &h.0.playback,
         &gmail_get_url(REPLY),
@@ -149,7 +160,8 @@ async fn an_email_carries_gmails_ids_and_labels() {
     h.run(json!({})).await;
     let rows: Vec<(String, String, String)> =
         h.0.read(|db| async move {
-            sqlx::query_as("SELECT id, thread_id, label_ids FROM emails ORDER BY id")
+            test_sql!("SELECT id, thread_id, label_ids FROM emails ORDER BY id")
+                .query_as()
                 .fetch_all(db.pool())
                 .await
                 .unwrap()
@@ -166,8 +178,18 @@ async fn an_email_carries_gmails_ids_and_labels() {
             (
                 REPLY.to_string(),
                 HAIL.to_string(),
-                r#"["INBOX","STARRED","UNREAD"]"#.to_string(),
+                r#"["INBOX","STARRED"]"#.to_string(),
             ),
+        ]
+    );
+    let marks =
+        h.0.read(|db| async move { datalib_etl::read_marks::load(db.pool()).await.unwrap() })
+            .await;
+    assert_eq!(
+        marks.into_iter().collect::<Vec<_>>(),
+        [
+            (HAIL.to_string(), ReadMark::Read(true)),
+            (REPLY.to_string(), ReadMark::Read(false)),
         ]
     );
 }
@@ -222,7 +244,8 @@ impl Harness {
     async fn thread_counts(&self) -> Vec<(Option<i64>, Option<i64>)> {
         self.0
             .read(|db| async move {
-                sqlx::query_as("SELECT email_count, upstream_email_count FROM threads")
+                test_sql!("SELECT email_count, upstream_email_count FROM threads")
+                    .query_as()
                     .fetch_all(db.pool())
                     .await
                     .unwrap()

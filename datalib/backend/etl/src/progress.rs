@@ -90,27 +90,31 @@ impl std::fmt::Debug for Progress {
 struct NoopSink;
 impl ProgressSink for NoopSink {}
 
-/// One bar for a whole run, whose announced total only ever grows.
+/// One bar for a whole run, whose reported total only grows, but for
+/// work the run itself decides not to do ([`RunBar::forgo`]).
 ///
 /// A step cannot have two independent progress bars: the runner sums
 /// every increment into one `done` and keeps only the last total, so a
-/// second bar announcing its own size pins the Manage screen's
+/// second bar reporting its own size pins the Manage screen's
 /// "N queued" at zero. `datalib/backend/dag/README.md` § "One bar per
-/// step" has the whole rule.
+/// step" has the whole rule. What is still on it when the step ends is
+/// what the step owes, so a tick added to the total is a tick done or
+/// owed.
 ///
 /// Shared and interior-mutable so it passes by reference the way
-/// [`Progress`] does. A phase that fans out ticks from its tasks and
-/// announces from the one that plans them.
+/// [`Progress`] does. A phase can tick from each of its tasks and raise
+/// the total from the one that plans them.
 #[derive(Clone)]
 pub struct RunBar {
     bar: Progress,
-    announced: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    done: Arc<AtomicU64>,
 }
 
 impl RunBar {
     /// `fixed` is work the run already knows the size of, so the bar
     /// reads as something other than 0/0 before the first response.
-    /// Zero announces nothing: an unknown total is not a total of zero,
+    /// Zero sets no total: an unknown total is not a total of zero,
     /// which would read as finished.
     pub fn new(progress: &Progress, fixed: u64) -> Self {
         if fixed > 0 {
@@ -118,40 +122,50 @@ impl RunBar {
         }
         Self {
             bar: progress.clone(),
-            announced: Arc::new(AtomicU64::new(fixed)),
+            total: Arc::new(AtomicU64::new(fixed)),
+            done: Arc::default(),
         }
     }
 
     /// Another `more` items this run has committed to handling.
     pub fn expect(&self, more: u64) {
-        let total = self.announced.fetch_add(more, Ordering::SeqCst) + more;
+        let total = self.total.fetch_add(more, Ordering::SeqCst) + more;
         if total > 0 {
             self.bar.set_length(Some(total));
         }
     }
 
-    /// Raise the total to `at_least` if it is not already there. For a
-    /// phase whose size is one number repeated or refined as it goes,
-    /// where adding each reading would count the same work twice.
-    pub fn expect_at_least(&self, at_least: u64) {
-        if self
-            .announced
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
-                (at_least > cur).then_some(at_least)
-            })
-            .is_ok()
-        {
-            self.bar.set_length(Some(at_least));
-        }
+    /// The total reported so far, so a phase can raise the total to
+    /// "everything before me, plus my own size".
+    pub fn total(&self) -> u64 {
+        self.total.load(Ordering::SeqCst)
     }
 
-    /// What has been announced so far, so a phase can raise the total to
-    /// "everything before me, plus my own size".
-    pub fn announced(&self) -> u64 {
-        self.announced.load(Ordering::SeqCst)
+    /// Take back `n` ticks of the total for work this run will not do and
+    /// does not owe: what a cap in the config leaves out, what upstream
+    /// refuses to show, what the store turned out to hold already. Left on
+    /// the bar, they would read as owed once the step ends.
+    pub fn forgo(&self, n: u64) {
+        if n == 0 {
+            return;
+        }
+        let before = self
+            .total
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
+                Some(cur.saturating_sub(n))
+            })
+            .unwrap_or_else(|cur| cur);
+        self.bar.set_length(Some(before.saturating_sub(n)));
+    }
+
+    /// What has been ticked done so far, so a phase can tell what of its
+    /// own it reached.
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::SeqCst)
     }
 
     pub fn did(&self, n: u64) {
+        self.done.fetch_add(n, Ordering::SeqCst);
         self.bar.inc(n);
     }
 
@@ -315,14 +329,18 @@ mod tests {
 
     /// A sink that just counts how many times `finish_and_clear` fired, so a
     /// test can assert a wrapping sink (e.g. `FanOut`) forwards the call
-    /// instead of silently hitting the no-op default trait method..
+    /// instead of silently hitting the no-op default trait method.
     #[derive(Default, Clone)]
     struct RecordingSink {
         finish_and_clear: Arc<AtomicUsize>,
         checkpoints: Arc<std::sync::Mutex<Vec<String>>>,
         metrics: Arc<std::sync::Mutex<Vec<(String, i64)>>>,
+        lengths: Arc<std::sync::Mutex<Vec<Option<u64>>>>,
     }
     impl ProgressSink for RecordingSink {
+        fn set_length(&self, total: Option<u64>) {
+            self.lengths.lock().unwrap().push(total);
+        }
         fn finish_and_clear(&self) {
             self.finish_and_clear.fetch_add(1, Ordering::SeqCst);
         }
@@ -341,7 +359,7 @@ mod tests {
     }
 
     // Regression: `FanOut` once implemented `inc`/`finish`/etc. but *not*
-    // `finish_and_clear`, so the orchestrator's end-of-run
+    // `finish_and_clear`, so a caller's end-of-run
     // `progress.finish_and_clear()` fell through to the empty default trait
     // method and never reached the wrapped indicatif bar. The outer bar was
     // never finished, so it stayed pinned at N/N with a forever-decaying
@@ -423,5 +441,18 @@ mod tests {
                 "FanOut must forward metric to its {name} sink",
             );
         }
+    }
+
+    /// What is left on a run's bar when its step ends is what the step
+    /// owes, so work the run takes back comes off the total it reported.
+    #[test]
+    fn work_forgone_comes_off_the_reported_total() {
+        let sink = Arc::new(RecordingSink::default());
+        let bar = RunBar::new(&Progress::new(sink.clone()), 10);
+        bar.did(3);
+        bar.forgo(4);
+        bar.forgo(0);
+        assert_eq!((bar.total(), bar.done()), (6, 3));
+        assert_eq!(*sink.lengths.lock().unwrap(), vec![Some(10), Some(6)]);
     }
 }

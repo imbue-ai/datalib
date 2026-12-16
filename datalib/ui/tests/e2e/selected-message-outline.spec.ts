@@ -4,17 +4,17 @@ import { EVERY_ROW, openRowByUuid, docBody, inDocFrame } from "./grid-helpers";
 // The focused message in the document pane gets a visible
 // "highlight window" — an accent-colored outline on all four
 // sides — so the user can tell at a glance which message they
-// clicked. This styling was lost once before (QMD rewrite) and
+// clicked. This styling was lost once before (the markdown rewrite) and
 // restored; this test pins the outline so it doesn't silently
 // regress again.
 
 test("selected message has a visible accent-colored outline", async ({ page, request }) => {
-  const resp = await request.get("/applet/unified_document_index/search?q=&limit=1000");
+  const resp = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
   expect(resp.ok()).toBeTruthy();
   const data = (await resp.json()) as {
     rows: {
       uuid: string;
-      conversation_uuid: string;
+      document_uuid: string | null;
       kind: string;
       message_index: number | null;
     }[];
@@ -25,10 +25,10 @@ test("selected message has a visible accent-colored outline", async ({ page, req
   await page.goto(EVERY_ROW);
   await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 10_000 });
 
-  // Match on row uuid, not (conversation_uuid, message_index). Some
+  // Match on row uuid, not (document_uuid, message_index). Some
   // providers shard a conversation into multiple rendered files
   // (beeper renders one per period), so several rows can share
-  // (conversation_uuid, message_index=0) — one per period. Matching
+  // (document_uuid, message_index=0) — one per period. Matching
   // by uuid guarantees we click exactly the row whose uuid we then
   // assert against.
   await openRowByUuid(page, pick!.uuid);

@@ -75,9 +75,6 @@ fn a_reader_pins_an_earlier_commit_while_the_writer_keeps_committing() {
     t.release(&mut writer);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return; // stock libsqlite3: no commits, nothing to pin.
-    }
     let reader = t.report("reader.json");
 
     assert_stable_at_seed(&reader);
@@ -110,9 +107,6 @@ fn a_writer_opens_and_commits_under_a_reader_that_is_already_open() {
         &t.path("seed.json"),
     ]);
     t.wait("seeder", &mut seeder);
-    if t.report("seed.json")["dolt"] == Value::Bool(false) {
-        return;
-    }
     let pin = std::fs::read_to_string(t.dir.path().join("pin")).unwrap();
 
     let mut reader = t.spawn(&[
@@ -163,8 +157,8 @@ fn a_writer_opens_and_commits_under_a_reader_that_is_already_open() {
     assert_eq!(errors(&writer), Vec::<String>::new(), "writer errors");
 }
 
-/// A reader that keeps re-opening — the shape `grid_index` has under
-/// streaming, one open/pin/diff/read/close per source per pass — for as long
+/// A reader that keeps re-opening — the shape `unified_grid_and_search_index` has under
+/// streaming, one open/pin/diff/read/close per source per run — for as long
 /// as a writer commits as fast as it can. Every reader step is a read, so the
 /// writer must never see `commit conflict`.
 ///
@@ -208,9 +202,6 @@ fn a_churning_reader_never_makes_the_writers_commit_fail() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("churn.json");
     let commits = writer["commits"].as_array().map_or(0, Vec::len);
     assert_eq!(
@@ -270,9 +261,6 @@ fn a_reader_asking_dolt_status_never_makes_the_writers_commit_fail() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("churn.json");
     let commits = writer["commits"].as_array().map_or(0, Vec::len);
     assert_eq!(
@@ -338,9 +326,6 @@ fn a_history_reader_never_makes_the_writers_commit_fail() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("history.json");
     let commits = writer["commits"].as_array().map_or(0, Vec::len);
     assert_eq!(
@@ -368,7 +353,8 @@ fn a_history_reader_never_makes_the_writers_commit_fail() {
 /// commits later. The first writer goes on committing as if nothing
 /// happened. The kernel releases the lock when the holder dies, so a
 /// SIGKILLed writer (the `hang` scenarios below) leaves no stale claim.
-/// The search applet's snapshot (`docs/dev/plans/paged_grids.md`): a
+/// A held read transaction as a snapshot (`docs/dev/doltlite.md`
+/// § "Three ways to read one commit"): a
 /// read-only connection on `main` holding a transaction reads one commit
 /// for as long as the transaction lives, with the writer sealing as fast
 /// as it can underneath, and the writer is never refused. A later
@@ -409,9 +395,6 @@ fn a_held_read_transaction_is_a_snapshot_while_the_writer_seals() {
     t.wait("reader", &mut reader);
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("txn.json");
     assert_eq!(errors(&writer), Vec::<String>::new(), "writer errors");
     assert_reads_only_sealed_commits(&writer, &seed, samples(&reader));
@@ -445,9 +428,6 @@ fn the_harness_writer_seals_an_existing_store_beside_a_read_transaction() {
         &t.path("seed.json"),
     ]);
     t.wait("seeder", &mut seeder);
-    if t.report("seed.json")["dolt"] == Value::Bool(false) {
-        return;
-    }
     let seed = std::fs::read_to_string(t.dir.path().join("pin")).unwrap();
 
     let mut reader = t.spawn(&[
@@ -509,12 +489,11 @@ struct BranchRun {
 /// A reader with a branch of its own, fast-forwarded to `main` on each
 /// refresh, beside the real `commit_run` writer. Guards the writer's seals
 /// against a ref-moving reader, which refused some of them on doltlite 0.50.3
-/// (`docs/dev/doltlite.md` § "Locks and writers"). Returns the writer's
-/// report and each reader's, after checking nobody saw an error and every
-/// reader read only sealed commits, one commit per refresh.
+/// (`docs/dev/doltlite.md` § "Locks and writers"). Checks nobody saw an
+/// error and every reader read only sealed commits, one commit per refresh.
 // The timings go to the test log; there is no progress bar to corrupt here.
 #[allow(clippy::disallowed_macros)]
-fn branch_readers_beside_a_sealing_writer(run: BranchRun) -> Option<(Value, Vec<Value>)> {
+fn branch_readers_beside_a_sealing_writer(run: BranchRun) {
     let t = Scratch::new();
     let commits = run.commits.to_string();
     let txn_ms = run.txn_ms.to_string();
@@ -574,9 +553,6 @@ fn branch_readers_beside_a_sealing_writer(run: BranchRun) -> Option<(Value, Vec<
     }
 
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return None;
-    }
     let reports: Vec<Value> = (0..run.readers)
         .map(|i| t.report(&format!("reader-{i}.json")))
         .collect();
@@ -649,7 +625,6 @@ fn branch_readers_beside_a_sealing_writer(run: BranchRun) -> Option<(Value, Vec<
         Some(every_commits_rows),
         "rows the writer committed are missing from main"
     );
-    Some((writer, reports))
 }
 
 #[test]
@@ -691,7 +666,7 @@ fn three_branch_readers_refreshing_every_20ms_never_refuse_a_seal() {
     });
 }
 
-/// A render checkpoint or a `grid_index` pass holds a SQL transaction for
+/// A render checkpoint or a `unified_grid_and_search_index` pass holds a SQL transaction for
 /// its whole batch, and doltlite's graph lock with it. A reader's refresh
 /// is a write, so it waits for the batch; with a writer that starts the next
 /// batch straight after sealing, it misses most gaps (1 s batches: refreshes
@@ -796,8 +771,7 @@ fn detached_readers_beside_a_sealing_writer(readers: usize, commits: u64, txn_ms
 }
 
 /// [`detached_readers_beside_a_sealing_writer`] with `flags` passed to
-/// each `rev-read`; the readers' reports, or none when this doltlite has
-/// no commits to read.
+/// each `rev-read`; the readers' reports.
 #[allow(clippy::disallowed_macros)]
 fn detached_readers_reading(
     readers: usize,
@@ -857,9 +831,6 @@ fn detached_readers_reading(
         t.wait("reader", c);
     }
     let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return Vec::new();
-    }
     let reports: Vec<Value> = (0..readers)
         .map(|i| t.report(&format!("reader-{i}.json")))
         .collect();
@@ -937,140 +908,18 @@ fn detached_readers_of_an_older_commit_read_ranges_while_the_writer_seals() {
     }
 }
 
+/// The search applet's `/sql` reads: arbitrary statements behind
+/// `datalib_sql_guard`'s authorizer and deadline, on detached opens.
+#[test]
+fn detached_readers_running_guarded_sql_never_make_the_writers_commit_fail() {
+    detached_readers_reading(3, 500, 0, &["--guarded"]);
+}
+
 /// A detached open takes no write lock, so a writer holding its batch open
 /// does not hold it up.
 #[test]
 fn detached_readers_open_while_the_writer_holds_a_transaction() {
     detached_readers_beside_a_sealing_writer(3, 5, 2000);
-}
-
-/// The grid's terms in a plain SQLite file beside the store
-/// (`docs/dev/doltlite.md` § "Full-text search (FTS5)"): the writer seals
-/// each chunk through `commit_run` and then writes its terms, replacing
-/// one older row's, while readers open `main`'s tip detached, attach the
-/// terms file read-only and match it. Neither side may see an error, and
-/// every sample's full-text index must agree with its terms table. The
-/// file is in rollback-journal mode (its writer never asks for WAL), so a reader can
-/// wait on the writer's commit; the busy timeout covers that wait, and
-/// the slowest sample is printed.
-#[test]
-fn readers_of_a_commit_match_an_attached_terms_file_while_the_writer_seals() {
-    terms_readers_beside_a_sealing_writer(false);
-}
-
-/// The search applet's read (`DoltRepo::pinned`): the terms file attached
-/// once to a read-only connection on `main`, and each request a
-/// transaction that holds one commit, and a shared lock on the terms
-/// file, while it reads. The writer's terms commits wait those out, so
-/// neither side may see an error, and the slowest of each is printed.
-#[test]
-fn pinned_readers_with_the_terms_attached_hold_off_no_writer() {
-    terms_readers_beside_a_sealing_writer(true);
-}
-
-#[allow(clippy::disallowed_macros)]
-fn terms_readers_beside_a_sealing_writer(pinned: bool) {
-    let readers = 3;
-    let t = Scratch::new();
-    let terms = t.path("terms.sqlite");
-    let ready: Vec<String> = (0..readers)
-        .map(|i| t.path(&format!("reader-{i}-ready")))
-        .collect();
-    let go_when = ready.join(",");
-    let mut writer = t.spawn(&[
-        "write",
-        "--db",
-        &t.db(),
-        "--terms",
-        &terms,
-        "--seed",
-        "--pin-out",
-        &t.path("pin"),
-        "--go-when",
-        &go_when,
-        "--max-commits",
-        "300",
-        "--interval-ms",
-        "0",
-        "--out",
-        &t.path("writer.json"),
-    ]);
-    t.await_file("pin", &mut writer);
-    let mut children: Vec<Child> = (0..readers)
-        .map(|i| {
-            let mut args = vec![
-                "terms-read".to_string(),
-                "--db".into(),
-                t.db(),
-                "--terms".into(),
-                terms.clone(),
-                "--until".into(),
-                t.path("writer.json"),
-                "--hold-ms".into(),
-                // The applet's transaction is one request's queries.
-                if pinned { "0" } else { "20" }.into(),
-                "--ready-out".into(),
-                ready[i].clone(),
-                "--out".into(),
-                t.path(&format!("reader-{i}.json")),
-            ];
-            if pinned {
-                args.push("--pinned".into());
-            }
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            t.spawn(&args)
-        })
-        .collect();
-    t.wait("writer", &mut writer);
-    for c in &mut children {
-        t.wait("reader", c);
-    }
-    let writer = t.report("writer.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
-    assert_eq!(errors(&writer), Vec::<String>::new(), "writer errors");
-    let max = |v: &Value, key: &str| {
-        v.as_array()
-            .expect("an array")
-            .iter()
-            .filter_map(|x| {
-                if key.is_empty() {
-                    x.as_u64()
-                } else {
-                    x[key].as_u64()
-                }
-            })
-            .max()
-            .unwrap_or(0)
-    };
-    eprintln!(
-        "writer: {} seals, slowest terms write {} ms",
-        writer["commits"].as_array().map_or(0, Vec::len),
-        max(&writer["terms_ms"], ""),
-    );
-    for i in 0..readers {
-        let r = t.report(&format!("reader-{i}.json"));
-        assert_eq!(errors(&r), Vec::<String>::new(), "reader {i} errors");
-        let samples = samples(&r);
-        assert!(!samples.is_empty(), "reader {i} took no sample");
-        for s in samples {
-            assert_eq!(
-                s["fts"], s["terms"],
-                "the index disagrees with its table: {s}"
-            );
-            assert!(
-                s["joined"].as_u64() <= s["rows"].as_u64(),
-                "a term joined a row its commit lacks: {s}"
-            );
-        }
-        eprintln!(
-            "reader {i}: {} samples, slowest {} ms",
-            samples.len(),
-            max(&r["samples"], "ms")
-        );
-        assert_committed_throughout(&writer, &r);
-    }
 }
 
 #[test]
@@ -1126,9 +975,6 @@ fn a_second_writer_in_another_process_is_refused_and_told_who_holds_the_store() 
     });
     t.release(&mut holder);
     let holder = t.report("holder.json");
-    if holder["dolt"] == Value::Bool(false) {
-        return;
-    }
     assert_eq!(errors(&holder), Vec::<String>::new(), "holder errors");
     assert!(
         holder["commits"].as_array().map_or(0, Vec::len) > at_refusal,
@@ -1198,10 +1044,7 @@ fn a_transaction_a_killed_writer_never_committed_leaves_no_rows_behind() {
         "--out",
         &t.path("hang.json"),
     ]);
-    if t.await_file("ready", &mut writer) == "no-dolt" {
-        writer.kill().expect("kill");
-        return;
-    }
+    t.await_file("ready", &mut writer);
     writer.kill().expect("kill -9 the writer mid-transaction");
     writer.wait().expect("reap");
 
@@ -1239,10 +1082,7 @@ fn rows_a_killed_writer_committed_at_the_sql_level_are_discarded_by_the_next_ope
         "--out",
         &t.path("hang.json"),
     ]);
-    if t.await_file("ready", &mut writer) == "no-dolt" {
-        writer.kill().expect("kill");
-        return;
-    }
+    t.await_file("ready", &mut writer);
     writer
         .kill()
         .expect("kill -9 the writer after its SQL commit");
@@ -1286,10 +1126,7 @@ fn a_seal_a_killed_writer_committed_but_never_published_is_published_by_the_next
         "--out",
         &t.path("hang.json"),
     ]);
-    if t.await_file("ready", &mut writer) == "no-dolt" {
-        writer.kill().expect("kill");
-        return;
-    }
+    t.await_file("ready", &mut writer);
     writer
         .kill()
         .expect("kill -9 the writer between its dolt_commit and its publish");
@@ -1326,7 +1163,7 @@ fn a_seal_a_killed_writer_committed_but_never_published_is_published_by_the_next
     );
 }
 
-/// The rows `grid_index` loads on a pass, as a reader in another process
+/// The rows `unified_grid_and_search_index` loads on a pass, as a reader in another process
 /// sees them at each step of that pass. The writer deletes every row and
 /// loads a different number back inside one SQL transaction, `COMMIT`s
 /// it, then `dolt_commit`s; the reader holds one read-only connection --
@@ -1339,11 +1176,11 @@ fn a_seal_a_killed_writer_committed_but_never_published_is_published_by_the_next
 /// connection that was open before the commit -- so a long-lived reader
 /// can pin per request without reopening.
 ///
-/// The `sql_committed` phase is the one that used to be frightening.
-/// A writer on `main` that `COMMIT`ed at the SQL level but had not yet
-/// `dolt_commit`ed showed its whole uncommitted batch to any working-set
-/// read in any process, which is most of why readers pin at all. Writers
-/// now work on `WRITER_BRANCH` and fast-forward `main` only at the seal,
+/// The `sql_committed` phase is the one this guards. A writer on `main`
+/// that `COMMIT`ed at the SQL level but had not yet `dolt_commit`ed would
+/// show its whole uncommitted batch to any working-set read in any
+/// process, which is most of why readers pin at all. Writers work on
+/// `WRITER_BRANCH` and fast-forward `main` only at the seal,
 /// so that phase shows a reader nothing: the working set it can see is
 /// `main`'s, and `main` does not move until the batch is sealed. This
 /// test is where that claim is checked against two real processes.
@@ -1430,10 +1267,6 @@ fn what_a_reader_sees_while_a_writer_deletes_and_reloads() {
     t.wait("reader", &mut reader);
     t.wait("writer", &mut writer);
 
-    let writer = t.report("hold.json");
-    if writer["dolt"] == Value::Bool(false) {
-        return;
-    }
     let reader = t.report("watch.json");
     let seen = seen_by_phase(&reader);
     for phase in [

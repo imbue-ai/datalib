@@ -9,49 +9,25 @@ tree for docs that have drifted from the code and for copies.
 ## Functional core, imperative shell
 
 The rule: **compute the decision as a pure function over values, then
-act on it in a thin layer that does nothing else.** The pure part is
-the *core*; the layer that reads the world into values and writes the
-core's answer back out is the *shell*. The shell calls the core; the
-core never calls the shell. The pattern is written up at
-[functional-architecture.org](https://functional-architecture.org/functional_core_imperative_shell/);
-what follows is what it means here.
+act on it in a thin layer that does nothing else.** The pure part is the
+*core*; the layer that reads the world into values and writes the core's
+answer back out is the *shell*. The shell calls the core; the core never
+calls the shell ([the
+pattern](https://functional-architecture.org/functional_core_imperative_shell/)).
 
-### What "pure" means here
+A core function does not take a `&Path`, a pool, a sink, a channel, a
+`Progress`, or `now`; it does not spawn, write, emit, log, or read the
+clock. It returns a *description* of what to do: an enum, a plan, a list
+of passes, the row's next state. The shell reads the store into a value,
+calls the core, writes what came back, and has almost nothing in it worth
+a test.
 
-A core function takes values and returns values. It does not take a
-`&Path`, a pool, a sink, a channel, a `Progress`, or `now`; it does
-not spawn, write, emit, log a decision, or read the clock. Given the
-same inputs it returns the same answer, every time, on any machine.
-Its return is a *description* of what to do — an enum, a plan, a list
-of passes, the row's next state — not the doing.
-
-A shell function is the opposite and is allowed to be boring: read
-the store into a value, call the core, write what came back, emit the
-event. It should have almost nothing in it that a person would want
-to write a test for, because everything worth testing was moved to
-the core.
-
-### Why this repo wants it
-
-Three reasons, all of them things this tree has already paid for:
-
-- **The decisions are the bugs.** Staleness, resume cursors, refresh
-  windows, "queued" versus "running", one-more-pass-after-a-seal —
-  every hard bug in the pipeline's history was a wrong decision, not
-  a wrong write. A wrong decision inside an `async fn` that also
-  fetches and upserts can only be reproduced by fetching and
-  upserting.
-- **Tests that wait on the world are slow and flaky.**
-  [`AGENTS.md` § Tests wait on the observable](/AGENTS.md) is the
-  shell-side rule; this is the core-side rule that makes most of those
-  tests unnecessary. A pure decision is tested synchronously: values
-  in, value out, no tokio, no tempdir, no `until(flag)` loop. The
-  best-tested code in the tree is exactly the code that is shaped
-  this way (below).
-- **The supervisor is a pure tick.** `dag/src/supervisor/tick.rs` is
-  one function from values to every step's state and the starts, stops
-  and request closures to make. The loop only works while that
-  function stays pure; this rule is how it stays that way.
+Why: the hard bugs here have been wrong decisions (staleness, what is
+owed, refresh windows, running a consumer once more after a seal), not
+wrong writes. A decision inside an `async fn` that also fetches and
+upserts can only be reproduced by fetching and upserting; a pure one is
+tested synchronously, values in and value out, with no tokio, no tempdir
+and no waiting.
 
 ### The templates already in the tree
 
@@ -61,16 +37,14 @@ shape.
 | core | shell that feeds it | what it decides |
 |---|---|---|
 | `supervisor::tick::tick(shape, intent, facts) -> Tick` in `dag/src/supervisor/tick.rs` | the loop in `supervisor/round.rs` | what each step is doing, and what to start, stop and close |
-| `RenderPlan::decide(stored, params, version_changed)` in `datalib_step/src/render.rs` | `render_source` | diff from the cursor, or render everything |
+| `RenderPlan::decide(stored, params, version_changed)` in `datalib_step/lib/src/render.rs` | `render_source` | diff from the cursor, or render everything |
 | `select_targets` in `slack/src/ingest/mod.rs` | `fetch` | which conversations to walk |
 | `coverage::gaps(want, held)` in `etl/web/src/coverage.rs` | each provider's walk | which stretches of a range are still owed |
-| `Scan::changes_since(prev) -> Changes` in `etl/files/src/fsscan.rs` | `scan` | which files were added, modified, moved, removed |
-| `config::check_text(text) -> ConfigCheck` in `dag/src/config.rs` | `load_graded` | what a config means and every problem in it |
+| `Scan::changes_since(prev) -> Changes` in `etl/files/src/file_changes_scan.rs` | `scan` | which files were added, modified, moved, removed |
+| `config_check::check_text(text) -> ConfigCheck` in `step_graph/src/config_check.rs` | `load_graded` | what a config means and every problem in it |
 | `ui/src/config/{rowMenu,sourceSteps,browsePresets}.ts` | the Vue components | which menu entries, which steps, which columns a Browse card opens with |
 
-Every one of these has synchronous tests, and the tick's walk a sync
-through its states event by event, which is only writable because the
-function is pure.
+Every one of these has synchronous tests.
 
 ### Where to split
 
@@ -81,52 +55,38 @@ function over values; the I/O stays behind.
 
 Concretely:
 
-- **Name the decision as a type.** `StepState`,
-  `RenderPlan::{FromCursor, Everything}`, `StampDecision::{ReuseHash,
-  Rehash}`, `Changes`, `StatusView`. A
-  decision with a name can be asserted on, logged, and shown in a
-  UI; a decision that is control flow can only be run.
+- **Name the decision as a type** (`RenderPlan::{FromCursor,
+  Everything}`, `Changes`, `StatusView`), so it can be asserted on,
+  logged and shown.
 - **Pass `now` in.** A core function that needs the time takes it as
   an argument; the shell reads the clock once (`DATALIB_DAG_NOW`
   where a step has it).
 - **A value that already carries the bytes should not also write
-  them.** `RenderedMarkdown` holds `sections` that concatenate to the
-  `.md`; the write belongs in the sink that receives it, not in the
-  renderer that built it.
+  them.** The write belongs in the sink that receives a
+  `RenderedDocument`, not in the renderer that built it.
 - **A plan before a loop.** When a walk has passes — a forward walk
   from a cursor, a refresh window, a backfill — compute the list of
-  passes first, as a value, then loop over it. Slack's
-  `export_channel` computes them inline between fetches and is the
-  counter-example.
+  passes first, as a value, then loop over it.
 - **Reducers on the frontend.** A handler that turns `(rows, event)`
   into `rows` is a pure function in a `.ts` file with a test, called
   from the component; it is not a method on the component.
 
 ### Where not to
 
-Don't push it into the throughput code. `bulk_upsert`, `grid_index`'s
-row loop, the blob CAS: there the I/O *is* the function and there is no
-decision worth extracting. The pattern's own page names the same
-exception — inline mixing where the performance cost of the split is
-real — and here it is the only one.
-
-And don't build an effect interpreter for one call site. A core that
-returns `Vec<Effect>` earns its keep when the shell is a loop that
-handles many events (the supervisor's tick); for a single decision, an
-enum the caller matches on is the whole pattern.
+Don't push it into the throughput code (`bulk_upsert`, the index's row
+loop, the blob CAS): there the I/O *is* the function. And don't build an
+effect interpreter for one call site: a core that returns `Vec<Effect>`
+earns its keep when the shell is a loop that handles many events (the
+supervisor's tick); for a single decision, an enum the caller matches on
+is the whole pattern.
 
 ### Tests
 
-A core function's tests are synchronous, take values, and read as a
-table: this input, that decision. Name them for the rule they pin
-(`a_param_change_renders_everything`), not the mechanism. A shell
-function's tests are the integration tests the repo already writes —
-against a store, a tempdir, a subprocess — and there should be few of
-them, because a shell has few branches. If a shell test is asserting
-on a decision, the decision is on the wrong side of the line.
-
-The audit that measured the tree against this rule and lists what to
-move is [`audits/2026-09-21_fcis.md`](audits/2026-09-21_fcis.md).
+Name a core function's tests for the rule they pin
+(`a_param_change_renders_everything`), not the mechanism. A shell's
+tests run against a store, a tempdir or a subprocess, and there should be
+few of them. If one is asserting on a decision, the decision is on the
+wrong side of the line.
 
 ## Auditing the tree for drift and repetition
 
@@ -177,10 +137,8 @@ npx -y jscpd@4.0.5 datalib scripts tests \
 
 The console table gives the duplicated share per language, and
 `/tmp/jscpd/jscpd-report.json` lists each clone as two file:line ranges.
-At the last count about 2% of lines were copies. Issue #791 is a worked
-example: its list of targets was cleared by #802 and #812. jscpd does
-not read `.vue` files, and it misses copies where the names were
-changed, so read the neighbours of anything it flags.
+jscpd does not read `.vue` files, and it misses copies where the names
+were changed, so read the neighbours of anything it flags.
 
 A clone is a candidate, not a verdict. For each one, decide:
 
@@ -194,7 +152,7 @@ A clone is a candidate, not a verdict. For each one, decide:
   reverse, and `chat-common` stays render-only.
 - **Does it only look alike?** Leave it. Examples: code that differs
   only in each provider's types, table code such as `source_catalog.rs`
-  or `grid_rows_builder.rs`, the match arms in `dispatch.rs`, and the
+  or `datalib_nodes_builder.rs`, the match arms in `dispatch.rs`, and the
   strum `as_str`/`parse` pair [`AGENTS.md`](/AGENTS.md) prescribes.
 - **Is it test setup?** Give it a `support.rs` in that test crate.
 

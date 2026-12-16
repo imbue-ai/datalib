@@ -1,41 +1,154 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run python
 """Scores the search box against a set of queries whose answers are known.
 
 An eval set names target rows and, for each, queries a person might type to
-find it. `run` asks every query of the search applet once per answer (each
-tab, and the fused answer a search with no tab gets), records where the
-target ranked and how long each answer took, and prints the scores; `compare`
-says which queries moved between two runs; `show` prints what a query found,
-for judging the rest of the list by eye.
+find it: a few remembered words, search keys like `from:` and `after:`, or a
+description in other words. `run` asks every query of the search applet once
+per setting (`on`, the search as it opens; `off`, with `semantic:off`; or a
+cutoff such as `0.3`, to weigh one against another), records where the target
+ranked and how long each answer took, and prints hit rates at 1, 3 and 10, the
+mean reciprocal rank and latency percentiles, by query style and by source.
+`compare` says which queries moved between two runs; `show` prints what a
+query found, for judging the rest of the list by eye; `audit-me` says, per
+source, which rows `me` finds in each role and where it and the owner's name
+disagree.
 
-The eval set is JSON: {"targets": [{"id", "uuid", "markdown_uuid", "note",
-"queries": [{"q", "style"}]}]}. A row counts as the target when it is the
-target or another row of the same document (same `markdown_uuid`), since a
-search answers with the message it landed on. An optional "tz" (an IANA
-zone) is the zone the applet runs in, so a bare date in a query
-(`after:2369-04-15`) names the same day wherever the run is. An eval set
-built from a real library is that library's data: keep it beside the
-library, never here.
+The eval set is JSON: {"targets": [{"id", "uuid", "document_uuid", "note",
+"queries": [{"q", "style"}]}], "orderings": [{"q", "sort"}]}. A row counts as
+the target when it is the target or another row of the same document (same
+`document_uuid`), since a search answers with the message it landed on. A
+target marked "exact": true counts only when the hit lands on the target
+itself, for one message of a chat too long for the chat to be an answer. For
+a target that is one message of a page, the report also says where the first
+hit on that page lands, read from the row's `link`: on the message, how many
+messages off, and whether the snippet shown came from it. A target may add
+"region", a passage copied from its page, for a page that is one long section
+(a Notion page of weekly notes): the report then says whether the words shown
+came from within about a screen of that passage, and how far off they were.
+A target's "at", where it sits in its page from 0 to 1, splits the scores by
+the page's first, middle and last third, so a search that finds the start of
+a long page but not its end shows up. An optional "tz" (an IANA zone) is the
+zone the applet runs in, so a bare date in a query (`after:2369-04-15`)
+names the same day wherever the laptop is.
 
-By default `run` starts its own `datalib-applet unified_document_index` on the
-root, which is the applet the app runs, minus the gateway. `--http` asks a
-running `datalib-http` instead, through its gateway, so the times are the
-ones the app sees.
+Every query searches the whole library, as the search box does, unless it
+names a source itself; `--scope source` asks each one again narrowed to its
+target's source. `--leave-out-source <id>`, repeatable, asks every query
+whose target is in another source with `-source:<id>`: for a source that
+quotes the eval set itself, such as the coding sessions that wrote it, whose
+copy of a query would otherwise outrank its target. A run records how many
+rows the library held, since a larger library is a bigger haystack: compare
+scores only between runs on the same clone.
+
+`--modes app` sends each query the way the search card does, and is the
+number to quote for how long a search takes. The card sends two requests at
+once: the rows of the list (`limit=50`) and the groups behind the source
+chips. `ms` is how long until the rows arrive; the report also gives each
+request's time and how long until all of them answered. Run it on its own,
+with `--http`: each answer leaves work cached for the next, so a time taken
+after another answer of the same query says little, and the time in a plain
+run is too low. What these times leave
+out, measured against the real card in a browser: the card then loads the
+first row's document into the preview, and a run asks one query straight
+after another, which came out about 20% faster than the same requests three
+seconds apart, the gap a person leaves.
+
+A run also keeps what every SQL statement the applet ran for each query did
+(by the name it carries: how often it ran, the rows it answered and walked,
+the index each of its loops read, its time), and the applet's lines about a
+statement that did much work for the rows it answered or took over a second
+(docs/dev/logging.md), each under the query being asked when it was written,
+in the result's `statements`. The report lists the queries whose statements
+did the most work, so a query that ranks well but is slow points to a plan.
+The applet `run` starts hands the lines over through its log; with `--http`
+they are read from the root's run store afterwards. Lines written outside
+any query, chiefly the warm-up's, are kept apart.
+
+`--rankings N` keeps, for each query, every ranking the search merged
+(`/search`'s `rankings=`, docs/user/applets.md), so another way of merging
+them can be scored offline without asking again. Run it with `--modes 0`:
+meaning's rankings then go below the cutoff, and the search as it opens is
+that run with meaning cut at 0.65. Asked for its first 1,000, which is as
+deep as the search merges, the rankings reproduce the search's own order
+exactly.
+
+`first-pages` asks how long a person waits for the first page of a search
+that sorts many rows with no index to help (by size, author or title, say).
+It asks each of the eval set's `orderings` from a freshly started applet,
+times its first page, its next page and the first page again, checks the
+rows come in that order with blanks last and no row repeated, and exits 1
+when one is wrong or takes over `--budget-ms` (a second). Like `run`, it
+keeps what each request's statements did, and the report names each
+search's costliest statement on its first page and the loop that walked the
+most rows, which says whether it read the table or an index. It uses no
+search by meaning, so it takes a minute, not half an hour, and needs no
+models. Times on a busy machine move several times over between runs:
+compare repeated runs, and read a wrong order as a failure and a slow page
+as a question.
+
+An eval set built from a real library is that library's data, so it never
+goes in this repo: keep it beside the library (Thad's lives in the private
+`data_liberation_manual_e2e_test_data` directory, under `search_eval/`, with
+its kept runs in `search_eval/history/`). Run against a clone of the root
+(`cp -cR` on APFS costs no disk), so a sync does not move the answers
+between two runs:
+
+    bazelisk build //datalib/backend:bin
+    DATALIB_BIND=127.0.0.1:0 bazel-bin/datalib/backend/bin/datalib-http <clone> --no-open --url-file url &
+    uv run python scripts/search_eval.py run --root <clone> --evals <evals.json> --http <base url> --out before.json
+    uv run python scripts/search_eval.py run --root <clone> --evals <evals.json> --http <base url> --modes app --out app.json
+    uv run python scripts/search_eval.py compare before.json after.json   # what moved
+    uv run python scripts/search_eval.py show after.json --missed words   # what a query found
+    uv run python scripts/search_eval.py audit-me --root <clone> --name "<owner>"  # where `me` is tagged
+
+By default `run` starts its own `datalib-applet unified_grid_and_search_index`
+on the root, which is the applet the app runs, minus the gateway. `--http`
+asks a running `datalib-http` instead, through its gateway, the path the
+app's requests take: use it for any time you mean to quote. Either way the
+first answer of each kind loads what it reads (the applet, the embedding
+model, the vectors) and is kept apart as the first search after a launch;
+the rest are timed warm. Time binaries built `-c opt`: a plain build
+compiles Rust unoptimized, and its SQLite sorts far slower than a
+release's. A root last synced by an older build may have no index this
+build can read; `run` refuses a root with no rows rather than score an
+empty one.
+
+A run is worth keeping when it measures a change or a new baseline. `keep`
+cuts it to its scores and each query's rank and time per answer, without
+the rows found, and files it in a history directory as
+`<date>-<commit>-<note>.json`; `history` prints every kept run, oldest
+first, marking where the eval set changed, since scores compare only within
+one set. A run records the commit of the checkout it ran from, whether that
+checkout was clean, the machine, its load average as the run started and
+ended (times taken on a busy machine compare with nothing), and the eval
+set's hash; build the applet from that same checkout, or the commit says
+nothing:
+
+    uv run python scripts/search_eval.py keep after.json --history <dir> --note "what this measured"
+    uv run python scripts/search_eval.py history <dir>
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import hashlib
+import html
+import http.client
 import json
 import os
 import platform
 import re
 import secrets
+import shutil
+import socket
+import sqlite3
 import statistics
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -43,48 +156,92 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-TABS = ["fields", "words", "meaning"]
-MODES = [*TABS, "fused"]
+MODES = ["on", "off"]
+APP = "app"
+BUDGET_MS = 1000
 DEFAULT_APPLET = "bazel-bin/datalib/backend/bin/datalib-applet"
 REPO = Path(__file__).resolve().parent.parent
 
 
 class Applet:
-    """A search applet this script started, asked directly on its port."""
+    """A search applet this script started, asked directly on its unix
+    socket, which is in a directory of its own under `/tmp` since a
+    socket's path is limited to about 100 bytes."""
 
     def __init__(self, binary: str, root: Path, tz: str | None = None):
         self.secret = secrets.token_hex(16)
+        fd, self.secret_file = tempfile.mkstemp(prefix="applet-secret-")
+        with os.fdopen(fd, "w") as f:
+            f.write(self.secret)
         env = dict(os.environ)
         if tz:
             env["TZ"] = tz
         env["DATALIB_DAG_DATA_ROOT"] = str(root)
-        env["DATALIB_APPLET_SECRET"] = self.secret
+        env["DATALIB_APPLET_SECRET_FILE"] = self.secret_file
         env.setdefault("RUST_LOG", "warn")
+        env["DATALIB_LOG_FORMAT"] = "json"
+        self.socket_dir = tempfile.mkdtemp(prefix="datalib-", dir="/tmp")
+        self.socket = os.path.join(self.socket_dir, "s")
         self.proc = subprocess.Popen(
-            [binary, "unified_document_index", "-p", "0"],
+            [binary, "unified_grid_and_search_index", "--socket", self.socket],
             env=env,
             stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
         )
-        assert self.proc.stdout is not None
+        assert self.proc.stdout is not None and self.proc.stderr is not None
+        self.logged: list[dict[str, Any]] = []
+        self.worked: list[dict[str, Any]] = []
+        self.reader = threading.Thread(
+            target=read_log, args=(self.proc.stderr, self.logged), daemon=True
+        )
+        self.reader.start()
         for line in self.proc.stdout:
-            if line.startswith("DATALIB_APPLET_PORT="):
-                self.port = int(line.split("=", 1)[1])
+            if line.strip() == "DATALIB_APPLET_READY":
                 break
         else:
-            raise SystemExit(f"{binary} exited without announcing a port")
+            raise SystemExit(f"{binary} exited without saying it was ready")
 
     def get(self, path: str) -> Any:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}{path}",
-            headers={"x-datalib-applet-secret": self.secret},
-        )
-        with urllib.request.urlopen(req, timeout=300) as r:
-            return json.load(r)
+        conn = UnixHTTPConnection(self.socket, timeout=300)
+        try:
+            conn.request("GET", path, headers={"x-datalib-applet-secret": self.secret})
+            r = conn.getresponse()
+            body = r.read()
+        finally:
+            conn.close()
+        if r.status != 200:
+            raise SystemExit(f"GET {path}: {r.status} {body.decode()}")
+        worked = sql_work_of(r.headers.get(SQL_WORK_HEADER))
+        if worked:
+            self.worked.append({"at": time.time(), "statements": worked})
+        return json.loads(body)
+
+    def statements(self, start: float, end: float) -> list[dict[str, Any]]:
+        return [s for s in self.logged if start <= s["at"] <= end]
+
+    def sql_work(self, start: float, end: float) -> list[dict[str, Any]]:
+        return [w for w in self.worked if start <= w["at"] <= end]
 
     def close(self) -> None:
         self.proc.terminate()
         self.proc.wait(timeout=30)
+        self.reader.join(timeout=30)
+        os.unlink(self.secret_file)
+        shutil.rmtree(self.socket_dir, ignore_errors=True)
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP to an applet, which listens on a unix socket."""
+
+    def __init__(self, path: str, timeout: float):
+        super().__init__("applet", timeout=timeout)
+        self.socket_path = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
 
 
 class Gateway:
@@ -92,18 +249,189 @@ class Gateway:
 
     def __init__(self, base: str, root: Path):
         self.base = base.rstrip("/")
+        self.root = root
         self.token = (root / "system/api-token").read_text().strip()
 
     def get(self, path: str) -> Any:
         req = urllib.request.Request(
-            f"{self.base}/applet/unified_document_index{path}",
+            f"{self.base}/applet/unified_grid_and_search_index{path}",
             headers={"Authorization": f"Bearer {self.token}"},
         )
         with urllib.request.urlopen(req, timeout=300) as r:
             return json.load(r)
 
+    def statements(self, start: float, end: float) -> list[dict[str, Any]]:
+        """What the server filed of its applets' lines about statements,
+        from its run store; read after the run, since the server writes it."""
+        runs = self.root / "system/runs/runs.sqlite"
+        if not runs.exists():
+            return []
+        db = sqlite3.connect(f"file:{runs}?mode=ro", uri=True)
+        try:
+            rows = db.execute(
+                "SELECT ts_utc, fields FROM log WHERE level = 'warn' AND "
+                "ts_utc >= ? AND ts_utc <= ? AND fields LIKE '%applet_target%'",
+                (utc_text(start), utc_text(end)),
+            ).fetchall()
+        finally:
+            db.close()
+        found = (statement_from_run_store(ts, fields) for ts, fields in rows)
+        return [s for s in found if s]
+
+    def sql_work(self, start: float, end: float) -> list[dict[str, Any]]:
+        """What the server wrote on its request lines of the applet's
+        answers: the statements each ran, from the applet's header."""
+        runs = self.root / "system/runs/runs.sqlite"
+        if not runs.exists():
+            return []
+        db = sqlite3.connect(f"file:{runs}?mode=ro", uri=True)
+        try:
+            rows = db.execute(
+                "SELECT ts_utc, json_extract(fields, '$.sql') FROM log "
+                "WHERE target = 'http.request' AND ts_utc >= ? AND ts_utc <= ? "
+                "AND json_extract(fields, '$.path') LIKE '/applet/unified_grid_and_search_index%' "
+                "AND json_extract(fields, '$.sql') IS NOT NULL",
+                (utc_text(start), utc_text(end)),
+            ).fetchall()
+        finally:
+            db.close()
+        out = []
+        for ts, text in rows:
+            worked = sql_work_of(text)
+            if worked:
+                out.append({"at": stamp_seconds(ts), "statements": worked})
+        return out
+
     def close(self) -> None:
         pass
+
+
+# What an applet logs about a statement, by its target: one that did much
+# work for the rows it answered (`datalib_sql_work`), or one that took over a
+# second (sqlx). docs/dev/logging.md has both lines.
+STATEMENT_TARGETS = {"datalib::sql_work": "heavy", "sqlx::query": "slow"}
+STATEMENT_FIELDS = (
+    "file",
+    "params",
+    "vm_steps",
+    "fullscan_steps",
+    "rows",
+    "rows_returned",
+    "elapsed_secs",
+)
+
+
+# The response header in which the applet says what its statements did to
+# answer, by name (`datalib_sql_work::SQL_WORK_HEADER`).
+SQL_WORK_HEADER = "x-datalib-sql-work"
+WORK_SUMS = ("runs", "rows", "rows_scanned", "vm_steps", "micros")
+
+
+def sql_work_of(text: str | None) -> dict[str, dict[str, Any]]:
+    """One answer's statements by name, from the header's JSON."""
+    if not text:
+        return {}
+    try:
+        worked = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    return worked if isinstance(worked, dict) else {}
+
+
+def add_work(
+    into: dict[str, dict[str, Any]], worked: dict[str, dict[str, Any]]
+) -> None:
+    """`worked` added to `into`, name by name and loop by loop."""
+    for name, w in worked.items():
+        t = into.setdefault(
+            name, {k: 0 for k in WORK_SUMS} | {"max_micros": 0, "loops": {}}
+        )
+        for k in WORK_SUMS:
+            t[k] += int(w.get(k, 0))
+        t["max_micros"] = max(t["max_micros"], int(w.get("max_micros", 0)))
+        for loop, n in (w.get("loops") or {}).items():
+            t["loops"][loop] = t["loops"].get(loop, 0) + int(n)
+
+
+def statement_of(
+    target: str | None, fields: dict[str, Any], at: float
+) -> dict[str, Any] | None:
+    kind = STATEMENT_TARGETS.get(target or "")
+    if not kind:
+        return None
+    text = (
+        fields.get("statement") or fields.get("db.statement") or fields.get("summary")
+    )
+    return {
+        "at": at,
+        "kind": kind,
+        "statement": " ".join(str(text or "").split()),
+        **{k: fields[k] for k in STATEMENT_FIELDS if k in fields},
+    }
+
+
+def attribute(
+    logged: list[dict[str, Any]], windows: list[tuple[float, float]]
+) -> tuple[list[list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Each statement line under the query that was being asked when it was
+    written, one query at a time; the rest (the warm-up's, a search between
+    queries) apart."""
+    by_query: list[list[dict[str, Any]]] = [[] for _ in windows]
+    outside = []
+    for s in logged:
+        i = next((i for i, (a, b) in enumerate(windows) if a <= s["at"] <= b), None)
+        if i is None:
+            outside.append(s)
+        else:
+            by_query[i].append(s)
+    return by_query, outside
+
+
+def stamp_seconds(stamp: str) -> float:
+    return datetime.datetime.fromisoformat(stamp).timestamp()
+
+
+def utc_text(seconds: float) -> str:
+    """The run store's spelling of an instant, which sorts as text."""
+    at = datetime.datetime.fromtimestamp(seconds, datetime.UTC)
+    return at.isoformat(timespec="microseconds")
+
+
+def statement_from_log_line(line: str) -> dict[str, Any] | None:
+    """One line of the applet's own JSON log, if it is about a statement."""
+    try:
+        e = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(e, dict) or str(e.get("level", "")).upper() != "WARN":
+        return None
+    return statement_of(
+        e.get("target"), e.get("fields") or {}, stamp_seconds(e["timestamp"])
+    )
+
+
+def statement_from_run_store(ts_utc: str, fields: str) -> dict[str, Any] | None:
+    """One row of the server's log, where it files an applet's line with the
+    applet's own target and fields beside its own."""
+    outer = json.loads(fields or "{}")
+    inner = json.loads(outer.get("applet_fields") or "{}")
+    return statement_of(outer.get("applet_target"), inner, stamp_seconds(ts_utc))
+
+
+def read_log(stream: Any, logged: list[dict[str, Any]]) -> None:
+    """Keeps the applet's lines about statements; passes the rest on."""
+    for line in stream:
+        found = statement_from_log_line(line)
+        if found:
+            logged.append(found)
+            continue
+        try:
+            e = json.loads(line)
+            fields = e.get("fields") or {}
+            line = f"applet {e.get('level')} {e.get('target')}: {fields.get('message', '')}\n"
+        except (json.JSONDecodeError, AttributeError):
+            pass
+        sys.stderr.write(line)
 
 
 def connect(
@@ -117,29 +445,43 @@ def connect(
     return Gateway(args.http, root) if args.http else Applet(args.applet, root, tz)
 
 
-def search(get: Callable[[str], Any], q: str, mode: str, depth: int) -> dict[str, Any]:
-    params = {"q": q, "limit": str(depth)}
-    if mode != "fused":
-        params["tab"] = mode
+def search(
+    get: Callable[[str], Any], q: str, mode: str, depth: int, rankings: int = 0
+) -> dict[str, Any]:
+    asked = q if mode == "on" else f"{q} semantic:{mode}"
+    params = {"q": asked, "limit": str(depth)}
+    if rankings:
+        params["rankings"] = str(rankings)
+    return read_answer(get, "/search?" + urllib.parse.urlencode(params))
+
+
+def document_name(row: dict[str, Any]) -> str | None:
+    if row.get("document_uuid") == row.get("uuid"):
+        return row.get("name")
+    above = row.get("above") or []
+    return above[-1].get("name") if above else None
+
+
+def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
     started = time.perf_counter()
     try:
-        answer = get("/search?" + urllib.parse.urlencode(params))
+        answer = get(path)
     except (OSError, ValueError) as e:  # an answer that failed is a result to record
         return {"error": f"{type(e).__name__}: {e}", "ms": ms_since(started)}
     took = ms_since(started)
     echo = answer.get("query_echo") or {}
     problems = [*answer.get("refused", []), *answer.get("errors", [])]
-    if echo.get("qmd_error"):
-        problems.append(f"qmd: {echo['qmd_error']}")
-    if echo.get("qmd_index_missing"):
-        problems.append("no qmd index")
+    if echo.get("search_error"):
+        problems.append(f"search: {echo['search_error']}")
+    if echo.get("search_index_missing"):
+        problems.append("no search index")
     rows = [
         {
             "uuid": r["uuid"],
-            "markdown_uuid": r.get("markdown_uuid"),
+            "document_uuid": r.get("document_uuid"),
             "source_id": r.get("source_id"),
             "kind": r.get("kind"),
-            "title": (r.get("conversation_name") or "")[:80],
+            "title": (document_name(r) or "")[:80],
             "sender": (r.get("sender") or "")[:40],
             "score": r.get("score"),
             "snippet": " ".join((r.get("snippet") or "").split())[:200],
@@ -148,6 +490,8 @@ def search(get: Callable[[str], Any], q: str, mode: str, depth: int) -> dict[str
         for r in answer.get("rows", [])
     ]
     out: dict[str, Any] = {"ms": took, "total": answer.get("total", 0), "rows": rows}
+    if answer.get("rankings"):
+        out["rankings"] = answer["rankings"]
     if problems:
         out["error"] = "; ".join(problems)
     return out
@@ -157,39 +501,45 @@ def ms_since(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
 
 
-def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
+def on_page(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
+    """The rank of the first row on the target's page."""
     for i, r in enumerate(rows, 1):
-        if r["uuid"] == target["uuid"] or (
-            target.get("markdown_uuid")
-            and r["markdown_uuid"] == target["markdown_uuid"]
-        ):
+        if r["uuid"] == target["uuid"] or r["document_uuid"] == target["document_uuid"]:
             return i
     return None
 
 
-DOC = "datalib:doc/"
+def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
+    """Where the target ranked: the first row on its page, or for an `exact`
+    target only a row that is the target itself."""
+    if not target.get("exact"):
+        return on_page(target, rows)
+    for i, r in enumerate(rows, 1):
+        if r["uuid"] == target["uuid"]:
+            return i
+    return None
+
+
 SECTION_RE = re.compile(r'data-section-uuid="([^"]+)"')
 WORD_RE = re.compile(r"[a-z0-9]{4,}")
 
 
-def section_of(row: dict[str, Any]) -> str:
-    """The section a row's link opens at (`datalib:doc/<page>#<section>`),
-    else the row itself, for an answer from a build without links."""
-    link = row.get("link") or ""
-    if link.startswith(DOC):
-        return link.partition("#")[2] or row.get("markdown_uuid") or row["uuid"]
-    return row["uuid"]
+TAG_RE = re.compile(r"</?[A-Za-z!][^>]*>")
+
+
+def plain(html_text: str) -> str:
+    return " ".join(html.unescape(TAG_RE.sub(" ", html_text)).lower().split())
 
 
 class Pages:
-    """Each target page's sections in order, and each section's text, read
-    once from the applet's `/chat/<page>`."""
+    """Each target page's sections in order, each section's text, and the
+    whole page's text, read once from the applet's `/chat/<page>`."""
 
     def __init__(self, get: Callable[[str], Any]):
         self.get = get
-        self.read: dict[str, tuple[list[str], dict[str, str]]] = {}
+        self.read: dict[str, tuple[list[str], dict[str, str], str]] = {}
 
-    def of(self, page: str) -> tuple[list[str], dict[str, str]]:
+    def of(self, page: str) -> tuple[list[str], dict[str, str], str]:
         if page not in self.read:
             try:
                 body = self.get(f"/chat/{urllib.parse.quote(page)}").get("body", "")
@@ -198,56 +548,142 @@ class Pages:
             marks = list(SECTION_RE.finditer(body))
             order = [m.group(1) for m in marks]
             text = {
-                m.group(1): re.sub(
-                    r"<[^>]+>", " ", body[m.end() : nxt.start() if nxt else len(body)]
-                ).lower()
+                m.group(1): plain(body[m.end() : nxt.start() if nxt else len(body)])
                 for m, nxt in zip(marks, [*marks[1:], None])
             }
-            self.read[page] = (order, text)
+            self.read[page] = (order, text, plain(body))
         return self.read[page]
+
+
+# How far either side of a target passage the words shown may come from and
+# still count as showing it: about a screen of text.
+REGION_REACH = 1500
+
+
+def from_there(shown: set[str], there: str) -> bool | None:
+    """Whether the words shown came from `there`, judged only when enough
+    words were shown to tell."""
+    if len(shown) < 3:
+        return None
+    return len(shown & set(WORD_RE.findall(there))) / len(shown) >= 0.6
+
+
+def shown_at(shown: set[str], whole: str) -> int | None:
+    """Where in the page the words shown most likely came from: the middle
+    of the stretch, REGION_REACH wide, that holds the most of them."""
+    if not shown:
+        return None
+    hits = [
+        (m.start(), m.group(0)) for m in WORD_RE.finditer(whole) if m.group(0) in shown
+    ]
+    best, best_at, lo, held = 0, None, 0, {}
+    for pos, word in hits:
+        held[word] = held.get(word, 0) + 1
+        while pos - hits[lo][0] > REGION_REACH:
+            gone = hits[lo][1]
+            held[gone] -= 1
+            if not held[gone]:
+                del held[gone]
+            lo += 1
+        if len(held) > best:
+            best, best_at = len(held), (hits[lo][0] + pos) // 2
+    return best_at
 
 
 def landing(
     target: dict[str, Any], row: dict[str, Any], pages: Pages
 ) -> dict[str, Any] | None:
     """Where a hit on the target's page landed, for a target that is a
-    section of its page: on the target section or not, how many sections
-    off, and whether the words shown came from the target section."""
-    if target["uuid"] == target.get("markdown_uuid"):
+    section of its page or a passage (`region`) of it: on the target
+    section or not, how many sections off, and whether the words shown came
+    from the target section, or from near the passage."""
+    region = target.get("region")
+    whole_page = target["uuid"] == target.get("document_uuid")
+    if whole_page and not region:
         return None
-    order, text = pages.of(target["markdown_uuid"])
-    section = section_of(row)
-    off = (
-        abs(order.index(section) - order.index(target["uuid"]))
-        if section in order and target["uuid"] in order
-        else None
-    )
+    order, text, whole = pages.of(target["document_uuid"])
     shown = set(WORD_RE.findall(row["snippet"].lower()))
-    there = set(WORD_RE.findall(text.get(target["uuid"], "")))
-    snippet = len(shown & there) / len(shown) >= 0.6 if len(shown) >= 3 else None
-    return {"section": section == target["uuid"], "off": off, "snippet": snippet}
+    out: dict[str, Any] = {"section": None, "off": None}
+    if not whole_page:
+        section = row["uuid"]
+        out["section"] = section == target["uuid"]
+        out["off"] = (
+            abs(order.index(section) - order.index(target["uuid"]))
+            if section in order and target["uuid"] in order
+            else None
+        )
+    if not region:
+        return {**out, "snippet": from_there(shown, text.get(target["uuid"], ""))}
+    at = whole.find(plain(region))
+    if at < 0:
+        print(f"{target['id']}: its region is not on its page", file=sys.stderr)
+        return {**out, "snippet": None}
+    # A page's title is often all a hit on a one-section page shows, and its
+    # words recur all through the page: the words shown count as the passage
+    # only where they best match the page near it, and a snippet too short to
+    # place shows nothing of it.
+    near = whole[max(0, at - REGION_REACH) : at + len(region) + REGION_REACH]
+    seen = shown_at(shown, whole)
+    close = (
+        seen is not None
+        and at - REGION_REACH <= seen <= at + len(region) + REGION_REACH
+    )
+    return {
+        **out,
+        "snippet": bool(close and from_there(shown, near)),
+        "region_at": round(at / len(whole), 3),
+        "shown_at": None if seen is None else round(seen / len(whole), 3),
+    }
 
 
-def ui_answer(by_tab: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """What the app opens: the app asks every tab at once and opens the first
-    to come back with rows, so the fastest tab that has any."""
-    answered = [t for t in TABS if t in by_tab and by_tab[t].get("total")]
-    if not answered:
-        return {
-            "tab": None,
-            "rank": None,
-            "ms": max((by_tab[t]["ms"] for t in by_tab), default=0),
+# The list a search opens on asks for this many rows (`PAGE` in
+# ui/src/cards/SearchList.ce.vue).
+APP_PAGE = 50
+# ui/src/grid/query.ts's `WORD` and `FILTER`, ui/src/cards/search.ts's `SOURCE`.
+QUERY_WORD = re.compile(r'-?[A-Za-z_][\w.]*:"(?:[^"\\]|\\.)*"?|"(?:[^"\\]|\\.)*"?|\S+')
+FILTER_WORD = re.compile(r"^-?[A-Za-z_][\w.]*:")
+SOURCE_WORD = re.compile(r"^(source|source_id):")
+
+
+def app_requests(q: str) -> dict[str, str]:
+    """What the search card sends for a new search, by what each is for: the
+    rows of the list it opens on (ui/src/cards/SearchList.ce.vue), and the
+    groups behind the source chips, which ignore the query's own source
+    (`loadSources`)."""
+
+    rows = urllib.parse.urlencode({"q": q, "limit": str(APP_PAGE)})
+    others = [w for w in QUERY_WORD.findall(q) if not SOURCE_WORD.match(w)]
+    chips = urllib.parse.urlencode({"q": " ".join(others), "by": "source_ref"})
+    return {"rows": "/search?" + rows, "chips": "/search/groups?" + chips}
+
+
+def ask_as_app(get: Callable[[str], Any], q: str) -> dict[str, Any]:
+    """Every request at once, as the card sends them. `ms` is how long until
+    the rows arrive, which is what a person waits for; `settled_ms` is how
+    long until the chips have answered too."""
+    asked = app_requests(q)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(asked)) as pool:
+        running = {
+            name: pool.submit(read_answer, get, path) for name, path in asked.items()
         }
-    tab = min(answered, key=lambda t: by_tab[t]["ms"])
-    return {"tab": tab, "rank": by_tab[tab].get("rank"), "ms": by_tab[tab]["ms"]}
+        answers = {name: f.result() for name, f in running.items()}
+    times = {name: a["ms"] for name, a in answers.items()}
+    return {**answers["rows"], "settled_ms": max(times.values()), "requests": times}
 
 
 def run(args: argparse.Namespace) -> None:
     evals = json.loads(Path(args.evals).read_text())
     modes = args.modes.split(",")
     for m in modes:
-        if m not in MODES:
-            raise SystemExit(f"--modes: {m!r} is not one of {', '.join(MODES)}")
+        if m not in [*MODES, APP] and not re.fullmatch(r"0?\.\d+|0|1", m):
+            raise SystemExit(
+                f"--modes: {m!r} is not one of {', '.join(MODES)}, {APP}, or a cutoff"
+            )
+    if APP in modes and len(modes) > 1:
+        raise SystemExit(
+            f"--modes: ask {APP} on its own: an answer asked first leaves the next "
+            "one's work cached, and its time would say nothing"
+        )
     root = Path(args.root).expanduser()
     # Read before the first query: the checkout can move while a run takes
     # its half hour, and the applet was built from what it was at the start.
@@ -255,27 +691,47 @@ def run(args: argparse.Namespace) -> None:
     server = connect(args, root, evals.get("tz"))
     pages = Pages(server.get)
     results: list[dict[str, Any]] = []
+    windows: list[tuple[float, float]] = []
+    started = time.time()
     try:
         # The first answer of each kind pays for loading what it reads
-        # (qmd's daemon, the embedding model); time the warm ones.
-        for m in modes:
-            search(server.get, "warm up", m, 1)
+        # (the applet itself, behind a gateway; the embedding model; the
+        # vectors): kept apart, and the rest are timed warm.
+        first_ms = {
+            m: (
+                ask_as_app(server.get, "warm up")
+                if m == APP
+                else search(server.get, "warm up", m, 1)
+            )["ms"]
+            for m in modes
+        }
         held = corpus(server.get)
+        if not held:
+            raise SystemExit(
+                f"{root} has no rows this build can read: sync it with this build first"
+            )
         only = set(args.only.split(",")) if args.only else None
         for t in evals["targets"]:
             if only and t["id"] not in only:
                 continue
             for query in t["queries"]:
                 q = scoped(query["q"], t) if args.scope == "source" else query["q"]
+                q = left_out(q, t, args.leave_out_source)
                 by_mode = {}
+                asked_at = time.time()
                 for m in modes:
-                    a = search(server.get, q, m, args.depth)
+                    a = (
+                        ask_as_app(server.get, q)
+                        if m == APP
+                        else search(server.get, q, m, args.depth, args.rankings)
+                    )
                     a["rank"] = rank_of(t, a.get("rows", []))
-                    if a["rank"]:
-                        a["landing"] = landing(t, a["rows"][a["rank"] - 1], pages)
+                    # An `exact` target missed by a hit on its page still
+                    # says how far off that hit landed.
+                    page_rank = on_page(t, a.get("rows", []))
+                    if page_rank:
+                        a["landing"] = landing(t, a["rows"][page_rank - 1], pages)
                     by_mode[m] = a
-                if all(tab in by_mode for tab in TABS):
-                    by_mode["ui"] = ui_answer(by_mode)
                 results.append(
                     {
                         "id": t["id"],
@@ -283,9 +739,11 @@ def run(args: argparse.Namespace) -> None:
                         "q": query["q"],
                         "asked": q,
                         "style": query.get("style", ""),
+                        "at": t.get("at"),
                         "modes": by_mode,
                     }
                 )
+                windows.append((asked_at, time.time()))
                 line = "  ".join(
                     f"{m}={fmt_rank(by_mode[m].get('rank'))} ({by_mode[m]['ms']}ms)"
                     for m in by_mode
@@ -293,19 +751,211 @@ def run(args: argparse.Namespace) -> None:
                 print(f"{t['id']} {query['q'][:60]:<60} {line}", file=sys.stderr)
     finally:
         server.close()
+    logged = server.statements(started, time.time())
+    by_query, outside = attribute(logged, windows)
+    for r, found in zip(results, by_query, strict=True):
+        r["statements"] = found
+    worked, _ = attribute(server.sql_work(started, time.time()), windows)
+    for r, answers in zip(results, worked, strict=True):
+        r["sql_work"] = {}
+        for a in answers:
+            add_work(r["sql_work"], a["statements"])
     record = {
         "root": str(root),
         "evals": str(args.evals),
         "depth": args.depth,
         "via": args.http or "applet",
         "scope": args.scope,
+        "leave_out_source": args.leave_out_source,
         "corpus": held,
+        "first_ms": first_ms,
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "provenance": {**made, "load": [*made["load"], round(os.getloadavg()[0], 1)]},
         "results": results,
+        "statements_outside_queries": outside,
     }
     Path(args.out).write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n")
     print(report(record))
+
+
+# The field of a row each sortable column shows, and how to read it.
+def as_stamp(value: Any) -> datetime.datetime:
+    stamp = datetime.datetime.fromisoformat(str(value))
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=datetime.UTC)
+
+
+SORT_FIELDS: dict[str, tuple[str, Callable[[Any], Any]]] = {
+    "touched_at": ("touched_at", as_stamp),
+    "created_at": ("created_at", as_stamp),
+    "modified_at": ("modified_at", as_stamp),
+    "size_bytes": ("size_bytes", int),
+    "item_count": ("item_count", int),
+    "author_ref": ("author", lambda v: str(v).lower()),
+    "kind": ("kind", lambda v: str(v).lower()),
+}
+
+
+def out_of_order(rows: list[dict[str, Any]], sort: str) -> str | None:
+    """What breaks the order `sort`'s first column promises across `rows`, or
+    None: a value on the wrong side of the one before, or a value after a blank,
+    since a row with nothing to sort by comes last whichever way it runs. A
+    column a row cannot show is not checked."""
+    column, _, direction = sort.split(",")[0].partition(":")
+    if column not in SORT_FIELDS:
+        return None
+    field, read = SORT_FIELDS[column]
+    previous: Any = None
+    blank_at: int | None = None
+    for i, row in enumerate(rows):
+        value = row.get(field)
+        if value in (None, ""):
+            blank_at = i if blank_at is None else blank_at
+            continue
+        if blank_at is not None:
+            return f"row {i} has a value after the blank at row {blank_at}"
+        shown = read(value)
+        if previous is not None and (
+            shown > previous if direction == "desc" else shown < previous
+        ):
+            return f"row {i} is on the wrong side of row {i - 1}"
+        previous = shown
+    return None
+
+
+def ordered_page(
+    get: Callable[[str], Any], q: str, sort: str, offset: int = 0
+) -> tuple[dict[str, Any], int]:
+    params = {"q": q, "sort": sort, "limit": str(APP_PAGE), "offset": str(offset)}
+    started = time.perf_counter()
+    answer = get("/search?" + urllib.parse.urlencode(params))
+    return answer, ms_since(started)
+
+
+def first_pages(args: argparse.Namespace) -> None:
+    """Each ordering's first page as a person waits for it, the search not yet
+    asked since the applet started; the next page, which should only slice what
+    that listed; and the first page again. Keeps counts and times, never rows."""
+    evals = json.loads(Path(args.evals).read_text())
+    orderings = evals.get("orderings")
+    if not orderings:
+        raise SystemExit(f"{args.evals} has no `orderings`")
+    root = Path(args.root).expanduser()
+    made = provenance(args, evals.get("tz"))
+    server = connect(args, root, evals.get("tz"))
+    results: list[dict[str, Any]] = []
+    # One window per request, (entry, which page, start, end), so each
+    # page's statements can be filed under it once the server has said.
+    windows: list[tuple[int, str, float, float]] = []
+    started = time.time()
+    try:
+        # Kept apart: the first request of all pays for opening the index.
+        _, opening_ms = ordered_page(server.get, "is:document", "touched_at:desc")
+        for o in orderings:
+            q, sort = o["q"], o["sort"]
+            asked_at = time.time()
+            first, first_ms = ordered_page(server.get, q, sort)
+            windows.append((len(results), "first", asked_at, time.time()))
+            problems = [*first.get("refused", []), *first.get("errors", [])]
+            rows = first.get("rows", [])
+            entry: dict[str, Any] = {
+                "q": q,
+                "sort": sort,
+                "total": first.get("total", 0),
+                "first_ms": first_ms,
+            }
+            if first.get("next_offset") is not None:
+                asked_at = time.time()
+                following, entry["next_ms"] = ordered_page(
+                    server.get, q, sort, first["next_offset"]
+                )
+                windows.append((len(results), "next", asked_at, time.time()))
+                more = following.get("rows", [])
+                held = {r["uuid"] for r in rows}
+                if any(r["uuid"] in held for r in more):
+                    problems.append("the next page repeats a row")
+                rows = [*rows, *more]
+            asked_at = time.time()
+            _, entry["again_ms"] = ordered_page(server.get, q, sort)
+            windows.append((len(results), "again", asked_at, time.time()))
+            wrong = out_of_order(rows, sort)
+            if wrong:
+                problems.append(wrong)
+            entry["problems"] = problems
+            results.append(entry)
+            print(
+                f"{q or '(everything)'} by {sort}: {entry['total']} rows, "
+                f"first page {first_ms} ms",
+                file=sys.stderr,
+            )
+    finally:
+        server.close()
+    worked, _ = attribute(
+        server.sql_work(started, time.time()), [(a, b) for _, _, a, b in windows]
+    )
+    for (i, page, _, _), answers in zip(windows, worked, strict=True):
+        work = results[i].setdefault("sql_work", {}).setdefault(page, {})
+        for a in answers:
+            add_work(work, a["statements"])
+    record = {
+        "root": str(root),
+        "evals": str(args.evals),
+        "via": args.http or "applet",
+        "budget_ms": args.budget_ms,
+        "opening_ms": opening_ms,
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "provenance": {**made, "load": [*made["load"], round(os.getloadavg()[0], 1)]},
+        "first_pages": results,
+    }
+    if args.out:
+        Path(args.out).write_text(
+            json.dumps(record, indent=1, ensure_ascii=False) + "\n"
+        )
+    print(first_pages_report(record))
+    slow = [r for r in results if r["first_ms"] > args.budget_ms]
+    if slow or any(r["problems"] for r in results):
+        raise SystemExit(1)
+
+
+def first_pages_report(record: dict[str, Any]) -> str:
+    budget = record["budget_ms"]
+    lines = [
+        (
+            f"{len(record['first_pages'])} ordered searches via {record['via']}; "
+            f"the first request of all, opening the index, took {record['opening_ms']} ms"
+        ),
+        "",
+        (
+            "| search | sort | rows | first page ms | next page ms | again ms "
+            "| problems | the first page's costliest statement |"
+        ),
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in record["first_pages"]:
+        over = " **over**" if r["first_ms"] > budget else ""
+        lines.append(
+            f"| `{r['q']}` | `{r['sort']}` | {r['total']} | {r['first_ms']}{over} | "
+            f"{r.get('next_ms', '-')} | {r['again_ms']} | {'; '.join(r['problems'])} | "
+            f"{costliest((r.get('sql_work') or {}).get('first') or {})} |"
+        )
+    first_pages = [
+        {"sql_work": (r.get("sql_work") or {}).get("first") or {}}
+        for r in record["first_pages"]
+    ]
+    lines += sql_work_table(first_pages)
+    return "\n".join(lines)
+
+
+def costliest(work: dict[str, dict[str, Any]]) -> str:
+    """The statement that took the most time, its time, the rows it walked
+    and the loop that walked most, which names the index it read."""
+    if not work:
+        return ""
+    name, w = max(work.items(), key=lambda kv: kv[1]["micros"])
+    text = (
+        f"{name}: {w['micros'] / 1000:.0f} ms, {w['rows_scanned']} rows walked, "
+        f"{busiest_loop(w)}"
+    )
+    return text.replace("|", "\\|")
 
 
 def provenance(args: argparse.Namespace, tz: str | None) -> dict[str, Any]:
@@ -335,6 +985,15 @@ def scoped(q: str, target: dict[str, Any]) -> str:
     """`q` narrowed to the target's source, as a person who knew where it was
     would ask; a query that names a source already is asked as it is."""
     return q if "source:" in q else f"{q} source:{target['source_id']}"
+
+
+def left_out(q: str, target: dict[str, Any], sources: list[str]) -> str:
+    """`q` asked without each source in `sources` but the target's own, so a
+    source that quotes the eval set (the sessions that wrote it) cannot rank
+    above the target; a query that names a source already is asked as it is."""
+    if "source:" in q:
+        return q
+    return " ".join([q, *(f"-source:{s}" for s in sources if s != target["source_id"])])
 
 
 def corpus(get: Callable[[str], Any]) -> dict[str, int]:
@@ -367,6 +1026,7 @@ def scores(results: list[dict[str, Any]], mode: str) -> dict[str, float] | None:
         "@3": found(3),
         "@10": found(10),
         "any": found(10**9),
+        "over_budget": sum(1 for x in ms if x > BUDGET_MS),
         "mrr": sum(1 / r for r in ranks if r) / n,
         "errors": sum(1 for a in answers if a.get("error")),
         "p50_ms": statistics.median(ms),
@@ -379,19 +1039,115 @@ def corpus_line(held: dict[str, int]) -> str:
     return f"corpus: {sum(held.values())} rows in {len(held)} sources"
 
 
+def statement_work(s: dict[str, Any]) -> str:
+    if s["kind"] == "heavy":
+        return f"{s.get('vm_steps', 0) / 1e6:.1f}M steps for {s.get('rows', 0)} rows"
+    return f"{s.get('elapsed_secs', 0):.1f} s"
+
+
+def statements_table(results: list[dict[str, Any]], top: int = 20) -> list[str]:
+    """The queries whose statements did the most work for what they found
+    (`heavy`), then those with a statement over a second (`slow`): a plan to
+    look at, beside a read that was merely slow."""
+    asked = [r for r in results if r.get("statements")]
+    if not asked:
+        return []
+
+    def weight(r: dict[str, Any]) -> tuple[float, float]:
+        found = r["statements"]
+        steps = sum(s.get("vm_steps", 0) for s in found if s["kind"] == "heavy")
+        secs = sum(s.get("elapsed_secs", 0) for s in found if s["kind"] == "slow")
+        return steps, secs
+
+    lines = [
+        "",
+        (
+            f"statements logged while a query was asked ({len(asked)} queries; "
+            f"the {min(top, len(asked))} with the most work):"
+        ),
+        "",
+        "| target | query | heavy | slow | the heaviest | its file | its statement |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in sorted(asked, key=weight, reverse=True)[:top]:
+        found = r["statements"]
+        worst = max(
+            found,
+            key=lambda s: (
+                s["kind"] == "heavy",
+                s.get("vm_steps", 0),
+                s.get("elapsed_secs", 0),
+            ),
+        )
+        n_heavy = sum(s["kind"] == "heavy" for s in found)
+        cell = lambda t: t.replace("|", "\\|")
+        lines.append(
+            f"| {r['id']} | {cell(r['q'][:40])} | {n_heavy} | {len(found) - n_heavy} | "
+            f"{statement_work(worst)} | {Path(worst.get('file') or '').name} | "
+            f"{cell(worst['statement'][:100])} |"
+        )
+    return lines
+
+
+def busiest_loop(w: dict[str, Any]) -> str:
+    loops = w.get("loops") or {}
+    if not loops:
+        return ""
+    loop, n = max(loops.items(), key=lambda kv: kv[1])
+    return f"{loop} ({n})"
+
+
+def sql_work_table(results: list[dict[str, Any]], top: int = 25) -> list[str]:
+    """Every statement the queries ran, by name, the ones that took the most
+    time first: how often, the rows they walked for the rows they answered,
+    and the loop that walked the most, which names the index it read."""
+    total: dict[str, dict[str, Any]] = {}
+    for r in results:
+        add_work(total, r.get("sql_work") or {})
+    if not total:
+        return []
+    cell = lambda s: str(s).replace("|", "\\|")
+    lines = [
+        "",
+        (
+            f"statements the queries ran ({len(total)} names; the {min(top, len(total))} "
+            "that took the most time):"
+        ),
+        "",
+        "| statement | runs | rows scanned | rows | ms | slowest ms | the loop that walked most |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for name, w in sorted(total.items(), key=lambda kv: -kv[1]["micros"])[:top]:
+        lines.append(
+            f"| {cell(name)} | {w['runs']} | {w['rows_scanned']} | {w['rows']} | "
+            f"{w['micros'] / 1000:.1f} | {w['max_micros'] / 1000:.1f} | "
+            f"{cell(busiest_loop(w))} |"
+        )
+    return lines
+
+
 def report(record: dict[str, Any]) -> str:
     results = record["results"]
-    modes = [m for m in [*MODES, "ui"] if any(m in r["modes"] for r in results)]
+    cutoffs = sorted({m for r in results for m in r["modes"]} - {*MODES, APP, "ui"})
+    modes = [
+        m
+        for m in [*MODES, *cutoffs, APP, "ui"]
+        if any(m in r["modes"] for r in results)
+    ]
     lines = [
         (
             f"{len(results)} queries over {len({r['id'] for r in results})} targets, "
             f"top {record['depth']}, via {record['via']}"
             + (", each narrowed to its target's source" if record.get("scope") else "")
+            + "".join(
+                f", without {s} but for its own targets"
+                for s in record.get("leave_out_source") or []
+            )
         ),
         corpus_line(record.get("corpus") or {}),
         "",
-        "| answer | n | @1 | @3 | @10 | found | MRR | errors | p50 ms | p90 ms | max ms |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        f"| answer | n | @1 | @3 | @10 | found | MRR | errors | p50 ms | p90 ms | max ms | over {BUDGET_MS} ms |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for m in modes:
         s = scores(results, m)
@@ -399,8 +1155,13 @@ def report(record: dict[str, Any]) -> str:
             lines.append(
                 f"| {m} | {s['n']} | {s['@1']:.0%} | {s['@3']:.0%} | {s['@10']:.0%} | "
                 f"{s['any']:.0%} | {s['mrr']:.2f} | {s['errors']} | {s['p50_ms']:.0f} | "
-                f"{s['p90_ms']:.0f} | {s['max_ms']:.0f} |"
+                f"{s['p90_ms']:.0f} | {s['max_ms']:.0f} | {s['over_budget']} |"
             )
+    lines += requests_table(results)
+    lines += statements_table(results)
+    lines += sql_work_table(results)
+    if record.get("first_ms"):
+        lines += ["", f"the first answer, cold, in ms: {record['first_ms']}"]
     lines += [
         "",
         "where a hit on the page lands, for targets that are a section of a page:",
@@ -409,22 +1170,19 @@ def report(record: dict[str, Any]) -> str:
         "|---|---|---|---|---|---|",
     ]
     for m in modes:
-        landed = [
-            r["modes"][m]["landing"]
-            for r in results
-            if r["modes"].get(m, {}).get("landing")
-        ]
+        landed = [x for x in landings(results, m) if x["section"] is not None]
         if not landed:
             continue
         offs = [x["off"] for x in landed if x["off"] is not None]
-        judged = [x["snippet"] for x in landed if x["snippet"] is not None]
         n = len(landed)
-        snippet = f"{sum(judged) / len(judged):.0%} of {len(judged)}" if judged else "-"
         lines.append(
             f"| {m} | {n} | {sum(x['section'] for x in landed) / n:.0%} | "
             f"{sum(1 for o in offs if o <= 2) / n:.0%} | "
-            f"{f'{statistics.median(offs):g}' if offs else '-'} | {snippet} |"
+            f"{f'{statistics.median(offs):g}' if offs else '-'} | "
+            f"{share([x['snippet'] for x in landed])} |"
         )
+    lines += region_table(results, modes)
+    lines += position_table(results, modes)
     for split in ("style", "source_id"):
         lines += ["", f"found in the top 10, by {split}:", ""]
         lines.append("| " + split + " | n | " + " | ".join(modes) + " |")
@@ -439,19 +1197,141 @@ def report(record: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def landings(results: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
+    return [
+        r["modes"][mode]["landing"]
+        for r in results
+        if r["modes"].get(mode, {}).get("landing")
+    ]
+
+
+def share(judged: list[bool | None]) -> str:
+    told = [x for x in judged if x is not None]
+    return f"{sum(told) / len(told):.0%} of {len(told)}" if told else "-"
+
+
+def region_table(results: list[dict[str, Any]], modes: list[str]) -> list[str]:
+    """For targets that are a passage of a long page: whether the words a
+    hit shows came from near that passage, and how far off they were."""
+    lines = [
+        "",
+        "where the words shown come from, for targets that are a passage of a page:",
+        "",
+        "| answer | hits | from near the passage | median distance, share of page |",
+        "|---|---|---|---|",
+    ]
+    rows = 0
+    for m in modes:
+        landed = [x for x in landings(results, m) if "region_at" in x]
+        if not landed:
+            continue
+        rows += 1
+        apart = [
+            abs(x["shown_at"] - x["region_at"])
+            for x in landed
+            if x.get("shown_at") is not None
+        ]
+        lines.append(
+            f"| {m} | {len(landed)} | {share([x['snippet'] for x in landed])} | "
+            f"{f'{statistics.median(apart):.0%}' if apart else '-'} |"
+        )
+    return lines if rows else []
+
+
+POSITIONS = (("start", 0.0), ("middle", 1 / 3), ("end", 2 / 3))
+
+
+def position_of(at: float) -> str:
+    return [name for name, lo in POSITIONS if at >= lo][-1]
+
+
+def position_table(results: list[dict[str, Any]], modes: list[str]) -> list[str]:
+    """For targets that say where they sit in their page (`at`): found, and
+    landed where the target is, by the page's first, middle and last third.
+    Landed means on the target section, or for a passage of a one-section
+    page, words shown from near it."""
+    placed = [r for r in results if r.get("at") is not None]
+    if not placed:
+        return []
+    lines = [
+        "",
+        "by where the target sits in its page (found in the top 10 · landed on it, of hits):",
+        "",
+        "| third | n | " + " | ".join(modes) + " |",
+        "|---" * (len(modes) + 2) + "|",
+    ]
+    for name, _ in POSITIONS:
+        subset = [r for r in placed if position_of(r["at"]) == name]
+        if not subset:
+            continue
+        cells = []
+        for m in modes:
+            s = scores(subset, m)
+            if s is None:
+                cells.append("")
+                continue
+            landed = [
+                x["section"] if x["section"] is not None else x["snippet"]
+                for x in landings(subset, m)
+            ]
+            cells.append(f"{s['@10']:.0%} · {share(landed)}")
+        lines.append(f"| {name} | {len(subset)} | " + " | ".join(cells) + " |")
+    return lines
+
+
+def requests_table(results: list[dict[str, Any]]) -> list[str]:
+    """How long each request the app sends took, for a run of `app`."""
+    taken: dict[str, list[int]] = {}
+    for r in results:
+        for name, ms in r["modes"].get(APP, {}).get("requests", {}).items():
+            taken.setdefault(name, []).append(ms)
+    settled = [
+        r["modes"][APP]["settled_ms"]
+        for r in results
+        if "settled_ms" in r["modes"].get(APP, {})
+    ]
+    if not taken:
+        return []
+    taken["all of them answered"] = settled
+    lines = [
+        "",
+        "what the app asks at once, and how long each took:",
+        "",
+        f"| request | n | p50 ms | p90 ms | max ms | over {BUDGET_MS} ms |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, ms in taken.items():
+        ms = sorted(ms)
+        lines.append(
+            f"| {name} | {len(ms)} | {statistics.median(ms):.0f} | "
+            f"{ms[min(len(ms) - 1, int(len(ms) * 0.9))]} | {ms[-1]} | "
+            f"{sum(1 for x in ms if x > BUDGET_MS)} |"
+        )
+    return lines
+
+
 def load(path: str) -> dict[str, Any]:
-    """A results file, its fused answer under that name: older files call it
-    `default`, and before it existed qmd's hybrid stood in its place."""
+    """A results file, its merged answer as `on`: older files call it `fused`,
+    `default` or `hybrid`."""
     record = json.loads(Path(path).read_text())
     for r in record["results"]:
         modes = r["modes"]
-        for old in ("default", "hybrid"):
-            if old in modes and "fused" not in modes:
-                modes["fused"] = modes.pop(old)
+        for old in ("fused", "default", "hybrid"):
+            if old in modes and "on" not in modes:
+                modes["on"] = modes.pop(old)
     return record
 
 
-KEPT_ANSWER_KEYS = ("rank", "ms", "error", "landing", "tab", "total")
+KEPT_ANSWER_KEYS = (
+    "rank",
+    "ms",
+    "error",
+    "landing",
+    "tab",
+    "total",
+    "settled_ms",
+    "requests",
+)
 
 
 def keep(args: argparse.Namespace) -> None:
@@ -469,10 +1349,16 @@ def keep(args: argparse.Namespace) -> None:
         "note": args.note,
         "at": record["at"],
         "provenance": {**made, "commit": commit},
-        **{k: record.get(k) for k in ("depth", "via", "scope", "corpus")},
+        **{
+            k: record.get(k)
+            for k in ("depth", "via", "scope", "leave_out_source", "corpus", "first_ms")
+        },
         "results": [
             {
-                **{k: r.get(k) for k in ("id", "source_id", "q", "asked", "style")},
+                **{
+                    k: r.get(k)
+                    for k in ("id", "source_id", "q", "asked", "style", "at")
+                },
                 "modes": {
                     m: {k: a[k] for k in KEPT_ANSWER_KEYS if k in a}
                     for m, a in r["modes"].items()
@@ -497,8 +1383,9 @@ def history(args: argparse.Namespace) -> None:
     """Every kept run, oldest first: found in the top 10, mean reciprocal
     rank and median time per answer. Scores compare only between runs on
     the same eval set; a change of set is marked where it happens."""
-    print("| at | commit | note | rows | load | " + " | ".join(MODES) + " |")
-    print("|---" * (len(MODES) + 5) + "|")
+    answers = [*MODES, APP]
+    print("| at | commit | note | rows | load | " + " | ".join(answers) + " |")
+    print("|---" * (len(answers) + 5) + "|")
     evals = None
     kept = [load(str(path)) for path in Path(args.history).glob("*.json")]
     for record in sorted(kept, key=lambda r: ran_at(r["at"])):
@@ -509,7 +1396,7 @@ def history(args: argparse.Namespace) -> None:
         evals = made.get("evals_sha256")
         commit = made.get("commit", "?")[:9] + ("+" if made.get("dirty") else "")
         cells = []
-        for m in MODES:
+        for m in answers:
             s = scores(record["results"], m)
             cells.append(
                 ""
@@ -581,7 +1468,7 @@ def audit_me(args: argparse.Namespace) -> None:
     server = connect(args, root)
 
     def ask(q: str, limit: int = 0) -> dict[str, Any]:
-        answer = search(server.get, q, "fields", limit)
+        answer = search(server.get, q, "off", limit)
         if answer.get("error"):
             raise SystemExit(f"{q!r}: {answer['error']}")
         return answer
@@ -635,10 +1522,17 @@ def main() -> None:
     r.add_argument(
         "--modes",
         default=",".join(MODES),
-        help="answers to ask for, of " + ",".join(MODES),
+        help=f"settings to ask with, of {','.join(MODES)} or a cutoff; or {APP} alone",
     )
     r.add_argument(
         "--depth", type=int, default=20, help="rows to read from each answer"
+    )
+    r.add_argument(
+        "--rankings",
+        type=int,
+        default=0,
+        help="also keep each ranking the search fused, its first this many "
+        "documents with their places and scores, for trying other fusions",
     )
     r.add_argument("--only", help="target ids to run, comma-separated")
     r.add_argument(
@@ -647,12 +1541,39 @@ def main() -> None:
         help="narrow every query to its target's source, as `source:` would",
     )
     r.add_argument(
+        "--leave-out-source",
+        action="append",
+        default=[],
+        metavar="SOURCE",
+        help="ask every query whose target is elsewhere with `-source:SOURCE`; "
+        "repeatable",
+    )
+    r.add_argument(
         "--applet", default=DEFAULT_APPLET, help="the datalib-applet binary to start"
     )
     r.add_argument(
         "--http", help="a running datalib-http's base URL, to ask through its gateway"
     )
     r.set_defaults(func=run)
+    f = sub.add_parser(
+        "first-pages", help="time the eval set's ordered searches and check their order"
+    )
+    f.add_argument("--root", required=True, help="the data root to search")
+    f.add_argument("--evals", required=True, help="the eval set (JSON)")
+    f.add_argument("--out", help="where to write the results (JSON)")
+    f.add_argument(
+        "--budget-ms",
+        type=int,
+        default=BUDGET_MS,
+        help="the most a first page may take; over it, the command exits 1",
+    )
+    f.add_argument(
+        "--applet", default=DEFAULT_APPLET, help="the datalib-applet binary to start"
+    )
+    f.add_argument(
+        "--http", help="a running datalib-http's base URL, to ask through its gateway"
+    )
+    f.set_defaults(func=first_pages)
     c = sub.add_parser("compare", help="what moved between two runs")
     c.add_argument("before")
     c.add_argument("after")
@@ -662,7 +1583,7 @@ def main() -> None:
     k.add_argument("--history", required=True, help="the history's directory")
     k.add_argument("--note", required=True, help="what this run measured, a few words")
     k.add_argument(
-        "--commit", help="the datalib commit, for a run that did not record one"
+        "--commit", help="the Datalib commit, for a run that did not record one"
     )
     k.set_defaults(func=keep)
     h = sub.add_parser("history", help="the kept runs, oldest first")

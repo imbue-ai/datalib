@@ -1,0 +1,158 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-809d-87b3-510221b449a7  Source Data
+  title: google-chat
+00000000-0000-8acd-9808-83bf274d45ec  Step
+  title: google-chat/render_markdown
+00000000-0000-8c64-b269-1581b42d2139  People
+  title: People
+00000000-0000-8dee-b3ae-536c089be008  Step
+  title: google-chat/ingest
+00000000-0000-8e86-b179-0f6fde955c85  Source
+  title: google-chat
+00000000-0000-804a-aace-e4cd87b313aa  Contact
+  title: Deleted User
+  about: Deleted User
+  about: google:id/110000000000000001707
+00000000-0000-80ed-b25f-9646d30a64aa  Contact
+  title: Beverly Crusher
+  about: Beverly Crusher
+  about: email:crusher@enterprise.starfleet
+  about: google:id/110000000000000001706
+00000000-0000-8110-a106-17f2d0b627d2  Google Chat
+  title: William Riker
+  participant: email:picard@enterprise.starfleet
+  participant: email:riker@enterprise.starfleet
+  subject: email:riker@enterprise.starfleet
+0b758153-507b-843e-8983-69b6e61d4284  Google Chat Message
+  from: email:riker@enterprise.starfleet
+  author: William Riker
+0b758156-f9fb-8a13-ac16-6865c764ab9d  Google Chat Message
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
+00000000-0000-8174-be6c-e3b78d03e425  Contact
+  title: William Riker
+  about: William Riker
+  about: email:riker@enterprise.starfleet
+  about: google:id/110000000000000001702
+00000000-0000-8233-b150-331a074edff7  Contact
+  title: Guinan
+  about: Guinan
+  about: google:id/110000000000000001708
+00000000-0000-82f5-9a07-7e4db469f8e5  Google Chat Space
+  title: Senior Staff
+  participant: email:crusher@enterprise.starfleet
+  participant: email:data@enterprise.starfleet
+  participant: email:laforge@enterprise.starfleet
+  participant: email:picard@enterprise.starfleet
+  participant: email:riker@enterprise.starfleet
+  participant: email:troi@enterprise.starfleet
+0b757706-987b-8475-aa6a-a49b58a8a899  Google Chat Reaction
+0b757706-987b-8920-8716-e2e6511a83c7  Google Chat Reaction
+0b757706-987b-8715-9da8-1af39f634e32  Google Chat Message
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
+0b75770b-2c5b-8f92-8d6a-9dc22b888190  Google Chat Message
+  from: email:riker@enterprise.starfleet
+  author: William Riker
+0b75770e-d5db-8381-83e8-09e2aa410340  Google Chat Message
+  from: email:troi@enterprise.starfleet
+  author: Deanna Troi
+0b757722-0fbb-88ff-962e-f6bbdbf9c8f1  Google Chat Message
+  from: email:laforge@enterprise.starfleet
+  author: Geordi La Forge
+0b757722-fa1b-880f-8f6d-ab9af3e891f4  Google Chat Message
+  from: email:data@enterprise.starfleet
+  author: Data
+0b75773d-86fb-8e3b-85d0-01ebc88b451a  Google Chat Message
+  from: email:crusher@enterprise.starfleet
+  author: Beverly Crusher
+0b75773e-715b-8996-b428-0b32c43330e9  Google Chat Message
+  from: email:picard@enterprise.starfleet
+  mention: email:data@enterprise.starfleet
+  author: Jean-Luc Picard
+0b75773f-5bbb-876c-925c-5bb3a0bc2a75  Google Chat Message
+  from: email:data@enterprise.starfleet
+  author: Data
+0b757c2c-f47b-8ed5-a0c7-957863cea0a9  Google Chat Message
+  from: email:riker@enterprise.starfleet
+  author: William Riker
+0b757c2f-b39b-873b-b04b-94763685629f  Google Chat Message
+  from: email:data@enterprise.starfleet
+  author: Data
+0b757c30-9dfb-82b7-9cd5-e29720e4117a  Google Chat Message
+  from: email:laforge@enterprise.starfleet
+  author: Geordi La Forge
+00000000-0000-8379-9522-10170d5c81ea  Contact
+  title: Jean-Luc Picard
+  about: Jean-Luc Picard
+  about: email:picard@enterprise.starfleet
+  about: google:id/110000000000000001701
+00000000-0000-8402-ba8d-608b2a79dc99  Contact
+  title: Data
+  about: Data
+  about: email:data@enterprise.starfleet
+  about: google:id/110000000000000001704
+00000000-0000-8421-8b3a-c47c3c5c0ad7  Google Chat
+  title: Ship's Computer
+  participant: google:id/110000000000000001709
+  subject: google:id/110000000000000001709
+0b758bd6-f6fb-81c0-97ed-5fc2b7694159  Google Chat Message
+  from: google:id/110000000000000001709
+  author: Ship's Computer
+00000000-0000-843c-9287-1bd388089c4f  Google Chat
+  title: Deleted User
+  participant: email:picard@enterprise.starfleet
+  participant: google:id/110000000000000001707
+  subject: google:id/110000000000000001707
+0b758679-ac7b-81c4-a3f3-3eb8424ffc00  Google Chat Message
+  from: google:id/110000000000000001707
+  author: Deleted User
+0b75867a-96db-87eb-8387-0f4a2ed550ce  Google Chat Message
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
+00000000-0000-8632-83c4-6c881b83c515  Contact
+  title: Geordi La Forge
+  about: Geordi La Forge
+  about: email:laforge@enterprise.starfleet
+  about: google:id/110000000000000001705
+00000000-0000-89a0-ae1c-b8cb35351b3d  Google Chat
+  title: Beverly Crusher, Deanna Troi, Guinan
+  participant: email:crusher@enterprise.starfleet
+  participant: email:picard@enterprise.starfleet
+  participant: email:troi@enterprise.starfleet
+  participant: google:id/110000000000000001708
+  subject: email:crusher@enterprise.starfleet
+  subject: email:troi@enterprise.starfleet
+  subject: google:id/110000000000000001708
+0b757d76-8b7b-812e-be0a-654bcbdec0be  Google Chat Message
+  from: email:crusher@enterprise.starfleet
+  mention: google:id/110000000000000001708
+  author: Beverly Crusher
+0b757d78-603b-8920-ad1a-bc373e701b4b  Google Chat Message
+  from: email:troi@enterprise.starfleet
+  author: Deanna Troi
+0b757d7e-c8db-8915-805e-d3018e3e4c66  Google Chat Message
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
+0b757d81-87fb-895c-b004-e252f8a80ac3  Google Chat Message
+  from: google:id/110000000000000001708
+  author: Guinan
+00000000-0000-8c53-b2f7-f5f328f4b2e0  Google Chat
+  title: Data
+  participant: email:picard@enterprise.starfleet
+  subject: email:data@enterprise.starfleet
+0b758ba0-087b-8ec5-9a63-3c4688ada44c  Google Chat Message
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
+00000000-0000-8e4c-bc7d-1d509bde4808  Contact
+  title: Deanna Troi
+  about: Deanna Troi
+  about: email:troi@enterprise.starfleet
+  about: google:id/110000000000000001703
+00000000-0000-8ea6-b3d2-8c8b83da1bbe  Contact
+  title: Ship's Computer
+  about: Ship's Computer
+  about: google:id/110000000000000001709

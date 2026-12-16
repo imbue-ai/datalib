@@ -5,9 +5,9 @@ tables, indexes and migration-ladder heights — as one build creates it.
 `current.json` is this tree's. `<version>.json` is the shape a released
 build left in people's data roots.
 
-`migrate.rs`'s `every_recorded_raw_shape_migrates_to_this_build` builds a
+[`prepare.rs`](../src/prepare.rs)'s `every_recorded_raw_shape_migrates_to_this_build` builds a
 store from each recorded shape, puts one made-up row in every table, and
-migrates it the way a launch does (`docs/dev/plans/upgrade_on_launch.md`).
+migrates it the way a launch does (`dag/README.md` §"Upgrading a root").
 The row matters: an open rebuilds an empty table whatever shape it is
 in, so only a table with something in it shows a missing rung. The test
 fails, naming the release and the source type, when a change to a raw
@@ -31,8 +31,5 @@ walks create at run time.
   root last opened by that release then needs a reset of the sources
   that refuse.
 
-`0.37.0.json` covers 0.36.1 and 0.37.0, `0.39.0.json` covers 0.38.0 and
-0.39.0, which left the same shapes as each other; `0.40.0.json` is the
-release after. They were recorded from those tags by the same dump, run
-against each tag's own code. Releases before 0.36.1 wrote no
-`_datalib_meta` and are not recorded.
+`0.37.0.json` also covers 0.36.1, and `0.39.0.json` 0.38.0. Releases
+before 0.36.1 wrote no `_datalib_meta` and are not recorded.

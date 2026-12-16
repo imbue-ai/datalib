@@ -8,6 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl_yolink::ingest::schema_raw::{YolinkDeviceRow, YolinkReadingRow};
 use datalib_etl_yolink::ingest::{db_path_for, RawDb};
+use datalib_sql::sql;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -75,7 +76,7 @@ fn main() -> Result<()> {
     // The last is a courtesy for hand invocation; the fixture pipeline
     // always passes one, so the store never records build time.
     let now = now
-        .or_else(|| std::env::var(datalib_env::DATALIB_DAG_NOW).ok())
+        .or_else(|| std::env::var(datalib_step_protocol::env::DATALIB_DAG_NOW).ok())
         .unwrap_or_else(|| datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339());
 
     let spec: Spec = serde_json::from_str(
@@ -168,13 +169,17 @@ async fn write_store(spec: &Spec, raw_dir: &std::path::Path, now: &str) -> Resul
     // and every run cold-starts.
     // `--date` pins the commit's timestamp; without it `dolt_log()`
     // reports build time, which then shows up in the rendered page's
-    // commit-log table. (The two commits `doltlite_raw::open` already
-    // made are still wall-clock — see the module docs.)
-    sqlx::query("SELECT dolt_commit('-Am', 'yolink tng fixture', '--date', ?1)")
-        .bind(now)
-        .execute(pool)
-        .await
-        .context("dolt_commit the fixture store")?;
+    // commit-log table. (The commits `doltlite_raw::open` already made
+    // still carry the wall clock.)
+    sql!(
+        "yolink.fixture.commit_store",
+        "SELECT dolt_commit('-Am', 'yolink tng fixture', '--date', ?1)"
+    )
+    .query()
+    .bind(now)
+    .execute(pool)
+    .await
+    .context("dolt_commit the fixture store")?;
     // By hand, because the commit above takes `--date` and `commit_run`
     // — which would have done this — has no parameter for it. A writer
     // works on its own branch, so without this the fixture's rows never

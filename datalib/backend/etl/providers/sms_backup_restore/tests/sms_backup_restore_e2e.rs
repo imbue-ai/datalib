@@ -2,14 +2,15 @@
 
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_sms_backup_restore::ingest::{self, db_path_for, FetchOptions, RawDb};
 use datalib_etl_sms_backup_restore_render::render;
+use datalib_sql::{test_sql, test_sql_id, Sql};
 
 fn fixture_root() -> PathBuf {
     // Under Bazel the fixture is staged into runfiles and pointed at by
@@ -20,9 +21,22 @@ fn fixture_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sms_backup_restore_tng")
 }
 
+/// The fixture as real files under `dir`, as a person's export is: the
+/// tree bazel stages is all links, which the ingest does not follow.
+fn fixture_copy(dir: &Path) -> Result<PathBuf> {
+    let export = dir.join("export");
+    fs::create_dir_all(&export)?;
+    for entry in fs::read_dir(fixture_root())? {
+        let from = entry?.path();
+        fs::copy(&from, export.join(from.file_name().context("file name")?))?;
+    }
+    Ok(export)
+}
+
 #[test]
 fn ingests_and_renders_the_tng_export() -> Result<()> {
     let tmp = tempfile::tempdir()?;
+    let export = fixture_copy(tmp.path())?;
     let raw_dir = tmp.path().join("raw");
     fs::create_dir_all(&raw_dir)?;
 
@@ -38,10 +52,11 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
         let summary = ingest::fetch(FetchOptions {
             db: db.clone(),
-            input_path: fixture_root(),
+            input_path: export.clone(),
             cache: FingerprintCache::open(&tmp.path().join("fpcache.sqlite")).await?,
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .context("fetch")?;
@@ -62,12 +77,13 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         assert_eq!(db.load_payloads("sms_calls").await?.len(), 3);
 
         // CAS edge rows carry a blake3, and the bytes are in cas_objects.
-        let edges: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM sms_attachments WHERE blake3 IS NOT NULL")
-                .fetch_one(db.pool())
-                .await?;
+        let edges: i64 = test_sql!("SELECT count(*) FROM sms_attachments WHERE blake3 IS NOT NULL")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await?;
         assert_eq!(edges, 3, "3 attachment edges with blake3");
-        let blobs: i64 = sqlx::query_scalar("SELECT count(*) FROM cas_objects")
+        let blobs: i64 = test_sql!("SELECT count(*) FROM cas_objects")
+            .query_scalar()
             .fetch_one(db.cas().pool())
             .await?;
         assert_eq!(blobs, 3, "3 blobs stored");
@@ -79,10 +95,11 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         // a byte, because neither file's stat moved.
         let again = ingest::fetch(FetchOptions {
             db: db.clone(),
-            input_path: fixture_root(),
+            input_path: export.clone(),
             cache: FingerprintCache::open(&tmp.path().join("fpcache.sqlite")).await?,
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .context("second fetch")?;
@@ -97,17 +114,14 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         // `render` opens the store itself, so hand the file over first:
         // one doltlite file takes one connection at a time.
         db.close().await;
-        let out_dir = tmp.path().join("out");
-        fs::create_dir_all(&out_dir)?;
-        let mut docs: Vec<RenderedMarkdown> = Vec::new();
+        let mut docs: Vec<RenderedDocument> = Vec::new();
         {
-            let mut on_doc = |d: RenderedMarkdown| {
+            let mut on_doc = |d: RenderedDocument| {
                 docs.push(d);
                 Ok(())
             };
             render::render(
                 &raw_dir,
-                &out_dir,
                 "sms_backup_restore",
                 &Progress::noop(),
                 &mut on_doc,
@@ -121,7 +135,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
 
         // Four conversations: Picard (texts + mms + call merged), Worf
         // (text + mms), Deanna Troi (call only), Geordi La Forge (one
-        // text the account sent). All April 2369 → one month bucket each.
+        // text the account sent): one document each.
         assert_eq!(docs.len(), 4, "four conversations, got {}", docs.len());
 
         // A call's row names the other side by number, and a thread only
@@ -129,17 +143,13 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         // that person finds both.
         let doc_of = |name: &str| {
             docs.iter()
-                .find(|d| {
-                    d.rows
-                        .iter()
-                        .any(|r| r.conversation_name.as_deref() == Some(name))
-                })
+                .find(|d| d.rows.iter().any(|r| r.name.as_deref() == Some(name)))
                 .unwrap_or_else(|| panic!("no document for {name}"))
         };
         let troi_handles: Vec<Option<&str>> = doc_of("Deanna Troi")
             .rows
             .iter()
-            .filter(|r| r.uuid != doc_of("Deanna Troi").markdown_uuid)
+            .filter(|r| r.uuid != doc_of("Deanna Troi").document_uuid)
             .map(|r| r.author_handle.as_deref())
             .collect();
         assert_eq!(
@@ -151,7 +161,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         let participants: Vec<String> = geordi
             .rows
             .iter()
-            .find(|r| r.uuid == geordi.markdown_uuid)
+            .find(|r| r.uuid == geordi.document_uuid)
             .unwrap()
             .supplied_terms()
             .unwrap()
@@ -167,7 +177,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
 
         let all_md: String = docs
             .iter()
-            .map(|d| fs::read_to_string(&d.md_path).unwrap_or_default())
+            .map(|d| d.markdown())
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -187,10 +197,10 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
             "gif MMS caption"
         );
 
-        // Attachments linked in the blob store (image, audio, gif).
+        // Attachments linked by their keys (image, audio, gif).
         assert!(
-            all_md.contains("/blob/"),
-            "attachments linked at their blob-store addresses"
+            all_md.contains("/ref/sms_attachments/"),
+            "attachments linked by their keys in the blob store"
         );
         assert!(!all_md.contains("blobs/"), "nothing copied beside a page");
         assert!(
@@ -246,6 +256,7 @@ fn a_deleted_backup_takes_only_what_no_other_file_holds() -> Result<()> {
                     cache: FingerprintCache::open(&cache).await?,
                     progress: Progress::noop(),
                     control: Default::default(),
+                    now: datalib_time::IsoOffsetTimestamp::now_local(),
                 })
                 .await
             }
@@ -253,11 +264,10 @@ fn a_deleted_backup_takes_only_what_no_other_file_holds() -> Result<()> {
         let count = |db: &RawDb, table: &'static str| {
             let pool = db.pool().clone();
             async move {
-                sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
-                    "SELECT count(*) FROM {table}"
-                )))
-                .fetch_one(&pool)
-                .await
+                Sql::dynamic(test_sql_id!(), format!("SELECT count(*) FROM {table}"))
+                    .query_scalar::<i64>()
+                    .fetch_one(&pool)
+                    .await
             }
         };
         fetch(&db).await?;
@@ -327,6 +337,7 @@ fn a_walk_error_deletes_nothing() -> Result<()> {
             cache,
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         };
         ingest::fetch(opts(&db, FingerprintCache::open(&cache).await?)).await?;
 
@@ -334,10 +345,66 @@ fn a_walk_error_deletes_nothing() -> Result<()> {
         std::os::unix::fs::symlink(input.join("nowhere"), input.join("sms-dangling.xml"))?;
         let s = ingest::fetch(opts(&db, FingerprintCache::open(&cache).await?)).await?;
         assert_eq!(s.removed, 0);
-        let calls: i64 = sqlx::query_scalar("SELECT count(*) FROM sms_calls")
+        let calls: i64 = test_sql!("SELECT count(*) FROM sms_calls")
+            .query_scalar()
             .fetch_one(db.pool())
             .await?;
         assert_eq!(calls, 3);
+        db.close().await;
+        Ok::<_, anyhow::Error>(())
+    })
+}
+
+/// An export can be made by anyone. A link in it named `.xml` was
+/// followed, and the file it pointed at, anywhere on the machine, was
+/// read as a backup.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_export_is_not_read() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let raw_dir = tmp.path().join("raw");
+    let input = tmp.path().join("input");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&raw_dir)?;
+    fs::create_dir_all(&input)?;
+    fs::create_dir_all(&outside)?;
+    fs::copy(
+        fixture_root().join("calls-2369041512000.xml"),
+        input.join("calls-2369041512000.xml"),
+    )?;
+    fs::copy(
+        fixture_root().join("sms-2369041512000.xml"),
+        outside.join("sms-2369041512000.xml"),
+    )?;
+    std::os::unix::fs::symlink(
+        outside.join("sms-2369041512000.xml"),
+        input.join("sms-2369041512000.xml"),
+    )?;
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        let s = fetch_dir(&db, &input, &tmp.path().join("fpcache.sqlite")).await?;
+        assert_eq!((s.sms, s.mms, s.calls), (0, 0, 3), "{s:?}");
+        let messages: i64 = test_sql!("SELECT count(*) FROM sms_messages")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await?;
+        assert_eq!(messages, 0);
+        let samples: Vec<(String, String)> =
+            test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+                .query_as()
+                .fetch_all(db.pool())
+                .await?;
+        assert!(
+            samples
+                .iter()
+                .any(|(key, sample)| key == "listing:files" && sample.contains("symbolic link")),
+            "{samples:?}"
+        );
         db.close().await;
         Ok::<_, anyhow::Error>(())
     })
@@ -354,13 +421,15 @@ async fn fetch_dir(
         cache: FingerprintCache::open(cache).await?,
         progress: Progress::noop(),
         control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await
 }
 
 async fn problems(db: &RawDb) -> Result<Vec<(String, String)>> {
     Ok(
-        sqlx::query_as("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(db.pool())
             .await?,
     )
@@ -394,7 +463,7 @@ fn a_file_that_will_not_parse_is_a_problem_until_it_does() -> Result<()> {
     rt.block_on(async {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
         let unparsed = vec![(
-            "file:sms_backup_restore/xml:sms-2369040112000.xml".to_string(),
+            "ingested_files:sms_backup_restore/xml:sms-2369040112000.xml".to_string(),
             "error".to_string(),
         )];
         fetch_dir(&db, &input, &cache).await?;
@@ -411,6 +480,48 @@ fn a_file_that_will_not_parse_is_a_problem_until_it_does() -> Result<()> {
         fs::copy(fixture_root().join("sms-2369041512000.xml"), &broken)?;
         fetch_dir(&db, &input, &cache).await?;
         assert!(problems(&db).await?.is_empty());
+        db.close().await;
+        Ok::<_, anyhow::Error>(())
+    })
+}
+
+/// An XML file that is not an export was stamped as done with a log
+/// line, so nothing ever said it was there and not read.
+#[test]
+fn an_xml_file_that_is_no_export_is_a_problem() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let raw_dir = tmp.path().join("raw");
+    let input = tmp.path().join("input");
+    fs::create_dir_all(&raw_dir)?;
+    fs::create_dir_all(&input)?;
+    fs::copy(
+        fixture_root().join("calls-2369041512000.xml"),
+        input.join("calls-2369041512000.xml"),
+    )?;
+    fs::write(
+        input.join("sms-2369040112000.xml"),
+        r#"<captains_log stardate="41153.7">Our destination is Deneb IV.</captains_log>"#,
+    )?;
+    let cache = tmp.path().join("fpcache.sqlite");
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        let foreign = vec![(
+            "ingested_files:sms_backup_restore/xml:sms-2369040112000.xml".to_string(),
+            "warning".to_string(),
+        )];
+        let first = fetch_dir(&db, &input, &cache).await?;
+        assert_eq!(first.files, 1, "the calls export beside it reads");
+        assert!(first.calls > 0);
+        assert_eq!(problems(&db).await?, foreign);
+
+        let quiet = fetch_dir(&db, &input, &cache).await?;
+        assert_eq!(quiet.files, 0, "it is not read again until it changes");
+        assert_eq!(problems(&db).await?, foreign);
         db.close().await;
         Ok::<_, anyhow::Error>(())
     })
@@ -465,10 +576,62 @@ fn an_mms_part_that_will_not_decode_is_a_problem_until_it_does() -> Result<()> {
     })
 }
 
-/// A run that held deletions back stamped the rewritten file anyway, so
-/// the next run saw nothing rewritten, read only the new file, deleted
-/// nothing, and cleared the held-back row: what left the rewritten file
-/// was never deleted.
+/// A backup taken without media holds MMS parts with nothing in them. They
+/// went without a word. It is one row a file, whatever the count, and it goes
+/// when the file holds them.
+#[test]
+fn mms_parts_with_no_data_are_one_row_a_file() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let raw_dir = tmp.path().join("raw");
+    let input = tmp.path().join("input");
+    fs::create_dir_all(&raw_dir)?;
+    fs::create_dir_all(&input)?;
+    let mms = |parts: &str| {
+        format!(
+            r#"<smses count="1">
+  <mms date="2369041512000" msg_box="1" address="+17015550101" m_id="NCC-1701-D">
+    <parts>{parts}<part seq="0" ct="text/plain" text="Shields up" /></parts>
+  </mms>
+</smses>"#
+        )
+    };
+    let path = input.join("sms-2369041512000.xml");
+    fs::write(
+        &path,
+        mms(
+            r#"<part seq="0" ct="image/gif" cl="a.gif" /><part seq="0" ct="video/mp4" cl="b.mp4" />"#,
+        ),
+    )?;
+    let cache = tmp.path().join("fpcache.sqlite");
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        fetch_dir(&db, &input, &cache).await?;
+        let rows = problems(&db).await?;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].1, "warning");
+        let said: String = test_sql!("SELECT sample FROM problems")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await?;
+        assert!(said.starts_with("2 MMS part(s) "), "{said}");
+
+        fs::write(&path, mms(""))?;
+        fetch_dir(&db, &input, &cache).await?;
+        assert!(problems(&db).await?.is_empty());
+        db.close().await;
+        Ok::<_, anyhow::Error>(())
+    })
+}
+
+/// A run that deletes nothing because a file would not parse must not
+/// stamp the rewritten file. If it did, the next run would see nothing
+/// rewritten, read only the new file, delete nothing and drop the
+/// `listing:removed_records` row: what left the rewritten file would
+/// never be deleted.
 #[test]
 fn deletions_held_back_are_made_once_every_file_reads() -> Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -482,7 +645,8 @@ fn deletions_held_back_are_made_once_every_file_reads() -> Result<()> {
     let messages = |db: &RawDb| {
         let pool = db.pool().clone();
         async move {
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sms_messages")
+            test_sql!("SELECT count(*) FROM sms_messages")
+                .query_scalar::<i64>()
                 .fetch_one(&pool)
                 .await
         }
@@ -547,7 +711,8 @@ fn a_backup_that_is_recognizably_nothing_deletes_nothing() -> Result<()> {
         let messages = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sms_messages")
+                test_sql!("SELECT count(*) FROM sms_messages")
+                    .query_scalar::<i64>()
                     .fetch_one(&pool)
                     .await
             }
@@ -568,10 +733,9 @@ fn a_backup_that_is_recognizably_nothing_deletes_nothing() -> Result<()> {
             assert_eq!(s.removed, 0, "{what} deleted messages");
             assert_eq!(messages(&db).await?, 7, "{what} deleted messages");
             assert!(
-                problems(&db)
-                    .await?
-                    .iter()
-                    .any(|(k, _)| k == "file:sms_backup_restore/xml:sms-2369041512000.xml"),
+                problems(&db).await?.iter().any(
+                    |(k, _)| k == "ingested_files:sms_backup_restore/xml:sms-2369041512000.xml"
+                ),
                 "{what} is a problem on the file"
             );
         }
@@ -616,19 +780,22 @@ fn a_run_that_fails_before_its_prune_prunes_on_the_next() -> Result<()> {
         fs::write(&sms, format!("{}{}", &xml[..first], &xml[end..]))?;
 
         // The run fails at its prune, the way a crash there would end it.
-        sqlx::query(
+        test_sql!(
             "CREATE TRIGGER refuse_prune BEFORE DELETE ON sms_messages \
-             BEGIN SELECT RAISE(ABORT, 'crash at the prune'); END",
+             BEGIN SELECT RAISE(ABORT, 'crash at the prune'); END"
         )
+        .query()
         .execute(db.pool())
         .await?;
         assert!(fetch_dir(&db, &input, &cache).await.is_err());
-        sqlx::query("DROP TRIGGER refuse_prune")
+        test_sql!("DROP TRIGGER refuse_prune")
+            .query()
             .execute(db.pool())
             .await?;
 
         fetch_dir(&db, &input, &cache).await?;
-        let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM sms_messages")
+        let messages: i64 = test_sql!("SELECT count(*) FROM sms_messages")
+            .query_scalar()
             .fetch_one(db.pool())
             .await?;
         assert_eq!(messages, 6, "the message the backup dropped is deleted");
@@ -637,11 +804,13 @@ fn a_run_that_fails_before_its_prune_prunes_on_the_next() -> Result<()> {
     })
 }
 
-/// Reading an unchanged export again must leave the store as it was: a
-/// re-stamped sidecar is a commit, and a bigger store, on every sync.
+/// Reading an unchanged export again must leave the store as it was but
+/// for the run's own `sync_runs` row: a re-stamped sidecar is a bigger
+/// store on every sync.
 #[test]
-fn reading_an_unchanged_export_again_commits_nothing() -> Result<()> {
+fn reading_an_unchanged_export_again_commits_only_its_run() -> Result<()> {
     let tmp = tempfile::tempdir()?;
+    let export = fixture_copy(tmp.path())?;
     let raw_dir = tmp.path().join("raw");
     fs::create_dir_all(&raw_dir)?;
     let cache = tmp.path().join("fpcache.sqlite");
@@ -650,14 +819,22 @@ fn reading_an_unchanged_export_again_commits_nothing() -> Result<()> {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
         let mut commits = Vec::new();
         for _ in 0..2 {
-            fetch_dir(&db, &fixture_root(), &cache).await?;
+            fetch_dir(&db, &export, &cache).await?;
             commits.push(datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?);
         }
+        let changed = datalib_etl::doltlite_raw::tables_changed(
+            db.pool(),
+            commits[0].as_deref().expect("the first read commits"),
+            commits[1]
+                .as_deref()
+                .expect("the second commits its run's row"),
+        )
+        .await?;
         db.close().await;
-        assert!(commits[0].is_some());
         assert_eq!(
-            commits[1], None,
-            "reading an unchanged export again changes nothing in the store"
+            changed,
+            ["sync_runs"],
+            "reading an unchanged export again changes nothing in the store but its run's row"
         );
         Ok(())
     })
@@ -669,41 +846,47 @@ fn reading_an_unchanged_export_again_commits_nothing() -> Result<()> {
 #[test]
 fn a_store_from_before_addrs_reads_its_export_once_more() -> Result<()> {
     let tmp = tempfile::tempdir()?;
+    let export = fixture_copy(tmp.path())?;
     let raw_dir = tmp.path().join("raw");
     fs::create_dir_all(&raw_dir)?;
     let cache = tmp.path().join("fpcache.sqlite");
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
-        let sent_from = "SELECT json_extract(a.value, '$.address') FROM sms_messages, \
+        let sent_from = test_sql!(
+            "SELECT json_extract(a.value, '$.address') FROM sms_messages, \
                          json_each(json_extract(payload, '$.addrs')) a \
                          WHERE kind = 'mms' AND box_kind = 'sent' \
-                         AND json_extract(a.value, '$.type') = 137";
-        let without = "SELECT count(*) FROM sms_messages \
-                       WHERE kind = 'mms' AND json_extract(payload, '$.addrs') IS NULL";
+                         AND json_extract(a.value, '$.type') = 137"
+        );
+        let without = test_sql!(
+            "SELECT count(*) FROM sms_messages \
+                       WHERE kind = 'mms' AND json_extract(payload, '$.addrs') IS NULL"
+        );
 
-        fetch_dir(&db, &fixture_root(), &cache).await?;
+        fetch_dir(&db, &export, &cache).await?;
         datalib_etl::doltlite_raw::commit_run(db.pool(), "first").await?;
-        let senders: Vec<String> = sqlx::query_scalar(sent_from).fetch_all(db.pool()).await?;
+        let senders: Vec<String> = sent_from.query_scalar().fetch_all(db.pool()).await?;
         assert_eq!(senders, ["+12025550100"]);
 
-        sqlx::query("UPDATE sms_messages SET payload = jsonb_remove(payload, '$.addrs')")
+        test_sql!("UPDATE sms_messages SET payload = jsonb_remove(payload, '$.addrs')")
+            .query()
             .execute(db.pool())
             .await?;
         datalib_etl::doltlite_raw::commit_run(db.pool(), "a store from before").await?;
-        let lacking: i64 = sqlx::query_scalar(without).fetch_one(db.pool()).await?;
+        let lacking: i64 = without.query_scalar().fetch_one(db.pool()).await?;
         assert!(lacking > 0);
 
-        let again = fetch_dir(&db, &fixture_root(), &cache).await?;
+        let again = fetch_dir(&db, &export, &cache).await?;
         assert!(
             again.mms > 0,
             "the unchanged export is read again: {again:?}"
         );
         datalib_etl::doltlite_raw::commit_run(db.pool(), "again").await?;
-        let lacking: i64 = sqlx::query_scalar(without).fetch_one(db.pool()).await?;
+        let lacking: i64 = without.query_scalar().fetch_one(db.pool()).await?;
         assert_eq!(lacking, 0);
 
-        let then = fetch_dir(&db, &fixture_root(), &cache).await?;
+        let then = fetch_dir(&db, &export, &cache).await?;
         assert_eq!(then.mms, 0, "and then it is not: {then:?}");
         db.close().await;
         Ok(())
@@ -711,11 +894,14 @@ fn a_store_from_before_addrs_reads_its_export_once_more() -> Result<()> {
 }
 
 /// A backup that will not open may hold any message, so a run that reads
-/// every other file deletes nothing while it is unread: before, an
-/// unopenable file was a walk error, and once it was not, the prune took
-/// every record only it held.
+/// every other file deletes nothing while it is unread. Otherwise the
+/// prune would take every record only that file holds.
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "CI's Linux container runs as root, who reads through any mode: run with --ignored as another user"
+)]
 fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir()?;
@@ -731,10 +917,14 @@ fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
     let count = |db: &RawDb, table: &'static str| {
         let pool = db.pool().clone();
         async move {
-            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
-                // Audited: `table` is a literal at every call below.
-                "SELECT count(*) FROM {table}"
-            )))
+            Sql::dynamic(
+                test_sql_id!(),
+                format!(
+                    // Audited: `table` is a literal at every call below.
+                    "SELECT count(*) FROM {table}"
+                ),
+            )
+            .query_scalar::<i64>()
             .fetch_one(&pool)
             .await
         }
@@ -760,12 +950,7 @@ fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
         let end = first + xml[first..].find("/>").expect("self-closing <sms>") + 2;
         fs::write(&sms, format!("{}{}", &xml[..first], &xml[end..]))?;
         set_mode(0o000)?;
-        if fs::read(&calls).is_ok() {
-            // Root reads through any mode; CI's container runs as root.
-            set_mode(0o644)?;
-            db.close().await;
-            return Ok(());
-        }
+        assert!(fs::read(&calls).is_err(), "this user reads a mode-000 file");
         let held = fetch_dir(&db, &input, &cache).await;
         set_mode(0o644)?;
         assert_eq!(held?.removed, 0);
@@ -773,10 +958,7 @@ fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
         let keys: Vec<String> = problems(&db).await?.into_iter().map(|(k, _)| k).collect();
         assert_eq!(
             keys,
-            [
-                "listing:removed_records",
-                "record:files:calls-2369041512000.xml"
-            ]
+            ["files:calls-2369041512000.xml", "listing:removed_records"]
         );
 
         let caught_up = fetch_dir(&db, &input, &cache).await?;
@@ -786,5 +968,384 @@ fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
         assert!(problems(&db).await?.is_empty());
         db.close().await;
         Ok::<_, anyhow::Error>(())
+    })
+}
+
+// ── read marks ───────────────────────────────────────────────────────
+
+const PICARD_ORDER: &str =
+    r#"body="Make it so. 🚀" toa="null" sc_toa="null" service_center="null" read="1""#;
+const WORF_SAYING: &str =
+    r#"body="Today is a good day to die." toa="null" sc_toa="null" service_center="null" read="1""#;
+
+/// The fixture's texts with Picard's order marked `read="{picard_read}"`
+/// and Worf's saying nothing of whether it was read.
+fn backup_xml(picard_read: &str) -> Result<String> {
+    let xml = fs::read_to_string(fixture_root().join("sms-2369041512000.xml"))?;
+    assert!(xml.contains(PICARD_ORDER) && xml.contains(WORF_SAYING));
+    Ok(xml
+        .replace(
+            PICARD_ORDER,
+            &PICARD_ORDER.replace(r#"read="1""#, &format!(r#"read="{picard_read}""#)),
+        )
+        .replace(WORF_SAYING, WORF_SAYING.trim_end_matches(r#" read="1""#)))
+}
+
+fn write_backup(dir: &std::path::Path, at: &str, xml: &str) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join(format!("sms-{at}.xml")), xml)?;
+    Ok(())
+}
+
+/// Every mark, as `(the message's text, read)`.
+async fn marks(db: &RawDb) -> Result<Vec<(String, i64)>> {
+    Ok(test_sql!(
+        "SELECT coalesce(json_extract(s.payload, '$.body'), json_extract(s.payload, '$.text')), \
+                m.read \
+           FROM read_marks m JOIN sms_messages s ON s.id = m.id \
+          WHERE m.read_through IS NULL ORDER BY 1"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await?)
+}
+
+async fn payloads(db: &RawDb) -> Result<Vec<(String, String)>> {
+    Ok(
+        test_sql!("SELECT id, hex(payload) FROM sms_messages ORDER BY id")
+            .query_as()
+            .fetch_all(db.pool())
+            .await?,
+    )
+}
+
+/// Render the store, from `cursor` when given. The driver is taken to
+/// have found nothing stale through the declared inputs, so what renders
+/// is what the provider's own scan names.
+fn render_from(
+    rt: &tokio::runtime::Runtime,
+    raw_dir: &std::path::Path,
+    cursor: Option<&str>,
+) -> Result<(Vec<RenderedDocument>, Option<String>)> {
+    let nothing_stale = std::collections::HashSet::<String>::new();
+    let range = RawRange {
+        cursor,
+        pin: None,
+        stale: cursor.map(|_| &nothing_stale),
+    };
+    let mut docs = Vec::new();
+    // Render blocks in place, which takes a multi-threaded runtime.
+    let outcome = rt.block_on(async {
+        render::render(
+            raw_dir,
+            "sms_backup_restore",
+            &Progress::noop(),
+            &mut |d: RenderedDocument| {
+                docs.push(d);
+                Ok(())
+            },
+            range,
+            u64::MAX,
+        )
+    })?;
+    Ok((docs, outcome.new_head))
+}
+
+/// The messages a document draws unread, by their wrappers.
+fn unread_in(doc: &RenderedDocument) -> Vec<String> {
+    let md = doc.markdown();
+    md.split(r#"<div id="m-"#)
+        .skip(1)
+        .filter(|s| s.split('>').next().unwrap().contains(" unread"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn conversation_of(doc: &RenderedDocument) -> &str {
+    doc.rows
+        .iter()
+        .find_map(|r| r.name.as_deref())
+        .unwrap_or_default()
+}
+
+/// A message's read flag in its payload would make a read rewrite the
+/// whole message, so it is a row of its own in `read_marks` and the
+/// payload keeps none; a backup that says nothing leaves no mark, and a message
+/// that goes takes its mark with it. Only a message someone else sent
+/// that the backup says is unread draws unread.
+#[test]
+fn a_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (input, raw_dir) = (tmp.path().join("in"), tmp.path().join("raw"));
+    let cache = tmp.path().join("fp.sqlite");
+    let xml = backup_xml("0")?;
+    write_backup(&input, "2369041512000", &xml)?;
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        fetch_dir(&db, &input, &cache).await?;
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
+        let flagged: i64 = test_sql!(
+            "SELECT count(*) FROM sms_messages WHERE json_type(payload, '$.read') IS NOT NULL"
+        )
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await?;
+        assert_eq!(flagged, 0, "no payload keeps a read flag");
+        let held = marks(&db).await?;
+        assert_eq!(
+            held.len(),
+            3,
+            "every message received, but Worf's: {held:?}"
+        );
+        assert_eq!(
+            held.iter()
+                .filter(|(_, read)| *read == 0)
+                .collect::<Vec<_>>(),
+            [&("Make it so. 🚀".to_string(), 0)]
+        );
+        db.close().await;
+        anyhow::Ok(())
+    })?;
+
+    let (docs, _) = render_from(&rt, &raw_dir, None)?;
+    let unread: Vec<String> = docs.iter().flat_map(unread_in).collect();
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].contains("Make it so."), "{}", unread[0]);
+
+    // Picard's order leaves the backup: its mark goes with it.
+    let start = xml.find(r#"body="Make it so. 🚀""#).unwrap();
+    let start = xml[..start].rfind("<sms ").unwrap();
+    let end = start + xml[start..].find("/>").unwrap() + 2;
+    write_backup(
+        &input,
+        "2369041512000",
+        &format!("{}{}", &xml[..start], &xml[end..]),
+    )?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        assert_eq!(fetch_dir(&db, &input, &cache).await?.removed, 1);
+        let held = marks(&db).await?;
+        let orphans: i64 = test_sql!(
+            "SELECT count(*) FROM read_marks WHERE id NOT IN (SELECT id FROM sms_messages)"
+        )
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await?;
+        db.close().await;
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|(_, read)| *read == 1), "{held:?}");
+        assert_eq!(orphans, 0);
+        anyhow::Ok(())
+    })
+}
+
+/// A newer backup that says only that Picard's order was read changes
+/// no message. The mark alone still moves the store's version, so the
+/// next render redraws Picard's conversation, now read, and no other.
+#[test]
+fn a_read_alone_moves_the_version_and_redraws_its_conversation() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (input, raw_dir) = (tmp.path().join("in"), tmp.path().join("raw"));
+    let cache = tmp.path().join("fp.sqlite");
+    write_backup(&input, "2369041512000", &backup_xml("0")?)?;
+    let rt = tokio::runtime::Runtime::new()?;
+    let version = || -> Result<Option<String>> {
+        rt.block_on(datalib_etl::doltlite_raw::content_commit_at_path(
+            &db_path_for(&raw_dir),
+        ))
+    };
+    let fetch = || -> Result<Option<String>> {
+        rt.block_on(async {
+            let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+            fetch_dir(&db, &input, &cache).await?;
+            let head = datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
+            db.close().await;
+            Ok(head)
+        })
+    };
+    fetch()?;
+    let before = version()?;
+    let (_, cursor) = render_from(&rt, &raw_dir, None)?;
+    let cursor = cursor.expect("a rendered commit");
+
+    write_backup(&input, "2369041612000", &backup_xml("1")?)?;
+    fetch()?;
+    assert_ne!(version()?, before, "the read moved the store's version");
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        let moved: i64 = test_sql!(
+            "SELECT count(*) FROM dolt_diff_sms_messages(?, 'HEAD') WHERE diff_type != 'unchanged'"
+        )
+        .query_scalar()
+        .bind(&cursor)
+        .fetch_one(db.pool())
+        .await?;
+        db.close().await;
+        assert_eq!(moved, 0, "no message changed");
+        anyhow::Ok(())
+    })?;
+
+    let (docs, _) = render_from(&rt, &raw_dir, Some(&cursor))?;
+    let redrawn: Vec<&str> = docs.iter().map(conversation_of).collect();
+    assert_eq!(redrawn, ["Jean-Luc Picard"]);
+    assert!(
+        unread_in(&docs[0]).is_empty(),
+        "the order now reads as read"
+    );
+    Ok(())
+}
+
+/// A store an older build wrote keyed each message by a recipe that
+/// hashed its text with sha256. Rung 2 forgets the file stamps, so the
+/// next sync reads every backup, writes each message under this build's
+/// id with its attachments and read mark, and deletes it under the old.
+#[test]
+fn rung_2_rekeys_every_message_by_reading_every_backup_again() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (input, raw_dir) = (tmp.path().join("in"), tmp.path().join("raw"));
+    let cache = tmp.path().join("fp.sqlite");
+    write_backup(&input, "2369041512000", &backup_xml("0")?)?;
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        fetch_dir(&db, &input, &cache).await?;
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
+        let ids = |db: RawDb| async move {
+            let ids: Vec<String> = test_sql!("SELECT id FROM sms_messages ORDER BY id")
+                .query_scalar()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+            ids
+        };
+        let fresh = ids(db.clone()).await;
+        let held = marks(&db).await?;
+        assert!(!fresh.is_empty());
+
+        // An older build's ids: the same rows under other keys.
+        for sql in [
+            test_sql!("UPDATE sms_messages SET id = 'old-' || id"),
+            test_sql!("UPDATE read_marks SET id = 'old-' || id"),
+            test_sql!("UPDATE sms_attachments SET owner_id = 'old-' || owner_id"),
+            test_sql!("UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'"),
+        ] {
+            sql.query().execute(db.pool()).await?;
+        }
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "an older build's ids").await?;
+        db.close().await;
+
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        fetch_dir(&db, &input, &cache).await?;
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
+        assert_eq!(
+            ids(db.clone()).await,
+            fresh,
+            "every message under this build's id"
+        );
+        assert_eq!(marks(&db).await?, held);
+        let stale: i64 = test_sql!(
+            "SELECT (SELECT count(*) FROM read_marks WHERE id LIKE 'old-%') \
+                  + (SELECT count(*) FROM sms_attachments WHERE owner_id LIKE 'old-%')"
+        )
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await?;
+        assert_eq!(stale, 0, "nothing is left under an old id");
+        db.close().await;
+        anyhow::Ok(())
+    })
+}
+
+/// A store from before `read_marks` kept each message's flag in its
+/// payload, `null` where the backup said nothing. Opening it moves every
+/// flag to a mark, leaves each payload byte for byte as this build's
+/// ingest writes it, so the next read of the same backup changes
+/// nothing, and keeps the file cursors.
+#[test]
+fn a_store_from_before_read_marks_moves_its_flags_on_open() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let (input, raw_dir) = (tmp.path().join("in"), tmp.path().join("raw"));
+    write_backup(&input, "2369041512000", &backup_xml("0")?)?;
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async {
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        fetch_dir(&db, &input, &tmp.path().join("fp.sqlite")).await?;
+        datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
+        let written = payloads(&db).await?;
+        let held = marks(&db).await?;
+        let files: i64 = test_sql!("SELECT count(*) FROM ingested_files")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await?;
+
+        // The shape the build before wrote: `read` in the payload, keys
+        // in serde_json's order, and no `read_marks`.
+        let rows: Vec<(String, String, Option<i64>)> = test_sql!(
+            "SELECT s.id, json(s.payload), m.read FROM sms_messages s \
+               LEFT JOIN read_marks m ON m.id = s.id"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await?;
+        for (id, payload, read) in rows {
+            let mut v: serde_json::Value = serde_json::from_str(&payload)?;
+            v["read"] = read.map(|r| r != 0).into();
+            test_sql!("UPDATE sms_messages SET payload = jsonb(?) WHERE id = ?")
+                .query()
+                .bind(v.to_string())
+                .bind(&id)
+                .execute(db.pool())
+                .await?;
+        }
+        for sql in [
+            test_sql!("DROP TABLE read_marks"),
+            test_sql!("UPDATE _datalib_meta SET value = '0' WHERE key = 'schema_version'"),
+        ] {
+            sql.query().execute(db.pool()).await?;
+        }
+        let old = datalib_etl::doltlite_raw::commit_run(db.pool(), "a store from before")
+            .await?
+            .expect("a commit");
+        assert_ne!(payloads(&db).await?, written);
+        db.close().await;
+
+        let db = RawDb::open(&db_path_for(&raw_dir)).await?;
+        assert_eq!(
+            payloads(&db).await?,
+            written,
+            "each payload as ingest writes it"
+        );
+        assert_eq!(marks(&db).await?, held);
+        let files_now: i64 = test_sql!("SELECT count(*) FROM ingested_files")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await?;
+        assert!(files > 0);
+        assert_eq!(
+            files_now, 0,
+            "rung 2, which runs after this one, forgets every file stamp"
+        );
+        let changed: Vec<String> = test_sql!(
+            "SELECT DISTINCT coalesce(nullif(to_table_name, ''), from_table_name) \
+               FROM dolt_diff_summary WHERE from_ref = ? AND to_ref = 'HEAD' \
+                AND to_table_name != '_datalib_meta' ORDER BY 1"
+        )
+        .query_scalar()
+        .bind(&old)
+        .fetch_all(db.pool())
+        .await?;
+        assert_eq!(changed, ["ingested_files", "read_marks", "sms_messages"]);
+        let log: Vec<String> = test_sql!("SELECT message FROM dolt_log()")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await?;
+        assert!(
+            log.iter()
+                .any(|m| m.starts_with("migrate v1: a message's read flag moves to read_marks")),
+            "{log:?}"
+        );
+        db.close().await;
+        anyhow::Ok(())
     })
 }

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { copyText, membershipAt, membershipRank, typedColumns } from "./typedColumns";
-import type { ColumnSpec, Identity, Membership } from "@/api";
-import type { Formatter } from "@slickgrid-universal/common";
+import type { ColumnSpec, ColumnType, Identity, Membership } from "@/api";
+import {
+  SlickDataView,
+  type Formatter,
+  type Grouping,
+  type SlickGroup,
+} from "@slickgrid-universal/common";
+import { countsByKey, type Getter } from "@/grid/serverGroups";
 import { timeView } from "@/config/timeView";
 
 describe("what a cell copies as", () => {
@@ -14,8 +20,8 @@ describe("what a cell copies as", () => {
 
   it("copies a resolved value as its label", () => {
     expect(copyText("identity", { id: "g1", label: "Slack", icon: "slack" })).toBe("Slack");
-    expect(copyText("markdown_uuid", { id: "u1", label: "Standup notes" })).toBe("Standup notes");
-    expect(copyText("markdown_uuid", "u1")).toBe("u1");
+    const doc = { id: "u1", label: "Standup notes", entity: "datalib:node/u1" };
+    expect(copyText("identity", doc)).toBe("Standup notes");
   });
 
   it("copies chips and a series as the words they show", () => {
@@ -59,11 +65,11 @@ describe("an identity cell that names a person", () => {
   };
 
   it("is a chip link with the handle, resolved to the contact when the grid knows one", () => {
-    const unresolved = draw({ who: () => undefined, canLink: () => false }, riker);
+    const unresolved = draw({ who: () => undefined }, riker);
     expect(unresolved.matches("a.chip.handle-chip.handle-unresolved[data-handle]")).toBe(true);
     expect(unresolved.dataset.handle).toBe("email:riker@enterprise.org");
     expect(unresolved.getAttribute("href")).toBe("mailto:riker@enterprise.org");
-    expect(unresolved.textContent).toBe("Will Riker");
+    expect(unresolved.textContent).toBe("Will Riker <riker@enterprise.org>");
     const mine = {
       source_id: "datalib_contacts",
       key: "c1",
@@ -74,10 +80,7 @@ describe("an identity cell that names a person", () => {
       title: null,
       seen: null,
     };
-    const resolved = draw(
-      { who: () => ({ mine, sourceContacts: [] }), canLink: () => true },
-      riker,
-    );
+    const resolved = draw({ who: () => ({ mine: [mine], sourceContacts: [] }) }, riker);
     expect(resolved.classList.contains("handle-resolved")).toBe(true);
     expect(resolved.textContent).toBe("WWilliam T. Riker");
     expect(resolved.querySelector(".handle-initial")?.textContent).toBe("W");
@@ -85,9 +88,27 @@ describe("an identity cell that names a person", () => {
 
   it("draws an identity that is not a person as icon and label", () => {
     const group: Identity = { id: "slack", label: "Slack", icon: "slack" };
-    const cell = draw({ who: () => undefined, canLink: () => false }, group);
+    const cell = draw({ who: () => undefined }, group);
     expect(cell.classList.contains("tg-identity")).toBe(true);
     expect(cell.querySelector("a.chip")).toBeNull();
+  });
+
+  /** A page and a place above a row are both named by their node, and
+   *  both draw as a node chip, whose double-click asks the index what the
+   *  node is. */
+  it("draws a node, a page or a place, as a node chip", () => {
+    const id = "0b75b842-ba60-88dd-b090-baf44d88db59";
+    const place: Identity = {
+      id,
+      label: "#bridge",
+      icon: "slack",
+      detail: "Slack Channel",
+      entity: `datalib:node/${id}`,
+    };
+    const cell = draw(undefined, place);
+    expect(cell.matches("a.chip.node-chip")).toBe(true);
+    expect(cell.dataset.node).toBe(`datalib:node/${id}`);
+    expect(cell.getAttribute("aria-label")).toBe("#bridge, Slack Channel");
   });
 });
 
@@ -103,12 +124,13 @@ describe("a group row of an identity column", () => {
     id: "slack",
     label: "Work Slack",
     icon: "slack",
-    entity: "datalib:group/slack",
+    entity: "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76",
+    group: "slack",
   };
   const title = (rows: Record<string, unknown>[] | undefined) => {
     const [col] = typedColumns<Record<string, unknown>>([spec], {
       groupable: true,
-      chips: { who: () => undefined, canLink: () => false, entity: () => undefined },
+      chips: { who: () => undefined, entity: () => undefined },
     });
     const format = col.grouping!.formatter as (g: unknown) => unknown;
     return format({
@@ -124,7 +146,11 @@ describe("a group row of an identity column", () => {
    *  read off the group's first row. */
   it("draws its value as the source's chip", () => {
     const el = title([{ source_ref: slack }]);
-    expect(el.querySelector('a.chip[data-entity="datalib:group/slack"]')).not.toBeNull();
+    expect(
+      el.querySelector(
+        'a.chip[data-entity="datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76"]',
+      ),
+    ).not.toBeNull();
     expect(el.textContent).toContain("Source: ");
     expect(el.querySelector(".tg-group-count")?.textContent).toBe(" (12)");
   });
@@ -149,12 +175,13 @@ describe("a Name cell that is a chip", () => {
    *  plain label: the chip keeps them beside it. */
   it("keeps the problem counts beside the chip", () => {
     const [col] = typedColumns<Record<string, unknown>>([spec], {
-      chips: { who: () => undefined, canLink: () => false, entity: () => undefined },
+      chips: { who: () => undefined, entity: () => undefined },
     });
     const name: Identity = {
       id: "slack/ingest",
       label: "Download",
-      entity: "datalib:step/slack/ingest",
+      entity: "datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c",
+      step: "slack/ingest",
     };
     const problems = [{ kind: "error", text: "2" }];
     const cell = (col.formatter as Formatter)(
@@ -166,7 +193,11 @@ describe("a Name cell that is a chip", () => {
       {} as never,
     );
     const el = cell as HTMLElement;
-    expect(el.querySelector('a.chip[data-entity="datalib:step/slack/ingest"]')).not.toBeNull();
+    expect(
+      el.querySelector(
+        'a.chip[data-entity="datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c"]',
+      ),
+    ).not.toBeNull();
     expect(el.querySelector('[data-field="problems"]')?.textContent).toContain("2");
   });
 });
@@ -217,7 +248,8 @@ describe("a date cell", () => {
 });
 
 /// A membership cell is in, not known or out, and a press hands the host
-/// the row, the column and the answer — never what is already settled.
+/// the row, the column and the answer — never the answer it already has,
+/// unless that answer is only proposed: a press on it then confirms it.
 describe("a membership cell", () => {
   const spec: ColumnSpec = {
     field: "label:spam",
@@ -246,13 +278,13 @@ describe("a membership cell", () => {
   });
 
   it("shows a settled answer filled, a proposed one outlined, and hands over a press", () => {
-    const settled = draw("a", { applies: false });
-    expect(settled.dataset.state).toBe("out");
-    expect(settled.getAttribute("aria-checked")).toBe("false");
-    expect(settled.classList.contains("proposed")).toBe(false);
-    press(settled, 0);
+    const decided = draw("a", { applies: false });
+    expect(decided.dataset.state).toBe("out");
+    expect(decided.getAttribute("aria-checked")).toBe("false");
+    expect(decided.classList.contains("proposed")).toBe(false);
+    press(decided, 0);
     expect(pressed).toEqual([]);
-    press(settled, 2);
+    press(decided, 2);
     expect(pressed).toEqual([["a", "label:spam", true]]);
 
     const proposed = draw("b", { applies: true, proposed: true, title: "agent: one-way offers" });
@@ -290,5 +322,179 @@ describe("a membership cell", () => {
       grid,
     ) as HTMLElement;
     expect((el as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("a picture cell", () => {
+  const spec: ColumnSpec = {
+    field: "image",
+    header: "Picture",
+    type: "image",
+    default_visible: false,
+    editable: false,
+  };
+  const draw = (picture: ((name: string) => string | null) | undefined, value: string | null) => {
+    const [col] = typedColumns<Record<string, unknown>>([spec], { picture });
+    return (col.formatter as Formatter)(0, 0, value, col, { image: value }, {} as never);
+  };
+
+  /** The cell asks its host where a name's picture is served; it never
+   *  builds an address from the name itself. */
+  it("draws the picture its host says the name has", () => {
+    const img = draw(
+      (n) => (n === "datalib:photo/p1" ? "/applet/photos/photo/p1/image?size=thumb" : null),
+      "datalib:photo/p1",
+    ) as HTMLImageElement;
+    expect(img.tagName).toBe("IMG");
+    expect(img.getAttribute("src")).toBe("/applet/photos/photo/p1/image?size=thumb");
+    expect(img.loading).toBe("lazy");
+  });
+
+  /** No applet serving photos, or a row with no picture: an empty cell,
+   *  not a broken image. */
+  it("is empty when nothing serves the name", () => {
+    expect(draw(() => null, "datalib:photo/p1")).toBe("");
+    expect(draw(undefined, "datalib:photo/p1")).toBe("");
+    expect(draw(() => "/x", null)).toBe("");
+  });
+
+  it("copies as the name", () => {
+    expect(copyText("image", "datalib:photo/p1")).toBe("datalib:photo/p1");
+  });
+});
+
+/// Rows with these values in one column, and the groups the grid should
+/// fold them into, by the words each group row shows.
+const GROUPED: Record<ColumnType, { cells: unknown[]; groups: string[] }> = {
+  text: { cells: ["Log", "Note", "Log"], groups: ["Log", "Note"] },
+  count: { cells: [1, 2], groups: ["1", "2"] },
+  number: { cells: [1.5, 2], groups: ["1.5", "2"] },
+  bytes: { cells: [1024, 2048], groups: ["1024", "2048"] },
+  timestamp: {
+    cells: ["2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00+00:00"],
+    groups: ["2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00+00:00"],
+  },
+  datetime: {
+    cells: ["2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00+00:00"],
+    groups: ["2026-01-01T00:00:00+00:00", "2026-02-01T00:00:00+00:00"],
+  },
+  image: {
+    cells: ["datalib:photo/p1", "datalib:photo/p2"],
+    groups: ["datalib:photo/p1", "datalib:photo/p2"],
+  },
+  identity: {
+    cells: [
+      { id: "enterprise", label: "Enterprise" },
+      { id: "defiant", label: "Defiant" },
+      { id: "enterprise", label: "Enterprise" },
+    ],
+    groups: ["Defiant", "Enterprise"],
+  },
+  identities: {
+    cells: [[{ id: "picard", label: "Picard" }], [{ id: "riker", label: "Riker" }]],
+    groups: ["Picard", "Riker"],
+  },
+  // By the label: two rows synced at different times are both Synced.
+  status: {
+    cells: [
+      { key: "ok", label: "Synced", at: "2026-01-01T00:00:00+00:00" },
+      { key: "ok", label: "Synced", at: "2026-01-02T00:00:00+00:00" },
+      { key: "failed", label: "Failed", at: "2026-01-03T00:00:00+00:00" },
+    ],
+    groups: ["Failed", "Synced"],
+  },
+  chips: {
+    cells: [
+      [{ kind: "error", text: "ERROR", title: "" }],
+      [{ kind: "warning", text: "WARN", title: "" }],
+      [{ kind: "error", text: "ERROR", title: "" }],
+    ],
+    groups: ["ERROR", "WARN"],
+  },
+  timeseries: {
+    cells: [
+      { value: 3, unit: "items", samples: [], window_secs: 60 },
+      { value: 5, unit: "items", samples: [], window_secs: 60 },
+    ],
+    groups: ["3 items", "5 items"],
+  },
+  quantity: {
+    cells: [
+      { value: 3, unit: "count" },
+      { value: null, unit: "count", note: "unknown" },
+    ],
+    groups: ["3", "unknown"],
+  },
+  membership: { cells: [{ applies: true }, { applies: false }], groups: ["in", "out"] },
+  // A row of buttons says nothing to group by: one group, drawn as "—".
+  actions: {
+    cells: [
+      [{ id: "sync", label: "Sync", enabled: true }],
+      [{ id: "stop", label: "Stop", enabled: true }],
+    ],
+    groups: [""],
+  },
+};
+
+/// The groups the grid's own data view makes of `cells` under the
+/// column's grouping, as a grid with that column dropped on its
+/// grouping bar does.
+function groupsOf(
+  type: ColumnType,
+  cells: unknown[],
+): { groups: SlickGroup[]; grouping: Grouping } {
+  const spec: ColumnSpec = {
+    field: "cell",
+    header: "Cell",
+    type,
+    default_visible: true,
+    editable: false,
+  };
+  const [col] = typedColumns<Record<string, unknown>>([spec], {
+    groupable: true,
+    chips: { who: () => undefined, entity: () => undefined },
+  });
+  const dataView = new SlickDataView({});
+  dataView.setItems(cells.map((cell, i) => ({ id: `r${i}`, cell })));
+  dataView.setGrouping(col.grouping!);
+  return { groups: dataView.getGroups(), grouping: col.grouping! };
+}
+
+describe("a grid grouped by a column of any type", () => {
+  /** Grouping the Problems grid by Severity made one group titled
+   *  "Severity: [object Object]": a chips cell is an object, and the
+   *  grid keys a group by its value as a string. Every type here groups
+   *  by the words its cell shows. */
+  for (const type of Object.keys(GROUPED) as ColumnType[]) {
+    it(`groups a ${type} column by what its cells say`, () => {
+      const { cells, groups: want } = GROUPED[type];
+      const { groups, grouping } = groupsOf(type, cells);
+      expect(groups.map((g) => String(g.value)).sort()).toEqual(want);
+      for (const g of groups) {
+        const title = (grouping.formatter as (g: unknown) => unknown)(g) as HTMLElement;
+        expect(title.textContent).not.toContain("[object Object]");
+        expect(title.textContent).toMatch(/^Cell: .+ \(\d+\)$/);
+      }
+    });
+  }
+
+  /** The Problems grid is grouped by the server, which sends each
+   *  group's true count; the grid finds it under the key its data view
+   *  gave the group. With every severity keyed "[object Object]" the
+   *  counts of all of them landed on the one group (15805 of 404 shown). */
+  it("finds each server group's count under the key the grid gives it", () => {
+    const { cells } = GROUPED.chips;
+    const { groups, grouping } = groupsOf("chips", cells);
+    const counts = countsByKey(
+      [
+        { values: ["error"], count: 40, sample: { cell: cells[0] } },
+        { values: ["warning"], count: 7, sample: { cell: cells[1] } },
+      ],
+      [grouping.getter as Getter<Record<string, unknown>>],
+    );
+    expect(Object.fromEntries(groups.map((g) => [g.value, counts.get(g.groupingKey)]))).toEqual({
+      ERROR: 40,
+      WARN: 7,
+    });
   });
 });

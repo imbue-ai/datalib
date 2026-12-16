@@ -12,16 +12,25 @@ rust_library(
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
         "@datalib_crates//:flate2",
         "@datalib_crates//:ignore",
+        "@datalib_crates//:rayon",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tar",
         "@datalib_crates//:tracing",
         "@datalib_crates//:zip",
-    ],
+    ] + select({
+        "@platforms//os:macos": [
+            "@datalib_crates//:bytemuck",
+            "@datalib_crates//:libc",
+            "@datalib_crates//:rustix",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(
@@ -33,4 +42,12 @@ rust_test(
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],
+)
+
+rust_test(
+    name = "blake3_simd_test",
+    size = "small",
+    srcs = ["tests/blake3_simd.rs"],
+    edition = "2021",
+    deps = ["@datalib_crates//:blake3"],
 )

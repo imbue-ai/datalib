@@ -1,0 +1,92 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-80bf-b6fa-1d8997f44142  Folder
+  title: Geordi's notes
+00000000-0000-8167-860d-903d8716e6b6  Folder
+  title: Engineering
+00000000-0000-826a-b210-668b198163bf  Source
+  title: google-drive
+00000000-0000-828b-9a8b-d8ca57046a14  Source Data
+  title: google-drive
+00000000-0000-82bd-b860-59039b8a3969  Folder
+  title: Captain's logs
+00000000-0000-8314-854f-902a0d92d117  Folder
+  title: Ready room
+00000000-0000-84ff-9eec-4f98d43e3e25  Step
+  title: google-drive/render_markdown
+00000000-0000-853e-9284-51c842a4df55  Folder
+  title: My Drive
+00000000-0000-8661-a1c9-d5d483470502  Folder
+  title: Senior staff
+00000000-0000-8705-bfd8-2502133dbf9c  People
+  title: People
+00000000-0000-8792-b657-5359eab62263  Folder
+  title: Stardate 41000s
+00000000-0000-89ba-9d5a-9458dfcb3720  Step
+  title: google-drive/ingest
+00000000-0000-8b11-8d55-f6e87e7b066d  Shared Drive
+  title: Enterprise-D Engineering
+00000000-0000-8e49-a26c-54f99a0faf1e  Folder
+  title: Warp core
+00000000-0000-82ba-9f1d-9e3d360751f4  Google Slides
+  from: email:riker@enterprise.starfleet
+  title: Away team briefing
+  author: William Riker
+00000000-0000-8574-995b-7d3c35c51bf7  Slide
+00000000-0000-88fd-b596-80c647a4bac4  Slide
+00000000-0000-89f0-a9ee-66a84efb17c0  Problem
+00000000-0000-8ada-8fdf-996f56a41955  Problem
+00000000-0000-8b5e-abcb-793010d19762  Slide
+00000000-0000-8fb7-805a-dd6015698010  Problem
+0b759b1c-43c0-8828-ba1d-b980d2955a3c  Google Slides Comment
+  from: google:name/Data
+  author: Data
+0b759b25-6b80-8790-9a08-05e67e0d6c17  Google Slides Comment
+  from: google:name/William Riker
+  author: William Riker
+00000000-0000-8555-8237-96f7d7563dd9  Contact
+  title: Jean-Luc Picard
+  about: Jean-Luc Picard
+  about: email:picard@enterprise.starfleet
+00000000-0000-855b-b800-796e1b9e77f3  Google Doc
+  title: Warp core maintenance schedule
+00000000-0000-8602-beba-b894e74a00cd  Google Doc
+  from: email:picard@enterprise.starfleet
+  title: Captain's log, stardate 41153.7
+  author: Jean-Luc Picard
+00000000-0000-8825-a2ec-2e03acc38399  Heading
+00000000-0000-8b97-9b85-64fe34e15219  Heading
+0b75a070-6680-8cc2-9ce1-272f21bcee82  Google Doc Comment
+  from: google:name/Geordi La Forge
+  author: Geordi La Forge
+0b75a079-8e40-8558-9fb7-57f19b63173a  Google Doc Comment
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
+0b75a08b-ddc0-8fc5-bf17-66d295bf7908  Google Doc Comment
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
+0b75a5cd-b100-843c-a987-eaee55760165  Google Doc Comment
+  from: google:name/Data
+  author: Data
+0b75ab2a-fb80-8310-993b-c47a37ec481d  Google Doc Comment
+  from: google:name/Deanna Troi
+  author: Deanna Troi
+00000000-0000-868f-8a6f-73021b82d3b0  Google Doc
+  from: email:laforge@enterprise.starfleet
+  title: Engineering notes
+  author: Geordi La Forge
+00000000-0000-8b94-af79-f99e802efa97  Heading
+00000000-0000-8f6a-8896-df95e0919716  Heading
+00000000-0000-8947-9ca8-1a7d7d56b53b  Google Sheet
+  from: email:guinan@enterprise.starfleet
+  title: Ten Forward stores
+  author: Guinan
+0b75b509-d680-83a4-ab30-fa8e2a327ca5  Google Sheet Comment
+  from: google:name/Guinan
+  author: Guinan
+00000000-0000-8b20-b75b-bda55d97b662  Google Doc
+  from: email:riker@enterprise.starfleet
+  title: Duty roster
+  author: William Riker

@@ -1,35 +1,32 @@
-# Sample config in the format `datalib-dag` runs: each source is a
-# `[[groups]]` entry with a `type` plus its two steps (`ingest` and
-# `render_markdown`, each written as `group` + `function` and with no
-# `command`, since a built-in step is `datalib-step`), and the two
-# shared index steps under the `unified_document_index` group, which every
-# source's rendered markdown feeds. A step's id is `<group>/<function>`,
-# composed rather than written; `inputs` name steps by that id. See
-# configs/dag_example.toml for a walkthrough of the format and
-# all_sources.toml (next to this file) for every supported source.
+# Sample config in the format `datalib-pipeline` runs: each source is a
+# `[[groups]]` entry with a `type` plus its steps (`ingest`,
+# `render_markdown` and `embed`), and the shared index step under the
+# `unified_grid_and_search_index` group, which every source's rendered
+# documents feed. A step's `id` is `<group>/<function>`, and `inputs`
+# name steps by that id. Each step's `command` runs `datalib-step run
+# <function>`, the program Datalib ships, followed by the group's `type`
+# for a step under a source.
+# `datalib-step help dag-example` walks through the format, and
+# `datalib-step help all-sources` shows every source.
 
 # Where the downloaded data gets written. Top-level keys have to come
 # before the first [[…]] header — everything after a table header
 # belongs to that table.
 data_root = "~/datalib"
 
-# Shared fan-in steps: the SQL index behind the grid UI, fed by every
-# source's rendered markdown, and the qmd aggregator, which runs after
-# every source's own search steps.
+# The shared fan-in step: the SQL index behind the grid and the keyword
+# search, fed by every source's rendered documents.
 [[groups]]
-id = "unified_document_index"
+id = "unified_grid_and_search_index"
 
 [[steps]]
-group = "unified_document_index"
-function = "grid_index"
-command = "datalib-step"
-inputs = ["gmail-takeout/render_markdown", "slack/render_markdown", "claude-api/render_markdown"]
-
-[[steps]]
-group = "unified_document_index"
-function = "qmd_aggregator"
-command = "datalib-step"
-inputs = ["gmail-takeout/keyword_index", "gmail-takeout/embed", "slack/keyword_index", "slack/embed", "claude-api/keyword_index", "claude-api/embed"]
+id = "unified_grid_and_search_index/unified_grid_and_search_index"
+command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
+network = "any"
+reads = "pinned"
+locks = ["index"]
+inputs = ["*/render_markdown"]
 
 # Google Takeout Gmail export. The `mbox` table is the method: it puts
 # the email provider in file-backed mode, reading the file at its
@@ -40,43 +37,41 @@ id = "gmail-takeout"
 type = "email"
 
 [[steps]]
-group = "gmail-takeout"
-function = "ingest"
-command = "datalib-step"
+id = "gmail-takeout/ingest"
+command = "datalib-step run ingest email"
+network = "any"
 [steps.params.mbox]
 path = "~/backups/Takeout/Mail/All mail Including Spam and Trash.mbox"
 
 [[steps]]
-group = "gmail-takeout"
-function = "render_markdown"
-command = "datalib-step"
+id = "gmail-takeout/render_markdown"
+command = "datalib-step run render_markdown email"
+network = "any"
+reads = "pinned"
 inputs = ["gmail-takeout/ingest"]
 
 [[steps]]
-group = "gmail-takeout"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["gmail-takeout/render_markdown"]
+id = "gmail-takeout/embed"
+command = "datalib-step run embed email"
+network = "any"
+reads = "files"
+locks = ["embedder"]
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 
-[[steps]]
-group = "gmail-takeout"
-function = "embed"
-command = "datalib-step"
-inputs = ["gmail-takeout/keyword_index"]
-
-# Slack workspace mirror. Credentials come from `latchkey` at runtime
-# (see the "Register Slack with latchkey" section in the first-time
-# user guide). `channels` restricts the sync to the listed channels;
-# omit it (or set `all_channels = true`) to mirror every channel the
-# account can see. `media = true` pulls file attachments into blobs.
+# Slack workspace mirror. Credentials come from `latchkey` at runtime;
+# `datalib-step help slack` says how to sign in. `channels` restricts
+# the sync to the listed channels; omit it to mirror every channel the
+# account is a member of, or set `all_channels = true` as well for every
+# channel it can see. `media = true` (the default) pulls file
+# attachments into blobs.
 [[groups]]
 id = "slack"
 type = "slack"
 
 [[steps]]
-group = "slack"
-function = "ingest"
-command = "datalib-step"
+id = "slack/ingest"
+command = "datalib-step run ingest slack"
+network = "any"
 
 [steps.params.common]
 blob_size_limit_bytes = "1 MB"  # skip larger file uploads
@@ -99,70 +94,97 @@ channels = ["project-data-liberation"]
                          # narrows them to particular conversations, by
                          # Slack id or pasted link — a separate list
                          # from `channels`, since a DM has no channel name.
-# since = "2025-01-01"   # oldest message to mirror (default 2024-01-01).
+# since = "2025-01-01"   # oldest message to mirror (unset: everything).
                          # This — not `refresh_window_days` — is how you
                          # bound how far back the mirror goes.
 
 [[steps]]
-group = "slack"
-function = "render_markdown"
-command = "datalib-step"
+id = "slack/render_markdown"
+command = "datalib-step run render_markdown slack"
+network = "any"
+reads = "pinned"
 inputs = ["slack/ingest"]
 
 [[steps]]
-group = "slack"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["slack/render_markdown"]
+id = "slack/embed"
+command = "datalib-step run embed slack"
+network = "any"
+reads = "files"
+locks = ["embedder"]
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 
-[[steps]]
-group = "slack"
-function = "embed"
-command = "datalib-step"
-inputs = ["slack/keyword_index"]
-
-# Anthropic / claude.ai conversation mirror. Credentials come from
-# `latchkey` at runtime (see the "Register Claude web with latchkey"
-# section in the first-time user guide). An empty `api` table fetches
-# every conversation across every org the account can see; uncomment
-# the knobs below to bound the work on incremental re-runs.
+# Claude (claude.ai) conversation mirror. Credentials come from
+# `latchkey` at runtime; `datalib-step help claude` says how to sign in.
+# An empty `api` table fetches every conversation, project and Cowork
+# task across every org the account can see; uncomment the knobs below
+# to bound the work.
 [[groups]]
 id = "claude-api"
 type = "claude"
 
 [[steps]]
-group = "claude-api"
-function = "ingest"
-command = "datalib-step"
+id = "claude-api/ingest"
+command = "datalib-step run ingest claude"
+network = "any"
 [steps.params.api]
-# refresh_most_recent_n_chat_count = 3   # force-refetch top-N by updated_at
+# refetch_newest_conversations = 3   # fetch the 3 newest again every sync
 # since = "2025-01-01"      # only sync conversations updated at/after this
 # projects = false          # skip Claude Projects (default: on)
 # project_uuids = [...]     # or: mirror only these projects (UUIDs or URLs)
+# cowork = false            # skip Cowork tasks (default: on)
 
 [[steps]]
-group = "claude-api"
-function = "render_markdown"
-command = "datalib-step"
+id = "claude-api/render_markdown"
+command = "datalib-step run render_markdown claude"
+network = "any"
+reads = "pinned"
 inputs = ["claude-api/ingest"]
 
 [[steps]]
-group = "claude-api"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["claude-api/render_markdown"]
+id = "claude-api/embed"
+command = "datalib-step run embed claude"
+network = "any"
+reads = "files"
+locks = ["embedder"]
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 
-[[steps]]
-group = "claude-api"
-function = "embed"
-command = "datalib-step"
-inputs = ["claude-api/keyword_index"]
-
-# The app's own surface: `unified_document_index` serves the grid, the document
+# The app's own surface: `unified_grid_and_search_index` serves the grid, the document
 # view and the document picker. Without it the UI has no search — it is
 # an applet rather than a built-in so the backend does not have to know
-# what a grid row is.
+# what a node is.
 [[applets]]
-group = "unified_document_index"
-id = "unified_document_index"
-command = "datalib-applet unified_document_index"
+group = "unified_grid_and_search_index"
+id = "unified_grid_and_search_index"
+command = "datalib-applet unified_grid_and_search_index"
+network = "any"
+
+# The contacts app: your own record of who a handle is, which the person
+# chips and search read. `datalib-step help contacts-app`.
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_contacts"
+command = "datalib-applet datalib_contacts"
+network = "any"
+
+# The Annotations app: labels, stars, thumbs and comments on anything, the
+# contacts' labels among them. `datalib-step help annotations-app`.
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "any"
+
+# The verbs `datalib-step` takes (docs/dev/step_protocol.md § Verbs).
+[[programs]]
+command = "datalib-step"
+verbs = ["reset", "prepare", "compact", "collect", "check"]
+
+# One embed at a time: each loads the model and writes the search index.
+[[locks]]
+name = "embedder"
+slots = 1
+
+# The fan-ins that read every source.
+[[locks]]
+name = "index"
+slots = 2

@@ -1,4 +1,4 @@
-// The `grid_rows.provider` tag, as one enum.
+// The `datalib_nodes.provider` tag, as one enum.
 //
 // The spelling is on disk in three places — the column itself, the
 // `provider:` key in every rendered document's frontmatter, and the
@@ -6,7 +6,7 @@
 // contract, not a label. Changing one would need a re-render and a
 // re-index.
 
-/// Which provider a `grid_rows` row came from, and so which
+/// Which provider a `datalib_nodes` row came from, and so which
 /// per-provider table holds its raw payload.
 ///
 /// Names follow AGENTS.md's "Claude, not Anthropic" rule: the product a
@@ -32,6 +32,10 @@ pub enum Provider {
     /// Apple's Messages app. The vendor stays for the reason it does on
     /// `apple_photos`: "messages" alone names nothing.
     AppleMessages,
+    /// An Apple Photos library: its photos and videos.
+    ApplePhotos,
+    /// Baby Connect: a child's month of logged entries.
+    BabyConnect,
     Beeper,
     /// Calendar events: Google Calendar, CalDAV (Fastmail, iCloud, …)
     /// and `.ics` files, one tag for all of them.
@@ -43,17 +47,13 @@ pub enum Provider {
     ClaudeCode,
     /// Codex CLI sessions — the terminal and IDE rollouts.
     Codex,
-    /// CardDAV address books.
+    /// Address books: Google, CardDAV (Fastmail, iCloud, …) or `.vcf` files.
     Contacts,
-    /// Not an upstream provider: datalib describing a source's own
-    /// mirror. The per-source storage report is tagged this way rather
-    /// than with the source's provider, so a measurement never lands in
-    /// the same bucket as the data it measures.
-    /// See `datalib_step::introspect`.
-    Datalib,
-    /// All three download modes — JMAP, Gmail API, mbox — write this
-    /// one tag. Named for the thing, not for whichever protocol a
-    /// particular mirror happens to use.
+    /// Discord: the channels, threads and direct messages an account reads.
+    Discord,
+    /// All four download modes — JMAP, Gmail API, mbox, Apple Mail —
+    /// write this one tag. Named for the thing, not for whichever
+    /// protocol a particular mirror happens to use.
     Email,
     /// A "Download your information" export, the JSON flavour.
     Facebook,
@@ -61,10 +61,19 @@ pub enum Provider {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat through its API: spaces, group chats and direct
+    /// messages. A Takeout's copy of the same is `GoogleTakeout`'s.
+    GoogleChat,
     /// Docs, Sheets and Slides through Drive's and each editor's API.
     GoogleDrive,
     GoogleTakeout,
+    /// Granola: one meeting's notes, AI summary and transcript.
+    Granola,
+    /// Adobe Lightroom Classic: a catalog's photos and videos.
+    Lightroom,
     Linkedin,
+    /// A folder of markdown notes: an Obsidian vault, a notes folder.
+    Markdown,
     Notion,
     Pdf,
     Perseus,
@@ -75,6 +84,9 @@ pub enum Provider {
     Todoist,
     Whatsapp,
     Yolink,
+    /// Datalib itself: the rows the grid index makes from the config, a
+    /// group, a step and a source's data.
+    Datalib,
     /// Fixtures and unit tests only. A real row never carries it; it
     /// exists so the builder's setter can stay typed instead of taking
     /// a free-form string for the benefit of tests.
@@ -90,6 +102,48 @@ impl Provider {
     /// older or newer version.
     pub fn parse(s: &str) -> Option<Provider> {
         s.parse().ok()
+    }
+
+    /// The product's name as a person writes it: what search's text
+    /// calls a page's source when its renderer names none.
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::Airvisual => "AirVisual",
+            Provider::AppleMessages => "Apple Messages",
+            Provider::ApplePhotos => "Apple Photos",
+            Provider::BabyConnect => "Baby Connect",
+            Provider::Beeper => "Beeper",
+            Provider::Calendar => "Calendar",
+            Provider::Chatgpt => "ChatGPT",
+            Provider::Claude => "Claude",
+            Provider::ClaudeCode => "Claude Code",
+            Provider::Codex => "Codex",
+            Provider::Contacts => "Contacts",
+            Provider::Discord => "Discord",
+            Provider::Email => "Email",
+            Provider::Facebook => "Facebook",
+            Provider::Garmin => "Garmin",
+            Provider::Github => "GitHub",
+            Provider::Gitlab => "GitLab",
+            Provider::GoogleChat => "Google Chat",
+            Provider::GoogleDrive => "Google Drive",
+            Provider::GoogleTakeout => "Google Takeout",
+            Provider::Granola => "Granola",
+            Provider::Lightroom => "Lightroom",
+            Provider::Linkedin => "LinkedIn",
+            Provider::Markdown => "Markdown",
+            Provider::Notion => "Notion",
+            Provider::Pdf => "PDF",
+            Provider::Perseus => "Perseus",
+            Provider::Signal => "Signal",
+            Provider::Slack => "Slack",
+            Provider::SmsBackupRestore => "SMS Backup & Restore",
+            Provider::Todoist => "Todoist",
+            Provider::Whatsapp => "WhatsApp",
+            Provider::Yolink => "YoLink",
+            Provider::Datalib => "Datalib",
+            Provider::Test => "Test",
+        }
     }
 }
 

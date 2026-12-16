@@ -9,7 +9,7 @@
 // round-trip are exercised end to end.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { menuEntry, shownCards, stubClipboard } from "./grid-helpers";
+import { menuEntry, shownCards, shownTabName, stubClipboard } from "./grid-helpers";
 
 // The commit playwright.config.ts handed the backends. Node's globals
 // are not in this tsconfig, as in api-token.spec.ts.
@@ -60,8 +60,8 @@ async function scrollLogToStart(dialog: Locator) {
   await expect(dialog.locator(`${ROWS}[data-row="0"]`)).toBeVisible();
 }
 
-// By a link, which opens the log in a Columns container, so a line
-// opens beside it. (The toolbar's Logs gives the log a tab to itself.)
+// By a link, which opens the log in a tab of its own, in the list column,
+// so a line opens beside it.
 async function openServerLog(page: Page) {
   await page.goto("/logView()");
   const dialog = shownCards(page).filter({ has: page.locator(".rl-panel") });
@@ -79,7 +79,7 @@ async function openServerLog(page: Page) {
   await scope.selectOption(value);
   await loaded;
   await expect(dialog.locator(".rl-panel")).toHaveAttribute("aria-busy", "false");
-  await expect(dialog.locator(".ct-card-title")).toHaveText("Server log");
+  await expect(shownTabName(page)).toHaveText("Server log");
   await expect(dialog.locator(ROWS).first()).toBeVisible({ timeout: 10_000 });
   return dialog;
 }
@@ -258,11 +258,11 @@ test("the grid menu puts back a column the log starts without", async ({ page })
   ]);
 
   await dialog.locator(".slick-grid-menu-button").click();
-  // The picker lists the hidden six as well, each with its box clear.
+  // The picker lists the hidden seven as well, each with its box clear.
   const picker = page.locator(".slick-grid-menu .slick-column-picker-list").filter({
     hasText: "Thread",
   });
-  for (const name of ["Run", "Process", "Commit", "Group", "Thread", "Target"]) {
+  for (const name of ["Invocation", "Run", "Process", "Commit", "Group", "Thread", "Target"]) {
     await expect(picker.getByLabel(name, { exact: true })).not.toBeChecked();
   }
   await expect(picker.getByLabel("Time", { exact: true })).toBeChecked();
@@ -347,6 +347,9 @@ test("a clicked line is only selected; a double-click opens it, and it can narro
   );
 
   // "keep" on the thread chip narrows the log beside it.
+  const narrowed = page.waitForResponse(
+    (r) => r.url().includes("/api/log?") && decodeURIComponent(r.url()).includes("thread:main"),
+  );
   await inspector
     .locator(".ll-meta")
     .getByRole("button", { name: /^main$/ })
@@ -355,6 +358,11 @@ test("a clicked line is only selected; a double-click opens it, and it can narro
     "data-query",
     `min_level:info process_id:${await launchOf(dialog)} thread:main`,
   );
+  // The query shows at once; the narrowed lines replace the grid's rows,
+  // and its selection, only when they land. Keys pressed before that
+  // move a selection the reload then puts back.
+  await narrowed;
+  await expect(dialog.locator(".rl-panel")).toHaveAttribute("aria-busy", "false");
 
   // The arrow key moves the selection and opens nothing; Enter opens
   // the line it moved to.
@@ -411,26 +419,15 @@ test("a cell's right-click copies the cell as it reads", async ({ page }) => {
   await expect.poll(readClipboard, { message: "clipboard after Copy Source" }).toBe(shown);
 });
 
-// Grouping goes through the panel's `__fwRunLogApi.groupBy`, which
-// calls the plugin's own `setDroppedGroups` — the same thing its drop
-// handler calls, and how the Explore grid's spec groups too. The drag
-// itself is SortableJS's native drag-and-drop, and a drag dispatched by
-// hand died inside it on CI's loaded runners at more than one point
-// (the header never entering the bar; the drop never ending the drag),
-// through three rewrites. What is ours — the columns declared
-// groupable, the placeholder, the group row's text, the toggle — is
-// what this checks.
+/// The Level header dragged onto the row-group bar, with the browser's
+/// own drag-and-drop, folds the lines under group rows.
 test("grouped by a column, the lines fold under group rows", async ({ page }) => {
   const dialog = await openServerLog(page);
   const bar = dialog.locator(".slick-preheader-panel .slick-dropzone");
   await expect(bar).toContainText("Drag a column here");
   await expect(dialog.locator(".slick-group-toggle-all")).toBeHidden();
 
-  await page.evaluate(() =>
-    (
-      window as unknown as { __fwRunLogApi: { groupBy: (ids: string[]) => void } }
-    ).__fwRunLogApi.groupBy(["level"]),
-  );
+  await dialog.locator('.rl-grid .slick-header-column[col-id="level"]').dragTo(bar);
 
   // A chip for the column takes the placeholder's place in the bar…
   await expect(bar.locator(".slick-dropped-grouping")).toContainText("Level");
@@ -481,8 +478,9 @@ test("a line landing before a scroll up is heard leaves the reader there", async
     el.scrollTop = 0;
   });
   const before = await lineCount(page);
-  // A request is a line in this server's log.
-  expect((await request.get("/api/health")).ok()).toBe(true);
+  // A request that was refused is a line in this view of the log; one that
+  // only read is `debug`, under it.
+  expect((await request.get("/api/no-such-route")).status()).toBe(404);
   await expect.poll(() => lineCount(page)).toBeGreaterThan(before);
   await viewport.evaluate((el) => {
     el.parentElement!.removeEventListener(
@@ -523,15 +521,14 @@ test("a dragged column width outlives the panel resizing", async ({ page }) => {
   // ran on every resize of the grid used to put every column back.
   const grid = dialog.locator(".rl-grid .slickgrid-container");
   const gridBefore = (await grid.boundingBox())!.width;
-  // A column's edge is the handle right after it in its container.
-  const column = page.locator(".ct-main .ct-child").filter({ has: page.locator(".rl-panel") });
-  const edge = (await column.locator("xpath=following-sibling::*[1]").boundingBox())!;
+  // The log fills the tab, so a narrower sidebar widens it.
+  const edge = (await page.getByRole("separator", { name: "Resize the sidebar" }).boundingBox())!;
   const ex = edge.x + edge.width / 2;
   const ey = edge.y + edge.height / 2;
   await page.mouse.move(ex, ey);
   await page.mouse.down();
-  await page.mouse.move(ex + 100, ey);
-  await page.mouse.move(ex + 200, ey);
+  await page.mouse.move(ex - 60, ey);
+  await page.mouse.move(ex - 120, ey);
   await page.mouse.up();
   await expect
     .poll(async () => (await grid.boundingBox())!.width)

@@ -9,62 +9,48 @@ same facts those projects observed; no code was ported from any of
 them. GarminDB is GPL-2.0 and nothing was taken from it beyond which
 URLs exist.
 
-```
-<data_root>/<group>/ingest/entities.doltlite_db
-  garmin_account           the account's singletons, one row each
-  garmin_devices           one row per registered device
-  garmin_daily             one row per (metric, calendar day)
-  garmin_weigh_ins         one row per weigh-in
-  garmin_activities        one row per activity, as the listing shows it
-  garmin_activity_details  the fuller per-activity record
-  garmin_activity_files    edge to an activity's original FIT file in the CAS
-  garmin_wellness_files    one row per day asked: its wellness FIT bundle in the CAS, or none (opt-in)
-  garmin_items             personal records, gear, badges, workouts, goals
-  coverage                 the start dates the activity listing has covered
-<data_root>/<group>/ingest/blobs.sqlite
-  cas_objects              the FIT files and bundles, keyed by blake3
-```
+How to sign in, the options, what is left out, and each table's columns
+are on the source's page,
+[`docs/user/sources/garmin.md`](../../../../../docs/user/sources/garmin.md)
+(`datalib-step help garmin`); this file is how the download works.
+What becomes of the rows is in
+[`../garmin_render/TRANSLATE.md`](../garmin_render/TRANSLATE.md).
 
 ## Where the data comes from, and what auth it needs
 
-Every request goes through `latchkey curl`, like any other latchkey
-source. The `garmin` service is not built into latchkey: it comes from
-[latchkey-garmin](https://github.com/imbue-ai/latchkey-garmin), a
-plugin datalib vendors and installs on the first Garmin sign-in
+Every request goes through `latchkey curl` to `connectapi.garmin.com`
+(`api::DOMAIN`), like any other latchkey source. The `garmin` service is
+not built into latchkey: it comes from
+[latchkey-garmin](https://github.com/imbue-ai/latchkey-garmin), a plugin
+Datalib vendors and installs on the first Garmin sign-in
 ([`docs/dev/latchkey.md`](../../../../../docs/dev/latchkey.md#three-kinds-of-service)).
 
 The plugin stores the year-long OAuth1 token and mints the hourly
 bearer from it with an OAuth1-signed exchange whenever latchkey finds
-the bearer expired, so the provider never sees either. Two ways in:
-
-```sh
-latchkey auth browser garmin                # Garmin's own sign-in page
-latchkey auth set-nocurl garmin ~/.garth    # import a token garth wrote
-```
-
-When the OAuth1 token itself expires the exchange fails, the request
-answers 401, and the run fails with the auth hint; sign in again.
+the bearer expired, so the provider never sees either. When the OAuth1
+token itself expires the exchange fails, the request answers 401, and
+the run fails with the auth hint.
 
 ## What one run does
 
 Six phases, in this order. Every date walk is bounded below by
 `api.since` (default: a year before the first run, recorded as
-`garmin:default_since` so later runs start there too) and above by
+`default_since` in `garmin_kept_values` so later runs start there too)
+and above by
 `api.until` or the run's local date, whichever is earlier; a past
 `until` fixes the window, so a mirror of a finished stretch stops
-growing. Either may be an offset (`since = "-90d"`), which the
-processor turns into a date in the run's own offset each run; days it
-slides past stay stored.
+growing. Either may be an offset (`since = "-90d"`; the grammar is
+[`config_model.md`](/docs/dev/config_model.md#time-windows-since-and-until)),
+resolved each run; days it slides past stay stored.
 
 **No walk keeps a cursor.** What a run fetches is what the window lists
 less what the store already holds, worked out from the store each run
-([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md#what-is-left-to-fetch-listed-minus-held)). The shared form is
-`datalib_etl_web::owed`: a listing is a key and a version per record; what
-a row is held at is `held_version` in its table's `_bookkeeping`
-sidecar, written in the transaction that stores the row; a record is
-owed while the two differ, or while no fetch has landed. Each kind
-below is one `owed::drain` over a fetcher of its own, one request per
-record; days are written 31 to a transaction, details, files and
+([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md#what-is-left-to-fetch-listed-minus-held)),
+with what a row is held at in its sidecar's `held_version`. The days,
+details, files and bundles below are each one
+`datalib_etl_web::owed::drain` over a fetcher of its own, one request per
+record (the weigh-ins and the activity listing are plain walks over
+their range); days are written 31 to a transaction, details, files and
 bundles 20, and a stop writes what was answered before it.
 
 | what | listed | at version | held when | so a run fetches |
@@ -77,15 +63,15 @@ bundles 20, and a stop writes what was answered before it.
 | an activity's file | each stored activity whose file row has no bytes, when `activity_files` is on | its `listing_hash` | `garmin_activity_files` holds the row at it | files never answered for, and answers with no bytes whose activity has changed since |
 
 A request that fails writes nothing but an attempt and the error in
-the sidecar (for the Manage screen; nothing reads them back to decide
-what to fetch), so the record is simply still owed. Because the owed
-set is computed, a change of config needs no record: an earlier
-`since` leaves days with no row and start dates with no span, and
-turning `activity_files` on leaves every stored activity without a
-file row.
+the sidecar (nothing reads them back to decide what to fetch), so the
+record is simply still owed. Because the owed
+set is computed, a change of config needs nothing stored about it: an
+earlier `since` leaves days with no row and start dates with no span,
+and turning `activity_files` on leaves every stored activity without
+a file row.
 
-Every prune below has the same gate, stated once here: **a walk deletes
-what its listing did not name only when the listing was an
+Every prune below follows the same rule, stated once here: **a walk
+deletes what its listing did not name only when the listing was an
 enumeration** — an array (every page of it, for the paged ones), with
 no request failing. A 204/404/empty body, an object with no array
 inside, or a page that errored is byte-similar to "everything was
@@ -170,39 +156,30 @@ run, since every phase would share it. The run still exits 0 after a
 failed phase, on purpose: the step driver commits the store and reports
 its problem counts only when the run returns `Ok`, so failing the run
 would hide the rows that say what failed. Every way a run falls short
-is a row in the raw store's `problems` table, which the render step
-carries downstream and the Manage screen counts:
-
-| what | key | when it clears |
-| --- | --- | --- |
-| a day's metric that could not be fetched | `garmin_daily:<metric>#<date>` | a later run fetches the day, or the window no longer includes it |
-| an activity detail, FIT file or wellness bundle that could not be fetched, or (a warning) a FIT that could not be read | `garmin_activity_details:<id>`, `garmin_activity_files:<id>#fit`, `garmin_wellness_files:<date>#wellness_zip` | a later run fetches it (or a file answers 404), or the activity is pruned |
-| a listing that was not an enumeration, or could not be asked for | `listing:<user_settings\|devices\|weight\|activities\|personal_records\|gear\|badges\|workouts\|goals>` | the next run in which it lists |
-| a phase that failed wholesale | `phase:<devices\|daily\|weight\|activities\|wellness\|items>` | the next run in which it runs |
+is a row in the raw store's `problems` table; the page lists the keys
+and when each clears.
 
 The `listing:` and `phase:` rows of a run that reached its end replace
 the last run's (`datalib_etl::run_problems`), so a listing that answers
 again clears its row without anyone doing anything; a run that was
 stopped or ended on an auth failure adds what it found and clears
-none; a row that persists keeps its `first_seen_at_utc`. A `warn!` alone is never the
-only record.
+none; a row that persists keeps its `first_seen_at_utc`.
 
-Each file edge carries its own record's hash. An earlier build keyed
-every file of a batch under one ref, so each edge of a batch got the
-last file's hash and a failure was stamped on all of them. Once per
-table, on the first run with that table's walk turned on, an edge whose
-hash another record's edge shares loses the hash and holds nothing, so
-the walks above fetch it again; `sync_scope_state` records that it ran
-(`garmin:shared_hash_repair:<table>`). Once only, because two
-activities may share a file for real, and fetching those every run
-would get the same bytes back.
+**One repair of old stores.** A store from an early build can have one
+file's hash on many records' edges. Once per table, on the first run
+with that table's walk turned on, an edge that shares its hash with
+another loses it, and the walks above fetch that file again;
+`garmin_kept_values` records that it ran (`shared_hash_repair:<table>`).
+Once only, because two activities may share a file for real.
 
-Inside the per-day walk, a metric that fails ten days in a row is
-abandoned for the run rather than paid for once per day of history: a
-`phase:daily` row says so, the other metrics still run, and the run
-counts as cut short (its `listing:` and `phase:` rows add to the last
-run's rather than replacing them). The days it did not reach have no
-row, so the next run asks for them.
+**`garmin_kept_values` is not `sync_scope_state`**, whose rows are all
+deleted when a table of the store is created or recreated
+(`etl/README.md` §"The migration ladder"): an upgrade that added a table
+would move the default window and repair the file edges again.
+
+A metric abandoned after ten failed days in a row (`phase:daily`)
+makes the run count as cut short: its `listing:` and `phase:` rows add
+to the last run's rather than replacing them.
 
 A refused bearer ends the run, and so does a request latchkey will not
 send at all (no credential, or the plugin's hourly token exchange
@@ -234,33 +211,18 @@ against an upstream that has changed since.
 
 ### What makes a record look changed
 
-No field is declared volatile. Two runs a minute apart over the same
-days changed no `garmin_daily` row (only its bookkeeping sidecar), so
-the per-day payloads carry no per-fetch stamp. A device row's
-`lastSyncTimestampGMT` moves as the watch syncs; whether anything else
+Two runs a minute apart over the same days changed no `garmin_daily`
+row (only its bookkeeping sidecar), so the per-day payloads carry no
+per-fetch stamp. Whether anything but a device's `lastSyncTimestampGMT`
 churns has not been measured on an account with a watch.
-
-## What the provider deliberately does not do
-
-- It reads nothing but the account's own data; nothing is ever written
-  to Garmin.
-- No menstrual-cycle, pregnancy, nutrition, lifestyle-logging or golf
-  endpoints, and no per-activity splits, weather or zone breakdowns
-  beyond what the detail record carries. Each is one more entry in
-  `DAILY_METRICS` or `ITEM_KINDS` when somebody wants it.
-- The FIT files and the minute-by-minute series are mirrored but not
-  rendered; what is, is in
-  [`../garmin_render/TRANSLATE.md`](../garmin_render/TRANSLATE.md).
-- `garmin.cn` accounts are reachable (`login --domain garmin.cn`, and
-  the token records its domain) but untested.
 
 ## Known gaps
 
-- **Request volume on the first run.** Twenty metrics × every day since
-  `since` is ~7,300 requests a year; three years of history is a
-  long first sync. Trim `api.metrics` or start with a nearer `since`
-  and widen it later. Garmin's rate limits are not documented; the
-  shared transport backs off on 429 and gives up on the usual budget.
+The endpoints the page lists as not mirrored are each one more entry in
+`DAILY_METRICS` or `ITEM_KINDS` when somebody wants them.
+
+- **Rate limits.** Garmin's are not documented; the shared transport
+  backs off on 429 and gives up on the usual budget.
 - **The workout and goal paging is verified only in playback.** Both
   endpoints take `start`/`limit` (the reference clients page them
   that way), but whether `start` is a 0-based offset, and what a page
@@ -276,17 +238,11 @@ churns has not been measured on an account with a watch.
   from a start date only, so an earlier `since` re-lists everything
   from the new start, not only the stretch that was added. It costs
   listing pages, not details or files.
-- **A store from an earlier build** opens on the migration ladder
-  (`schema_raw::LADDER`). One that kept the held version in a column of
-  the row (`fetched_on`, `listing_hash`) has it carried into the
-  sidecar as it was: a detail or file at its listing version is not
-  fetched again; a day fetched on the day it settled is not either,
-  and one fetched later is fetched once more, since the rung cannot
-  know `refresh_days`. A FIT the earlier build found unreadable is
-  fetched once more too: that build stamped no fetch on it, and held
-  now means a fetch landed. One from before those columns holds
-  nothing, and the next run fetches every day of the window and every
-  detail again, once.
+- **An upgraded store may fetch once more.** The migration ladder
+  (`schema_raw::LADDER`) carries a held version over where the old row
+  had one. A day fetched after the day it settled and a FIT that could
+  not be read are fetched once more; a store from before held versions
+  fetches every day of the window and every detail again.
 - **Verified against one live account, but a thin one.**
   Every endpoint answered with the shape the reference code predicts,
   and the weigh-in columns were checked against real manual entries
@@ -301,23 +257,3 @@ churns has not been measured on an account with a watch.
   with `{"invalidReason": …}` (stored as-is, since it is an answer);
   the wellness bundle answers 404. The rest answer a full object with
   null fields, which is also stored as-is.
-
-## How to inspect the result
-
-```sh
-bazelisk build //third-party/doltlite:doltlite
-dl=bazel-bin/third-party/doltlite/doltlite
-db=<data_root>/garmin/ingest/entities.doltlite_db
-
-$dl -readonly $db "SELECT metric, COUNT(*), SUM(json(payload) <> 'null') FROM garmin_daily GROUP BY metric;"
-$dl -readonly $db "SELECT calendar_date, weight_g/1000.0 AS kg, source_type FROM garmin_weigh_ins ORDER BY timestamp_gmt DESC LIMIT 10;"
-$dl -readonly $db "SELECT activity_type, COUNT(*) FROM garmin_activities GROUP BY 1;"
-$dl -readonly $db "SELECT scope, lo, hi FROM coverage;"
-$dl -readonly $db "SELECT d.metric, MIN(d.calendar_date), MAX(d.calendar_date), MAX(b.held_version) FROM garmin_daily d JOIN garmin_daily_bookkeeping b ON b.id = d.id GROUP BY d.metric;"
-$dl -readonly $db "SELECT a.id FROM garmin_activities a LEFT JOIN garmin_activity_details_bookkeeping d ON d.id = a.id WHERE d.held_version IS NOT a.listing_hash;"
-$dl -readonly $db "SELECT json_extract(json(payload), '$.sleepScores.overall.value') FROM garmin_daily WHERE metric = 'sleep' AND calendar_date = '2026-09-13';"
-```
-
-Stock `sqlite3` cannot open the file;
-[`docs/dev/doltlite.md`](/docs/dev/doltlite.md#getting-the-data-out-export-to-plain-sqlite)
-has the one-pipe export.

@@ -4,8 +4,12 @@ A backup of a Google account's Docs, Sheets and Slides. The store keeps
 each file in Google's own native form at every version a run saw. Beside
 it are the file's comments, its revision list and the images it shows,
 and, when the config asks, an export LibreOffice can open (`exports`,
-`revision_exports`, both off by default). The Docs render to markdown
-([`../google_drive_render/TRANSLATE.md`](../google_drive_render/TRANSLATE.md)).
+`revision_exports`, both off by default). How to sign in, what is left
+out, and each table's columns are on the source's page,
+[`docs/user/sources/google_drive.md`](../../../../../docs/user/sources/google_drive.md)
+(`datalib-step help google_drive`); this file is how the download works.
+What becomes of the rows is in
+[`../google_drive_render/TRANSLATE.md`](../google_drive_render/TRANSLATE.md).
 Why it is shaped this way, what Google offers and what is still to come:
 [`docs/dev/plans/google_drive.md`](../../../../../docs/dev/plans/google_drive.md).
 
@@ -23,22 +27,59 @@ signed in as the same account:
 
 Image links in the native JSON (`docs.google.com/*-images-rt/…`) are
 signed by Google for about 30 minutes and go out as plain `curl`
-(`api::req_image`). Google signs them afresh on every read, so they are
+(`api::req_signed`). Google signs them afresh on every read, so they are
 taken out of the JSON that is stored (`shape::take_image_links`). The
 image bytes, which do not change, are stored by where each link was.
+An image larger than one plain request takes (1 GiB) is left out: its
+part has no bytes, the rest of the capture is kept, and the file has an
+`over_size_limit` warning. So is an image whose link is not https on
+`docs.google.com` or `googleusercontent.com`, written exactly as it
+parses (`datalib_etl_web::google::is_google_image_link`): it is never
+asked for, and its warning is `deliberate_loss`, rule
+`google_hosts_only`, naming the link's scheme, host and path. Each
+cause is one `nulled` row on `files:<id>` (`LeftOut`), with the image's
+JSON pointer as its `path`; images left out for one cause fold into
+that row (`datalib_problems::one_per_id`).
 
 A refusal from one service (latchkey has no sign-in for it, the token
 lacks a scope, or the API is off for the OAuth project) ends that kind
 only. The others still run, and the refused kind is a `phase:` problem
-naming the service to sign in to again. Each kind therefore drains on
-its own, and the kinds drain side by side.
+naming the service to sign in to again. Each kind's owed files are
+therefore fetched by an `owed::drain` loop of their own, and the kinds'
+loops run at the same time.
 
 ## What one run does
 
 1. **List.** `files.list` over the configured kinds, not trashed, shared
    drives included, 1,000 a page (`api::list_url`). With `file_ids` set,
    one `files.get` per named file instead; a missing one is a config
-   problem (`file_ids:<id>`).
+   problem (`config:file_ids:<id>`).
+   Then where the files sit (`list_places`):
+   - every folder not trashed, whoever owns it and whatever the config
+     names, 1,000 a page, with only `id, name, parents, driveId`
+     (`api::folders_url`);
+   - My Drive's root, which no listing names (`files/root`);
+   - the shared drives, by `drives.list`. A shared drive's root folder
+     has the drive's id, so that is the parent its top folders name;
+   - every shortcut not trashed, 1,000 a page, with only `id, parents,
+     shortcutDetails(targetId)` (`api::shortcuts_url`). Since September
+     2020 Drive puts a file in one folder only, and a shortcut is how a
+     person keeps it in a second. Drive cannot be asked for only the
+     shortcuts to Docs, Sheets and decks, so shortcuts to folders and to
+     other files come too, and are counted and kept nowhere. The others
+     are kept on the `file_parents` row of the file they point at
+     (`shape::shortcuts_by_target`), so a shortcut deleted upstream is
+     gone from it on the next run. A shortcut listing cut short would
+     take files out of the folders its missing pages put them in, so
+     that run writes no `file_parents` row at all, and says so in a
+     `listing:shortcuts` problem.
+
+   All three, and each listed file's `parents`, are upserted in one
+   transaction every run (`db::store_places`). The listing is the
+   content, so nothing is owed: an unchanged folder is a no-op write, a
+   rename or a move lands on the next run, and a listing that fails
+   partway keeps what came, with a `listing:folders` or `listing:drives`
+   problem.
 2. **Owe.** A file is owed when `files_bookkeeping.held_version` is not
    the `version` the listing names (`owed::owed`). Drive's `version`
    goes up on every change to the file.
@@ -50,12 +91,15 @@ its own, and the kinds drain side by side.
    - the revision list, paged, unless the account may only comment
      (`capabilities.canReadRevisions = false`), when Drive lists none.
      It is listed twice, and every revision either listing named is
-     kept: Drive's first listing after a quiet spell can leave out the
-     oldest revision. A file whose two listings disagreed is logged and
-     counted in `revision_listings_disagreed`;
+     kept: Drive leaves a file's first revision out of some listings.
+     Both can miss it, and a later capture then adds it. A file whose
+     two listings disagreed is logged and counted in
+     `revision_listings_disagreed`;
    - the comments, paged, with `includeDeleted=true`;
-   - the native JSON, gzipped, as Google sent it less its image links,
-     which go in the capture's sidecar (`volatile_payload`). A Doc comes
+   - the native JSON, gzipped, as Google sent it less its image links
+     and its `revisionId`, which go in the capture's sidecar
+     (`volatile_payload`): both can differ between two reads of an
+     unedited file. A Doc comes
      with its suggestions inline, unless the account may only view it
      (`capabilities.canComment = false`): the Docs API refuses a
      viewer's suggestions with a 403, so that Doc is asked for in
@@ -68,12 +112,9 @@ its own, and the kinds drain side by side.
      JSON naming the same `revisionId`, is not fetched again: the new capture's
      part names the held blob, and the run counts it in `images_held`.
      Google signs each link afresh on every read, so only the revision
-     can say the image is unchanged. Drive moves a file's `version`
-     with nothing in it edited: in one sync of a real account, 5 of the
-     6 files owed were shared with it and came back byte-identical,
-     and fetching the 152 images of the three decks among them took
-     most of the run's minute. Sheets have no `revisionId`, so a
-     Sheet's images are always fetched;
+     can say the image is unchanged; when Google names the same revision
+     another way, the images are fetched again. Sheets have no
+     `revisionId`, so a Sheet's images are always fetched;
    - one export per format `exports` names for the file's kind: a list
      for every kind, `[]` for none, or a table per kind. None is asked
      for when the owner has turned off download for those who may not
@@ -81,10 +122,8 @@ its own, and the kinds drain side by side.
      export of that file (`cannotExportFile`).
 
    Each part's bytes go into the CAS as soon as they arrive, and the
-   capture keeps only their hashes (`Captures::stash`). A file's images
-   can run to hundreds of MB (one Doc's came to 334 MB in 122 images).
-   Held until the capture was written, they took a download of four such
-   Docs to 1.3 GB.
+   capture keeps only their hashes (`Captures::stash`), since one Doc's
+   images can run to hundreds of MB.
 
    A capture's rows are written whole, in one transaction, or not at
    all. If any request fails, the file stays owed with the error on its
@@ -105,23 +144,20 @@ its own, and the kinds drain side by side.
      latchkey signs (≥ 3.19.2) and Drive answers with a `307`;
    - the `Location` it names, a signed `googleusercontent.com` download,
      fetched plain so the credential never follows it to another host
-     (`api::get_revision_export`).
+     (`api::get_revision_export`). A `Location` that is not https on
+     `googleusercontent.com` fails the export rather than being fetched.
+     A download past the 1 GiB cap is kept as an edge with no bytes and
+     a warning, and not asked for again.
 
    A `404` means Drive no longer has that revision's content: the edge
    is kept with no bytes and a warning, and not asked for again. A
-   deck's revisions are never fetched: its export link ignores
-   `revision=` and exports the deck as it is now. Measured on one deck,
-   revision 1 and the newest exported identical ODP, PPTX and PDF.
-   Docs and Sheets honour it: three revisions of a Doc and three of a
-   Sheet each came back different.
+   deck's export link ignores `revision=`; Docs' and Sheets' honour it.
 
-Each run leaves a row in `sync_runs`: its config, its summary (`listed`, `owed`, `captured`, …) and what it changed in each table.
+**A second run** with nothing edited costs the listings alone, which
+the page counts.
 
-**A second run** with nothing edited costs the listing alone: one request
-per 1,000 files. Measured on 2026-10-21, on 4 real files (a Doc, a
-Sheet, a deck and a Doc shared with the account): the first run made 4
-captures with 4 exports and 17 images in 58 s, and the second run owed
-nothing.
+The shortcut listing was checked on a real account. A shortcut kept
+inside a shared drive was not tried.
 
 **Why nothing is re-fetched for a version already held.** An export is
 not byte-stable: two exports of one version differ in their zip
@@ -133,30 +169,13 @@ request but the held images included.
 
 ## The store
 
-`entities.doltlite_db`, beside the CAS `blobs.sqlite`. Every key is
-Drive's:
-
-| table | key | holds |
-|---|---|---|
-| `files` | file id | the listing entry, as of the newest capture. `permissionIds`, `permissions`, `owners`, `parents` and `spaces` are sorted (`shape::order_file_entry`); `thumbnailLink` and every `photoLink` go to the sidecar's `volatile_payload` |
-| `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
-| `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
-| `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime`, the native JSON's own `revisionId` (Docs and Slides), and the newest Drive revision listed |
-| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native.json.gz`, `export.<ext>`, `image:<JSON pointer>` |
-| `revision_exports` | `{file}#{revision}#export.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has |
-
-Every table has its `_bookkeeping` sidecar. `files_bookkeeping.held_version`
-is the one held version in the store.
-
-**What is never deleted.**
-- **Files.** A file that leaves the listing (trashed, unshared, deleted)
-  keeps everything it had.
-- **Revisions and comments** are upserted on each capture, so one Google
-  later merges away or drops stays.
-- **Captures** are append-only.
-
-The history of a file is its `captures` rows, never this store's commit
-log.
+Every key is Drive's, and every table has its `_bookkeeping` sidecar.
+A file entry's lists are sorted by `shape::order_file_entry`, since
+Drive gives them in no fixed order. `file_parents` exists because
+`files` holds the entry as of the newest capture, and a move is not
+worth a capture. Revisions and comments are upserted on each capture,
+and captures are append-only, so the history of a file is its
+`captures` rows, never this store's commit log.
 
 **Why the native JSON is in the CAS** and not a JSONB payload:
 - doltlite stores a large value whole, so a one-cell edit to a 5 MB
@@ -165,56 +184,7 @@ log.
 - the gzip header carries no time, so an unchanged file packs to the
   same blob, and the CAS stores it once.
 
-**What it costs.** Measured on the 4 files above:
-- the CAS held 24 MB: 14.6 MB of ODF exports, 8 MB of images and
-  1.6 MB of native JSON;
-- `entities.doltlite_db` was 0.4 MB.
-
-The exports are big because Google embeds the document's fonts in each.
-
-## What it does not do
-
-- **No native JSON before the first sync.** Google's native APIs read
-  only the current version, so a version from before the first sync is
-  kept only as its export, and a deck's not at all.
-- **No delta listing.** Drive's `changes` API is not used; the whole
-  listing is read every run.
-- **Only native files.** Other Drive files (PDFs, images, uploaded
-  Office files) are not listed.
-- **Only Docs render.** Sheets and Slides stay in the raw store.
-- **No Add source form.** A config entry is written by hand
-  (`docs/user/config_examples/all_sources.toml`).
-- **A capture can be newer than its version.** It is keyed by the
-  `version` the listing named. If the file was edited while it was being
-  fetched, the content is newer, and the next listing captures it again
-  under its new version.
-
-## Inspecting a store
-
-Stock `sqlite3` cannot open a `.doltlite_db`; use the doltlite shell
-(`bazelisk build //third-party/doltlite:doltlite`), or turn the store
-into plain SQLite:
-`datalib-doltlite -readonly entities.doltlite_db .dump | sqlite3 out.sqlite`.
-
-```sh
-DL=bazel-bin/third-party/doltlite/doltlite
-# Each file's versions, newest first, and what each capture holds
-$DL -readonly entities.doltlite_db "
-  SELECT c.file_id, c.version, c.modified_time,
-         (SELECT group_concat(p.part, ' ') FROM capture_parts p
-           WHERE p.capture_id = c.id AND p.part NOT LIKE 'image:%') AS parts
-  FROM captures c ORDER BY c.file_id, CAST(c.version AS INTEGER) DESC"
-# Files by kind and name
-$DL -readonly entities.doltlite_db "
-  SELECT payload->>'\$.mimeType', payload->>'\$.name' FROM files ORDER BY 1, 2"
-# Open comment threads
-$DL -readonly entities.doltlite_db "
-  SELECT file_id, payload->>'\$.content' FROM comments
-  WHERE payload->>'\$.resolved' = 0 AND payload->>'\$.deleted' = 0"
-# Pull one version's native JSON out of the CAS
-sqlite3 blobs.sqlite "SELECT writefile('native.json.gz', bytes) FROM cas_objects
-  WHERE blake3 = '<blake3 from capture_parts>'" && gunzip native.json.gz
-```
+## Tests
 
 The hermetic tests are `//datalib/backend/etl/providers/google_drive:google_drive_tests`,
 on a TNG tape (`tests/google_drive_tests/tape.rs`). The TNG fixture

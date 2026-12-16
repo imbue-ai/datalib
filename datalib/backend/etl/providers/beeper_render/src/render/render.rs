@@ -1,46 +1,29 @@
 //! Beeper's render stage: normalize, then hand off to `chat-common`.
 //!
-//! Everything about *how* a Beeper message looks now lives in
-//! `datalib_etl_chat_common`. What is left here is the stage plumbing —
-//! loading each bucket's attachment bytes out of the blob CAS a batch at
-//! a time, and
-//! running one pass per bridged network, because the `grid_rows`
-//! taxonomy and the `source_label` are per-network.
+//! Everything about *how* a Beeper message looks is in
+//! `datalib_etl_chat_common`. What is here is the stage plumbing: it
+//! loads each render unit's attachment bytes out of the blob CAS a batch
+//! at a time, and calls chat-common once per bridged network, because
+//! the `datalib_nodes` taxonomy and the `source_label` are per-network.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use datalib_contact_schema::is_drawable_photo;
 use datalib_etl::blob_cas::{self, BlobBundle};
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::render::{Buckets, ChatRenderer};
+use datalib_etl_chat_common::render::{ChatRenderer, RenderUnits};
 use datalib_etl_chat_common::NormalizedChat;
-use datalib_etl_render::grid_index::RenderedMarkdown;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::pages::batches;
-use datalib_etl_render::photo;
 
-use super::normalize::{bundle_key, to_networks, Avatars};
-use super::parse::{DocBucket, ParsedBeeper};
+use super::normalize::{bundle_key, to_networks, Unrendered};
+use super::parse::{DocRenderUnit, ParsedBeeper};
 
-/// Bump when Beeper's own contribution to the rendered output changes.
-/// The shared layout has its own number — see
-/// `datalib_etl_chat_common::LAYOUT_VERSION`.
-/// v3: ids are minted through `datalib_id` under the configured source,
-///     every row carries its backpointer, and an event's id carries its
-///     `timestamp_ms` in its leading bits (`datalib_id`'s v8 layout).
-///     The raw store keys rooms, users and events by their Matrix ids,
-///     so an existing root resets and downloads again; every uuid
-///     moved, `chat_uuid` among them.
-/// v5: rendered from the mirrored `index.db` tables; a Slack room links
-///     to its channel.
-/// v6: people are written by their handles and are source contacts,
-///     with their avatars; a chat with no name is called by its people.
-/// v7: an avatar is linked where the blob store holds it.
-/// v8: the account's own person is marked as the account, so search
-///     reads their handles as `me`.
-pub const RENDER_VERSION: u32 = 8;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 15;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
@@ -48,19 +31,19 @@ pub struct RenderSummary {
     pub docs_rendered: usize,
     pub blobs_materialized: usize,
     /// Every room rendered, with what it read — what the processor
-    /// declares through `RenderCtx::declare_bucket`.
-    pub buckets: Buckets,
+    /// declares through `RenderCtx::declare_render_unit`.
+    pub render_units: RenderUnits,
+    pub unrendered: Vec<Unrendered>,
 }
 
-/// Entry point. Renders every `(room, period)` bucket the parser
+/// Entry point. Renders every room the parser
 /// produced, calling `on_doc_complete` once per document, its
 /// attachment bytes read a batch of at most `blob_bytes` at a time.
 pub fn render_all(
     parsed: &ParsedBeeper,
-    out_dir: &Path,
     source_id: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     raw_db_path: &Path,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
@@ -69,8 +52,8 @@ pub fn render_all(
         .with_context(|| format!("open the blob store beside {}", raw_db_path.display()))?;
     let rendered = render_open(
         parsed,
-        out_dir,
         source_id,
+        &blob_cas::step_of_store(raw_db_path),
         progress,
         on_doc_complete,
         cas.as_ref(),
@@ -86,29 +69,27 @@ pub fn render_all(
 
 fn render_open(
     parsed: &ParsedBeeper,
-    out_dir: &Path,
     source_id: &str,
+    blob_step: &str,
     progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedMarkdown) -> Result<()>,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
     cas: Option<&blob_cas::BlobCas>,
     blob_bytes: u64,
 ) -> Result<RenderSummary> {
-    let avatars = match cas {
-        Some(cas) => block_on(load_avatars(parsed, cas))?,
-        None => Avatars::new(),
-    };
-    let docs: HashMap<String, &DocBucket> =
+    let docs: HashMap<String, &DocRenderUnit> =
         parsed.docs.iter().map(|d| (bundle_key(d), d)).collect();
     let mut summary = RenderSummary {
         docs_total: parsed.docs.len(),
         ..Default::default()
     };
     let empty = BlobBundle::default();
-    for network in to_networks(parsed, source_id, &avatars) {
+    let (networks, unrendered) = to_networks(parsed, source_id);
+    summary.unrendered = unrendered;
+    for network in networks {
         let mut renderer = ChatRenderer::new(
             &network.profile,
-            out_dir,
             source_id,
+            blob_step,
             network.chats.len(),
             progress,
             &mut *on_doc_complete,
@@ -132,13 +113,13 @@ fn render_open(
         }
         let s = renderer.finish();
         summary.docs_rendered += s.docs_rendered;
-        summary.buckets.extend(s.buckets);
+        summary.render_units.extend(s.render_units);
     }
     Ok(summary)
 }
 
-/// The bytes a bucket's attachments take, as the parse found them.
-fn blob_bytes_of(doc: &DocBucket) -> u64 {
+/// The bytes a render unit's attachments take, as the parse found them.
+fn blob_bytes_of(doc: &DocRenderUnit) -> u64 {
     doc.messages
         .iter()
         .flat_map(|m| &m.blobs)
@@ -147,7 +128,7 @@ fn blob_bytes_of(doc: &DocBucket) -> u64 {
         .sum()
 }
 
-/// Each bucket's attachment bytes, keyed the way `chat-common` looks
+/// Each render unit's attachment bytes, keyed the way `chat-common` looks
 /// them up.
 ///
 /// Beeper's parse resolves a blob's `blake3` but not its bytes, so this
@@ -155,7 +136,7 @@ fn blob_bytes_of(doc: &DocBucket) -> u64 {
 /// `ref_id`: it is what the normalized attachment carries, and what the
 /// bundle is keyed on.
 async fn load_bundles<'d>(
-    docs: impl Iterator<Item = &'d DocBucket>,
+    docs: impl Iterator<Item = &'d DocRenderUnit>,
     cas: &blob_cas::BlobCas,
 ) -> Result<HashMap<String, BlobBundle>> {
     let mut out: HashMap<String, BlobBundle> = HashMap::new();
@@ -181,27 +162,6 @@ async fn load_bundles<'d>(
     Ok(out)
 }
 
-/// Every loaded person's avatar the blob store holds as an image: the
-/// type is the store's, which the download took from the bytes, since
-/// the app caches avatars under names with no extension.
-async fn load_avatars(parsed: &ParsedBeeper, cas: &blob_cas::BlobCas) -> Result<Avatars> {
-    let mut wanted: Vec<&str> = parsed
-        .people
-        .values()
-        .flatten()
-        .filter_map(|p| p.avatar.as_deref())
-        .collect();
-    wanted.sort_unstable();
-    wanted.dedup();
-    Ok(cas
-        .describe_many(&wanted)
-        .await?
-        .into_iter()
-        .filter(|(_, held)| held.content_type.as_deref().is_some_and(is_drawable_photo))
-        .map(|(hash, held)| (hash, photo::stored(cas.step(), &held)))
-        .collect())
-}
-
-fn block_on<F: std::future::Future>(f: F) -> F::Output {
+pub(crate) fn block_on<F: std::future::Future>(f: F) -> F::Output {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }

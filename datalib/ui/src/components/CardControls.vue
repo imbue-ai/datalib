@@ -1,13 +1,10 @@
 <script setup lang="ts">
-// The common controls every card carries in its chrome bar, regardless
-// of layout: the agent hand-off button (🤖, only on cards backed by a
-// user component), the help popup (?), a link to open the card alone
-// (↗), and the close button (✕). All are pure functions of the card's
-// source and its CardCtx. Close goes through ctx.host.close() — the
-// host command built for exactly this — so nothing here knows the
-// layout.
+// The controls a card carries in the bar above it: the agent hand-off
+// button (🤖, only on cards backed by a user component), the help popup
+// (?), and, where the card can be closed on its own, the close button
+// (✕). All are pure functions of the card's source and its CardCtx.
+// Close goes through ctx.host.close(), so nothing here knows the layout.
 import { computed, ref, watch } from "vue";
-import { encodeColumns } from "@/router/columns";
 import { modifyComponentWithAgent } from "@/handoff";
 import { ensureFrontend, frontendManifest } from "@/cards/frontendRegistry";
 import { cardHelp } from "@/cards/help";
@@ -16,9 +13,8 @@ import type { CardCtx } from "@/cards/types";
 const props = defineProps<{
   source: string;
   ctx: CardCtx;
-  // Drawn in a tab's sidebar row, which has its own pop-out and close:
-  // only the hand-off and the help, then.
-  sidebar?: boolean;
+  // Whether the card can be closed on its own: the pane beside the view.
+  closable?: boolean;
 }>();
 
 // ---- agent hand-off (🤖) ----
@@ -39,12 +35,6 @@ function handOff() {
   if (!aliasName.value) return;
   modifyComponentWithAgent(aliasName.value, props.source, props.ctx.initialState);
 }
-
-// Standalone view: a URL naming just this card at its current state,
-// which a new window opens as a tab of its own.
-const aloneHref = computed(() =>
-  encodeColumns([{ code: props.source, state: props.ctx.initialState }]),
-);
 
 // ---- help (?) ----
 //
@@ -94,17 +84,8 @@ watch(helpOpen, (open) => {
       </div>
     </div>
   </Teleport>
-  <a
-    v-if="!sidebar && source.trim() !== ''"
-    class="card-control card-control--alone"
-    :href="aloneHref"
-    target="_blank"
-    rel="noopener"
-    title="open this card alone, in a new tab or window"
-    >↗</a
-  >
   <button
-    v-if="!sidebar"
+    v-if="closable"
     class="card-control card-control--close"
     title="close card"
     @click="ctx.host.close()"

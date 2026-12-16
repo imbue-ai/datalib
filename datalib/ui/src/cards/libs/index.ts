@@ -15,7 +15,7 @@ import { logView } from "./logView";
 import { logLineView } from "./logLineView";
 import { historyView } from "./historyView";
 import { umapView } from "./umapView";
-import { syncDashboardView } from "./syncDashboardView";
+import { placesView } from "./placesView";
 import { sourceView } from "./sourceView";
 import {
   latestActivityView,
@@ -23,13 +23,18 @@ import {
   needsYouView,
   sourcesOverviewView,
   syncStatusView,
+  dashboardView,
 } from "./dashboardSections";
 import { personView } from "./personView";
 import { contactsView } from "./contactsView";
+import { annotationsView } from "./annotationsView";
 import { timeSeriesView } from "./timeSeriesView";
+import { libraryTreeView } from "./libraryTreeView";
+import { nodeView } from "./nodeView";
 
 // The names in scope when card source is evaluated (cardSource.ts).
 export const viewLibs: ViewLibs = {
+  dashboardView,
   syncStatusView,
   needsYouView,
   libraryView,
@@ -52,9 +57,12 @@ export const viewLibs: ViewLibs = {
   logLineView,
   historyView,
   umapView,
-  syncDashboardView,
+  placesView,
   sourceView,
   personView,
   contactsView,
+  annotationsView,
   timeSeriesView,
+  libraryTreeView,
+  nodeView,
 };

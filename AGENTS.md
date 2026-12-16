@@ -1,850 +1,547 @@
-# datalib — agent runbook
+# Datalib — agent runbook
 
-Quick references for AI/human contributors working **on the datalib
-codebase**: where the docs are, how the repo is laid out, and the
-conventions that aren't obvious from the code. If you are an agent
-*using* datalib (running syncs, querying a user's mirror, writing a
-custom step), start with [`agent_user.md`](docs/agent_user.md) instead.
+For AI and human contributors working **on the Datalib codebase**: where
+things are, and the rules that aren't obvious from the code. An agent
+*using* Datalib (running syncs, querying a mirror, writing a custom step)
+starts with [`agent_user.md`](docs/agent_user.md) instead.
+
+Every agent loads this whole file, so it holds rules and pointers only.
+An explanation goes in the doc or the file header of the thing it
+explains.
+
+## Four layers
+
+| layer | what it is | where it is described |
+|---|---|---|
+| **Raw** | what a source's ingest keeps of upstream, as upstream sent it | [`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md), each source's page in [`docs/user/sources/`](docs/user/sources/) (its tables) and `INGEST.md` (how the download works) |
+| **Indexed** | every thing as a node in one tree, with its edges and search terms | [`datalib_nodes.md`](docs/dev/datalib_nodes.md), [`search.md`](docs/dev/search.md) |
+| **Rendered** | how one document reads to a person | [`data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md), each provider's `TRANSLATE.md` |
+| **Applets** | programs that read the others and serve an app | [`applets.md`](docs/dev/applets.md), [`contacts.md`](docs/dev/contacts.md) |
+
+**A doc, a comment or a crate in one layer says nothing about the ones
+that read it.** An `INGEST.md` says what the data is, not how it is
+drawn; a render doc doesn't say which applet serves the page.
+
+**Don't write that data has to be rendered before it can be indexed,
+searched or shown.** Today the index and the document view read a copy
+the render step wrote. We want to read the raw data directly where we
+can, so nothing new should depend on that copy.
+
+## Names and places: the web's links, the file system's tree
+
+Everything has an address, a `datalib:` link
+([`uri/README.md`](datalib/backend/uri/README.md)), and everything sits
+in one tree, the Library, where a person makes folders and keeps links
+([`home/README.md`](datalib/backend/home/README.md)). Give a new thing a
+`datalib:` name and a place in that tree. Don't build a second way (a
+bookmark list, a tag store, another hierarchy).
 
 ## Doc map
 
-Where to start for each area. Only the docs directly under `docs/dev/`
-and the READMEs beside the code describe the tree as it is; those are
-what this map lists. Three directories hold records instead, and each
-file there opens with a banner saying what it is and how current:
+Where to start on an area. "Read X before touching Y" goes in Y's
+header, not here.
 
-- [`docs/dev/plans/`](docs/dev/plans/) — intended work, some of it
-  partly built. `head -n 8 docs/dev/plans/*.md` reads every banner.
-  A plan under review may live in a Claude Doc that people comment
-  on. The doc is then the source of truth, and its file here is a
-  mirror whose banner links the doc: change the doc, then export the
-  tab over the file, never the file alone.
-- [`docs/dev/plans/completed/`](docs/dev/plans/completed/) — landed
-  plans, kept as the record of what was decided. A landed plan moves
-  here, or is rewritten as reference under `docs/dev/` if someone would
-  read it to learn how the system works; when it stops being worth
-  keeping, **delete it** — git has it.
-- [`docs/dev/audits/`](docs/dev/audits/) — dated reads of the tree
-  against the rules, with what was fixed and what is still open.
+| area | start with |
+|---|---|
+| the runner: graph, staleness, versions, upgrades | [`dag/README.md`](datalib/backend/dag/README.md) |
+| a custom step; a package; the config | [`step_protocol.md`](docs/dev/step_protocol.md), [`packages.md`](docs/dev/packages.md), [`config_model.md`](docs/dev/config_model.md) |
+| opening, writing or migrating a store | [`etl/README.md`](datalib/backend/etl/README.md), [`store_meta/README.md`](datalib/backend/store_meta/README.md), [`doltlite.md`](docs/dev/doltlite.md) |
+| which store lives where, and its one writer | [`app_stores.md`](docs/dev/app_stores.md) |
+| a new source | [`data_architecture_ingestion_practices.md`](docs/dev/data_architecture_ingestion_practices.md), [`wizard_design.md`](docs/dev/wizard_design.md) |
+| signing in to a web source | [`latchkey.md`](docs/dev/latchkey.md) |
+| minting a uuid (before any `*_uuid` recipe) | [`entity_ids.md`](docs/dev/entity_ids.md) |
+| search; embedding off the machine | [`search.md`](docs/dev/search.md), [`embed_on_modal.md`](docs/dev/embed_on_modal.md) |
+| a person; what a person says about a thing | [`contacts.md`](docs/dev/contacts.md), [`annotations/README.md`](datalib/backend/annotations/README.md) |
+| numbers over time | [`time_series.md`](docs/dev/time_series.md) |
+| the UI: cards, chips | [`cards.md`](docs/dev/cards.md), [`chips.md`](docs/dev/chips.md) |
+| how a message looks | [`chat-common/README.md`](datalib/backend/etl/chat-common/README.md) |
+| logs and log endpoints | [`logging.md`](docs/dev/logging.md) |
+| building from source; tests; CI; releases | [`first_time_dev.md`](docs/dev/first_time_dev.md), [`testing.md`](docs/dev/testing.md), [`ci.md`](docs/dev/ci.md), [`release_steps.md`](docs/dev/release_steps.md) |
+| test data | [`tests/fixtures/README.md`](tests/fixtures/README.md) |
+| a secret, a release job, a safety check | [`security_posture.md`](docs/dev/security_posture.md) |
+| how code is shaped; how to audit docs and code | [`style.md`](docs/dev/style.md) |
+| a doc `datalib-step help` prints | [`agent_docs/README.md`](datalib/backend/agent_docs/README.md) |
 
-**Don't add a plan, a completed plan or an audit to this map**, and
-don't add a line for a new reference doc unless it is where someone
-starts on an area. "Read X before touching Y" goes in Y's header, where
-the person touching Y will see it. A list every PR appends to is a
-merge conflict waiting to happen.
+The rest: `ls docs/dev docs/user`, and the README beside the code.
 
-**Pipeline / sync engine**
+Two directories hold records, not reference, and each file opens with
+a banner saying how current it is:
 
-- [`datalib/backend/dag/README.md`](datalib/backend/dag/README.md) — the runner's rules: graph, staleness, versions, diagnostics, locks, progress. **Start here.**
-- [`docs/dev/step_protocol.md`](docs/dev/step_protocol.md) — how to write a custom step command; `datalib-step` is the reference implementation.
-- [`docs/dev/packages.md`](docs/dev/packages.md) — packages: custom steps and applets published at a URL, added to a library and pinned in its config.
-- [`docs/dev/config_model.md`](docs/dev/config_model.md) — what a config is made of: groups, steps as `(group, function)`, ingest methods and their reach, the fan-ins' `inputs`. [`configs/dag_example.toml`](configs/dag_example.toml) is a complete, commented one.
-- [`docs/dev/logging.md`](docs/dev/logging.md) — the one log store, who writes it, how to add a line from each writer and how to read it. Read before adding a `tracing` line, a UI event or a log endpoint.
-
-**Data architecture**
-
-- [`datalib/backend/etl/README.md`](datalib/backend/etl/README.md) — the shared ingest machinery: keys, sidecars, volatile fields, **the doltlite pool rules**, schema changes and the migration ladder, the blob CAS. Read before opening any store.
-- [`datalib/backend/etl/macros/README.md`](datalib/backend/etl/macros/README.md) — the four table derives.
-- [`docs/dev/data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md), [`…_practices.md`](docs/dev/data_architecture_ingestion_practices.md) — download: principles, then how to build a provider. A provider's own quirks are in the `INGEST.md` beside its code, where it has one.
-- [`docs/dev/data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md) — render: projection to `GridRow` + markdown, incrementality.
-- [`docs/dev/latchkey.md`](docs/dev/latchkey.md) — how a web source signs in: the three kinds of latchkey service, who names an account, the keychain, the gateway. Read before touching a sign-in.
-- [`docs/dev/email_download_modes.md`](docs/dev/email_download_modes.md) — JMAP, Gmail API, mbox.
-- [`docs/dev/grid_rows.md`](docs/dev/grid_rows.md) — the `grid_rows` union table and how to add a column.
-- [`docs/dev/time_series.md`](docs/dev/time_series.md) — numbers over time: a source's time-series store, the chunk encoding, UCUM units, the index that points at the stores. **Start here** for anything about time series.
-- [`docs/dev/contacts.md`](docs/dev/contacts.md) — who a handle is: handles, each source's record of a person (`NormalizedContact`), the contacts app, and the chips that draw them. **Start here** for anything about a person; read before adding a handle kind.
-- [`docs/dev/edges.md`](docs/dev/edges.md), [`docs/dev/entity_ids.md`](docs/dev/entity_ids.md) — cross-document edges; the one rule for minting a uuid (read before any `*_uuid` recipe).
-- [`docs/dev/doltlite.md`](docs/dev/doltlite.md) — what the engine does (branches, locks, reads, diffs, plans, write cost, gc), inspecting `.doltlite_db` files, exporting to plain SQLite; tutorial in [`doltlite_codelab.md`](docs/dev/doltlite_codelab.md).
-- [`docs/dev/app_stores.md`](docs/dev/app_stores.md) — the stores `datalib-http` owns and where every store lives under a data root.
-
-**UI**
-
-- [`docs/dev/cards.md`](docs/dev/cards.md), [`docs/dev/dactal.md`](docs/dev/dactal.md) — the card system and the containers layout that hosts every card; the dactal view bridge.
-- [`docs/dev/chips.md`](docs/dev/chips.md) — a person, a group or a step drawn inline: the link a chip is written as, the resolvers, the clicks. Start here to add a kind of chip or a place that draws them.
-- [`datalib/backend/etl/chat-common/README.md`](datalib/backend/etl/chat-common/README.md) — the one chat layout and the sanitizer allowlist. Read before changing how a message looks.
-- [`docs/dev/wizard_design.md`](docs/dev/wizard_design.md) — how an "Add source" form is put together: what is basic, what is advanced, how each part is worded. Read before adding or changing a catalog entry.
-- [`docs/dev/wizard_file_pickers.md`](docs/dev/wizard_file_pickers.md) — a path field in the source wizard offers a native picker.
-- [`docs/dev/applets.md`](docs/dev/applets.md) — how to write an applet, and the secret every applet requires.
-
-**Dev workflow**
-
-- [`docs/dev/first_time_dev.md`](docs/dev/first_time_dev.md) — build and run from source.
-- [`docs/dev/style.md`](docs/dev/style.md) — how code is shaped: functional core, imperative shell; how to audit the docs and the code for drift and copies.
-- [`docs/dev/testing.md`](docs/dev/testing.md) — the test suites, insta `.update` targets; [`coverage.md`](docs/dev/coverage.md). Writing or fixing a Playwright spec: read its §"Writing a spec that does not flake" first.
-- [`docs/dev/ci.md`](docs/dev/ci.md) — CI, its caches and BuildBuddy, and reading a run.
-- [`docs/dev/release_steps.md`](docs/dev/release_steps.md) — how a release is assembled, and testing its steps from a mac.
-- [`docs/dev/curl_impersonate.md`](docs/dev/curl_impersonate.md), [`runtime_fetch.md`](docs/dev/runtime_fetch.md), [`docker.md`](docs/dev/docker.md) — what ships beside the binaries: the Chrome-impersonating curl, the Node runtime, the container image.
-- [`docs/dev/qmd_behaviour.md`](docs/dev/qmd_behaviour.md), [`qmd_vendored.md`](docs/dev/qmd_vendored.md) — measured facts about qmd; `third-party/qmd` is a reference snapshot, not what we run.
-- [`docs/dev/history.md`](docs/dev/history.md) — facts about the tree git cannot tell you. Add a paragraph when you learn one.
-
-**User-facing**
-
-- [`docs/user/first_time_user.md`](docs/user/first_time_user.md), [`docs/user/getting_your_data.md`](docs/user/getting_your_data.md), [`docs/user/config_examples/`](docs/user/config_examples/).
-- [`docs/user/searching.md`](docs/user/searching.md) — the search's query language, `from:me` and what it covers; compiled into `datalib-step help search`, so a change to the search changes it.
-
-## Keep a forward path for existing data
-
-**A data root that works today should still work after an upgrade.**
-datalib is alpha and we don't promise stable bytes at rest yet, but we
-are aiming to, so treat every existing store and config as something
-the next build has to carry forward. A raw store may hold what upstream
-has since deleted; re-downloading is not a free undo.
-
-When you find a name that lies or a shape that fights you, still fix
-it properly — then bring the existing data along:
-
-- **A raw store whose shape changes** gets a rung on its migration
-  ladder (`datalib/backend/etl/README.md` §"The migration ladder"),
-  which the launch's migrate pass climbs
-  (`datalib/backend/dag/README.md` §"Upgrading a root"). The raw shape
-  every release left is kept in `datalib_step/raw_shapes/`, and a test
-  migrates each one.
-- **A config shape that stops loading** gets a rewrite: in
-  `datalib-http`'s config upgrade when it can be made without asking,
-  otherwise in `datalib-migrate-config` (`docs/dev/config_model.md`
-  §"The retired shapes").
-- **A derived store** (a render store, the grid or qmd index) can be
-  rebuilt from the raw stores; a change that costs a re-render or
-  re-index is fine.
-
-Where no migration can be written, a reset (`datalib-dag --reset
-<step>`) is the last resort; say so, and why, in the commit message.
-Keep a compatibility path, too, where the input comes from a
-**person** rather than from our own code — a filter somebody typed
-into the search bar lives in their fingers and in their saved queries,
-and an alias costs one line.
-
-## A change keeps the docs true
-
-The reference docs — the ones the doc map lists, and the `README.md`,
-`INGEST.md` and `TRANSLATE.md` files beside the code — say what the
-tree does now. **A change that makes one of them wrong fixes it in the
-same change.** A doc carries no "current as of" date and no "the code
-wins" hedge: it is either right or it gets fixed. How to audit them
-against the tree, and the tree for copies:
-[`style.md`](docs/dev/style.md) §"Auditing the tree for drift and
-repetition".
-
-Plans, audits and commit messages are records of the day they were
-written, not of the tree. Before repeating a "we now do X" or "X still
-needs doing" from one of them as current fact, check it:
-
-```sh
-git show --stat <sha>                    # did that commit touch what its message says?
-git log --diff-filter=A -- <path>        # was this file ever actually added?
-grep -rn <thing-said-to-exist> <subtree> # is the thing there at all?
-```
-
-**Test-quality claims are the highest-risk category**, because a false
-one is self-concealing. Treat "now covered by a test" as unverified until
-you have read the assertion — and for a test whose job is to catch a
-silent no-op, until you have watched it fail against the broken behavior.
-
-## Write plainspoken
-
-In docs — and in the few comments you keep — be clear and unhurried,
-explain a term the first time it appears, and don't assume the reader
-already shares your context. Plainspoken means *clear*, not *long*.
-
-## Explain a change by what it does, before and after
-
-**A PR description, a review, or any explanation of a change says what
-was true before, what is true now, and what a person using datalib
-will notice.** Write it for a reader who knows the product but has not
-read the code:
-
-- **Start with the problem as something that could happen**: "an
-  `<img>` in an email made the app re-measure the whole data root",
-  not "closes the GET-walk hole".
-- **Define a word the code uses in a narrow sense** the first time it
-  appears, or write the plain description instead. "Walks the data
-  root" means nothing to a reader until it says "measures the size of
-  every directory under the data root, which takes minutes on a large
-  one".
-- **Give each change a before, an after, and what a person notices.**
-  "Nothing visible" is a valid answer; say it, so the reader knows it
-  was checked. When a route or a flag changes, say what happens to a
-  script or an agent still using the old one.
-
-## Functional core, imperative shell
-
-**Compute a decision as a pure function over values; act on it in a
-thin layer that does nothing else.** What that means here, the
-templates already in the tree, where to split and the one exception:
-[`docs/dev/style.md`](docs/dev/style.md).
-
-## Comments: few, short, and about *why*
-
-**Write the code as if comments did not exist.** A comment is the fallback
-for what you could not say in a name or a shape. Reach for a better name,
-a smaller function, or a named intermediate variable first.
-
-Keep: a **file header** (one to three sentences: what this file is for,
-what belongs here); a **type header** where a struct or trait is not
-self-evident; a **why the code cannot carry** — a non-obvious constraint,
-a workaround for someone else's bug, a trap the next person will fall
-into. State the rule rather than narrating how we arrived at it.
-
-Delete on sight: **function-level doc blocks** (rename or split instead);
-**restatement** (`// increment the counter`); **changelog** ("used to",
-"before #209", "as of 2026-08-31" — git knows, and a comment that dates
-itself is a comment that will be wrong); **essays** (if it is worth
-several paragraphs it is a document — put it in a `README.md` beside the
-code and link it in one line).
-
-Tests are the one place a short doc comment on a function earns its
-keep: a sentence or two naming the regression it guards.
-
-Every comment is a claim that has to be re-verified on every edit. Fewer,
-truer comments beat more of them.
+- [`docs/dev/plans/`](docs/dev/plans/): intended work, some partly
+  built. A plan whose banner links a Claude Doc is a mirror: change the
+  doc, then export it over the file. Once a plan has landed, put what
+  people still need in a reference doc and **delete the plan**; git
+  keeps the record.
+- [`docs/dev/audits/`](docs/dev/audits/): dated reads of the tree.
 
 ## Repo layout
 
-```
-datalib/
-  backend/     Rust workspace.
-    dag/           `datalib-dag`: the DAG runner. `//datalib/backend:bin`
-                   stages every shipped binary under its public
-                   `datalib-*` name in one directory (`:dist`); build
-                   that whenever you need to actually run a pipeline.
-    datalib_step/  `datalib-step`: the step program datalib ships. A
-                   step runs it with `command = "datalib-step"`; it
-                   reads its function and its group's type from the
-                   environment.
-    etl/           shared ingest machinery (raw stores, blob CAS, render
-                   cursors) — the download side, and where a
-                   downloader's dependencies stop.
-    etl/files/     `datalib_etl_files`: what changed on disk for a
-                   source that reads local files (fsscan, the
-                   fingerprint cache, the per-feed file checkpoint).
-                   Only those sources link it.
-    etl/web/       `datalib_etl_web`: what a source that reaches a web
-                   service shares — `latchkey curl` with retries and
-                   stops, HTTP playback, DAV, the owed-record
-                   bookkeeping. Only those sources link it.
-    etl/render/    `datalib_etl_render`: the render store, the
-                   document-index load, `RenderCtx`. Everything that knows
-                   `datalib_schema` sits here or above.
-    etl/timeseries_render/ what the time-series render crates share.
-    etl/time_series/ `datalib_etl_time_series`: the time-series stores
-                   and their writers — a source's `render_time_series`
-                   and the `time_series_index` — and the applet's reads.
-    etl/providers/ <p>/ (ingest) + <p>_render/ (render) + <p>_config/
-                   (config schema) per provider. Twelve of the
-                   file-backed ones scan a local tree through
-                   etl/files/src/fsscan.rs (claude_code and codex by way
-                   of etl/agent_sessions/; fsindex has its own walker
-                   over etl/files/src/fswalk.rs); four mirror a SQLite
-                   file through etl/sqlite_mirror/; three render time
-                   series (airvisual, yolink, garmin). fsindex, media,
-                   lightroom, apple_photos and linear have no
-                   <p>_render.
-    etl/sqlite_mirror/ the table-for-table SQLite→doltlite mirror engine.
-    table/         `BulkUpsertable`, alone.
-    packages/      `datalib_packages`: a package's manifest, the lookup
-                   and the pinned fetch that unpacks it under
-                   `system/packages/` (docs/dev/packages.md).
-    probe/         what "Check connection" and a picker's "Load" ask
-                   and answer, alone.
-    migrate_config/ `datalib-migrate-config`: rewrites the one retired
-                   config shape into the current one.
-    runtime/       the data-root layout, which build this is
-                   (`build_id`), the bundled-Node resolver (the `npx`
-                   fallback is opt-in and loud) and the qmd model
-                   pins. No dependencies, so anything can link it.
-    qmd_indexer/   `Index`: the qmd index's operations — register the
-                   collections, keyword-index or embed one source — over
-                   qmd's SDK. Tested against the real qmd.
-    qmd_models/    puts qmd's pinned GGUFs in place, sha256-verified,
-                   so qmd never fetches one itself. Linked by the step
-                   and the applet.
-    store_meta/    `_datalib_meta`, the table every store carries naming
-                   the build that wrote it and the shape it is in.
-    blob_store/    the blob store's shape: the one part of a step's data
-                   `datalib-http` reads, and its reader.
-    core/          the app stores plus re-exports of `runtime`.
-    query/         the search-bar grammar every grid shares; no deps.
-    handle/        `Handle`: one identifier for a person (`email:`, `tel:`,
-                   `slack:`), normalized; what renders write as
-                   `data-handle`. No first-party deps.
-    contact_schema/ `NormalizedContact`: a person as one source describes
-                   them. Only the shape; contact-common renders it.
-    time_series_schema/ a time series, its tables, `TimeKind`,
-                   `ValueType` and `Unit` (UCUM codes).
-                   Only the shape.
-    contacts/      the contacts app's store under `datalib_curated/`;
-                   the `datalib_contacts` applet is its one writer.
-    unified_document_index/ the grid index, the qmd index, the query language over
-                   them. Linked by datalib-step and datalib-applet —
-                   never by datalib-http or datalib-dag.
-    applets/       `datalib-applet`: the applet host, and `datalib-applet
-                   search`, the search box with no server.
-    history/       a doltlite store's commit log; its one first-party dep
-                   is `pin`, so datalib-http can serve it without
-                   linking `etl`.
-    http/          `datalib-http`: API server + sync loop + UI host +
-                   applet gateway. Every route is behind a per-process
-                   API token (src/auth.rs): read
-                   `<root>/system/api-token`, send
-                   `Authorization: Bearer <token>`.
-    schema/        `grid_rows`/`edges`/`markdowns` row structs;
-    app_schema/    feedback, disk usage, remote media, runs; both derive
-                   DDL via `#[derive(PortableTable)]`.
-  ui/          Vue frontend; every grid is SlickGrid, kept behind a few
-               files so it can be swapped (docs/dev/cards.md § The grid).
-  tauri/       the desktop shell (out of Bazel).
-tests/fixtures/  the TNG fixture pipeline: it syncs the providers' TNG
-               source data (each kept in its provider's tests/fixtures/)
-               into the cached `ingested/` artifact.
-docs/          dev/ architecture notes; user/ guides; dev/plans/; assets/ images
-               only the docs use (the README grid shares the UI's marks).
-third-party/   vendored upstream code.
+| | |
+|---|---|
+| `datalib/backend/` | the Rust workspace |
+| `datalib/backend/etl/providers/` | the sources, up to three crates each: `<p>_config`, `<p>` (ingest), `<p>_render` |
+| `datalib/ui/` | the Vue frontend; every grid is SlickGrid behind a few files ([`cards.md`](docs/dev/cards.md)) |
+| `datalib/tauri/` | the desktop shell, outside Bazel |
+| `datalib/reader/` | `imbue-datalib-reader` on PyPI |
+| `tests/fixtures/` | the TNG library every source is tested on |
+| `examples/` | libraries built from a story with the same tools |
+| `third-party/` | vendored upstream code |
+
+**There is no list of crates: each one's `//!` header says what it is
+for.** Every crate in a line each, and one crate in full:
+
+```sh
+git grep -m1 '^//!' -- 'datalib/backend/*src/lib.rs' 'datalib/backend/*src/main.rs'
+git grep -h '^//!' -- datalib/backend/pin/src/lib.rs
 ```
 
-A provider's config schema is its own crate (`<p>_config`, serde
-structs and nothing else) so anything that needs to *understand* a
-config can link it without the machinery. The `<p>_render` split is the same move (see §"Ingest and render are
-separate crates").
+A new crate needs that header. `BUILD.bazel` says what a crate may link
+and, where that is a rule, why.
+
+A provider's config schema is its own crate (serde structs and nothing
+else) so anything that needs to *understand* a config can link it
+without the machinery.
+
+## Three programs, one repo
+
+**`datalib-http`, `datalib-pipeline` and `datalib-step` are separate
+programs.** The runner, `datalib-pipeline`, names no program: what it
+does with a step comes from the step's config entry and the
+[step protocol](docs/dev/step_protocol.md). New behaviour is a protocol
+extension that any program may adopt.
+
+The server and the UI give `datalib-step` nothing a package's program
+could not get the same way, except four things:
+
+1. **The sources it offers**: the "Add source" forms
+   (`ui/src/config/catalog.ts`), the steps each gets
+   (`ui/src/config/sourceSteps.ts`), and how each is probed.
+2. **Finding it by name**, for "Check connection" and the commands the
+   wizard writes.
+3. **The starter config** (`http/src/starter.rs`).
+4. **What its configs give meaning to**: Manage sorts steps by its
+   function names and treats a `diff` group and the time-series index
+   specially (`http/src/manage/`), and the UI calls Datalib's own
+   applets by id.
+
+`//:lint_repo` checks 23 and 24 hold the runner and the server to this.
 
 ## The sync pipeline
 
-`datalib-dag <config.toml>` runs a DAG of subprocess steps. A `[[groups]]`
-entry is one thing on the Manage screen (a source is a group with a
-`type`; the unified document index is a group without one); a `[[steps]]` entry is
-`group` + `function`, its id composed as `<group>/<function>` — the one
-tree it writes; `inputs` name steps by that id and are the edges; an
-`[[applets]]` entry is a server the gateway spawns. Every step names
-the program it runs in `command`; datalib's own steps run
-`datalib-step`.
+`datalib-pipeline sync <config.toml>` runs a graph of subprocess steps:
+a `[[groups]]` entry is one thing on the Manage screen, a `[[steps]]`
+entry is an `id`, a `command` and the `inputs` it reads, and an
+`[[applets]]` entry is a server the gateway spawns
+([`config_model.md`](docs/dev/config_model.md)). The server keeps
+`datalib-pipeline serve` running as a child, and the two talk through
+rows in `system/supervisor.sqlite`
+([`dag/README.md`](datalib/backend/dag/README.md)).
 
-Each source has an `ingest` step and (most) a `render_markdown` step, and
-`grid_index` under `unified_document_index` reads every render tree its `inputs`
-name into the SQL index the grid reads. A searched source fills its own
-collection of the qmd index (free-text search) with two more steps of
-its own, `keyword_index` and then `embed`, so the slow embedding can be
-turned off or run by hand per source. `qmd_aggregator` reads every
-source's pair: it retires the collection of any source it does not name
-and reports on the whole, and removing it turns search off.
-`embedding_map` reads the aggregator and lays the embeddings out on a
-plane for the map card (`datalib/backend/embedding_map/README.md`).
-A source whose data is also time series (Garmin, YoLink, AirVisual) has a
-`render_time_series` step beside its `render_markdown`, and
-`time_series_index` under `unified_time_series_index` indexes every
-such store without copying its points (`docs/dev/time_series.md`). The document index is
-queried by the `unified_document_index` applet; `datalib-http`
-reads the stores' commit logs (`history/`) and never their rows, except
-a step's blob store, whose one table it serves at `/data/…`
-(`datalib/backend/blob_store/README.md`). A render
-store is readable at every commit: the documents between two checkpoints
-share one transaction. The loop's record — each step's state now, its
-last run and success, each sink's version — is in
-`system/supervisor.sqlite`, and a Manage row's Status is that state. A
-config entry the loader cannot use costs that entry and nothing else;
-`datalib-dag --check <config>` says what went and why. A config the app
-cannot serve anything from comes back as `app_ready: false` and the UI
-shows `ConfigErrorView`, live in both directions. The http server runs
-the loop `datalib-dag` runs, in-process (`http/src/supervisor.rs`), holding
-`runner-lock` for its life; a sync, a stop, a step turned off is a row it writes
-there (`POST /api/requests`, `/api/steps/<id>/turn_off`); the Manage tab
-edits the config; a root with no config gets the launcher and the
-first-run screen.
+`datalib-http` never reads a source's rows. It reads stores' commit logs,
+a step's blob store ([`blob_store/README.md`](datalib/backend/blob_store/README.md))
+and each step's `problems`; everything else about the data is an
+applet's to serve.
 
 ## Ingest and render are separate crates
 
-A provider is three crates: `datalib_etl_<p>_config`, `datalib_etl_<p>`
-(fetches), and `datalib_etl_<p>_render` (markdown + `grid_rows`). The
-framework splits the same way — `datalib_etl` below, `datalib_etl_render`
-above. **The render schema stops at that line:** `datalib_schema` is
-reachable from render crates and from nothing on the ingest side.
-Nothing in the build refuses an ingest crate that takes it; the
-measurement below is what notices.
-
-- **Anything an ingest needs lives on the ingest side.** The uuid recipes
-  are minted during download and read again during render, so they
-  belong in `ingest/schema_raw.rs` and the render crate names them
-  through the download crate.
-- **A source that renders nothing has no `_render` crate.** `ingest_only!`
-  in `datalib_step/src/dispatch.rs` says so once, and
-  `SourceType::item_table` names the raw table whose rows are its
-  Items count, since it has no documents to count them.
-
-The measurement that checks it:
+A source's fetching is `datalib_etl_<p>` over `datalib_etl`; its
+documents and nodes are `datalib_etl_<p>_render` over
+`datalib_etl_render`. **No ingest crate may reach `datalib_schema`.**
+Nothing in the build refuses it. This lists the provider crates that do,
+and every line must end in `_render`:
 
 ```sh
-bazelisk query 'kind(".*_test", rdeps(//..., //datalib/backend/schema:datalib_schema))'
+bazelisk query 'kind("rust_library", filter("etl/providers/", rdeps(//datalib/..., //datalib/backend/schema:datalib_schema)))'
 ```
 
-84 at the last count. If that number climbs, something took a dependency
-it should not have.
+What an ingest needs lives on the ingest side: the uuid recipes are
+minted in `ingest/schema_raw.rs` and the render crate calls them there.
 
-## The grid_rows union table
+## The datalib_nodes union table
 
-The grid is one denormalized table, `grid_rows` (the `GridRow` struct in
-`datalib/backend/schema/src/grid_rows.rs`), which `grid_index` fills
-from every source's render store and the `unified_document_index` applet reads
-with one SELECT — no per-provider branches in the query path.
-`docs/dev/grid_rows.md` has the checklist for adding a column.
+Every thing in the mirror is a **node**: one row of `datalib_nodes`,
+with a place in the Library's tree (`parent_uuid`). A **document** is a
+node that opens as one thing, such as a chat, a page or an email thread;
+a message in it is a node under it. Reads have no per-provider branches.
+Columns, and how to add one:
+[`datalib_nodes.md`](docs/dev/datalib_nodes.md).
 
-## QMDs are write-only
+### A row is a node, not a "grid row"
 
-The render step emits markdown files; the backend serves them
-**verbatim** and never parses them back. Structured fields come from
-`grid_rows`. Per-section anchors come from the
-`<div id="m-{uuid}" data-section-uuid="{uuid}" class="msg …">` wrappers
-the renderer emits — those two attributes are load-bearing
-(`ui/src/feedback/context.ts::messageAncestor`). A new renderer needs
-that pair and nothing else. If you find yourself writing a QMD parser in
-the backend, stop — add the field to `grid_rows` instead.
+- **Say "node"**, or "a `datalib_nodes` row" where the table is the point.
+- **Describe a feature by the tree first**: where the node sits, what is
+  under it. Then how search finds it.
+- **"Grid" is the table a search draws**, or the widget.
+
+## Rendered markdown is never parsed back
+
+A document's markdown is for reading. The backend serves it verbatim;
+structured fields come from `datalib_nodes`, and where each message
+begins comes from the store's sections. If you find yourself writing a
+markdown parser in the backend, add the field to the node instead.
+
+## Keep a forward path for existing data
+
+**A data root that works today must work after an upgrade**, without
+downloading a source again: a raw store may hold what upstream has since
+deleted. Fix a shape that fights you, then bring the data along:
+
+- **A raw store** gets a rung on its migration ladder
+  ([`etl/README.md`](datalib/backend/etl/README.md) §"The migration ladder").
+- **A config shape** gets a rewrite: in `datalib-http`'s config upgrade
+  when it needs no question, else in `datalib-migrate-config`
+  ([`config_model.md`](docs/dev/config_model.md) §"The retired shapes").
+- **Anything derived** may be built again from the raw stores.
+
+`//datalib/backend/dag:sample_upgrade_test` syncs each release's sample
+library with this build. Where no migration can be written, a reset of
+an ingest step is the last resort; say so, and why, in the commit message.
+
+**A name a person types or saves** (a search key, a column's id, a sort)
+**is renamed outright.** The old one is refused, and the refusal names
+the ones there are. No aliases.
+
+## While an upgrade runs, the app may show less
+
+While stores are being rebuilt, a document may be refused and a search
+may answer from part of the index. A line under the toolbar says so, and
+that is enough. Don't make app code read a store in an older build's
+shape, and don't put a screen in front of the library
+([`dag/README.md`](datalib/backend/dag/README.md) §"Upgrading a root").
+
+## No fallbacks, no workarounds: one way to do it
+
+A second path is one the tests rarely take, and the dangerous ones
+*succeed*: a read that should have failed returns less. When the input
+is not what the one way expects, fail loudly, naming what was found and
+what was wanted.
+
+- **A store is in this build's shape or it is refused**
+  ([`store_meta/README.md`](datalib/backend/store_meta/README.md)). A "no
+  such column" from a checked store is a bug, not "an older store".
+- **A statement names the index it relies on** (`INDEXED BY`).
+- **One reader, one writer, one spelling.** Where two functions do one
+  job, delete one.
+
+The exceptions are a config a person wrote, which is rewritten, and
+upstream data, whose shape is not ours to choose.
+
+**An error or a warning about a record goes through `problems`, never
+only to the log**, where nobody sees it. How, at each stage:
+[`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md)
+§"Error handling".
+
+## A safety check names what it allows, not what it refuses
+
+A list of dangerous things is always missing one: the server once
+sandboxed only the content types it knew could run script, and a
+sender's attachment ran script in the app (#1539). Serve every file
+sandboxed but a safe list, accept a path only in its canonical form
+under its root, pass a child only the environment it needs. A deny-list
+is fine only as a second layer.
+
+## Card source is data
+
+**Nothing that came from outside becomes code.** A card's source is one
+call of a known view with JSON5 values, parsed and never evaluated
+([`cards.md`](docs/dev/cards.md) §"Card source"). Any site can send the
+browser to a card URL, so **opening a card never writes**.
+
+## Real data stays out of the repo
+
+**Nothing from a person's mirror goes into the tree or onto GitHub**: no
+fixture, snapshot, comment, commit message, PR or issue. The repo is
+public, and a force-pushed commit stays reachable. Learn a shape from a
+real root, then write the test in made-up TNG data. Counts, sizes and
+timings are fine to quote.
 
 ## Doltlite: one writer per file, readers pinned
 
-**Stock `sqlite3` cannot open a `.doltlite_db`**; it is a prolly-tree
-store only a doltlite-linked binary reads. Any store turns into a plain
-SQLite file with one pipe (say this whenever you say the warning):
+**Stock `sqlite3` cannot open a `.doltlite_db`.** Whenever you say so,
+give the way out:
 
 ```sh
 datalib-doltlite -readonly <store>.doltlite_db .dump | sqlite3 out.sqlite
 ```
 
-In a checkout use `bazelisk build //third-party/doltlite:doltlite`, a
-sqlite3-shell drop-in version-locked to the tree; from a test take it as
-a `data` dep. [`docs/dev/doltlite.md`](docs/dev/doltlite.md) is the one
-place for what the engine does, with the recipes;
-`docs/dev/app_stores.md` maps which store lives where and who owns it.
-Every fact there is a test in `//datalib/backend/doltlite_facts:doltlite_facts_test`
-or `//datalib/backend/etl:doltlite_two_process_test`, so a doltlite bump
-that moves one fails by name.
+In a checkout, `bazelisk build //third-party/doltlite:doltlite` is the
+same shell. What the engine does: [`doltlite.md`](docs/dev/doltlite.md).
+How our code holds to these rules, none of them optional:
+[`etl/README.md`](datalib/backend/etl/README.md) §"Connection pools".
 
-The rules, none optional. How our code enforces them is in
-`datalib/backend/etl/README.md` §"Connection pools":
+- **One writer per file.** A download takes its store as an input and
+  never opens one.
+- **A writer works on `datalib_writer`, never on `main`**, and publishes
+  with `commit_run`. A bare `dolt_commit` reaches no reader.
+- **Every pool is `max_connections(1)`**, one open per file per pass.
+  `close().await` before the next open, on the error path too.
+- **A reader opens read-only and reads one commit**
+  ([three ways](docs/dev/doltlite.md#three-ways-to-read-one-commit)).
+- **A new reader statement is guilty until `doltlite_two_process_test`
+  has run with it.**
+- **Never run a store call on a runtime you are about to drop.**
 
-- **One writer per file.** Doltlite keeps uncommitted rows per branch
-  *in the file*, so two writers on one branch commit each other's
-  half-written rows, and doltlite itself only makes a second writer
-  wait its turn, never refuses it
-  ([locks and writers](docs/dev/doltlite.md#locks-and-writers)). Our
-  per-file lock refuses it. The `grid_index` step owns the index;
-  `datalib-http` owns feedback, usage and remote media; the applet only
-  reads. A download takes its store as an input
-  (`FetchOptions.db: RawDb`) and never opens one.
-- **A writer works on `datalib_writer`, never on `main`**, and
-  fast-forwards `main` when it seals, so a reader never sees a
-  half-written batch or a half-built schema. `commit_run` is the seal —
-  a bare `dolt_commit` publishes nothing and reaches no reader. `main`
-  moves only by that force-move, which is right only while one process
-  moves it.
-- **Every pool is `max_connections(1)`** with recycling off, and there is
-  one open per file per pass. `close().await` before the next open, on
-  the error path too — dropping the handle only schedules the close.
-- **A reader opens read-only and reads one commit**, one of
-  [three ways](docs/dev/doltlite.md#three-ways-to-read-one-commit):
-  `dolt_at_<t>('<hash>')`, a held read transaction, or a detached
-  read-only open of `<file>@<hash>`. Render and `grid_index` use the
-  last (`doltlite_raw::open_reader`), so their queries name the tables
-  themselves; the search applet holds a transaction
-  (`DoltRepo::pinned`). A process that *moves a ref*, even on its own
-  branch, is a writer.
-- **A statement a reader adds is presumed guilty until
-  `doltlite_two_process_test` has run with it.** Looking like a read is
-  not enough; `etl/README.md` has the allowlist.
-- **Never run a store call on a runtime you are about to drop**;
-  `indexed_markdown::blocking` keeps one process-wide runtime for that.
+Overlapping pools collide by timing. If a change is green locally and
+red or slow on CI, count the opens first.
 
-**Expect this to pass locally and fail on CI.** Overlapping pools collide
-by timing and filesystem locking, and a mac laptop and a Linux container
-disagree readily. If a doltlite-touching change is green locally and red
-or slow in CI, count the opens first.
+## Every statement is a named `Sql`
 
-## License: MIT, and what may come in
+`sql!("runs.count_tables", "SELECT …")`, named `<package>.<what_it_does>`,
+verb first; the name is what its cost is filed under. sqlx's own entry
+points don't build. Text built while running is
+`Sql::dynamic(sql_id!("…"), text)`, schema text `Sql::ddl`, and a test
+writes `test_sql!`. The rest is in the header of `datalib/backend/sql`.
 
-The repo is MIT (`LICENSE`). Every dependency is gated by
-`datalib/backend/deny.toml`'s allow list (permissive licenses only), and
-a release ships the notices of everything it bundles — Rust crates, the
-UI bundle, DoltLite, curl-impersonate, Node — assembled by
-`scripts/third_party_notices.sh`. Two rules for code that is not a
-dependency:
+## Dynamic SQL needs a reason
 
-- **Nothing copyleft gets vendored or ported**, however small. A GPL or
-  AGPL project may be a test oracle or a source of facts about a wire
-  format (`whatsapp-backup/src/key.rs`, `signal-backup/proto/`), never
-  a source of code. The one exception is an image in a test fixture
-  (the TNG contacts' photos), which may be CC BY-SA beside the
-  permissive ones, credited where it is used.
-- **Say where it came from.** Ported MIT/BSD code names the project and
-  its copyright line in the file header. Vendored code keeps its
-  `LICENSE` and a README naming the upstream commit
-  (`third-party/latchkey-garmin/`).
+`Sql::dynamic` is an assertion *you* make, with a comment saying why the
+text is safe. Anything from upstream is bound, or quoted with
+`doltlite_raw::quote_ident`. **A set of values to match is one bound JSON
+array**, `IN (SELECT value FROM json_each(?))`: SQLite binds at most
+32,766 values, and only a real user's data gets there.
 
-## Git: prefer merges over rebases
+## A network source owes what upstream listed and the store does not hold
 
-`git pull` (default merge), not `git pull --rebase`. Rebasing rewrites
-local hashes and loses what actually happened; force-push is off the
-table on shared branches. A PR lands as a merge commit too (next
-section), so never squash a branch yourself: `git reset --soft` onto a
-`main` that has moved since the branch was cut commits a tree that
-silently reverts everything landed in between (#745 undid #743 that
-way).
+**Never store a position in a walk, and never mark a record done.** A
+stored cursor leaves work nothing will ever name once a run stops
+halfway or a config widens. Store what upstream *listed* and the version
+each record holds; what is owed is a query over those
+([`data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md)
+§"What is left to fetch"). The one position kept is upstream's own delta
+token, written with the page it covers.
 
-**`MODULE.bazel.lock` is never resolved by hand.** It is generated, and
-two branches that both moved it conflict textually even though the
-right result is always "regenerate on the merged tree". `.gitattributes`
-marks it `merge=union` so the merge itself goes through; then any
-`bazelisk build` rewrites it and `//:lint_repo` refuses a stale one.
-So the resolution is: merge, build, commit. GitHub's merge button knows
-nothing of `.gitattributes` and still reports a conflict when two open
-PRs both touched it — the second one merges main and pushes.
+## A local file or folder: ask `file_changes_scan` what changed
 
-## Push early, open the PR early, watch CI, and turn on autofix
+Don't walk a folder or re-read an input yourself
+([`etl/files/README.md`](datalib/backend/etl/files/README.md)).
 
-Push the branch and open a PR as soon as there is something to test —
-CI's runners are free — as long as nothing in it is private data
-(§"Real data stays out of the repo"). Then turn on autofix for the PR,
-so a red run, a merge conflict or a review comment comes back to the
-agent that wrote it instead of waiting for a person. After pushing,
-check `gh pr view <n> --json mergeable,mergeStateStatus` and follow the
-run to its end. If it fails, read the failure; if the failed target
-looks like a flake (the doltlite-timing ones, or anything
-`scripts/flaky_tests.py` lists), re-run the failed jobs once before
-digging in. Before pushing a follow-up, confirm the PR is still open —
-a merged PR does not reopen.
+## Unordered collections: give a bag an order before storing it
 
-**A PR lands as a merge commit**: `gh pr merge <n> --merge`, or
-"Create a merge commit" on GitHub — not squash, not rebase. The
-branch's commits then stay ancestors of `main`, so git can say whether
-a branch landed (`git merge-base --is-ancestor <branch> origin/main`),
-a branch cut from another unmerged branch merges cleanly once that one
-lands, and a follow-up after a merge is a new PR from the same branch
-carrying only the new commits.
+When an API returns a *set* as a JSON array (permissions, labels), sort
+it before storing it, so an unchanged record serializes identically.
+**Don't declare it volatile instead**: that drops the field, and losing a
+permission is a real change.
 
-**Read `main` along its first parents**, which is one merge commit per
-PR, titled after the PR:
+## Auth (web API)
+
+A web source signs in through latchkey and its requests go out as
+`latchkey curl` ([`latchkey.md`](docs/dev/latchkey.md)). A URL that
+carries its own authority goes out as `HttpRequest::plain`
+([`etl/web/README.md`](datalib/backend/etl/web/README.md)), and a
+Cloudflare-fronted host through the bundled
+[`curl-impersonate`](docs/dev/curl_impersonate.md).
+
+## Name a closed set of strings
+
+**If a string can only be one of a handful of values, it is an enum**
+with `strum`'s `EnumString`, `IntoStaticStr` and `VariantArray`, an
+`as_str`, and a `parse` that returns `Option`: a store written by a newer
+build can name a value this one lacks. Copy `RunState`
+(`supervisor_store/src/run_state.rs`), and test that strum and serde
+agree. **Bind** the value in SQL. There may already be one:
 
 ```sh
-git log --first-parent origin/main
-git bisect start --first-parent      # steps PR by PR, never mid-branch
-git blame --first-parent <path>      # which PR, not which fixup
+git grep -n -A6 VariantArray -- '*.rs'
 ```
 
-Plain `git log` and GitHub's commit list also show every commit on
-every branch; that is the price. The merge commit's subject is the PR
-title, so write the title as the line you want in that log.
+Values that come from upstream (block types, MIME types) stay strings. A
+node's kind is a `datalib_schema::kinds::Kind` constant in the `kinds.rs`
+of the crate that writes it. The unions the UI switches on are generated:
+add the enum to `bazel run //datalib/backend/http:ui_enums.update` rather
+than hand-writing it in `api.ts`.
+
+## A source's id is not its name
+
+The **id** is its group id, the directory under the data root: path-safe,
+unique, a migration to change. The **name** is what a person typed: free
+text that may repeat. Everything that identifies, filters or joins uses
+the id, and the field is `source_id` everywhere.
+
+## "Claude", not "Anthropic"
+
+A source type is named for the product a person recognizes, never for
+the vendor or how it is reached: `claude`, `chatgpt` not `openai`,
+`contacts`. Write **Anthropic** only for the company or something it
+issues.
+
+## "Datalib" in prose, `datalib` in code
+
+The product is Datalib, capitalized, headings included. Lowercase
+`datalib` is an identifier and goes in backticks.
+
+## Timestamp convention
+
+- **A stamp we mint** goes in `<x>_at_utc`, in UTC, with one `tz_offset`
+  column per table. In memory and on the wire it is one string with its
+  offset. A step takes now from `DATALIB_DAG_NOW`.
+- **A stamp that belongs to the record stays as the source wrote it.**
+  The offset is information. Where it has to sort, add a derived UTC twin.
+- **`Z` means the clock is unknown; `+00:00` means it was UTC.**
+
+`datalib/backend/time` has the functions and the reasons; nothing else
+formats or parses a stamp.
+
+## Hashes: BLAKE3, unless someone else chose
+
+A hash Datalib picks for itself is BLAKE3, in lowercase hex. SHA-256
+stays only where a format or an upstream fixes it (a backup's crypto, a
+published checksum). Clippy refuses it elsewhere; a new use needs an
+`#[allow]` and a line saying who chose it.
+
+## A `deps` entry you don't use is a build error
+
+A dep used only under `#[cfg(test)]` goes on the `rust_test`. One needed
+but never named is kept with `use <crate> as _;`. A first-party crate has
+no `Cargo.toml`, except `datalib_step_protocol` and
+`datalib_parent_watch`, which outside crates take from git. A new
+third-party crate goes in `datalib/backend/Cargo.toml` and the `deps`
+that take it, then `tools/repin_cargo.sh`.
 
 ## Python deps: pyproject.toml → requirements.txt → Bazel
 
-`uv run` reads `pyproject.toml` + `uv.lock`; Bazel's `pip.parse` reads
-`requirements.txt`, a generated file. After any `pyproject.toml` change:
+Python is for fixtures, tests and scripts; nothing that ships is Python
+but `datalib/reader/`. After any `pyproject.toml` change:
 
 ```sh
 uv export --no-emit-project --no-emit-workspace --format requirements-txt -o requirements.txt
 ```
 
-then add `requirement("newpkg")` to the relevant `BUILD.bazel`. Python is
-only used for fixture / test tooling and scripts; everything shipping is
-Rust.
+then add `requirement("newpkg")` to the `BUILD.bazel`. If CI says the
+lock "has changed its facts", delete
+`$(bazel info output_base)/MODULE.bazel.lock` and run
+`bazelisk build --nobuild //...`.
 
-A version bump also changes the wheel hashes `MODULE.bazel.lock` keeps
-under `facts`, and a local build can keep the old ones: Bazel's hidden
-copy of the lockfile, `$(bazel info output_base)/MODULE.bazel.lock`,
-holds the pip extension's last run. CI then refuses the lock ("has
-changed its facts"). Delete that file, then `bazelisk build --nobuild //...`.
+## License: MIT, and what may come in
+
+`datalib/backend/deny.toml` allows permissive licenses only, and
+`scripts/third_party_notices.sh` assembles the notices a release ships.
+
+- **Nothing copyleft gets vendored or ported**, however small. A GPL
+  project may be a test oracle or a source of facts about a wire format,
+  never a source of code. The one exception is an image in a test
+  fixture, which may be CC BY-SA, credited where it is used.
+- **Say where it came from.** Ported code names the project and its
+  copyright line in the file header; vendored code keeps its `LICENSE`
+  and a README naming the upstream commit.
+
+## Functional core, imperative shell
+
+**Compute a decision as a pure function over values; act on it in a thin
+layer that does nothing else** ([`style.md`](docs/dev/style.md)).
+
+## Comments: few, short, and about *why*
+
+**Write the code as if comments did not exist.** Reach for a better
+name, a smaller function or a named variable first. Keep a **file
+header** (one to three sentences), a **type header** where the type is
+not self-evident, and a **why the code cannot carry**: a constraint,
+someone else's bug, a trap.
+
+Delete on sight: function-level doc blocks, restatement, changelog
+("used to", "before #209"), and essays, which go in a `README.md` beside
+the code. A test may have a sentence naming the regression it guards.
+
+## Write plainspoken
+
+For docs, PRs, reviews and comments, write for a reader who does not
+share your context.
+
+- **Name the operation itself**: "sends SIGINT to the step's process
+  group", not "pokes the step". Use a higher-level word only when a
+  reader understands it cold and it stands for a series of operations
+  ("a sync").
+- **No invented metaphors and no coined terms.**
+- **Don't refer back to something the reader can't see.** Number a list
+  and refer to its items.
+- **Three or more parallel items are a list.**
+
+## Explain a change by what it does, before and after
+
+A PR description, a review or any explanation of a change says what was
+true before, what is true now, and what a person using Datalib will
+notice; "nothing visible" is a valid answer. Start with the problem as
+something that could happen. When a route or a flag changes, say what
+happens to a script still using the old one.
+
+## A change keeps the docs true
+
+**A change that makes a reference doc wrong fixes it in the same
+change.** A doc carries no "current as of" date and no "the code wins"
+hedge. Plans, audits and commit messages are records of their day: check
+a claim against the tree before repeating it.
+
+**Treat "now covered by a test" as unverified** until you have read the
+assertion *and* watched it fail against the broken behaviour; where that
+can't be staged, say so. A test whose fixture, precondition or skip
+condition came from the code it checks cannot fail while the bug is
+there. Set a test's subject up by calling what production calls, not by
+repeating it.
 
 ## Running tests
 
-**"Build green" means `bazelisk test //...` passes — nothing less.** A
-narrower invocation is fine for the inner loop, but don't call the tree
-green based on one; say what you actually ran. The CI gate is that plus
-the repo hygiene lint, which runs first and skips the tests if it fails:
+**"Build green" means `bazelisk test //...` passes.** A narrower run is
+fine for the inner loop; say what you actually ran. Bazel is the only
+supported driver: `cargo test` and `pnpm test` can disagree with CI.
 
-```bash
-bazelisk run //:precommit          # the one command to run before pushing
+```sh
+bazelisk test //:lint                     # lint and typecheck, seconds
+bazelisk test //datalib/backend/etl/...   # the package you're editing
+bazelisk test //... --build_tests_only --test_tag_filters=-no-sandbox,-requires-network,-external,-manual   # every hermetic test
+bazelisk run //:precommit                 # the one command to run before pushing
 ```
 
-That is `//:lint_repo`, `//:lint`, a `bazelisk build //...` (which runs
-the rustfmt and clippy aspects over every crate) and every hermetic
-test. Measured on one warm mac:
+Those tag filters belong on that line only: on the full run, `-external`
+silently drops the Playwright suite.
 
-| loop | command | cost |
-|---|---|---|
-| lint + typecheck | `bazelisk test //:lint` | ~3s |
-| every hermetic test | `bazelisk test //... --build_tests_only --test_tag_filters=-no-sandbox,-requires-network,-external,-manual` | ~106s after a shared-crate edit, ~2s when nothing moved |
-| the package you're editing | `bazelisk test //datalib/backend/etl/...` | varies |
-| the whole gate, e2e included | push, and read CI | ~3 min warm / ~20 min cold |
-
-The filtered line skips formatting: with `--build_tests_only` the
-aspects run only on the tests named, not the libraries they link.
-**Those tag filters belong on that line and nowhere else** — on the full
-run, `-external` silently drops the Playwright suite.
-
-**Bazel is the only supported driver.** `cargo test` / `pnpm test` bypass
-its cache and sandbox and can disagree with CI. Anything that reads
-`bazel-bin/tests/fixtures/ingested/*` is reading a genrule output; go
-through bazel so the fixture is rebuilt first. Insta snapshots are
-updated through sibling `.update` targets (`docs/dev/testing.md`).
-Coverage: `docs/dev/coverage.md`. Why a run was slow: `docs/dev/ci.md`.
-
-**A green suite cannot show a sync that is right but slow**: work
-redone, fetches made one at a time, an ETA that never moves, files
-left behind. After changing a download, a render, an index or a stored
-layout, sync a real root and read its run store
-([`testing.md`](docs/dev/testing.md) §"Auditing a real sync's logs").
+**A green suite cannot show a sync that is right but slow.** After
+changing a download, a render, an index or a stored layout, sync a real
+root and read its run store ([`testing.md`](docs/dev/testing.md)
+§"Auditing a real sync's logs").
 
 ## Tests wait on the observable, never on the clock
 
-**A test never `sleep`s to order two writers, or to give something
-time to happen; it waits for the thing it is about to assert.** A
-sleep that is long enough on a warm mac is short on a loaded CI runner
-(the one on `2cbcc398` was), and a sleep that is long enough on CI
-makes every local run slower than it needs to be. Poll the row, the
-file, the endpoint — with a deadline, so a hang is a failure that
-names what never arrived rather than a timeout with no message. In the
-Playwright suite, where most of our flakes have been, the rules are in
+**A test never `sleep`s to order two writers or to give something time
+to happen**; it polls for the thing it is about to assert, with a
+deadline that names what never arrived. The Playwright rules are in
 [`testing.md`](docs/dev/testing.md) §"Writing a spec that does not flake".
 
-Three neighbours of the same mistake:
+- **A fixed timestamp is a bomb** wherever anything is measured from
+  `now`. Derive it from `now`, or widen the window and say so.
+- **A test binary runs its tests as threads of one process**, so a path
+  built from the pid, or an environment variable, is shared between
+  them. Take a `tempfile::tempdir()` and pass values in.
+- **A test that takes over a third of its timeout on CI will flake.**
+  Tag it `cpu:N` or `exclusive`, or raise the timeout and say why.
 
-- **A fixed timestamp in a test is a bomb** wherever anything is
-  measured from `now` — a retention window, a "recent" filter. Either
-  derive the stamp from `now`, or set the window in the test so wide
-  that the calendar cannot reach it (`process_log_days: 36500`, #567),
-  and say which in a comment.
-- **A test binary runs its tests as threads of one process**, so
-  anything keyed on the process is shared between them. A temp path
-  built from `std::process::id()` is the common case: two tests get the
-  same file and one's cleanup deletes the other's. Take a
-  `tempfile::tempdir()`; in code that cannot reach for a dependency,
-  add a process-local counter to the pid. An environment variable is
-  the same trap — one test's `set_var` is every test's, and outlives
-  it. Prefer passing the value in (`models_dir_under` in
-  `qmd_indexer`); where the variable itself is what's under test, take
-  a lock and restore on drop (`EnvGuard` in `node_runtime.rs`).
-- **A test that takes more than a third of its timeout on CI is a
-  flake waiting to happen** once the runner is busy. Tag it `cpu:N`
-  or `exclusive` so bazel schedules it alone, or raise the timeout and
-  say why. `scripts/flaky_tests.py` names the ones that have already
-  flaked; a target it lists twice needs one of those two fixes, not a
-  re-run.
+## Git: prefer merges over rebases
 
-## Real data stays out of the repo
+`git pull`, not `--rebase`, and no force-push on a shared branch. **Never
+squash a branch yourself**: `git reset --soft` onto a `main` that has
+moved silently reverts what landed in between (#745 undid #743 that way).
 
-**Nothing from a person's mirror goes into the tree or onto GitHub**: not
-a fixture, snapshot, test string or comment, and not a commit message, PR
-description or issue. The repo is public, and a force-pushed commit stays
-reachable by its hash. Learn a shape from a real root, then write the test
-in made-up TNG data; counts, sizes and timings are fine to quote, what the
-records say is not.
+**`MODULE.bazel.lock` is never resolved by hand**: merge, build, commit.
+
+Read `main` along its first parents, one merge commit per PR:
+`git log --first-parent origin/main`, and the same flag on `git bisect
+start` and `git blame`.
+
+## Push early, open the PR early, watch CI, and turn on autofix
+
+Open the PR as soon as there is something to test and nothing private in
+it, turn on autofix, and follow the run to its end. If the failed target
+looks like a flake (`scripts/flaky_tests.py`), re-run the failed jobs
+once before digging in. Before pushing a follow-up, check that the PR is
+still open.
+
+**A PR lands as a merge commit**: `gh pr merge <n> --merge`, not squash,
+not rebase. Its title becomes the line in `main`'s log, so write it as
+one.
 
 ## Common commands
 
-```bash
-bazelisk test //...                                   # source of truth
-bazelisk test //datalib/backend/...                   # narrower, still bazel
-bazelisk build //tests/fixtures:ingested_tng          # rebuild the fixture ingest
-bazelisk build //datalib/backend:bin                  # stage every shipped binary
-bazel-bin/datalib/backend/bin/datalib-dag <data_root>/config.toml
+```sh
+bazelisk build //datalib/backend:bin        # stage every shipped binary
+bazel-bin/datalib/backend/bin/datalib-pipeline sync <data_root>
+./run-app.sh [<data_root>]                  # build and launch the desktop app (macOS)
+bazelisk build //tests/fixtures:ingested_tng   # rebuild the fixture library
 ```
-
-## "Claude", not "Anthropic"
-
-**Every source type is named for the product a person recognizes, never
-for the vendor or the way it is reached**: `claude` (api or export),
-`chatgpt` not `openai`, `contacts` whether CardDAV or `.vcf`. Write
-**Anthropic** only where you mean the company or something it issues (an
-org in Anthropic's account system, the UUIDs it mints). The one
-survivor is the `anthropic` search keyword in `ui/src/config/catalog.ts`.
-
-## A source's id is not its name
-
-| | |
-|---|---|
-| **id** | its group id — the directory under the data root, the stem of its step ids. Path-safe, unique; changing it is a migration. |
-| **name** | what a person typed in the wizard. Free text, mutable, may repeat. |
-
-Everything that identifies, filters or joins uses the id, and the field
-is `source_id` everywhere. The search filter is `source:` (`source_id:`
-still works) and the column a person sees is "Source".
-
-## A local file or folder: ask `fsscan` what changed
-
-**Don't walk a folder or re-read an input yourself to learn whether it
-changed; ask `datalib_etl_files::fsscan`.** It hashes each file once per host
-(a shared fingerprint cache), so an unchanged input costs a `stat` —
-milliseconds, where re-reading costs seconds — and `file_checkpoint`
-keeps this source's `path → blake3` cursor to diff against. The recipe
-is `datalib/backend/etl/files/README.md` §"Answering "did it change?"
-for a file-backed source"; `lightroom`'s `ingest/sync.rs` is a small example.
-
-## A network source owes what upstream listed and the store does not hold
-
-**Never store a position in a walk, and never mark a record done.** A
-download stores what upstream *listed* (key and version), the version
-each record's content satisfies (`held_version` on its `_bookkeeping`
-sidecar, written with the content), and for a range, the spans already
-walked (`datalib_etl_web::coverage`). What is owed is a query over those;
-`datalib_etl_web::owed` fetches it and records every outcome. A stored
-cursor is the bug this replaces: a run that stopped halfway, or a
-config widened later, leaves work no cursor will ever name. The one
-position kept is upstream's own delta token, written with the page it
-covers. `docs/dev/data_architecture_ingestion.md` § "What is left to
-fetch" has the per-source table; each provider's
-`tests/*/interrupt.rs` is the proof it holds.
-
-## Unordered collections: give a bag an order before storing it
-
-When an API returns a *set* as a JSON array — capabilities, permissions,
-tags, labels — sort it by the rendered string before it goes into a
-content payload. The pipeline's incrementality rests on an unchanged
-record serializing identically to itself. **Sort; don't declare it
-volatile**: volatile drops the field, and losing a permission is a real
-change you want to see.
-
-## Name a closed set of strings
-
-**If a string can only be one of a handful of values, it is an enum.**
-Use `strum`:
-
-```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[derive(EnumString, IntoStaticStr, VariantArray)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum RunState { Running, SkippedUpToDate, … }
-
-impl RunState {
-    pub fn as_str(self) -> &'static str { self.into() }
-    /// `None` for a spelling this build does not know.
-    pub fn parse(s: &str) -> Option<Self> { s.parse().ok() }
-}
-```
-
-`parse` returns `Option`, never a guess — a store written by a newer
-build can name a value this binary lacks, and the caller decides.
-**Add a test that strum and serde agree** when a type derives both. Leave
-the stored `VARCHAR` alone and **bind** the value in SQL rather than
-interpolating it. Don't reach for an enum for values that come from
-upstream (block types, MIME types), free-form display text
-(`grid_rows.kind`), or JSON keys.
-
-| vocabulary | type | home |
-|---|---|---|
-| what a step is doing in a run | `RunState` | `dag/src/run_state.rs` |
-| why a step failed | `FailureKind` | `dag/src/step.rs` |
-| what the run store names | `LiveState` | `runs/src/lib.rs` |
-| a log line's severity and pipe | `LogLevel`, `Stream` | `app_schema/src/runs/log.rs` |
-| what the loop made of a step (`steps.state`) | `StateKind` | `dag/src/supervisor/tick.rs` |
-| how a sync request ended | `RequestOutcome` | `dag/src/supervisor/store.rs` |
-| a browser-login attempt, and what it is doing | `ConnectState`, `ConnectPhase` | `http/src/connect.rs` |
-| who names a latchkey account a browser login adds | `AccountNaming` | `http/src/connect.rs` |
-| what kind of trouble a sign-in or probe ran into | `IssueKind` | `probe/src/issue.rs` (`datalib_probe`) |
-| a probe the wizard polls | `ProbeState` | `http/src/probe.rs` |
-| how the launch's migrate pass stands with one step | `MigrateState` | `http/src/supervisor.rs` |
-| the list a picker loads | `ProbeList` | `probe/src/lib.rs` (`datalib_probe`) |
-| the `grid_rows.provider` tag | `Provider` | `schema/src/providers.rs` |
-| what a step could not fully do to a record | `Outcome`, `Reason`, `ScopeKind`, `Severity`, `Stage` | `problems/src/lib.rs` (`datalib_problems`) |
-| a configured entry upstream does not have; a listing or phase a run could not do | `ProblemReason`, `RunProblemKind` | `etl/src/download_problems.rs` |
-| how a diff group's row differs between two renders | `DiffStatus` | `schema/src/diff_status.rs` |
-| which answer to free text a search asks for | `SearchTab` | `applets/src/unified_document_index/tabs.rs` |
-| what a term is to its grid row | `SearchTermKind` | `schema/src/search_terms.rs` (`datalib_schema`) |
-| a config's source type | `SourceType` | `datalib_step/src/source_type.rs` |
-| whether an ingest method reaches a service or reads files | `Reach` | `source_common/src/lib.rs` |
-| which of datalib's stores a file is, in its `_datalib_meta` | `StoreKind` | `store_meta/src/lib.rs` (`datalib_store_meta`) |
-| what namespace a handle is in | `HandleKind` | `handle/src/lib.rs` (`datalib_handle`) |
-| what a time-series point's `t` counts | `TimeKind` | `time_series_schema/src/lib.rs` (`datalib_time_series_schema`) |
-| what every value of a time series is | `ValueType` | `time_series_schema/src/lib.rs` (`datalib_time_series_schema`) |
-| a contact is a person or a group; how one is reached | `ContactKind`, `Medium` | `contact_schema/src/lib.rs` (`datalib_contact_schema`) |
-| who made a link or a label: a person, or an agent waiting for one | `DecidedHow` | `contacts/src/lib.rs` (`datalib_contacts`) |
-| what a contact's field says | `FieldKind` | `contacts/src/lib.rs` (`datalib_contacts`) |
-
-The TypeScript side gets the ones the UI switches on as string-literal
-unions in `datalib/ui/src/generated/enums.ts`, written from the Rust by
-`bazel run //datalib/backend/http:ui_enums.update`; a test in
-`datalib_http` fails when it drifts. Add an enum to that generator
-rather than hand-writing a union in `api.ts`. The environment variables
-one process sets for another live once, in `datalib/backend/env`.
-
-## A `deps` entry you don't use is a build error
-
-Every `deps` / `proc_macro_deps` entry under `datalib/` must be used by
-the crate that names it (`.bazelrc` turns the rustc lint on per crate). A
-dep used only under `#[cfg(test)]` goes on the `rust_test`, not the
-library. A dep needed but never named is kept with `use <crate> as _;`.
-
-A first-party crate has no `Cargo.toml`; its `BUILD.bazel` is the whole
-truth. `datalib/backend/Cargo.toml` lists the third-party crates and
-nothing else, for crate_universe, `cargo deny` and `cargo about`. A new
-one goes there and into the `deps` that take it, then
-`tools/repin_cargo.sh`; `//:lint_repo` refuses an entry no `BUILD.bazel`
-names.
-
-## Fallbacks: prefer failing loudly to succeeding quietly
-
-**Avoid fallbacks.** The dangerous ones *succeed*: a correct answer
-reached the slow or lossy way raises no error. If you add one anyway,
-log when it fires.
-
-**An error or a warning about a record goes through `problems`, never
-only to the log.** A record a download could not fetch goes through
-`record_object_attempt` / `record_object_error`. Everything else a
-download could not do goes into the one `RunProblems` its `fetch` is
-handed (`run_problems::collecting`): a record that failed before we had
-a row for it, a configured entry upstream does not have, a listing or
-phase the run could not do as a whole. Each report says what the run
-covered, and only that is cleared. A record render could not fully
-project goes on its document's `RenderedMarkdown::problems`, or
-through `RenderCtx::report_*` when there is no document yet. The rows
-travel with the data to the index, and that is where a person sees
-them: the Manage row's count (the `problems{severity=…}` metrics each
-step reports) and the banner above the document. A `warn!` alone
-reaches nobody.
-
-## Dynamic SQL needs `AssertSqlSafe` and a reason
-
-sqlx 0.9 only accepts `&'static str` as a query string. Anything built at
-runtime is wrapped in `sqlx::AssertSqlSafe(...)` — an assertion *you*
-make — with a comment saying why it is safe. Two patterns cover almost
-everything: a `?` run sized from `chunk.len()` with every value bound, and
-table/column names that are `&'static str` at every callsite. Anything
-from upstream data is quoted (`lightroom`'s `plan::quote_ident`) or
-bound. **A set of values to match is one bound JSON array**,
-`IN (SELECT value FROM json_each(?))`, never a `?` per value: SQLite
-binds at most 32,766 values per statement, and only a real user's data
-gets there (`datalib/backend/etl/README.md` §"Binding a set of values").
-
-## Card source is data
-
-**Nothing that came from outside becomes code.** A card's source, in a
-URL, a saved layout or a card's header, is one call of a known view or
-component with JSON5 values. It is parsed, never evaluated, and the app
-page's CSP has no `'unsafe-eval'` (`docs/dev/cards.md` § "Card
-source"). Any site can send the browser to a card URL, so **opening a
-card never writes**: a card's arguments come from whoever wrote the
-link. `//:lint_repo` refuses an evaluator anywhere in `datalib/ui/src`,
-and HTML drawn from a string outside its short allowlist.
-
-## Timestamp convention
-
-**A stamp we mint goes in a column named `<x>_at_utc`, in UTC, with one
-`tz_offset` column per table** holding the offset the clock was in. Text
-order is then instant order. In memory and on the wire it is one
-offset-bearing string (`IsoOffsetTimestamp::now_local()`; `DATALIB_DAG_NOW`
-is the run-pinned now every step should prefer); the split happens at
-the write (`to_utc_and_offset()`, `datalib_time::split_stamp`). JSON files
-keep the single string.
-
-**A stamp that belongs to the record stays as the source wrote it**
-(`grid_rows.created_at`, `emails.received_at`): the offset is information.
-Where such a column needs to sort it gets a derived UTC twin
-(`created_at_utc` + `created_offset`) rather than being rewritten. If you
-find yourself writing `strftime("%Y-%m-%dT%H:%M:%SZ")`, stop —
-`isoformat()` in Python, `to_rfc3339()` here.
-
-## Auth (web API)
-
-Every web source that needs a credential signs in through latchkey,
-and its requests go out as `latchkey curl`:
-[`docs/dev/latchkey.md`](docs/dev/latchkey.md). A URL that carries its
-own authority skips latchkey and goes out as plain `curl` through the
-same HTTP layer (`HttpRequest::plain`): YoLink's signed CSV downloads,
-Notion's pre-signed file links.
-Cloudflare-fronted hosts go through the bundled `curl-impersonate`
-([`docs/dev/curl_impersonate.md`](docs/dev/curl_impersonate.md)); if
-Cloudflare still 403s, the IP or user agent may be flagged — wait it
-out or swap networks.

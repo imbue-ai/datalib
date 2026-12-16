@@ -7,15 +7,16 @@ name = "ChatGPT export"
 type = "chatgpt"
 
 [[steps]]
-group = "chatgpt"
-function = "ingest"
-command = "datalib-step"
+id = "chatgpt/ingest"
+command = "datalib-step run ingest chatgpt"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/chatgpt-export.zip"
 
 [[steps]]
-group = "chatgpt"
-function = "render_markdown"
-command = "datalib-step"
+id = "chatgpt/render_markdown"
+command = "datalib-step run render_markdown chatgpt"
+network = "any"
 inputs = ["chatgpt/ingest"]
+reads = "pinned"

@@ -3,8 +3,8 @@
 //! under it — plus one for `system/`, which no config names but which
 //! is on disk like the rest; with the status, timestamps, sizes and
 //! actions the screen draws, joined here from the config, the loop's
-//! record and requests, the run store, the usage sampler and the applet
-//! supervisor, and typed by the columns the response declares.
+//! `steps` and `requests` tables, the run store, the usage sampler and
+//! the applet supervisor, and typed by the columns the response declares.
 //! What stays in the browser is what needs the wizard's descriptors:
 //! whether the form can edit a row, what Browse opens, and an ingest
 //! step's Download/Import label.
@@ -12,13 +12,15 @@
 mod buttons;
 mod dashboard;
 mod group;
+mod ingest_word;
 mod items;
 mod problems;
 mod queue;
+mod spend;
 mod status;
 mod summary;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -28,23 +30,24 @@ use axum::Json;
 use datalib_columns::{
     source_catalog, Action, Chip, ColumnSpec, ColumnType, Identity, Quantity, Sample, Timeseries,
 };
-use datalib_dag::supervisor::record::StepRecord;
-use datalib_dag::supervisor::store::RequestRow;
-use datalib_dag::supervisor::tick::StateKind;
-use datalib_dag::written::{WrittenApplet, WrittenEntries, WrittenGroup, WrittenStep};
-use datalib_dag::{Diagnostic, EntryKind, Severity};
+use datalib_config::written::{WrittenApplet, WrittenEntries, WrittenGroup, WrittenStep};
+use datalib_config::{Diagnostic, EntryKind, Severity};
+use datalib_supervisor_store::record::StepRow;
+use datalib_supervisor_store::state::StateKind;
+use datalib_supervisor_store::store::RequestRow;
 use serde::{Deserialize, Serialize};
 
 use crate::usage::OutputStorage;
-use crate::{usage, AppState, DagRecord, DagRunInfo, RecordTimings};
+use crate::{usage, AppState, DagRunInfo, DagSnapshot, SnapshotTimings};
 use buttons::SyncOffer;
 use group::{Child, ChildKind, ChildStamp, ChildStatus};
 use status::{StatusView, StepEdges};
 
 pub use dashboard::get_dashboard;
 pub use items::{by_step as items_by_step, WINDOW as ITEMS_WINDOW};
-pub use problems::{counts_by_step, ProblemCounts};
-pub use queue::{queue_drain, QueueDrain};
+pub use problems::{counts_by_step, writing, IndexCounts, ProblemCounts};
+pub use queue::{owed_by_step, queue_drain, Owed, QueueDrain};
+pub use spend::by_step as spend_by_step;
 pub use status::dropped_detail;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -57,7 +60,14 @@ pub enum RowKind {
     /// entry — nothing syncs, edits or removes it — but it takes disk
     /// and its log is browsable.
     System,
+    /// A heading the config never wrote: Applets, over the applets filed
+    /// under no group. It holds rows and does nothing itself.
+    Section,
 }
+
+/// The Applets heading's row key and id. Not a path-safe group id, so no
+/// group or entry can share it.
+const APPLETS_SECTION_KEY: &str = "section:applets";
 
 /// The built-in functions by what they do. Mirrors
 /// `datalib_step::function::Function`; a step outside any group has no
@@ -78,11 +88,10 @@ impl Phase {
             Some("render_markdown") | Some("render_time_series") | Some("render_occurrences") => {
                 Phase::Render
             }
-            Some("grid_index")
+            Some("unified_grid_and_search_index")
             | Some("time_series_index")
-            | Some("qmd_aggregator")
-            | Some("keyword_index")
             | Some("embed")
+            | Some("embed_images")
             | Some("embedding_map") => Phase::Index,
             _ => Phase::Other,
         }
@@ -111,15 +120,18 @@ impl Phase {
 pub fn columns() -> Vec<ColumnSpec> {
     vec![
         ColumnSpec::new("name", "Name", ColumnType::Identity)
-            .describe("What the config calls it, led by the mark of the service a source mirrors or the glyph of what a step does; its id — for a group, the folder under the data root — is on hover. After it, in red and yellow, the errors (records dropped) and warnings (records kept with something lost) its store holds as of its last run; double-click them for the list. On System, the yellow number is the config's warnings; double-click it for the config.")
+            .describe("What the config calls it, led by the mark of the service a source mirrors or the glyph of what a step does; its id — for a group, the folder under the data root — is on hover. After it, in red and yellow, the errors (records dropped) and warnings (records kept with something lost) in its problems list, leaving out the ones you muted; double-click them for exactly those rows. In grey, what only its log holds: each time in its last run that its process failed and was started again because what it reads changed, and what a step that keeps no problems list counted. On System, the yellow number is the config's warnings; double-click it for the config.")
             .editable()
             .badges("problems"),
         ColumnSpec::new("actions", "Actions", ColumnType::Actions)
             .describe("Browse this row's data, sync it \u{2014} or stop the sync in progress \u{2014} and open its sync dashboard."),
         ColumnSpec::new("status", "Status", ColumnType::Status)
-            .describe("What it is doing now, or did last, and when it got there. While it has work queued: how much the step says is still ahead of it (a group shows none, since its steps count different things), then when that is done at the pace work has come off the queue over the last two minutes (or since the step started; a group waits on its slowest step) \u{2014} or a word when there is no pace to go by: stalled, measuring, growing, flat. Hover any part for why; double-click for the log."),
+            .describe("What it is doing now, or did last, and when it got there. While it has work queued: how much the step says is still ahead of it (a group shows none, since its steps count different things), then when that is done at the pace work has come off the queue over the last two minutes (or since the step started; a group waits on its slowest step) \u{2014} or a word when there is no pace to go by: stalled, measuring, growing, flat. At rest after a run that stopped, failed or gave up, what it saw waiting and did not get to, which the next sync starts on: 412 owed (a group shows its first step that owes). Hover any part for why; double-click for the log."),
         ColumnSpec::new("items", "Items", ColumnType::Timeseries)
             .describe("How many things this source holds \u{2014} messages, readings, events \u{2014} whole store, as of its last render, with the last few days of syncs behind it. Hover for how many documents they sit in. Blank means it has never counted."),
+        ColumnSpec::new("spend", "Modal spend", ColumnType::Timeseries)
+            .hide_when_uniform()
+            .describe("What this step's Modal Sandboxes cost, at Modal's list price, over the runs the run store keeps, with the total climbing run by run behind it. Only an `embed` step that sent chunks to Modal spends; a group shows its step's. Hover for the latest run's Sandboxes and Sandbox time. An estimate, set high on purpose; your Modal bill is the real figure."),
         ColumnSpec::new("last_synced", "Last synced", ColumnType::Timestamp)
             .hidden()
             .describe("When it last ran, whatever came of it. A source's is its ingest step's."),
@@ -138,13 +150,17 @@ pub struct ManageRow {
     /// keyed on.
     pub id: String,
     /// The grid's row id. The entry id for a step or an applet; for a
-    /// group, `group:<id>`, because the `unified_document_index` applet shares
+    /// group, `group:<id>`, because the `unified_grid_and_search_index` applet shares
     /// its group's id and both are rows.
     pub key: String,
     /// Where the row sits in the tree: `[key]` at the top level, or
     /// `[<group key>, key]` under its group.
     pub path: Vec<String>,
     pub kind: RowKind,
+    /// A group's or a step's node, `datalib:node/<id as words>-<uuid>`
+    /// (`datalib_uri::library::group_name`): what a chip names it by.
+    /// Null for any other row.
+    pub node: Option<String>,
     /// The group this entry is filed under, when the config declares
     /// it. An entry naming a group the config lacks is shown at the top
     /// level, where its dropped status says what is wrong.
@@ -159,9 +175,7 @@ pub struct ManageRow {
     pub params: serde_json::Value,
     /// The Name column: the label the config gives it, led by a group's
     /// mark or followed by a step's role glyph. Under a group a step is
-    /// labelled by what it does there ("Render markdown"); the browser
-    /// reads an ingest step's "Download" / "Import" off `params` against
-    /// what its provider declares, and overrides that one label.
+    /// labelled by what it does there ("Render markdown", "Download").
     pub name: Identity,
     /// The source type, resolved. None for a group that mirrors nothing
     /// and the steps under it.
@@ -178,15 +192,26 @@ pub struct ManageRow {
     pub queue: Quantity,
     /// When that work is done at its recent pace — see `manage::queue`.
     pub eta: Quantity,
+    /// At rest, what the step's own queue still held when its last run
+    /// ended: work it owes the next sync. A group shows its first step
+    /// that owes.
+    pub owed: Quantity,
     /// The errors and warnings the step found, drawn after the name —
     /// see `manage::problems`. A group shows the sum of its steps'; the
     /// System row, the config's warnings.
     pub problems: Vec<Chip>,
+    /// The problems grid's query for exactly the rows the red and yellow
+    /// numbers count; `None` when they count none.
+    pub problems_query: Option<String>,
     /// The items its store holds, as of the run it last counted in,
     /// with the series behind the number — see `manage::items`. No
     /// value, drawn blank, for a row that has never counted, which is
     /// every row but a render step and the group above it.
     pub items: Timeseries,
+    /// What its Modal Sandboxes cost over the runs the store keeps — see
+    /// `manage::spend`. Blank for every row but an `embed` step that sent
+    /// chunks to Modal and the group above it.
+    pub spend: Timeseries,
     pub last_synced: Option<String>,
     /// When it last succeeded; see `Status::last_success_at`.
     pub last_success: Option<String>,
@@ -205,11 +230,11 @@ pub struct ManageRow {
     pub stop_request_ids: Vec<String>,
     /// Who turned this step off, while it is off.
     pub turned_off_by: Option<String>,
-    /// The run the step's `last_run` happened in — where its log is.
-    /// Empty when it has never run, or ran before runs had ids.
+    /// The run (the request) the step's last invocation served — where
+    /// its log is. Empty when it has never run, or last ran under an older
+    /// build, whose runs name no request.
     pub last_run_id: String,
-    /// The run in flight, when this step is in it — where its live log
-    /// is.
+    /// The open request this step is working in — where its live log is.
     pub live_run_id: Option<String>,
     /// Absolute path to reveal: the first output that exists.
     pub reveal_path: Option<String>,
@@ -240,8 +265,8 @@ pub struct ManageResponse {
     pub storage: RootStorage,
     pub rows: Vec<ManageRow>,
     /// Why no sync can be opened from this screen right now, when one
-    /// cannot: the launch is updating the stores for this build. Every
-    /// row's Sync says the same.
+    /// cannot: the runner is missing or keeps stopping. Every row's Sync
+    /// says the same.
     pub sync_paused: Option<String>,
 }
 
@@ -253,7 +278,7 @@ const SLOW_ANSWER: Duration = Duration::from_secs(1);
 /// Where one Manage answer spent its time, besides the walk.
 #[derive(Debug, Default)]
 struct Took {
-    record: RecordTimings,
+    record: SnapshotTimings,
     requests: Duration,
     /// Everything after the run and request reads: the sampler's last
     /// numbers, the config's check, the join.
@@ -270,7 +295,7 @@ pub async fn get_manage_rows(
     headers: HeaderMap,
 ) -> Result<Json<ManageResponse>, (StatusCode, String)> {
     crate::refuse_refresh("/api/manage/rows", &p)?;
-    Ok(answer(&s, &headers, false).await)
+    answer(&s, &headers, false).await
 }
 
 /// `POST /api/manage/rows/refresh`: walk the disk, then answer as the
@@ -278,17 +303,21 @@ pub async fn get_manage_rows(
 pub async fn refresh_manage_rows(
     State(s): State<AppState>,
     headers: HeaderMap,
-) -> Json<ManageResponse> {
+) -> Result<Json<ManageResponse>, crate::Refusal> {
     answer(&s, &headers, true).await
 }
 
-async fn answer(s: &AppState, headers: &HeaderMap, refresh: bool) -> Json<ManageResponse> {
+async fn answer(
+    s: &AppState,
+    headers: &HeaderMap,
+    refresh: bool,
+) -> Result<Json<ManageResponse>, crate::Refusal> {
     let started = Instant::now();
     if refresh {
         usage::sample_on_demand(&s.usage, &s.app, s.root.clone(), &s.root_tx).await;
     }
     let walk = started.elapsed();
-    let (response, took) = manage_rows(s).await;
+    let (response, took) = manage_rows(s).await?;
     let summary_started = Instant::now();
     if response.ok {
         summary::record(
@@ -308,7 +337,7 @@ async fn answer(s: &AppState, headers: &HeaderMap, refresh: bool) -> Json<Manage
             ms = ms(total),
             refresh,
             walk_ms = ms(walk),
-            loop_record_ms = ms(took.record.loop_record),
+            loop_record_ms = ms(took.record.loop_store),
             run_progress_ms = ms(took.record.run_progress),
             run_metrics_ms = ms(took.record.run_metrics),
             requests_ms = ms(took.requests),
@@ -318,17 +347,19 @@ async fn answer(s: &AppState, headers: &HeaderMap, refresh: bool) -> Json<Manage
             "the Manage rows were slow to assemble"
         );
     }
-    Json(response)
+    Ok(Json(response))
 }
 
 /// Every row of the Manage table as it stands: the config as written,
-/// the loop's record, the disk. What the table and a chip both read.
-async fn manage_rows(s: &AppState) -> (ManageResponse, Took) {
+/// the loop's store, the disk. What the table and a chip both read.
+async fn manage_rows(s: &AppState) -> Result<(ManageResponse, Took), crate::Refusal> {
     let config_path = s.config_path();
     let text = std::fs::read_to_string(&config_path).unwrap_or_default();
-    let record = crate::dag_record(&s.root, &s.sync).await;
-    // After the record: a request it names was opened before the record
-    // was saved, so it is there to read, open or not.
+    let record = crate::dag_snapshot(&s.root, &s.sync)
+        .await
+        .map_err(crate::unread)?;
+    // After `record`: a request its steps name was opened before the loop
+    // saved those rows, so it is there to read, open or not.
     let requests_started = Instant::now();
     let requests = requests_named(s, &record).await;
     let assembly_started = Instant::now();
@@ -346,7 +377,7 @@ async fn manage_rows(s: &AppState) -> (ManageResponse, Took) {
         window_secs: storage.window_secs,
         measured_at_utc: storage.measured_at_utc.clone(),
     };
-    let written = match datalib_dag::written::entries_as_written(&text) {
+    let written = match datalib_config::written::entries_as_written(&text) {
         Ok(w) => w,
         Err(e) => {
             took.assembly = assembly_started.elapsed();
@@ -360,18 +391,15 @@ async fn manage_rows(s: &AppState) -> (ManageResponse, Took) {
                 rows: Vec::new(),
                 sync_paused: None,
             };
-            return (response, took);
+            return Ok((response, took));
         }
     };
-    let diagnostics = datalib_dag::config::check_text(&text).diagnostics;
+    let diagnostics = datalib_step_graph::config_check::check_text(&text).diagnostics;
     let applet_errors = s.applets.frontend_view().applet_errors;
 
     let raw_stores = raw_stores(&storage.outputs);
-    let sync_paused = s
-        .sync
-        .upgrade()
-        .migrating
-        .then_some(buttons::SYNC_PAUSED_FOR_UPGRADE);
+    let trouble = s.sync.trouble();
+    let sync_paused = trouble.as_deref();
     let rows = Snapshot {
         written: &written,
         diagnostics: &diagnostics,
@@ -394,12 +422,21 @@ async fn manage_rows(s: &AppState) -> (ManageResponse, Took) {
         rows,
         sync_paused: sync_paused.map(str::to_string),
     };
-    (response, took)
+    Ok((response, took))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct EntitiesBody {
+    /// Groups' and steps' nodes, by name.
+    #[serde(default)]
     entities: Vec<String>,
+    /// Groups and steps by their config ids, for a caller that has only
+    /// the id (a typed `source:` term, a card's arguments): each answer's
+    /// `row.node` is the node's name.
+    #[serde(default)]
+    groups: Vec<String>,
+    #[serde(default)]
+    steps: Vec<String>,
 }
 
 /// What a chip naming a group or a step shows: its name as the config
@@ -414,63 +451,71 @@ pub struct EntityView {
     pub row: ManageRow,
 }
 
-/// `POST /api/entities`: who each `datalib:group/…` or `datalib:step/…`
-/// URI names now, by URI (docs/dev/chips.md § Resolving). A
-/// URI that names nothing in the config is absent from the answer.
+/// `POST /api/entities`: which group or step each `datalib:node/…` name
+/// is now, by name, and each group and step asked for by its id, by id
+/// (docs/dev/chips.md § Resolving). A name or an id the config has no
+/// group or step for is absent from the answer.
 pub async fn post_entities(
     State(s): State<AppState>,
     Json(body): Json<EntitiesBody>,
-) -> Json<serde_json::Value> {
-    let rows = manage_rows(&s).await.0.rows;
+) -> Result<Json<serde_json::Value>, crate::Refusal> {
+    let rows = manage_rows(&s).await?.0.rows;
     let answers: serde_json::Map<String, serde_json::Value> = body
         .entities
         .iter()
         .filter_map(|uri| {
-            let view = entity_view(&rows, datalib_columns::Entity::parse(uri)?)?;
-            Some((uri.clone(), serde_json::to_value(view).ok()?))
+            let wanted @ datalib_uri::Name::Node { .. } = datalib_uri::Name::parse(uri)? else {
+                return None;
+            };
+            let row = rows.iter().find(|r| {
+                r.node
+                    .as_deref()
+                    .and_then(datalib_uri::Name::parse)
+                    .as_ref()
+                    == Some(&wanted)
+            })?;
+            Some((
+                uri.clone(),
+                serde_json::to_value(entity_view(&rows, row)).ok()?,
+            ))
         })
         .collect();
-    Json(serde_json::json!({ "entities": answers }))
+    let by_id = |kind: RowKind, ids: &[String]| -> serde_json::Map<String, serde_json::Value> {
+        ids.iter()
+            .filter_map(|id| {
+                let row = rows.iter().find(|r| r.kind == kind && &r.id == id)?;
+                Some((
+                    id.clone(),
+                    serde_json::to_value(entity_view(&rows, row)).ok()?,
+                ))
+            })
+            .collect()
+    };
+    Ok(Json(serde_json::json!({
+        "entities": answers,
+        "groups": by_id(RowKind::Group, &body.groups),
+        "steps": by_id(RowKind::Step, &body.steps),
+    })))
 }
 
 /// A step is named under its group ("Slack · Download"), since a chip
 /// shows it away from the table that nests it.
-fn entity_view(rows: &[ManageRow], entity: datalib_columns::Entity) -> Option<EntityView> {
-    use datalib_columns::Entity;
+fn entity_view(rows: &[ManageRow], row: &ManageRow) -> EntityView {
     let group_label = |id: &str| {
         rows.iter()
             .find(|r| r.kind == RowKind::Group && r.id == id)
             .map(|r| r.name.label.clone())
     };
-    match entity {
-        Entity::Group(id) => {
-            let row = rows
-                .iter()
-                .find(|r| r.kind == RowKind::Group && r.id == id)?;
-            Some(EntityView {
-                label: row.name.label.clone(),
-                icon: row.name.icon.clone(),
-                detail: row.name.detail.clone(),
-                status: row.status.clone(),
-                row: row.clone(),
-            })
-        }
-        Entity::Step(id) => {
-            let row = rows
-                .iter()
-                .find(|r| r.kind == RowKind::Step && r.id == id)?;
-            let label = match row.group.as_deref().and_then(group_label) {
-                Some(group) => format!("{group} · {}", row.name.label),
-                None => row.name.label.clone(),
-            };
-            Some(EntityView {
-                label,
-                icon: row.name.icon.clone(),
-                detail: row.name.detail.clone(),
-                status: row.status.clone(),
-                row: row.clone(),
-            })
-        }
+    let label = match row.group.as_deref().and_then(group_label) {
+        Some(group) if row.kind == RowKind::Step => format!("{group} · {}", row.name.label),
+        _ => row.name.label.clone(),
+    };
+    EntityView {
+        label,
+        icon: row.name.icon.clone(),
+        detail: row.name.detail.clone(),
+        status: row.status.clone(),
+        row: row.clone(),
     }
 }
 
@@ -487,9 +532,9 @@ fn raw_stores(outputs: &[OutputStorage]) -> HashMap<String, String> {
         .collect()
 }
 
-/// The requests the record's steps are being run for, by id.
-async fn requests_named(s: &AppState, record: &DagRecord) -> HashMap<String, RequestRow> {
-    let Ok(store) = s.sync.mailbox().await else {
+/// The requests `record`'s steps are being run for, by id.
+async fn requests_named(s: &AppState, record: &DagSnapshot) -> HashMap<String, RequestRow> {
+    let Ok(store) = s.sync.supervisor_store().await else {
         return HashMap::new();
     };
     let mut out = HashMap::new();
@@ -508,14 +553,14 @@ async fn requests_named(s: &AppState, record: &DagRecord) -> HashMap<String, Req
 struct Snapshot<'a> {
     written: &'a WrittenEntries,
     diagnostics: &'a [Diagnostic],
-    record: &'a DagRecord,
+    record: &'a DagSnapshot,
     requests: &'a HashMap<String, RequestRow>,
     outputs: &'a [OutputStorage],
     /// Each tree holding a raw store, by step id, to the store's path.
     raw_stores: &'a HashMap<String, String>,
     applet_errors: &'a std::collections::BTreeMap<String, String>,
     /// Why every Sync is disabled, over whatever each row would offer.
-    sync_paused: Option<&'static str>,
+    sync_paused: Option<&'a str>,
 }
 
 /// A step or applet as written, in the one shape the group rules read.
@@ -566,10 +611,11 @@ impl Child for Entry<'_> {
 /// the name in the grid.
 fn default_name(id: &str) -> String {
     match id {
-        "unified_document_index/grid_index" => "Document Index (table)",
-        "unified_document_index/qmd_aggregator" => "Document Index (QMD)",
-        "unified_document_index/embedding_map" => "Document Index (map)",
-        "unified_document_index" => "Document Index (Applet)",
+        "unified_grid_and_search_index/unified_grid_and_search_index" => {
+            "Grid and Search Index (table)"
+        }
+        "unified_grid_and_search_index/embedding_map" => "Grid and Search Index (map)",
+        "unified_grid_and_search_index" => "Grid and Search Index (Applet)",
         "unified_time_series_index/time_series_index" => "Time Series Index",
         "unified_time_series_index" => "Time Series Index (Applet)",
         other => other,
@@ -578,7 +624,7 @@ fn default_name(id: &str) -> String {
 }
 
 /// A group's Name cell leads with its source's mark, the type's label
-/// on hover. A group that mirrors nothing — the unified document index — is the
+/// on hover. A group that mirrors nothing — the unified grid and search index — is the
 /// search over every source, and is marked as that.
 fn group_name(g: &WrittenGroup, r#type: Option<&Identity>) -> Identity {
     let (icon, detail) = match r#type {
@@ -591,23 +637,24 @@ fn group_name(g: &WrittenGroup, r#type: Option<&Identity>) -> Identity {
         icon,
         detail: Some(detail),
         entity: None,
+        group: None,
+        step: None,
     }
 }
 
 /// What a step under a group is called in the Name column. Derived
 /// from the function, never written: the group owns the name, and a
 /// step's label says what it does with that group's data.
-fn child_label(step: &WrittenStep) -> String {
+fn child_label(step: &WrittenStep, group_type: Option<&str>) -> String {
     match step.function.as_deref() {
-        Some("ingest") => "Ingest",
+        Some("ingest") => ingest_word::ingest_word(group_type, &step.params),
         Some("render_markdown") => "Render markdown",
         Some("render_time_series") => "Render time series",
         Some("render_occurrences") => "Render occurrences",
         Some("time_series_index") => "Time series index",
-        Some("grid_index") => "Grid index",
-        Some("qmd_aggregator") => "QMD aggregator",
-        Some("keyword_index") => "QMD keyword index",
-        Some("embed") => "QMD embedding index",
+        Some("unified_grid_and_search_index") => "Grid and search index",
+        Some("embed") => "Semantic indexing",
+        Some("embed_images") => "Semantic indexing of pictures",
         Some("embedding_map") => "Embedding map",
         Some(other) => other,
         None => "Step",
@@ -722,8 +769,19 @@ impl Snapshot<'_> {
                 }
             }
         }
+        let (mut applets, rest): (Vec<ManageRow>, Vec<ManageRow>) = entry_rows
+            .drain(..)
+            .map(|(_, r)| r)
+            .partition(|r| r.kind == RowKind::Applet && r.written_group.is_none());
         let mut rows = groups;
-        rows.extend(entry_rows.drain(..).map(|(_, r)| r));
+        rows.extend(rest);
+        if !applets.is_empty() {
+            for applet in &mut applets {
+                applet.path.insert(0, APPLETS_SECTION_KEY.to_string());
+            }
+            rows.push(applets_section_row());
+            rows.extend(applets);
+        }
         rows.extend(self.system_rows());
         rows
     }
@@ -759,6 +817,7 @@ impl Snapshot<'_> {
             key: id.to_string(),
             path,
             kind: RowKind::System,
+            node: None,
             group: None,
             written_group: None,
             inputs: vec![],
@@ -772,8 +831,11 @@ impl Snapshot<'_> {
             status_from: None,
             queue: Quantity::default(),
             eta: Quantity::default(),
+            owed: Quantity::default(),
             problems: vec![],
+            problems_query: None,
             items: Timeseries::default(),
+            spend: Timeseries::default(),
             last_synced: None,
             last_success: None,
             disk,
@@ -798,6 +860,8 @@ impl Snapshot<'_> {
                 icon: Some("system".into()),
                 detail: Some("System".into()),
                 entity: None,
+                group: None,
+                step: None,
             },
             bytes_series(
                 dir_disk,
@@ -805,8 +869,8 @@ impl Snapshot<'_> {
                 match dir_disk {
                     None => "Nothing on disk yet.".to_string(),
                     Some(t) => format!(
-                        "{} in {dir}/ \u{2014} the run log {}, and the loop's record, the usage \
-                         samples and the feedback filed here.",
+                        "{} in {dir}/ \u{2014} the run log {}, and the loop's record and the usage \
+                         samples here.",
                         human_bytes(t.bytes),
                         human_bytes(log_disk.map_or(0, |l| l.bytes)),
                     ),
@@ -828,6 +892,8 @@ impl Snapshot<'_> {
                 icon: None,
                 detail: Some("Every run's step states and log lines".into()),
                 entity: None,
+                group: None,
+                step: None,
             },
             bytes_series(
                 log_disk,
@@ -849,6 +915,57 @@ impl Snapshot<'_> {
         );
         group.problems = problems::config_warning_chips(self.diagnostics);
         [group, logs]
+    }
+}
+
+/// The Applets heading: after every group, so an applet filed under none
+/// is not drawn as if it trailed the last one.
+fn applets_section_row() -> ManageRow {
+    let key = APPLETS_SECTION_KEY.to_string();
+    ManageRow {
+        id: key.clone(),
+        key: key.clone(),
+        path: vec![key],
+        kind: RowKind::Section,
+        node: None,
+        group: None,
+        written_group: None,
+        inputs: vec![],
+        phase: Phase::Other,
+        function: None,
+        params: serde_json::Value::Object(Default::default()),
+        name: Identity {
+            id: APPLETS_SECTION_KEY.to_string(),
+            label: "Applets".into(),
+            icon: Some("applet".into()),
+            detail: Some("The applets the config files under no group".into()),
+            entity: None,
+            group: None,
+            step: None,
+        },
+        r#type: None,
+        dropped: None,
+        status: StatusView::default(),
+        status_from: None,
+        queue: Quantity::default(),
+        eta: Quantity::default(),
+        owed: Quantity::default(),
+        problems: vec![],
+        problems_query: None,
+        items: Timeseries::default(),
+        spend: Timeseries::default(),
+        last_synced: None,
+        last_success: None,
+        disk: Timeseries::default(),
+        actions: vec![],
+        seeds: vec![],
+        reveal_blocked: Some("A heading, not a folder.".to_string()),
+        stop_request_ids: Vec::new(),
+        turned_off_by: None,
+        last_run_id: String::new(),
+        live_run_id: None,
+        reveal_path: None,
+        raw_store_path: None,
     }
 }
 
@@ -952,13 +1069,20 @@ impl RowCtx<'_> {
             .then(|| g.to_string())
     }
 
-    fn step(&self, id: &str) -> Option<&StepRecord> {
+    fn step(&self, id: &str) -> Option<&StepRow> {
         self.snap.record.steps.get(id)
     }
 
+    fn step_problems(&self, id: &str) -> problems::StepProblems {
+        problems::StepProblems::of(
+            id,
+            self.snap.record.problems.get(id),
+            &self.snap.record.problem_rows,
+        )
+    }
+
     fn step_status(&self, id: &str, dropped: Option<&Diagnostic>) -> StatusView {
-        let run = self.snap.record.run.as_ref().map(|r| r.run_id.as_str());
-        let mut view = status::step_status(self.step(id), run, dropped);
+        let mut view = status::step_status(self.step(id), &self.snap.record.open_requests, dropped);
         // The step's own words, while it runs.
         if let Some(msg) = self
             .snap
@@ -1092,21 +1216,15 @@ impl RowCtx<'_> {
                 let seeds = vec![id.clone()];
                 let last_run_id = self
                     .step(&id)
-                    .and_then(|st| st.last_run.as_ref())
-                    .map(|r| r.run_id.clone())
+                    .and_then(|st| st.last_invocation.as_ref())
+                    .and_then(|r| r.requests.first().cloned())
                     .unwrap_or_default();
-                let live_run_id = self
-                    .snap
-                    .record
-                    .run
-                    .as_ref()
-                    .filter(|r| r.finished_at.is_none() && r.run_id == last_run_id)
-                    .map(|r| r.run_id.clone());
+                let live_run_id = self.step(&id).and_then(|st| st.requests.first().cloned());
                 (status, sync_offer, seeds, last_run_id, live_run_id)
             }
             Entry::Applet(_) => {
                 // An applet's health is its own thing: it isn't
-                // scheduled, so the runner's record says nothing about
+                // scheduled, so the loop's store says nothing about
                 // it. The supervisor does. There is no history to show,
                 // which is why the timestamp stays null.
                 let status = if let Some(d) = dropped {
@@ -1156,23 +1274,25 @@ impl RowCtx<'_> {
                 // label says what it does there. At the top level the
                 // step is its own thing and keeps the name the config
                 // gave it.
-                let label = if group.is_some() {
-                    child_label(s)
-                } else {
-                    s.name.clone().unwrap_or_else(|| default_name(&id))
-                };
-                let r#type = s
+                let group_type = s
                     .group
                     .as_deref()
                     .and_then(|g| self.snap.written.groups.iter().find(|x| x.id == g))
-                    .and_then(|g| g.r#type.as_deref())
-                    .map(|t| source_catalog::source_type(t, &s.params));
+                    .and_then(|g| g.r#type.as_deref());
+                let label = if group.is_some() {
+                    child_label(s, group_type)
+                } else {
+                    s.name.clone().unwrap_or_else(|| default_name(&id))
+                };
+                let r#type = group_type.map(|t| source_catalog::source_type(t, &s.params));
                 let name = Identity {
                     id: id.clone(),
                     label,
                     icon: Some(phase.icon().into()),
                     detail: Some(phase.label().into()),
                     entity: None,
+                    group: None,
+                    step: None,
                 };
                 (name, s.params.clone(), s.function.clone(), phase, r#type)
             }
@@ -1183,6 +1303,8 @@ impl RowCtx<'_> {
                     icon: Some("applet".into()),
                     detail: Some("Applet".into()),
                     entity: None,
+                    group: None,
+                    step: None,
                 },
                 serde_json::Value::Object(Default::default()),
                 None,
@@ -1210,7 +1332,7 @@ impl RowCtx<'_> {
 
         let activity = match status.key.as_str() {
             "running" => queue::Activity::Running,
-            "waiting" => queue::Activity::BetweenPasses,
+            "waiting" => queue::Activity::CaughtUp,
             _ => queue::Activity::Idle,
         };
         let cells = match e {
@@ -1220,12 +1342,24 @@ impl RowCtx<'_> {
         if activity == queue::Activity::Running {
             queue::log_shown(&id, &cells);
         }
-        let problems = match e {
-            Entry::Step(_) => problems::chips(self.snap.record.problems.get(&id)),
-            Entry::Applet(_) => vec![],
+        let owed = match e {
+            Entry::Step(_) => queue::owed_cell(self.snap.record.owed.get(&id), activity),
+            Entry::Applet(_) => queue::owed_cell(None, activity),
+        };
+        let (problems, problems_query) = match e {
+            Entry::Step(_) => {
+                let p = self.step_problems(&id);
+                (problems::chips(&p), problems::query(&p))
+            }
+            Entry::Applet(_) => (vec![], None),
         };
         let items = match e {
             Entry::Step(_) => self.snap.record.items.get(&id).cloned(),
+            Entry::Applet(_) => None,
+        }
+        .unwrap_or_default();
+        let spend = match e {
+            Entry::Step(_) => self.snap.record.spend.get(&id).cloned(),
             Entry::Applet(_) => None,
         }
         .unwrap_or_default();
@@ -1240,9 +1374,16 @@ impl RowCtx<'_> {
                 "Open every contact in the contacts app.",
                 None,
             ),
+            // So are the Annotations app's: Browse opens its card
+            // (`annotationsView()`).
+            Entry::Applet(a) if a.id == crate::ANNOTATIONS_APPLET => browse_action(
+                "Browse your annotations",
+                "Open your labels, what agents suggested, and the newest annotations.",
+                None,
+            ),
             // So are the time-series index's: Browse opens the Time series
             // card (`timeSeriesView()`).
-            Entry::Applet(a) if a.id == datalib_dag::config::TIME_SERIES_INDEX_GROUP => {
+            Entry::Applet(a) if a.id == crate::step_program::TIME_SERIES_INDEX_GROUP => {
                 browse_action(
                     "Browse time series",
                     "Open every time series your sources keep, on one chart.",
@@ -1266,7 +1407,7 @@ impl RowCtx<'_> {
         let dashboard = (matches!(e, Entry::Step(_)) && group.is_some()).then(dashboard_action);
         let choose_again = buttons::choose_again(
             &status.key,
-            self.step(&id).and_then(|st| st.last_run.as_ref()),
+            self.step(&id).and_then(|st| st.last_invocation.as_ref()),
         );
         let turned_off_by = self.step(&id).and_then(|st| st.turned_off_by.clone());
         let switch = match e {
@@ -1289,6 +1430,10 @@ impl RowCtx<'_> {
                 Entry::Step(_) => RowKind::Step,
                 Entry::Applet(_) => RowKind::Applet,
             },
+            node: match e {
+                Entry::Step(_) => Some(datalib_uri::library::step_name(&id)),
+                Entry::Applet(_) => None,
+            },
             written_group: e.group().map(str::to_string),
             group,
             inputs: e.inputs().to_vec(),
@@ -1304,8 +1449,11 @@ impl RowCtx<'_> {
             status_from: None,
             queue: cells.queue,
             eta: cells.eta,
+            owed,
             problems,
+            problems_query,
             items,
+            spend,
             disk,
             actions: [browse, sync]
                 .into_iter()
@@ -1365,7 +1513,7 @@ impl RowCtx<'_> {
                 .collect::<Vec<_>>(),
         );
         let (mut status, status_from) = if let Some(d) = dropped {
-            (status::step_status(None, None, Some(d)), None)
+            (status::step_status(None, &BTreeSet::new(), Some(d)), None)
         } else if let Some((status, from)) = agg {
             (status, Some(from))
         } else {
@@ -1378,6 +1526,31 @@ impl RowCtx<'_> {
                 None,
             )
         };
+        let record = self.snap.record;
+        let run_under_way = record.run.as_ref().is_some_and(|r| r.finished_at.is_none());
+        let progress = group::sync_progress(
+            &steps
+                .iter()
+                .map(|c| {
+                    let id = c.id();
+                    group::InSync::of(
+                        row_of(id).status.key != "off",
+                        record.steps.get(id).is_some_and(|r| !r.requests.is_empty()),
+                        record
+                            .states
+                            .get(id)
+                            .filter(|_| run_under_way)
+                            .and_then(|s| datalib_supervisor_store::run_state::RunState::parse(s)),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+        if let Some(label) = status_from
+            .as_deref()
+            .and_then(|from| group::busy_label(&status, &row_of(from).name.label, progress))
+        {
+            status.label = label;
+        }
 
         // The folder the group's steps write into, measured as a tree
         // of its own by the usage walker — not the sum of two series
@@ -1414,7 +1587,7 @@ impl RowCtx<'_> {
         let is_dropped = |c: &Entry<'_>| row_of(c.id()).dropped.is_some();
         // A diff group has no source step of its own: a sync of it is a
         // sync of what its step reads, which is its source's ingest.
-        let source_seeds = if g.r#type.as_deref() == Some(datalib_dag::config::DIFF_GROUP_TYPE) {
+        let source_seeds = if g.r#type.as_deref() == Some(crate::step_program::DIFF_GROUP_TYPE) {
             group::diff_group_seeds(&ordered, is_dropped)
         } else {
             group::group_seeds(&ordered, is_dropped)
@@ -1535,18 +1708,30 @@ impl RowCtx<'_> {
             .collect();
         let cells =
             queue::group_cells(&child_cells.iter().map(|(l, c)| (*l, c)).collect::<Vec<_>>());
-        let problems = problems::group_chips(
-            &steps
+        let owed = queue::group_owed(
+            &ordered
                 .iter()
-                .map(|c| self.snap.record.problems.get(c.id()))
+                .map(|c| row_of(c.id()))
+                .map(|r| (r.name.label.as_str(), &r.owed))
                 .collect::<Vec<_>>(),
         );
+        let step_problems: Vec<problems::StepProblems> =
+            steps.iter().map(|c| self.step_problems(c.id())).collect();
+        let problems = problems::group_chips(&step_problems);
+        let problems_query = problems::group_query(&step_problems);
         // Only the render step counts items, so the group shows that one
         // child's cell rather than a sum over children that would double
         // it the day a second step reported one.
         let items = ordered
             .iter()
             .map(|c| &row_of(c.id()).items)
+            .find(|t| t.value.is_some())
+            .cloned()
+            .unwrap_or_default();
+        // Likewise only the embed step spends.
+        let spend = ordered
+            .iter()
+            .map(|c| &row_of(c.id()).spend)
             .find(|t| t.value.is_some())
             .cloned()
             .unwrap_or_default();
@@ -1576,6 +1761,7 @@ impl RowCtx<'_> {
             key: group::group_row_key(&g.id),
             path: vec![group::group_row_key(&g.id)],
             kind: RowKind::Group,
+            node: Some(datalib_uri::library::group_name(&g.id)),
             group: None,
             written_group: None,
             inputs: vec![],
@@ -1589,8 +1775,11 @@ impl RowCtx<'_> {
             status_from,
             queue: cells.queue,
             eta: cells.eta,
+            owed,
             problems,
+            problems_query,
             items,
+            spend,
             last_synced,
             last_success,
             disk,

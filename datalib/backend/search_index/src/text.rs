@@ -1,0 +1,293 @@
+//! The text the search indexes and embeds for a document, drawn from what
+//! the render store keeps of it (docs/dev/plans/documents_to_blocks.md,
+//! step 3b). An item is its envelope line (who, to whom, when), then its
+//! body. A page, a document whose first piece is kept whole, opens with a
+//! line of the facts its front matter holds, then its pieces. What a piece
+//! says comes as its words, with the marks that say what a line or a run is
+//! (`datalib_etl_render::blocks::structured_words`); nothing here reads them. A change here re-embeds every chunk it touches, so
+//! nothing for show goes in, and [`INDEX_TEXT_VERSION`] moves with every
+//! change to what is drawn.
+
+use crate::IndexSection;
+
+/// Raised with every change to what [`draw`] makes of any piece, or to
+/// where its chunks fall (`chunk.rs`). The index keeps the version a
+/// document was drawn with and draws it again when this moves;
+/// `text_tests::the_golden_draw_is_this_versions` fails when the drawing
+/// changes and this does not.
+pub const INDEX_TEXT_VERSION: u32 = 11;
+
+/// One piece of a document as the render store keeps it, with the facts
+/// its item's row adds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Piece {
+    pub uuid: Option<String>,
+    /// What it says, as its reader made it of the value the store keeps
+    /// (`datalib_etl_render::blocks::structured_words`).
+    pub words: String,
+    /// Where in `words` each heading of the top two levels starts.
+    pub parts: Vec<usize>,
+    /// `words` are the piece whole, header and all.
+    pub framed: bool,
+    pub author: Option<String>,
+    /// The author as an identifier (`email:…`, `tel:…`, `slack:…`).
+    pub author_handle: Option<String>,
+    /// As the source wrote it: RFC 3339, its own offset or `Z`.
+    pub created_at: Option<String>,
+    /// Who it was addressed to, in the item's order.
+    pub addressed: Vec<Addressed>,
+    /// Where it is filed upstream: an email's labels and mailboxes.
+    pub labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Addressed {
+    /// `to`, `cc` or `bcc`.
+    pub role: String,
+    pub name: String,
+    pub handle: Option<String>,
+}
+
+/// What a document's front matter says, as its renderer handed it, and
+/// what its source is called where the front matter does not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// The product's name (`GitHub`, `PDF`), from the provider it was
+    /// rendered under.
+    pub source_name: String,
+    /// Each key with its value, in order; a value that is `null` left out.
+    pub front: Vec<(String, String)>,
+    /// Where it sits, then each place it is filed under besides, read off
+    /// the tree: the same for every source.
+    pub places: Vec<Place>,
+}
+
+/// The containers above a document, from the top down, and what the
+/// nearest of them is (`Calendar`, `Folder`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Place {
+    pub path: Vec<String>,
+    pub kind: String,
+}
+
+/// The facts a page's opening line names, and as what: what the page is,
+/// where it is filed (a file's path names its folders), who made it, its
+/// numbers. Everything else stays out: ids, hashes and stamps say nothing
+/// anyone searches for, and the title is already the prompt's frame.
+const PAGE_FACTS: &[(&str, &str)] = &[
+    ("kind", "Kind"),
+    ("project", "Project"),
+    ("repo", "Repository"),
+    ("pr_number", "Pull request"),
+    ("mr_iid", "Merge request"),
+    ("state", "State"),
+    ("author", "Author"),
+    ("head_ref", "Branch"),
+    ("source_branch", "Branch"),
+    ("base_ref", "Into"),
+    ("target_branch", "Into"),
+    ("book", "Book"),
+    ("chapter", "Chapter"),
+    ("edition", "Edition"),
+    ("language", "Language"),
+    ("page_count", "Pages"),
+    ("source_path", "Path"),
+];
+
+/// The title a document is indexed under: its front matter's `title`,
+/// which a renderer writes when it cut the name and the cut dropped words
+/// no piece holds (an email's subject), else its row's name.
+pub fn title(name: Option<String>, facts: &Facts) -> String {
+    facts
+        .front
+        .iter()
+        .find(|(key, _)| key == "title")
+        .map(|(_, title)| title.clone())
+        .or(name)
+        .unwrap_or_default()
+}
+
+/// What every chunk of a document repeats: a page's facts line. `None`
+/// for a conversation, whose chunks repeat their item's envelope instead.
+pub fn head(pieces: &[Piece], facts: &Facts) -> Option<String> {
+    let page = pieces.first().is_some_and(|p| p.framed);
+    Some(facts_line(facts)).filter(|line| page && !line.is_empty())
+}
+
+/// A document's pieces as the sections the index takes.
+pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
+    let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_one).collect();
+    if let Some(line) = head(pieces, facts) {
+        // On the first piece with words, so the facts share its chunk.
+        let at = drawn.iter().position(|s| !s.text.is_empty()).unwrap_or(0);
+        let opening = &mut drawn[at];
+        let prefix = format!("{line}\n\n");
+        opening.parts.iter_mut().for_each(|p| *p += prefix.len());
+        opening.text.insert_str(0, &prefix);
+    }
+    drawn
+}
+
+/// `In: Enterprise-D Engineering › Warp core (Folder)`; a kind the
+/// place's own name already says (`People`) is not said twice.
+fn place_line(place: &Place) -> Option<String> {
+    let names: Vec<&str> = place
+        .path
+        .iter()
+        .map(|n| n.trim())
+        .filter(|n| !n.is_empty())
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let path = names.join(" › ");
+    let kind = place.kind.trim();
+    let named = names.last().is_some_and(|n| n.eq_ignore_ascii_case(kind));
+    Some(if kind.is_empty() || named {
+        format!("In: {path}")
+    } else {
+        format!("In: {path} ({kind})")
+    })
+}
+
+/// `Source: GitHub`, then where the page sits, then each fact
+/// [`PAGE_FACTS`] names, a line apiece. The source is the renderer's own
+/// label, else the product's name.
+fn facts_line(facts: &Facts) -> String {
+    let value = |key: &str| {
+        facts
+            .front
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.trim())
+            .filter(|v| !v.is_empty())
+    };
+    let source = value("source_label").or(Some(facts.source_name.trim()).filter(|n| !n.is_empty()));
+    source
+        .map(|s| format!("Source: {s}"))
+        .into_iter()
+        .chain(facts.places.iter().filter_map(place_line))
+        .chain(
+            PAGE_FACTS
+                .iter()
+                .filter_map(|(key, label)| value(key).map(|v| format!("{label}: {v}"))),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn draw_one(piece: &Piece) -> IndexSection {
+    if piece.framed {
+        let text = match piece.words.trim_end() {
+            "" => String::new(),
+            words => format!("{words}\n"),
+        };
+        return IndexSection {
+            uuid: piece.uuid.clone(),
+            text,
+            parts: piece.parts.clone(),
+            lead: None,
+        };
+    }
+    let lead = envelope(piece);
+    let labels: Vec<&str> = piece
+        .labels
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let labels = (!labels.is_empty()).then(|| format!("Labels: {}", labels.join(", ")));
+    let body = piece.words.trim_end();
+    let mut text: String = [lead.as_deref(), labels.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .map(|part| format!("{part}\n\n"))
+        .collect();
+    let parts = piece.parts.iter().map(|p| p + text.len()).collect();
+    if !body.is_empty() {
+        text.push_str(body);
+        text.push_str("\n\n");
+    }
+    IndexSection {
+        uuid: piece.uuid.clone(),
+        text,
+        parts,
+        lead,
+    }
+}
+
+/// `Will Riker <riker@enterprise.starfleet> to Jean-Luc Picard; cc Deanna
+/// Troi — Tue 3 Mar 2026 14:05`, or as much of it as is known.
+fn envelope(piece: &Piece) -> Option<String> {
+    let mut groups: Vec<String> = Vec::new();
+    for role in ["to", "cc", "bcc"] {
+        let names: Vec<String> = piece
+            .addressed
+            .iter()
+            .filter(|a| a.role == role)
+            .filter_map(|a| person(&a.name, a.handle.as_deref()))
+            .collect();
+        if !names.is_empty() {
+            groups.push(format!("{role} {}", names.join(", ")));
+        }
+    }
+    let author = person(
+        piece.author.as_deref().unwrap_or_default(),
+        piece.author_handle.as_deref(),
+    )
+    .unwrap_or_default();
+    let who = [author, groups.join("; ")]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let when = piece.created_at.as_deref().map(when);
+    match (who.is_empty(), when) {
+        (false, Some(when)) => Some(format!("{who} — {when}")),
+        (false, None) => Some(who),
+        (true, Some(when)) => Some(when),
+        (true, None) => None,
+    }
+}
+
+/// A person by name, and by the address a person would type where the
+/// handle is an email or a phone number: `Data <data@enterprise.starfleet>`.
+/// Other handles (a Slack id) are nothing anyone types, and stay out.
+fn person(name: &str, handle: Option<&str>) -> Option<String> {
+    let typed = handle
+        .and_then(datalib_handle::Handle::parse)
+        .filter(|h| {
+            matches!(
+                h.kind(),
+                datalib_handle::HandleKind::Email | datalib_handle::HandleKind::Tel
+            )
+        })
+        .map(|h| h.value().to_string());
+    let name = name.trim();
+    let carries = |t: &str| {
+        name.to_lowercase()
+            .ends_with(&format!("<{}>", t.to_lowercase()))
+    };
+    match (name.is_empty(), typed) {
+        (false, Some(t)) if t != name && !carries(&t) => Some(format!("{name} <{t}>")),
+        (false, _) => Some(name.to_string()),
+        (true, Some(t)) => Some(t),
+        (true, None) => None,
+    }
+}
+
+/// The weekday and month as words, on the clock the source wrote: a search
+/// for "a Tuesday in March" has words to meet, and the same stamp draws
+/// the same way on every machine. A stamp that does not parse is kept as
+/// written.
+fn when(stamp: &str) -> String {
+    match datalib_time::parse_strict(stamp) {
+        Ok(t) => t.wall().strftime("%a %-d %b %Y %H:%M").to_string(),
+        Err(_) => stamp.to_string(),
+    }
+}
+
+#[cfg(test)]
+#[path = "text_tests.rs"]
+mod text_tests;

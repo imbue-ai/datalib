@@ -1,9 +1,9 @@
-//! The prune gate. A listing that did not come back as an enumeration —
-//! a wrapped object with no array inside, a 204/404/empty body, a page
-//! walk that hit an error — leaves the stored rows alone and leaves a
-//! `problems` row saying so; a phase that fails wholesale leaves its
-//! row and the run stays green. The next run that lists clears the row
-//! and prunes.
+//! When a walk prunes. A listing that did not come back as an
+//! enumeration — a wrapped object with no array inside, a 204/404/empty
+//! body, a page walk that hit an error — leaves the stored rows alone
+//! and leaves a `problems` row saying so; a phase that fails wholesale
+//! leaves its row and the run stays green. The next run that lists
+//! clears the row and prunes.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,13 +19,11 @@ use datalib_etl_web::http::HttpResponse;
 use datalib_etl_web::playback;
 use datalib_etl_web::retry::{self, RetryGuard};
 use datalib_etl_web::synthesize::{write_fixture, Synthesizer};
+use datalib_sql::{test_sql, Sql};
 use serde_json::{json, Value};
 
 /// The day every run but a `run_on` believes it is.
-pub(crate) const TODAY: chrono::NaiveDate = match chrono::NaiveDate::from_ymd_opt(2369, 4, 15) {
-    Some(d) => d,
-    None => panic!("a real date"),
-};
+pub(crate) const TODAY: jiff::civil::Date = jiff::civil::date(2369, 4, 15);
 
 fn spec_path() -> PathBuf {
     let rel = "datalib/backend/etl/providers/garmin/tests/fixtures/garmin_tng/tng.json";
@@ -103,14 +101,14 @@ impl Account {
     }
 
     /// A run whose clock reads `today`.
-    pub(crate) async fn run_on(&self, today: chrono::NaiveDate) -> FetchSummary {
+    pub(crate) async fn run_on(&self, today: jiff::civil::Date) -> FetchSummary {
         self.run_on_with(today, DownloadControl::default(), Progress::noop())
             .await
     }
 
     async fn run_on_with(
         &self,
-        today: chrono::NaiveDate,
+        today: jiff::civil::Date,
         control: DownloadControl,
         progress: Progress,
     ) -> FetchSummary {
@@ -133,6 +131,7 @@ impl Account {
                 progress,
                 control,
                 sealer: None,
+                now: datalib_time::IsoOffsetTimestamp::now_local(),
             }),
         );
         let summary = playback::scope(&self.playback, download).await;
@@ -141,11 +140,11 @@ impl Account {
         summary.unwrap()
     }
 
-    pub(crate) async fn count(&self, sql: &'static str) -> i64 {
+    pub(crate) async fn count(&self, sql: Sql) -> i64 {
         let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
             .await
             .unwrap();
-        let n: i64 = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
+        let n: i64 = sql.query_scalar().fetch_one(&pool).await.unwrap();
         pool.close().await;
         n
     }
@@ -155,9 +154,10 @@ impl Account {
         let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
             .await
             .unwrap();
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT scope_key, sample FROM problems WHERE stage = 'fetch' ORDER BY scope_key",
+        let rows: Vec<(String, String)> = test_sql!(
+            "SELECT scope_key, sample FROM problems WHERE stage = 'fetch' ORDER BY scope_key"
         )
+        .query_as()
         .fetch_all(&pool)
         .await
         .unwrap();
@@ -166,20 +166,20 @@ impl Account {
     }
 
     /// `(id, blake3)` pairs, as `sql` selects them.
-    pub(crate) async fn pairs(&self, sql: &'static str) -> Vec<(String, Option<String>)> {
+    pub(crate) async fn pairs(&self, sql: Sql) -> Vec<(String, Option<String>)> {
         let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
             .await
             .unwrap();
-        let rows = sqlx::query_as(sql).fetch_all(&pool).await.unwrap();
+        let rows = sql.query_as().fetch_all(&pool).await.unwrap();
         pool.close().await;
         rows
     }
 
     /// One statement against the store, the way an earlier build would
     /// have left it.
-    pub(crate) async fn exec(&self, sql: &'static str) {
+    pub(crate) async fn exec(&self, sql: Sql) {
         let db = RawDb::open(&db_path_for(&self.raw)).await.unwrap();
-        sqlx::query(sql).execute(db.pool()).await.unwrap();
+        sql.query().execute(db.pool()).await.unwrap();
         db.commit_all("test").await.unwrap();
         db.close().await;
     }
@@ -220,8 +220,10 @@ async fn a_wrapped_listing_with_no_array_does_not_prune() {
     let s1 = a.run().await;
     assert_eq!(s1.errors, 0, "{}", s1.line());
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'badges'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_items WHERE kind = 'badges'"
+        ))
+        .await,
         1
     );
 
@@ -231,8 +233,10 @@ async fn a_wrapped_listing_with_no_array_does_not_prune() {
     );
     let s2 = a.run().await;
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'badges'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_items WHERE kind = 'badges'"
+        ))
+        .await,
         1,
         "a listing with no array inside must not prune: {}",
         s2.line()
@@ -252,10 +256,53 @@ async fn a_wrapped_listing_with_no_array_does_not_prune() {
     assert_eq!(s3.errors, 0, "{}", s3.line());
     assert!(a.problems().await.is_empty());
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'badges'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_items WHERE kind = 'badges'"
+        ))
+        .await,
         1
     );
+}
+
+/// A device or an item upstream listed with no id cannot be keyed on, so
+/// it is not stored. That was a line in the log and nothing else. It is a
+/// row until upstream lists it with an id, or no longer lists it.
+#[tokio::test]
+async fn a_listed_thing_with_no_id_is_a_row() {
+    let parts = |problems: BTreeMap<String, String>| -> Vec<String> {
+        problems
+            .into_keys()
+            .map(|key| key.rsplit_once(':').unwrap().0.to_string())
+            .collect()
+    };
+    let a = Account::tng();
+    a.run().await;
+    assert!(a.problems().await.is_empty());
+
+    let no_id = json!([{"productDisplayName": "Tricorder"}]).to_string();
+    a.answer(DEVICES, status(200, &no_id));
+    a.answer(BADGES, status(200, &no_id));
+    let s = a.run().await;
+    assert_eq!(s.errors, 0, "{}", s.line());
+    assert_eq!(
+        parts(a.problems().await),
+        ["skipped:badges", "skipped:devices"]
+    );
+
+    a.resynthesize();
+    a.run().await;
+    assert!(a.problems().await.is_empty());
+
+    // The listing starts a day back once the window is covered.
+    let mut a = Account::tng();
+    a.api.refresh_days = Some(1);
+    a.run().await;
+    a.answer(
+        "/activitylist-service/activities/search/activities?start=0&limit=100&startDate=2369-04-14",
+        status(200, &no_id),
+    );
+    a.run().await;
+    assert_eq!(parts(a.problems().await), ["skipped:activities"]);
 }
 
 /// 204, 404 and an empty 200 body all reach the walk as "nothing", and
@@ -265,7 +312,11 @@ async fn a_wrapped_listing_with_no_array_does_not_prune() {
 async fn a_listing_answering_nothing_does_not_prune() {
     let a = Account::tng();
     a.run().await;
-    assert_eq!(a.count("SELECT COUNT(*) FROM garmin_devices").await, 1);
+    assert_eq!(
+        a.count(test_sql!("SELECT COUNT(*) FROM garmin_devices"))
+            .await,
+        1
+    );
 
     for (label, nothing) in [
         ("204", status(204, "")),
@@ -276,14 +327,17 @@ async fn a_listing_answering_nothing_does_not_prune() {
         a.answer(DEVICES, nothing);
         let s = a.run().await;
         assert_eq!(
-            a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'personal_records'")
-                .await,
+            a.count(test_sql!(
+                "SELECT COUNT(*) FROM garmin_items WHERE kind = 'personal_records'"
+            ))
+            .await,
             1,
             "{label}: a listing answering nothing must not prune: {}",
             s.line()
         );
         assert_eq!(
-            a.count("SELECT COUNT(*) FROM garmin_devices").await,
+            a.count(test_sql!("SELECT COUNT(*) FROM garmin_devices"))
+                .await,
             1,
             "{label}: a device listing answering nothing must not prune: {}",
             s.line()
@@ -314,12 +368,16 @@ async fn a_listing_answering_nothing_does_not_prune() {
 async fn a_phase_that_fails_wholesale_is_a_problems_row_and_the_run_stays_green() {
     let a = Account::tng();
     a.run().await;
-    assert_eq!(a.count("SELECT COUNT(*) FROM garmin_weigh_ins").await, 4);
+    assert_eq!(
+        a.count(test_sql!("SELECT COUNT(*) FROM garmin_weigh_ins"))
+            .await,
+        4
+    );
 
-    a.exec(
+    a.exec(test_sql!(
         "CREATE TRIGGER no_weigh_ins BEFORE INSERT ON garmin_weigh_ins \
-         BEGIN SELECT RAISE(ABORT, 'the scale is offline'); END",
-    )
+         BEGIN SELECT RAISE(ABORT, 'the scale is offline'); END"
+    ))
     .await;
     let s = a.run().await;
     assert_eq!(s.errors, 1, "{}", s.line());
@@ -329,7 +387,11 @@ async fn a_phase_that_fails_wholesale_is_a_problems_row_and_the_run_stays_green(
         "the phases after the failed one still ran: {}",
         s.line()
     );
-    assert_eq!(a.count("SELECT COUNT(*) FROM garmin_weigh_ins").await, 4);
+    assert_eq!(
+        a.count(test_sql!("SELECT COUNT(*) FROM garmin_weigh_ins"))
+            .await,
+        4
+    );
     let problems = a.problems().await;
     assert_eq!(
         problems.keys().collect::<Vec<_>>(),
@@ -341,7 +403,7 @@ async fn a_phase_that_fails_wholesale_is_a_problems_row_and_the_run_stays_green(
         "the sample carries the error: {problems:?}"
     );
 
-    a.exec("DROP TRIGGER no_weigh_ins").await;
+    a.exec(test_sql!("DROP TRIGGER no_weigh_ins")).await;
     let s = a.run().await;
     assert_eq!(s.errors, 0, "{}", s.line());
     assert!(a.problems().await.is_empty());
@@ -362,8 +424,10 @@ async fn a_second_page_that_fails_does_not_prune_and_a_complete_walk_does() {
     let s1 = a.run().await;
     assert_eq!(s1.errors, 0, "{}", s1.line());
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'"
+        ))
+        .await,
         (ITEM_PAGE + 1) as i64,
         "the walk reached the second page: {}",
         s1.line()
@@ -373,8 +437,10 @@ async fn a_second_page_that_fails_does_not_prune_and_a_complete_walk_does() {
     a.answer(&page_two, status(500, "upstream fell over"));
     let s2 = a.run().await;
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'"
+        ))
+        .await,
         (ITEM_PAGE + 1) as i64,
         "a walk whose second page failed must not prune: {}",
         s2.line()
@@ -409,8 +475,10 @@ async fn a_second_page_that_fails_does_not_prune_and_a_complete_walk_does() {
     );
     assert_eq!(s2b.items_pruned, 0, "{}", s2b.line());
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'"
+        ))
+        .await,
         (ITEM_PAGE + 1) as i64,
         "a walk that saw the same page twice must not prune: {}",
         s2b.line()
@@ -429,16 +497,18 @@ async fn a_second_page_that_fails_does_not_prune_and_a_complete_walk_does() {
     assert_eq!(s3.errors, 0, "{}", s3.line());
     assert_eq!(s3.items_pruned, 1, "{}", s3.line());
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'")
-            .await,
+        a.count(test_sql!(
+            "SELECT COUNT(*) FROM garmin_items WHERE kind = 'workouts'"
+        ))
+        .await,
         ITEM_PAGE as i64
     );
     assert!(a.problems().await.is_empty());
 }
 
 /// User-settings feeds nothing else the run does, so a transient
-/// failure on it used to fail the whole step; now it costs that row
-/// only, which stays as the last run stored it.
+/// failure on it costs that row only, which stays as the last run
+/// stored it, and does not fail the whole step.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_user_settings_failure_is_a_listing_row_and_the_stored_row_stays() {
     let a = Account::tng();
@@ -455,7 +525,7 @@ async fn a_user_settings_failure_is_a_listing_row_and_the_stored_row_stays() {
         ["listing:user_settings"]
     );
     assert_eq!(
-        a.count("SELECT COUNT(*) FROM garmin_account WHERE id = 'user_settings' AND payload IS NOT NULL")
+        a.count(test_sql!("SELECT COUNT(*) FROM garmin_account WHERE id = 'user_settings' AND payload IS NOT NULL"))
             .await,
         1
     );

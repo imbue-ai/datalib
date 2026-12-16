@@ -28,6 +28,9 @@ problems
     changed_at_utc
     tz_offset
     render_version
+    upstream_entity_kind
+    upstream_id
+    upstream_account
 sync_runs
     run_id
     started_at_utc
@@ -38,22 +41,50 @@ sync_runs
     summary
 sync_scope_state
     scope
+    token
     last_seen_at_utc
     tz_offset
 
 == beeper/raw ==
 beeper_media_files
-    rel_path
+    id
+    owner_id
+    name
     blake3
-    size_bytes
 
 == chatgpt/raw ==
+account
+    id
+    payload
+account_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 chatgpt_attachments
     id
-    conversation_id
-    file_id
+    owner_id
+    name
     blake3
 chatgpt_attachments_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+chatgpt_remote_media
+    id
+    owner_id
+    name
+    blake3
+chatgpt_remote_media_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -83,12 +114,14 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
-me
+
+== claude/raw ==
+claude_attachments
     id
-    payload
-    email
+    owner_id
     name
-me_bookkeeping
+    blake3
+claude_attachments_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -97,14 +130,12 @@ me_bookkeeping
     volatile_payload
     tz_offset
     held_version
-
-== claude/raw ==
-claude_attachments
+claude_remote_media
     id
-    conversation_uuid
-    file_uuid
+    owner_id
+    name
     blake3
-claude_attachments_bookkeeping
+claude_remote_media_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -121,6 +152,27 @@ conversations
     name
     updated_at
 conversations_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+cowork_events
+    id
+    payload
+    session_id
+    sequence_num
+cowork_sessions
+    id
+    payload
+    org_uuid
+    org_name
+    title
+    last_event_at
+cowork_sessions_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -261,20 +313,6 @@ calendly_invitees_bookkeeping
     volatile_payload
     tz_offset
     held_version
-dav_resources
-    id
-    collection
-    href
-    etag
-dav_resources_bookkeeping
-    id
-    fetched_at_utc
-    attempt_count
-    last_attempt_at_utc
-    last_error
-    volatile_payload
-    tz_offset
-    held_version
 dav_unconfirmed
     collection
     href
@@ -317,6 +355,20 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+listed_dav_resources
+    id
+    version
+    collection
+    href
+listed_dav_resources_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 
 == contacts/raw ==
 accounts
@@ -324,6 +376,7 @@ accounts
     server_url
     principal_href
     addressbook_home_set
+    login
 accounts_bookkeeping
     id
     fetched_at_utc
@@ -361,6 +414,11 @@ contact_group_members
     addressbook_id
     member
     member_id
+contact_photos
+    id
+    owner_id
+    name
+    blake3
 contacts
     id
     payload
@@ -379,12 +437,16 @@ contacts_bookkeeping
     volatile_payload
     tz_offset
     held_version
-dav_resources
-    id
+dav_unconfirmed
     collection
     href
-    etag
-dav_resources_bookkeeping
+google_contact_groups
+    id
+    payload
+    addressbook_id
+    resource_name
+    name
+google_contact_groups_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -393,9 +455,35 @@ dav_resources_bookkeeping
     volatile_payload
     tz_offset
     held_version
-dav_unconfirmed
-    collection
-    href
+google_people
+    id
+    payload
+    addressbook_id
+    resource_name
+    display_name
+google_people_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+google_photos
+    id
+    owner_id
+    name
+    blake3
+google_photos_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 ingested_files
     scope
     rel_path
@@ -403,6 +491,20 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+listed_dav_resources
+    id
+    version
+    collection
+    href
+listed_dav_resources_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 
 == email/raw ==
 accounts
@@ -423,8 +525,8 @@ accounts_bookkeeping
     held_version
 email_blobs
     id
-    email_id
-    blob_id
+    owner_id
+    name
     blake3
 email_blobs_bookkeeping
     id
@@ -443,24 +545,41 @@ email_mailboxes
     id
     email_id
     mailbox_id
+email_remote_media
+    id
+    owner_id
+    name
+    blake3
+email_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+email_remote_scans
+    email_id
+    eml_blake3
 emails
     id
     payload
     account_id
     thread_id
-    blob_id
     message_id
     in_reply_to
     references_header
     received_at
     sent_at
-    size
+    size_bytes
     subject
     from_json
     to_json
     cc_json
     has_attachment
     label_ids
+    preview
 emails_bookkeeping
     id
     fetched_at_utc
@@ -479,7 +598,7 @@ ingested_files
     tz_offset
 listed_messages
     id
-    stamp
+    version
 listed_messages_bookkeeping
     id
     fetched_at_utc
@@ -489,8 +608,6 @@ listed_messages_bookkeeping
     volatile_payload
     tz_offset
     held_version
-listed_whole
-    scope
 mailboxes
     id
     payload
@@ -508,6 +625,18 @@ mailboxes_bookkeeping
     volatile_payload
     tz_offset
     held_version
+messages_listings
+    id
+read_marks
+    id
+    read_through
+    read
+    muted
+read_settings
+    scope
+    settings
+    last_finished_at_utc
+    tz_offset
 thread_members
     id
     thread_id
@@ -527,17 +656,17 @@ threads_bookkeeping
     tz_offset
     held_version
 
-== fsindex/raw ==
+== file_inventory/raw ==
 dirs
     id
-    size
+    size_bytes
     entries
     blake3
     identity_uuid
 files
     id
     kind
-    size
+    size_bytes
     blake3
     symlink_target
 scan_meta
@@ -559,10 +688,50 @@ scan_meta_bookkeeping
     held_version
 
 == github/raw ==
+account
+    id
+    payload
+account_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 coverage
     scope
     lo
     hi
+github_attachments
+    id
+    owner_id
+    name
+    blake3
+github_attachments_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+github_remote_media
+    id
+    owner_id
+    name
+    blake3
+github_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 issue_comments
     id
     payload
@@ -583,7 +752,7 @@ issue_comments_bookkeeping
     held_version
 listed_change_requests
     id
-    updated_at
+    version
 pr_review_comments
     id
     payload
@@ -650,12 +819,12 @@ pull_requests_bookkeeping
     volatile_payload
     tz_offset
     held_version
-self_identity
+
+== gitlab/raw ==
+account
     id
     payload
-    login
-    html_url
-self_identity_bookkeeping
+account_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -664,8 +833,6 @@ self_identity_bookkeeping
     volatile_payload
     tz_offset
     held_version
-
-== gitlab/raw ==
 coverage
     scope
     lo
@@ -687,9 +854,37 @@ discussions_bookkeeping
     volatile_payload
     tz_offset
     held_version
+gitlab_attachments
+    id
+    owner_id
+    name
+    blake3
+gitlab_attachments_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+gitlab_remote_media
+    id
+    owner_id
+    name
+    blake3
+gitlab_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 listed_change_requests
     id
-    updated_at
+    version
 merge_requests
     id
     payload
@@ -713,26 +908,12 @@ merge_requests_bookkeeping
     volatile_payload
     tz_offset
     held_version
-self_identity
-    id
-    payload
-    username
-    web_url
-self_identity_bookkeeping
-    id
-    fetched_at_utc
-    attempt_count
-    last_attempt_at_utc
-    last_error
-    volatile_payload
-    tz_offset
-    held_version
 
 == google_takeout/raw ==
 chat_attachments
     id
-    message_id
-    export_name
+    owner_id
+    name
     blake3
 chat_attachments_bookkeeping
     id
@@ -760,7 +941,7 @@ chat_messages
     payload
     group_id
     sender_email
-    when_ts
+    occurred_at
 chat_messages_bookkeeping
     id
     fetched_at_utc
@@ -785,7 +966,7 @@ chat_users_bookkeeping
 gemini_activity
     id
     payload
-    when_ts
+    occurred_at
 gemini_activity_bookkeeping
     id
     fetched_at_utc
@@ -797,8 +978,8 @@ gemini_activity_bookkeeping
     held_version
 gemini_attachments
     id
-    activity_id
-    filename
+    owner_id
+    name
     blake3
 gemini_attachments_bookkeeping
     id
@@ -816,11 +997,24 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+maps_photo_files
+    id
+    owner_id
+    name
+    blake3
+maps_photo_files_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 maps_photos
     id
     payload
-    when_ts
-    blake3
+    occurred_at
 maps_photos_bookkeeping
     id
     fetched_at_utc
@@ -833,7 +1027,7 @@ maps_photos_bookkeeping
 maps_reviews
     id
     payload
-    when_ts
+    occurred_at
 maps_reviews_bookkeeping
     id
     fetched_at_utc
@@ -859,7 +1053,7 @@ maps_saved_lists_bookkeeping
 maps_saved_places
     id
     payload
-    when_ts
+    occurred_at
 maps_saved_places_bookkeeping
     id
     fetched_at_utc
@@ -886,7 +1080,7 @@ play_books_annotations
     id
     payload
     file
-    when_ts
+    occurred_at
 play_books_annotations_bookkeeping
     id
     fetched_at_utc
@@ -898,8 +1092,8 @@ play_books_annotations_bookkeeping
     held_version
 voice_attachments
     id
-    message_id
-    ref_name
+    owner_id
+    name
     blake3
 voice_attachments_bookkeeping
     id
@@ -939,7 +1133,7 @@ voice_messages
     id
     payload
     conversation_key
-    when_ts
+    occurred_at
     kind
     folder
 voice_messages_bookkeeping
@@ -967,7 +1161,7 @@ youtube_subscriptions_bookkeeping
 youtube_watch_history
     id
     payload
-    when_ts
+    occurred_at
     video_id
     channel_id
 youtube_watch_history_bookkeeping
@@ -1012,7 +1206,7 @@ media_files_bookkeeping
     held_version
 media_items
     blake3
-    size
+    size_bytes
     media_class
     container
     codec
@@ -1054,7 +1248,7 @@ media_playlists_bookkeeping
     held_version
 media_scan_meta
     id
-    abs_root
+    root
 media_scan_meta_bookkeeping
     id
     fetched_at_utc
@@ -1087,6 +1281,18 @@ media_visual
     audio_codec
 
 == notion/raw ==
+account
+    id
+    payload
+account_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 comment_anchors
     id
     page_id
@@ -1125,11 +1331,11 @@ coverage
     hi
 listed_pages
     id
-    last_edited_time
+    version
 notion_attachments
     id
-    page_id
-    ref_id
+    owner_id
+    name
     blake3
 notion_attachments_bookkeeping
     id
@@ -1140,9 +1346,23 @@ notion_attachments_bookkeeping
     volatile_payload
     tz_offset
     held_version
-page_comments
+notion_remote_media
     id
-page_comments_bookkeeping
+    owner_id
+    name
+    blake3
+notion_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+page_comments_listings
+    id
+page_comments_listings_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -1216,7 +1436,7 @@ users_bookkeeping
 == pdf/raw ==
 pdf_documents
     blake3
-    size
+    size_bytes
     page_count
     pdf_type
     confidence
@@ -1255,7 +1475,7 @@ pdf_paths_bookkeeping
     held_version
 pdf_scan_meta
     id
-    abs_root
+    root
 pdf_scan_meta_bookkeeping
     id
     fetched_at_utc
@@ -1281,8 +1501,8 @@ account_bookkeeping
     held_version
 chat_item_attachments
     id
-    chat_item_id
-    ref_id
+    owner_id
+    name
     blake3
 chat_item_attachments_bookkeeping
     id
@@ -1325,14 +1545,19 @@ ingested_backups
     fingerprint
     blake3
     snapshot_dir
-    total_byte_size
+    size_bytes
     ingested_at_utc
     tz_offset
+read_marks
+    id
+    read_through
+    read
+    muted
 recipients
     id
     payload
-    identifier
     display_name
+    phone
 recipients_bookkeeping
     id
     fetched_at_utc
@@ -1344,6 +1569,12 @@ recipients_bookkeeping
     held_version
 
 == airvisual/raw ==
+airvisual_clock_changes
+    device_id
+    archive
+    previous_wall_s
+    after_wall_s
+    after_timezone
 airvisual_devices
     id
     name
@@ -1352,10 +1583,10 @@ airvisual_devices
     app_version
     system_version
     timezone
-    last_ts_ms
+    last_wall_ms
 airvisual_samples
     device_id
-    ts_ms
+    wall_ms
     pm25_ugm3
     pm10_ugm3
     pm1_ugm3
@@ -1374,7 +1605,7 @@ airvisual_unplaced_samples
     device_id
     source_file
     line_no
-    device_ts_s
+    since_boot_s
 ingested_files
     scope
     rel_path
@@ -1389,6 +1620,19 @@ bookmarks
     payload
     channel_id
 bookmarks_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+bots
+    id
+    payload
+    name
+bots_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -1430,6 +1674,54 @@ coverage
     scope
     lo
     hi
+coverage_checked
+    scope
+    checked_at_utc
+    tz_offset
+custom_emoji
+    id
+    payload
+    url
+    alias_for
+custom_emoji_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+custom_emoji_images
+    id
+    owner_id
+    name
+    blake3
+custom_emoji_images_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+involving
+    id
+    payload
+    query
+    channel_id
+    ts
+    thread_ts
+involving_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 messages
     id
     payload
@@ -1437,8 +1729,8 @@ messages
     channel_id
     ts
     thread_ts
-    thread_root_uuid
-    is_thread_root
+    thread_key
+    is_top_level
     user_id
 messages_bookkeeping
     id
@@ -1449,6 +1741,11 @@ messages_bookkeeping
     volatile_payload
     tz_offset
     held_version
+read_marks
+    id
+    read_through
+    read
+    muted
 saved_items
     id
     payload
@@ -1466,8 +1763,8 @@ saved_items_bookkeeping
     held_version
 slack_attachments
     id
-    message_uuid
-    file_id
+    owner_id
+    name
     blake3
 slack_attachments_bookkeeping
     id
@@ -1529,10 +1826,15 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+read_marks
+    id
+    read_through
+    read
+    muted
 sms_attachments
     id
-    message_id
-    ref_name
+    owner_id
+    name
     blake3
 sms_attachments_bookkeeping
     id
@@ -1547,7 +1849,7 @@ sms_calls
     id
     payload
     conversation_key
-    when_ts
+    occurred_at
     call_type
 sms_calls_bookkeeping
     id
@@ -1562,7 +1864,7 @@ sms_messages
     id
     payload
     conversation_key
-    when_ts
+    occurred_at
     kind
     box_kind
 sms_messages_bookkeeping
@@ -1583,6 +1885,25 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+record_blobs
+    id
+    owner_id
+    name
+    blake3
+record_remote_media
+    id
+    owner_id
+    name
+    blake3
+record_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 records
     id
     payload
@@ -1607,6 +1928,25 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
+record_blobs
+    id
+    owner_id
+    name
+    blake3
+record_remote_media
+    id
+    owner_id
+    name
+    blake3
+record_remote_media_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 records
     id
     payload
@@ -1628,10 +1968,10 @@ wa_db_contacts
     jid
     rows
 wa_media_files
+    id
+    owner_id
+    name
     blake3
-    relative_path
-    size_bytes
-    mime_type
 
 == yolink/raw ==
 coverage
@@ -1717,8 +2057,8 @@ garmin_activity_details_bookkeeping
     held_version
 garmin_activity_files
     id
-    activity_id
-    file_kind
+    owner_id
+    name
     blake3
 garmin_activity_files_bookkeeping
     id
@@ -1770,6 +2110,9 @@ garmin_items_bookkeeping
     volatile_payload
     tz_offset
     held_version
+garmin_kept_values
+    name
+    value
 garmin_weigh_ins
     id
     payload
@@ -1788,8 +2131,8 @@ garmin_weigh_ins_bookkeeping
     held_version
 garmin_wellness_files
     id
-    calendar_date
-    file_kind
+    owner_id
+    name
     blake3
 garmin_wellness_files_bookkeeping
     id
@@ -1812,7 +2155,7 @@ ingested_files
 media_blobs
     id
     owner_id
-    uri
+    name
     blake3
 media_blobs_bookkeeping
     id
@@ -1824,73 +2167,70 @@ media_blobs_bookkeeping
     tz_offset
     held_version
 
-== unified_document_index/grid ==
-edges
-    edge_uuid
-    src_markdown_uuid
-    src_anchor_uuid
-    dst_markdown_uuid
-    dst_anchor_uuid
-    label
-grid_rows
+== unified_grid_and_search_index/grid ==
+datalib_nodes
     uuid
     provider
     kind
     source_label
     created_at
     created_at_utc
-    created_offset
     modified_at
     modified_at_utc
-    modified_offset
     touched_at
     touched_at_utc
-    touched_offset
     is_document
     author
     author_handle
-    contact
     email
     phone
-    account
-    project
-    org_uuid
-    org_name
-    channel
-    conversation_name
-    conversation_uuid
+    name
+    parent_uuid
+    sort_key
+    place_uuid
     message_index
-    entire_chat
     preview
-    content_hash
-    qmd_path
+    body_hash_blake3
     source_id
     source_url
-    git_sha
     upstream_id
     upstream_entity_kind
     upstream_account
-    notion_page_uuid
-    notion_block_uuid
-    markdown_uuid
-    byte_size
+    document_uuid
+    size_bytes
     item_count
     diff_status
     diff_changed_columns
     supplied_terms
-markdowns
-    markdown_uuid
-    source_id
-    provider
+    people
+    image
+    h3
+    search_key
+    is_place
+edges
+    edge_uuid
+    src_document_uuid
+    src_anchor_uuid
+    dst_document_uuid
+    dst_anchor_uuid
+    label
     kind
-    title
-    created_at
-    modified_at
-    item_count
-    md_path
-    upstream_cursor
+kept_documents
+    document_uuid
+node_renders
+    uuid
     renderer_version
-    bucket_key
+    render_unit_key
+    text_hash_blake3
+    front
+    heading
+problem_nodes
+    uuid
+    source_id
+    scope_key
+    severity
+    code
+    step_id
 problems
     problem_uuid
     source_id
@@ -1909,6 +2249,9 @@ problems
     changed_at_utc
     tz_offset
     render_version
+    upstream_entity_kind
+    upstream_id
+    upstream_account
 render_cursor
     source_id
     raw_commit
@@ -1916,23 +2259,28 @@ render_cursor
     rendered_at_utc
     tz_offset
 render_inputs
-    bucket_key
+    render_unit_key
     input_table
     input_id
+row_images
+    document_uuid
+    row_uuid
+    blake3
+    source_id
+    blob_step
+    message_edge
+    message_ref
 source_cursors
     source_id
     store_commit
     store_tree
     indexed_at_utc
     tz_offset
-    documents_applied
-source_measurements
-    subject
-    kind
-    measured_at_utc
-    tz_offset
-    bytes
-    items
+source_photos
+    document_uuid
+    photo_uuid
+    source_id
+    photo_json
 
 == system ==
 disk_free
@@ -1945,22 +2293,10 @@ disk_usage
     measured_at_utc
     tz_offset
     bytes
-feedback
-    feedback_uuid
-    created_at_utc
-    tz_offset
-    sentiment
-    comment
-    app_version
-    git_hash
-    context_json
-    fixed_in_git_hash
-    notes
 
 == datalib_curated/contacts ==
 contacts
     contact_id
-    kind
     name
     note
     merged_into
@@ -1981,7 +2317,7 @@ fields
 handles
     handle
     contact_id
-    linked_how
+    decided_how
     linked_at_utc
     tz_offset
     stopped_working_by
@@ -1990,26 +2326,12 @@ handles
     reviewed_at_utc
     confidence
     run
-labels
-    subject
     label
-    applies
-    decided_how
-    agent
-    reason
-    decided_at_utc
-    reviewed_at_utc
-    tz_offset
-    confidence
-    run
+    copied_from_source
+    copied_from_key
 me
     contact_id
     marked_at_utc
-    tz_offset
-members
-    group_id
-    member_id
-    added_at_utc
     tz_offset
 not_linked
     handle

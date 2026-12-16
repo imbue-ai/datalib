@@ -1,13 +1,14 @@
 //! `My Activity/Gemini Apps/MyActivity.html` walker.
 
 use datalib_etl::prune;
-use datalib_etl_files::fsscan;
+use datalib_etl_files::export_files::is_regular_file;
+use datalib_etl_files::file_changes_scan;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{blake3_hex, CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
@@ -22,6 +23,7 @@ use super::mdl_html;
 use super::schema_raw::{ns_id, GeminiActivityRow, GeminiAttachmentRow};
 use super::time as time_parser;
 use datalib_etl::doltlite_raw::WirePayload;
+use datalib_sql::sql;
 
 pub(crate) const FILE_REL: &str = "My Activity/Gemini Apps/MyActivity.html";
 const SCOPE: &str = "google_takeout/gemini_apps";
@@ -37,7 +39,7 @@ pub struct GeminiSummary {
 
 pub async fn ingest(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Listing,
     progress: &Progress,
     found: &RunProblems,
 ) -> Result<GeminiSummary> {
@@ -50,21 +52,25 @@ pub async fn ingest(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
     let prev = file_checkpoint::load_cursor(db.pool(), SCOPE).await?;
-    if prev.get(&f.rel) == Some(&f.blake3) {
-        let blobs_stored = retry_unfetched_attachments(db, &cell_dir).await?;
+    let read = match f.known.filter(|known| prev.get(&f.rel) == Some(known)) {
+        Some(_) => None,
+        None => Some(scan.read(f).await?).filter(|r| prev.get(&f.rel) != Some(&r.file.blake3)),
+    };
+    let Some(read) = read else {
+        let blobs_stored = retry_unfetched_attachments(db, &cell_dir, found.now()).await?;
         return Ok(GeminiSummary {
             blobs_stored,
             ..GeminiSummary::default()
         });
-    }
+    };
     let html =
-        std::fs::read_to_string(&f.path).with_context(|| format!("read {}", f.path.display()))?;
+        std::str::from_utf8(&read.bytes).with_context(|| format!("read {}", f.path.display()))?;
     let mut acc = CasEdgeAccumulator::new();
     let mut rows: Vec<GeminiActivityRow> = Vec::new();
     let mut skipped: Vec<SkippedRecord> = Vec::new();
     let mut n_attachments: usize = 0;
 
-    let cells: Vec<&str> = mdl_html::iter_cells(&html).collect();
+    let cells: Vec<&str> = mdl_html::iter_cells(html).collect();
     if cells.is_empty() {
         return Err(super::unknown_layout(FILE_REL, "holds no activity cells"));
     }
@@ -104,7 +110,7 @@ pub async fn ingest(
                 id,
                 payload: payload.to_string(),
             },
-            when_ts: time_parser::parse_mdl_grid(&cell.when),
+            occurred_at: time_parser::parse_mdl_grid(&cell.when),
         });
     }
     super::require_some_read(FILE_REL, cells.len(), rows.len())?;
@@ -113,16 +119,23 @@ pub async fn ingest(
 
     // The attachments land before the file is stamped: a flush that fails
     // leaves the file to be read again.
-    let blobs_stored = flush(db, &mut acc).await?;
+    let blobs_stored = flush(db, &mut acc, found.now()).await?;
 
     // The file is the whole activity log, so what it no longer lists is gone.
     let keep: HashSet<String> = rows.iter().map(|r| r.id_and_payload.id.clone()).collect();
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin gemini_apps tx")?;
-    bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
-    let gone = prune::prune_scope_in_tx(&mut tx, "gemini_activity", &[], &keep).await?;
-    prune::delete_owned_in_tx(&mut tx, "gemini_attachments", "activity_id", &gone).await?;
-    file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+    bulk_upsert_in_tx(&mut tx, &rows, now).await?;
+    let gone =
+        prune::prune_scope_in_tx(&mut tx, "gemini_activity", prune::Scope::All, &keep).await?;
+    prune::delete_owned_in_tx(
+        &mut tx,
+        GeminiAttachmentRow::TABLE,
+        GeminiAttachmentRow::OWNED_BY,
+        &gone,
+    )
+    .await?;
+    file_checkpoint::record_file(&mut tx, SCOPE, &read.file, now).await?;
     tx.commit().await.context("commit gemini_apps tx")?;
     prune::record("gemini_activity", keep.len() + gone.len(), gone.len());
     found.skipped("gemini_apps", skipped);
@@ -268,10 +281,11 @@ fn local_file(href: &str) -> Option<String> {
 }
 
 fn attach(acc: &mut CasEdgeAccumulator, cell_dir: &Path, owning: &str, file_name: &str) {
+    let attachment = GeminiAttachmentRow::attachment(owning, file_name);
     let Some(path) = on_disk(cell_dir, file_name) else {
         acc.add_skipped(
             owning,
-            file_name,
+            &attachment,
             Reason::NotFound,
             format!(
                 "{} is not in the export",
@@ -283,11 +297,11 @@ fn attach(acc: &mut CasEdgeAccumulator, cell_dir: &Path, owning: &str, file_name
     match std::fs::read(&path) {
         Ok(bytes) => {
             let ct = guess_content_type(Path::new(file_name));
-            acc.add_fetched(owning, file_name, bytes, ct);
+            acc.add_fetched(owning, &attachment, bytes, ct);
         }
         Err(e) => acc.add_failed(
             owning,
-            file_name,
+            &attachment,
             format!("read {}: {e}", super::shape::shape_name(file_name)),
         ),
     }
@@ -299,7 +313,7 @@ fn attach(acc: &mut CasEdgeAccumulator, cell_dir: &Path, owning: &str, file_name
 /// its own takes the one file that shares its stem.
 fn on_disk(dir: &Path, file_name: &str) -> Option<PathBuf> {
     let exact = dir.join(file_name);
-    if exact.is_file() {
+    if is_regular_file(&exact) {
         return Some(exact);
     }
     let stem = Path::new(file_name).file_stem()?;
@@ -307,7 +321,7 @@ fn on_disk(dir: &Path, file_name: &str) -> Option<PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_stem() == Some(stem) && p.is_file());
+        .filter(|p| p.file_stem() == Some(stem) && is_regular_file(p));
     let only = same_stem.next()?;
     if same_stem.next().is_some() {
         return None;
@@ -321,13 +335,17 @@ fn on_disk(dir: &Path, file_name: &str) -> Option<PathBuf> {
 }
 
 /// Returns how many blobs it stored.
-async fn flush(db: &RawDb, acc: &mut CasEdgeAccumulator) -> Result<usize> {
+async fn flush(
+    db: &RawDb,
+    acc: &mut CasEdgeAccumulator,
+    now: &IsoOffsetTimestamp,
+) -> Result<usize> {
     let blobs_stored = acc.fetched_len();
-    acc.flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
+    acc.flush(db.pool(), db.cas(), now, |owning, ref_id, blake3| {
         GeminiAttachmentRow {
             id: GeminiAttachmentRow::pk_recipe(owning, ref_id),
-            activity_id: owning.to_string(),
-            filename: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     })
@@ -337,20 +355,29 @@ async fn flush(db: &RawDb, acc: &mut CasEdgeAccumulator) -> Result<usize> {
 
 /// An unchanged activity file is not read again, so this is the only
 /// retry an attachment that did not read gets.
-async fn retry_unfetched_attachments(db: &RawDb, cell_dir: &Path) -> Result<usize> {
-    let unfetched: Vec<(String, String)> =
-        sqlx::query_as("SELECT activity_id, filename FROM gemini_attachments WHERE blake3 IS NULL")
-            .fetch_all(db.pool())
-            .await
-            .context("list gemini attachments with no bytes")?;
+async fn retry_unfetched_attachments(
+    db: &RawDb,
+    cell_dir: &Path,
+    now: &IsoOffsetTimestamp,
+) -> Result<usize> {
+    let unfetched: Vec<(String, String)> = sql!(
+        "google_takeout.list_gemini_attachments_unfetched",
+        "SELECT owner_id, name FROM gemini_attachments WHERE blake3 IS NULL"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await
+    .context("list gemini attachments with no bytes")?;
     if unfetched.is_empty() {
         return Ok(0);
     }
     let mut acc = CasEdgeAccumulator::new();
-    for (activity_id, file_name) in &unfetched {
-        attach(&mut acc, cell_dir, activity_id, file_name);
+    for (activity_id, attachment) in &unfetched {
+        if let Some(file_name) = attachment.strip_prefix(&format!("{activity_id}/")) {
+            attach(&mut acc, cell_dir, activity_id, file_name);
+        }
     }
-    flush(db, &mut acc).await
+    flush(db, &mut acc, now).await
 }
 
 fn guess_content_type(path: &Path) -> Option<String> {

@@ -6,17 +6,20 @@
 use std::path::Path;
 
 use datalib_etl_notion::ingest::official::BASE;
-use datalib_etl_notion::ingest::RawDb;
+use datalib_etl_notion::ingest::{FetchOptions, RawDb};
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::owed;
+use datalib_etl_web::playback::Playback;
 use datalib_etl_web::synthesize::write_fixture;
 use serde_json::json;
 use tempfile::tempdir;
 
 use crate::support::*;
+use datalib_sql::test_sql;
 
-/// A body that would not fetch used to be a log line, and the page was
-/// stored with its new `last_edited_time`, so no later run asked again.
+/// The regression: a body that would not fetch was only a log line, and
+/// the page was stored with its new `last_edited_time`, so no later run
+/// asked again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_body_that_did_not_fetch_is_a_problem_until_it_does() {
     let d = tempdir().unwrap();
@@ -84,6 +87,47 @@ async fn an_attachment_that_did_not_fetch_is_retried_through_its_page() {
     db.close().await;
 }
 
+/// An attachment past the size cap failed like a dropped connection:
+/// an error, and owed again in full every run. It is a skip by the size
+/// rule, a warning, and the page is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attachment_past_the_size_cap_is_a_skip() {
+    let d = tempdir().unwrap();
+    let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
+    let signed =
+        "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/warp-core.png?X-Amz-Signature=abc";
+    let slot = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/warp-core.png";
+    serve_workspace(&tape, &[SICKBAY]);
+    serve_page(&tape, SICKBAY, EDITED, &format!("![schematic]({signed})\n"));
+    let bytes = HttpResponse {
+        status: 200,
+        headers: [("content-type".to_string(), "image/png".to_string())].into(),
+        body: b"\x89PNG and then some".to_vec(),
+        duration_ms: 0,
+    };
+    write_fixture(
+        &tape,
+        &HttpRequest::get(HttpService::Notion, signed).plain(),
+        &bytes,
+    )
+    .unwrap();
+
+    run_with(Playback::at(&tape).max_bytes(4), &store, |o| FetchOptions {
+        subtree_pages: vec![SICKBAY.to_string()],
+        ..o
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        problems(&store).await,
+        vec![row(
+            &format!("notion_attachments:{SICKBAY}#{slot}"),
+            "warning"
+        )]
+    );
+    assert_eq!(stored_pages(&store).await, vec![SICKBAY.to_string()]);
+}
+
 /// A comments listing that failed was swallowed as "no comments".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn comments_that_did_not_list_are_a_problem_on_their_own_row_until_they_do() {
@@ -96,7 +140,7 @@ async fn comments_that_did_not_list_are_a_problem_on_their_own_row_until_they_do
     run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert_eq!(
         problems(&store).await,
-        vec![row(&format!("page_comments:{BRIDGE}"), "error")],
+        vec![row(&format!("page_comments_listings:{BRIDGE}"), "error")],
         "the listing's own row, not the page's"
     );
 
@@ -153,7 +197,7 @@ async fn a_user_that_did_not_fetch_is_retried_every_run() {
     let mut obj = page(BRIDGE, EDITED);
     obj["created_by"] = json!({"object": "user", "id": riker});
     serve_workspace(&tape, &[BRIDGE]);
-    serve(&tape, &format!("{BASE}/pages/{BRIDGE}"), obj);
+    serve_page_object(&tape, obj);
     serve_body(&tape, BRIDGE, "", false);
     serve_comments(&tape, BRIDGE);
 
@@ -190,7 +234,7 @@ async fn a_user_notion_will_not_show_is_kept_as_what_the_store_knows() {
         "object": "user", "id": picard, "name": "Jean-Luc Picard", "type": "person",
         "person": {"email": "picard@enterprise.test"}}]}});
     serve_workspace(&tape, &[BRIDGE]);
-    serve(&tape, &format!("{BASE}/pages/{BRIDGE}"), obj);
+    serve_page_object(&tape, obj);
     serve_body(&tape, BRIDGE, "", false);
     let mut c = comment("c1", BRIDGE, None);
     c["created_by"] = json!({"object": "user", "id": worf});
@@ -237,6 +281,7 @@ async fn a_root_notion_does_not_have_is_a_config_problem() {
     serve_workspace(&tape, &[BRIDGE]);
     serve_page(&tape, BRIDGE, EDITED, "");
     serve_status(&tape, &format!("{BASE}/pages/{SICKBAY}"), 404);
+    serve_status(&tape, &format!("{BASE}/blocks/{SICKBAY}"), 404);
 
     run(&tape, &store, &[BRIDGE, SICKBAY]).await.unwrap();
     assert_eq!(
@@ -299,7 +344,10 @@ async fn a_body_that_will_not_come_is_held_in_search_mode() {
     // Not asked for again: a request now would miss the tape and fail.
     unserve(&tape, &body);
     let third = run(&tape, &store, &[]).await.unwrap();
-    assert_eq!(third.official_requests, 1, "the search alone");
+    assert_eq!(
+        third.official_requests, 3,
+        "who the token acts as, the search and the trash"
+    );
     assert_eq!(
         stored_pages(&store).await,
         vec![BRIDGE.to_string(), SICKBAY.to_string()],
@@ -337,8 +385,8 @@ async fn a_body_that_will_not_come_is_held_in_roots_mode() {
     unserve(&tape, &body);
     let third = run(&tape, &store, &[BRIDGE, SICKBAY]).await.unwrap();
     assert_eq!(
-        third.official_requests, 1,
-        "the search alone: both pages are held at the stamp it lists"
+        third.official_requests, 3,
+        "who the token acts as, the search and the trash: both pages are held at the stamp it lists"
     );
     assert_eq!(
         stored_pages(&store).await,
@@ -349,7 +397,8 @@ async fn a_body_that_will_not_come_is_held_in_roots_mode() {
 
 async fn coverage(store: &Path) -> Vec<(String, String)> {
     let db = RawDb::open(store).await.unwrap();
-    let spans = sqlx::query_as("SELECT lo, hi FROM coverage WHERE scope = 'search' ORDER BY lo")
+    let spans = test_sql!("SELECT lo, hi FROM coverage WHERE scope = 'search' ORDER BY lo")
+        .query_as()
         .fetch_all(db.pool())
         .await
         .unwrap();
@@ -357,11 +406,11 @@ async fn coverage(store: &Path) -> Vec<(String, String)> {
     spans
 }
 
-/// When the retry guard gave up, the run failed, and a failed run is not
-/// committed: every page it had already fetched was thrown away. Now
-/// the listing is durable whatever the bodies did: the pages are
-/// stored, the search is covered, and the bodies that did not come are
-/// owed.
+/// The regression: when the retry guard gave up, the run failed, and a
+/// failed run is not committed, so every page it had already fetched was
+/// thrown away. The listing is kept whatever the bodies did: the pages
+/// are stored, the search is covered, and the bodies that did not come
+/// are owed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_retry_guard_that_gives_up_keeps_what_it_fetched() {
     let d = tempdir().unwrap();
@@ -441,6 +490,8 @@ async fn a_credential_refused_part_way_keeps_what_it_fetched() {
     let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
     serve_workspace(&tape, &[BRIDGE, SICKBAY, HOLODECK]);
     serve_page(&tape, BRIDGE, EDITED, "");
+    serve_object(&tape, SICKBAY, EDITED);
+    serve_object(&tape, HOLODECK, EDITED);
     serve_status(&tape, &format!("{BASE}/pages/{SICKBAY}"), 401);
 
     run(&tape, &store, &[BRIDGE, SICKBAY, HOLODECK])
@@ -469,8 +520,10 @@ async fn comments_the_credential_may_not_read_are_one_row() {
 
     let first = run(&tape, &store, &[BRIDGE, SICKBAY]).await.unwrap();
     assert_eq!(first.new_pages, 2);
-    // The search, two objects, two bodies, and comments asked once.
-    assert_eq!(first.official_requests, 6);
+    // Who the token acts as, the search for its newest edit, each root as
+    // a block and its children, the search for what changed since, the
+    // trash, two objects, two bodies, and comments asked once.
+    assert_eq!(first.official_requests, 13);
     assert_eq!(
         problems(&store).await,
         vec![row("listing:comments", "warning")]
@@ -479,8 +532,8 @@ async fn comments_the_credential_may_not_read_are_one_row() {
     let second = run(&tape, &store, &[BRIDGE, SICKBAY]).await.unwrap();
     assert_eq!(second.skipped_pages, 2);
     assert_eq!(
-        second.official_requests, 2,
-        "the search, and comments asked once"
+        second.official_requests, 4,
+        "who the token acts as, the search, the trash, and comments asked once"
     );
     assert_eq!(
         problems(&store).await,
@@ -489,8 +542,8 @@ async fn comments_the_credential_may_not_read_are_one_row() {
 }
 
 /// A search that failed past its first page failed the whole step, and
-/// would have moved the resume cursor past what it never read. Now it
-/// covers only what it read, and the next run walks the rest.
+/// would have moved the resume cursor past what it never read. It covers
+/// only what it read, and the next run walks the rest.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_search_cut_short_keeps_its_pages_and_covers_only_what_it_read() {
     let d = tempdir().unwrap();
@@ -550,4 +603,28 @@ async fn search_mode_owes_a_body_that_failed() {
     let second = run(&tape, &store, &[]).await.unwrap();
     assert_eq!(second.listed, 1, "the search stopped at what it had");
     assert!(problems(&store).await.is_empty());
+}
+
+/// Who the token acts as is stored for the account's card. When Notion
+/// will not say, the run goes on and leaves one `phase:account` row,
+/// which the next run that hears an answer clears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_account_is_stored_and_not_hearing_it_is_one_row() {
+    let d = tempdir().unwrap();
+    let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
+    serve_workspace(&tape, &[BRIDGE]);
+    serve_page(&tape, BRIDGE, EDITED, "Captain's log.\n");
+    serve_status(&tape, &me_url(), 500);
+
+    run(&tape, &store, &[BRIDGE]).await.unwrap();
+    assert_eq!(problems(&store).await, vec![row("phase:account", "error")]);
+    assert_eq!(stored_pages(&store).await, vec![BRIDGE.to_string()]);
+
+    serve(&tape, &me_url(), me());
+    run(&tape, &store, &[BRIDGE]).await.unwrap();
+    assert!(problems(&store).await.is_empty());
+    let db = RawDb::open(&store).await.unwrap();
+    let account = datalib_etl::account::load(db.pool()).await.unwrap();
+    assert_eq!(account.map(|(_, me)| me), Some(me()));
+    db.close().await;
 }

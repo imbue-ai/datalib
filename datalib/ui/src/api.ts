@@ -7,27 +7,38 @@ import type {
   ConnectPhase,
   ConnectState,
   DagRunState,
+  PassState,
+  RunKind,
+  JobKind,
+  Network,
 } from "./generated/enums";
-import type { FeedbackContext } from "./feedback/context";
-import { ApiError, errorDetail, FailureError } from "./apiError";
+import { ApiError, errorDetail, FailureError, isNotNow } from "./apiError";
 import { pushToast } from "./toasts";
 
 // The closed vocabularies the server serializes are generated from the
 // Rust enums into `./generated/enums`, and re-exported here so callers
 // keep one import. A variant added in Rust reaches these without a hand
 // edit; `bazel run //datalib/backend/http:ui_enums.update` regenerates.
-export type { ChipKind, ColumnType, ConnectPhase, ConnectState, DagRunState };
+export type { ChipKind, ColumnType, ConnectPhase, ConnectState, DagRunState, PassState, JobKind };
 
 // `DiffStatus` in datalib_schema, hand-kept in step.
 export type DiffStatus = "added" | "removed" | "modified" | "unchanged";
 
+/// A node above a row: its name, its kind, and the key that finds it
+/// (`channel`, `project`, `org`, `account`) where its kind has one.
+export type AboveNode = {
+  uuid: string;
+  name: string | null;
+  kind: string;
+  search_key: string | null;
+};
+
 export type SearchRow = {
   uuid: string;
-  conversation_uuid: string;
-  // FK into the markdowns table — every grid row knows which rendered
-  // .md it lives inside. Drives `{UNIFIED_DOCUMENT_INDEX}/chat/{markdown_uuid}` lookups
-  // when the user clicks a row in the preview pane.
-  markdown_uuid: string | null;
+  // The uuid of the rendered document the row is part of, its own
+  // `is_document` row. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
+  // asked for when the user clicks a row in the preview pane.
+  document_uuid: string | null;
   message_index: number | null;
   snippet: string;
   sender: string;
@@ -47,27 +58,28 @@ export type SearchRow = {
   // (the thread, the PR, the page); false on every row inside one.
   // `is:document` in the search bar.
   is_document: boolean;
-  conversation_name: string;
-  project: string;
-  account: string;
-  // Anthropic-only. Stable owning-org UUID; pair with org_name for display.
-  // Empty for non-Anthropic rows.
-  org_uuid: string;
-  // Human-readable org name (from /api/organizations). Empty when missing.
-  org_name: string;
-  entire_chat: string;
+  // The row's own name, where it is a named thing: a document, a
+  // channel, a folder. Null on a row inside a document.
+  name: string | null;
+  // The nodes above the row, top first, ending at its document: a
+  // message's workspace, channel and thread, a file's folders. `above_uuid`
+  // is the nearest, what the In cell's Keep only keeps; `above_ref` is the
+  // In cell, one chip each, its document's a chip that opens it.
+  above: AboveNode[];
+  above_uuid: string | null;
+  above_ref?: Identity[];
   // The provider's human label ("Slack") — a property of the source
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.
   source: string;
-  // The `grid_rows.provider` tag behind `source` (`slack`, `claude`).
+  // The `datalib_nodes.provider` tag behind `source` (`slack`, `claude`).
   provider: string;
   // `source_id` resolved for the grid's Source column, by the applet
   // from the config: the group's name, led by the configured source's
   // own mark (Gmail, not Mail).
   source_ref?: Identity;
   // The **id** of the configured source this row came from: the group's
-  // directory under the data root (the first segment of its qmd_path).
+  // directory under the data root.
   // Empty when the row has no rendered document. The name a person gave
   // that group lives in config.toml, not here — the grid joins the two
   // client-side so renaming never needs a re-index.
@@ -87,18 +99,14 @@ export type SearchRow = {
   email: string | null;
   phone: string | null;
   contact_ref?: Identity | null;
-  // The Subject cell the applet resolves: a contact's own row's Contact
-  // chip, else the conversation's name.
-  subject_ref?: Identity[];
-  // Where the row is filed when that is not its subject: an address
-  // book, a calendar, a device. Empty on a chat.
-  channel: string;
+  // The Name cell the applet resolves: the row's own name. A contact's
+  // own row's Contact chip; a document's chip, or the people a
+  // conversation is named after; empty on a row inside a document.
+  name_ref?: Identity[];
   // Public URL for the row's source artifact (Slack permalink, LinkedIn
   // post, …); empty when none.
   source_url: string;
-  // For Notion rows: the page-level UUID the row belongs to. Empty otherwise.
-  notion_page_uuid: string;
-  // The upstream's own id for this entity (the grid_rows
+  // The upstream's own id for this entity (the datalib_nodes
   // `upstream_id` column); empty when the provider hasn't been
   // ported onto `datalib_id` yet. This is what "Copy source ID(s)"
   // copies, as opposed to `uuid` — ours resolves inside datalib, this
@@ -111,7 +119,7 @@ export type SearchRow = {
   upstream_entity_kind: string;
   // Bytes on disk for what this row describes (a measured file or
   // store, a sized artifact). Null for rows with no meaningful size.
-  byte_size: number | null;
+  size_bytes: number | null;
   // How many things this row counts (rows in a measured table, pages in
   // a PDF). Null for rows that are a single thing.
   item_count: number | null;
@@ -121,11 +129,19 @@ export type SearchRow = {
   diff_status: DiffStatus | null;
   // For a modified row, the columns whose value differs, `|`-joined.
   diff_changed_columns: string | null;
-  // QMD rank score. Present when the row came from a free-text (qmd)
+  // The row's picture, as a `datalib:photo/<id>` name (`uri.ts`). Null on
+  // a row with none of its own.
+  image: string | null;
+  // On a problem's own row (`kind:Problem`): `error` or `warning`, what
+  // went wrong in one word, and the step that found it. Null elsewhere.
+  severity: string | null;
+  code: string | null;
+  step_id: string | null;
+  // Rank score. Present when the row came from a ranked free-text
   // search; omitted for a query of structured terms alone.
   score?: number;
-  // Where opening the row goes: `datalib:doc/<page>#<section>` (`uri.ts`).
-  // Absent on a row with no rendered page.
+  // The row's own name, `datalib:node/<uuid>` (`uri.ts`), for an agent
+  // reading the rows; the grid opens a row by `RowsSpec.document`.
   link?: string;
 };
 
@@ -133,12 +149,14 @@ export type SearchRow = {
 // keys (free_text, filters, resolved_type, …) that we ignore; typing
 // only what we consume keeps the contract narrow.
 export type QueryEcho = {
-  // Set when a free-text search failed in qmd; the response then has no
+  // Set when a free-text search failed to rank; the response then has no
   // rows, and the grid says why in a banner.
-  qmd_error?: string | null;
-  // True when free text was asked before any sync built a qmd index: no
+  search_error?: string | null;
+  // True when free text was asked before any sync built a search index: no
   // rows, and not a failure.
-  qmd_index_missing?: boolean;
+  search_index_missing?: boolean;
+  // What part of the search could not answer, when the rest did.
+  partial?: string | null;
   [key: string]: unknown;
 };
 
@@ -147,13 +165,12 @@ export type QueryEcho = {
 export type RowsSpec = {
   // The field that names a row.
   row_key: string;
-  // The document a selected row opens: the `datalib:doc` name in its
-  // `link` field where it has one (`uri.ts`), else the first of `fields`
-  // the row has a value in, at the section its `anchor` field names.
-  document: { fields: string[]; anchor: string; link?: string };
-  // qmd ranks free text, best first; `like` matches a substring and keeps
+  // The document a selected row opens: the first of `fields` the row has
+  // a value in, at the section its `anchor` field names.
+  document: { fields: string[]; anchor: string };
+  // The search index ranks free text, best first; `like` matches a substring and keeps
   // the rows' order.
-  free_text: "qmd" | "like";
+  free_text: "ranked" | "like";
 };
 
 /// One page of a paged table's rows: the search's, or the problems'.
@@ -179,31 +196,39 @@ export type RowsResponse<Row> = RowsSpec & {
   // surface a 500. `api.ts` raises each as a toast so the user sees
   // them; the field is omitted when empty (serde `skip_serializing_if`).
   errors?: string[];
+  // The errors are a refusal, until an upgrade has rebuilt the index.
+  not_now?: boolean;
   // Why the query cannot be read as typed (the search's alone). Not an
   // error: mid-keystroke it is usually a filter not finished yet.
   refused?: string[];
+  // The search's alone: which of the ids the request named in `among` are
+  // among its rows. Absent when it named none.
+  among?: string[];
+  // The problems' alone: each row carries `muted` (`yes` or `no`), and
+  // `POST <url>/mute` mutes or unmutes rows (`muteProblems`).
+  mutes?: boolean;
 };
 
 export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho };
 
-// QMDs are write-only output. The backend ships the body verbatim
-// (frontmatter stripped) and the UI runs markdown-it on it. Per-section
+// Rendered markdown is write-only output. The backend ships the body verbatim
+// (it holds no front matter) and the UI runs markdown-it on it. Per-section
 // scrolling/highlighting uses the `<div data-section-uuid="…">`
 // wrappers the renderer emits (one per message, plus nested ones for
 // tool_use / tool_result / thinking blocks). The attribute value is
-// the same as the grid row's `uuid` column.
+// the same as the node's `uuid` column.
 // One row from the `edges` table joined with the destination
 // markdown's title. The backend produces this list on every
-// `{UNIFIED_DOCUMENT_INDEX}/chat/{uuid}` response — see `EdgeRowOut` in
+// `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` response — see `EdgeRowOut` in
 // `datalib/backend/core/src/repo.rs`. `src_anchor_uuid`/
 // `dst_anchor_uuid` reference values the renderer emits as
 // `data-section-uuid` attributes in the body; null means the
 // corresponding side is the whole document.
 export type EdgeOut = {
   edge_uuid: string;
-  src_markdown_uuid: string;
+  src_document_uuid: string;
   src_anchor_uuid: string | null;
-  dst_markdown_uuid: string;
+  dst_document_uuid: string;
   dst_anchor_uuid: string | null;
   label: string | null;
   dst_title: string | null;
@@ -212,7 +237,8 @@ export type EdgeOut = {
 /// The words a problem's closed vocabularies take. Mirrors
 /// `datalib_problems`; change both halves together.
 export type ProblemSeverity = "error" | "warning" | "info";
-export type ProblemStage = "fetch" | "parse" | "render" | "grid_row";
+export type ProblemStage =
+  "fetch" | "parse" | "render" | "datalib_node" | "time_series" | "occurrences" | "embed" | "run";
 export type ProblemOutcome = "dropped" | "nulled" | "ok";
 export type ProblemReason =
   | "undeserializable"
@@ -227,9 +253,13 @@ export type ProblemReason =
   | "over_size_limit"
   | "not_found"
   | "forbidden"
+  | "ignored"
   | "no_document"
   | "silent"
-  | "noted";
+  | "network_refused"
+  | "noted"
+  | "no_picture"
+  | "not_decoded";
 
 /// One problem on a document, as the document view lists it above the
 /// body. Mirrors the applet's `DocProblem`.
@@ -246,21 +276,48 @@ export type DocProblem = {
   /// dropped record has no section to jump to.
   item_uuid: string | null;
   first_seen_at_utc: string;
+  /// A person muted it: still listed, and counted nowhere.
+  muted: boolean;
 };
 
-export type ChatResponse = {
-  markdown_uuid: string;
+/// One piece of a document's body, in order: a message (`uuid`), or a
+/// piece of the page's frame (a title, a `<details>` opener). A message
+/// in a box names the box's `class`, and `md` is what is inside it.
+export type BodyPiece = { uuid: string | null; class?: string | null; md: string };
+/// A fold a renderer drew around a run of pieces (a run of tool steps,
+/// another version), with its class and its summary, HTML the renderer
+/// escaped.
+export type BodyFold = { fold: string; summary: string; pieces: BodyNode[] };
+export type BodyNode = BodyPiece | BodyFold;
+
+export type DocumentResponse = {
+  document_uuid: string;
   name: string | null;
-  account: string | null;
-  project: string | null;
-  channel: string | null;
+  /// The nodes above the document, top first: its channel and
+  /// workspace, its project and organization, its folders.
+  above: AboveNode[];
   created_at: string | null;
   source_label: string | null;
   source_url: string | null;
   /// The configured source this document came from, as the grid's
-  /// Source column shows it; null when no grid row points at the doc.
+  /// Source column shows it; null when no node points at the doc.
   source_ref: Identity | null;
-  body: string;
+  /// The picture the document is, where it is one (`datalib:photo/…`):
+  /// such a document has no page, and `pieces` is empty.
+  image?: string | null;
+  /// The body as the renderer's pieces, each fold a node around the
+  /// pieces it holds, so each message renders as a fragment of its own
+  /// (`renderDocument.ts`). Empty for a picture.
+  pieces: BodyNode[];
+  /// Asked for a page: the cursor of the page above it, or null at the
+  /// document's start.
+  before?: number | null;
+  /// Asked for a page: the cursor of the page below it, or null at the
+  /// document's end.
+  after?: number | null;
+  /// The render store's commit the pieces were read at; a cursor is good
+  /// for that version only.
+  version?: string | null;
   outgoing_edges: EdgeOut[];
   /// What render could not fully do to this document, errors first.
   problems: DocProblem[];
@@ -268,11 +325,11 @@ export type ChatResponse = {
   errors?: string[];
 };
 
-// One rendered document (a `markdowns` row), as listed by the applet
-// for the document-picker card. `markdown_uuid` is the same UUID
-// `documentView(...)` / `{UNIFIED_DOCUMENT_INDEX}/chat/{uuid}` take.
+// One rendered document (its document row), as listed by the applet
+// for the document-picker card. `document_uuid` is the same UUID
+// `documentView(...)` / `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{uuid}` take.
 export type DocEntry = {
-  markdown_uuid: string;
+  document_uuid: string;
   title: string | null;
   kind: string;
   provider: string;
@@ -282,44 +339,42 @@ export type DocEntry = {
 // A document's images on remote hosts are held back until a person lets
 // them load. A decision is an allow row in `system/remote_media`, and the
 // server is the one judge of what a row covers: the page asks it which
-// of a document's references may load, and the bytes of a URL let
-// through are fetched once by the server into its download CAS and
-// served from there. Mirrors `app_schema::remote_media` and
-// `http/src/remote_media.rs`.
+// of a document's references may load, and the source's download fetches
+// those into its own blob store, where the page loads them by their key.
+// Mirrors `app_schema::remote_media` and `http/src/remote_media.rs`.
 
-export type AllowScope = "url" | "document" | "host" | "source";
+export type AllowScope = "url" | "document" | "host" | "source" | "record";
 
 export type RemoteAllow = {
   allow_uuid: string;
   scope: AllowScope;
-  /// The URL, the document's markdown uuid, the host, or the source's id.
+  /// The URL, the document's document uuid, the host, or the source's id.
   key: string;
   created_at_utc: string;
   tz_offset: string | null;
 };
 
-/// The two tables as typed tables, for `tableView({ url })`.
+/// The allow rows as a typed table, for `tableView({ url })`.
 export const REMOTE_ALLOW_TABLE = "/api/remote_media/allow";
-export const REMOTE_FETCHED_TABLE = "/api/remote_media/fetched";
 
 /// What a document is, for the rows that name it or its source; sent
-/// with every ask and every fetch, since a `document` or `source` row
-/// covers only what is loaded for it.
+/// with every ask, since a `document` or `source` row covers only what is
+/// loaded for it.
 export type RemoteContext = { document: string | null; source: string | null };
 
-function remoteContextParams(ctx: RemoteContext): string {
-  const p = new URLSearchParams();
-  if (ctx.document) p.set("document", ctx.document);
-  if (ctx.source) p.set("source", ctx.source);
-  const s = p.toString();
-  return s ? `&${s}` : "";
-}
-
-/// A remote image or media file, fetched by the server on the page's
-/// behalf — and only when a row lets it: the app's CSP lets the page
-/// reach no remote host itself (`cards/remoteMedia.ts`).
-export function remoteMediaUrl(url: string, ctx: RemoteContext): string {
-  return `/api/remote_media?url=${encodeURIComponent(url)}${remoteContextParams(ctx)}`;
+/// Which of the file keys a body names hold bytes in their source's blob
+/// store, by address (`datalib/backend/blob_store/README.md`).
+export async function checkKeys(addresses: string[], signal?: AbortSignal): Promise<Set<string>> {
+  if (addresses.length === 0) return new Set();
+  const r = await fetch("/api/data/held", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ addresses }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`POST /api/data/held → ${r.status}: ${await r.text()}`);
+  const { held } = (await r.json()) as { held: string[] };
+  return new Set(held);
 }
 
 /// Which of `urls` a row lets load for `ctx`, each with its row. A
@@ -351,7 +406,7 @@ export async function allowRemote(scope: AllowScope, key: string): Promise<Remot
   return (await r.json()) as RemoteAllow;
 }
 
-export async function forgetRemoteAllow(allowUuid: string): Promise<void> {
+export async function deleteRemoteAllow(allowUuid: string): Promise<void> {
   const r = await fetch(`${REMOTE_ALLOW_TABLE}/${encodeURIComponent(allowUuid)}`, {
     method: "DELETE",
   });
@@ -371,23 +426,187 @@ export function appletAbsent(id: string, status: number, body: string): boolean 
   }
 }
 
-// --- The unified_document_index applet --------------------------------------------
-export const UNIFIED_DOCUMENT_INDEX = "/applet/unified_document_index";
+// --- The unified_grid_and_search_index applet --------------------------------------------
+export const UNIFIED_GRID_AND_SEARCH_INDEX = "/applet/unified_grid_and_search_index";
 
 // Newest-first listing of rendered documents (capped server-side).
 export function fetchDocs(signal?: AbortSignal): Promise<DocEntry[]> {
-  return getJson<DocEntry[]>(`${UNIFIED_DOCUMENT_INDEX}/docs`, signal);
+  return getJson<DocEntry[]>(`${UNIFIED_GRID_AND_SEARCH_INDEX}/docs`, signal);
+}
+
+/// One node of the tree, by uuid: what a `datalib:node/…` link opens.
+export type TreeNodeAbout = {
+  uuid: string;
+  source_id: string;
+  kind: string;
+  name: string | null;
+  /// The document it is or is in: its own uuid for a page, its page's
+  /// for a message; null for a node that is neither.
+  document_uuid: string | null;
+};
+
+/// The node `uuid` names; an `ApiError` with status 404 when the index
+/// holds none.
+export function fetchNode(uuid: string, signal?: AbortSignal): Promise<TreeNodeAbout> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/node/${encodeURIComponent(uuid)}`;
+  return getJson<TreeNodeAbout>(path, signal, { toast: false });
+}
+
+/// One node of the Library tree, as `GET …/library/children` answers it
+/// (`applets/src/unified_grid_and_search_index/library.rs`). Hand-kept in
+/// step with it.
+export type LibraryChild = {
+  /// The `datalib:` name it is called by: what to ask for to open it.
+  name: string;
+  label: string;
+  kind?: string;
+  /// A word drawn after the label: how much is filed under a person's
+  /// label.
+  description?: string;
+  /// How many rows of the index are below it, at any depth: what
+  /// `under:` it finds besides itself. Absent for a node the index holds
+  /// nothing below.
+  items?: number;
+  has_children: boolean;
+  /// The document a place is, when it is one.
+  doc?: string;
+  /// A source's mark, by its icon name.
+  mark?: string;
+  /// The source whose data this node is, or a link names: drawn as that
+  /// source's group, which lives under Manage › Sources.
+  source?: string;
+  /// That source's group's node, as its chip names it.
+  source_node?: string;
+  /// A folder or a link a person keeps under Home.
+  home?: boolean;
+  /// What a link names, a `datalib:` name.
+  target?: string;
+  /// A link whose target the library no longer has.
+  gone?: boolean;
+  /// A label a person made, in the Annotations app: drawn with ✊.
+  annotation_label?: boolean;
+  /// The group of the config this node is, or a link names, by its id.
+  group?: string;
+  /// The step of the config this node is, or a link names, by its id.
+  step?: string;
+  /// Who a conversation with no name of its own is named after, the most
+  /// active first: by handle, and the name it showed for each.
+  people?: NamedPerson[];
+  /// Who wrote it, by handle: a message's sender.
+  author?: string;
+  /// A node of a source's tree, which the index holds.
+  indexed?: boolean;
+};
+
+/// Someone a node is named after; one with no handle is known by the name
+/// shown alone.
+export type NamedPerson = { handle?: string; shown: string };
+
+/// What lies directly under one node of the Library tree, whatever kind
+/// it is; `null` asks for the top.
+export async function fetchLibraryChildren(
+  node: string | null,
+  signal?: AbortSignal,
+): Promise<LibraryChild[]> {
+  const query = node === null ? "" : `?node=${encodeURIComponent(node)}`;
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/children${query}`;
+  return (await getJson<{ children: LibraryChild[] }>(path, signal)).children;
+}
+
+/// One node of the Library tree itself, as the level holding it lists it;
+/// an `ApiError` with status 404 when the library has none.
+export async function fetchLibraryNode(node: string, signal?: AbortSignal): Promise<LibraryChild> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/node?node=${encodeURIComponent(node)}`;
+  return (await getJson<{ node: LibraryChild }>(path, signal, { toast: false })).node;
+}
+
+/// Each of `names` as `fetchLibraryNode` answers it, by the name it was
+/// asked by, but for whether it opens, which is not read; a name of
+/// nothing in this library is absent. What a node chip is drawn from.
+export async function fetchLibraryNodes(names: string[]): Promise<Map<string, LibraryChild>> {
+  const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/library/nodes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ names }),
+  });
+  if (!r.ok) throw new Error(`library/nodes → ${r.status}: ${await r.text()}`);
+  const body = (await r.json()) as { nodes: Record<string, LibraryChild> };
+  return new Map(Object.entries(body.nodes));
+}
+
+/// Where a node of the Library tree lives, its canonical path: the nodes
+/// to open from the top down to it, and, for one the tree does not list
+/// (a thread, a contact), its name, to show at the last of them. A link
+/// of Home answers where what it names lives. An `ApiError` with status
+/// 404 for a node the library does not have.
+export async function fetchLibraryPath(node: string, signal?: AbortSignal): Promise<LibraryPath> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/path?node=${encodeURIComponent(node)}`;
+  return getJson<LibraryPath>(path, signal, { toast: false });
+}
+
+export type LibraryPath = { path: string[]; open?: string };
+
+/// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
+/// `POST …/library/<what>`, answered with what it made or did, or refused
+/// with why (`{"error": …}`).
+async function changeHome<T>(what: string, body: unknown): Promise<T> {
+  const url = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/${what}`;
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await r.text();
+  if (!r.ok) {
+    let why = text.trim();
+    try {
+      why = (JSON.parse(text) as { error?: string }).error ?? why;
+    } catch {
+      // Not the applet's own JSON: say what came.
+    }
+    throw new Error(why || `POST ${url} → ${r.status}`);
+  }
+  return JSON.parse(text) as T;
+}
+
+/// Makes a folder in `parent` (null: Home itself); answers its uuid.
+export async function makeHomeFolder(parent: string | null, name: string): Promise<string> {
+  return (await changeHome<{ uuid: string }>("folder", { parent, name })).uuid;
+}
+
+/// Puts a link to `target` in `parent`, called `name` until the target is
+/// gone; answers its uuid.
+export async function makeHomeLink(
+  parent: string | null,
+  target: string,
+  name: string,
+): Promise<string> {
+  return (await changeHome<{ uuid: string }>("link", { parent, target, name })).uuid;
+}
+
+export async function renameHomeEntry(uuid: string, name: string): Promise<void> {
+  await changeHome("rename", { uuid, name });
+}
+
+export async function moveHomeEntry(uuid: string, parent: string | null): Promise<void> {
+  await changeHome("move", { uuid, parent });
+}
+
+/// Removes a folder or a link, and everything in a folder; answers how
+/// many entries went.
+export async function removeHomeEntry(uuid: string): Promise<number> {
+  return (await changeHome<{ removed: number }>("remove", { uuid })).removed;
 }
 
 // --- The embedding map ------------------------------------------------------
-// `unified_document_index/embedding_map`, joined to the grid by the applet
-// (applets/src/unified_document_index/map.rs). Hand-kept in step with it.
+// `unified_grid_and_search_index/embedding_map`, joined to the grid by the applet
+// (applets/src/unified_grid_and_search_index/map.rs). Hand-kept in step with it.
 
 /// The step that writes the map, as `config.toml` composes its id.
-export const EMBEDDING_MAP_STEP = "unified_document_index/embedding_map";
+export const EMBEDDING_MAP_STEP = "unified_grid_and_search_index/embedding_map";
 
 export type MapPoint = {
-  markdown_uuid: string;
+  document_uuid: string;
   x: number;
   y: number;
   title: string;
@@ -398,8 +617,6 @@ export type MapPoint = {
   source_id: string;
   kind: string;
   created_at: string | null;
-  account: string;
-  channel: string;
 };
 
 export type EmbeddingMapResponse = {
@@ -407,7 +624,7 @@ export type EmbeddingMapResponse = {
   present: boolean;
   made_at: string | null;
   seed: { kept: number; near_neighbours: number; fresh: number } | null;
-  /// Documents qmd has not embedded yet, so not on the map.
+  /// Documents not embedded yet, so not on the map.
   unembedded: number;
   /// Points whose document the grid no longer has.
   unplaced: number;
@@ -416,7 +633,10 @@ export type EmbeddingMapResponse = {
 };
 
 export async function fetchEmbeddingMap(signal?: AbortSignal): Promise<EmbeddingMapResponse> {
-  const r = await getJson<EmbeddingMapResponse>(`${UNIFIED_DOCUMENT_INDEX}/embedding_map`, signal);
+  const r = await getJson<EmbeddingMapResponse>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/embedding_map`,
+    signal,
+  );
   for (const e of r.errors ?? []) pushToast(e);
   return r;
 }
@@ -424,16 +644,16 @@ export async function fetchEmbeddingMap(signal?: AbortSignal): Promise<Embedding
 /// The documents a filter matches, in the grid's search-bar grammar.
 export async function fetchMapMatches(q: string, signal?: AbortSignal): Promise<Set<string>> {
   const params = new URLSearchParams({ q });
-  const r = await getJson<{ markdown_uuids: string[]; errors?: string[] }>(
-    `${UNIFIED_DOCUMENT_INDEX}/embedding_map/matches?${params.toString()}`,
+  const r = await getJson<{ document_uuids: string[]; errors?: string[] }>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/embedding_map/matches?${params.toString()}`,
     signal,
   );
   for (const e of r.errors ?? []) pushToast(e);
-  return new Set(r.markdown_uuids);
+  return new Set(r.document_uuids);
 }
 
-// --- qmd index state -------------------------------------------------------
-export type QmdDocState = {
+// --- search index state ----------------------------------------------------
+export type DocIndexState = {
   indexed: boolean | null;
   embedded: boolean | null;
   // Present when either field is null, or when an otherwise-fine
@@ -441,33 +661,33 @@ export type QmdDocState = {
   note?: string;
 };
 
-export type QmdStateResponse = {
+export type IndexStateResponse = {
   // False for a data root that has never synced — there is no
   // index.sqlite, so every document is legitimately un-indexed.
   index_present: boolean;
   summary: { documents: number; embedded: number };
-  // markdown_uuid → state. Every requested uuid appears.
-  docs: Record<string, QmdDocState>;
+  // document_uuid → state. Every requested uuid appears.
+  docs: Record<string, DocIndexState>;
   errors?: string[];
 };
 
-// Ask which of these rendered documents the qmd index holds. POST
+// Ask which of these rendered documents the search index holds. POST
 // because the uuid list is as long as the grid's result set; the
 // backend dedupes and caps it.
-export async function fetchQmdState(
-  markdownUuids: string[],
+export async function fetchIndexState(
+  documentUuids: string[],
   signal?: AbortSignal,
-): Promise<QmdStateResponse> {
-  const r = await fetch(`${UNIFIED_DOCUMENT_INDEX}/qmd_state`, {
+): Promise<IndexStateResponse> {
+  const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/index_state`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ markdown_uuids: markdownUuids }),
+    body: JSON.stringify({ document_uuids: documentUuids }),
     signal,
   });
   if (!r.ok) {
-    throw new Error(`POST ${UNIFIED_DOCUMENT_INDEX}/qmd_state → ${r.status}`);
+    throw new Error(`POST ${UNIFIED_GRID_AND_SEARCH_INDEX}/index_state → ${r.status}`);
   }
-  const data = (await r.json()) as QmdStateResponse;
+  const data = (await r.json()) as IndexStateResponse;
   if (data.errors && data.errors.length > 0) {
     for (const e of data.errors) pushToast(e);
   }
@@ -487,6 +707,12 @@ export type Health = {
   // to. Used to tell a coding agent where to read it (see handoff.ts) —
   // the token itself never enters the UI.
   token_file: string;
+  // This library's id, which a copied `datalib:` link carries
+  // (`outsideLink.ts`).
+  library_id: string | null;
+  // A person's terminal cannot reach this library's sign-ins, so the
+  // wizard offers no command to run.
+  protected_library: boolean;
 };
 
 // Last successful /api/health payload. `fetchHealth` fills it; consumers
@@ -498,35 +724,28 @@ export function healthSnapshot(): Health | null {
   return lastHealth;
 }
 
-export type AccountInfo = {
-  provider?: string;
-  label?: string;
-  email?: string | null;
-};
-
-export type AccountsMap = Record<string, AccountInfo>;
-
-export function fetchAccounts(signal?: AbortSignal): Promise<AccountsMap> {
-  return getJson<AccountsMap>("/api/accounts", signal);
-}
-
 // `toast: false` is for a caller that shows the failure where it happened.
 /// `method: "POST"` is for a read that does work first and answers the
 /// same body, like a walk of the data root (`…/refresh`).
 type GetOptions = { toast?: boolean; method?: "GET" | "POST" };
 
-type Answer = { ok: boolean; status: number; body: string };
+type Answer = { ok: boolean; status: number; type: string | null; body: string };
 
 /// GETs asked in one task share one request: the cards a live frame
 /// reaches, or a card's sections mounting together, all ask in the same
-/// task, and each used to send its own. Cleared once the task is over,
+/// task. Cleared once the task is over,
 /// so a later ask, which may follow a change, always goes out.
 const askedThisTask = new Map<string, Promise<Answer>>();
 
 function sharedGet(url: string): Promise<Answer> {
   let answer = askedThisTask.get(url);
   if (!answer) {
-    answer = fetch(url).then(async (r) => ({ ok: r.ok, status: r.status, body: await r.text() }));
+    answer = fetch(url).then(async (r) => ({
+      ok: r.ok,
+      status: r.status,
+      type: r.headers.get("Content-Type"),
+      body: await r.text(),
+    }));
     askedThisTask.set(url, answer);
     queueMicrotask(() => askedThisTask.delete(url));
   }
@@ -549,10 +768,10 @@ async function getJson<T>(
     }
     if (!a.ok) {
       const err = new ApiError(url, a.status, errorDetail(a.body));
-      if (toast) pushToast(err.message);
+      if (toast) toastFailure(err);
       throw err;
     }
-    return JSON.parse(a.body) as T;
+    return jsonBody<T>(url, a.type, a.body, toast);
   }
   let r: Response;
   try {
@@ -573,10 +792,26 @@ async function getJson<T>(
       // ignore
     }
     const err = new ApiError(url, r.status, errorDetail(body));
+    if (toast) toastFailure(err);
+    throw err;
+  }
+  return jsonBody<T>(url, r.headers.get("Content-Type"), await r.text(), toast);
+}
+
+function toastFailure(err: ApiError): void {
+  pushToast(err.message, "error", null, isNotNow(err));
+}
+
+// Only a body that says it is JSON is read as JSON: some same-origin
+// paths serve what a stranger sent, and a link can name any path.
+function jsonBody<T>(url: string, type: string | null, body: string, toast: boolean): T {
+  const media = (type ?? "").split(";")[0].trim().toLowerCase();
+  if (media !== "application/json") {
+    const err = new Error(`${url}: the answer is ${media || "untyped"}, not JSON`);
     if (toast) pushToast(err.message);
     throw err;
   }
-  return (await r.json()) as T;
+  return JSON.parse(body) as T;
 }
 
 /// A key a search bar takes, and what its values are
@@ -592,7 +827,7 @@ export type SearchKeySpec = {
 /// `datalib_columns::KeyValues`: what decides how a value is offered and
 /// drawn. A source, group or step is drawn as its chip.
 export type KeyValues = {
-  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person";
+  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person" | "node" | "box";
   words?: string[];
 };
 
@@ -601,7 +836,7 @@ export type KeyValues = {
 export type ValueSuggestion = { value: string; count?: number; label?: string };
 
 /// The keys the search bar at `base` takes: `${base}/keys`, for `base` a
-/// table's search (`/applet/unified_document_index/search`, `/api/log`).
+/// table's search (`/applet/unified_grid_and_search_index/search`, `/api/log`).
 export function fetchSearchKeys(base: string, signal?: AbortSignal): Promise<SearchKeySpec[]> {
   return getJson<SearchKeySpec[]>(`${base}/keys`, signal, { toast: false });
 }
@@ -626,24 +861,22 @@ export async function fetchHealth(signal?: AbortSignal): Promise<Health> {
 }
 
 /// Which page of a search, and in what order: `sort` is a column id and
-/// a direction (`created_at:desc`), or none for newest first (qmd's rank
+/// a direction (`created_at:desc`), or none for newest first (the search's rank
 /// for free text). `through` names a row the page must reach, however
 /// far past `offset` it is. `within` narrows it to one group,
 /// `[[column, value], …]` as JSON.
-/// Which answer to free text a search asks for: the grid's own fields,
-/// the words of the documents, or their meaning. Mirrors `SearchTab` in
-/// `applets/src/unified_document_index/tabs.rs`.
-export type SearchTab = "fields" | "words" | "meaning";
 
 export type SearchPageSpec = {
   offset?: number;
   sort?: string | null;
   through?: string | null;
   within?: string | null;
-  tab?: SearchTab | null;
+  /// Record ids the answer says are or are not among the search's rows,
+  /// wherever they fall (`RowsResponse.among`).
+  among?: string[];
 };
 
-export const SEARCH = `${UNIFIED_DOCUMENT_INDEX}/search`;
+export const SEARCH = `${UNIFIED_GRID_AND_SEARCH_INDEX}/search`;
 
 export function fetchSearch(
   q: string,
@@ -670,16 +903,28 @@ export async function fetchRows<Row>(
   if (spec.sort) params.set("sort", spec.sort);
   if (spec.through) params.set("through", spec.through);
   if (spec.within) params.set("within", spec.within);
-  if (spec.tab) params.set("tab", spec.tab);
+  if (spec.among?.length) params.set("among", JSON.stringify(spec.among));
   const r = await getJson<RowsResponse<Row>>(`${url}?${params.toString()}`, signal, options);
   // Backend returned 200 but is telling us something went sideways
   // (schema mismatch, fallback path errored, etc.). Surface each entry
   // as its own toast — the dedupe window in `pushToast` keeps repeated
   // keystroke-driven searches from spamming the tray.
   if (r.errors && r.errors.length > 0) {
-    for (const e of r.errors) pushToast(e);
+    for (const e of r.errors) pushToast(e, "error", null, r.not_now);
   }
   return r;
+}
+
+/// Mutes or unmutes problem rows, by id, at a problems table's `url`
+/// (`RowsResponse.mutes`). A muted row stays in the table and counts
+/// toward nothing: not a Manage row's count, not the Dashboard's Needs you.
+export async function muteProblems(url: string, ids: string[], muted: boolean): Promise<void> {
+  const r = await fetch(`${url}/mute`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ problem_uuids: ids, muted }),
+  });
+  if (!r.ok) throw new Error(`POST ${url}/mute → ${r.status}: ${await r.text()}`);
 }
 
 /// One group of a table's rows: its value in each grouped column, how
@@ -692,9 +937,10 @@ export type GroupsResponse<Row = SearchRow> = {
   truncated: boolean;
   at: string | null;
   // Only the search has these two.
-  qmd_error?: string | null;
-  qmd_index_missing?: boolean;
+  search_error?: string | null;
+  search_index_missing?: boolean;
   errors: string[];
+  not_now?: boolean;
   refused?: string[];
 };
 
@@ -706,33 +952,56 @@ export async function fetchGroups<Row = SearchRow>(
   by: string,
   signal?: AbortSignal,
   url: string = SEARCH,
-  tab: SearchTab | null = null,
 ): Promise<GroupsResponse<Row>> {
   const params = new URLSearchParams({ q, by });
-  if (tab) params.set("tab", tab);
   const r = await getJson<GroupsResponse<Row>>(`${url}/groups?${params.toString()}`, signal, {
     toast: false,
   });
-  for (const e of r.errors) pushToast(e);
+  for (const e of r.errors) pushToast(e, "error", null, r.not_now);
   if (r.truncated)
     pushToast("There are more groups than the grid can show; the rest are left out.");
   return r;
 }
 
-export function fetchChat(markdownUuid: string, signal?: AbortSignal): Promise<ChatResponse> {
-  // One UUID per rendered `.md` file — no disambiguation needed.
-  // Provider-specific sharding (beeper's per-period files) is already
-  // encoded in the markdown_uuid scheme.
-  return getJson<ChatResponse>(
-    `${UNIFIED_DOCUMENT_INDEX}/chat/${encodeURIComponent(markdownUuid)}`,
+/// Where a page of a document starts: at an item's piece, or before or
+/// after a cursor a page gave; the first page with none.
+export type DocumentPage = { limit: number; at?: string; before?: number; after?: number };
+
+export function fetchDocument(
+  documentUuid: string,
+  page?: DocumentPage,
+  signal?: AbortSignal,
+): Promise<DocumentResponse> {
+  // A document's id names it alone — no disambiguation needed.
+  const q = new URLSearchParams({ pieces: "true" });
+  if (page) {
+    q.set("limit", String(page.limit));
+    if (page.at !== undefined) q.set("at", page.at);
+    if (page.before !== undefined) q.set("before", String(page.before));
+    if (page.after !== undefined) q.set("after", String(page.after));
+  }
+  return getJson<DocumentResponse>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}?${q}`,
     signal,
   );
+}
+
+/// A document's markdown whole, as one string.
+export async function fetchDocumentBody(
+  documentUuid: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const doc = await getJson<{ body?: string }>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}`,
+    signal,
+  );
+  return doc.body ?? "";
 }
 
 // --- Config / setup API ----------------------------------------------------
 
 // One thing wrong with the config, and how much of it that costs.
-// Mirrors `datalib_dag::diagnostics` — see that module for why there
+// Mirrors `datalib_config::diagnostics` — see that module for why there
 // are four severities and not two. In short:
 export type Severity = "fatal" | "rejected" | "blocked" | "warning";
 
@@ -776,7 +1045,7 @@ export type ConfigResponse = {
   diagnostics: Diagnostic[];
   // Whether the app can serve its own views at all. False when the
   // file is not a config, or when it loads without a usable
-  // `unified_document_index` applet — that applet serves the grid, search and
+  // `unified_grid_and_search_index` applet — that applet serves the grid, search and
   // the document view, so without it every view is a 502 — or when
   // the root was written by a newer datalib (`newer_root`). A root
   // with no config is `exists: false` and the first-run screen's
@@ -792,24 +1061,57 @@ export type ConfigResponse = {
   // an `npx -y latchkey@<pin>` fallback. Spliced into the Setup tab's
   // copy-pasteable credential snippets.
   latchkey_cli: string;
-  // The launch's upgrade (docs/dev/plans/upgrade_on_launch.md): the raw
+  // The launch's upgrade (dag/README.md §"Upgrading a root"): the raw
   // stores being migrated, then what is offered for a re-render.
   upgrade: Upgrade;
+  // The newest "Compact the library" since the server started, while it
+  // runs and after; null when there has been none.
+  compaction: Compaction | null;
 };
 
-/// Mirrors `supervisor::MigrateState`.
-export type MigrateState = "waiting" | "running" | "done" | "failed";
+/// How a pass over the steps stands with one of them. A step that shrank
+/// its store says how big it was before and after.
+export type PassRow = {
+  step: string;
+  state: PassState;
+  error: string | null;
+  store_bytes?: { before: number; after: number };
+};
 
 export type Upgrade = {
-  // The migrate pass is running: nothing syncs until it is done.
+  // The upgrade is not over: the prepare pass runs, or a step it marked
+  // `needs_rerun` has not run again (or been turned off), or the request
+  // re-running them is still open. What the app shows may be incomplete
+  // meanwhile; the upgrade pill says so.
+  upgrading: boolean;
+  // The prepare pass is running: a step it has not reached, and what
+  // reads one, waits for it.
   migrating: boolean;
   // The server has run its pass, or found it had none to run.
   settled: boolean;
-  // Every step the pass asks, in the order it asks them.
-  steps: { step: string; state: MigrateState; error: string | null }[];
-  // The steps that answered that they need to run again: the roots of
+  // Every step whose command the pass runs with `--prepare` appended,
+  // in the order it runs them.
+  steps: PassRow[];
+  // The steps whose `--prepare` run reported `needs_rerun`: the roots of
   // the re-render the app offers. Empty while migrating.
   rerender: string[];
+  // The request the server opened to re-run them, while it is open. It
+  // reaches the index below them, and every other sync waits for it.
+  request: string | null;
+};
+
+/// Mirrors `supervisor::Compaction` (dag/README.md §"Resets and purges").
+export type Compaction = {
+  id: string;
+  // `compact` when old versions of rendered documents go too.
+  kind: JobKind;
+  // The loop is still on it.
+  running: boolean;
+  // Why it was not done, once it is over.
+  error: string | null;
+  // Every step whose command it runs with `--compact` or `--collect`
+  // appended, in order; empty until the loop starts it.
+  steps: PassRow[];
 };
 
 export type NewerRoot = {
@@ -819,7 +1121,7 @@ export type NewerRoot = {
 
 export type SaveConfigResponse = {
   // Whether the text is acceptable — and, for a save, whether it was
-  // written. True only when every entry loads: the PUT door is stricter
+  // written. True only when every entry loads: the PUT route is stricter
   // than the loader on purpose, so that "saved" keeps meaning "saved
   // with nothing dropped". A warning leaves it true.
   ok: boolean;
@@ -891,14 +1193,14 @@ export type DagStep = {
   inputs: string[];
   outputs: string[];
   deps: string[];
-  // What this step did the last time a run reached it, from the
-  // runner's own state — so a run started from a terminal shows up here
+  // What this step did the last time a sync reached it, from the
+  // runner's own state — so a sync started from a terminal shows up here
   // exactly like one the app kicked off. Null when never reached.
   last_run: DagStepRun | null;
-  // What it is doing in the run currently in flight. Null means the
-  // scheduler hasn't reached it, which reads as queued.
+  // What it is doing, or did, for the sync `run` names. Null means that
+  // sync has not reached it, which reads as queued.
   current_state: DagRunState | null;
-  // What the step has reported in the current run, from the run store
+  // What the step's newest invocation has reported, from the run store
   // (system/runs/runs.sqlite). Null when it has reported nothing — which is
   // not zero, and should read as a spinner rather than an empty bar.
   progress: DagStepProgress | null;
@@ -907,11 +1209,12 @@ export type DagStep = {
 // A step's live numbers and words. `metrics` is the current value per
 // series, keyed `name` or `name{labels}`; `done_total` and `queued` are the
 // two the runner derives for a step reporting a plain count, and the
-// pair a bar can be drawn from. Empty means the step has only spoken.
+// pair a bar can be drawn from. Empty means the step has reported only
+// `msg`, no numbers.
 export type DagStepProgress = {
   msg: string | null;
   metrics: Record<string, number>;
-  // `warn` and `error` log lines so far this run.
+  // `warn` and `error` log lines so far in its newest invocation.
   errors: number;
   // For a running step: seconds since any metric moved (since it
   // started, if none did), and since it last logged. A long progress
@@ -923,13 +1226,17 @@ export type DagStepProgress = {
 
 // What a step is doing, or did, in one run: the runner's `RunState`,
 // generated into `./generated/enums`. The backend writes these words
-// into the record in system/supervisor.sqlite and the UI switches on
-// them.
+// into the loop's store, `system/supervisor.sqlite`, and the UI switches
+// on them.
 
 export type DagStepRun = {
-  // The run it happened in — what `/api/runs/{run}/log` takes. Empty
-  // for a record written before runs had ids.
+  // The run (the request) its last invocation served — what
+  // `/api/runs/{run}/log` takes. Empty for an outcome an older build
+  // recorded.
   run_id: string;
+  // That invocation, what `invocation:` in the log's search takes. Empty
+  // for an outcome an older build recorded.
+  invocation_id: string;
   started_at: string;
   finished_at: string | null;
   // Empty while the step is still running.
@@ -938,6 +1245,8 @@ export type DagStepRun = {
   error: string | null;
 };
 
+// The sync in flight — the oldest open request — or the one that closed
+// last.
 export type DagRun = {
   run_id: string;
   started_at: string;
@@ -987,12 +1296,22 @@ export async function saveConfig(text: string, signal?: AbortSignal): Promise<Sa
 /// One build in a package manifest.
 export type PackageArtifact = { url: string; sha256: string; size?: number | null };
 
+/// What one function's step runs, and how the step reads and what it
+/// locks. Mirrors `StepCommand` in datalib/backend/packages/src/manifest.rs.
+export type PackageCommand = {
+  command: string;
+  reads?: "pinned" | "files" | null;
+  locks?: string[];
+  network?: Network;
+};
+
 /// A source type a package adds: its group `type`, the command each
-/// function runs, its add-source form in the shape of `CatalogEntry`, and
-/// the applets each source of the type gets.
+/// function runs, the command that probes it, its add-source form in the
+/// shape of `CatalogEntry`, and the applets each source of the type gets.
 export type PackageSource = {
   type: string;
-  commands: Record<string, string>;
+  commands: Record<string, PackageCommand>;
+  probe?: string | null;
   wizard: Record<string, unknown>;
   applets: PackageApplet[];
 };
@@ -1001,6 +1320,7 @@ export type PackageApplet = {
   id: string;
   command: string;
   params?: Record<string, unknown> | null;
+  network?: Network;
 };
 
 /// `datalib-package.toml`, as the server parsed it.
@@ -1013,6 +1333,8 @@ export type PackageManifest = {
   step_protocol?: number | null;
   artifacts: Record<string, PackageArtifact>;
   sources: PackageSource[];
+  /// The slots of each lock its steps hold.
+  locks?: Record<string, number>;
 };
 
 /// A manifest fetched for review: what adding it would pin.
@@ -1136,7 +1458,7 @@ export function fetchPipelineStorage(
 
 /// Free space on the data root's disk (`GET /api/pipeline/disk`). The
 /// backend looks every ten seconds whatever is running, and says so with
-/// a `disk` live frame when the number moves or the steps are held or
+/// a `disk` live frame when the number moves or the steps are paused or
 /// let go.
 export type DiskFree = {
   /// Null before the first look, or when the volume can't be measured
@@ -1144,10 +1466,11 @@ export type DiskFree = {
   available_bytes: number | null;
   total_bytes: number | null;
   /// The config's `[disk_space]` lines, defaults filled in: under the
-  /// pause line every step is held, until the resume line.
+  /// pause line the loop starts no step and stops the running ones,
+  /// until free space reaches the resume line.
   pause_below_bytes: number;
   resume_at_bytes: number;
-  /// Held: no step starts, and running ones are stopped.
+  /// Paused: no step starts, and running ones are stopped.
   low: boolean;
   /// Compacted like `OutputStorage.history`.
   history: UsageSample[];
@@ -1158,9 +1481,10 @@ export function fetchPipelineDisk(signal?: AbortSignal): Promise<DiskFree> {
   return getJson<DiskFree>("/api/pipeline/disk", signal);
 }
 
-// `system` is the one row the config never named: `system/`, the run
-// log and the app's own stores.
-export type ManageRowKind = "group" | "step" | "applet" | "system";
+// `system` and `section` are the rows the config never named: `system/`,
+// the run log and the app's own stores; and the Applets heading over the
+// applets filed under no group.
+export type ManageRowKind = "group" | "step" | "applet" | "system" | "section";
 export type ManagePhase = "ingest" | "render" | "index" | "other";
 
 // ── The column-type vocabulary ─────────────────────────────────────
@@ -1183,6 +1507,12 @@ export type ColumnSpec = {
   // On an identity column: the row field of chips drawn after the label,
   // as bare counts. Double-clicking them is a double-click on that field.
   badges?: string;
+  // Pixels the column starts at, where its type's usual width is wrong.
+  width?: number;
+  // Hidden while every row holds the same value in it.
+  hide_when_uniform?: boolean;
+  // The producer cannot order its rows by it, so it offers no sort.
+  unsorted?: boolean;
 };
 
 /// Something resolved before it was sent: the id the producer joins on,
@@ -1193,9 +1523,13 @@ export type Identity = {
   label: string;
   icon?: string | null;
   detail?: string | null;
-  /// The group or step this names, as a chip's URI (`datalib:group/slack`),
-  /// when the viewer should draw it as a chip it can resolve and open.
+  /// The node this names, as a chip's URI (`datalib:node/<uuid>`), when
+  /// the viewer should draw it as a chip it can open.
   entity?: string | null;
+  /// The `[[groups]]` or `[[steps]]` entry `entity` is the node of, by
+  /// its id, when it is one: drawn as that entry's chip, not a document's.
+  group?: string | null;
+  step?: string | null;
 };
 
 export type Sample = { at: string; value: number };
@@ -1218,7 +1552,7 @@ export type Timeseries = {
 export type Quantity = {
   /// Null when there is no figure; `note` then says why in a word.
   value: number | null;
-  /// `count` or `seconds`.
+  /// `count`, `bytes` or `seconds`.
   unit: string;
   note?: string | null;
   detail?: string | null;
@@ -1272,6 +1606,9 @@ export type ManageRow = {
   key: string;
   path: string[];
   kind: ManageRowKind;
+  /// A group's or a step's node, `datalib:node/<id as words>-<uuid>`: what
+  /// its chip names it by. Null for any other row.
+  node: string | null;
   group: string | null;
   written_group: string | null;
   inputs: string[];
@@ -1289,14 +1626,26 @@ export type ManageRow = {
   /// When that queue empties at its recent pace; a group's is its
   /// slowest step's, or a stall anywhere.
   eta: Quantity;
-  /// Errors and warnings the step's store holds, as of its last run:
-  /// a red and a yellow chip, each only when above zero. A group shows
-  /// its last counting step's.
+  /// At rest, what the step's own queue still held when its last run
+  /// ended: work the next sync starts on. A group's is its first step
+  /// that owes.
+  owed: Quantity;
+  /// The error and warning rows of the problems list the step found,
+  /// less the muted ones: a red and a yellow chip, each only when above
+  /// zero; and a grey one for what only its log holds. A group sums its
+  /// steps'.
   problems: Chip[];
+  /// The problems grid's query for exactly the rows the red and yellow
+  /// chips count; null when they count none.
+  problems_query: string | null;
   /// The items the step's store holds, as of the run it last counted
   /// in, with the series behind them. No value — drawn blank — for
   /// every row but a render step and the group above it.
   items: Timeseries;
+  /// What its Modal Sandboxes cost, in millionths of a dollar at list
+  /// price, over the runs the run store keeps. Blank for every row but
+  /// an `embed` step that used Modal and the group above it.
+  spend: Timeseries;
   last_synced: string | null;
   last_success: string | null;
   disk: Timeseries;
@@ -1350,6 +1699,7 @@ export type DashboardSeries = { name: string; labels: string; points: Sample[] }
 export type DashboardStep = {
   id: string;
   /// Took part in the run shown; nothing below is set when it did not.
+  /// What is set is its newest invocation in that run.
   in_run: boolean;
   state: string | null;
   attempt: number | null;
@@ -1429,8 +1779,11 @@ export type HistoryCommit = {
   committer: string;
   date: string;
   message: string;
-  /// The run that made the commit, when the message ends in the step's
-  /// ` run=<id>` stamp — the job id, when the app ran it.
+  /// The invocation that made the commit, when the message ends in the
+  /// step's ` invocation=<id>` stamp: what its log is filed under.
+  invocation: string | null;
+  /// The run an older build's step made the commit in, when the message
+  /// ends in the ` run=<id>` stamp those builds wrote instead.
   run: string | null;
   /// Every table, largest first, as of this commit.
   tables: HistoryTable[];
@@ -1503,16 +1856,20 @@ export async function resetSteps(targets: string[]): Promise<"done" | "queued"> 
   return r.status === 202 ? "queued" : "done";
 }
 
-/// Fold away the history of every rendered document store and the grid
-/// index, and give back the disk it held (`step_protocol.md` § Compact).
-/// "queued" when it is still going after the server's wait.
-export async function compactHistory(): Promise<"done" | "queued"> {
-  const r = await post("/api/compact", {});
+/// Give back the disk no commit of any store reaches and write each store
+/// back in order; with
+/// `dropOldVersions`, also fold the history of every rendered document
+/// store into one commit (`step_protocol.md` § Compact and collect). "queued" when it is still going after the server's wait.
+export async function compactLibrary(dropOldVersions: boolean): Promise<"done" | "queued"> {
+  const r = await post("/api/compact", {
+    drop_old_versions_on_derived_data: dropOldVersions,
+  });
   return r.status === 202 ? "queued" : "done";
 }
 
-/// Delete the trees of groups already gone from the config, and forget
-/// their steps ran. "queued" when one of their steps has not stopped yet.
+/// Delete the trees of groups already gone from the config, and their
+/// steps' rows in the loop's store. "queued" when one of their steps has
+/// not stopped yet.
 export async function purgeGroups(groups: string[]): Promise<"done" | "queued"> {
   const r = await post("/api/purge", { groups });
   return r.status === 202 ? "queued" : "done";
@@ -1530,13 +1887,58 @@ export async function purgeGroups(groups: string[]): Promise<"done" | "queued"> 
 // page of the app in a tab (what `telemetry.ts` reported from it).
 export type LogProcess = "dag" | "step" | "http" | "applet" | "ui";
 
-// One run. A job started from the app has the job's id as its run id.
+// One run: a request (a sync someone asked for) or a job (a reset,
+// freeing disk, the prepare pass), with the invocations started for it;
+// or a run an older build recorded per stretch of the loop being busy
+// (`old`), shown as it was recorded.
 export type RunInfo = {
   run_id: string;
   started_at_utc: string;
+  // Null while it is open.
   finished_at_utc: string | null;
   tz_offset: string | null;
+  // `sync` for a request; the job's kind (`reset`, `compact`, `collect`,
+  // `purge`, `prepare`) for a job; an old run's own word.
+  kind: RunKind | string | null;
+  // A sentence: who asked, and for what.
+  reason: string | null;
+  // Who opened it; null for an old run.
+  by: string | null;
+  // How it ended: `done`, `failed` or `stopped`; null while open, and for
+  // an old run.
+  outcome: string | null;
+  old: boolean;
 };
+
+// One invocation: one process the loop started for one step, its retries
+// included, as the run store keeps it.
+export type InvocationInfo = {
+  invocation_id: string;
+  step: string;
+  group_id: string | null;
+  // The verb appended to its command for one a job started (`prepare`,
+  // `reset`, …); null for a step's own run.
+  verb: string | null;
+  // `running`, then how it ended.
+  state: DagRunState | string;
+  attempt: number;
+  started_at_utc: string;
+  finished_at_utc: string | null;
+  // The `DATALIB_DAG_NOW` it was handed.
+  now: string | null;
+  error: string | null;
+  msg: string | null;
+  exit_code: number | null;
+  signal: number | null;
+  updated_at_utc: string;
+  tz_offset: string | null;
+};
+
+// The invocations started for one request or job, oldest first; none for
+// an old run.
+export function fetchInvocations(run: string, signal?: AbortSignal): Promise<InvocationInfo[]> {
+  return getJson<InvocationInfo[]>(`/api/runs/${encodeURIComponent(run)}/invocations`, signal);
+}
 
 // One process the store holds: a run of the runner, one attempt of one
 // of its steps, a launch of the server, an applet it started, or a page.
@@ -1544,8 +1946,11 @@ export type RunInfo = {
 export type ProcessInfo = {
   process_id: string;
   process: LogProcess | string;
-  // The run it belonged to; null for the server and a page.
+  // The run an older build filed it under; null for every process this
+  // build records.
   run_id: string | null;
+  // For a step's attempt: the invocation it is an attempt of.
+  invocation_id: string | null;
   // For a step's attempt: which step, which attempt.
   step: string | null;
   attempt: number | null;
@@ -1566,9 +1971,10 @@ export type ProcessInfo = {
   peak_rss_bytes: number | null;
 };
 
-// Processes newest first; `run` narrows to one run's (its runner and
-// its steps' attempts), `process` to one kind (`http`: the server's
-// launches; `ui`: pages of the app).
+// Processes newest first; `run` narrows to one run's (the attempts of a
+// request's or job's invocations, or an old run's runner and steps),
+// `process` to one kind (`http`: the server's launches; `ui`: pages of
+// the app).
 export function fetchProcesses(
   opts: { run?: string; process?: string; limit?: number } = {},
   signal?: AbortSignal,
@@ -1587,14 +1993,18 @@ export function fetchProcesses(
 export type RunLogLine = {
   // Assigned by the store, monotone within it; the tail cursor.
   seq: number;
-  // Null for a line written outside any run: the server's own.
+  // The run an older build filed the line under; null for every line this
+  // build writes.
   run_id: string | null;
+  // The invocation of `step` the line is about; null for a line about
+  // none (the runner's or the server's own) and for an old run's.
+  invocation_id: string | null;
   // The process that wrote it.
   process_id: string;
   // A word this build may not know, like `level`; null when the store
   // no longer has the process.
   process: LogProcess | string | null;
-  // Null for a line about the run, or the server, rather than one step.
+  // Null for a line about the runner, or the server, rather than one step.
   step: string | null;
   // The config's `[[groups]]` entry the step is filed under; null for a
   // line with no step, or a step outside any group.
@@ -1616,9 +2026,13 @@ export type RunLogLine = {
   // The commit the writing process was built from, when it knew: what
   // `filename` and `line_number` in `fields` are relative to.
   git_hash: string | null;
+  // The nodes of `step` and `group_id`, as their chips name them.
+  step_node: string | null;
+  group_node: string | null;
 };
 
-// Recent runs, newest first; with `step`, only the runs it took part in.
+// Recent runs, newest first; with `step`, only the runs an invocation of
+// it served (and old runs it took part in).
 export function fetchRuns(
   opts: { step?: string; limit?: number } = {},
   signal?: AbortSignal,
@@ -1700,6 +2114,8 @@ export type Meta =
       // A tool for working on the library, not a view of the data: the
       // gallery lists it under "Developer tools".
       dev_tool?: boolean;
+      // The kinds of `datalib:` name this applet answers for (`photo`).
+      serves?: string[];
     }
   | { renamed_to: string };
 
@@ -1764,42 +2180,24 @@ export async function putUiState(
   if (!r.ok) throw new Error(`PUT /api/ui/state/${name} → ${r.status}`);
 }
 
-export type FeedbackRequest = {
-  sentiment: "up" | "down" | null;
-  comment: string;
-  context: FeedbackContext;
-};
+// Whether the places map may fetch OpenStreetMap's tiles in this library
+// (`http/src/map_tiles.rs`); while off, the server refuses every tile.
+export type Basemap = { on: boolean };
 
-export type FeedbackResponse = {
-  feedback_uuid: string;
-  created_at_utc: string;
-  git_hash: string;
-};
+export async function fetchBasemap(): Promise<Basemap> {
+  const r = await fetch("/api/map_tiles");
+  if (!r.ok) throw new Error(`GET /api/map_tiles → ${r.status}: ${await r.text()}`);
+  return (await r.json()) as Basemap;
+}
 
-// POST /api/feedback. Server stamps the UUID, timestamp, app_version, and
-// git_hash; we ship sentiment + comment + the producer-built context.
-export async function submitFeedback(
-  req: FeedbackRequest,
-  signal?: AbortSignal,
-): Promise<FeedbackResponse> {
-  const r = await fetch("/api/feedback", {
-    method: "POST",
+export async function putBasemap(on: boolean): Promise<Basemap> {
+  const r = await fetch("/api/map_tiles", {
+    method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(req),
-    signal,
+    body: JSON.stringify({ on }),
   });
-  if (!r.ok) {
-    // Surface server message when present; fall back to status code so the
-    // modal's error line says something more useful than "Failed to fetch".
-    let detail = "";
-    try {
-      detail = await r.text();
-    } catch {
-      // ignore — body may not be readable on aborted responses
-    }
-    throw new Error(detail ? `${r.status}: ${detail}` : `POST /api/feedback → ${r.status}`);
-  }
-  return (await r.json()) as FeedbackResponse;
+  if (!r.ok) throw new Error(`PUT /api/map_tiles → ${r.status}: ${await r.text()}`);
+  return (await r.json()) as Basemap;
 }
 
 // Credentials and connection testing, for the Add-a-source wizard.
@@ -1863,8 +2261,8 @@ export type ServiceRegistration = {
 /// `mailbox` (emails are filed here), `keyword` (a Gmail flag —
 /// downloadable, but never matched by the render-side filter),
 /// `conversation` (one chat thread — a Claude chat, a Slack DM),
-/// `channel` (a Slack channel), `calendar`, `address_book`, or a Linear
-/// `team` or `project`.
+/// `channel` (a Slack or Discord channel), `calendar`, `address_book`, `label`
+/// (one in Google Contacts), a Linear `team` or `project`, or a Discord `server`.
 export type ProbeItemKind =
   | "mailbox"
   | "keyword"
@@ -1872,8 +2270,10 @@ export type ProbeItemKind =
   | "channel"
   | "calendar"
   | "address_book"
+  | "label"
   | "team"
-  | "project";
+  | "project"
+  | "server";
 
 /// One row a probe offers a filter field. Mirrors `ProbeItem` in
 /// datalib/backend/probe/src/lib.rs.
@@ -1913,6 +2313,7 @@ export type IssueKind =
   | "expired"
   | "rejected"
   | "forbidden"
+  | "not_permitted"
   | "blocked"
   | "rate_limited"
   | "service_error"
@@ -1940,9 +2341,11 @@ export type ConnectAttempt = {
   /// own report is the only reliable answer. Null when the flow had no
   /// identity to derive and used latchkey's unnamed default.
   account: string | null;
-  output: string;
+  /// What went wrong, once `failed`: the tail of latchkey's own message,
+  /// or the server's words when latchkey said nothing useful.
+  detail: string;
   phase: ConnectPhase;
-  /// What kind of trouble `output` is, once `failed`.
+  /// What kind of trouble it was, once `failed`.
   issue: IssueKind | null;
 };
 

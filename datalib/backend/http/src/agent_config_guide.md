@@ -1,6 +1,6 @@
-# Editing the datalib data-source config (agent guide)
+# Editing the Datalib data-source config (agent guide)
 
-This doc tells you how to change a datalib app's data-source config:
+This doc tells you how to change a Datalib app's data-source config:
 which sources it syncs and the steps that turn them into the grid and
 search. (Building a card instead? Read `<origin>/agent/cards.md`.)
 
@@ -25,42 +25,64 @@ always means the server restarted and minted a new one.
 ## The model
 
 The sync pipeline is driven by `<root>/config.toml`, which holds three
-kinds of entry. `[[groups]]` is what a person sees as one thing: an
-`id` (one directory name), a `name`, and for a source a `type`.
-`[[steps]]` is the pipeline: each step names its `group` and the
-`function` it performs there and the `inputs` it reads; its id is
-composed as `<group>/<function>` — the one tree it writes — and is
-never written. Every step names the program it runs in `command`.
-Datalib's own steps write `command = "datalib-step"` (the functions
-`ingest`, `render_markdown`, `keyword_index`, `embed`, `grid_index`,
-`qmd_aggregator` and `embedding_map`); a custom step names its own. `[[applets]]` is the app surface —
-long-lived servers that contribute card components and the endpoints
-behind them, filed under a group but declaring no inputs because they
-read what steps wrote. This guide is about groups and steps; for
-applets see `docs/dev/applets.md`. Edges are the declared `inputs`,
-which name steps by composed id — file order does not matter to the
-runner. It does to a person: the Sources screen lists groups and steps
-in file order, and writes them in the order data flows, each source
-above the `unified_document_index` group and each step below the steps it
-reads. Write yours the same way. A step
-with no `inputs` is a **source step** (where a sync normally starts); every
-source feeds the two fan-in steps under the `unified_document_index` group:
+kinds of entry. `[[groups]]` is what a person sees as one thing: an `id`
+(one directory name), a `name`, and for a source a `type`. `[[steps]]`
+is the pipeline: each step has an `id` — the one tree it writes, whose
+first part is its group — the `command` it runs, and the `inputs` it
+reads. Datalib's own steps run `datalib-step run <function> [<type>]`
+(the functions `ingest`, `render_markdown`, `render_time_series`,
+`render_occurrences`, `embed`, `embed_images`,
+`unified_grid_and_search_index`, `embedding_map` and
+`time_series_index`), with an id of `<group>/<function>` and the group's
+`type` as `<type>`; a custom step names its own program. `[[applets]]`
+is the app surface — long-lived servers that contribute card components
+and the endpoints behind them, filed under a group but declaring no
+inputs because they read what steps wrote. This guide is about groups
+and steps; for applets see `datalib-step help applets`. Edges are the
+declared `inputs`, which name steps by id — file order does not matter
+to the runner. It does to a person: the Sources screen lists groups and
+steps in file order, and writes them in the order data flows, each
+source above the `unified_grid_and_search_index` group and each step
+below the steps it reads. Write yours the same way. A step with no
+`inputs` is a **source step** (where a sync normally starts); every
+source feeds the fan-in step under the `unified_grid_and_search_index`
+group.
+
+Each `datalib-step` step also says how it reads its inputs and which
+locks it holds, because the runner works out nothing from the program's
+name: copy `reads` and `locks` exactly as below. `locks` keeps the
+embeddings from loading the model twice at once, and the index steps to
+a budget of their own, and every lock a step holds needs a `[[locks]]`
+entry. The `[[programs]]` entry says which requests (a reset, the check
+at each start, a compaction) `datalib-step` understands. A config the
+app wrote already has all three entries at the top:
 
 ```toml
+[[programs]]
+command = "datalib-step"
+verbs = ["reset", "prepare", "compact", "collect", "check"]
+
+[[locks]]
+name = "index"
+slots = 2
+
+[[locks]]
+name = "embedder"
+slots = 1
+
 # One source = a group with a `type`, plus an ingest step and a
-# render step under it, neither with a `command`. The ingest step has
-# no inputs (that makes it a source step). `params` carries
-# per-provider config; credentials never live here (latchkey provides
-# them at runtime).
+# render step under it. The ingest step has no inputs (that makes it a
+# source step). `params` carries per-provider config; credentials never
+# live here (latchkey provides them at runtime).
 [[groups]]
 id = "slack"
 name = "Work Slack"
 type = "slack"
 
 [[steps]]
-group = "slack"
-function = "ingest"
-command = "datalib-step"
+id = "slack/ingest"
+command = "datalib-step run ingest slack"
+network = "any"
 # A sub-table ends the table it sits in, so `params` goes after this
 # step's plain keys — and the next entry starts with its own [[…]].
 # The one table under it names how the data is reached: `api` is the
@@ -68,44 +90,40 @@ command = "datalib-step"
 [steps.params.api]
 
 [[steps]]
-group = "slack"
-function = "render_markdown"
-command = "datalib-step"
+id = "slack/render_markdown"
+command = "datalib-step run render_markdown slack"
+network = "any"
 inputs = ["slack/ingest"]
+reads = "pinned"
 
-# The source's own part of free-text search: its keyword index, then
-# its embeddings (the slow one). Leave both out, here and in
-# `qmd_aggregator` below, to keep it out of search.
+# The source's search by meaning: the embeddings of what
+# `unified_grid_and_search_index` put in the keyword search (the slow
+# one). Leave it out and keyword search still finds the source.
 [[steps]]
-group = "slack"
-function = "keyword_index"
-command = "datalib-step"
-inputs = ["slack/render_markdown"]
+id = "slack/embed"
+command = "datalib-step run embed slack"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
 
-[[steps]]
-group = "slack"
-function = "embed"
-command = "datalib-step"
-inputs = ["slack/keyword_index"]
-
-# The shared fan-in steps. Add a source's render step id to
-# `grid_index`'s inputs, and its `keyword_index` and `embed` to
-# `qmd_aggregator`'s, which runs after them and drops from search any
-# source it does not name.
+# The shared fan-in step. It reads every source's render by pattern, so
+# a source added above needs no edit here: `*/render_markdown` is every
+# source's render. `unified_grid_and_search_index` puts every source it reads in the
+# keyword search but those it lists in `params.not_searched`, and keeps
+# only the embeddings a chunk still names. Name renders one by one
+# instead to leave a source out of the grid on purpose.
 [[groups]]
-id = "unified_document_index"
+id = "unified_grid_and_search_index"
 
 [[steps]]
-group = "unified_document_index"
-function = "grid_index"
-command = "datalib-step"
-inputs = ["slack/render_markdown"]
-
-[[steps]]
-group = "unified_document_index"
-function = "qmd_aggregator"
-command = "datalib-step"
-inputs = ["slack/keyword_index", "slack/embed"]
+id = "unified_grid_and_search_index/unified_grid_and_search_index"
+command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
+network = "any"
+inputs = ["*/render_markdown"]
+reads = "pinned"
+locks = ["index"]
 ```
 
 Any top-level keys (`data_root`, `binary_dir`) must be written *above*
@@ -144,11 +162,12 @@ one problem per attempt. `error` is only the first of them.
 To check text without saving it, `POST /api/config/check` with the same
 body; it returns the same shape and writes nothing.
 
-From a terminal, `datalib-dag --check <data_root>/config.toml` prints
+From a terminal, `datalib-pipeline check <data_root>/config.toml` prints
 the same diagnostics as `file:line:col: severity: message`, with the
 offending line and a `help:` line under each. Exit 0 when every entry
-loads, 1 if the file is not a config at all (or the data root was
-written by a newer datalib), 2 if some entries were dropped.
+loads, 1 if the file is not a config at all, 2 if some entries were
+dropped. It does not check a step's params; the PUT and
+`POST /api/config/check` do, for every `datalib-step` step.
 
 ### A file already on disk is treated more leniently than your PUT
 
@@ -166,27 +185,23 @@ entries it names. (A `warning` drops nothing and does not block a PUT.)
 
 `app_ready` on `GET /api/config` is the separate question of whether the
 app can serve anything at all: false when the file is not a config,
-when it declares no `unified_document_index` applet, or when the data root was
-written by a newer datalib. The UI blocks on it.
+when it declares no `unified_grid_and_search_index` applet, or when the data root was
+written by a newer Datalib. The UI blocks on it.
 
 The config is always TOML in the shape above — the server reads and
-writes no other. A config in the retired shape (steps with a
+writes no other. A config in the oldest retired shape (steps with a
 `datalib-step download …` or `datalib-step render …` command) is
 refused, and the diagnostic says so; tell the user to rewrite it once
-with
-`datalib-migrate-config <data_root> --force`. There is no API for it,
-and you should not try to translate the file yourself. A `qmd_index`
-step is different: the server rewrites it into `qmd_aggregator` and each
-source's own `keyword_index` and `embed` steps as soon as it reads the
-file, keeping the old one as `config.toml.bak`, so re-read the config
-after writing one. The same goes for an index group still named
-`unified_index`: the server renames it, its steps and its applet to
-`unified_document_index`.
+with `datalib-migrate-config <data_root> --force`. There is no API for
+it, and you should not try to translate the file yourself. Every other
+older shape the server rewrites itself as soon as it reads the file,
+keeping the old text as `config.toml.bak`, so re-read the config after
+writing one. `datalib-step help config-model` lists every rewrite.
 
 ## Adding your own step commands
 
-A step may name a `command`: an ordinary command line, for a step that
-is not one of the built-in functions. If the user's request needs a
+A step's `command` may be any ordinary command line, for a step that is
+not one of `datalib-step`'s functions. If the user's request needs a
 new program (a custom fetcher, a converter, …), write it and install
 it into the library's **`system/bin/`** — either the binary itself or a
 symlink to wherever it lives:
@@ -197,16 +212,16 @@ ln -sf /path/to/my-fetcher <data_root>/system/bin/my-fetcher
 ```
 
 `<data_root>/system/bin` is on `PATH` whenever the pipeline runs, after
-datalib's own binaries, so a bare `command = "my-fetcher --out ."`
+Datalib's own binaries, so a bare `command = "my-fetcher --out ."`
 resolves. The same applies to an `[[applets]]` command, so one install
 location covers both kinds of entry. Keep step commands non-interactive; they run headless
 with their output captured into the run's log (the Manage tab shows it).
 
 Steps run with the data root as their working directory and write the
 one tree their id names, which is what downstream steps' `inputs` name
-— a new source should ultimately produce rendered markdown under
-`<group>/render_markdown`, and that id added to the index steps' `inputs`,
-so the shared index steps pick it up.
+— a new source should ultimately keep its rendered documents in
+`<group>/render_markdown`, which the index step's `*/render_markdown`
+then reads with no edit.
 
 ## Checking your work
 
@@ -221,5 +236,4 @@ so the shared index steps pick it up.
 - `POST <origin>/api/requests` with `{"roots": ["<step id>", …]}` syncs
   those steps and everything downstream of them (`{}` syncs every
   source). A source step always runs, any other only if it is out of
-  date, and nothing upstream of a root runs but a render whose store is
-  in a shape this build no longer writes, which runs before what reads it.
+  date, and nothing upstream of a root runs.

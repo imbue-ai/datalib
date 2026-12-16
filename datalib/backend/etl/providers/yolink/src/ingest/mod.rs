@@ -9,7 +9,9 @@
 pub mod schema_raw;
 
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::{NaiveDate, TimeZone, Utc};
+use jiff::civil::Time;
+use jiff::tz::Offset;
+use jiff::Timestamp;
 use md5::{Digest, Md5};
 use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
@@ -26,6 +28,8 @@ use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::{latchkey_curl, HttpRequest, HttpService};
 use datalib_etl_yolink_config::{YolinkDevice, YolinkSync};
 
+use datalib_sql::sql;
+use datalib_time::IsoOffsetTimestamp;
 use schema_raw::{device_scope, full_ddl, span_end, YolinkDeviceRow, YolinkReadingRow};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
@@ -110,8 +114,7 @@ pub fn parse(body: &str, kind: &str) -> Result<Vec<Reading>> {
         };
         let ts_ms = datalib_time::parse_custom_strftime(ts, "%Y/%m/%d %H:%M:%S%z")
             .with_context(|| format!("row {}: bad ts {ts:?}", i + 2))?
-            .inner()
-            .timestamp_millis();
+            .to_unix_millis();
         // Build the per-CSV-row payload once: `{header: value}` for
         // every column in the source record. Every Reading derived
         // from this CSV row carries the same payload string, so the
@@ -170,15 +173,15 @@ async fn store_window(
     device: &str,
     window: (i64, i64),
     readings: &[Reading],
+    now: &IsoOffsetTimestamp,
 ) -> Result<usize> {
     let rows: Vec<YolinkReadingRow> = readings
         .iter()
         .map(|r| YolinkReadingRow::new(device, r.ts_ms, r.metric, r.value, r.payload.clone()))
         .collect();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = pool.begin().await?;
     if !rows.is_empty() {
-        bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
+        bulk_upsert_in_tx(&mut tx, &rows, now).await?;
     }
     coverage::cover(
         &mut tx,
@@ -190,7 +193,7 @@ async fn store_window(
     Ok(readings.len())
 }
 
-// ── orchestrator ────────────────────────────────────────────────────
+// ── fetch ───────────────────────────────────────────────────────────
 
 pub struct FetchOptions {
     /// The store this run writes into, opened and closed by the caller.
@@ -206,6 +209,8 @@ pub struct FetchOptions {
     pub control: DownloadControl,
     /// Told after each device's walk, so a long run publishes as it goes.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -251,7 +256,8 @@ pub(crate) async fn fetch_from<S: WindowSource>(
 ) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         walk_devices(opts, src, found)
     })
     .await
@@ -259,11 +265,11 @@ pub(crate) async fn fetch_from<S: WindowSource>(
 
 /// `YYYY-MM-DD` as the epoch milliseconds of that day's start, UTC.
 pub fn start_of_day_ms(date: &str) -> Option<i64> {
-    let d = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
-    Some(
-        Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0)?)
-            .timestamp_millis(),
-    )
+    let d = datalib_time::parse_day(date)?;
+    let at = Offset::UTC
+        .to_timestamp(d.to_datetime(Time::midnight()))
+        .ok()?;
+    Some(datalib_time::IsoOffsetTimestamp::utc(at).to_unix_millis())
 }
 
 /// The stretch of a device's history a run wants: from its configured
@@ -326,7 +332,7 @@ async fn walk_devices<S: WindowSource>(
     // window) rather than devices, which finish in uneven lumps.
     let mut plans = Vec::with_capacity(opts.sync.devices.len());
     for dev in &opts.sync.devices {
-        match plan_device(&db, dev, now_ms, stride_ms).await? {
+        match plan_device(&db, dev, now_ms, stride_ms, found.now()).await? {
             Ok(plan) => plans.push(plan),
             Err(why) => {
                 s.errors += 1;
@@ -349,6 +355,7 @@ async fn walk_devices<S: WindowSource>(
             stop,
             overlap_ms,
             start_ms: plan.start_ms,
+            now: found.now(),
         };
         let readings_before = s.readings;
         let walked = walk.run(&plan.windows, &mut s).await?;
@@ -385,12 +392,15 @@ async fn walk_devices<S: WindowSource>(
     }
     let mut silent = Vec::new();
     for dev in &opts.sync.devices {
-        let last: Option<i64> =
-            sqlx::query_scalar("SELECT MAX(ts_ms) FROM yolink_readings WHERE device_name = ?")
-                .bind(&dev.name)
-                .fetch_one(db.pool())
-                .await
-                .with_context(|| format!("last reading of {}", dev.name))?;
+        let last: Option<i64> = sql!(
+            "yolink.find_newest_reading_of_device",
+            "SELECT MAX(ts_ms) FROM yolink_readings WHERE device_name = ?"
+        )
+        .query_scalar()
+        .bind(&dev.name)
+        .fetch_one(db.pool())
+        .await
+        .with_context(|| format!("last reading of {}", dev.name))?;
         if let Some(detail) = silence(last, now_ms) {
             silent.push(SilentEntry {
                 name: dev.name.clone(),
@@ -411,10 +421,10 @@ fn silence(last_ts_ms: Option<i64>, now_ms: i64) -> Option<String> {
     if now_ms - last <= SILENT_AFTER_MS {
         return None;
     }
-    let since = Utc
-        .timestamp_millis_opt(last)
-        .single()
-        .map_or_else(|| last.to_string(), |t| t.to_rfc3339());
+    let since = Timestamp::from_millisecond(last).map_or_else(
+        |_| last.to_string(),
+        |t| datalib_time::IsoOffsetTimestamp::utc(t).to_rfc3339(),
+    );
     Some(format!(
         "no readings since {since}; the device may be offline"
     ))
@@ -427,6 +437,7 @@ async fn plan_device<'a>(
     dev: &'a YolinkDevice,
     now_ms: i64,
     stride_ms: i64,
+    now: &IsoOffsetTimestamp,
 ) -> Result<std::result::Result<Plan<'a>, String>> {
     let Some(start_ms) = start_of_day_ms(&dev.start) else {
         return Ok(Err(format!(
@@ -440,9 +451,8 @@ async fn plan_device<'a>(
         kind: dev.kind.clone(),
         start_ms,
     };
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await?;
-    bulk_upsert_in_tx(&mut tx, &[device_row], &now).await?;
+    bulk_upsert_in_tx(&mut tx, &[device_row], now).await?;
     tx.commit().await?;
 
     let held = coverage::held(db.pool(), &device_scope(&dev.name)).await?;
@@ -526,6 +536,7 @@ struct Walk<'a, S> {
     stop: &'a datalib_etl::stop::StopFlag,
     overlap_ms: i64,
     start_ms: i64,
+    now: &'a IsoOffsetTimestamp,
 }
 
 /// One more failed window in a row; `Some(why)` once the device has had
@@ -549,11 +560,14 @@ impl<S: WindowSource> Walk<'_, S> {
             end: WalkEnd::Done,
             failed: Vec::new(),
         };
-        let mut first_reading: Option<i64> =
-            sqlx::query_scalar("SELECT MIN(ts_ms) FROM yolink_readings WHERE device_name = ?")
-                .bind(&dev.name)
-                .fetch_one(self.db.pool())
-                .await?;
+        let mut first_reading: Option<i64> = sql!(
+            "yolink.find_oldest_reading_of_device",
+            "SELECT MIN(ts_ms) FROM yolink_readings WHERE device_name = ?"
+        )
+        .query_scalar()
+        .bind(&dev.name)
+        .fetch_one(self.db.pool())
+        .await?;
         let mut consecutive_failures: u32 = 0;
         let mut refusals = Refusals {
             asked: 0,
@@ -601,7 +615,7 @@ impl<S: WindowSource> Walk<'_, S> {
             // it were the time before it was deployed: nothing there.
             (None, Some(first)) => {
                 for window in refused_windows.into_iter().filter(|w| w.1 <= first) {
-                    store_window(self.db.pool(), &dev.name, window, &[]).await?;
+                    store_window(self.db.pool(), &dev.name, window, &[], self.now).await?;
                 }
             }
             (None, None) => {}
@@ -643,7 +657,7 @@ impl<S: WindowSource> Walk<'_, S> {
         if let Some(earliest) = rows.iter().map(|r| r.ts_ms).min() {
             *first_reading = Some(first_reading.map_or(earliest, |f| f.min(earliest)));
         }
-        let upserted = store_window(self.db.pool(), &dev.name, window, &rows).await?;
+        let upserted = store_window(self.db.pool(), &dev.name, window, &rows, self.now).await?;
         s.readings += upserted;
         info!(event = "yolink_window", device = %dev.name, lo = window.0, hi = window.1, upserted, "fetched one window of a device's history");
         Ok(WindowEnd::Covered)
@@ -753,6 +767,12 @@ impl std::error::Error for HttpStatus {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
+
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
+
     const TH: &str = "Device Id,Time,Temperature(℃),Humidity(%RH)\n\
         d88b,2026/04/05 17:02:04-0700,-18.4℃,70.0\n\
         d88b,2026/04/05 17:05:34-0700,-18.0℃,\n";
@@ -826,7 +846,7 @@ mod tests {
             payload: "{}".to_string(),
         };
         assert_eq!(
-            store_window(pool, "v", (100, 300), &[r(100, 1.0), r(200, 2.0)])
+            store_window(pool, "v", (100, 300), &[r(100, 1.0), r(200, 2.0)], &now())
                 .await
                 .unwrap(),
             2
@@ -834,13 +854,19 @@ mod tests {
         // Re-upsert is idempotent on row count (dolt diff is the
         // authority on "did anything actually change?").
         assert_eq!(
-            store_window(pool, "v", (100, 300), &[r(100, 1.5)])
+            store_window(pool, "v", (100, 300), &[r(100, 1.5)], &now())
                 .await
                 .unwrap(),
             1
         );
-        assert_eq!(store_window(pool, "v", (300, 400), &[]).await.unwrap(), 0);
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM yolink_readings")
+        assert_eq!(
+            store_window(pool, "v", (300, 400), &[], &now())
+                .await
+                .unwrap(),
+            0
+        );
+        let n: i64 = test_sql!("SELECT COUNT(*) FROM yolink_readings")
+            .query_scalar()
             .fetch_one(pool)
             .await
             .unwrap();
@@ -907,14 +933,12 @@ mod walk_tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
+    use datalib_sql::{test_sql, Sql};
     const DAY: i64 = 86_400_000;
     const DEVICE: &str = "warp-core-coolant";
 
     fn day(n: i64) -> i64 {
-        Utc.with_ymd_and_hms(2369, 4, 1, 0, 0, 0)
-            .unwrap()
-            .timestamp_millis()
-            + n * DAY
+        start_of_day_ms("2369-04-01").unwrap() + n * DAY
     }
 
     fn device(name: &str, start: &str) -> YolinkDevice {
@@ -989,10 +1013,10 @@ mod walk_tests {
             let mut noon = self.deployed + DAY / 2;
             while noon < end.min(self.until) {
                 if noon >= start {
-                    let t = Utc.timestamp_millis_opt(noon).unwrap();
+                    let t = Timestamp::from_millisecond(noon).unwrap();
                     csv.push_str(&format!(
                         "d88b,{},{}.0,1.0\n",
-                        t.format("%Y/%m/%d %H:%M:%S+0000"),
+                        t.strftime("%Y/%m/%d %H:%M:%S+0000"),
                         (noon - self.deployed) / DAY
                     ));
                 }
@@ -1031,22 +1055,21 @@ mod walk_tests {
                     ..Default::default()
                 },
                 sealer: None,
+                now: IsoOffsetTimestamp::now_local(),
             };
             fetch_from(opts, fake).await.unwrap()
         }
 
         async fn problems(&self) -> Vec<(String, String)> {
-            sqlx::query_as("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+            test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+                .query_as()
                 .fetch_all(self.db.pool())
                 .await
                 .unwrap()
         }
 
-        async fn count(&self, sql: &'static str) -> i64 {
-            sqlx::query_scalar(sql)
-                .fetch_one(self.db.pool())
-                .await
-                .unwrap()
+        async fn count(&self, sql: Sql) -> i64 {
+            sql.query_scalar().fetch_one(self.db.pool()).await.unwrap()
         }
 
         async fn held(&self, device: &str) -> Vec<(i64, i64)> {
@@ -1066,9 +1089,9 @@ mod walk_tests {
     const FIVE_MIN: i64 = 300_000;
 
     /// A window that failed is a gap, asked for again next run while
-    /// the rest of the device's range is held. YoLink forgets history
-    /// after about two months, so that it is asked again at all is what
-    /// matters.
+    /// the rest of the device's range is held. YoLink stops serving
+    /// history after about two months, so that it is asked again at
+    /// all is what matters.
     #[tokio::test]
     async fn a_failed_window_is_a_gap_and_is_fetched_again() {
         let st = Store::new().await;
@@ -1081,8 +1104,10 @@ mod walk_tests {
         assert_eq!(keys(&rows), [format!("listing:{DEVICE}").as_str()]);
         assert!(rows[0].1.contains("1 of 4 windows"), "{rows:?}");
         assert_eq!(
-            st.count("SELECT COUNT(DISTINCT ts_ms) FROM yolink_readings")
-                .await,
+            st.count(test_sql!(
+                "SELECT COUNT(DISTINCT ts_ms) FROM yolink_readings"
+            ))
+            .await,
             21,
             "the failed week is missing"
         );
@@ -1103,8 +1128,10 @@ mod walk_tests {
         );
         assert!(st.problems().await.is_empty(), "{:?}", st.problems().await);
         assert_eq!(
-            st.count("SELECT COUNT(DISTINCT ts_ms) FROM yolink_readings")
-                .await,
+            st.count(test_sql!(
+                "SELECT COUNT(DISTINCT ts_ms) FROM yolink_readings"
+            ))
+            .await,
             29
         );
         assert_eq!(st.held(DEVICE).await, [(day(0), day(29))]);
@@ -1228,8 +1255,10 @@ mod walk_tests {
         let s = st.run(&Fake::new(), &cfg, day(28)).await;
         assert_eq!(s.errors, 1, "{s:?}");
         assert_eq!(
-            st.count("SELECT COUNT(DISTINCT ts_ms) FROM yolink_readings")
-                .await,
+            st.count(test_sql!(
+                "SELECT COUNT(DISTINCT ts_ms) FROM yolink_readings"
+            ))
+            .await,
             28
         );
         let rows = st.problems().await;

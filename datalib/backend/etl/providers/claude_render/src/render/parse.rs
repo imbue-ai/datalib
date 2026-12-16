@@ -1,4 +1,5 @@
-//! Port of `src/ingest/providers/claude/parse.py`.
+//! Reads a `claude` raw store into typed rows for render: conversations,
+//! Cowork tasks put into the export shape, projects and their documents.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -11,17 +12,12 @@ use datalib_etl_render::inputs::{Inputs, RawRange};
 use serde_json::{Map, Value};
 use sqlx::sqlite::SqlitePool;
 
-use datalib_etl_claude::ingest::db::{self, db_path_for, LoadedConversation, LoadedRaw};
+use datalib_etl_claude::ingest::cowork;
+use datalib_etl_claude::ingest::db::{
+    self, db_path_for, LoadedConversation, LoadedCoworkSession, LoadedRaw,
+};
 use datalib_etl_claude::ingest::normalize::normalize_to_export_shape;
 use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
-
-/// SQL projection that maps an Anthropic `file_uuid` to its CAS
-/// blake3. Render reads a batch of conversations' bytes through it.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT file_uuid AS ref_id, blake3,
-           NULL AS content_type, NULL AS upstream_name
-      FROM claude_attachments
-     WHERE file_uuid IN ({placeholders}) AND blake3 IS NOT NULL";
 
 #[derive(Debug, Clone)]
 pub struct AccountRow {
@@ -34,7 +30,7 @@ pub struct AccountRow {
 #[derive(Debug, Clone)]
 pub struct ProjectRow {
     /// Whoever made the project — in a Team workspace routinely not the
-    /// account that downloaded it. The name rides in the payload beside
+    /// account that downloaded it. The name is in the payload beside
     /// the UUID, which is the only place it is available: an org
     /// colleague has no `users` row here to look up.
     pub creator_uuid: String,
@@ -42,7 +38,7 @@ pub struct ProjectRow {
     pub project_uuid: String,
     /// Owning Anthropic organization, same provenance as
     /// [`ConversationRow::org_uuid`] — a project lives in exactly one
-    /// org and its grid rows carry that scope.
+    /// org and its nodes carry that scope.
     pub org_uuid: Option<String>,
     pub org_name: Option<String>,
     pub name: Option<String>,
@@ -62,7 +58,7 @@ pub struct ProjectRow {
     pub inputs: Inputs,
 }
 
-/// One knowledge document attached to a project. The text rides inline
+/// One knowledge document attached to a project. The text is inline
 /// in `content` — there is no separate fetch and nothing in the CAS.
 #[derive(Debug, Clone)]
 pub struct ProjectDocRow {
@@ -163,12 +159,47 @@ pub struct ScanResult {
     /// they are drawn from disjoint upstream id spaces, so a membership
     /// test can't confuse them.
     pub render: Option<HashSet<String>>,
-    /// Bucket keys the driver found stale whose row is gone from both
-    /// entity tables — declared with nothing so their pages go.
-    pub gone: Vec<String>,
     pub new_head: Option<String>,
     pub scan_elapsed: Option<Duration>,
 }
+
+/// Each project the conversations' payloads name, found by a seek past the
+/// one before it in `conversations_by_project`, which reads no payload,
+/// and the organization of one conversation in it.
+const CONVERSATION_PROJECTS_SQL: datalib_sql::Sql = datalib_sql::sql!(
+    "claude_render.list_conversation_projects",
+    "WITH RECURSIVE p(id) AS (
+        SELECT min(json_extract(payload, '$.project.uuid'))
+          FROM conversations INDEXED BY conversations_by_project
+        UNION ALL
+        SELECT (SELECT min(json_extract(payload, '$.project.uuid'))
+                  FROM conversations INDEXED BY conversations_by_project
+                 WHERE json_extract(payload, '$.project.uuid') > p.id)
+          FROM p WHERE p.id IS NOT NULL)
+     SELECT id,
+            (SELECT org_uuid FROM conversations INDEXED BY conversations_by_project
+              WHERE json_extract(payload, '$.project.uuid') = p.id LIMIT 1)
+       FROM p WHERE id IS NOT NULL"
+);
+
+/// Each organization a conversation is in, by a seek past the one before
+/// it in `conversations_org`, and its name off one of its conversations.
+/// The name is the `org_name` column's: a stored payload carries no
+/// `_source`, which render adds as it loads each conversation.
+const CONVERSATION_ORGS_SQL: datalib_sql::Sql = datalib_sql::sql!(
+    "claude_render.list_conversation_orgs",
+    "WITH RECURSIVE o(id) AS (
+        SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org
+        UNION ALL
+        SELECT (SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org
+                 WHERE org_uuid > o.id)
+          FROM o WHERE o.id IS NOT NULL)
+     SELECT id,
+            (SELECT org_name
+               FROM conversations INDEXED BY conversations_org
+              WHERE org_uuid = o.id LIMIT 1)
+       FROM o WHERE id IS NOT NULL"
+);
 
 #[derive(Clone, Default)]
 pub struct ParsedExport {
@@ -185,12 +216,18 @@ pub struct ParsedExport {
     /// `project` grid column, and a conversation can be re-rendered in a
     /// pass where its project didn't change.
     pub project_name_by_uuid: std::collections::HashMap<String, String>,
+    /// Every stored project, each its own page, over every stored project
+    /// as above.
+    pub stored_projects: std::collections::HashSet<String>,
+    /// Every project a stored conversation is in, whichever conversations
+    /// this pass renders, with the organization one of them is in.
+    pub conversation_projects: Vec<(String, Option<String>)>,
+    /// Every organization a stored conversation or project is in, by its
+    /// uuid, with its name where one of them says it.
+    pub orgs: std::collections::BTreeMap<String, Option<String>>,
     pub conversations: Vec<ClaudeConversation>,
     /// Conversations whose rows would not build, by raw id, and why.
     pub failed: Vec<(String, String)>,
-    /// Count of docs (conversations + projects) `dolt_diff` reported as
-    /// unchanged.
-    pub docs_skipped: usize,
     pub scan: ScanResult,
     /// Where render reads the conversations' attachment bytes, a batch
     /// at a time. `None` when no store was read.
@@ -210,20 +247,16 @@ impl ParsedExport {
             row.and_then(|a| a.full_name.as_deref()),
         )
     }
-
-    pub fn viewer_account_label(&self) -> Option<String> {
-        self.account_label(self.viewer_account_uuid.as_deref()?)
-    }
 }
 
 fn str_field(v: &Map<String, Value>, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(String::from)
 }
 
-pub fn parse(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<ParsedExport> {
+pub fn parse(path: &Path, range: RawRange<'_>) -> Result<ParsedExport> {
     let db_path = db_path_for(path);
     if db_path.exists() {
-        return parse_doltlite(&db_path, source_id, range);
+        return parse_doltlite(&db_path, range);
     }
     // No store: this source has never been downloaded. That is the
     // normal state of every source in a freshly scaffolded config, not
@@ -233,18 +266,14 @@ pub fn parse(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Parsed
     Ok(ParsedExport::default())
 }
 
-fn parse_doltlite(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Result<ParsedExport> {
+fn parse_doltlite(db_path: &Path, range: RawRange<'_>) -> Result<ParsedExport> {
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
-            .block_on(async move { parse_doltlite_async(db_path, source_id, range).await })
+            .block_on(async move { parse_doltlite_async(db_path, range).await })
     })
 }
 
-async fn parse_doltlite_async(
-    db_path: &Path,
-    source_id: &str,
-    range: RawRange<'_>,
-) -> Result<ParsedExport> {
+async fn parse_doltlite_async(db_path: &Path, range: RawRange<'_>) -> Result<ParsedExport> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
     // has been committed here to render: emptiness, not a reason to read
     // the working set.
@@ -255,7 +284,7 @@ async fn parse_doltlite_async(
         return Ok(ParsedExport::default());
     };
     let commit = reader.pin().commit().to_string();
-    let parsed = parse_open(&reader, source_id, range).await;
+    let parsed = parse_open(&reader, range).await;
     // Closed, not dropped: render opens this store again for the bytes.
     reader.close().await;
     let mut parsed = parsed?;
@@ -268,7 +297,6 @@ async fn parse_doltlite_async(
 
 async fn parse_open(
     reader: &datalib_etl::doltlite_raw::Reader,
-    source_id: &str,
     range: RawRange<'_>,
 ) -> Result<ParsedExport> {
     let pool = reader.pool().clone();
@@ -279,32 +307,37 @@ async fn parse_open(
     //
     // No commit means the store cannot be read, which is *not* the same as
     // the source holding nothing; reading the working set instead would be
-    // worse than either. An empty parse declares no bucket, so it deletes
-    // nothing. See the plan's "The sink contract".
+    // worse than either. An empty parse declares no render unit, so it deletes
+    // nothing.
 
-    // These three all read tables the download side also reads; the
-    // single copy of each lives in `ingest::db` (users/orgs go
-    // through the shared `doltlite_raw` helper). See "One reader per
-    // table" there.
+    // These read tables the download side also reads, through the one
+    // reader of each in `ingest::db` (`users` through the shared
+    // `doltlite_raw` helper).
     let users = datalib_etl::doltlite_raw::load_payloads(&pool, "users").await?;
     let first_user_uuid = db::first_user_uuid_from(&pool).await?;
     let all_convs = db::load_conversations_from(&pool).await?;
-    let total = all_convs.len();
+    let all_cowork = db::load_cowork_sessions_from(&pool).await?;
     let all_projects = load_project_rows(&pool).await?;
 
-    let scan = scan_diff(&pool, source_id, range, &pin, &all_convs, &all_projects).await?;
+    let scan = scan_diff(&pool, range, &pin).await?;
 
-    let (filtered, docs_skipped) = match &scan.render {
-        None => (all_convs, 0usize),
+    let (filtered, cowork) = match &scan.render {
+        None => (all_convs, all_cowork),
         Some(changed) => {
             let kept: Vec<LoadedConversation> = all_convs
                 .into_iter()
                 .filter(|c| changed.contains(&c.id))
                 .collect();
-            let skipped = total.saturating_sub(kept.len());
-            (kept, skipped)
+            let cowork: Vec<LoadedCoworkSession> = all_cowork
+                .into_iter()
+                .filter(|s| changed.contains(&s.id))
+                .collect();
+            (kept, cowork)
         }
     };
+
+    let mut cowork = cowork;
+    db::load_cowork_events_into(&pool, &mut cowork).await?;
 
     let raw = LoadedRaw {
         users,
@@ -313,24 +346,43 @@ async fn parse_open(
     };
 
     let mut parsed = parse_loaded(raw);
-    parsed.docs_skipped = docs_skipped;
+    parse_cowork(&mut parsed, cowork);
 
-    // Projects ride the same changed-bucket filter as conversations.
+    // Projects go through the same changed-render-unit filter as
+    // conversations.
     // `project_name_by_uuid` is loaded unfiltered, though — an unchanged
     // conversation that *is* being re-rendered (because something else
-    // in its bucket moved) still has to resolve its project's name.
+    // in its render unit moved) still has to resolve its project's name.
     parsed.project_name_by_uuid = name_index(&all_projects);
+    parsed.stored_projects = all_projects
+        .iter()
+        .map(|p| p.project_uuid.clone())
+        .collect();
+    parsed.conversation_projects = CONVERSATION_PROJECTS_SQL
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .context("list the projects conversations are in")?;
+    let conversation_orgs: Vec<(String, Option<String>)> = CONVERSATION_ORGS_SQL
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .context("list the organizations conversations are in")?;
+    let project_orgs = all_projects
+        .iter()
+        .filter_map(|p| Some((p.org_uuid.clone()?, p.org_name.clone())));
+    for (org, name) in conversation_orgs.into_iter().chain(project_orgs) {
+        let held = parsed.orgs.entry(org).or_default();
+        if held.is_none() {
+            *held = name;
+        }
+    }
     parsed.projects = match &scan.render {
         None => all_projects,
-        Some(changed) => {
-            let before = all_projects.len();
-            let kept: Vec<ProjectRow> = all_projects
-                .into_iter()
-                .filter(|p| changed.contains(&p.project_uuid))
-                .collect();
-            parsed.docs_skipped += before.saturating_sub(kept.len());
-            kept
-        }
+        Some(changed) => all_projects
+            .into_iter()
+            .filter(|p| changed.contains(&p.project_uuid))
+            .collect(),
     };
     parsed.scan = scan;
 
@@ -466,33 +518,55 @@ fn project_doc_row(project_uuid: String, doc_uuid: String, payload: Value) -> Pr
     }
 }
 
+/// Each stored Cowork task as the conversation its log reads as
+/// (`ingest::cowork::to_export_shape`), beside the chats.
+pub fn parse_cowork(parsed: &mut ParsedExport, sessions: Vec<LoadedCoworkSession>) {
+    for s in sessions {
+        let origin = cowork::Origin {
+            account_uuid: parsed.viewer_account_uuid.as_deref(),
+            org_uuid: s.org_uuid.as_deref().unwrap_or(""),
+            org_name: s.org_name.as_deref(),
+        };
+        let conv = cowork::to_export_shape(&s.session, &s.events, &origin);
+        let inputs = Inputs::default();
+        inputs.read("cowork_sessions", &s.id);
+        match build_conv_row(&conv) {
+            Ok(Some(row)) => parsed.conversations.push(ClaudeConversation {
+                conv: row,
+                upstream_payload: conv,
+                inputs,
+            }),
+            Ok(None) => {}
+            Err(e) => parsed.failed.push((s.id, format!("{e:#}"))),
+        }
+    }
+}
+
 /// Phase 1: union over `dolt_diff_conversations`,
-/// `dolt_diff_claude_attachments`, `dolt_diff_project_docs` and
-/// `dolt_diff_projects` to project the changed bucket keys —
-/// conversation UUIDs from the first two, project UUIDs from the last
-/// two. A user or project rename reaches a conversation through the
-/// inputs it declared, so nothing fans out.
+/// `dolt_diff_claude_attachments`, `dolt_diff_project_docs`,
+/// `dolt_diff_projects` and the two Cowork tables to project the
+/// changed render unit keys — conversation UUIDs from the first two, project
+/// UUIDs from the next two, Cowork task ids from the last two. A user or
+/// project rename reaches a conversation through the inputs it declared,
+/// so nothing fans out.
 async fn scan_diff(
     pool: &SqlitePool,
-    source_id: &str,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
-    conversations: &[LoadedConversation],
-    projects: &[ProjectRow],
 ) -> Result<ScanResult> {
-    let scan = datalib_etl::doltlite_raw::scan_buckets(
+    let scan = datalib_etl::doltlite_raw::scan_render_units(
         pool,
         range.cursor,
         pin,
         &datalib_etl::doltlite_raw::DiffScanSpec {
-            global_fanout_tables: &[],
-            bucket_query: "
-                SELECT DISTINCT bucket_uuid FROM (
-                    SELECT coalesce(to_id, from_id) AS bucket_uuid
+            fanout_query: None,
+            render_unit_query: "
+                SELECT DISTINCT render_unit_uuid FROM (
+                    SELECT coalesce(to_id, from_id) AS render_unit_uuid
                       FROM dolt_diff_conversations
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
-                    SELECT coalesce(to_conversation_uuid, from_conversation_uuid)
+                    SELECT coalesce(to_owner_id, from_owner_id)
                       FROM dolt_diff_claude_attachments
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
@@ -503,35 +577,22 @@ async fn scan_diff(
                     SELECT coalesce(to_id, from_id)
                       FROM dolt_diff_projects
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                    UNION
+                    SELECT coalesce(to_id, from_id)
+                      FROM dolt_diff_cowork_sessions
+                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                    UNION
+                    SELECT coalesce(to_session_id, from_session_id)
+                      FROM dolt_diff_cowork_events
+                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                 )
-                WHERE bucket_uuid IS NOT NULL
+                WHERE render_unit_uuid IS NOT NULL
             ",
         },
     )
     .await?;
-    // The driver names buckets by the minted page uuid; the load wants
-    // the upstream uuid.
-    let by_key: std::collections::HashMap<String, &str> = conversations
-        .iter()
-        .map(|c| {
-            (
-                super::ids::conversation(source_id, &c.id).uuid,
-                c.id.as_str(),
-            )
-        })
-        .chain(projects.iter().map(|p| {
-            (
-                super::ids::project(source_id, &p.project_uuid).uuid,
-                p.project_uuid.as_str(),
-            )
-        }))
-        .collect();
-    let narrowed = range.narrow_by(scan.render.as_ref(), |key| {
-        by_key.get(key).map(|id| id.to_string())
-    });
     Ok(ScanResult {
-        render: narrowed.render,
-        gone: narrowed.gone,
+        render: range.narrow(scan.render.as_ref()),
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
     })
@@ -560,17 +621,18 @@ pub fn parse_loaded(raw: datalib_etl_claude::ingest::db::LoadedRaw) -> ParsedExp
         payload,
     } in raw.conversations
     {
-        let normalized = match org_uuid {
-            Some(org) => {
-                normalize_to_export_shape(payload, account_uuid, &org, org_name.as_deref())
-            }
+        let normalized = match &org_uuid {
+            Some(org) => normalize_to_export_shape(payload, account_uuid, org, org_name.as_deref()),
             None => payload,
         };
         let inputs = Inputs::default();
         inputs.read("conversations", &id);
         match build_conv_row(&normalized) {
+            // The org is the stored column's, which the org listing reads
+            // too: an export made from our own mirror keeps a `_source.org_uuid`
+            // in its payload but stores none, and its org is emitted nowhere.
             Ok(Some(conv)) => out.conversations.push(ClaudeConversation {
-                conv,
+                conv: ConversationRow { org_uuid, ..conv },
                 upstream_payload: normalized,
                 inputs,
             }),
@@ -741,6 +803,28 @@ mod failed_tests {
             vec![("c1".to_string(), "conversation missing uuid".to_string())]
         );
     }
+
+    /// An export made from our own mirror stores no org for a
+    /// conversation but keeps one in its payload. The org listing reads
+    /// what is stored, so a conversation that took the payload's sat under
+    /// an org node nothing emitted.
+    #[test]
+    fn a_conversations_org_is_the_stored_one() {
+        let parsed = parse_loaded(LoadedRaw {
+            conversations: vec![LoadedConversation {
+                id: "c1".into(),
+                org_uuid: None,
+                org_name: None,
+                payload: serde_json::json!({
+                    "uuid": "c1",
+                    "_source": {"org_uuid": "org-1701", "org_name": "Starfleet"},
+                }),
+            }],
+            ..LoadedRaw::default()
+        });
+        assert_eq!(parsed.conversations.len(), 1);
+        assert_eq!(parsed.conversations[0].conv.org_uuid, None);
+    }
 }
 
 #[cfg(test)]
@@ -753,7 +837,7 @@ mod no_data_tests {
     /// "Rendering a source with no data".
     #[test]
     fn parse_missing_source_returns_empty_silently() {
-        let parsed = parse(Path::new("/this/does/not/exist"), "src", RawRange::cold()).unwrap();
+        let parsed = parse(Path::new("/this/does/not/exist"), RawRange::cold()).unwrap();
         assert!(parsed.conversations.is_empty());
         assert!(parsed.accounts.is_empty());
         assert!(parsed.projects.is_empty());
@@ -806,13 +890,5 @@ mod account_label_tests {
     fn no_account_at_all_stays_none() {
         let p = parsed(&[("u1", Some("jlp@x.test"), None)]);
         assert_eq!(p.account_label(""), None);
-        assert_eq!(p.viewer_account_label(), None, "no viewer uuid recorded");
-    }
-
-    #[test]
-    fn the_viewer_is_the_first_user_of_the_store() {
-        let mut p = parsed(&[("u1", Some("jlp@x.test"), None)]);
-        p.viewer_account_uuid = Some("u1".into());
-        assert_eq!(p.viewer_account_label().as_deref(), Some("jlp@x.test"));
     }
 }

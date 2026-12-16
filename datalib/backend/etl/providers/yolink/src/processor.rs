@@ -1,6 +1,7 @@
-//! Program-A `DataProcessor`s for the yolink source (download + render).
-//! The source owns its raw store (open/commit/checkpoint); the orchestrator
-//! only drives `run`.
+//! The download `DataProcessor` for the yolink source; the render one is
+//! in `datalib_etl_yolink_render`.
+//! The source owns its raw store (open/commit/checkpoint); the step's
+//! ingest driver (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
 use std::path::PathBuf;
 
@@ -18,7 +19,7 @@ pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Ingest wave: present iff `api`.
+/// One download processor when `api` is set, none otherwise.
 pub fn plan_ingest(ctx: PlanContext, config: YolinkConfig) -> Result<Vec<Box<dyn DataProcessor>>> {
     let name = ctx.name;
     let raw_path = config.common.raw_path().to_path_buf();
@@ -59,14 +60,14 @@ impl DataProcessor for YolinkIngest {
         ctx.run_store(pool, None, |sealer| async {
             let now_ms = datalib_time::parse_strict(ctx.now)
                 .with_context(|| format!("yolink: run stamp {:?}", ctx.now))?
-                .inner()
-                .timestamp_millis();
+                .to_unix_millis();
             let s = ingest::fetch(ingest::FetchOptions {
                 db,
                 sync: self.sync.clone(),
                 now_ms,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
                 sealer: Some(sealer),
             })
             .await?;

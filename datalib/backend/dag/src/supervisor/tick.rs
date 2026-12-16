@@ -1,13 +1,65 @@
 //! The reconcile tick: from the graph, the open requests and the facts,
 //! each step's state and the starts, stops and request closures to make.
-//! Pure — no clock, no I/O; the host turns events into [`Facts`] and acts
-//! on the [`Tick`]. The rules are `docs/dev/plans/supervisor.md` §2.2–§2.4.
+//! Pure — no clock, no I/O: the host reads the clock into [`Facts::now`],
+//! turns events into the rest of the [`Facts`] and acts on the [`Tick`].
+//! The rules are `dag/README.md`
+//! §"What the loop runs, and what makes a step stale".
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
-use strum::{EnumString, IntoStaticStr, VariantArray};
+use datalib_supervisor_store::state::{StateKind, WaitKind};
 
-use super::locks::Hold;
+use crate::step::FailureKind;
+use datalib_config::locks::Hold;
+
+/// How many times a step that fails is run, by failure kind, and how long
+/// the loop waits between two attempts. Each attempt is an invocation of
+/// its own; while the loop waits, the step holds no lock.
+#[derive(Debug, Clone)]
+pub struct RetryPolicy {
+    /// Max attempts (first try + retries) per failure kind.
+    pub transient_attempts: u32,
+    pub rate_limited_attempts: u32,
+    /// The wait before the first retry, doubled for each further one.
+    pub backoff: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            transient_attempts: 3,
+            rate_limited_attempts: 3,
+            backoff: Duration::from_secs(1),
+        }
+    }
+}
+
+impl RetryPolicy {
+    pub fn max_attempts(&self, kind: FailureKind) -> u32 {
+        match kind {
+            FailureKind::Transient => self.transient_attempts,
+            FailureKind::RateLimited => self.rate_limited_attempts,
+            // Auth: a human has to act. Data: retrying won't help.
+            // Cancelled: the user asked us to stop. Incomplete: the
+            // step's own retries already ran out. Incompatible: what it
+            // wrote will not change by asking again.
+            FailureKind::Auth
+            | FailureKind::Permission
+            | FailureKind::Data
+            | FailureKind::Cancelled
+            | FailureKind::Incomplete
+            | FailureKind::Incompatible => 1,
+        }
+    }
+
+    /// When attempt `number`, which failed with `kind` and ended at
+    /// `ended`, is tried again; `None` when it is the last.
+    pub fn retry_at(&self, number: u32, kind: FailureKind, ended: Instant) -> Option<Instant> {
+        (number < self.max_attempts(kind))
+            .then(|| ended + self.backoff * 2u32.saturating_pow(number.saturating_sub(1)))
+    }
+}
 
 pub type StepIx = usize;
 pub type SinkIx = usize;
@@ -35,11 +87,16 @@ pub struct Shape {
     pub locks: Vec<LockShape>,
     /// Every step, producers before the steps that read them.
     pub topo: Vec<StepIx>,
+    pub retry: RetryPolicy,
 }
 
 #[derive(Debug, Clone)]
 pub struct StepShape {
     pub reads: Vec<SinkIx>,
+    /// Its real input is outside the graph, so every request that wants
+    /// it runs it once. A fan-in whose patterns match nothing reads
+    /// nothing too, and is not one.
+    pub source: bool,
     /// The hash of the step's own definition; a change makes it stale.
     pub fingerprint: String,
     /// The named locks it holds while it runs.
@@ -47,6 +104,9 @@ pub struct StepShape {
     /// False for a step that reads its inputs off disk rather than at a
     /// pinned commit: it and a writer of what it reads never overlap.
     pub pins_reads: bool,
+    /// It starts only once nothing upstream of it is running or due:
+    /// one run on what its producers finished with, not one per seal.
+    pub waits_for_settled_inputs: bool,
 }
 
 /// What people have asked for: the open requests and the steps turned off.
@@ -60,6 +120,13 @@ pub struct Intent {
 pub struct Request {
     pub roots: Vec<StepIx>,
     pub opened: Seq,
+    /// Kept waiting while an upgrade runs: a step only it wants waits
+    /// for the upgrade, and it does not close.
+    pub held: bool,
+    /// It wants only its roots and the steps between them, not what
+    /// reads its last roots: the upgrade's re-runs, which end once the
+    /// library is in this build's shape.
+    pub ends_at_roots: bool,
 }
 
 /// What has happened, as the host last heard it.
@@ -71,6 +138,9 @@ pub struct Facts {
     /// The data root's disk is under the config's `[disk_space]` floor:
     /// nothing starts, and what runs is stopped.
     pub low_disk: bool,
+    /// The host's clock as it read the rest: what a retry's backoff is
+    /// measured against.
+    pub now: Instant,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -82,9 +152,13 @@ pub struct StepFacts {
     /// Whether the step said its consumers may read its sink before it
     /// finishes.
     pub streams_output: bool,
-    /// It answered a launch's `--migrate` with `needs_rerun`, and has not
-    /// succeeded since: due whatever it read.
+    /// Its `--prepare` run at the loop's start reported `needs_rerun`, and
+    /// it has not succeeded since: due whatever it read.
     pub needs_rerun: bool,
+    /// The prepare pass has not yet seen its `--prepare`, or that of a step
+    /// it reads, exit: wanted, it waits rather than read or write a store
+    /// in an older shape.
+    pub preparing: bool,
 }
 
 /// What an invocation was started against.
@@ -103,6 +177,11 @@ pub struct Attempt {
     /// not done, and it runs again for a request that still wants it.
     pub stopped: bool,
     pub consumed: Consumed,
+    /// Which attempt it was, from 1: a retry is the next.
+    pub number: u32,
+    /// For one that failed, how, and when its process ended: whether it is
+    /// tried again, and when.
+    pub failure: Option<(FailureKind, Instant)>,
 }
 
 #[derive(Debug, Clone)]
@@ -122,22 +201,20 @@ pub struct Tick {
     /// What each open request wants, indexed like [`Intent::requests`]
     /// and then like [`Shape::steps`].
     pub scopes: Vec<Vec<bool>>,
+    /// The earliest moment a step waiting out a backoff may be retried:
+    /// when the host ticks again with nothing else to wake it.
+    pub wake_at: Option<Instant>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Start {
     pub step: StepIx,
     pub consumed: Consumed,
+    /// Which attempt this is, from 1: `DATALIB_DAG_ATTEMPT`.
+    pub attempt: u32,
 }
 
-/// `StateKind` is the word the record stores for a state
-/// (`steps.state`), without what it waits on or is blocked by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumDiscriminants)]
-#[strum_discriminants(
-    name(StateKind),
-    derive(EnumString, IntoStaticStr, VariantArray),
-    strum(serialize_all = "snake_case")
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepState {
     /// No open request wants it, and it is up to date.
     Idle,
@@ -155,14 +232,18 @@ pub enum StepState {
     Waiting(Wait),
 }
 
-impl StateKind {
-    pub fn as_str(self) -> &'static str {
-        self.into()
-    }
-
-    /// `None` for a spelling this build does not know.
-    pub fn parse(s: &str) -> Option<Self> {
-        s.parse().ok()
+impl From<StepState> for StateKind {
+    fn from(state: StepState) -> Self {
+        match state {
+            StepState::Idle => StateKind::Idle,
+            StepState::Stale => StateKind::Stale,
+            StepState::Fresh => StateKind::Fresh,
+            StepState::Running => StateKind::Running,
+            StepState::Off => StateKind::Off,
+            StepState::Failed => StateKind::Failed,
+            StepState::Blocked(_) => StateKind::Blocked,
+            StepState::Waiting(_) => StateKind::Waiting,
+        }
     }
 }
 
@@ -177,6 +258,28 @@ pub enum Wait {
     Lock(LockIx),
     /// The data root's disk is under the config's free-space floor.
     DiskSpace,
+    /// The prepare pass has not yet reached it, or a step it reads.
+    Prepare,
+    /// Its last attempt failed in a way that is retried, and the backoff
+    /// before the next has not run out.
+    Backoff,
+    /// Only a request kept waiting while an upgrade runs wants it. Nothing
+    /// below it waits on it: it starts once the upgrade is over.
+    Upgrade,
+}
+
+impl From<Wait> for WaitKind {
+    fn from(w: Wait) -> Self {
+        match w {
+            Wait::Upstream(_) => WaitKind::Upstream,
+            Wait::Reader(_) => WaitKind::Reader,
+            Wait::Lock(_) => WaitKind::Lock,
+            Wait::DiskSpace => WaitKind::DiskSpace,
+            Wait::Prepare => WaitKind::Prepare,
+            Wait::Backoff => WaitKind::Backoff,
+            Wait::Upgrade => WaitKind::Upgrade,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,8 +304,24 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
     let scopes: Vec<Vec<bool>> = intent
         .requests
         .iter()
-        .map(|r| scope(&readers, &r.roots))
+        .map(|r| {
+            let below = scope(&readers, &r.roots);
+            match r.ends_at_roots {
+                true => {
+                    let above = feeding(shape, &r.roots);
+                    below.iter().zip(above).map(|(&b, a)| b && a).collect()
+                }
+                false => below,
+            }
+        })
         .collect();
+    // A step at or below one the upgrade must re-run reads what that
+    // re-run rewrites whole, so it runs once on the finished result.
+    let mut rerun_at_or_above = vec![false; n];
+    for &i in &shape.topo {
+        rerun_at_or_above[i] = facts.steps[i].needs_rerun
+            || shape.steps[i].reads.iter().any(|&w| rerun_at_or_above[w]);
+    }
     let wanting: Vec<Vec<usize>> = (0..n)
         .map(|i| (0..scopes.len()).filter(|&r| scopes[r][i]).collect())
         .collect();
@@ -223,11 +342,19 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
     let mut failed_for: Vec<Vec<bool>> = vec![vec![false; intent.requests.len()]; n];
     let mut starts = Vec::new();
     let mut stops = Vec::new();
+    // Something upstream of the step, not the step itself, is running or
+    // due. Every producer comes first in `topo`, so its state is final.
+    let mut moving_above = vec![false; n];
+    let mut wake_at: Option<Instant> = None;
 
     for &i in &shape.topo {
         let step = &shape.steps[i];
         let f = &facts.steps[i];
         let now = consumed_now(step, facts);
+        moving_above[i] = step
+            .reads
+            .iter()
+            .any(|&w| moving(states[w]) || moving_above[w]);
 
         if f.running.is_some() {
             states[i] = StepState::Running;
@@ -250,13 +377,25 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
             continue;
         }
 
-        for &r in &wanting[i] {
-            failed_for[i][r] = f.last_attempt.as_ref().is_some_and(|a| {
-                a.failed
-                    && !a.stopped
-                    && a.started >= intent.requests[r].opened
-                    && a.consumed == now
+        // Its last attempt failed, on what it reads now, in a way that is
+        // tried again: which attempt is next, and when. Until then it has
+        // not failed for anyone.
+        let retry = f
+            .last_attempt
+            .as_ref()
+            .filter(|a| a.failed && !a.stopped && a.consumed == now)
+            .and_then(|a| {
+                let (kind, ended) = a.failure?;
+                Some((a.number + 1, shape.retry.retry_at(a.number, kind, ended)?))
             });
+        for &r in &wanting[i] {
+            failed_for[i][r] = retry.is_none()
+                && f.last_attempt.as_ref().is_some_and(|a| {
+                    a.failed
+                        && !a.stopped
+                        && a.started >= intent.requests[r].opened
+                        && a.consumed == now
+                });
         }
         let live: Vec<usize> = wanting[i]
             .iter()
@@ -267,12 +406,22 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
             states[i] = StepState::Failed;
             continue;
         }
-        let due = stale
+        let due = retry.is_some()
+            || stale
             || live
                 .iter()
-                .any(|&r| step.reads.is_empty() && !started_since(f, intent.requests[r].opened));
+                .any(|&r| step.source && !started_since(f, intent.requests[r].opened));
         if !due {
             states[i] = StepState::Fresh;
+            continue;
+        }
+        if live.iter().all(|&r| intent.requests[r].held) {
+            states[i] = StepState::Waiting(Wait::Upgrade);
+            continue;
+        }
+        if f.preparing {
+            pending[i] = true;
+            states[i] = StepState::Waiting(Wait::Prepare);
             continue;
         }
         if facts.low_disk {
@@ -280,8 +429,22 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
             states[i] = StepState::Waiting(Wait::DiskSpace);
             continue;
         }
+        if let Some((_, at)) = retry.filter(|&(_, at)| facts.now < at) {
+            pending[i] = true;
+            states[i] = StepState::Waiting(Wait::Backoff);
+            wake_at = Some(wake_at.map_or(at, |w: Instant| w.min(at)));
+            continue;
+        }
 
-        if let Some(w) = blocking_producer(i, shape, facts, &states) {
+        let unsettled = match step.waits_for_settled_inputs || rerun_at_or_above[i] {
+            true => step
+                .reads
+                .iter()
+                .copied()
+                .find(|&w| moving(states[w]) || moving_above[w]),
+            false => None,
+        };
+        if let Some(w) = unsettled.or_else(|| blocking_producer(i, shape, facts, &states)) {
             pending[i] = true;
             states[i] = StepState::Waiting(Wait::Upstream(w));
             continue;
@@ -319,14 +482,17 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
         starts.push(Start {
             step: i,
             consumed: now,
+            attempt: retry.map_or(1, |(next, _)| next),
         });
     }
 
     let closed = (0..intent.requests.len())
         .filter(|&r| {
-            (0..n).all(|i| {
-                !scopes[r][i] || !matches!(states[i], StepState::Running | StepState::Waiting(_))
-            })
+            !intent.requests[r].held
+                && (0..n).all(|i| {
+                    !scopes[r][i]
+                        || !matches!(states[i], StepState::Running | StepState::Waiting(_))
+                })
         })
         .map(|r| {
             let failed = shape.topo.iter().copied().find(|&i| {
@@ -346,6 +512,16 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
         stops,
         closed,
         scopes,
+        wake_at,
+    }
+}
+
+/// Running, or due and not started: what it writes may still move.
+pub(crate) fn moving(state: StepState) -> bool {
+    match state {
+        StepState::Running => true,
+        StepState::Waiting(w) => w != Wait::Upgrade,
+        _ => false,
     }
 }
 
@@ -381,6 +557,19 @@ fn scope(readers: &[Vec<StepIx>], roots: &[StepIx]) -> Vec<bool> {
             continue;
         }
         stack.extend(readers[i].iter().copied());
+    }
+    seen
+}
+
+/// The roots and everything they read, transitively.
+fn feeding(shape: &Shape, roots: &[StepIx]) -> Vec<bool> {
+    let mut seen = vec![false; shape.steps.len()];
+    let mut stack: Vec<StepIx> = roots.to_vec();
+    while let Some(i) = stack.pop() {
+        if std::mem::replace(&mut seen[i], true) {
+            continue;
+        }
+        stack.extend(shape.steps[i].reads.iter().copied());
     }
     seen
 }
@@ -425,7 +614,7 @@ fn nothing_to_read(step: &StepShape, facts: &Facts) -> Option<StepIx> {
 
 /// A producer of something `i` reads that `i` must wait for. Two reasons,
 /// and only two: it is running and does not stream, so its sink may be
-/// half-written; or it is about to run, held only by a lock or a reader,
+/// half-written; or it is about to run, waiting only for a lock or a reader,
 /// and will rewrite what `i` would read. A producer that is
 /// itself waiting on something upstream may not run for a long time, and a
 /// fan-in that waited on it would wait for its slowest source. A step that
@@ -440,7 +629,7 @@ fn blocking_producer(
         w != i
             && match states[w] {
                 StepState::Running => !facts.steps[w].streams_output || !shape.steps[i].pins_reads,
-                StepState::Waiting(Wait::Lock(_) | Wait::Reader(_)) => true,
+                StepState::Waiting(Wait::Lock(_) | Wait::Reader(_) | Wait::Backoff) => true,
                 _ => false,
             }
     })
@@ -473,15 +662,18 @@ mod tests {
             .enumerate()
             .map(|(i, r)| StepShape {
                 reads: r.to_vec(),
+                source: r.is_empty(),
                 fingerprint: format!("fp{i}"),
                 locks: vec![(if r.is_empty() { NETWORK } else { CPU }, Hold::Shared)],
                 pins_reads: true,
+                waits_for_settled_inputs: false,
             })
             .collect();
         Shape {
             topo: (0..steps.len()).collect(),
             steps,
             locks: default_locks(),
+            retry: RetryPolicy::default(),
         }
     }
 
@@ -512,10 +704,13 @@ mod tests {
                         failed: false,
                         stopped: false,
                         consumed,
+                        number: 1,
+                        failure: None,
                     }),
                     running: None,
                     streams_output: false,
                     needs_rerun: false,
+                    preparing: false,
                 }
             })
             .collect();
@@ -523,6 +718,7 @@ mod tests {
             sinks,
             steps,
             low_disk: false,
+            now: Instant::now(),
         }
     }
 
@@ -531,6 +727,8 @@ mod tests {
             requests: vec![Request {
                 roots: roots.to_vec(),
                 opened: Seq(opened),
+                held: false,
+                ends_at_roots: false,
             }],
             turned_off: BTreeSet::new(),
         }
@@ -557,6 +755,8 @@ mod tests {
             failed: outcome.is_err(),
             stopped: false,
             consumed,
+            number: 1,
+            failure: None,
         });
     }
 
@@ -591,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn a_request_starts_its_source_and_holds_the_rest_until_it_lands() {
+    fn a_request_starts_its_source_and_the_rest_wait_until_it_lands() {
         let s = chain();
         let facts = all_fresh(&s, 1);
         let t = tick(&s, &request(&[0], 5), &facts);
@@ -714,8 +914,123 @@ mod tests {
         assert_eq!(start_of(&t, 1).reads[&0].as_deref(), Some("v0-sealed"));
     }
 
+    /// After an upgrade, the index read a render that was still
+    /// streaming, and every seal after cost it another pass over a
+    /// half-rewritten store.
     #[test]
-    fn a_seal_during_a_pass_owes_exactly_one_more() {
+    fn a_consumer_of_an_upgrade_re_run_waits_for_it_to_finish_streaming() {
+        // render 0 streams → index 1; both re-run by the upgrade.
+        let s = shape(&[&[], &[0]]);
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[0].streams_output = true;
+        facts.steps[0].needs_rerun = true;
+        facts.steps[1].needs_rerun = true;
+        run(&mut facts, 0, 6);
+        facts.sinks[0] = Some("v0-sealed".into());
+        let intent = request(&[0, 1], 5);
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[1], StepState::Waiting(Wait::Upstream(0)), "{t:?}");
+
+        facts.steps[0].needs_rerun = false;
+        let c0 = consumed_now(&s.steps[0], &facts);
+        finish(&mut facts, 0, c0, Ok("v0-done"));
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![1]);
+        assert_eq!(start_of(&t, 1).reads[&0].as_deref(), Some("v0-done"));
+    }
+
+    /// The re-run's rule reaches below the step that needs it: an index
+    /// whose own store kept its shape still waits for a render the
+    /// upgrade re-runs.
+    #[test]
+    fn a_step_below_an_upgrade_re_run_waits_for_it_to_finish_streaming() {
+        let s = chain();
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[1].streams_output = true;
+        facts.steps[1].needs_rerun = true;
+        run(&mut facts, 1, 6);
+        facts.sinks[1] = Some("v1-sealed".into());
+
+        let t = tick(&s, &request(&[1], 5), &facts);
+        assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)), "{t:?}");
+    }
+
+    /// While an upgrade runs, a sync asked for meanwhile waits for it,
+    /// rather than downloading into stores the upgrade is rewriting.
+    #[test]
+    fn a_held_request_starts_nothing_and_stays_open() {
+        let s = chain();
+        let facts = all_fresh(&s, 1);
+        let mut intent = request(&[0], 5);
+        intent.requests[0].held = true;
+
+        let t = tick(&s, &intent, &facts);
+        assert!(t.starts.is_empty(), "{t:?}");
+        assert!(t.closed.is_empty(), "{t:?}");
+        assert_eq!(t.states[0], StepState::Waiting(Wait::Upgrade));
+        assert!(!moving(t.states[0]), "nothing below it waits on it");
+
+        intent.requests[0].held = false;
+        assert_eq!(started(&tick(&s, &intent, &facts)), vec![0]);
+    }
+
+    /// The upgrade held the library until every embed below the index
+    /// had run, though browsing reads none of them. It ends at its last
+    /// re-run, and what reads that is left for a sync.
+    #[test]
+    fn a_request_that_ends_at_its_roots_wants_nothing_below_them() {
+        // source 0 → render 1 → index 2 → embed 3; the upgrade re-runs 1 and 2.
+        let s = shape(&[&[], &[0], &[1], &[2]]);
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[1].needs_rerun = true;
+        facts.steps[2].needs_rerun = true;
+        let mut intent = request(&[1, 2], 5);
+        intent.requests[0].ends_at_roots = true;
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.scopes[0], vec![false, true, true, false]);
+        let c1 = start_of(&t, 1);
+        run(&mut facts, 1, 6);
+        facts.steps[1].needs_rerun = false;
+        finish(&mut facts, 1, c1, Ok("v1'"));
+        let c2 = start_of(&tick(&s, &intent, &facts), 2);
+        run(&mut facts, 2, 7);
+        facts.steps[2].needs_rerun = false;
+        finish(&mut facts, 2, c2, Ok("v2'"));
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[3], StepState::Stale, "{t:?}");
+        assert_eq!(t.closed, vec![(0, Outcome::Done)]);
+
+        intent.requests[0].ends_at_roots = false;
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![3], "an ordinary request reaches it");
+    }
+
+    /// A download held for the upgrade sits above a render the upgrade
+    /// re-runs, which waits for everything above it to settle: were the
+    /// held download moving, the two would wait on each other for ever.
+    #[test]
+    fn a_held_download_does_not_keep_the_upgrade_s_re_run_waiting() {
+        let s = chain();
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[1].needs_rerun = true;
+        let mut sync = request(&[0], 5).requests.remove(0);
+        sync.held = true;
+        let upgrade = request(&[1], 5).requests.remove(0);
+        let intent = Intent {
+            requests: vec![sync, upgrade],
+            turned_off: BTreeSet::new(),
+        };
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[0], StepState::Waiting(Wait::Upgrade));
+        assert_eq!(started(&t), vec![1]);
+    }
+
+    #[test]
+    fn a_seal_during_an_invocation_owes_exactly_one_more() {
         let s = chain();
         let mut facts = all_fresh(&s, 1);
         facts.steps[0].streams_output = true;
@@ -832,10 +1147,52 @@ mod tests {
         assert!(started(&t).contains(&4), "{t:?}");
     }
 
+    /// A step with `start = "after_inputs_settle"` reads a streaming
+    /// producer as one that does not stream, and waits for what is above
+    /// that too: a render between its download's seals is still waiting.
+    #[test]
+    fn a_step_waiting_for_settled_inputs_starts_once_after_its_producers_end() {
+        let mut s = chain();
+        s.steps[2].waits_for_settled_inputs = true;
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[0].streams_output = true;
+        facts.steps[1].streams_output = true;
+        run(&mut facts, 0, 6);
+        let intent = request(&[0], 5);
+
+        facts.sinks[0] = Some("seal-1".into());
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![1], "the render reads each seal");
+        let c1 = start_of(&t, 1);
+        run(&mut facts, 1, 7);
+        facts.sinks[1] = Some("v1-sealed".into());
+        let t = tick(&s, &intent, &facts);
+        assert!(t.starts.is_empty(), "{t:?}");
+        assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)));
+
+        finish(&mut facts, 1, c1, Ok("v1-a"));
+        let t = tick(&s, &intent, &facts);
+        assert!(t.starts.is_empty(), "the download still runs: {t:?}");
+        assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)));
+
+        let c0 = facts.steps[0].last_success.clone().unwrap();
+        finish(&mut facts, 0, c0, Ok("v0-final"));
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![1]);
+        assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)));
+        let c1 = start_of(&t, 1);
+        run(&mut facts, 1, 8);
+        finish(&mut facts, 1, c1, Ok("v1-final"));
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![2]);
+        assert_eq!(start_of(&t, 2).reads[&1].as_deref(), Some("v1-final"));
+    }
+
     /// A render that is about to start will rewrite what the index would
     /// read, so the index lets it go first rather than running twice.
     #[test]
-    fn a_consumer_waits_for_a_producer_held_only_by_a_lock() {
+    fn a_consumer_waits_for_a_producer_waiting_only_for_a_lock() {
         let mut s = chain();
         s.steps[1].locks = vec![(CPU, Hold::Shared)];
         let mut facts = all_fresh(&s, 1);
@@ -847,7 +1204,7 @@ mod tests {
         assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(1)));
     }
 
-    /// The qmd index globs a render's `.md` files off disk, so it must not
+    /// The search index globs a render's `.md` files off disk, so it must not
     /// read while the render writes — streaming or not — and the render
     /// must not write while it reads.
     #[test]
@@ -980,10 +1337,14 @@ mod tests {
                 Request {
                     roots: vec![0],
                     opened: Seq(5),
+                    held: false,
+                    ends_at_roots: false,
                 },
                 Request {
                     roots: vec![2],
                     opened: Seq(5),
+                    held: false,
+                    ends_at_roots: false,
                 },
             ],
             turned_off: BTreeSet::new(),
@@ -1078,7 +1439,7 @@ mod tests {
         assert_eq!(started(&t), vec![1]);
     }
 
-    /// A step that answered a launch's `--migrate` with `needs_rerun` is due
+    /// A step whose `--prepare` reported `needs_rerun` is due
     /// for the request that reaches it, though nothing it reads moved, and
     /// is left alone by a request that does not: a sync of one source never
     /// re-renders another.
@@ -1128,6 +1489,8 @@ mod tests {
             failed: true,
             stopped: true,
             consumed: c0,
+            number: 1,
+            failure: None,
         });
         let t = tick(&s, &intent, &facts);
         assert!(t.starts.is_empty(), "{t:?}");
@@ -1143,6 +1506,24 @@ mod tests {
         );
     }
 
+    /// A step the prepare pass has not reached waits, and its request
+    /// stays open; a step it does not keep waiting runs beside it.
+    #[test]
+    fn a_step_being_prepared_waits_and_holds_its_request_open() {
+        let s = shape(&[&[], &[]]);
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[0].preparing = true;
+        let intent = request(&[0, 1], 5);
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[0], StepState::Waiting(Wait::Prepare));
+        assert_eq!(started(&t), vec![1], "the step it does not hold runs");
+        assert!(t.closed.is_empty(), "the request waits for the pass");
+
+        facts.steps[0].preparing = false;
+        let t = tick(&s, &intent, &facts);
+        assert!(started(&t).contains(&0), "{t:?}");
+    }
+
     /// A step with nothing to do is not waiting on the disk: a request
     /// whose scope is up to date still closes while the disk is low.
     #[test]
@@ -1152,5 +1533,99 @@ mod tests {
         facts.low_disk = true;
         let t = tick(&s, &request(&[1], 5), &facts);
         assert_eq!(t.closed, vec![(0, Outcome::Done)]);
+    }
+
+    /// The step fails `kind` as the attempt `start` was, its process
+    /// ending at `ended`.
+    fn fail(facts: &mut Facts, step: StepIx, start: &Start, kind: FailureKind, ended: Instant) {
+        let r = facts.steps[step].running.take().expect("was running");
+        facts.steps[step].last_attempt = Some(Attempt {
+            started: r.started,
+            failed: true,
+            stopped: false,
+            consumed: start.consumed.clone(),
+            number: start.attempt,
+            failure: Some((kind, ended)),
+        });
+    }
+
+    /// A transient failure with attempts left is a wait, not a failure:
+    /// the step holds no lock while it backs off, so another step takes
+    /// the one slot; what reads it waits; the request stays open; and once
+    /// the backoff is out it starts again as the next attempt, the wait
+    /// doubling each time. Before, a retry waited inside its invocation,
+    /// holding its lock and reading as running.
+    #[test]
+    fn a_failure_that_is_retried_waits_out_its_backoff_holding_no_lock() {
+        // Sources 0 and 1 share the one network slot; 2 reads 0.
+        let mut s = shape(&[&[], &[], &[0]]);
+        s.locks[NETWORK].slots = 1;
+        s.retry.backoff = Duration::from_secs(10);
+        let mut facts = all_fresh(&s, 1);
+        facts.steps[2].last_success = None;
+        let t0 = Instant::now();
+        facts.now = t0;
+        let intent = request(&[0, 1], 5);
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![0], "1 waits for the network slot");
+        let first = t.starts[0].clone();
+        assert_eq!(first.attempt, 1);
+        run(&mut facts, 0, 6);
+        fail(&mut facts, 0, &first, FailureKind::Transient, t0);
+
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[0], StepState::Waiting(Wait::Backoff));
+        assert_eq!(started(&t), vec![1], "0's slot is free while it backs off");
+        assert_eq!(t.states[2], StepState::Waiting(Wait::Upstream(0)));
+        assert_eq!(t.wake_at, Some(t0 + Duration::from_secs(10)));
+        assert!(t.closed.is_empty(), "{t:?}");
+        let one = t.starts[0].clone();
+        run(&mut facts, 1, 7);
+        finish(&mut facts, 1, one.consumed, Ok("v1"));
+
+        facts.now = t0 + Duration::from_secs(10);
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(started(&t), vec![0], "the backoff is out");
+        let second = t.starts[0].clone();
+        assert_eq!(second.attempt, 2);
+        run(&mut facts, 0, 8);
+        let ended = facts.now;
+        fail(&mut facts, 0, &second, FailureKind::Transient, ended);
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(
+            t.wake_at,
+            Some(t0 + Duration::from_secs(30)),
+            "the second wait is twice the first"
+        );
+    }
+
+    /// The last attempt's failure is the step's: it is not tried again,
+    /// and the request closes failed. A failure of a kind that is not
+    /// retried is the last attempt at once.
+    #[test]
+    fn the_last_attempt_fails_the_step_and_closes_its_request() {
+        let mut s = shape(&[&[]]);
+        s.retry.transient_attempts = 2;
+        let mut facts = all_fresh(&s, 1);
+        let t0 = Instant::now();
+        facts.now = t0;
+        let intent = request(&[0], 5);
+        let mut start = tick(&s, &intent, &facts).starts[0].clone();
+        start.attempt = 2;
+        run(&mut facts, 0, 6);
+        fail(&mut facts, 0, &start, FailureKind::Transient, t0);
+        let t = tick(&s, &intent, &facts);
+        assert_eq!(t.states[0], StepState::Failed);
+        assert_eq!(t.wake_at, None);
+        assert_eq!(t.closed, vec![(0, Outcome::Failed { step: 0 })]);
+
+        let first = Start {
+            attempt: 1,
+            ..start
+        };
+        run(&mut facts, 0, 7);
+        fail(&mut facts, 0, &first, FailureKind::Auth, t0);
+        assert_eq!(tick(&s, &intent, &facts).states[0], StepState::Failed);
     }
 }

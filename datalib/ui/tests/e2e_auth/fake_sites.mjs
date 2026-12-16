@@ -217,8 +217,12 @@ function garmin(req) {
 /// (latchkey's own fetch, not the browser), so no sign-in here gets a code.
 function googleAccounts(req) {
   if (req.path !== "/o/oauth2/v2/auth") return { status: 404, text: "" };
-  const back = new URL(new URLSearchParams(req.query).get("redirect_uri"));
+  const asked = new URLSearchParams(req.query);
+  const back = new URL(asked.get("redirect_uri"));
   back.searchParams.set("error", "access_denied");
+  // Echoed as Google does (RFC 6749 §4.1.2.1): latchkey ignores a callback
+  // that does not carry the `state` it sent.
+  if (asked.has("state")) back.searchParams.set("state", asked.get("state"));
   return { status: 302, headers: { location: back.toString() } };
 }
 

@@ -2,7 +2,11 @@
 //! behaviour.
 
 mod account_state;
+mod archived;
 mod attachment_retry;
+mod authors_first;
+mod between_seals;
+mod bot_names;
 mod config_change_backfill;
 mod dm_ingest;
 mod every_cut;
@@ -11,15 +15,22 @@ mod history_prune;
 mod history_walk;
 mod idle_dms;
 mod interrupt;
+mod involves_me;
+mod list_every;
 mod new_since_last_sync;
 mod newest_first;
+mod parents;
 mod playback_roundtrip;
 mod probe;
 mod progress_countdown;
 mod quiet_channels;
+mod refused_calls;
+mod reply_count;
 mod reply_search;
+mod requests_at_once;
 mod run_problems;
 mod slack_render;
 mod slack_translate;
 mod support;
+mod transient_retry;
 mod upgrade;

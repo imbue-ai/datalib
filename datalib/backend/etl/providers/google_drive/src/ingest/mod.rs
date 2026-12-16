@@ -13,9 +13,10 @@
 //! owed its export in each `revision_exports` format, fetched once
 //! through the revision's export link (`revision_exports`).
 //!
-//! Each kind drains on its own, side by side, because each kind's native
-//! API is signed by its own latchkey service: a missing `google-sheets`
-//! sign-in ends the Sheets and leaves the Docs and Slides to finish.
+//! Each kind's owed files are fetched by an `owed::drain` loop of their
+//! own, all kinds at once, because each kind's native API is signed by its
+//! own latchkey service: a missing `google-sheets` sign-in ends the Sheets
+//! and leaves the Docs and Slides to finish.
 
 pub mod api;
 pub mod db;
@@ -34,16 +35,15 @@ use sqlx::{Sqlite, Transaction};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
 use datalib_etl::download_problems::DownloadProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::Progress;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_google_drive_config::{ExportFormat, FileKind, GoogleDriveApi};
-use datalib_etl_web::http::LatchkeySettings;
+use datalib_etl_web::http::{LatchkeySettings, ShownUrl};
 use datalib_etl_web::owed::{self, BatchError, Fetcher, Listed, Loop, Outcome};
 
 pub use db::{db_path_for, RawDb};
-use db::{Body, Capture, HeldImages, Part, RevisionExport, Split};
+use db::{Body, Capture, HeldImages, Part, Places, RevisionExport, Split};
 use schema_raw::*;
 
 /// One file's images fetched at once. A deck can hold a hundred, at about
@@ -58,11 +58,18 @@ pub struct FetchOptions {
     pub progress: Progress,
     pub control: DownloadControl,
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize)]
 pub struct FetchSummary {
     pub listed: usize,
+    /// Folders listed, My Drive's root among them.
+    pub folders: usize,
+    pub drives: usize,
+    /// Shortcuts listed, whatever they point at.
+    pub shortcuts: usize,
     pub owed: usize,
     pub captured: usize,
     pub failed: usize,
@@ -86,10 +93,13 @@ pub struct FetchSummary {
 impl FetchSummary {
     pub fn line(&self) -> String {
         format!(
-            "listed={} owed={} captured={} failed={} left={} exports={} \
+            "listed={} folders={} drives={} shortcuts={} owed={} captured={} failed={} left={} exports={} \
              exports_declined={} images={} images_held={} \
              revision_listings_disagreed={} revision_exports={} revision_exports_gone={}",
             self.listed,
+            self.folders,
+            self.drives,
+            self.shortcuts,
             self.owed,
             self.captured,
             self.failed,
@@ -108,16 +118,19 @@ impl FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| walk(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        walk(opts, found)
+    })
+    .await
 }
 
-/// The run's own record in `sync_runs`: its config, its summary, and what
-/// it changed in each table, so a run that fetched nothing says so.
+/// The run's summary goes in its `sync_runs` row, beside what it changed
+/// in each table, so a run that fetched nothing says so.
 async fn walk(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let run = DownloadRun::start(opts.db.pool(), &serde_json::to_value(&opts.api)?).await?;
     let mut summary = FetchSummary::default();
     let result = walk_files(&opts, &found, &mut summary).await;
-    run.finish(&result, &summary).await;
+    found.summarize_run(&summary);
     result.map(|()| summary)
 }
 
@@ -129,6 +142,13 @@ async fn walk_files(
     opts.progress.set_message("google_drive: listing files");
     let entries = list(opts, found).await?;
     summary.listed = entries.len();
+
+    opts.progress.set_message("google_drive: listing folders");
+    let places = list_places(opts, &entries, found).await?;
+    summary.folders = places.folders.len();
+    summary.drives = places.drives.len();
+    summary.shortcuts = places.shortcuts;
+    db::store_places(opts.db.pool(), &places, found.now()).await?;
 
     let mut by_kind: HashMap<FileKind, Vec<Value>> = HashMap::new();
     for entry in entries {
@@ -173,6 +193,7 @@ async fn walk_files(
             db: &opts.db,
             progress: &opts.progress,
             stop: &opts.control.stop,
+            now: found.now(),
             entries: entries
                 .into_iter()
                 .filter_map(|e| Some((str_of(&e, "id")?, e)))
@@ -188,8 +209,8 @@ async fn walk_files(
     }
     opts.progress.set_length(Some(summary.owed as u64));
 
-    // The kinds drain side by side, so the slowest file of one kind holds
-    // up no file of another.
+    // One `owed::drain` loop per kind, run at the same time, so the slowest
+    // file of one kind holds up no file of another.
     let drains = kinds.iter().map(|(captures, owed)| async move {
         let l = Loop {
             pool: opts.db.pool(),
@@ -263,7 +284,13 @@ async fn export_revisions(
                 continue;
             };
             let (mime, ext) = api::export_type(kind, *format);
-            let part = export_part(ext);
+            let drive_id = revision.drive_id().with_context(|| {
+                format!(
+                    "revision {} is not keyed by its file {}",
+                    revision.id, revision.file_id
+                )
+            })?;
+            let part = revision_export_part(&revision.file_id, drive_id, ext);
             let id = format!("{}#{part}", revision.id);
             listed.push(Listed::new(id.clone(), None::<String>));
             wanted.insert(
@@ -289,6 +316,7 @@ async fn export_revisions(
         db: &opts.db,
         progress: &opts.progress,
         stop: &opts.control.stop,
+        now: found.now(),
         wanted,
         gone: AtomicUsize::new(0),
     };
@@ -331,6 +359,7 @@ struct RevisionExports<'a> {
     db: &'a RawDb,
     progress: &'a Progress,
     stop: &'a datalib_etl::stop::StopFlag,
+    now: &'a datalib_time::IsoOffsetTimestamp,
     wanted: HashMap<String, Wanted>,
     gone: AtomicUsize,
 }
@@ -361,12 +390,17 @@ impl Fetcher<RevisionExport> for RevisionExports<'_> {
                 Ok(bytes) => Outcome::Got(export(Some(bytes))),
                 Err(e) if api::is_not_found(&e) => {
                     self.gone.fetch_add(1, Ordering::Relaxed);
-                    Outcome::Unusable(
+                    not_kept(
                         export(None),
                         datalib_problems::Reason::NotFound,
-                        "Drive no longer has this revision's content".to_string(),
+                        "Drive no longer has this revision's content",
                     )
                 }
+                Err(e) if api::is_too_large(&e) => not_kept(
+                    export(None),
+                    datalib_problems::Reason::OverSizeLimit,
+                    &format!("{e:#}"),
+                ),
                 Err(e) if api::is_service(&e) => return Err(BatchError::Terminal(e)),
                 Err(e) if self.stop.requested() => return Err(BatchError::Batch(e)),
                 Err(e) => Outcome::Failed(format!("{e:#}")),
@@ -389,7 +423,7 @@ impl Fetcher<RevisionExport> for RevisionExports<'_> {
                 _ => None,
             })
             .collect();
-        db::store_revision_exports(tx, self.db.cas(), &exports).await
+        db::store_revision_exports(tx, self.db.cas(), &exports, self.now).await
     }
 
     fn weight(&self, content: &RevisionExport) -> usize {
@@ -457,6 +491,114 @@ async fn list(opts: &FetchOptions, found: &RunProblems) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// Every folder and shared drive the account can see, as Drive lists
+/// them, and the folders each listed file is in, its own and those of the
+/// shortcuts that point at it. The listing is the content, so nothing is
+/// owed; a listing cut short is a problem, and the next run lists them
+/// all again. A shortcut listing cut short would take a file out of the
+/// folders its missing shortcuts are in, so that run changes no file's
+/// folders.
+async fn list_places(opts: &FetchOptions, files: &[Value], found: &RunProblems) -> Result<Places> {
+    let (lk, stop) = (&opts.latchkey, &opts.control.stop);
+    let (mut folders, _) = listing(
+        api::folders_url,
+        "files",
+        "folders",
+        IN_A_FOLDER_LEFT_OUT,
+        opts,
+        found,
+    )
+    .await?;
+    if !stop.requested() {
+        match api::get_json(&api::root_url(), lk).await {
+            Ok(root) => folders.push(root),
+            Err(e) if api::is_service(&e) => return Err(e),
+            Err(e) => found.listing("folders", format!("My Drive's root: {e:#}")),
+        }
+    }
+    let (drives, _) = listing(
+        api::drives_url,
+        "drives",
+        "drives",
+        IN_A_FOLDER_LEFT_OUT,
+        opts,
+        found,
+    )
+    .await?;
+    let (shortcuts, all_shortcuts) = listing(
+        api::shortcuts_url,
+        "files",
+        "shortcuts",
+        "no file's folders were changed this run",
+        opts,
+        found,
+    )
+    .await?;
+    let file_parents = if all_shortcuts {
+        let by_target = shape::shortcuts_by_target(&shortcuts);
+        files
+            .iter()
+            .filter_map(|f| shape::file_parents(f, &by_target))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Places {
+        folders: folders.iter().map(shape::order_file_entry).collect(),
+        drives,
+        file_parents,
+        shortcuts: shortcuts.len(),
+    })
+}
+
+const IN_A_FOLDER_LEFT_OUT: &str = "a file in a folder it left out sits higher up the tree";
+
+/// Every page of a listing whose answer is the content, and whether it
+/// came whole. One that fails partway keeps what came, with a problem
+/// under `scope`; `if_incomplete` says what Drive's own "incomplete"
+/// costs.
+async fn listing(
+    url: impl Fn(Option<&str>) -> String,
+    key: &str,
+    scope: &str,
+    if_incomplete: &str,
+    opts: &FetchOptions,
+    found: &RunProblems,
+) -> Result<(Vec<Value>, bool)> {
+    let mut out = Vec::new();
+    let mut page: Option<String> = None;
+    let mut whole = true;
+    loop {
+        if opts.control.stop.requested() {
+            whole = false;
+            break;
+        }
+        let v = match api::get_json(&url(page.as_deref()), &opts.latchkey).await {
+            Ok(v) => v,
+            Err(e) if api::is_service(&e) => return Err(e),
+            Err(e) => {
+                found.listing(scope, format!("{e:#}"));
+                whole = false;
+                break;
+            }
+        };
+        if v.get("incompleteSearch").and_then(Value::as_bool) == Some(true) {
+            found.listing(
+                scope,
+                format!("Drive said this listing is incomplete; {if_incomplete}"),
+            );
+            whole = false;
+        }
+        let (items, next) = api::page_items(&v, key).with_context(|| format!("list {scope}"))?;
+        out.extend(items);
+        match next {
+            Some(token) => page = Some(token),
+            None => break,
+        }
+    }
+    Ok((out, whole))
+}
+
 fn listed_of(entry: &Value) -> Option<Listed> {
     Some(Listed::new(
         str_of(entry, "id")?,
@@ -479,6 +621,7 @@ struct Captures<'a> {
     db: &'a RawDb,
     progress: &'a Progress,
     stop: &'a datalib_etl::stop::StopFlag,
+    now: &'a datalib_time::IsoOffsetTimestamp,
     entries: HashMap<String, Value>,
     /// Read before the drain: a fetch must not wait on the store's one
     /// connection, which a flush can hold while this fetch is not polled.
@@ -522,7 +665,7 @@ impl Fetcher<Capture> for Captures<'_> {
                 _ => None,
             })
             .collect();
-        db::store_captures(tx, &captures).await
+        db::store_captures(tx, &captures, self.now).await
     }
 }
 
@@ -562,7 +705,7 @@ impl Captures<'_> {
             .context("strip the native JSON")?
             .with_context(|| format!("parse the native JSON of {id}"))?;
         let mut parts = vec![Part {
-            name: PART_NATIVE.to_string(),
+            name: native_part(id),
             body: Body::Held(
                 self.stash(gzipped, Some(NATIVE_CONTENT_TYPE.to_string()))
                     .await?,
@@ -575,7 +718,7 @@ impl Captures<'_> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut held_at: Vec<(String, Option<&str>)> = Vec::new();
         for (pointer, url) in &links {
-            let name = image_part(pointer);
+            let name = image_part(id, pointer);
             let held = native_revision_id
                 .as_deref()
                 .and_then(|revision| self.held.get(id, revision, &name));
@@ -586,29 +729,52 @@ impl Captures<'_> {
             }
             held_at.push((name, held));
         }
-        let fetched: HashMap<String, String> = futures::stream::iter(wanted)
+        // An image past the size cap, or on a host that is not Google's,
+        // is left out, and the rest kept.
+        let fetched: HashMap<String, Image> = futures::stream::iter(wanted)
             .map(|(pointer, url)| async move {
-                let (bytes, content_type) = api::get_image(&url)
-                    .await
-                    .with_context(|| format!("image at {pointer}"))?;
+                let Some(req) = api::image_request(&url) else {
+                    return anyhow::Ok((url, Image::NotGoogles));
+                };
+                let (bytes, content_type) = match api::get_image(req).await {
+                    Ok(got) => got,
+                    Err(e) if api::is_too_large(&e) => return anyhow::Ok((url, Image::TooLarge)),
+                    Err(e) => return Err(e.context(format!("image at {pointer}"))),
+                };
                 self.images.fetch_add(1, Ordering::Relaxed);
-                anyhow::Ok((url, self.stash(bytes, content_type).await?))
+                anyhow::Ok((url, Image::Stashed(self.stash(bytes, content_type).await?)))
             })
             .buffer_unordered(IMAGES_AT_ONCE)
             .try_collect()
             .await?;
-        for ((name, held), (_, url)) in held_at.into_iter().zip(&links) {
-            let blake3 = held.map_or_else(|| fetched[url.as_str()].clone(), str::to_string);
-            parts.push(Part {
-                name,
-                body: Body::Held(blake3),
-            });
+        let mut lost = Vec::new();
+        for ((name, held), (pointer, url)) in held_at.into_iter().zip(&links) {
+            let body = match held {
+                Some(blake3) => Body::Held(blake3.to_string()),
+                None => match &fetched[url.as_str()] {
+                    Image::Stashed(blake3) => Body::Held(blake3.clone()),
+                    Image::TooLarge => {
+                        lost.push(LeftOut::ImageTooLarge {
+                            pointer: pointer.clone(),
+                        });
+                        Body::Declined
+                    }
+                    Image::NotGoogles => {
+                        lost.push(LeftOut::ImageNotOnGoogle {
+                            pointer: pointer.clone(),
+                            link: ShownUrl::new(api::HTTP_SERVICE, url).to_string(),
+                        });
+                        Body::Declined
+                    }
+                },
+            };
+            parts.push(Part { name, body });
         }
 
         // An owner can turn off download for those who may not edit, and
         // then Drive refuses every export (`cannotExportFile`).
         let may_download = can("canDownload");
-        let (mut too_large, mut not_allowed) = (Vec::new(), Vec::new());
+        let (mut too_large, mut not_allowed): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
         for format in self.exports {
             let (mime, ext) = api::export_type(self.kind, *format);
             let got = if may_download {
@@ -634,7 +800,7 @@ impl Captures<'_> {
                 Err(e) => return Err(e),
             };
             parts.push(Part {
-                name: export_part(ext),
+                name: export_part(id, ext),
                 body,
             });
         }
@@ -652,10 +818,9 @@ impl Captures<'_> {
                     file_id: id.to_string(),
                     version: version.to_string(),
                     modified_time: str_of(entry, "modifiedTime"),
-                    native_revision_id,
                     head_revision_id: revisions.last().and_then(|r| str_of(r, "id")),
                 },
-                volatile: shape::image_links_volatile(&links),
+                volatile: shape::capture_volatile(&links, native_revision_id.as_deref()),
             },
             revisions: children(id, &revisions, REVISION_VOLATILE_PATHS, |p| RevisionRow {
                 id_and_payload: p,
@@ -667,9 +832,19 @@ impl Captures<'_> {
             })?,
             parts,
         };
-        Ok(match declined_exports(&too_large, &not_allowed) {
-            None => Outcome::Got(capture),
-            Some(why) => Outcome::Unusable(capture, datalib_problems::Reason::FetchFailed, why),
+        if !too_large.is_empty() {
+            lost.push(LeftOut::ExportTooLarge(too_large));
+        }
+        if !not_allowed.is_empty() {
+            lost.push(LeftOut::ExportNotAllowed(not_allowed));
+        }
+        Ok(match lost.is_empty() {
+            true => Outcome::Got(capture),
+            false => Outcome::Unusable(
+                capture,
+                datalib_problems::Outcome::Nulled,
+                lost.iter().map(LeftOut::problem).collect(),
+            ),
         })
     }
 
@@ -710,28 +885,83 @@ impl Captures<'_> {
     }
 }
 
-/// What a capture whose exports Google declined says about them.
-fn declined_exports(too_large: &[&str], not_allowed: &[&str]) -> Option<String> {
-    let mut why = Vec::new();
-    if !too_large.is_empty() {
-        why.push(format!(
-            "Google declined to export this version as {} (over its 10 MB export limit)",
-            too_large.join(", ")
-        ));
+/// What became of one image link a capture wanted.
+enum Image {
+    /// In the CAS, under this hash.
+    Stashed(String),
+    TooLarge,
+    /// On a host that is not one of Google's content hosts: never asked.
+    NotGoogles,
+}
+
+/// A part a capture holds no bytes for. The native JSON and every other
+/// part are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LeftOut<'a> {
+    /// Google would not export this version in these formats: past its
+    /// 10 MB export limit.
+    ExportTooLarge(Vec<&'a str>),
+    /// Nor in these: the owner turned off download for those who may
+    /// not edit (`cannotExportFile`).
+    ExportNotAllowed(Vec<&'a str>),
+    /// An image larger than one plain request takes.
+    ImageTooLarge { pointer: String },
+    /// An image whose link is not on one of Google's hosts, never asked
+    /// for; `link` is its scheme, host and path, and the whole sample,
+    /// since the rule's name says why.
+    ImageNotOnGoogle { pointer: String, link: String },
+}
+
+/// The rule [`LeftOut::ImageNotOnGoogle`] is filed under.
+const GOOGLE_HOSTS_ONLY: &str = "google_hosts_only";
+
+impl LeftOut<'_> {
+    /// Its problem. Images left out for one cause share an id, and the
+    /// store folds them into one row that counts them.
+    fn problem(&self) -> datalib_problems::Problem {
+        use datalib_problems::{Problem, Reason};
+        match self {
+            LeftOut::ExportTooLarge(formats) => Problem::explained(
+                Reason::OverSizeLimit,
+                None,
+                &format!(
+                    "Google declined to export this version as {} (over its 10 MB export limit)",
+                    formats.join(", ")
+                ),
+            ),
+            LeftOut::ExportNotAllowed(formats) => Problem::explained(
+                Reason::Forbidden,
+                None,
+                &format!(
+                    "Google does not let this account export it as {} (its owner turned off \
+                     download for viewers and commenters)",
+                    formats.join(", ")
+                ),
+            ),
+            LeftOut::ImageTooLarge { pointer } => Problem::explained(
+                Reason::OverSizeLimit,
+                None,
+                "an image larger than one download takes was left out",
+            )
+            .at(pointer.as_str()),
+            LeftOut::ImageNotOnGoogle { pointer, link } => {
+                Problem::lossy_explained(GOOGLE_HOSTS_ONLY, None, link).at(pointer.as_str())
+            }
+        }
     }
-    if !not_allowed.is_empty() {
-        why.push(format!(
-            "Google does not let this account export it as {} (its owner turned off \
-             download for viewers and commenters)",
-            not_allowed.join(", ")
-        ));
-    }
-    (!why.is_empty()).then(|| {
-        format!(
-            "{}; the native JSON and the other parts are kept",
-            why.join("; ")
-        )
-    })
+}
+
+/// A revision's export that holds no bytes, and why.
+fn not_kept(
+    export: RevisionExport,
+    reason: datalib_problems::Reason,
+    why: &str,
+) -> Outcome<RevisionExport> {
+    Outcome::Unusable(
+        export,
+        datalib_problems::Outcome::Dropped,
+        vec![datalib_problems::Problem::explained(reason, None, why)],
+    )
 }
 
 /// Every item of a paged Drive list.

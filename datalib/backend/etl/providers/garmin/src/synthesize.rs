@@ -1,8 +1,8 @@
 //! Garmin HTTP fixture synthesizer: one JSON spec (the TNG account) →
 //! every playback response the ingest walk asks for between the spec's
 //! `since` and `today`. The walk's request shapes are imported from the
-//! ingest module rather than copied, so a path change there cannot
-//! strand the fixtures.
+//! ingest module rather than copied, so a path change there changes
+//! the paths the fixtures are written under too.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,15 +10,16 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use chrono::{Duration, NaiveDate};
 use datalib_etl_web::http::{HttpRequest, HttpResponse};
 use datalib_etl_web::synthesize::{json_response, write_fixture, SynthesizeReport, Synthesizer};
+use jiff::civil::Date;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::ingest::api::{base_url, req_get, req_get_bytes};
 use crate::ingest::{
-    daily_path, date, item_listing_path, ACTIVITY_PAGE, ITEM_KINDS, ITEM_PAGE, WEIGHT_CHUNK_DAYS,
+    daily_path, date, days, item_listing_path, ACTIVITY_PAGE, ITEM_KINDS, ITEM_PAGE,
+    WEIGHT_CHUNK_DAYS,
 };
 use datalib_etl_garmin_config::DEFAULT_REFRESH_DAYS;
 
@@ -128,11 +129,11 @@ impl Synthesizer for GarminSynth {
         )?;
 
         for metric in datalib_etl_garmin_config::DAILY_METRICS {
-            let days = spec.daily.get(*metric);
+            let by_day = spec.daily.get(*metric);
             let mut day = since;
             while day <= today {
-                let d = day.format("%Y-%m-%d").to_string();
-                let body = days
+                let d = day.to_string();
+                let body = by_day
                     .and_then(|m| m.get(&d))
                     .cloned()
                     .unwrap_or_else(|| json!({}));
@@ -140,32 +141,27 @@ impl Synthesizer for GarminSynth {
                     get(&daily_path(metric, &display_name, &d)),
                     json_response(&body),
                 )?;
-                day += Duration::days(1);
+                day += days(1);
             }
         }
 
         let mut chunk_start = since;
         while chunk_start <= today {
-            let chunk_end = (chunk_start + Duration::days(WEIGHT_CHUNK_DAYS - 1)).min(today);
+            let chunk_end = (chunk_start + days(WEIGHT_CHUNK_DAYS - 1)).min(today);
             let body = weight_range_reply(&spec.weigh_ins, chunk_start, chunk_end);
             put(
                 get(&format!(
-                    "/weight-service/weight/range/{}/{}?includeAll=true",
-                    chunk_start.format("%Y-%m-%d"),
-                    chunk_end.format("%Y-%m-%d")
+                    "/weight-service/weight/range/{chunk_start}/{chunk_end}?includeAll=true"
                 )),
                 json_response(&body),
             )?;
-            chunk_start = chunk_end + Duration::days(1);
+            chunk_start = chunk_end + days(1);
         }
 
         // The activity listing starts at `since` while any of the window
         // is still to list, and a refresh window before `today` once it
         // is all covered, so both starts get fixtures.
-        let mut starts = vec![
-            since,
-            (today - Duration::days(DEFAULT_REFRESH_DAYS)).max(since),
-        ];
+        let mut starts = vec![since, (today - days(DEFAULT_REFRESH_DAYS)).max(since)];
         starts.sort();
         starts.dedup();
         for start in starts {
@@ -193,7 +189,7 @@ impl Synthesizer for GarminSynth {
                     get(&format!(
                         "/activitylist-service/activities/search/activities?start={}&limit={ACTIVITY_PAGE}&startDate={}",
                         page * ACTIVITY_PAGE,
-                        start.format("%Y-%m-%d")
+                        start
                     )),
                     json_response(&Value::Array(chunk)),
                 )?;
@@ -231,7 +227,7 @@ impl Synthesizer for GarminSynth {
         if let Some(bundles) = &spec.wellness {
             let mut day = since;
             while day <= today {
-                let d = day.format("%Y-%m-%d").to_string();
+                let d = day.to_string();
                 put(
                     req_get_bytes(&format!("{base}/download-service/files/wellness/{d}")),
                     match bundles.get(&d) {
@@ -239,7 +235,7 @@ impl Synthesizer for GarminSynth {
                         None => not_found(),
                     },
                 )?;
-                day += Duration::days(1);
+                day += days(1);
             }
         }
 
@@ -280,7 +276,7 @@ impl Synthesizer for GarminSynth {
 
 /// The range endpoint's shape: one summary per calendar day holding
 /// that day's weigh-ins.
-pub fn weight_range_reply(weigh_ins: &[Value], start: NaiveDate, end: NaiveDate) -> Value {
+pub fn weight_range_reply(weigh_ins: &[Value], start: Date, end: Date) -> Value {
     let mut by_day: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for w in weigh_ins {
         let Some(d) = w["calendarDate"].as_str() else {

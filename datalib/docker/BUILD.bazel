@@ -9,10 +9,12 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 exports_files([
     "Dockerfile",
     "entrypoint.sh",
-    # The baked demo library's config, validated against the provider
-    # schemas by //datalib/backend/datalib_step:datalib_step_unittests
-    # alongside the docs' example configs.
-    "demo/config.toml",
+    # Stage the demo library and unpack it, with the applets its config
+    # ends with; the image build runs them, and so does
+    # //datalib/backend/dag:copy_restore_test.
+    "demo/applets.toml",
+    "demo/unpack.sh",
+    "stage_demo.sh",
 ])
 
 # Runs docs/user/docker.md's marked shell blocks against a published
@@ -36,7 +38,7 @@ sh_test(
         "no-sandbox",  # talks to the host's docker daemon
         "requires-network",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # `manual` keeps :doc_test out of `//...`, so nothing else ever builds

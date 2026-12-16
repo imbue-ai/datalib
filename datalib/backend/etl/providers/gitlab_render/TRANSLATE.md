@@ -1,8 +1,8 @@
 # GitLab Translate
 
-The render step for a `gitlab` source reads the raw store `gitlab-ingest`
+The render step for a `gitlab` source reads the raw store its `ingest` step
 writes and emits **one markdown document per merge request**, plus that
-document's `grid_rows`. The document and its rows are the shared forge
+document's `datalib_nodes`. The document and its nodes are the shared forge
 shape GitHub uses, described in
 [`../github_render/TRANSLATE.md`](../github_render/TRANSLATE.md); this
 crate reads the raw tables into it (`src/render/parse.rs`) and sets the
@@ -17,10 +17,18 @@ GitLab `ForgeProfile` (`src/render/mod.rs`). What differs:
   comments**, grouped by `(path, line)`; every other note is **General
   discussion**. Every note after a discussion's first is shown as a
   reply to it. Permalinks are `{mr.web_url}#note_{id}`.
+- **Images** name their keys on `gitlab_attachments` and
+  `gitlab_remote_media`, a path from the root read under the MR's
+  project.
 - **`system: true` notes are dropped** — label changes, draft toggles
   and the like are GitLab's audit log, not conversation.
-- **Rows**: the MR's own row is `kind = "GitLab MR"`; a note's is
-  `"GitLab Discussion Note"` or `"GitLab Inline Note"`.
+- **Nodes**: the MR is a `GitLab MR`; a note is a
+  `GitLab Discussion Note` or a `GitLab Inline Note`.
+- **The project** is the place, of kind `GitLab Project`, named by its
+  full path, keyed by the MR's `project_id`,
+  which a rename or a move keeps, emitted once for every project a stored MR is
+  in (render unit `repositories`). A note after a discussion's first is a
+  `ReplyTo` edge to that first note.
 
 ## Tests
 

@@ -5,11 +5,12 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
 
 use crate::analyze::Explained;
 use crate::model::Entry;
+use datalib_sql::{sql, sql_id, Sql};
 
 /// A scan somebody else wrote: read-only, never created, one connection.
 /// The only way this tool touches a store it did not make.
@@ -23,9 +24,7 @@ pub async fn open_reader(path: &Path) -> Result<SqlitePool> {
 /// its own tempdir — and nothing that belongs to anyone else: those are
 /// opened by [`open_reader`], which cannot write them.
 pub async fn open_scratch(path: &Path) -> Result<SqlitePool> {
-    let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
-        .with_context(|| format!("sqlite uri for {}", path.display()))?
-        .create_if_missing(true);
+    let opts = datalib_sqlite_open::file(path).create_if_missing(true);
     SqlitePoolOptions::new()
         .max_connections(1)
         // Same reason `doltlite_raw::open` disables these: retiring the
@@ -67,7 +66,8 @@ impl std::fmt::Display for Commit {
 /// Done against the scan's own file, before any unification, because
 /// that is the only database where a ref *name* means anything.
 pub async fn resolve_ref(pool: &SqlitePool, reference: &str) -> Result<Commit> {
-    let raw: String = sqlx::query_scalar("SELECT dolt_hashof(?)")
+    let raw: String = sql!("dirtree_diff.resolve_ref", "SELECT dolt_hashof(?)")
+        .query_scalar()
         .bind(reference)
         .fetch_one(pool)
         .await
@@ -80,13 +80,15 @@ pub async fn unify(scratch: &Path, left: &Path, right: &Path) -> Result<SqlitePo
     let left = std::fs::canonicalize(left).with_context(|| format!("{}", left.display()))?;
     let right = std::fs::canonicalize(right).with_context(|| format!("{}", right.display()))?;
     for (name, path) in [("dtd_left", &left), ("dtd_right", &right)] {
-        sqlx::query("SELECT dolt_remote('add', ?, ?)")
+        sql!("dirtree_diff.add_remote", "SELECT dolt_remote('add', ?, ?)")
+            .query()
             .bind(name)
             .bind(format!("file://{}", path.display()))
             .execute(&pool)
             .await
             .with_context(|| format!("add remote {name} -> {}", path.display()))?;
-        sqlx::query("SELECT dolt_fetch(?)")
+        sql!("dirtree_diff.fetch_remote", "SELECT dolt_fetch(?)")
+            .query()
             .bind(name)
             .execute(&pool)
             .await
@@ -95,7 +97,7 @@ pub async fn unify(scratch: &Path, left: &Path, right: &Path) -> Result<SqlitePo
     Ok(pool)
 }
 
-/// Which of fsindex's two entry tables a read goes to. `dirs` is a few
+/// Which of file_inventory's two entry tables a read goes to. `dirs` is a few
 /// percent the size of `files` and a directory's digest covers its
 /// whole subtree, so anything that can be answered from `dirs` alone
 /// is answered there first.
@@ -115,18 +117,19 @@ impl Table {
 
     /// The row-shape both tables are read through: `dirs` has no
     /// `kind` column and `files` has no `entries`, so each side fills
-    /// in the constant the other one stores.
-    fn columns(self, prefix: &str) -> String {
+    /// in the constant the other one stores. `size` is the expression
+    /// that reads the row's size ([`size_column`]).
+    fn columns(self, read: &str, out: &str, size: &str) -> String {
         match self {
             Table::Files => format!(
-                "{prefix}id AS {prefix}id, {prefix}kind AS {prefix}kind, \
-                 {prefix}size AS {prefix}size, 0 AS {prefix}entries, \
-                 hex({prefix}blake3) AS {prefix}hash"
+                "{read}id AS {out}id, {read}kind AS {out}kind, \
+                 {size} AS {out}size, 0 AS {out}entries, \
+                 hex({read}blake3) AS {out}hash"
             ),
             Table::Dirs => format!(
-                "{prefix}id AS {prefix}id, 'dir' AS {prefix}kind, \
-                 {prefix}size AS {prefix}size, {prefix}entries AS {prefix}entries, \
-                 hex({prefix}blake3) AS {prefix}hash"
+                "{read}id AS {out}id, 'dir' AS {out}kind, \
+                 {size} AS {out}size, {read}entries AS {out}entries, \
+                 hex({read}blake3) AS {out}hash"
             ),
         }
     }
@@ -140,35 +143,56 @@ impl Table {
     }
 }
 
-fn entry_from_row(row: &sqlx::sqlite::SqliteRow, prefix: &str) -> Entry {
+/// file_inventory's rung that renamed `files.size` and `dirs.size` to
+/// `size_bytes` (`datalib_etl_file_inventory::LADDER`).
+pub const SIZE_BYTES_RUNG: u32 = 1;
+
+/// The column `commit`'s `files` and `dirs` keep a size in, by the
+/// ladder height the store recorded at that commit. A read at an older
+/// commit takes this build's column names, and finds `size_bytes` empty
+/// at a commit an older build scanned: its size is still in `size`.
+pub async fn size_column(pool: &SqlitePool, commit: &Commit) -> Result<&'static str> {
+    // Audited: `commit` is hex by construction.
+    let recorded: Option<String> = Sql::dynamic(
+        sql_id!("dirtree_diff.read_schema_version_at_commit"),
+        format!("SELECT value FROM dolt_at__datalib_meta('{commit}') WHERE key = 'schema_version'"),
+    )
+    .query_scalar()
+    .fetch_optional(pool)
+    .await
+    .with_context(|| format!("the shape commit {commit} recorded"))?;
+    let version: u32 = match recorded {
+        None => 0,
+        Some(v) => v
+            .parse()
+            .with_context(|| format!("commit {commit} records schema_version {v:?}"))?,
+    };
+    Ok(if version >= SIZE_BYTES_RUNG {
+        "size_bytes"
+    } else {
+        "size"
+    })
+}
+
+fn entry_from_row(row: &sqlx::sqlite::SqliteRow, prefix: &str) -> Result<Entry> {
     let col = |name: &str| format!("{prefix}{name}");
-    Entry {
-        path: row
-            .try_get::<Option<String>, _>(col("id").as_str())
-            .ok()
-            .flatten()
-            .unwrap_or_default(),
-        kind: row
-            .try_get::<Option<String>, _>(col("kind").as_str())
-            .ok()
-            .flatten()
-            .unwrap_or_default(),
-        size: row
-            .try_get::<Option<i64>, _>(col("size").as_str())
-            .ok()
-            .flatten()
-            .unwrap_or(0),
-        digest: row
-            .try_get::<Option<String>, _>(col("hash").as_str())
-            .ok()
-            .flatten()
-            .unwrap_or_default(),
-        entries: row
-            .try_get::<Option<i64>, _>(col("entries").as_str())
-            .ok()
-            .flatten()
-            .unwrap_or(0),
-    }
+    let text = |name: &str| -> Result<String> {
+        Ok(row
+            .try_get::<Option<String>, _>(col(name).as_str())?
+            .unwrap_or_default())
+    };
+    let number = |name: &str| -> Result<i64> {
+        Ok(row
+            .try_get::<Option<i64>, _>(col(name).as_str())?
+            .unwrap_or(0))
+    };
+    Ok(Entry {
+        path: text("id")?,
+        kind: text("kind")?,
+        size: number("size")?,
+        digest: text("hash")?,
+        entries: number("entries")?,
+    })
 }
 
 /// Subtrees to leave out of the `files` diff, one list of path
@@ -218,8 +242,8 @@ impl Skip {
         // this side is absent.
         let term = |column: &str| format!("({column} IS NULL OR {column} < ? OR {column} >= ?)");
         let mut terms: Vec<String> = Vec::new();
-        terms.extend(self.left.iter().map(|_| term("from_id")));
-        terms.extend(self.right.iter().map(|_| term("to_id")));
+        terms.extend(self.left.iter().map(|_| term("d.from_id")));
+        terms.extend(self.right.iter().map(|_| term("d.to_id")));
         if terms.is_empty() {
             String::new()
         } else {
@@ -242,19 +266,39 @@ pub async fn fetch_diff(
     to: &Commit,
     skip: &Skip,
 ) -> Result<crate::model::Diff> {
-    // Audited for `AssertSqlSafe`: both commits are `Commit`, which
+    // A diff names its columns as `to` does, so a side whose commit
+    // keeps its size under another name reads it from that commit, by
+    // the row's id.
+    let mut joins = String::new();
+    let mut size_of = |side: &str, commit: &Commit, column: &str| {
+        if column == "size_bytes" {
+            format!("d.{side}size_bytes")
+        } else {
+            joins.push_str(&format!(
+                " LEFT JOIN dolt_at_{}('{commit}') AS at_{side} ON at_{side}.id = d.{side}id",
+                table.name()
+            ));
+            format!("at_{side}.{column}")
+        }
+    };
+    let from_size = size_of("from_", from, size_column(pool, from).await?);
+    let to_size = size_of("to_", to, size_column(pool, to).await?);
+    // Audited: both commits are `Commit`, which
     // only parses from ASCII hex, and the table-valued function takes
-    // them as literals rather than bindable parameters; the table name
-    // and column list are `Table`'s own constants; every skipped prefix
-    // is bound.
-    let sql = format!(
-        "SELECT diff_type, {}, {} FROM dolt_diff_{}('{from}','{to}'){}",
-        table.columns("from_"),
-        table.columns("to_"),
-        table.name(),
-        skip.clause(),
+    // them as literals rather than bindable parameters; the table name,
+    // the size columns and the column list are this file's own
+    // constants; every skipped prefix is bound.
+    let sql = Sql::dynamic(
+        sql_id!("dirtree_diff.diff_entries"),
+        format!(
+            "SELECT d.diff_type AS diff_type, {}, {} FROM dolt_diff_{}('{from}','{to}') AS d{joins}{}",
+            table.columns("d.from_", "from_", &from_size),
+            table.columns("d.to_", "to_", &to_size),
+            table.name(),
+            skip.clause(),
+        ),
     );
-    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    let mut query = sql.query();
     for bound in skip.bounds() {
         query = query.bind(bound);
     }
@@ -267,11 +311,11 @@ pub async fn fetch_diff(
     for row in &rows {
         let kind: String = row.try_get("diff_type")?;
         match kind.as_str() {
-            "removed" => diff.removed.push(entry_from_row(row, "from_")),
-            "added" => diff.added.push(entry_from_row(row, "to_")),
+            "removed" => diff.removed.push(entry_from_row(row, "from_")?),
+            "added" => diff.added.push(entry_from_row(row, "to_")?),
             "modified" => diff
                 .modified
-                .push((entry_from_row(row, "from_"), entry_from_row(row, "to_"))),
+                .push((entry_from_row(row, "from_")?, entry_from_row(row, "to_")?)),
             other => bail!("unexpected diff_type {other:?}"),
         }
     }
@@ -280,27 +324,34 @@ pub async fn fetch_diff(
 
 /// Every row of both tables at `commit`. Only for `--full-tree`.
 pub async fn load_side(pool: &SqlitePool, commit: &Commit) -> Result<Vec<Entry>> {
+    let size = size_column(pool, commit).await?;
     let mut out = Vec::new();
     for table in [Table::Dirs, Table::Files] {
-        // Audited for `AssertSqlSafe`: `commit` is hex by construction
+        // Audited: `commit` is hex by construction
         // and the rest is `Table`'s own constants.
-        let sql = format!(
-            "SELECT {} FROM dolt_at_{}('{commit}')",
-            table.columns(""),
-            table.name()
+        let sql = Sql::dynamic(
+            sql_id!("dirtree_diff.list_entries_at_commit"),
+            format!(
+                "SELECT {} FROM dolt_at_{}('{commit}')",
+                table.columns("", "", size),
+                table.name()
+            ),
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sql
+            .query()
             .fetch_all(pool)
             .await
             .context("load full tree")?;
-        out.extend(rows.iter().map(|r| entry_from_row(r, "")));
+        for row in &rows {
+            out.push(entry_from_row(row, "")?);
+        }
     }
     Ok(out)
 }
 
 /// Rows at or above `threshold` bytes — the duplicate candidates.
 ///
-/// A full scan of both tables. Neither carries an index on `size`, so
+/// A full scan of both tables. Neither carries an index on its size, so
 /// the filter saves transfer and grouping work, not the scan.
 pub async fn duplicate_candidates(
     pool: &SqlitePool,
@@ -314,21 +365,28 @@ pub async fn duplicate_candidates(
         commit = %commit, threshold,
         "scanning the tree for duplicate content — this is a full corpus scan"
     );
+    let size = size_column(pool, commit).await?;
     let mut out = Vec::new();
     for table in [Table::Dirs, Table::Files] {
-        // Audited for `AssertSqlSafe`: `commit` is hex by construction,
+        // Audited: `commit` is hex by construction,
         // `threshold` is an i64 rendered by Rust, not caller text, and
         // the rest is `Table`'s own constants.
-        let sql = format!(
-            "SELECT {} FROM dolt_at_{}('{commit}') WHERE size >= {threshold}",
-            table.columns(""),
-            table.name()
+        let sql = Sql::dynamic(
+            sql_id!("dirtree_diff.list_large_entries_at_commit"),
+            format!(
+                "SELECT {} FROM dolt_at_{}('{commit}') WHERE {size} >= {threshold}",
+                table.columns("", "", size),
+                table.name()
+            ),
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sql
+            .query()
             .fetch_all(pool)
             .await
             .context("duplicate candidates")?;
-        out.extend(rows.iter().map(|r| entry_from_row(r, "")));
+        for row in &rows {
+            out.push(entry_from_row(row, "")?);
+        }
     }
     Ok(out)
 }
@@ -359,15 +417,19 @@ pub async fn lookup_digests(
                  so this is a full scan"
             );
         }
-        // Audited for `AssertSqlSafe`: `commit` is hex by construction,
+        // Audited: `commit` is hex by construction,
         // the table name is `Table`'s own constant, and the digests are
         // one bound JSON array.
-        let sql = format!(
-            "SELECT id, hex(blake3) AS h FROM dolt_at_{}('{commit}') \
+        let sql = Sql::dynamic(
+            sql_id!("dirtree_diff.find_entries_by_digest"),
+            format!(
+                "SELECT id, hex(blake3) AS h FROM dolt_at_{}('{commit}') \
              WHERE hex(blake3) IN (SELECT value FROM json_each(?))",
-            table.name()
+                table.name()
+            ),
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sql
+            .query()
             .bind(serde_json::to_string(&digests)?)
             .fetch_all(pool)
             .await

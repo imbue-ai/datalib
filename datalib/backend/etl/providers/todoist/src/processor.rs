@@ -17,7 +17,7 @@ pub async fn migrate(raw_dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-/// Ingest wave: present iff `api`.
+/// One download processor when `api` is set, none otherwise.
 pub fn plan_ingest(ctx: PlanContext, config: TodoistConfig) -> Result<Vec<Box<dyn DataProcessor>>> {
     let raw_path = config.common.raw_path().to_path_buf();
     let mut procs: Vec<Box<dyn DataProcessor>> = Vec::new();
@@ -51,6 +51,7 @@ impl DataProcessor for TodoistIngest {
     }
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
+        let now = datalib_time::parse_strict(ctx.now)?;
         let db = ingest::RawDb::open(&ingest::db_path_for(&self.raw_path)).await?;
         let pool = db.pool().clone();
         ctx.run_store(pool, None, |sealer| async {
@@ -60,6 +61,7 @@ impl DataProcessor for TodoistIngest {
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
                 sealer: Some(sealer),
+                now: Some(now),
                 ..ingest::FetchOptions::new(db)
             })
             .await?;

@@ -1,14 +1,17 @@
 # Agent sessions: Claude Code, Cowork, Codex, Gemini CLI
 
-*Investigation (2026-09-16); the `claude_code` source's local method is
-built (same day — `datalib/backend/etl/providers/claude_code/INGEST.md`
-is the reference) and the `codex` source's local method is built
-(2026-09-22 — `datalib/backend/etl/providers/codex/INGEST.md`); the
-rest is not.* What it would take to
+*Investigation (2026-09-16), checked against the tree on 2026-11-27.
+Built: the `claude_code` source's `local` method
+(`datalib/backend/etl/providers/claude_code/INGEST.md`), the `codex`
+source's `local` method (`…/codex/INGEST.md`), the `chatgpt` source's
+`export` method (`…/chatgpt/INGEST.md`), and Cowork tasks run in the
+cloud, read by the `claude` source's `api` method (`…/claude/INGEST.md`
+§"Cowork tasks"). Not built: Claude Code `cloud`, Codex `cloud`, Cowork
+run on the computer, and Gemini CLI.* What it would take to
 mirror the transcripts of the coding and desktop agents — Claude Code
 (local and cloud), Claude Cowork, OpenAI's Codex (local and cloud), the
-ChatGPT bulk export the `chatgpt` source still lacks, and Google's
-Gemini CLI — into datalib. Everything marked *measured* was checked on
+ChatGPT bulk export, and Google's
+Gemini CLI — into Datalib. Everything marked *measured* was checked on
 one mac on that date; everything marked *from source* was read out of
 the vendor's own client rather than guessed; the rest is marked as
 unverified.
@@ -17,24 +20,24 @@ unverified.
 
 | source | method | reach | how it is read | auth | status of the route |
 |---|---|---|---|---|---|
-| Claude Code | `local` | files | `~/.claude/projects/<cwd-slug>/<session>.jsonl` | none | *measured*: 282 sessions, 630 MB on this machine |
+| Claude Code | `local` | files | `~/.claude/projects/<cwd-slug>/<session>.jsonl` | none | **built**; *measured*: 282 sessions, 630 MB on this machine |
 | Claude Code | `cloud` | origin | `api.anthropic.com/v1/code/sessions` + `…/{id}/teleport-events` | Claude Code's own OAuth token (keychain) | *from source* (the `claude` binary); undocumented; **not yet probed** |
-| Cowork (desktop) | `local` | files | `…/Application Support/Claude/local-agent-mode-sessions/…/*.jsonl` | none | documented by Anthropic; none on this machine to measure |
-| Cowork (web/mobile) | `cloud` | origin | unknown — `cse_` ids, same id space as Claude Code cloud | claude.ai session or OAuth | **open question**, needs a browser probe |
+| Cowork run on the computer | `local` | files | `…/Application Support/Claude/local-agent-mode-sessions/…/*.jsonl` | none | documented by Anthropic; none on this machine to measure. No new task on Pro/Max runs here since 2026-10-06 |
+| Cowork run in the cloud | `api` | origin | a claude.ai conversation, or `claude.ai/v1/code/sessions?tags=cowork-remote` and each task's `/events` | the `claude-ai` session the `claude` source holds | **built** in the `claude` source's `api` method; see §"Cowork" |
 | Any of the above, Enterprise only | — | origin | Compliance API `/v1/compliance/apps/sessions/{local,remote}` | Compliance Access Key | documented and stable, but Enterprise plans only |
-| ChatGPT | `export` | files | `conversations.json` from the data-export zip | none | shape already parsed by the `api` method's renderer |
+| ChatGPT | `export` | files | `conversations.json` from the data-export zip | none | **built** (#1328), beside or instead of the `api` method |
 | Codex CLI | `local` | files | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` + `state_5.sqlite` | none | **built** (rollouts, both format generations; the SQLite is not read yet) |
 | Codex cloud | `cloud` | origin | `chatgpt.com/backend-api/wham/tasks/list`, `…/wham/tasks/{id}` | the ChatGPT bearer the `chatgpt` source already holds | *from source* (`openai/codex`); undocumented |
 | Gemini web | takeout | files | `My Activity/Gemini Apps/MyActivity.html` | none | **already built** (`google_takeout`) |
 | Gemini CLI | `local` | files | `~/.gemini/tmp/<project-hash>/chats/session-*.json` | none | *measured*: 22 sessions here |
 | Gemini web | `api` | origin | cookie-authenticated `batchexecute` RPCs | `__Secure-1PSID` cookies | reverse-engineered, cookies now expire in hours; not recommended |
 
-Recommended order: Claude Code `local` first (largest corpus, no
-credentials, and its parser is the one every other Claude surface
-reuses), then the ChatGPT `export` method (an afternoon), then Codex
-`local` + `cloud`, then Claude Code `cloud` once the probe below is
-done, then Gemini CLI. Cowork `local` is nearly free after Claude Code
-`local`; Cowork `cloud` waits on the same probe.
+The order first recommended was Claude Code `local`, the ChatGPT
+`export` method, Codex `local` and `cloud`, Claude Code `cloud` once the
+probe below is done, then Gemini CLI. The first three are built, and
+Cowork tasks run in the cloud with them. Left, in that order: Codex
+`cloud`, Claude Code `cloud`, Gemini CLI, and Cowork `local` once there
+is a local task to measure.
 
 ## What every one of these has in common
 
@@ -61,8 +64,7 @@ Two consequences: the render step must fold these rather than print
 them (chat-common's `<details>` for a run of tool steps already does
 this), and it is worth deciding up front whether a tool-result body
 over some threshold goes to the blob CAS rather than the JSONB
-payload. `docs/dev/plans/multimodal_retrieval.md` §4 already counts the
-same text stored five times; this source would make that worse.
+payload.
 
 **Transcripts are full of secrets.** A tool result can contain the
 output of `env`, a pasted API key, the contents of `.env`. The
@@ -70,7 +72,7 @@ Compliance API strips nothing either and says so. Datalib's rule is to
 store the record as the source wrote it, so nothing here changes that —
 but the render step should not put those bytes into `grid_rows.text`
 verbatim, and the source needs a sentence in its INGEST.md saying so.
-Read `docs/dev/plans/data_lib_as_a_library/data_handling_practices.md`
+Read `docs/dev/data_architecture_parse_and_render.md` §4
 before designing the row.
 
 **Identity is mostly easy.** Every one of these tools mints a UUID per
@@ -211,48 +213,76 @@ up themselves; it is listed here so nobody rediscovers it.
 
 ## Cowork
 
-**Desktop Cowork is local.** Anthropic's own data-storage page
-documents `~/Library/Application Support/Claude/local-agent-mode-sessions/<account>/<org>/`
-holding, per session, a `local_<id>.json` state file, a working
-directory with `uploads/` and `outputs/`, an HMAC-chained
-`audit.jsonl`, and the transcript itself in the same JSONL format as
-Claude Code (`<session>/.claude/projects/-sessions-<process>/<cliSessionId>.jsonl`
-by one third-party measurement). This machine has never run a local
-Cowork session — the directory holds only skill scaffolding — so none
-of that is measured here. The directory is mid-rename to
-`claude-code-sessions/` upstream and both names can coexist. Once
-Claude Code `local` exists, Cowork `local` is the same parser over a
-second root plus the `local_*.json` metadata.
+A Cowork task runs either on the computer, in a VM the desktop app
+starts, or in Anthropic's cloud. Which one is the plan's call, not the
+person's (Anthropic's help pages, read 2026-11-16): on Pro, Max and
+Ultra every task started since 2026-10-06 runs in the cloud and the
+"Only on your computer" setting is gone; on Team an owner's "Run
+Cowork in the cloud" switch is on by default; on Enterprise it is off
+by default. Since the same releases a task has no tab of its own: chat
+and Cowork share one home screen and one Recents list.
 
-**Web and mobile Cowork is cloud-only and its consumer route is
-unknown.** Its sessions carry `cse_` ids — the same prefix as Claude
-Code cloud sessions, which suggests one backing service — and the
-Compliance API is the only documented reader. Whether
-`/v1/code/sessions` lists them, or claude.ai's frontend calls a
-different endpoint, is the open question; a logged-in browser's
-network log on claude.ai answers it in a minute. (This session's
-Chrome extension was not connected, and claude.ai's API was returning
-Cloudflare challenges to the CLI path.)
+**A task run in the cloud: built.** The `claude` source's `api` method
+reads both ways claude.ai stores one, a conversation (named by its
+`workspace_session_id`) or a session only, listed with
+`GET claude.ai/v1/code/sessions?tags=cowork-remote` (#1779, #1785,
+#1954). `claude/INGEST.md` §"Cowork tasks" is the reference for the
+routes, the headers, the tables and the dedupe; what decides which way
+a task is stored is still not known. Measured 2026-11-16 and written
+down nowhere else:
+
+- A conversation that is a task also says `workspace_upgraded: true`
+  in its detail; 3 of one account's 72 conversations had a
+  `workspace_session_id`, the oldest from 2026-10-06.
+- The session says `environment_kind: "ccs"`, tags
+  `product:cowork-remote`, and keeps the folders picked in
+  `client_metadata.remote_cowork.userSelectedFolders`. Each event wraps
+  (`event_id`, `sequence_num`, `created_at`, …) a `payload` in Claude
+  Code's stream-json shape: `system:init`, `user`, `assistant` (with
+  `uuid`, `session_id`, `message.content`), `control_request`,
+  `control_response`, `result:success`. That is close to the local
+  JSONL the `claude_code` renderer reads but not the same lines (no
+  `parentUuid`, `cwd` or `version` per record).
+- `GET /v1/code/sessions` did not list the task that had become a
+  conversation: it listed 149 sessions, all `bridge` (the desktop app's
+  Code tab under Remote Control) or `anthropic_cloud`, under every
+  filter tried (`exclude_tags=-`, `include_archived=true`,
+  `tags=cowork-remote`).
+- On the computer a cloud task left one file,
+  `local-agent-mode-sessions/<account>/<org>/remote-session-spaces.json`
+  (`{"entries": [{"sessionId", "folders": [...]}]}`), mapping the
+  session to the folder it was given, and no transcript. The file the
+  task made landed in that folder; the VM's disk images under
+  `vm_bundles/claudevm.bundle/` were written during the run and were
+  not opened.
+
+**A task run on the computer** is documented by Anthropic at
+`~/Library/Application Support/Claude/local-agent-mode-sessions/<account>/<org>/`:
+per session a `local_<id>.json` state file, a working directory with
+`uploads/` and `outputs/`, an HMAC-chained `audit.jsonl`, and the
+transcript in Claude Code's JSONL format
+(`<session>/.claude/projects/-sessions-<process>/<cliSessionId>.jsonl`
+by one third-party measurement). This machine has none to measure.
+`claude-code-sessions/` beside it holds the desktop app's Code tab
+state (`local_<id>.json` naming a `cliSessionId`), whose transcripts
+are under `~/.claude/projects` and are the `claude_code` source's
+already. The `claude_code` reader takes every `.jsonl` under its
+`path` at any depth, so a second `claude_code` group pointed at
+`local-agent-mode-sessions` may read these as they are; Cowork's own
+title, in `local_<id>.json`, would be lost.
 
 The consumer data export (Settings → Privacy) is documented as
-"conversation data and user data"; there is no evidence it includes
-Code or Cowork sessions.
+"conversation data and user data"; whether it carries the
+`workspace_session_id` field is not checked. The help pages also name
+a per-task "Download task data" and an "Export your Cowork data" on
+the desktop home; neither is examined.
 
 ## OpenAI
 
-### ChatGPT `export` — the cheap one
+### ChatGPT `export` — built
 
-The `chatgpt` type has only an `api` method. The data-export zip
-(Settings → Data controls → Export) is `conversations.json` (or
-`conversations-000.json, …` when large), plus `user.json`,
-`message_feedback.json`, `shared_conversations.json`, `chat.html`, and
-the attachment files. Each conversation is the same `mapping` tree
-(parent/child nodes, one per edit or regenerate) the `api` method gets
-from `/backend-api/conversation/{id}`, so the renderer needs nothing
-new; the ingest is a file walk into the same raw store. Copy the
-`claude` source's `export` pattern including its prune-to-snapshot
-rule and its one-way-door hazard (INGEST.md there, §"The hazard").
-Attachment files in the zip go to the CAS.
+Built in #1328, with an export beside the API in #1359 and #1380 and
+the wizard in #1392; `chatgpt/INGEST.md` is the reference.
 
 ### Codex CLI `local` — *measured*
 
@@ -333,13 +363,12 @@ published schema. Skip.
 
 ## Decided (2026-09-16): three types over one engine
 
-Local ingestion for all three is being built, Claude Code first
-(**built**), Codex second (**built**, 2026-09-22), Gemini CLI next. The
-type question was settled against the `email` precedent
-(`docs/dev/email_download_modes.md` §1–2): transports share a type only
-when the same thing ingested two ways **dedupes** — `email_id` is the
-`Message-ID` in every mode. A Claude Code session, a Codex session and a
-Gemini CLI session are never the same thing, so they are three types;
+The type question was settled against the `email` precedent
+(`datalib/backend/etl/providers/email/DOWNLOAD_MODES.md` §1–2):
+transports share a type only when the same thing ingested two ways
+**dedupes** — `email_id` is the `Message-ID` in every mode. A Claude
+Code session, a Codex session and a Gemini CLI session are never the
+same thing, so they are three types;
 Claude Code and `claude` (claude.ai chats) never overlap either, so
 Claude Code is not a third table on `claude`. What the three share is
 machinery, on the `sqlite_mirror` / `timeseries_render` precedent:
@@ -348,30 +377,24 @@ machinery, on the `sqlite_mirror` / `timeseries_render` precedent:
   sets, each with its own raw schema (we store what the tool wrote),
   `SourceType` and `Provider` variants, Manage-screen row and wizard
   entry. The local method is `[steps.params.sessions]` with a `path`
-  that defaults to the tool's standard store, so the table can be
-  empty the way `[steps.params.gmail]` is. A `cloud` table joins
+  that defaults to the tool's standard store. A `cloud` table joins
   `claude_code` and `codex` later, sharing each type's store and
-  renderer, exactly as `claude`'s `api` and `export` do.
-- one shared ingest engine for JSONL session trees. Claude Code's
-  ingest turned out to be `fsscan` + `file_checkpoint` + a parser
-  (`ingest/mod.rs` is ~200 lines, and a changed file is simply
-  re-read whole — doltlite's content addressing makes the unchanged
-  rows free, so the byte-offset cursor was not needed). Codex's is the
-  same ~200 lines with a different parser and two scan roots; the
-  shape has now repeated and the engine is there to pull out, though
-  what it would save is the `RawDb` boilerplate and the scan loop,
-  not the parsers. Gemini CLI — whole-file JSON — uses the same hash
-  cursor either way.
-- one shared render crate over a normalized turn model: `tool_use` /
-  `tool_result` runs folded into chat-common's `<details>`, one `h2`
-  per human turn, subagent transcripts as separate documents joined by
-  an edge.
+  renderer, exactly as `claude`'s `api` and `export` do. `claude_code`
+  and `codex` are built; `gemini_cli` is not.
+- **Built (#802):** one shared ingest engine for JSONL session trees
+  (`datalib/backend/etl/agent_sessions/`) and one shared render crate
+  (`etl/agent_sessions_render/`), which `claude_code` and `codex` both
+  use. A changed file is re-read whole; doltlite's content addressing
+  makes the unchanged rows free, so the byte-offset cursor sketched
+  above was never needed. Gemini CLI, whole-file JSON, would use the
+  same changed-file check.
 
 Still open: the tool-result size above which a body goes to the CAS
-rather than the payload; and Cowork desktop, which is the Claude Code
-JSONL under a second root and could be a second `claude_code` group
-today, but names a product a person recognizes — decide when there is a
-local Cowork session to measure.
+rather than the payload (the render already cuts a long one at
+`max_tool_result_bytes`, `claude_code/INGEST.md`); and Cowork desktop,
+which is the Claude Code JSONL under a second root and could be a
+second `claude_code` group today, but names a product a person
+recognizes — decide when there is a local Cowork session to measure.
 
 ## Sources
 

@@ -8,8 +8,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::{self, StoreKind};
 use datalib_etl_time_series::{index, store, Summary};
-use datalib_schema::problems::{Severity, METRIC};
-use datalib_time_series_schema::TimeSeries;
+use datalib_schema::problems::{metric_label, Severity, METRIC};
+use datalib_time_series_schema::{TimeSeries, Unreadable};
 
 use crate::events::{Emitter, OutputClaim};
 use crate::source::StepEnv;
@@ -23,9 +23,6 @@ pub fn index_rel() -> String {
         datalib_core::layout::TIME_SERIES_INDEX_DIR
     )
 }
-
-/// A record that could not be read, and why.
-type Unreadable = (String, String);
 
 /// Every time series a source's raw store holds, read at its head, and
 /// each record that could not be read. An arm here is a type
@@ -59,24 +56,29 @@ fn read(
 pub async fn run_render(
     env: &StepEnv,
     data_root: &Path,
+    now: &str,
     emitter: &Emitter,
 ) -> Result<Vec<OutputClaim>> {
     let source_type = SourceType::parse(env.source_type()?)
         .with_context(|| format!("unknown source type {:?}", env.group_type))?;
-    let raw = data_root.join(env.raw_store_rel());
+    let raw = data_root.join(env.raw_store_rel()?);
     let (wanted, unreadable) = read(source_type, &raw, &env.group)?;
     // A file that could not be read costs its own time series and
-    // nothing else; the Manage row counts it as a warning.
-    for (record, why) in &unreadable {
-        tracing::warn!(record = %record, error = %why, "a source file held no readable time series");
-    }
+    // nothing else; it is a warning row in this step's own store, where
+    // the Manage row counts it (`datalib_step_problems::of_step`).
+    let problems = datalib_etl_time_series::unreadable_problems(&env.group, &unreadable);
     let progress = emitter.progress();
-    for (severity, n) in [(Severity::Error, 0), (Severity::Warning, unreadable.len())] {
-        progress.metric(METRIC, &[severity.metric_label()], n as i64);
+    for (severity, n) in [(Severity::Error, 0), (Severity::Warning, problems.len())] {
+        progress.metric(METRIC, &[metric_label(severity)], n as i64);
     }
     let db = datalib_etl::layout::render_time_series_db(data_root, &env.group);
     let pool = store::open(&db, StoreKind::TimeSeries).await?;
-    let written = datalib_etl_time_series::apply(&pool, &wanted, &env.group).await;
+    let written = async {
+        let written = datalib_etl_time_series::apply(&pool, &wanted, &env.group).await?;
+        datalib_step_problems::replace(&pool, problems, &datalib_time::split_stamp(now)).await?;
+        Ok(written)
+    }
+    .await;
     let claim = seal(pool, written, "render_time_series", emitter).await?;
     Ok(vec![OutputClaim {
         path: env.step.clone(),
@@ -89,7 +91,7 @@ pub async fn run_index(
     data_root: &Path,
     emitter: &Emitter,
 ) -> Result<Vec<OutputClaim>> {
-    let sources = crate::qmd_index::groups_from_inputs(&env.inputs);
+    let sources = crate::index_steps::groups_from_inputs(&env.inputs);
     let mut stores = Vec::with_capacity(sources.len());
     for source in &sources {
         let db = datalib_etl::layout::render_time_series_db(data_root, source);
@@ -101,7 +103,7 @@ pub async fn run_index(
             .collect::<Vec<_>>()
             .join("/");
         let reader = if db.exists() {
-            doltlite_raw::open_reader(&db, None)
+            store::open_reader(&db, None, StoreKind::TimeSeries)
                 .await
                 .with_context(|| format!("read {source}'s time series"))?
         } else {
@@ -209,8 +211,6 @@ async fn seal(
 
 #[cfg(test)]
 mod tests {
-    use strum::VariantArray;
-
     use super::*;
 
     /// The index step reads each source's store where its render step
@@ -247,8 +247,7 @@ mod tests {
             step: index_rel(),
             group: datalib_core::layout::UNIFIED_TIME_SERIES_INDEX_DIR.into(),
             group_type: None,
-            source_group: None,
-            source_group_type: None,
+            diff_source_type: None,
             function: crate::function::Function::TimeSeriesIndex,
             inputs: vec![
                 "riker/render_time_series".into(),
@@ -279,17 +278,115 @@ mod tests {
         index.close().await;
     }
 
-    /// The config side adds `render_time_series` steps for the types its
-    /// own list names; this binary must agree on which those are.
-    #[test]
-    fn the_config_and_this_binary_agree_on_which_types_have_time_series() {
-        for &t in SourceType::VARIANTS {
-            assert_eq!(
-                t.renders_time_series(),
-                datalib_dag::config::TIME_SERIES_SOURCE_TYPES.contains(&t.as_str()),
-                "{}",
-                t.as_str()
-            );
-        }
+    /// A source file whose time series could not be read is a warning row
+    /// in the step's own store, where a reader finds it as the step's
+    /// (`datalib_step_problems::of_step`). The `unified_grid_and_search_index`
+    /// step copies it into the grid's list of every step's problems, and
+    /// not into its own.
+    /// The TNG account's ride holds no FIT file the reader can parse.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unreadable_file_is_a_warning_row_of_the_steps_own() {
+        use datalib_etl::progress::Progress;
+        use datalib_etl_garmin::ingest::{db_path_for, fetch, FetchOptions, RawDb};
+        use datalib_etl_web::synthesize::Synthesizer;
+
+        const NOW: &str = "2369-04-15T09:00:00+02:00";
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let spec = runfiles::Runfiles::create()
+            .unwrap()
+            .rlocation(
+                "_main/datalib/backend/etl/providers/garmin/tests/fixtures/garmin_tng/tng.json",
+            )
+            .unwrap();
+        let playback = root.join("playback");
+        datalib_etl_garmin::synthesize::GarminSynth::new(spec)
+            .synthesize(&playback)
+            .unwrap();
+        let db = RawDb::open(&db_path_for(&root.join("riker/ingest")))
+            .await
+            .unwrap();
+        let download = fetch(FetchOptions {
+            db: db.clone(),
+            latchkey: Default::default(),
+            api: datalib_etl_garmin_config::GarminApi {
+                since: Some("2369-04-01".into()),
+                ..Default::default()
+            },
+            today: datalib_etl_garmin::ingest::date("2369-04-15").unwrap(),
+            progress: Progress::noop(),
+            control: Default::default(),
+            sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
+        });
+        datalib_etl_web::playback::scope(&playback, download)
+            .await
+            .unwrap();
+        doltlite_raw::commit_run(db.pool(), "test ingest")
+            .await
+            .unwrap();
+        db.close().await;
+
+        let render = StepEnv {
+            step: "riker/render_time_series".into(),
+            group: "riker".into(),
+            group_type: Some("garmin".into()),
+            diff_source_type: None,
+            function: crate::function::Function::RenderTimeSeries,
+            inputs: vec!["riker/ingest".into()],
+        };
+        run_render(&render, root, NOW, &Emitter::new("test".into()))
+            .await
+            .unwrap();
+        let read = datalib_step_problems::of_step(root, "riker/render_time_series").await;
+        assert!(read.unread.is_empty(), "{:?}", read.unread);
+        let rows: Vec<(&str, &str, &str, &str)> = read
+            .rows
+            .iter()
+            .map(|kept| &kept.row)
+            .map(|r| {
+                (
+                    r.source_id.as_str(),
+                    r.stage.as_str(),
+                    r.severity.as_str(),
+                    r.scope_key.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(rows, [("riker", "time_series", "warning", "17010414002")]);
+
+        crate::unified_grid_and_search_index::run(
+            root,
+            &StepEnv {
+                step: crate::unified_grid_and_search_index::out_rel(),
+                group: datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR.into(),
+                group_type: None,
+                diff_source_type: None,
+                function: crate::function::Function::UnifiedGridAndSearchIndex,
+                inputs: vec!["riker/render_time_series".into()],
+            },
+            &crate::unified_grid_and_search_index::Params::default(),
+            Some(NOW),
+            &Emitter::new("test".into()),
+            &datalib_etl::stop::StopFlag::new(),
+        )
+        .await
+        .unwrap();
+        let index =
+            datalib_step_problems::of_step(root, &crate::unified_grid_and_search_index::out_rel())
+                .await;
+        assert!(index.rows.is_empty(), "the index took {:?}", index.rows);
+        let pool = datalib_pin::open_reader(&datalib_core::layout::grid_index_db(root))
+            .await
+            .unwrap();
+        let copied: Vec<(String, String)> = datalib_sql::test_sql!(
+            "SELECT group_id, scope_key FROM step_problems ORDER BY problem_uuid"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        assert_eq!(copied, [("riker".to_string(), "17010414002".to_string())]);
     }
 }

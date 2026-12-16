@@ -1,34 +1,25 @@
-//! Prototype DAG runner for the pipeline architecture described in
-//! `dag-runner.md` (+ addendum). An in-process (optionally
-//! local-subprocess) scheduler over disk artifacts — no cluster, no
-//! scheduler service.
+//! The runner behind `datalib-pipeline`: it runs a config's steps as
+//! subprocesses, in the order their `inputs` ask for, and reruns a step
+//! when something it reads moved. It names no step program (README.md).
 
-pub mod artifact;
-pub mod cli;
-pub mod config;
-pub mod config_array;
-pub mod config_lex;
-pub mod config_order;
-pub mod diagnostics;
-pub mod disk_space;
+pub mod check;
 pub mod events;
-pub mod graph;
-pub mod lock;
-pub mod memory;
-pub mod run_state;
+pub mod heavy_statements;
+mod memory;
+pub mod needed_files;
+mod network_attempts;
+mod problems_relay;
 pub mod runs_sink;
 pub mod scheduler;
-pub mod starter;
+pub mod slow_statements;
 pub mod step;
 pub mod subprocess;
 pub mod supervisor;
 pub mod version;
-pub mod written;
 
-pub use artifact::ArtifactPath;
-pub use diagnostics::{Diagnostic, EntryKind, EntryRef, Severity};
+use datalib_step_graph::ArtifactPath;
 pub use events::{Event, EventSink, NdjsonSink, StepProgress};
-pub use graph::Graph;
-pub use run_state::RunState;
-pub use scheduler::{RunReport, Runner, StepReport, StepStatus};
+/// The graph of steps as the runner runs them.
+pub type Graph = datalib_step_graph::Graph<StepRun>;
+pub use scheduler::Runner;
 pub use step::{ArtifactState, FailureKind, StepCtx, StepError, StepOutcome, StepRun, StepSpec};

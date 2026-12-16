@@ -3,12 +3,11 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use datalib_sql::sql;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 /// The component module, baked in at compile time so the binary is the
 /// only artifact that has to ship.
@@ -45,7 +44,7 @@ pub fn write_frontend(dir: &Path, params: &serde_json::Value) -> Result<()> {
     // The component's own bytes name it. Every instance computes the
     // same digest, so two namespaces holding this component resolve to
     // one `/modules/<hash>` URL and the browser evaluates it once.
-    let hash = sha256_hex(COMPONENT_JS.as_bytes());
+    let hash = blake3_hex(COMPONENT_JS.as_bytes());
     let js = dir.join(format!("{hash}.js"));
     if !js.exists() {
         datalib_runtime::atomic::write(&js, COMPONENT_JS.as_bytes())
@@ -74,15 +73,8 @@ fn str_param(params: &serde_json::Value, key: &str) -> Option<String> {
     params.get(key).and_then(|v| v.as_str()).map(str::to_string)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let d = h.finalize();
-    let mut s = String::with_capacity(64);
-    for b in d.iter() {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
+fn blake3_hex(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
 }
 
 // The data
@@ -120,8 +112,8 @@ struct ChannelResponse {
 #[derive(Serialize)]
 struct Thread {
     /// The document holding the whole conversation —
-    /// `documentView("<markdown_uuid>")`.
-    markdown_uuid: String,
+    /// `documentView("<document_uuid>")`.
+    document_uuid: String,
     /// Who wrote the opening message, when, and what it said.
     author: String,
     created_at: String,
@@ -140,14 +132,14 @@ struct ThreadData {
     author: String,
     text: String,
     when_raw: String,
-    when: Option<chrono::DateTime<chrono::Utc>>,
+    when: Option<jiff::Timestamp>,
     messages: usize,
 }
 
-fn when_key(created_at: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::parse_from_rfc3339(created_at)
+fn when_key(created_at: &str) -> Option<jiff::Timestamp> {
+    datalib_time::parse_strict(created_at)
         .ok()
-        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .map(|t| t.timestamp())
 }
 
 type Channels = BTreeMap<String, BTreeMap<String, ThreadData>>;
@@ -156,10 +148,11 @@ fn scan(tree: &Path) -> (Channels, Vec<String>) {
     let mut by_channel: Channels = BTreeMap::new();
     let mut warnings: Vec<String> = Vec::new();
 
-    // One query: the renderer writes its rows into the source's
-    // `indexed_markdown.doltlite_db`, so the six columns this card needs
-    // are a `SELECT`. A message's `preview` is already one line and
-    // capped, which is what a thread's label wants.
+    // One query: the renderer writes its rows and its nodes into the
+    // source's `indexed_markdown.doltlite_db`, so each row's thread and
+    // the channel above the thread are a `SELECT`. A message's `preview`
+    // is already one line and capped, which is what a thread's label
+    // wants.
     let store_path = datalib_etl_render::indexed_markdown::path_for(tree);
     if !store_path.is_file() {
         // No store: either nothing has rendered yet (the card shows its
@@ -225,12 +218,16 @@ fn read_rows(
             return Ok(Vec::new());
         };
         let pool = reader.pool();
-        let rows = sqlx::query(
-            "SELECT channel, markdown_uuid, message_index, \
-                        IFNULL(created_at, ''), IFNULL(author, ''), preview \
-                 FROM grid_rows \
-                 WHERE channel IS NOT NULL AND markdown_uuid IS NOT NULL",
+        let rows = sql!(
+            "applets.slack.list_message_rows",
+            "SELECT c.name, g.document_uuid, g.message_index, \
+                        IFNULL(g.created_at, ''), IFNULL(g.author, ''), g.preview \
+                 FROM datalib_nodes g \
+                 JOIN datalib_nodes d ON d.uuid = g.document_uuid \
+                 JOIN datalib_nodes c ON c.uuid = d.parent_uuid \
+                 WHERE c.search_key = 'channel' AND c.name IS NOT NULL"
         )
+        .query()
         .fetch_all(pool)
         .await?;
         let out = rows
@@ -275,7 +272,7 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
         .map(|m| {
             m.iter()
                 .map(|(md, t)| Thread {
-                    markdown_uuid: md.clone(),
+                    document_uuid: md.clone(),
                     author: t.author.clone(),
                     created_at: t.when_raw.clone(),
                     text: t.text.clone(),
@@ -287,11 +284,11 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
         .unwrap_or_default();
     // Oldest first, the way a channel reads. Ties break on the uuid so
     // the order is identical on every request over unchanged data (the
-    // directory walk itself is unordered).
+    // query that reads the rows has no `ORDER BY`).
     threads.sort_by(|a, b| {
         when_key(&a.created_at)
             .cmp(&when_key(&b.created_at))
-            .then_with(|| a.markdown_uuid.cmp(&b.markdown_uuid))
+            .then_with(|| a.document_uuid.cmp(&b.document_uuid))
     });
     ChannelResponse {
         channel: channel.to_string(),
@@ -302,7 +299,7 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
 
 // Serve mode
 
-pub fn serve(port: u16, params: &serde_json::Value) -> Result<()> {
+pub fn serve(socket: std::path::PathBuf, params: &serde_json::Value) -> Result<()> {
     let tree = str_param(params, "tree")
         .context("params.tree is required: which render_markdown tree this instance reads")?;
     let workspace = str_param(params, "workspace")
@@ -312,17 +309,12 @@ pub fn serve(port: u16, params: &serde_json::Value) -> Result<()> {
         .unwrap_or_else(|| "slack".to_string());
     let tree_path = std::path::PathBuf::from(&tree);
 
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .with_context(|| format!("bind 127.0.0.1:{port}"))?;
-    // `port` may be 0 ("any"), so the bound one is the listener's.
-    let bound = listener
-        .local_addr()
-        .context("read the bound address")?
-        .port();
-    let gate = crate::gate::Gate::from_env(bound)?;
-    tracing::info!(port = bound, tree = %tree, "listening");
-    // Written and bound, in that order — now the gateway may look.
-    crate::announce_port(bound);
+    let listener = std::os::unix::net::UnixListener::bind(&socket)
+        .with_context(|| format!("listen on {}", socket.display()))?;
+    let gate = crate::gate::Gate::from_env()?;
+    tracing::info!(socket = %socket.display(), tree = %tree, "listening");
+    // Written and listening, in that order — now the gateway may look.
+    crate::print_ready();
 
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -334,7 +326,7 @@ pub fn serve(port: u16, params: &serde_json::Value) -> Result<()> {
 }
 
 fn handle(
-    mut stream: TcpStream,
+    mut stream: std::os::unix::net::UnixStream,
     tree: &Path,
     workspace: &str,
     gate: &crate::gate::Gate,
@@ -353,41 +345,13 @@ fn handle(
     };
     let header = |name: &str| header_value(&head, name);
 
-    let (status, body) = if !gate.admits(header("host"), header(crate::gate::SECRET_HEADER)) {
-        (
-            401,
-            r#"{"error":"this port answers only to the datalib gateway"}"#.to_string(),
-        )
+    let (status, body, rows_read) = if !gate.admits(header(crate::gate::SECRET_HEADER)) {
+        (401, crate::gate::REFUSAL.to_string(), None)
     } else {
-        match path {
-            // Level 1.
-            "/channels" => {
-                let resp = channels_response(tree, workspace);
-                warn(&resp.warnings);
-                (200, serde_json::to_string(&resp)?)
-            }
-            // Level 2: one channel's threads, each with its opening
-            // message. Level 3 is the rendered document itself, which the
-            // card opens through `documentView` — no endpoint needed.
-            "/channel" => match query_param(query, "name") {
-                Some(channel) => {
-                    let resp = channel_response(tree, &channel);
-                    warn(&resp.warnings);
-                    (200, serde_json::to_string(&resp)?)
-                }
-                None => (
-                    400,
-                    serde_json::json!({ "error": "/channel needs ?name=<channel>" }).to_string(),
-                ),
-            },
-            // A readiness probe the gateway may use once it wants something
-            // stronger than "the port accepts".
-            "/health" => (200, r#"{"ok":true}"#.to_string()),
-            _ => (
-                404,
-                serde_json::json!({ "error": format!("no route {path}") }).to_string(),
-            ),
-        }
+        let (answer, rows_read) =
+            datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
+        let (status, body) = answer?;
+        (status, body, rows_read)
     };
 
     let reason = match status {
@@ -396,13 +360,56 @@ fn handle(
         401 => "Unauthorized",
         _ => "Not Found",
     };
+    let rows_read = rows_read
+        .map(|c| {
+            format!(
+                "{}: {}\r\n{}: {}\r\n",
+                datalib_sql_work::ROWS_READ_HEADER,
+                c.rows,
+                datalib_sql_work::SQL_WORK_HEADER,
+                datalib_sql_work::header_value(&c.statements)
+            )
+        })
+        .unwrap_or_default();
     let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{rows_read}Connection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(resp.as_bytes())?;
     stream.flush()?;
     Ok(())
+}
+
+fn answer(tree: &Path, workspace: &str, path: &str, query: &str) -> Result<(u16, String)> {
+    Ok(match path {
+        // Level 1.
+        "/channels" => {
+            let resp = channels_response(tree, workspace);
+            warn(&resp.warnings);
+            (200, serde_json::to_string(&resp)?)
+        }
+        // Level 2: one channel's threads, each with its opening
+        // message. Level 3 is the rendered document itself, which the
+        // card opens through `documentView` — no endpoint needed.
+        "/channel" => match query_param(query, "name") {
+            Some(channel) => {
+                let resp = channel_response(tree, &channel);
+                warn(&resp.warnings);
+                (200, serde_json::to_string(&resp)?)
+            }
+            None => (
+                400,
+                serde_json::json!({ "error": "/channel needs ?name=<channel>" }).to_string(),
+            ),
+        },
+        // A readiness probe the gateway may use once it wants something
+        // stronger than "the port accepts".
+        "/health" => (200, r#"{"ok":true}"#.to_string()),
+        _ => (
+            404,
+            serde_json::json!({ "error": format!("no route {path}") }).to_string(),
+        ),
+    })
 }
 
 /// One header's value out of a raw request head, by case-insensitive
@@ -468,35 +475,55 @@ mod tests {
     use super::*;
     use datalib_schema::providers::Provider;
 
-    fn put_thread(dir: &Path, md: &str, rows: Vec<datalib_schema::grid_rows::GridRow>) {
-        use datalib_etl_render::grid_index::RenderedMarkdown;
+    /// `rows` as the thread `md`, under the channel `channel` names.
+    fn put_thread(
+        dir: &Path,
+        md: &str,
+        channel: &str,
+        mut rows: Vec<datalib_schema::datalib_nodes::DatalibNode>,
+    ) {
+        use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
         use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
+        use datalib_schema::data_nodes::DataNodeRow;
+        use datalib_schema::kinds::{Kind, NodeKey};
 
-        let rows = rows
-            .into_iter()
-            .map(|mut r| {
-                r.qmd_path = Some(datalib_schema::grid_rows::doc_file_rel(md));
-                r
-            })
-            .collect();
-        let store = IndexedMarkdownStore::open(dir).unwrap();
+        let channel_uuid = format!("channel-{channel}");
+        let channel_node = DataNodeRow::new(
+            channel_uuid.as_str(),
+            "slack",
+            Kind::new("Slack Channel").found_by(NodeKey::Channel),
+        )
+        .named(Some(channel.to_string()));
+        let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
+        thread.parent_uuid = Some(channel_uuid);
+        for row in rows.iter_mut().filter(|row| row.uuid == md) {
+            row.set_node(&thread);
+        }
+        let store =
+            IndexedMarkdownStore::open(dir, datalib_schema::providers::Provider::Test).unwrap();
         store
-            .put_document(
-                dir,
-                &RenderedMarkdown {
-                    markdown_uuid: md.to_string(),
-                    source_id: "slack".into(),
-                    upstream_cursor: None,
-                    bucket_key: None,
-                    md_path: datalib_etl_render::grid_index::doc_md_path(dir, md),
-                    render_version: 1,
-                    rows,
-                    sections: Vec::new(),
-                    edges: Vec::new(),
-                    contacts: Vec::new(),
-                    problems: Vec::new(),
-                },
-            )
+            .put_nodes(&[
+                RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
+            ])
+            .unwrap();
+        store
+            .put_document(&RenderedDocument {
+                heading: None,
+                text_hash_blake3: None,
+                document_uuid: md.to_string(),
+                source_id: "slack".into(),
+                render_unit_key: None,
+                render_version: 1,
+                rows,
+                sections: Vec::new(),
+                front: Default::default(),
+                edges: Vec::new(),
+                contact: None,
+                filings: Vec::new(),
+                photos: Vec::new(),
+                images: Vec::new(),
+                problems: Vec::new(),
+            })
             .unwrap();
         // The applet reads at HEAD, as the render step leaves it.
         store.commit("test").unwrap();
@@ -504,28 +531,25 @@ mod tests {
     }
 
     fn write_thread(dir: &Path, md: &str, channel: &str, when: &str, msgs: &[(&str, &str)]) {
-        use datalib_schema::grid_rows::GridRow;
+        use datalib_schema::datalib_nodes::DatalibNode;
 
         let row = |uuid: &str, index: Option<i64>, author: &str, text: &str| {
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(uuid)
                 .provider(Provider::Slack)
                 .kind(if index.is_some() {
-                    "Slack Message"
+                    datalib_schema::kinds::Kind::new("Slack Message")
                 } else {
-                    "Slack Thread"
+                    datalib_schema::kinds::Kind::new("Slack Thread")
                 })
                 .source_label("Slack")
                 .is_document(index.is_none())
                 .item_count(Some(1))
-                .channel(Some(channel.to_string()))
                 .created_at(Some(when.to_string()))
                 .author((!author.is_empty()).then(|| author.to_string()))
                 .message_index(index)
-                .conversation_uuid(md)
-                .entire_chat(format!("/chat/{md}"))
-                .body(text)
-                .markdown_uuid(Some(md.to_string()))
+                .words(text)
+                .document_uuid(Some(md.to_string()))
                 .build()
                 .unwrap()
         };
@@ -535,7 +559,7 @@ mod tests {
             rows.push(row(&format!("{md}-m{i}"), Some(i as i64), author, text));
         }
 
-        put_thread(dir, md, rows);
+        put_thread(dir, md, channel, rows);
     }
 
     /// Like [`write_thread`], but the caller supplies each message's
@@ -543,44 +567,38 @@ mod tests {
     /// thread row the store requires is written first, stamped with the
     /// first message's time.
     fn write_thread_rows(dir: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str)]) {
-        use datalib_schema::grid_rows::GridRow;
+        use datalib_schema::datalib_nodes::DatalibNode;
 
-        let thread = GridRow::builder()
+        let thread = DatalibNode::builder()
             .uuid(md)
             .provider(Provider::Slack)
-            .kind("Slack Thread")
+            .kind(datalib_schema::kinds::Kind::new("Slack Thread"))
             .source_label("Slack")
             .is_document(true)
             .item_count(Some(msgs.len() as i64))
-            .channel(Some(channel.to_string()))
             .created_at(msgs.first().map(|m| m.3.to_string()))
-            .conversation_uuid(md)
-            .entire_chat(format!("/chat/{md}"))
-            .body("")
-            .markdown_uuid(Some(md.to_string()))
+            .words("")
+            .document_uuid(Some(md.to_string()))
             .build()
             .unwrap();
-        let rows: Vec<GridRow> = std::iter::once(thread)
+        let rows: Vec<DatalibNode> = std::iter::once(thread)
             .chain(msgs.iter().map(|(index, author, text, when)| {
-                GridRow::builder()
+                DatalibNode::builder()
                     .uuid(format!("{md}-m{index}"))
                     .provider(Provider::Slack)
-                    .kind("Slack Message")
+                    .kind(datalib_schema::kinds::Kind::new("Slack Message"))
                     .source_label("Slack")
-                    .channel(Some(channel.to_string()))
                     .created_at(Some((*when).to_string()))
                     .author(Some((*author).to_string()))
                     .message_index(Some(*index))
-                    .conversation_uuid(md)
-                    .entire_chat(format!("/chat/{md}"))
-                    .body(*text)
-                    .markdown_uuid(Some(md.to_string()))
+                    .words(*text)
+                    .document_uuid(Some(md.to_string()))
                     .build()
                     .unwrap()
             }))
             .collect();
 
-        put_thread(dir, md, rows);
+        put_thread(dir, md, channel, rows);
     }
 
     /// The namespace is read off the directory, and it lands in
@@ -599,7 +617,7 @@ mod tests {
         assert_eq!(meta["icon"], "slack");
         let hash = meta["component_hash"].as_str().unwrap();
         let body = std::fs::read(dir.join(format!("{hash}.js"))).unwrap();
-        assert_eq!(sha256_hex(&body), hash);
+        assert_eq!(blake3_hex(&body), hash);
     }
 
     /// Two instances write byte-identical component code — that is what
@@ -651,14 +669,14 @@ mod tests {
         write_thread(
             tmp.path(),
             "t1",
-            "#cat-qi",
+            "#ten-forward",
             "2026-07-01T00:00:00Z",
             &[("ann", "hello"), ("bob", "hi back")],
         );
         write_thread(
             tmp.path(),
             "t2",
-            "#cat-qi",
+            "#ten-forward",
             "2026-07-02T00:00:00Z",
             &[("cid", "joined")],
         );
@@ -672,7 +690,11 @@ mod tests {
 
         let resp = channels_response(tmp.path(), "ws");
         assert_eq!(resp.channels.len(), 2);
-        let cat = resp.channels.iter().find(|c| c.name == "#cat-qi").unwrap();
+        let cat = resp
+            .channels
+            .iter()
+            .find(|c| c.name == "#ten-forward")
+            .unwrap();
         assert_eq!(cat.threads, 2);
         assert_eq!(cat.messages, 3);
     }
@@ -705,7 +727,7 @@ mod tests {
         assert_eq!(resp.threads.len(), 2);
         // Oldest first, the way a channel reads.
         let first = &resp.threads[0];
-        assert_eq!(first.markdown_uuid, "t1");
+        assert_eq!(first.document_uuid, "t1");
         assert_eq!(first.author, "ann");
         assert_eq!(first.text, "the opening line");
         assert_eq!(first.replies, 2, "everything after the opening message");
@@ -746,8 +768,8 @@ mod tests {
         assert!(channel_response(tmp.path(), "#nope").threads.is_empty());
     }
 
-    /// Thread order must not depend on the directory walk, which is a
-    /// LIFO stack over unordered `read_dir`.
+    /// Thread order must not depend on the order the store returns rows
+    /// in: the query that reads them has no `ORDER BY`.
     #[tokio::test(flavor = "multi_thread")]
     async fn thread_order_is_stable_across_runs() {
         let mut seen = std::collections::HashSet::new();
@@ -759,7 +781,7 @@ mod tests {
             let order: Vec<String> = channel_response(tmp.path(), "#c")
                 .threads
                 .into_iter()
-                .map(|t| t.markdown_uuid)
+                .map(|t| t.document_uuid)
                 .collect();
             seen.insert(order);
         }
@@ -770,7 +792,10 @@ mod tests {
     /// delimiter, so the round trip has to survive encoding.
     #[test]
     fn channel_names_survive_the_query_string() {
-        assert_eq!(query_param("name=%23cat-qi", "name").unwrap(), "#cat-qi");
+        assert_eq!(
+            query_param("name=%23ten-forward", "name").unwrap(),
+            "#ten-forward"
+        );
         assert_eq!(query_param("x=1&name=%23a%20b", "name").unwrap(), "#a b");
         assert!(query_param("nope=1", "name").is_none());
     }
@@ -779,7 +804,7 @@ mod tests {
     /// told so rather than handed a short list that looks whole.
     #[tokio::test(flavor = "multi_thread")]
     async fn unreadable_input_is_reported_not_swallowed() {
-        // The store is one file now, so "unreadable input" is a store
+        // The store is one file, so "unreadable input" is a store
         // that will not open rather than one bad document among many.
         // The card must say the listing is empty *because something
         // broke* — an empty listing with no warning reads as

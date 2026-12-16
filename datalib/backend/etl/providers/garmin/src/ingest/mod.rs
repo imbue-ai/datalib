@@ -30,16 +30,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
-use chrono::{Duration, NaiveDate};
+use jiff::civil::Date;
+use jiff::{SignedDuration, ToSpan};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
-use tracing::{info, warn};
+use tracing::info;
 
 use datalib_etl::blob_cas::{blake3_hex, BlobCas, CasInsert};
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx, BulkUpsertable};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::download_problems::RunProblem;
+use datalib_etl::download_problems::SkippedRecord;
+use datalib_etl::expansion::Allowance;
 use datalib_etl::progress::Progress;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -50,12 +53,8 @@ use datalib_etl_web::owed::{self, BatchError, Fetcher, Listed, Loop, Outcome};
 
 use api::{Fetched, GarminClient, GarminError};
 pub use db::{db_path_for, RawDb};
-use db::{Enumerated, ACTIVITIES_SCOPE};
+use db::{Enumerated, ACTIVITIES_SCOPE, DEFAULT_SINCE};
 use schema_raw::*;
-
-/// Where the window starts when the config names no `since`: a year
-/// before the first run, kept here so later runs start there too.
-const DEFAULT_SINCE_SCOPE: &str = "garmin:default_since";
 
 /// A metric that fails this many days in a row is abandoned for the
 /// run: a dead endpoint should not cost a request per day of history.
@@ -72,8 +71,9 @@ pub const WEIGHT_CHUNK_DAYS: i64 = 90;
 pub const ACTIVITY_PAGE: usize = 100;
 /// `start`/`limit` page of the workout and goal listings.
 pub const ITEM_PAGE: usize = 100;
-/// Pages of a listing before the walk is declared runaway — and, since
-/// it never reached a short page, not an enumeration.
+/// The most pages one listing walk requests. A walk still on full pages
+/// after this many stops, and since it never reached a short page, the
+/// listing is not an enumeration.
 const MAX_LISTING_PAGES: usize = 2000;
 
 /// The whole-account listings, in the order they are walked. A paged
@@ -149,10 +149,12 @@ pub struct FetchOptions {
     pub api: GarminApi,
     /// The run's local calendar date: the last day every walk reaches,
     /// and the date every row this run fetches is stamped with.
-    pub today: NaiveDate,
+    pub today: Date,
     pub progress: Progress,
     pub control: DownloadControl,
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -210,27 +212,33 @@ struct Account {
     profile_pk: Option<String>,
 }
 
-pub fn date(s: &str) -> Result<NaiveDate> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").with_context(|| format!("date {s:?}"))
+pub fn date(s: &str) -> Result<Date> {
+    datalib_time::parse_day(s).with_context(|| format!("date {s:?}"))
 }
 
-fn ymd(d: NaiveDate) -> String {
-    d.format("%Y-%m-%d").to_string()
+pub const fn days(n: i64) -> SignedDuration {
+    SignedDuration::from_hours(24 * n)
+}
+
+fn days_or_max(n: i64) -> SignedDuration {
+    n.checked_mul(24)
+        .and_then(SignedDuration::try_from_hours)
+        .unwrap_or(SignedDuration::MAX)
 }
 
 /// The first day the walks cover: the configured `since`, else the
 /// default recorded by the first run, else a year before today. Taken
 /// afresh each run, a year before today would move a day a day.
-fn window_start(configured: Option<&str>, recorded: Option<&str>, today: NaiveDate) -> String {
+fn window_start(configured: Option<&str>, recorded: Option<&str>, today: Date) -> String {
     configured
         .or(recorded)
         .map(str::to_string)
-        .unwrap_or_else(|| ymd(today - Duration::days(DEFAULT_SINCE_DAYS)))
+        .unwrap_or_else(|| (today - days(DEFAULT_SINCE_DAYS)).to_string())
 }
 
 /// Today, or the configured `until` when it is earlier: a window that
 /// ends in the past stays that window, run after run.
-fn walk_end(today: NaiveDate, until: Option<&str>) -> Result<NaiveDate> {
+fn walk_end(today: Date, until: Option<&str>) -> Result<Date> {
     Ok(match until {
         Some(u) => date(u)?.min(today),
         None => today,
@@ -241,9 +249,8 @@ fn walk_end(today: NaiveDate, until: Option<&str>) -> Result<NaiveDate> {
 /// final: the watch syncs late and Garmin recomputes, so a day is asked
 /// for again until `refresh` days after it, and never settles while it
 /// is still that day.
-fn settles_on(day: NaiveDate, refresh: Duration) -> NaiveDate {
-    day.checked_add_signed(refresh.max(Duration::days(1)))
-        .unwrap_or(NaiveDate::MAX)
+fn settles_on(day: Date, refresh: SignedDuration) -> Date {
+    day.checked_add(refresh.max(days(1))).unwrap_or(Date::MAX)
 }
 
 /// The days of a window as the calendar lists them, oldest first, keyed
@@ -256,19 +263,19 @@ struct Calendar {
 }
 
 fn calendar(
-    since: NaiveDate,
-    end: NaiveDate,
-    today: NaiveDate,
-    refresh: Duration,
+    since: Date,
+    end: Date,
+    today: Date,
+    refresh: SignedDuration,
     id: impl Fn(&str) -> String,
 ) -> Calendar {
     let mut out = Calendar {
         settled: Vec::new(),
         unsettled: Vec::new(),
     };
-    for day in since.iter_days().take_while(|day| *day <= end) {
+    for day in since.series(1.day()).take_while(|day| *day <= end) {
         let settles = settles_on(day, refresh);
-        let listed = Listed::new(id(&ymd(day)), Some(ymd(settles.min(today))));
+        let listed = Listed::new(id(&day.to_string()), Some(settles.min(today).to_string()));
         if settles <= today {
             out.settled.push(listed);
         } else {
@@ -282,7 +289,7 @@ fn calendar(
 /// `held` does not cover, or the start of the refresh window when that is
 /// earlier. The listing takes a start and runs to the present, so one
 /// walk from there covers every gap above it too.
-fn listing_start(want: &Span, held: &[Span], refresh_from: NaiveDate) -> Result<NaiveDate> {
+fn listing_start(want: &Span, held: &[Span], refresh_from: Date) -> Result<Date> {
     let lowest_gap = coverage::gaps(want, held)
         .first()
         .map(|gap| date(&gap.lo))
@@ -295,7 +302,8 @@ fn listing_start(want: &Span, held: &[Span], refresh_from: NaiveDate) -> Result<
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         walk_account(opts, found)
     })
     .await
@@ -304,14 +312,14 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 async fn walk_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db;
     let api = opts.api;
-    let recorded_since = db.marker(DEFAULT_SINCE_SCOPE).await?;
+    let recorded_since = db.kept(DEFAULT_SINCE).await?;
     let since_str = window_start(api.since.as_deref(), recorded_since.as_deref(), opts.today);
     if api.since.is_none() && recorded_since.is_none() {
-        db.set_marker(DEFAULT_SINCE_SCOPE, &since_str).await?;
+        db.keep(DEFAULT_SINCE, &since_str).await?;
     }
     let since = date(&since_str)?;
     let end = walk_end(opts.today, api.until.as_deref())?;
-    let refresh = Duration::try_days(api.refresh_days()).unwrap_or(Duration::MAX);
+    let refresh = days_or_max(api.refresh_days());
     let client = GarminClient::new(opts.latchkey);
     let mut s = FetchSummary::default();
     let progress = &opts.progress;
@@ -321,13 +329,14 @@ async fn walk_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     // all share. The run still returns `Ok` after a failed phase: the
     // step driver commits and reports the store's problem counts only on
     // `Ok`, so `Err` here would hide the very rows that say what failed.
-    let (account, settings_failed) = fetch_account(&client, &db, &opts.control.stop).await?;
+    let (account, settings_failed) =
+        fetch_account(&client, &db, &opts.control.stop, found.now()).await?;
     if let Some(problem) = settings_failed {
         s.errors += 1;
         s.listings_failed += 1;
         found.push(problem);
     }
-    db.repair_shared_file_hashes(api.activity_files(), api.wellness_files())
+    db.repair_shared_file_hashes(api.activity_files(), api.wellness_files(), found.now())
         .await?;
     let walk = Walk {
         db: &db,
@@ -353,7 +362,7 @@ async fn walk_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             if walk.stopping() {
                 info!(event = "garmin_phase_skipped", phase = $name, "told to stop; leaving this phase for the next run");
             } else if let Err(e) = $fut.await {
-                if is_auth(&e) {
+                if ends_the_run(&e) {
                     return Err(e.context(concat!("garmin ", $name)));
                 }
                 let detail = format!("{e:#}");
@@ -383,11 +392,11 @@ struct Walk<'a> {
     client: &'a GarminClient,
     account: &'a Account,
     api: &'a GarminApi,
-    since: NaiveDate,
+    since: Date,
     /// The last day this run walks: today, or `until` when it is earlier.
-    end: NaiveDate,
-    today: NaiveDate,
-    refresh: Duration,
+    end: Date,
+    today: Date,
+    refresh: SignedDuration,
     sealer: Option<&'a Sealer>,
     progress: &'a Progress,
     stop: &'a StopFlag,
@@ -438,6 +447,7 @@ async fn fetch_account(
     client: &GarminClient,
     db: &RawDb,
     stop: &StopFlag,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<(Account, Option<RunProblem>)> {
     let profile = match client
         .get_json("/userprofile-service/socialProfile")
@@ -478,7 +488,7 @@ async fn fetch_account(
             display_name: Some(display_name.clone()),
         }),
         Ok(Fetched::Nothing) => {}
-        Err(e) if is_auth(&e) => return Err(e.context("garmin user-settings")),
+        Err(e) if ends_the_run(&e) => return Err(e.context("garmin user-settings")),
         Err(e) if stop.requested() => {
             info!(event = "garmin_user_settings_stopped", error = %format!("{e:#}"), "user-settings ended on the stop");
         }
@@ -486,7 +496,7 @@ async fn fetch_account(
             settings_failed = Some(RunProblem::listing("user_settings", format!("{e:#}")));
         }
     }
-    upsert(db, &rows).await?;
+    upsert(db, &rows, now).await?;
     Ok((
         Account {
             display_name,
@@ -496,13 +506,16 @@ async fn fetch_account(
     ))
 }
 
-async fn upsert<T: datalib_etl::bulk::BulkUpsertable>(db: &RawDb, rows: &[T]) -> Result<()> {
+async fn upsert<T: datalib_etl::bulk::BulkUpsertable>(
+    db: &RawDb,
+    rows: &[T],
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await?;
-    bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, rows, now).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -579,7 +592,7 @@ impl Walk<'_> {
         for listed in batch {
             let outcome = match request(listed.key.clone()).await {
                 Ok(outcome) => outcome,
-                Err(e) if is_auth(&e) => return Err(BatchError::Abort(e)),
+                Err(e) if ends_the_run(&e) => return Err(BatchError::Abort(e)),
                 Err(e) if self.stopping() => return Err(BatchError::Batch(e)),
                 Err(e) => Outcome::Failed(format!("{e:#}")),
             };
@@ -606,7 +619,7 @@ impl Walk<'_> {
     ) -> Result<std::result::Result<Vec<Value>, String>> {
         match self.client.get_json(path).await {
             Ok(fetched) => Ok(listing_array(fetched, wrapped)),
-            Err(e) if is_auth(&e) => Err(e),
+            Err(e) if ends_the_run(&e) => Err(e),
             Err(e) => Ok(Err(format!("{e:#}"))),
         }
     }
@@ -696,12 +709,10 @@ impl Walk<'_> {
             }
         };
         let mut rows = Vec::with_capacity(list.len());
+        let mut no_id = Vec::new();
         for d in &list {
             let Some(id) = id_of(d, &["deviceId", "unitId"]) else {
-                warn!(
-                    event = "garmin_device_without_id",
-                    "skipping a device with no deviceId"
-                );
+                no_id.push(listed_with_no_id(d, "a device"));
                 continue;
             };
             rows.push(DeviceRow {
@@ -712,8 +723,9 @@ impl Walk<'_> {
                 product_display_name: str_of(d, &["productDisplayName"]),
             });
         }
+        self.found.skipped("devices", no_id);
         let keep: HashSet<&str> = rows.iter().map(|r| r.id_and_payload.id.as_str()).collect();
-        upsert(self.db, &rows).await?;
+        upsert(self.db, &rows, self.found.now()).await?;
         self.db.prune_devices(&keep).await?;
         s.devices = rows.len();
         self.wrote(rows.len() as u64).await;
@@ -725,10 +737,10 @@ impl Walk<'_> {
     async fn daily(&self, s: &mut FetchSummary) -> Result<()> {
         let forgotten = self
             .db
-            .forget_daily_problems_outside(&ymd(self.since), &ymd(self.end))
+            .delete_daily_problems_outside(&self.since.to_string(), &self.end.to_string())
             .await?;
         if forgotten > 0 {
-            info!(event = "garmin_failed_days_forgotten", forgotten, since = %ymd(self.since), end = %ymd(self.end), "failed days outside the window no longer count as problems");
+            info!(event = "garmin_failed_days_forgotten", forgotten, since = %self.since, end = %self.end, "failed days outside the window no longer count as problems");
         }
         let mut walks = Vec::new();
         for metric in self.api.metrics() {
@@ -768,24 +780,22 @@ impl Walk<'_> {
     async fn weight(&self, s: &mut FetchSummary) -> Result<()> {
         let mut chunk_start = self.since;
         let mut seen: HashSet<String> = HashSet::new();
+        let mut no_id = Vec::new();
         let mut complete = true;
         while chunk_start <= self.end && !self.stopping() {
-            let chunk_end = (chunk_start + Duration::days(WEIGHT_CHUNK_DAYS - 1)).min(self.end);
-            let path = format!(
-                "/weight-service/weight/range/{}/{}?includeAll=true",
-                ymd(chunk_start),
-                ymd(chunk_end)
-            );
+            let chunk_end = (chunk_start + days(WEIGHT_CHUNK_DAYS - 1)).min(self.end);
+            let path =
+                format!("/weight-service/weight/range/{chunk_start}/{chunk_end}?includeAll=true");
             let listed = match self.client.get_json(&path).await {
                 Ok(Fetched::Some(v)) => match v["dailyWeightSummaries"].as_array() {
-                    Some(summaries) => Ok(weigh_in_rows(summaries)),
+                    Some(summaries) => Ok(weigh_in_rows(summaries, &mut no_id)),
                     None => {
                         let preview: String = v.to_string().chars().take(120).collect();
                         Err(format!("no dailyWeightSummaries array: {preview}"))
                     }
                 },
                 Ok(Fetched::Nothing) => Err(NOTHING.to_string()),
-                Err(e) if is_auth(&e) => return Err(e),
+                Err(e) if ends_the_run(&e) => return Err(e),
                 Err(e) => Err(format!("{e:#}")),
             };
             match listed {
@@ -794,26 +804,27 @@ impl Walk<'_> {
                         seen.insert(r.id_and_payload.id.clone());
                     }
                     s.weigh_ins += rows.len();
-                    upsert(self.db, &rows).await?;
+                    upsert(self.db, &rows, self.found.now()).await?;
                     self.wrote(rows.len() as u64).await;
                 }
                 Err(why) => {
                     complete = false;
-                    let why = format!("{}..{}: {why}", ymd(chunk_start), ymd(chunk_end));
+                    let why = format!("{chunk_start}..{chunk_end}: {why}");
                     self.listing_failed(s, "weight", &why);
                 }
             }
-            chunk_start = chunk_end + Duration::days(1);
+            chunk_start = chunk_end + days(1);
         }
         // A chunk that did not list leaves the window unenumerated: no
         // prune.
         if !complete || self.stopping() {
             return Ok(());
         }
+        self.found.skipped("weigh_ins", no_id);
         let keep: HashSet<&str> = seen.iter().map(String::as_str).collect();
         s.weigh_ins_pruned = self
             .db
-            .prune_weigh_ins(&ymd(self.since), &ymd(self.end), &keep)
+            .prune_weigh_ins(&self.since.to_string(), &self.end.to_string(), &keep)
             .await?;
         Ok(())
     }
@@ -821,14 +832,11 @@ impl Walk<'_> {
     // ── activities ───────────────────────────────────────────────────
 
     async fn activities(&self, s: &mut FetchSummary) -> Result<()> {
-        let want = Span::new(ymd(self.since), ymd(self.end));
+        let want = Span::new(self.since.to_string(), self.end.to_string());
         let held = coverage::held(self.db.pool(), ACTIVITIES_SCOPE).await?;
-        let refresh_from = self
-            .end
-            .checked_sub_signed(self.refresh)
-            .unwrap_or(NaiveDate::MIN);
+        let refresh_from = self.end.checked_sub(self.refresh).unwrap_or(Date::MIN);
         let start = listing_start(&want, &held, refresh_from)?;
-        let start_date = ymd(start);
+        let start_date = start.to_string();
         let Listing {
             rows: listed,
             incomplete,
@@ -849,8 +857,10 @@ impl Walk<'_> {
         s.activities_listed = listed.len();
 
         let mut rows = Vec::with_capacity(listed.len());
+        let mut no_id = Vec::new();
         for a in listed {
             let Some(id) = id_of(&a, &["activityId"]) else {
+                no_id.push(listed_with_no_id(&a, "an activity"));
                 continue;
             };
             let payload = a.to_string();
@@ -862,18 +872,23 @@ impl Walk<'_> {
                 id_and_payload: WirePayload { id, payload },
             });
         }
+        // A listing that began at a later date has no verdict on what came
+        // before it, so it clears nothing.
+        if incomplete.is_none() && (start == self.since || !no_id.is_empty()) {
+            self.found.skipped("activities", no_id);
+        }
         // A listing that reached its end names every activity from
         // `start` on, so one dated clearly inside it that it did not name
         // is gone upstream. A day of slack keeps the local/GMT boundary
         // out of it. One that stopped short still stores the pages it
         // got, and neither prunes nor counts as having looked.
         let enumerated = incomplete.is_none().then(|| Enumerated {
-            covered: Span::new(start_date.clone(), ymd(self.end)),
-            prune_from: format!("{} 00:00:00", ymd(start + Duration::days(1))),
+            covered: Span::new(start_date.clone(), self.end.to_string()),
+            prune_from: format!("{} 00:00:00", start + days(1)),
         });
         s.activities_pruned = self
             .db
-            .store_activity_listing(&rows, enumerated.as_ref())
+            .store_activity_listing(&rows, enumerated.as_ref(), self.found.now())
             .await?;
         self.wrote(rows.len() as u64).await;
         self.activity_details_and_files(s).await
@@ -966,7 +981,7 @@ impl Walk<'_> {
             let Some(first_page) = path(0) else {
                 // Not counted in `errors`: it is the account's shape, the
                 // same every run.
-                self.found.listing(
+                self.found.listing_cut_off(
                     kind.name,
                     "socialProfile carries no profileId, which the gear listing is keyed on",
                 );
@@ -998,13 +1013,10 @@ impl Walk<'_> {
                 self.listing_failed(s, kind.name, why);
             }
             let mut rows = Vec::with_capacity(list.len());
+            let mut no_id = Vec::new();
             for item in &list {
                 let Some(upstream_id) = id_of(item, kind.id_keys) else {
-                    warn!(
-                        event = "garmin_item_without_id",
-                        kind = kind.name,
-                        "skipping an item with no id"
-                    );
+                    no_id.push(listed_with_no_id(item, kind.name));
                     continue;
                 };
                 rows.push(ItemRow {
@@ -1017,9 +1029,10 @@ impl Walk<'_> {
                 });
             }
             let keep: HashSet<&str> = rows.iter().map(|r| r.id_and_payload.id.as_str()).collect();
-            upsert(self.db, &rows).await?;
+            upsert(self.db, &rows, self.found.now()).await?;
             s.items += rows.len();
             if incomplete.is_none() {
+                self.found.skipped(kind.name, no_id);
                 s.items_pruned += self.db.prune_items(kind.name, &keep).await?;
             }
             self.wrote(rows.len() as u64).await;
@@ -1148,8 +1161,12 @@ impl Fetcher<Option<Vec<u8>>> for Fits<'_> {
                 }
                 Err(e) => Outcome::Unusable(
                     None,
-                    datalib_problems::Reason::Undeserializable,
-                    format!("the download held no readable FIT file: {e:#}"),
+                    datalib_problems::Outcome::Dropped,
+                    vec![datalib_problems::Problem::explained(
+                        datalib_problems::Reason::Undeserializable,
+                        None,
+                        &format!("the download held no readable FIT file: {e:#}"),
+                    )],
                 ),
             })
         })
@@ -1165,8 +1182,8 @@ impl Fetcher<Option<Vec<u8>>> for Fits<'_> {
         store_edges(cas, FIT_CONTENT_TYPE, tx, batch, |file_ref, blake3| {
             ActivityFileRow {
                 id: file_ref.to_string(),
-                activity_id: file_owner(file_ref).to_string(),
-                file_kind: FILE_KIND_FIT.to_string(),
+                owner_id: file_owner(file_ref).to_string(),
+                name: FILE_KIND_FIT.to_string(),
                 blake3,
             }
         })
@@ -1217,8 +1234,8 @@ impl Fetcher<Option<Vec<u8>>> for Bundles<'_> {
         store_edges(cas, ZIP_CONTENT_TYPE, tx, batch, |file_ref, blake3| {
             WellnessFileRow {
                 id: file_ref.to_string(),
-                calendar_date: file_owner(file_ref).to_string(),
-                file_kind: FILE_KIND_WELLNESS_ZIP.to_string(),
+                owner_id: file_owner(file_ref).to_string(),
+                name: FILE_KIND_WELLNESS_ZIP.to_string(),
                 blake3,
             }
         })
@@ -1278,9 +1295,9 @@ async fn store_edges<R: BulkUpsertable + Sync>(
     bulk_upsert_entity_in_tx(tx, &rows).await
 }
 
-fn is_auth(e: &anyhow::Error) -> bool {
+fn ends_the_run(e: &anyhow::Error) -> bool {
     e.downcast_ref::<GarminError>()
-        .is_some_and(|g| matches!(g, GarminError::Auth(..)))
+        .is_some_and(GarminError::ends_the_run)
 }
 
 /// Garmin's "no data for that day" comes in several spellings.
@@ -1327,10 +1344,21 @@ pub fn daily_path(metric: &str, display_name: &str, d: &str) -> String {
     }
 }
 
+/// What became of a thing upstream listed with nothing to key it on.
+fn listed_with_no_id(listed: &Value, what: &str) -> SkippedRecord {
+    SkippedRecord {
+        entry: listed.to_string(),
+        problem: datalib_problems::Problem::record(
+            datalib_problems::Reason::NoIdentity,
+            &format!("{what} listed with no id, so it was not stored"),
+        ),
+    }
+}
+
 /// `dailyWeightSummaries[].allWeightMetrics[]` flattened, one row per
 /// weigh-in. The caller has already established that the summaries
 /// array is there: its absence is not an empty range.
-pub fn weigh_in_rows(summaries: &[Value]) -> Vec<WeighInRow> {
+pub fn weigh_in_rows(summaries: &[Value], no_id: &mut Vec<SkippedRecord>) -> Vec<WeighInRow> {
     let mut out = Vec::new();
     for summary in summaries {
         let Some(metrics) = summary["allWeightMetrics"].as_array() else {
@@ -1338,10 +1366,7 @@ pub fn weigh_in_rows(summaries: &[Value]) -> Vec<WeighInRow> {
         };
         for m in metrics {
             let Some(id) = id_of(m, &["samplePk"]) else {
-                warn!(
-                    event = "garmin_weigh_in_without_pk",
-                    "skipping a weigh-in with no samplePk"
-                );
+                no_id.push(listed_with_no_id(m, "a weigh-in"));
                 continue;
             };
             out.push(WeighInRow {
@@ -1359,12 +1384,20 @@ pub fn weigh_in_rows(summaries: &[Value]) -> Vec<WeighInRow> {
     out
 }
 
+/// Far more than a day's recording at one point a second.
+const LARGEST_FIT: u64 = 256 << 20;
+
 /// `/download-service/files/activity/<id>` is a zip holding one
 /// `<id>_ACTIVITY.fit`; the FIT file is what gets stored.
 pub fn fit_from_zip(bytes: &[u8]) -> Result<Vec<u8>> {
-    use std::io::Read;
+    fit_from_zip_up_to(bytes, LARGEST_FIT)
+}
+
+fn fit_from_zip_up_to(bytes: &[u8], largest: u64) -> Result<Vec<u8>> {
     let cursor = std::io::Cursor::new(bytes);
     let mut zip = zip::ZipArchive::new(cursor).context("activity download is not a zip")?;
+    let allowance = Allowance::for_archive(bytes.len() as u64, "the activity download");
+    allowance.spend_entries(zip.len() as u64)?;
     let mut names: BTreeMap<String, usize> = BTreeMap::new();
     for i in 0..zip.len() {
         let name = zip
@@ -1380,11 +1413,12 @@ pub fn fit_from_zip(bytes: &[u8]) -> Result<Vec<u8>> {
         .or_else(|| names.iter().next())
         .map(|(n, i)| (n.clone(), *i))
         .ok_or_else(|| anyhow!("activity zip is empty"))?;
-    let mut out = Vec::new();
-    zip.by_index(idx)
-        .with_context(|| format!("read {name} from activity zip"))?
-        .read_to_end(&mut out)?;
-    Ok(out)
+    let entry = zip
+        .by_index(idx)
+        .with_context(|| format!("read {name} from activity zip"))?;
+    allowance
+        .read_all(entry, largest)
+        .with_context(|| format!("read {name} from activity zip"))
 }
 
 #[cfg(test)]
@@ -1434,7 +1468,7 @@ mod tests {
     #[test]
     fn a_day_is_listed_at_the_date_it_is_final_from() {
         let d = |s| date(s).unwrap();
-        let week = Duration::days(7);
+        let week = days(7);
         let today = d("2369-04-15");
         let cal = calendar(
             d("2369-04-06"),
@@ -1459,7 +1493,7 @@ mod tests {
                 Listed::new("2369-04-10", Some("2369-04-15")),
             ]
         );
-        let same_day = calendar(today, today, today, Duration::zero(), str::to_string);
+        let same_day = calendar(today, today, today, SignedDuration::ZERO, str::to_string);
         assert!(same_day.settled.is_empty());
         assert_eq!(
             same_day.unsettled,
@@ -1480,14 +1514,11 @@ mod tests {
     #[test]
     fn a_refresh_window_past_the_end_of_the_calendar_never_settles() {
         let day = date("2369-04-01").unwrap();
-        for days in [99_999_999, i64::MAX] {
-            let refresh = Duration::try_days(days).unwrap_or(Duration::MAX);
-            assert_eq!(settles_on(day, refresh), NaiveDate::MAX, "{days}");
+        for n in [99_999_999, i64::MAX] {
+            let refresh = days_or_max(n);
+            assert_eq!(settles_on(day, refresh), Date::MAX, "{n}");
         }
-        assert_eq!(
-            settles_on(day, Duration::days(3)),
-            date("2369-04-04").unwrap()
-        );
+        assert_eq!(settles_on(day, days(3)), date("2369-04-04").unwrap());
     }
 
     /// The listing starts at the lowest date nobody has listed — a
@@ -1534,14 +1565,33 @@ mod tests {
                     {"samplePk": 1, "calendarDate": "2026-09-13", "weight": 80000, "timestampGMT": 1_757_700_000_000i64, "sourceType": "INDEX_SCALE"},
                     {"samplePk": 2, "calendarDate": "2026-09-13", "weight": 80100, "timestampGMT": 1_757_760_000_000i64, "sourceType": "MANUAL"}
                 ]},
-                {"summaryDate": "2026-09-14", "allWeightMetrics": []}
+                {"summaryDate": "2026-09-14", "allWeightMetrics": [{"weight": 79000}]}
             ]
         });
-        let rows = weigh_in_rows(v["dailyWeightSummaries"].as_array().unwrap());
+        let mut no_id = Vec::new();
+        let rows = weigh_in_rows(v["dailyWeightSummaries"].as_array().unwrap(), &mut no_id);
         assert_eq!(rows.len(), 2);
+        assert_eq!(no_id.len(), 1);
         assert_eq!(rows[0].id_and_payload.id, "1");
         assert_eq!(rows[1].weight_g, Some(80100.0));
         assert_eq!(rows[1].source_type.as_deref(), Some("MANUAL"));
+    }
+
+    #[test]
+    fn a_fit_past_the_limit_is_refused() {
+        use std::io::Write;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            w.start_file("123_ACTIVITY.fit", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(b".FIT-bytes").unwrap();
+            w.finish().unwrap();
+        }
+        let zip = buf.into_inner();
+        assert_eq!(fit_from_zip_up_to(&zip, 10).unwrap(), b".FIT-bytes");
+        let e = format!("{:#}", fit_from_zip_up_to(&zip, 9).unwrap_err());
+        assert!(e.contains("larger than 9 bytes"), "{e}");
     }
 
     #[test]

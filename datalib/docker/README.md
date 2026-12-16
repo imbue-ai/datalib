@@ -6,10 +6,14 @@ Source for the multi-arch image published to
 - **User walkthrough** (the demo, your own data, credentials):
   [`docs/user/docker.md`](/docs/user/docker.md). **What is in the
   image and how it is built:** [`docs/dev/docker.md`](/docs/dev/docker.md).
-- **CI publish path:** the `docker-publish` job in
+- **CI publish path:** the `docker-image` job in
   [`.github/workflows/release.yml`](../../.github/workflows/release.yml)
-  downloads the per-triple Linux tarballs from the just-created GitHub
-  Release and feeds them into the build context this directory expects.
+  takes the per-triple Linux tarballs from that run's artifacts and feeds
+  them into the build context this directory expects
+  (`scripts/release/stage_docker_context.sh`), and `docker-publish` tags
+  what it pushes. `docker-image-cuda` and `docker-publish-cuda` do the same
+  for the `-cuda` variant with `--build-arg CUDA=12`
+  ([`docs/dev/docker.md`](/docs/dev/docker.md) § "The CUDA variant").
 
 This README is for working on the image itself.
 
@@ -17,24 +21,24 @@ This README is for working on the image itself.
 
 | File             | Purpose                                                                                          |
 |------------------|--------------------------------------------------------------------------------------------------|
-| `Dockerfile`     | Multi-arch Ubuntu 26.04 image. Reads `ARG TARGETARCH` (set by `buildx`) to pick the right tarball. |
+| `Dockerfile`     | Multi-arch Ubuntu 26.04 image, run as uid 1000 (`datalib`). Reads `ARG TARGETARCH` (set by `buildx`) to pick the right tarball, and `ARG CUDA` (`none` or `12`) for the CUDA variant. |
 | `entrypoint.sh`  | Bootstraps `LATCHKEY_ENCRYPTION_KEY` from a per-bind-mount key file. PID 1 wrapper under tini.   |
-| `demo/config.toml` | The demo data library baked into the image at `/opt/datalib/demo`. |
-| `stage_demo.sh`  | Copies the demo's fixture inputs + config into a build context (`build_docker.sh` and release.yml both call it). |
+| `stage_demo.sh`  | Stages the demo data library, the TNG library `:ingested_tng` builds, into a build context: its archive, its config, the curated stores (`build_docker.sh` and release.yml both call it). |
+| `demo/applets.toml` | The applets the demo's config ends with. |
+| `demo/unpack.sh` | Unpacks the staged archive inside the image build, at `/opt/datalib/demo`. |
 | `doc_test.sh`    | Runs `docs/user/docker.md`'s shell blocks against an image; `//datalib/docker:doc_test` in Bazel, and a release.yml step. |
 
 ## Building locally
 
 Use [`scripts/build_docker.sh`](../../scripts/build_docker.sh) — it stages
-the build context (Dockerfile + entrypoint + the demo's inputs + per-arch
-tarballs at `dist/{amd64,arm64}/`) and invokes `docker buildx` with the
+the build context (Dockerfile + entrypoint + the Gemma notice + the
+demo's inputs + per-arch tarballs at `dist/{amd64,arm64}/`) and invokes `docker buildx` with the
 right platform flags.
 
 ```sh
-# 1. Build for both arches against the LATEST published GitHub Release.
-#    Default version comes from datalib/backend/Cargo.toml
-#    version. Builds into the buildx cache only (no push, no load) — fast
-#    "does it still build?" smoke.
+# 1. Build for both arches against the published GitHub Release whose
+#    version is datalib/backend/Cargo.toml's. Builds into the buildx
+#    cache only (no push, no load) — fast "does it still build?" smoke.
 scripts/build_docker.sh
 
 # 2. Same, but load the host-native arch into your local docker daemon so
@@ -76,7 +80,7 @@ credential store.
 ## Smoke-testing changes
 
 The image build itself runs the shipped pipeline over the demo
-fixtures, so a tarball whose `datalib-dag` / `datalib-step` cannot
+fixtures, so a tarball whose `datalib-pipeline` / `datalib-step` cannot
 ingest them fails the build. After a `--load`, run the walkthrough
 against the result — it serves the demo, builds the semantic index,
 ingests a mounted mbox, and reads the stores back:
@@ -86,10 +90,13 @@ scripts/build_docker.sh --load
 DATALIB_DOCKER_IMAGE=ghcr.io/imbue-ai/datalib:latest datalib/docker/doc_test.sh
 ```
 
-The entrypoint's `LATCHKEY_ENCRYPTION_KEY` bootstrap is the one thing
-that test does not cover (it needs no credential). Check it by hand
-when you touch `entrypoint.sh`: a credential set in one container must
-be listed by a fresh one reading the same bind mount.
+The entrypoint's `LATCHKEY_ENCRYPTION_KEY` bootstrap and its ownership
+checks are what that test does not cover. Check them by hand when you
+touch `entrypoint.sh`: a credential set in one container must be listed
+by a fresh one reading the same bind mount, and a folder written as root
+(`--user 0`) must get the warning, or for a key file the refusal, that
+names the `chown`. On Linux the temp folder below must belong to uid
+1000 first (docs/dev/docker.md § "Permissions and signals").
 
 ```sh
 IMG=ghcr.io/imbue-ai/datalib:latest
@@ -104,18 +111,19 @@ rm -rf "$tmp"
 
 ## Image size
 
-~2.7 GB, dominated by qmd's three GGUF models (~2.25 GB: embed, rerank,
-expand), which `datalib-step pull-models` fetches from their pins
-(`datalib_runtime::qmd::PINNED_MODELS`). That step runs from the
-unpacked tarball, so it comes after the binaries' layer and a new
-tarball re-runs it. The `-slim` tag (`QMD_PREFETCH_MODELS=false`) is
-the same image without the models.
+The embedding model and its image projector are about 865 MB of it,
+which `datalib-step pull-models` fetches from their pins
+(`datalib_runtime::models::PINNED_MODELS`) into
+`/root/.cache/datalib/models`. The `models` stage runs it and the
+image copies the result in with `COPY --link`, below the binaries, with
+every owner, mode and time fixed, so the layer's digest stays the same
+until a pin moves (`docs/dev/docker.md` §"The embedding models").
 
 ## When binaries fail to start with a missing-shared-library error
 
 The gnu release binaries link glibc dynamically and doltlite statically
 (sqlx's `sqlite` feature; see the sqlx comment in
 `datalib/backend/Cargo.toml`). If one picks up a new dynamic
-dependency, the Dockerfile's `datalib-dag --version` smoke and the demo
+dependency, the Dockerfile's `datalib-pipeline --version` smoke and the demo
 ingest fail the image build with `error while loading shared
 libraries: …`, before the image ever ships.

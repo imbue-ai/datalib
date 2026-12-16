@@ -11,7 +11,7 @@ it is shaped the way it is.
 tools/run_coverage.sh \
   //tests/fixtures:ingested_tng_test \
   -- \
-  //datalib/backend/dag:datalib_dag_bin \
+  //datalib/backend/dag:datalib_pipeline_bin \
   //datalib/backend/datalib_step:datalib_step \
   //datalib/backend/signal-backup:signal_make_fixture
 ```
@@ -45,7 +45,7 @@ helpers, so all of them are listed:
 T="//datalib/backend/dag:dag_unittests //datalib/backend/dag:supervisor_harness_test"
 tools/run_coverage.sh $T -- $T \
   //datalib/backend/dag:puppet \
-  //datalib/backend/dag:supervisor_store_worker
+  //datalib/backend/supervisor_store:supervisor_store_worker
 ```
 
 The report is first-party only. `--instrumentation_filter` cannot make
@@ -53,10 +53,8 @@ it so — `llvm-cov export` reads the coverage-mapping section out of the
 linked binary, and that section names every file compiled into it,
 vendored C included. The wrapper passes `--ignore-filename-regex`
 instead; override the pattern with `$IGNORE_RE`. Without it the report
-measured 8.0 MB, 81% of it code we do not own (doltlite's `sqlite3.c`
-amalgamation alone was 5.4 MB, plus oniguruma and ring's vendored
-crypto), so `genhtml`'s tree view opened on third-party sources. With
-it: 3.2 MB.
+is mostly code we do not own (doltlite's `sqlite3.c`, oniguruma, ring),
+and `genhtml`'s tree view opens on it.
 
 HTML report:
 
@@ -72,21 +70,13 @@ The most useful single coverage target is
 `//tests/fixtures:ingested_tng_test`. It's a `py_test` wrapper around
 the same `run_sync_pipeline.py` invocation as the `:ingested_tng`
 genrule, exercising the **entire ETL pipeline** end-to-end across every
-provider's TNG fixtures. With the wrapper above it measured **489
-source files** covered, all of them first-party, including:
+provider's TNG fixtures, the runner `datalib-pipeline` and the step
+binary `datalib-step` included.
 
-  - the per-provider download + render (`claude`, `chatgpt`,
-    `slack`, `notion`, `github`, `gitlab`, `beeper`, `signal`,
-    `contacts`, `perseus`, `email`, `yolink`)
-  - shared infra (`doltlite_raw`, `blob_cas`, `load`, `latchkey`,
-    `obs`, `qmd_indexer`, `signal-backup` crypto + writer)
-  - the `datalib-dag` orchestrator and `datalib-step` step binary
-    themselves
-
-That last point is the trick: `datalib_dag` and `datalib_step` are
-`rust_binary` targets the python script spawns as subprocesses.
-Naively, `bazelisk coverage` can't see into a subprocess. The setup
-below makes it work.
+The runner and the step are the hard part: `datalib_dag` and
+`datalib_step` are `rust_binary` targets the python script spawns as
+subprocesses. Naively, `bazelisk coverage` can't see into a subprocess.
+The setup below makes it work.
 
 ## How it works
 
@@ -101,9 +91,9 @@ below makes it work.
 ┌──────────────────┐   At test time the test spawns the
 │  datalib_dag +   │   instrumented binaries. Each process writes a
 │  datalib_step    │   .profraw on clean exit, at the path bazel sets
-│  (rust_binary,   │   in LLVM_PROFILE_FILE (COVERAGE_DIR/%h-%p-%m),
-│  -Cinstrument-   │   which children inherit.
-│  coverage on)    │
+│  (rust_binary,   │   in LLVM_PROFILE_FILE (COVERAGE_DIR/%h-%p-%m).
+│  -Cinstrument-   │   DATALIB_CHILD_ENV carries that variable to
+│  coverage on)    │   every step.
 └────────┬─────────┘
          │ profraw
          ▼
@@ -122,14 +112,14 @@ the profraws and exports them against the *test* binary. A test that
 only spawns helpers links none of our code, so that binary has no
 coverage mapping, the export says "no coverage data found", and
 `coverage.dat` comes out empty. Without split post-processing the
-profraws lived in the sandbox and were gone by then.
+profraws live in the sandbox and are gone by then.
 
-### Five things had to be true
+### Six things had to be true
 
 1. **`-Cinstrument-coverage` reaches the binaries that run.** The
    `data` deps from the test to `datalib_dag` / `datalib_step` carry
    rules_rust's coverage transition through, so the binaries at
-   `bazel-bin/datalib/backend/dag/datalib_dag_bin` and
+   `bazel-bin/datalib/backend/dag/datalib_pipeline_bin` and
    `bazel-bin/datalib/backend/datalib_step/datalib_step` after a
    `bazelisk coverage` invocation are the instrumented ones. No custom
    transition, no `rustc_flags = select(...)`, no second binary target.
@@ -144,15 +134,13 @@ profraws lived in the sandbox and were gone by then.
    `$(bazelisk info bazel-testlogs)/<pkg>/<name>/_coverage/`, and the
    wrapper merges only the ones for the targets you passed. Because
    they are now outputs, a remote cache would take them too, so the
-   wrapper also passes `--noremote_upload_local_results`. For
-   `ingested_tng_test` they are 564 files and 1.0 GB, and on a slow
-   link the upload held a finished test in "Testing" for over ten
-   minutes.
+   wrapper also passes `--noremote_upload_local_results`
+   (`ingested_tng_test`'s are about 3.2 GB).
 
 3. **The LLVM tools match rustc's LLVM.** A profraw's format follows
    the compiler's LLVM version. The wrapper uses the `llvm-profdata`
    and `llvm-cov` shipped in the rules_rust toolchain repo (rustc
-   1.98.0 ships LLVM 22; Xcode's is Apple LLVM 21), and passes them to
+   1.99.1 ships LLVM 23; Xcode's is Apple LLVM 21), and passes them to
    the test as `--test_env=LLVM_PROFDATA --test_env=LLVM_COV`, which
    bazel's C++ collection script needs or it aborts with
    `LLVM_PROFDATA: unbound variable`. Set both variables yourself to
@@ -174,14 +162,26 @@ profraws lived in the sandbox and were gone by then.
    to see library code a `rust_test` exercises in-process, list the
    test itself after `--` as well.
 
+6. **A step keeps its profile path.** `datalib-pipeline` and
+   `datalib-http` hand a step only the environment variables on an
+   allowlist (`datalib_env::inherit_only`), and `LLVM_PROFILE_FILE` is
+   not on it. Without help a step writes no profile, and the report
+   still looks complete: download code simply reads near 0%. The wrapper
+   passes
+   `--test_env=DATALIB_CHILD_ENV=LLVM_PROFILE_FILE,DATALIB_CHILD_ENV,…`,
+   which adds the variable to the list, beside the two `.bazelrc` names
+   there for every test. A test script that sets `DATALIB_CHILD_ENV` for
+   the processes it starts must add its names to the value it was given,
+   not replace it, or the steps lose `LLVM_PROFILE_FILE` again. Check
+   any run by looking at a provider's download `processor.rs` in the
+   report: near 0% means the steps' profiles were lost.
+
 ### Why `data` and not `deps`?
 
-A `py_test`'s `deps` are Python libraries — the Rust binaries can
-only be `data`. The fact that the rules_rust coverage transition
-flows through `data` is what makes this arrangement viable at all —
-we don't need to re-architect the py_test to be a `rust_test`, and we
-don't need a custom Starlark transition. A `rust_test` that spawns a
-helper takes it as `data` too (`doltlite_two_process_test`).
+A `py_test`'s `deps` are Python libraries — the Rust binaries can only
+be `data`. The fact that the rules_rust coverage transition flows
+through `data` is what makes this arrangement viable. A `rust_test` that
+spawns a helper takes it as `data` too (`doltlite_two_process_test`).
 
 ## Adding coverage for a new pipeline
 
@@ -203,7 +203,7 @@ subprocess, the steps are:
 
 Not available on the pinned compiler. The report has line and function
 counts only; no `BRDA` records. Rust's branch coverage is
-`-Zcoverage-options=branch`, and stable rustc 1.98.0 refuses both
+`-Zcoverage-options=branch`, and stable rustc 1.99.1 refuses both
 spellings: `-Ccoverage-options` is an unknown
 codegen option, and `-Z` is only accepted on nightly. With
 `RUSTC_BOOTSTRAP=1`, which unlocks nightly flags on a stable compiler,
@@ -212,15 +212,19 @@ have not wired that in. It would rebuild every crate under a flag
 Rust makes no promises about, and a Rust bump does not help until the
 option is stabilized.
 
-## Future: Playwright / UI e2e coverage
+## Playwright: the backend, not the UI
 
 The Playwright e2e suite at `//datalib/ui:e2e_test` drives the
 backend through the HTTP server, which is a `rust_binary` already in
-the e2e test's `data`. The same mechanism should in principle work:
-`tools/run_coverage.sh //datalib/ui:e2e_test --
-//datalib/backend/http:datalib_http_bin`. Untested. It
-would cover the request-path code the unit tests don't reach (HTTP
-routing, response serialization, auth middleware).
+the e2e test's `data`, so the same mechanism counts the Rust it reaches:
+`tools/run_coverage.sh //datalib/ui:e2e_chromium_test
+//datalib/ui:e2e_sandboxes_test //datalib/ui:e2e_webkit_test --
+//datalib/backend/http:datalib_http_bin` (the three parts by name: the
+wrapper reads each test's own `_coverage/`, and the `e2e_test` suite has
+none). That covers request-path code
+the unit tests don't reach (HTTP routing, response serialization, auth
+middleware). It counts nothing in the browser: what Playwright runs of
+the UI's own code is not measured.
 
 ## Limitations and gotchas
 
@@ -233,13 +237,18 @@ routing, response serialization, auth middleware).
     instrumentation profile data: function hash is not a valid
     integer`. The wrapper resolves one directory per label for that
     reason.
-  - **`bazelisk build` between coverage and export is a footgun.**
+  - **`bazelisk build` between coverage and export breaks the export.**
     After `bazelisk coverage`, the `bazel-bin/.../<binary>` symlink
     points at the *instrumented* artifact. A subsequent plain
     `bazelisk build <binary>` (no coverage flag) rebuilds the same
     output path with an *un-instrumented* binary, and `llvm-cov
     export` then fails with `no coverage data found`. The runner
     script deliberately does not do a second build.
+  - **A test can pass and still read as failed.** Bazel's own collection
+    step failed `//datalib/ui:e2e_auth_test` and
+    `//datalib/backend/http:applet_tests` with every test in them
+    passing. Read the test log before looking for a bug. Timing tests can
+    also fail under instrumentation and pass on a plain build.
   - **A failed BuildBuddy upload stops the wrapper.** `bazelisk
     coverage` exits non-zero when the build-event upload fails
     (`No route to host`), even though the test passed. Re-run it.

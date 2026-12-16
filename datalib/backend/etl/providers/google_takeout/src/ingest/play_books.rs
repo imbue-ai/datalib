@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
-use datalib_etl_files::fsscan;
+use datalib_etl_files::file_changes_scan;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde_json::{json, Map, Value};
@@ -29,6 +29,7 @@ pub const FEED: Feed = Feed {
 };
 
 impl FromFile for PlayBooksAnnotationRow {
+    const BY_FILE_INDEX: &'static str = super::schema_raw::PLAY_BOOKS_ANNOTATIONS_BY_FILE;
     fn file(&self) -> &str {
         &self.file
     }
@@ -39,7 +40,7 @@ const ENTRY_CLASSES: &[&str] = &["annotation", "document-position"];
 
 pub async fn ingest(
     db: &RawDb,
-    scan: &fsscan::Scan,
+    scan: &file_changes_scan::Listing,
     progress: &Progress,
     found: &RunProblems,
 ) -> Result<Counts> {
@@ -239,7 +240,7 @@ pub fn parse(rel: &str, html: &str) -> Result<Vec<PlayBooksAnnotationRow>> {
         .map(|(position, (section, kind, fields))| {
             let get = |k: &str| fields.get(k).and_then(Value::as_str).unwrap_or("");
             let when_raw = get("last-modified-date");
-            let when_ts = time::parse_play_books_stamp(when_raw);
+            let occurred_at = time::parse_play_books_stamp(when_raw);
             let natural = [
                 section.as_str(),
                 kind.as_str(),
@@ -267,7 +268,7 @@ pub fn parse(rel: &str, html: &str) -> Result<Vec<PlayBooksAnnotationRow>> {
                     payload: payload.to_string(),
                 },
                 file: rel.to_string(),
-                when_ts,
+                occurred_at,
             }
         })
         .collect();
@@ -333,11 +334,11 @@ mod tests {
             "an empty note"
         );
         assert_eq!(
-            rows[0].when_ts.as_deref(),
+            rows[0].occurred_at.as_deref(),
             Some("2364-01-12T09:41:00-08:00")
         );
         assert_eq!(
-            rows[1].when_ts.as_deref(),
+            rows[1].occurred_at.as_deref(),
             Some("2364-02-04T18:00:00-08:00")
         );
     }

@@ -11,6 +11,7 @@ import { decodeColumns } from "@/router/columns";
 import { isDesktopApp } from "@/desktop";
 import { CAUSE_HEADER, chainOfFrameBeingHandled } from "@/live";
 import { noteAnswer } from "@/session";
+import { isNotNow } from "./apiError";
 import { CARD_HEADER, CARD_TYPE_HEADER, cardBeingServed, type CardTag } from "@/cards/cardScope";
 
 export const PAGE_HEADER = "X-Datalib-Page";
@@ -26,6 +27,7 @@ export type PageEventName =
   | "card_rename"
   | "error"
   | "toast"
+  | "places_fit"
   | WaitName;
 
 export type PageEventLevel = "info" | "warn" | "error";
@@ -101,7 +103,7 @@ export async function flush(closing = false): Promise<void> {
 }
 
 /// What an uncaught error becomes: its message as the line, its stack
-/// and where it came from as fields.
+/// and where it came from as fields; an `info` line for a 503 (`isNotNow`).
 export function errorEvent(
   source: string,
   err: unknown,
@@ -111,7 +113,8 @@ export function errorEvent(
   const msg = e ? `${e.name}: ${e.message}` : String(err);
   const fields: Record<string, unknown> = { source, ...extra };
   if (e?.stack) fields.stack = e.stack.slice(0, MAX_STACK);
-  return { at: nowIso(), name: "error", level: "error", msg, fields };
+  const level = isNotNow(err) ? "info" : "error";
+  return { at: nowIso(), name: "error", level, msg, fields };
 }
 
 export function trackError(

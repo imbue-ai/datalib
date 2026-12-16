@@ -6,6 +6,7 @@
 //! tables are written in, the series type they produce and the number
 //! formatting live here once.
 
+pub mod kinds;
 pub mod page;
 pub mod series;
 pub mod text;

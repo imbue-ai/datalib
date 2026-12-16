@@ -79,7 +79,7 @@ fn push_column(cols: &mut Vec<String>, clause: &str) {
 /// Every store, as `(store label, its DDL statements)`.
 ///
 /// The label is the *store*, not the provider tag: `email` writes one
-/// raw store whichever of its three download modes ran, and the two
+/// raw store whichever of its four download modes ran, and the two
 /// Claude source types share one. Providers absent from this list
 /// declare no raw store of their own.
 fn stores() -> Vec<(&'static str, Vec<String>)> {
@@ -93,7 +93,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "every raw store",
             owned(datalib_etl::doltlite_raw::SHARED_DDL),
         ),
-        ("beeper/raw", owned(datalib_etl_beeper::ingest::ALL_DDL)),
+        ("beeper/raw", datalib_etl_beeper::ingest::full_ddl()),
         (
             "chatgpt/raw",
             datalib_etl_chatgpt::ingest::schema_raw::full_ddl(),
@@ -115,8 +115,8 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             datalib_etl_email::ingest::schema_raw::full_ddl(),
         ),
         (
-            "fsindex/raw",
-            datalib_etl_fsindex::ingest::schema_raw::full_ddl(),
+            "file_inventory/raw",
+            datalib_etl_file_inventory::ingest::schema_raw::full_ddl(),
         ),
         (
             "github/raw",
@@ -163,10 +163,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "codex/raw",
             datalib_etl_codex::ingest::schema_raw::full_ddl(),
         ),
-        (
-            "whatsapp/raw",
-            owned(datalib_etl_whatsapp::schema_raw::ALL_DDL),
-        ),
+        ("whatsapp/raw", datalib_etl_whatsapp::schema_raw::full_ddl()),
         (
             "yolink/raw",
             datalib_etl_yolink::ingest::schema_raw::full_ddl(),
@@ -184,22 +181,22 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
         ),
         // The shared render/index and app stores, from `PortableTable`.
         (
-            "unified_document_index/grid",
+            "unified_grid_and_search_index/grid",
             portable(&[
-                datalib_schema::grid_rows::DDL,
-                datalib_schema::markdowns::DDL,
+                datalib_schema::datalib_nodes::DDL,
+                datalib_schema::node_renders::DDL,
                 datalib_schema::edges::DDL,
                 datalib_schema::problems::DDL,
                 datalib_schema::source_cursors::DDL,
                 datalib_schema::render_cursor::DDL,
                 datalib_schema::render_inputs::DDL,
-                datalib_schema::measurements::DDL,
+                datalib_schema::source_photos::DDL,
+                datalib_schema::row_images::DDL,
+                datalib_schema::problem_nodes::DDL,
+                datalib_schema::kept_documents::DDL,
             ]),
         ),
-        (
-            "system",
-            portable(&[app_schema::feedback::DDL, app_schema::DISK_STATS_DDL]),
-        ),
+        ("system", portable(&[app_schema::DISK_STATS_DDL])),
         // The one store under `datalib_curated/`: what a person wrote.
         (
             "datalib_curated/contacts",

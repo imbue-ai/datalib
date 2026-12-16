@@ -1,4 +1,4 @@
-load("@aspect_bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 exports_files([
@@ -15,7 +15,8 @@ exports_files([
 # Enforces that every copy of the project version matches
 # [package].version in datalib/backend/Cargo.toml (the single
 # source of truth): the `rust_binary version = "..."` attrs in dag's and
-# http's BUILD.bazel. Picked up by `bazelisk test //...`; fails with a
+# http's BUILD.bazel, and the Cargo.toml of each crate a step outside the
+# repo takes from git. Picked up by `bazelisk test //...`; fails with a
 # diff that names both files so the bump is obvious.
 sh_test(
     name = "version_consistency_test",
@@ -25,9 +26,11 @@ sh_test(
         "Cargo.toml",
         "//datalib/backend/dag:BUILD.bazel",
         "//datalib/backend/http:BUILD.bazel",
+        "//datalib/backend/parent_watch:Cargo.toml",
         "//datalib/backend/runtime:BUILD.bazel",
+        "//datalib/backend/step_protocol:Cargo.toml",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Asserts the `datalib-crates` entry in Cargo.lock is pinned
@@ -44,11 +47,11 @@ sh_test(
         "Cargo.lock",
         "Cargo.toml",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Set of binaries bundled into the install.sh release tarball (all of
-# them Rust, except the doltlite shell at the bottom of the list).
+# them Rust, except the doltlite shell and library at the bottom of the list).
 # Adding a binary here gets it shipped to users on the next tagged release;
 # .github/workflows/release.yml renames each bazel output to its public
 # `datalib-<name>` form before tarring, and scripts/install.sh drops
@@ -62,7 +65,7 @@ filegroup(
         # `datalib-step` resolves the router from `LATCHKEY_CURL`,
         # `DATALIB_CURL_ROUTER`, or a sibling-of-self lookup against
         # `latchkey-curl-router` — see
-        # `datalib_etl_web::latchkey::ensure_curl_router` — and the router
+        # `datalib_etl_web::latchkey::curl_router` — and the router
         # finds the impersonator as its `curl-impersonate` sibling. Both
         # are prebuilt (docs/dev/curl_impersonate.md) and already carry
         # their public names.
@@ -75,17 +78,12 @@ filegroup(
         "//datalib/backend/http:datalib_http_bin",
         # The loop as a command, for a root no server is running, and
         # the step host every loop spawns.
-        "//datalib/backend/dag:datalib_dag_bin",
+        "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         # The directory-tree scanner, standalone. The pipeline reaches
-        # it through `datalib-step download fsindex`, but it is also
-        # useful on its own — scanning a tree into a branch of a
-        # doltlite file is what `datalib-dirtree-diff` consumes.
-        "//datalib/backend/etl/providers/fsindex:fsindex",
-        # Diffs two fsindex scans into one self-contained HTML page,
-        # with moves detected from the directory tree-hashes. Standalone
-        # — nothing else invokes it.
-        "//datalib/backend/dirtree_diff:dirtree_diff",
+        # it through `datalib-step download file_inventory`, but it is also
+        # useful on its own.
+        "//datalib/backend/etl/providers/file_inventory:file_inventory",
         # Rewrites a `config.toml` from a shape nothing writes any more.
         # Ships so an upgrading user can actually run it; nothing else
         # invokes it.
@@ -106,6 +104,11 @@ filegroup(
         # linking the same amalgamation the pipeline writes with means
         # the shell and the store can never disagree about the format.
         "//third-party/doltlite:doltlite",
+        # The same engine as a library, for a program of someone else's to
+        # keep a store open (docs/dev/doltlite.md § "Reading a store from
+        # Python"). Under `lib/`, because install.sh links every top-level
+        # executable onto the PATH. None on the musl platforms.
+        "//third-party/doltlite:shipped_library",
     ],
     visibility = ["//visibility:public"],
 )
@@ -115,21 +118,21 @@ filegroup(
 # name. This is the layout `scripts/install.sh` produces on a user's
 # machine, and the one three separate lookups assume:
 #
-#   * `datalib-dag` resolves a step's `command:` (`datalib-step download
+#   * `datalib-pipeline` resolves a step's `command:` (`datalib-step download
 #     slack_api`) against PATH, falling back to its own directory when no
 #     `--binary-dir` flag or config `binary_dir` is given
-#     (`resolve_binary_dir` in dag/src/config.rs).
+#     (`resolve_binary_dir` in config/src/lib.rs).
 #   * `datalib-step` finds the router curl as a sibling of itself
-#     (`datalib_etl_web::latchkey::ensure_curl_router`).
+#     (`datalib_etl_web::latchkey::curl_router`).
 #   * the router curl finds the impersonator the same way.
 #
 # Bazel names each output after its target (`datalib_step`,
-# `datalib_dag_bin`), so without the rename every caller has to stage a
+# `datalib_pipeline_bin`), so without the rename every caller has to stage a
 # dash-named symlink dir by hand before it can run a pipeline. Depend on
 # this instead:
 #
 #   bazelisk build //datalib/backend:bin
-#   bazel-bin/datalib/backend/bin/datalib-dag <data_root>/config.toml
+#   bazel-bin/datalib/backend/bin/datalib-pipeline sync <data_root>
 #
 # The one list of shipped binaries under their public names: what
 # `bazelisk build //datalib/backend:bin` stages for a local run, and
@@ -144,13 +147,13 @@ filegroup(
 # hermetic tests take `:bin_unstamped`, the same layout without the file,
 # and stay cached across commits.
 _BIN_RENAMES = {
-    "dag/datalib_dag_bin": "datalib-dag",
+    "dag/datalib_pipeline_bin": "datalib-pipeline",
     # Reached under the second `root_paths` entry below, which is
     # what makes this key `doltlite/doltlite` and not
     # `third-party/doltlite/doltlite`.
     "doltlite/doltlite": "datalib-doltlite",
-    "dirtree_diff/dirtree_diff": "datalib-dirtree-diff",
-    "etl/providers/fsindex/fsindex": "datalib-fsindex",
+    "doltlite/libdoltlite": "lib/libdoltlite",
+    "etl/providers/file_inventory/file_inventory": "datalib-file-inventory",
     "datalib_step/datalib_step": "datalib-step",
     "applets/datalib_applet": "datalib-applet",
     "http/datalib_http_bin": "datalib-http",
@@ -215,5 +218,5 @@ sh_test(
         ":bin_unstamped",
         "//datalib/backend/etl/providers/contacts:tng_fixture",
     ],
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )

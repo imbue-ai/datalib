@@ -1,13 +1,27 @@
-# The Docker walkthrough is read at test time by //datalib/docker:doc_test,
-# which runs its shell blocks against a published image.
-# getting_your_data.md is compiled into `datalib-step help <type>`, and
-# the guides for building on datalib and for searching into
-# `datalib-step help raw-stores`, `help apps` and `help search`, which a
-# release writes beside the binaries.
+# Every guide here is compiled into `datalib-step help`
+# (//datalib/backend/agent_docs), which a release also writes beside the
+# binaries. The Docker walkthrough is read at test time by
+# //datalib/docker:doc_test too, which runs its shell blocks against a
+# published image.
 exports_files([
+    "annotations_app.md",
+    "applets.md",
+    "backing_up.md",
     "building_on_datalib.md",
+    "contacts_app.md",
     "docker.md",
+    "first_time_user.md",
     "getting_your_data.md",
     "raw_stores.md",
+    "rendered_documents.md",
+    "sample_library.md",
     "searching.md",
 ])
+
+# Every source's page, one per source type, compiled into `datalib-step
+# help <type>`; `datalib_agent_docs::sources` holds each to one shape.
+filegroup(
+    name = "source_pages",
+    srcs = glob(["sources/*.md"]),
+    visibility = ["//datalib:__subpackages__"],
+)

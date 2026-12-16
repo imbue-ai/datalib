@@ -17,15 +17,8 @@
 set -euo pipefail
 
 # --- locate the page and the fixture, under bazel or from a checkout ---
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || true
-
-if declare -F rlocation >/dev/null 2>&1 && [[ -n "${RUNFILES_DIR:-}${RUNFILES_MANIFEST_FILE:-}" ]]; then
+# Under bazel the target's launcher has already defined `rlocation`.
+if declare -F rlocation >/dev/null 2>&1; then
     DOC="$(rlocation _main/docs/user/docker.md)"
     FIXTURE_MBOX="$(rlocation _main/datalib/backend/etl/providers/email/tests/fixtures/mbox/star_trek.mbox)"
 else
@@ -84,7 +77,7 @@ wait_healthy() {
 rows() {
     local q="$1" i out
     for i in $(seq 1 30); do
-        if out="$(api "/applet/unified_document_index/search?q=${q}&limit=100000" 2>/dev/null | python3 -c '
+        if out="$(api "/applet/unified_grid_and_search_index/search?q=${q}&limit=100000" 2>/dev/null | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
 print(d["total"], len(d["rows"]), " ".join(sorted({r["source"] for r in d["rows"]})))
@@ -132,7 +125,9 @@ doc_test_after() {
             assert_rows "Picard" 1
             ;;
         demo-index)
-            docker exec datalib-demo test -s /opt/datalib/demo/unified_document_index/qmd_aggregator/qmd/index.sqlite
+            docker exec datalib-demo datalib-doltlite -readonly \
+                /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
+                "SELECT count(*) FROM search_documents;" | grep -qv '^0$'
             assert_rows "warp%20core" 1
             ;;
         demo-sql|own-sql)
@@ -142,8 +137,7 @@ doc_test_after() {
             # that is how the page's reader will look at their data
             # root. A container that leaves it unreadable (root-owned
             # 0700, the umask leak of #469) fails here and nowhere else.
-            for f in unified_document_index/grid_index/db.doltlite_db \
-                     unified_document_index/qmd_aggregator/qmd/index.sqlite; do
+            for f in unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite; do
                 if ! test -s "$DATA_ROOT/$f"; then
                     echo "doc_test: $DATA_ROOT/$f is missing or empty as seen from the host" >&2
                     ls -laR "$DATA_ROOT" >&2 || true

@@ -1,4 +1,4 @@
-//! Program-A `DataProcessor` for the `apple_messages` source.
+//! The `DataProcessor` for the `apple_messages` source's ingest step.
 
 use std::path::PathBuf;
 
@@ -49,8 +49,8 @@ pub fn plan_ingest(
     })])
 }
 
-/// Owns its doltlite store end to end: open, register the interrupt
-/// hook, mirror, commit + close via `run_store`.
+/// Owns its doltlite store end to end: open, mirror, commit + close via
+/// `run_store`.
 struct AppleMessagesIngest {
     id: String,
     raw_path: PathBuf,
@@ -68,11 +68,16 @@ impl DataProcessor for AppleMessagesIngest {
         let pool = mirror::open_mirror(&entity_db).await?;
         let pool = &pool;
         ctx.run_store(pool.clone(), None, |_| async move {
-            run_problems::collecting(pool, &ctx.control.stop, |found| async move {
-                let stats =
-                    mirror::run_or_report(pool, &self.options, ctx.progress, &found).await?;
-                Ok(stats.map_or_else(|| "nothing mirrored".to_string(), |s| s.summary()))
-            })
+            run_problems::collecting(
+                pool,
+                &ctx.control.stop,
+                &ctx.run_now()?,
+                |found| async move {
+                    let stats =
+                        mirror::run_or_report(pool, &self.options, ctx.progress, &found).await?;
+                    Ok(stats.map_or_else(|| "nothing mirrored".to_string(), |s| s.summary()))
+                },
+            )
             .await
         })
         .await

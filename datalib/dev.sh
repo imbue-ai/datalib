@@ -22,18 +22,9 @@
 # Bazel sets BUILD_WORKSPACE_DIRECTORY when invoked via `bazel run`; we use it
 # to locate the (un-bazeled) Vite UI source tree.
 
-set -eo pipefail
+set -euo pipefail
 
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
-
-# The Node + qmd + latchkey trees a sync spawns (see dev_runtime.sh).
+# The Node + latchkey trees a sync spawns (see dev_runtime.sh).
 # shellcheck disable=SC1090
 source "$(rlocation _main/datalib/dev_runtime.sh)"
 # shellcheck disable=SC1090
@@ -52,6 +43,11 @@ if [[ -d "$BIN_DIR" ]]; then
   export DATALIB_BINARY_DIR
 fi
 [[ -n "${DATALIB_BINARY_DIR:-}" ]] && echo "binary dir: $DATALIB_BINARY_DIR"
+
+# The Library card's tree, built by Bazel; Vite's dev server resolves the
+# `vs-tree` import to it (datalib/ui/vite.config.ts).
+DATALIB_VS_TREE="$(rlocation _main/third-party/vscode-tree/dist/vs-tree.js)"
+export DATALIB_VS_TREE
 
 WORKSPACE="${BUILD_WORKSPACE_DIRECTORY:-}"
 if [[ -z "$WORKSPACE" ]]; then

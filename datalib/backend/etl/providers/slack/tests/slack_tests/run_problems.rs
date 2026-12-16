@@ -3,21 +3,22 @@
 
 use std::path::Path;
 
-use datalib_etl_slack::ingest::{db_path_for, RawDb};
+use datalib_etl_slack::ingest::{db_path_for, RawDb, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{
     record_auth, record_call, record_conversations, record_users, History, CHANNEL_TYPES,
 };
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
-use crate::support::{fetch_into, msg, serve, stored_ts};
+use crate::support::{checked_at, fetch_into, msg, serve, stored_ts};
+use datalib_sql::test_sql;
 
 const A: &str = "1735689600.000100";
 const REPLY: &str = "1735689600.000150";
 const B: &str = "1735689600.000200";
 
 fn refused_by_slack() -> Value {
-    json!({"ok": false, "error": "internal_error"})
+    json!({"ok": false, "error": "fatal_error"})
 }
 
 /// The account-state listings, answered empty, so the only rows a test
@@ -63,7 +64,8 @@ fn resumed<'a>(channel: &'a str, latest: &'a str) -> History<'a> {
 
 async fn problems(out: &Path) -> Vec<(String, String)> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let rows = sqlx::query_as("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+    let rows = test_sql!("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+        .query_as()
         .fetch_all(db.pool())
         .await
         .unwrap();
@@ -93,7 +95,7 @@ async fn a_channel_that_fails_is_a_problem_until_it_walks() {
         &api1,
         "conversations.history",
         json!({"channel": "C2", "include_all_metadata": "true", "inclusive": "true",
-               "limit": "200", "oldest": History::cold("C2").oldest}),
+               "limit": MESSAGES_PER_PAGE, "oldest": History::cold("C2").oldest}),
         refused_by_slack(),
     )
     .unwrap();
@@ -107,6 +109,11 @@ async fn a_channel_that_fails_is_a_problem_until_it_walks() {
         problems(&out).await,
         [row("listing:conversations.history engineering", "error")]
     );
+    assert_eq!(
+        checked_at(&out).await.keys().collect::<Vec<_>>(),
+        ["C1"],
+        "a channel whose walk failed is not known to be current"
+    );
 
     let api2 = d.path().join("api2");
     record_listings(&api2, channels);
@@ -119,6 +126,7 @@ async fn a_channel_that_fails_is_a_problem_until_it_walks() {
     fetch_into(&playback2, &out, |o| o).await.unwrap();
     assert_eq!(stored_ts(&out), [A, B]);
     assert_eq!(problems(&out).await, [], "the channel walked this time");
+    assert!(checked_at(&out).await.contains_key("C2"));
 }
 
 /// A thread whose replies will not come is a row on the thread's own
@@ -130,7 +138,7 @@ async fn a_thread_that_fails_is_a_problem_on_the_thread_until_it_fetches() {
     let d = tempdir().unwrap();
     let out = d.path().join("out_raw");
     let channels = json!([channel("C1", "bridge")]);
-    let replies_params = json!({"channel": "C1", "ts": A, "limit": "200"});
+    let replies_params = json!({"channel": "C1", "ts": A, "limit": MESSAGES_PER_PAGE});
 
     let api1 = d.path().join("api1");
     record_listings(&api1, channels.clone());
@@ -236,7 +244,7 @@ async fn a_channel_listing_cut_short_walks_what_it_stored() {
     let api = d.path().join("api");
     record_auth(&api).unwrap();
     record_users(&api, json!([{"id": "U1", "name": "picard"}])).unwrap();
-    let page = json!({"exclude_archived": "true", "limit": "1000", "types": CHANNEL_TYPES});
+    let page = json!({"exclude_archived": "false", "limit": "1000", "types": CHANNEL_TYPES});
     record_call(
         &api,
         "conversations.list",
@@ -274,7 +282,7 @@ async fn a_channel_listing_that_fails_with_nothing_stored_fails_the_run() {
     record_call(
         &api,
         "conversations.list",
-        json!({"exclude_archived": "true", "limit": "1000", "types": CHANNEL_TYPES}),
+        json!({"exclude_archived": "false", "limit": "1000", "types": CHANNEL_TYPES}),
         refused_by_slack(),
     )
     .unwrap();

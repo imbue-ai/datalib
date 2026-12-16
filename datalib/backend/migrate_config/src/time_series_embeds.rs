@@ -1,4 +1,4 @@
-//! A config whose time-series sources (`datalib_dag::config::TIME_SERIES_SOURCE_TYPES`)
+//! A config whose time-series sources (`crate::retired::TIME_SERIES_SOURCE_TYPES`)
 //! still have an `embed` step. Their markdown is daily summaries of
 //! numbers, which the keyword index already finds, and embedding it costs
 //! minutes and gigabytes a run; the wizard no longer offers it
@@ -9,10 +9,10 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use crate::retired::{names_datalib_step, TIME_SERIES_SOURCE_TYPES};
 use anyhow::{Context as _, Result};
-use datalib_dag::config::{names_datalib_step, TIME_SERIES_SOURCE_TYPES};
-use datalib_dag::config_array::edit_string_array;
-use datalib_dag::config_order::entry_ranges;
+use datalib_config::array::edit_string_array;
+use datalib_config::order::entry_ranges;
 use serde::Deserialize;
 
 const EMBED: &str = "embed";
@@ -118,7 +118,7 @@ pub fn rewrite(text: &str) -> Result<String> {
 
 /// Whether this entry of the file is a built-in step whose id is in
 /// `ids`.
-fn is_one_of(entry: &str, ids: &BTreeSet<String>) -> bool {
+pub(crate) fn is_one_of(entry: &str, ids: &BTreeSet<String>) -> bool {
     let Ok(table) = toml::from_str::<toml::Table>(entry) else {
         return false;
     };
@@ -193,10 +193,10 @@ function = "embed"
 inputs = ["troi-mail/keyword_index"]
 
 [[groups]]
-id = "unified_document_index"
+id = "unified_grid_and_search_index"
 
 [[steps]]
-group = "unified_document_index"
+group = "unified_grid_and_search_index"
 function = "qmd_aggregator"
 inputs = [
     "riker/keyword_index",
@@ -207,7 +207,7 @@ inputs = [
 "#;
 
     fn step_ids(text: &str) -> Vec<String> {
-        let check = datalib_dag::config::check_text(text);
+        let check = crate::check_as_current(text);
         assert_eq!(
             check.dropped(),
             0,
@@ -226,7 +226,6 @@ inputs = [
         let ids = step_ids(&after);
         assert!(!ids.contains(&"riker/embed".to_string()), "{after}");
         assert!(ids.contains(&"troi-mail/embed".to_string()), "{after}");
-        assert!(ids.contains(&"unified_document_index/qmd_aggregator".to_string()));
         assert!(!after.contains("riker's embeddings"), "{after}");
         assert!(
             after.contains(

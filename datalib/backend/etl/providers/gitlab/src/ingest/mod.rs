@@ -9,22 +9,22 @@
 pub mod canonicalize;
 pub mod db;
 pub mod schema_raw;
+pub mod uploads;
 
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::Utc;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl_forge_ingest_common::{
-    get_change_request, sync, walk_children, Answer, Bounds, Forge, ForgeClient, Listed, Search,
-    SyncOptions,
+    get_change_request, media, sync, walk_children, Answer, Bounds, Forge, ForgeClient, Listed,
+    Search, SyncOptions,
 };
 use datalib_etl_web::http::{default_retryability, HttpService, LatchkeySettings};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub use datalib_etl_forge_ingest_common::PER_PAGE;
@@ -32,7 +32,7 @@ pub use db::{
     block_on_load_all, db_path_for, LoadedDiscussion, LoadedMergeRequest, LoadedRaw, RawDb,
 };
 
-use schema_raw::{mr_pk_recipe, MergeRequestRow};
+use schema_raw::{mr_pk_recipe, GitlabAttachmentRow, GitlabRemoteMediaRow, MergeRequestRow};
 
 pub const BASE: &str = "https://gitlab.com/api/v4";
 
@@ -125,6 +125,7 @@ pub struct MergeRequest {
 
 struct Gitlab<'a> {
     db: &'a RawDb,
+    now: &'a IsoOffsetTimestamp,
 }
 
 #[async_trait]
@@ -144,7 +145,7 @@ impl Forge for Gitlab<'_> {
     }
 
     async fn store_self(&self, me: &Value) -> Result<()> {
-        self.db.upsert_self_identity(me).await
+        self.db.store_account(me, self.now).await
     }
 
     async fn search(
@@ -236,20 +237,24 @@ impl Forge for Gitlab<'_> {
             .await?;
         summary.new_mrs += 1;
         self.db
-            .store_discussions(
-                tx,
-                proj,
-                iid,
-                &mr.discussions,
-                &IsoOffsetTimestamp::now_local(),
-            )
+            .store_discussions(tx, proj, iid, &mr.discussions, self.now)
             .await?;
         summary.new_discussions += mr.discussions.len();
         summary.pruned += self
             .db
             .prune_mr_discussions(tx, proj, iid, &mr.discussions)
             .await?;
-        Ok(())
+        let records: Vec<Value> = std::iter::once(&mr.payload)
+            .chain(&mr.discussions)
+            .cloned()
+            .collect();
+        media::list::<GitlabAttachmentRow, GitlabRemoteMediaRow>(
+            tx,
+            &uploads::HOSTS,
+            &mr_pk_recipe(proj, iid),
+            &records,
+        )
+        .await
     }
 
     fn record_unchanged(&self, summary: &mut FetchSummary, count: usize) {
@@ -284,10 +289,12 @@ pub fn search_url(scope: &str, user_id: i64, bounds: &Bounds) -> String {
 
 /// `at` as GitLab spells `updated_at`: UTC, to the millisecond, `Z`.
 pub fn stamp(at: &IsoOffsetTimestamp) -> String {
-    at.inner()
-        .with_timezone(&Utc)
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string()
+    IsoOffsetTimestamp::from_timestamp(at.timestamp()).to_rfc9557_millis()
+}
+
+/// The client the uploads are fetched with.
+pub fn uploads_client(latchkey: &LatchkeySettings) -> ForgeClient {
+    ForgeClient::new(HttpService::Gitlab, default_retryability, latchkey.clone())
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
@@ -296,15 +303,11 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
         default_retryability,
         opts.latchkey.clone(),
     );
-    let run_config = json!({
-        "scopes": opts.scopes,
-        "refresh_window_days": opts.refresh_window_days,
-        "max_mrs": opts.max_mrs,
-        "targets": opts.targets,
-        "full_sync": opts.full_sync,
-    });
     sync(
-        &Gitlab { db: &opts.db },
+        &Gitlab {
+            db: &opts.db,
+            now: &opts.now,
+        },
         &client,
         SyncOptions {
             scopes: &opts.scopes,
@@ -317,7 +320,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
             sleep_between: opts.sleep_between,
             progress: &opts.progress,
             sealer: opts.sealer.as_ref(),
-            run_config,
         },
     )
     .await

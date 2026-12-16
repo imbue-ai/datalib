@@ -13,6 +13,7 @@ use datalib_etl_web::interrupt::dump_tables;
 use datalib_etl_web::playback;
 
 use crate::tape::{self, Edition, DECK, DOC, SHEET, VIEW_ONLY_DOC};
+use datalib_sql::{test_sql, test_sql_id, Sql};
 
 pub const TABLES: &[&str] = &[
     "files",
@@ -21,13 +22,20 @@ pub const TABLES: &[&str] = &[
     "captures",
     "capture_parts",
     "revision_exports",
+    "folders",
+    "drives",
+    "file_parents",
 ];
 
 pub async fn run(playback: &Path, store: &Path) -> FetchSummary {
     run_with(playback, store, tape::api_with_odf()).await
 }
 
-async fn run_with(playback: &Path, store: &Path, api: GoogleDriveApi) -> FetchSummary {
+async fn run_with(
+    playback: impl Into<playback::Playback>,
+    store: &Path,
+    api: GoogleDriveApi,
+) -> FetchSummary {
     let db = RawDb::open(&db_path_for(store)).await.expect("open store");
     let download = ingest::fetch(ingest::FetchOptions {
         db: db.clone(),
@@ -36,6 +44,7 @@ async fn run_with(playback: &Path, store: &Path, api: GoogleDriveApi) -> FetchSu
         progress: Default::default(),
         control: Default::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let summary = playback::scope(playback, download)
         .await
@@ -49,12 +58,13 @@ async fn open(store: &Path) -> RawDb {
     RawDb::open(&db_path_for(store)).await.expect("open store")
 }
 
-async fn scalar(db: &RawDb, sql: &'static str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(db.pool()).await.unwrap()
+async fn scalar(db: &RawDb, sql: Sql) -> i64 {
+    sql.query_scalar().fetch_one(db.pool()).await.unwrap()
 }
 
 async fn parts_of(db: &RawDb, capture: &str) -> Vec<(String, Option<String>)> {
-    sqlx::query_as("SELECT part, blake3 FROM capture_parts WHERE capture_id = ? ORDER BY part")
+    test_sql!("SELECT name, blake3 FROM capture_parts WHERE owner_id = ? ORDER BY name")
+        .query_as()
         .bind(capture)
         .fetch_all(db.pool())
         .await
@@ -91,13 +101,16 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     );
 
     let db = open(&store).await;
-    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM files").await, 3);
+    assert_eq!(
+        scalar(&db, test_sql!("SELECT COUNT(*) FROM files")).await,
+        3
+    );
     // The Sheet is read-only to this account, so Drive lists it no
     // revisions and none is asked for.
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM revisions WHERE file_id = '1PicardLogSupplemental'"
+            test_sql!("SELECT COUNT(*) FROM revisions WHERE file_id = '1PicardLogSupplemental'")
         )
         .await,
         2
@@ -105,16 +118,19 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM revisions WHERE file_id = '1LaForgeDutyRoster'"
+            test_sql!("SELECT COUNT(*) FROM revisions WHERE file_id = '1LaForgeDutyRoster'")
         )
         .await,
         0
     );
-    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM comments").await, 2);
+    assert_eq!(
+        scalar(&db, test_sql!("SELECT COUNT(*) FROM comments")).await,
+        2
+    );
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM comments WHERE payload->>'$.deleted' = 1"
+            test_sql!("SELECT COUNT(*) FROM comments WHERE payload->>'$.deleted' = 1")
         )
         .await,
         1,
@@ -123,7 +139,7 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM files WHERE typeof(payload) = 'blob'"
+            test_sql!("SELECT COUNT(*) FROM files WHERE typeof(payload) = 'blob'")
         )
         .await,
         3,
@@ -132,25 +148,24 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
 
     // The Doc's capture: its native JSON byte for byte, its image by
     // where the JSON points at it, its export.
-    let (version, head, native_rev): (String, Option<String>, Option<String>) = sqlx::query_as(
-        "SELECT version, head_revision_id, native_revision_id FROM captures WHERE file_id = ?",
-    )
-    .bind(DOC)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let (version, head): (String, Option<String>) =
+        test_sql!("SELECT version, head_revision_id FROM captures WHERE file_id = ?")
+            .query_as()
+            .bind(DOC)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!(version, "12");
     assert_eq!(head.as_deref(), Some("29"));
-    assert_eq!(native_rev.as_deref(), Some("ALm37BW-rev12"));
     let parts = parts_of(&db, &format!("{DOC}#12")).await;
     let names: Vec<&str> = parts.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(
         names,
         vec![
-            "export.odt",
-            "image:/tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/\
-             embeddedObject/imageProperties/contentUri",
-            "native.json.gz",
+            "export:1PicardLogSupplemental.odt",
+            "image:1PicardLogSupplemental/tabs/0/documentTab/inlineObjects/kix.enterprise/\
+             inlineObjectProperties/embeddedObject/imageProperties/contentUri",
+            "native:1PicardLogSupplemental",
         ]
     );
     let native: serde_json::Value =
@@ -163,21 +178,28 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         .unwrap()
         .remove("contentUri")
         .unwrap();
+    let revision_id = sent.as_object_mut().unwrap().remove("revisionId").unwrap();
     assert_eq!(
         native, sent,
-        "the native JSON is kept as Google sent it, less its image link"
+        "the native JSON is kept as Google sent it, less its image link and its revision id"
     );
     let volatile: String =
-        sqlx::query_scalar("SELECT json(volatile_payload) FROM captures_bookkeeping WHERE id = ?")
+        test_sql!("SELECT json(volatile_payload) FROM captures_bookkeeping WHERE id = ?")
+            .query_scalar()
             .bind(format!("{DOC}#12"))
             .fetch_one(db.pool())
             .await
             .unwrap();
     let volatile: serde_json::Value = serde_json::from_str(&volatile).unwrap();
     assert_eq!(
-        volatile["image_links"][parts[1].0.trim_start_matches("image:")],
+        volatile["image_links"][datalib_etl_google_drive::ingest::schema_raw::image_pointer(
+            &parts[1].0,
+            DOC
+        )
+        .unwrap()],
         link
     );
+    assert_eq!(volatile["revision_id"], revision_id);
     assert_eq!(
         blob(&db, parts[1].1.as_deref().unwrap()).await,
         tape::ENTERPRISE_PNG
@@ -190,21 +212,20 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     // The deck's export was declined: its part has no bytes, the capture
     // is held, and a warning says why.
     let deck = parts_of(&db, &format!("{DECK}#30")).await;
-    assert_eq!(deck[0], ("export.odp".to_string(), None));
+    assert_eq!(deck[0], (format!("export:{DECK}.odp"), None));
     assert!(deck
         .iter()
-        .any(|(p, b)| p == "native.json.gz" && b.is_some()));
-    let (severity, detail): (String, String) =
-        sqlx::query_as("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .bind(format!("files:{DECK}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("odp"), "{detail}");
+        .any(|(p, b)| *p == format!("native:{DECK}") && b.is_some()));
+    let [lost] = left_out(&db, &format!("files:{DECK}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "over_size_limit nulled warning - -");
+    assert!(lost.sample.contains("odp"), "{lost:?}");
 
     let held: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT id, held_version FROM files_bookkeeping ORDER BY id")
+        test_sql!("SELECT id, held_version FROM files_bookkeeping ORDER BY id")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap();
@@ -227,23 +248,477 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         "{s:?}"
     );
     let exports: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT id, blake3 FROM revision_exports ORDER BY id")
+        test_sql!("SELECT id, blake3 FROM revision_exports ORDER BY id")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap();
     assert_eq!(exports.len(), 2, "{exports:?}");
-    assert_eq!(exports[0].0, format!("{DOC}#1#export.odt"));
+    assert_eq!(exports[0].0, format!("{DOC}#1#export:{DOC}:1.odt"));
     assert_eq!(
         blob(&db, exports[0].1.as_deref().unwrap()).await,
         tape::DOC_ODT_REV1
     );
-    assert_eq!(exports[1], (format!("{DOC}#29#export.odt"), None));
-    let gone: String = sqlx::query_scalar("SELECT severity FROM problems WHERE scope_key = ?")
-        .bind(format!("revision_exports:{DOC}#29#export.odt"))
+    assert_eq!(exports[1], (format!("{DOC}#29#export:{DOC}:29.odt"), None));
+    let gone: String = test_sql!("SELECT severity FROM problems WHERE scope_key = ?")
+        .query_scalar()
+        .bind(format!("revision_exports:{DOC}#29#export:{DOC}:29.odt"))
         .fetch_one(db.pool())
         .await
         .unwrap();
     assert_eq!(gone, "warning");
+    db.close().await;
+}
+
+/// The download listed no folders, so a file's `parents` named ids
+/// nothing could name. Every folder is kept as listed, My Drive's root
+/// with them, and each shared drive by its name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_folder_and_shared_drive_is_kept_as_listed() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let s = run(&tape::tape(d.path(), Edition::Before), &store).await;
+    assert_eq!((s.folders, s.drives), (4, 1), "{s:?}");
+    let db = open(&store).await;
+    let folders: Vec<(String, String)> =
+        test_sql!("SELECT id, json(payload) FROM folders ORDER BY id")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    let folders: Vec<(&str, serde_json::Value)> = folders
+        .iter()
+        .map(|(id, p)| (id.as_str(), serde_json::from_str(p).unwrap()))
+        .collect();
+    assert_eq!(
+        folders,
+        vec![
+            (
+                tape::ROOT,
+                serde_json::json!({"id": tape::ROOT, "name": "My Drive"})
+            ),
+            (
+                "1FolderAwayTeams",
+                serde_json::json!({"id": "1FolderAwayTeams", "name": "Away teams",
+                                   "parents": [tape::ROOT, "1FolderLogs"]}),
+            ),
+            (
+                "1FolderBriefings",
+                serde_json::json!({"id": "1FolderBriefings", "name": "Briefings",
+                                   "parents": [tape::BRIDGE_DRIVE],
+                                   "driveId": tape::BRIDGE_DRIVE}),
+            ),
+            (
+                "1FolderLogs",
+                serde_json::json!({"id": "1FolderLogs", "name": "Captain's logs",
+                                   "parents": [tape::ROOT]}),
+            ),
+        ],
+        "parents is sorted, so a second read stores the same bytes"
+    );
+    let drive: String =
+        test_sql!("SELECT payload->>'$.name' FROM drives WHERE id = '0ABridgeDrive'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(drive, "Bridge");
+    db.close().await;
+}
+
+/// Nothing is owed for a folder: its listing entry is all there is, so a
+/// rename lands on the next run, and a folder that leaves the listing
+/// keeps its row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_renamed_folder_is_renamed_on_the_next_run() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    run(&tape::tape(d.path(), Edition::Before), &store).await;
+    let t = tape::tape(d.path(), Edition::After);
+    let mut folders = tape::folders();
+    folders[0]["name"] = "Personal logs".into();
+    folders.pop();
+    tape::places(&t, folders);
+    run(&t, &store).await;
+    let db = open(&store).await;
+    let names: Vec<(String, String)> =
+        test_sql!("SELECT id, payload->>'$.name' FROM folders ORDER BY id")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        names,
+        [
+            (tape::ROOT, "My Drive"),
+            ("1FolderAwayTeams", "Away teams"),
+            ("1FolderBriefings", "Briefings"),
+            ("1FolderLogs", "Personal logs"),
+        ]
+        .map(|(id, name)| (id.to_string(), name.to_string()))
+    );
+    db.close().await;
+}
+
+/// Moving a file need not move its `version`, and when it does a second
+/// capture of an unedited file is waste. Either way the folders it is in
+/// are taken from every run's listing, and nothing is captured for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_file_is_moved_on_the_next_run_without_a_capture() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    run(&tape::tape(d.path(), Edition::Before), &store).await;
+    let parents = |db: &RawDb| {
+        let pool = db.pool().clone();
+        async move {
+            let got: String = test_sql!("SELECT json(payload) FROM file_parents WHERE id = ?")
+                .query_scalar()
+                .bind(DOC)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            serde_json::from_str::<serde_json::Value>(&got).unwrap()
+        }
+    };
+    let db = open(&store).await;
+    assert_eq!(parents(&db).await, serde_json::json!({"id": DOC}));
+    let files_before = dump_tables(db.pool(), &["files", "captures"])
+        .await
+        .unwrap();
+    db.close().await;
+
+    // A tape with the listing and nothing else: a capture would miss.
+    let moved = d.path().join("moved");
+    let mut doc = tape::entry(
+        DOC,
+        FileKind::Document,
+        12,
+        "Captain's log, supplemental",
+        2,
+    );
+    doc["parents"] = serde_json::json!(["1FolderLogs", "1FolderAwayTeams"]);
+    tape::listing(
+        &moved,
+        vec![
+            doc,
+            tape::entry(
+                SHEET,
+                FileKind::Spreadsheet,
+                7,
+                "Engineering duty roster",
+                2,
+            ),
+        ],
+        vec![tape::entry(
+            DECK,
+            FileKind::Presentation,
+            30,
+            "Away team briefing",
+            2,
+        )],
+    );
+    let s = run(&moved, &store).await;
+    assert_eq!((s.owed, s.captured, s.failed), (0, 0, 0), "{s:?}");
+    let db = open(&store).await;
+    assert_eq!(
+        parents(&db).await,
+        serde_json::json!({"id": DOC, "parents": ["1FolderAwayTeams", "1FolderLogs"]})
+    );
+    assert_eq!(
+        dump_tables(db.pool(), &["files", "captures"])
+            .await
+            .unwrap(),
+        files_before
+    );
+    db.close().await;
+}
+
+/// A shortcut is where a person keeps a file in a second folder. Each
+/// one pointing at a listed file is kept on that file's `file_parents`
+/// row, and one deleted is gone from it on the next run; a shortcut to
+/// anything else is listed and kept nowhere.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_files_shortcuts_are_kept_with_its_parents_and_follow_the_listing() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let t = tape::tape(d.path(), Edition::Before);
+    let shortcut = |id: &str, parent: &str, target: &str| {
+        serde_json::json!({"id": id, "parents": [parent],
+                           "shortcutDetails": {"targetId": target}})
+    };
+    tape::places_with(
+        &t,
+        tape::folders(),
+        vec![
+            shortcut("1ShortcutBriefings", "1FolderBriefings", DOC),
+            shortcut("1ShortcutAwayTeams", "1FolderAwayTeams", DOC),
+            shortcut("1ShortcutToAFolder", tape::ROOT, "1FolderLogs"),
+        ],
+    );
+    let s = run(&t, &store).await;
+    assert_eq!(s.shortcuts, 3, "{s:?}");
+    let rows = |store: std::path::PathBuf| async move {
+        let db = open(&store).await;
+        let got: Vec<String> = test_sql!("SELECT json(payload) FROM file_parents ORDER BY id")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        db.close().await;
+        got.iter()
+            .map(|p| serde_json::from_str::<serde_json::Value>(p).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let doc = |shortcuts: serde_json::Value| {
+        let mut row = serde_json::json!({"id": DOC});
+        if shortcuts != serde_json::Value::Null {
+            row["shortcuts"] = shortcuts;
+        }
+        row
+    };
+    let with_both = rows(store.clone()).await;
+    assert_eq!(
+        with_both.iter().find(|r| r["id"] == DOC),
+        Some(&doc(serde_json::json!([
+            {"id": "1ShortcutAwayTeams", "parents": ["1FolderAwayTeams"]},
+            {"id": "1ShortcutBriefings", "parents": ["1FolderBriefings"]},
+        ])))
+    );
+    assert!(
+        with_both
+            .iter()
+            .filter(|r| r["id"] != DOC)
+            .all(|r| r.get("shortcuts").is_none()),
+        "{with_both:?}"
+    );
+
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::places_with(
+        &t,
+        tape::folders(),
+        vec![shortcut("1ShortcutAwayTeams", "1FolderAwayTeams", DOC)],
+    );
+    run(&t, &store).await;
+    assert_eq!(
+        rows(store.clone()).await.iter().find(|r| r["id"] == DOC),
+        Some(&doc(serde_json::json!([
+            {"id": "1ShortcutAwayTeams", "parents": ["1FolderAwayTeams"]},
+        ])))
+    );
+}
+
+/// Had a shortcut listing that failed partway been taken as the whole,
+/// every file its missing pages pointed at would leave the folders they
+/// are in. That run changes no file's folders, and says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shortcut_listing_cut_short_changes_no_files_folders() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::places_with(
+        &t,
+        tape::folders(),
+        vec![serde_json::json!({"id": "1ShortcutAwayTeams",
+                                "parents": ["1FolderAwayTeams"],
+                                "shortcutDetails": {"targetId": DOC}})],
+    );
+    run(&t, &store).await;
+    let db = open(&store).await;
+    let before = dump_tables(db.pool(), &["file_parents"]).await.unwrap();
+    db.close().await;
+
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::put(
+        &t,
+        api::req_json(&api::shortcuts_url(None)),
+        tape::bytes(404, b"{}"),
+    );
+    run(&t, &store).await;
+    let db = open(&store).await;
+    assert_eq!(
+        dump_tables(db.pool(), &["file_parents"]).await.unwrap(),
+        before
+    );
+    let severity: String = test_sql!("SELECT severity FROM problems WHERE scope_key = ?")
+        .query_scalar()
+        .bind("listing:shortcuts")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(severity, "error");
+    db.close().await;
+}
+
+/// A store from before the download listed folders gets them, and every
+/// file's parents, from the next run's listing alone: the open creates
+/// the tables, nothing held is owed again, and nothing is captured.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_from_before_folders_gets_them_without_a_capture() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    run(&tape::tape(d.path(), Edition::Before), &store).await;
+    let db = open(&store).await;
+    for table in ["folders", "drives", "file_parents"] {
+        for t in [table.to_string(), format!("{table}_bookkeeping")] {
+            Sql::dynamic(test_sql_id!(), format!("DROP TABLE {t}"))
+                .query()
+                .execute(db.pool())
+                .await
+                .unwrap();
+        }
+    }
+    db.commit_all("the shape before folders").await.unwrap();
+    assert_eq!(
+        scalar(
+            &db,
+            test_sql!("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('folders', 'drives', 'file_parents')")
+        )
+        .await,
+        0
+    );
+    let held = dump_tables(db.pool(), &["files", "captures", "capture_parts"])
+        .await
+        .unwrap();
+    db.close().await;
+
+    let only_listing = d.path().join("only-listing");
+    tape::listing(
+        &only_listing,
+        vec![
+            tape::entry(
+                DOC,
+                FileKind::Document,
+                12,
+                "Captain's log, supplemental",
+                2,
+            ),
+            tape::entry(
+                SHEET,
+                FileKind::Spreadsheet,
+                7,
+                "Engineering duty roster",
+                2,
+            ),
+        ],
+        vec![tape::entry(
+            DECK,
+            FileKind::Presentation,
+            30,
+            "Away team briefing",
+            2,
+        )],
+    );
+    let s = run(&only_listing, &store).await;
+    assert_eq!(
+        (s.owed, s.captured, s.folders, s.drives),
+        (0, 0, 4, 1),
+        "{s:?}"
+    );
+    let db = open(&store).await;
+    assert_eq!(
+        scalar(&db, test_sql!("SELECT COUNT(*) FROM folders")).await,
+        4
+    );
+    assert_eq!(
+        scalar(&db, test_sql!("SELECT COUNT(*) FROM file_parents")).await,
+        3
+    );
+    assert_eq!(
+        dump_tables(db.pool(), &["files", "captures", "capture_parts"])
+            .await
+            .unwrap(),
+        held
+    );
+    db.close().await;
+}
+
+/// A plain download past the size cap failed its whole capture, a Doc
+/// lost for one large image, and an old revision's export was owed again
+/// every run. Each is left out now, with a warning, and the rest kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_past_the_size_cap_is_left_out_with_a_warning() {
+    let d = tempfile::tempdir().unwrap();
+    let t = tape::tape(d.path(), Edition::Before);
+    let store = d.path().join("store");
+    // Every image and the signed revision export are plain; one byte
+    // is less than any of them.
+    let s = run_with(
+        playback::Playback::at(&t).max_bytes(1),
+        &store,
+        tape::api_with_odf(),
+    )
+    .await;
+    assert_eq!((s.captured, s.failed, s.images), (3, 0, 0), "{s:?}");
+
+    let db = open(&store).await;
+    let doc = parts_of(&db, &format!("{DOC}#12")).await;
+    let image = doc.iter().find(|(p, _)| p.starts_with("image:")).unwrap();
+    assert_eq!(image.1, None, "{doc:?}");
+    assert!(doc
+        .iter()
+        .any(|(p, b)| *p == format!("native:{DOC}") && b.is_some()));
+    let [lost] = left_out(&db, &format!("files:{DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        lost.what(),
+        "over_size_limit nulled warning - /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+    );
+    assert!(lost.sample.contains("image"), "{lost:?}");
+
+    let [lost] = left_out(&db, &format!("revision_exports:{DOC}#1#export:{DOC}:1.odt"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "over_size_limit dropped warning - -");
+    assert!(lost.sample.contains("MiB"), "{lost:?}");
+    db.close().await;
+}
+
+/// An image link in the native JSON went out to plain curl whatever host
+/// it named. One on any host but Google's content hosts is not asked
+/// for: the Doc is kept without that image, and a warning names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_image_link_off_googles_hosts_is_not_fetched() {
+    let d = tempfile::tempdir().unwrap();
+    let t = tape::tape(d.path(), Edition::Before);
+    let elsewhere = "https://holodeck.example/docs-images-rt/enterprise-d";
+    let mut native = tape::doc_native(Edition::Before);
+    *native
+        .pointer_mut(
+            "/tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties\
+             /embeddedObject/imageProperties/contentUri",
+        )
+        .expect("the tape's Doc has an image") = elsewhere.into();
+    tape::put(
+        &t,
+        api::req_bytes(&api::native_url(FileKind::Document, DOC, true)),
+        datalib_etl_web::synthesize::json_response(&native),
+    );
+    // It answers, so a request for it would store it.
+    tape::put(
+        &t,
+        api::req_signed(elsewhere),
+        tape::bytes(200, tape::ENTERPRISE_PNG),
+    );
+    let store = d.path().join("store");
+    let s = run(&t, &store).await;
+    assert_eq!((s.captured, s.failed), (3, 0), "{s:?}");
+
+    let db = open(&store).await;
+    let doc = parts_of(&db, &format!("{DOC}#12")).await;
+    let image = doc.iter().find(|(p, _)| p.starts_with("image:")).unwrap();
+    assert_eq!(image.1, None, "{doc:?}");
+    let [lost] = left_out(&db, &format!("files:{DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        lost.what(),
+        "deliberate_loss nulled warning google_hosts_only /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+    );
+    assert!(lost.sample.ends_with(elsewhere), "{lost:?}");
     db.close().await;
 }
 
@@ -263,10 +738,18 @@ async fn a_doc_the_account_may_only_view_is_read_without_suggestions() {
     let db = open(&store).await;
     let parts = parts_of(&db, &format!("{VIEW_ONLY_DOC}#5")).await;
     let names: Vec<&str> = parts.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(names, vec!["export.odt", "native.json.gz"]);
+    assert_eq!(
+        names,
+        vec![
+            format!("export:{VIEW_ONLY_DOC}.odt"),
+            format!("native:{VIEW_ONLY_DOC}")
+        ]
+    );
     let native: serde_json::Value =
         serde_json::from_slice(&gunzip(&blob(&db, parts[1].1.as_deref().unwrap()).await)).unwrap();
-    assert_eq!(native, tape::view_only_native());
+    let mut sent = tape::view_only_native();
+    sent.as_object_mut().unwrap().remove("revisionId").unwrap();
+    assert_eq!(native, sent);
     assert_eq!(native["suggestionsViewMode"], "PREVIEW_WITHOUT_SUGGESTIONS");
     db.close().await;
 }
@@ -287,19 +770,17 @@ async fn a_doc_the_account_may_not_download_is_kept_without_its_export() {
 
     let db = open(&store).await;
     let parts = parts_of(&db, &format!("{VIEW_ONLY_DOC}#5")).await;
-    assert_eq!(parts[0], ("export.odt".to_string(), None));
-    assert_eq!(parts[1].0, "native.json.gz");
+    assert_eq!(parts[0], (format!("export:{VIEW_ONLY_DOC}.odt"), None));
+    assert_eq!(parts[1].0, format!("native:{VIEW_ONLY_DOC}"));
     assert!(parts[1].1.is_some());
-    let (severity, detail): (String, String) =
-        sqlx::query_as("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .bind(format!("files:{VIEW_ONLY_DOC}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
+    let [lost] = left_out(&db, &format!("files:{VIEW_ONLY_DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "forbidden nulled warning - -");
     assert!(
-        detail.contains("odt") && detail.contains("download"),
-        "{detail}"
+        lost.sample.contains("odt") && lost.sample.contains("download"),
+        "{lost:?}"
     );
     db.close().await;
 }
@@ -352,12 +833,13 @@ async fn an_unchanged_account_costs_the_listing_and_changes_nothing() {
     );
     let db = open(&store).await;
     assert_eq!(dump_tables(db.pool(), TABLES).await.unwrap(), before);
-    // Each run leaves its record, and the second one says it owed
-    // nothing: that is what the manual e2e reads incrementality from.
-    let runs: Vec<(String, i64, i64)> = sqlx::query_as(
+    // Each run leaves its row in `sync_runs`, and the second one says it
+    // owed nothing: that is what the manual e2e reads incrementality from.
+    let runs: Vec<(String, i64, i64)> = test_sql!(
         "SELECT status, json_extract(summary, '$.owed'), json_extract(summary, '$.listed') \
-         FROM sync_runs ORDER BY run_id",
+         FROM sync_runs ORDER BY run_id"
     )
+    .query_as()
     .fetch_all(db.pool())
     .await
     .unwrap();
@@ -387,9 +869,12 @@ async fn a_new_version_is_captured_beside_the_old_one() {
     );
 
     let db = open(&store).await;
-    let captures: Vec<(String, Option<String>)> = sqlx::query_as(
-        "SELECT version, native_revision_id FROM captures WHERE file_id = ? ORDER BY id",
+    let captures: Vec<(String, Option<String>)> = test_sql!(
+        "SELECT c.version, b.volatile_payload ->> '$.revision_id' \
+             FROM captures c JOIN captures_bookkeeping b ON b.id = c.id \
+             WHERE c.file_id = ? ORDER BY c.id"
     )
+    .query_as()
     .bind(DOC)
     .fetch_all(db.pool())
     .await
@@ -413,18 +898,23 @@ async fn a_new_version_is_captured_beside_the_old_one() {
         tape::DOC_ODT_BEFORE,
         "the old export is still there"
     );
-    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM comments").await, 3);
+    assert_eq!(
+        scalar(&db, test_sql!("SELECT COUNT(*) FROM comments")).await,
+        3
+    );
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM revisions WHERE file_id = '1PicardLogSupplemental'"
+            test_sql!("SELECT COUNT(*) FROM revisions WHERE file_id = '1PicardLogSupplemental'")
         )
         .await,
         3
     );
-    let rev41: String = sqlx::query_scalar(
-        "SELECT blake3 FROM revision_exports WHERE id = '1PicardLogSupplemental#41#export.odt'",
+    let rev41: String = test_sql!(
+        "SELECT blake3 FROM revision_exports \
+         WHERE id = '1PicardLogSupplemental#41#export:1PicardLogSupplemental:41.odt'"
     )
+    .query_scalar()
     .fetch_one(db.pool())
     .await
     .unwrap();
@@ -482,13 +972,13 @@ async fn an_image_is_stored_with_the_type_its_response_names() {
     run(&t, &store).await;
 
     let db = open(&store).await;
-    let blake3: String = sqlx::query_scalar(
-        "SELECT blake3 FROM capture_parts WHERE capture_id = ? AND part LIKE 'image:%'",
-    )
-    .bind(format!("{DECK}#30"))
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let blake3: String =
+        test_sql!("SELECT blake3 FROM capture_parts WHERE owner_id = ? AND name LIKE 'image:%'")
+            .query_scalar()
+            .bind(format!("{DECK}#30"))
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     let stored = db.cas().get(&blake3).await.unwrap().expect("blob");
     assert_eq!(stored.content_type.as_deref(), Some("image/svg+xml"));
     db.close().await;
@@ -519,7 +1009,7 @@ async fn an_image_is_in_the_cas_before_its_capture_is_written() {
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM captures WHERE file_id = '1PicardLogSupplemental'"
+            test_sql!("SELECT COUNT(*) FROM captures WHERE file_id = '1PicardLogSupplemental'")
         )
         .await,
         0,
@@ -552,19 +1042,19 @@ async fn a_kind_whose_service_is_refused_stops_alone() {
     assert_eq!((s.captured, s.left), (2, 1), "{s:?}");
 
     let db = open(&store).await;
-    let held: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM files_bookkeeping WHERE held_version IS NOT NULL ORDER BY id",
-    )
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
+    let held: Vec<String> =
+        test_sql!("SELECT id FROM files_bookkeeping WHERE held_version IS NOT NULL ORDER BY id")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     assert_eq!(held, vec![DOC.to_string(), DECK.to_string()]);
-    let said: String = sqlx::query_scalar(
-        "SELECT sample FROM problems WHERE scope_key LIKE 'phase%google-sheets'",
-    )
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let said: String =
+        test_sql!("SELECT sample FROM problems WHERE scope_key LIKE 'phase%google-sheets'")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert!(
         said.contains("latchkey auth browser google-sheets"),
         "{said}"
@@ -597,17 +1087,18 @@ async fn exports_follow_each_kinds_list() {
 
     let db = open(&store).await;
     let exports: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM capture_parts WHERE part LIKE 'export.%' ORDER BY id")
+        test_sql!("SELECT id FROM capture_parts WHERE name LIKE 'export:%' ORDER BY id")
+            .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
-    assert_eq!(exports, vec![format!("{DOC}#12#export.odt")]);
+    assert_eq!(exports, vec![format!("{DOC}#12#export:{DOC}.odt")]);
     let names: Vec<String> = parts_of(&db, &format!("{SHEET}#7"))
         .await
         .into_iter()
         .map(|(p, _)| p)
         .collect();
-    assert_eq!(names, vec!["native.json.gz".to_string()]);
+    assert_eq!(names, vec![format!("native:{SHEET}")]);
     db.close().await;
 }
 
@@ -628,22 +1119,160 @@ async fn the_default_keeps_the_json_and_fetches_no_odf() {
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'export.%'"
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE name LIKE 'export:%'")
         )
         .await,
         0
     );
     assert_eq!(
-        scalar(&db, "SELECT COUNT(*) FROM revision_exports").await,
+        scalar(&db, test_sql!("SELECT COUNT(*) FROM revision_exports")).await,
         0
     );
     assert_eq!(
         scalar(
             &db,
-            "SELECT COUNT(*) FROM capture_parts WHERE part = 'native.json.gz'"
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE name LIKE 'native:%'")
         )
         .await,
         3
     );
     db.close().await;
+}
+
+/// Fills the blob store's keys from every edge, as `--prepare` does, and
+/// says, for each held edge row of `table` that `rows` picks, whether
+/// its key answers the row's own bytes: `(id, answered)`.
+async fn keys_answer_their_rows(store: &Path, table: &str, rows: Sql) -> Vec<(String, bool)> {
+    use datalib_etl::blob_cas::{cas_path_for, edges_of, sync_refs, BlobCas, Since};
+    let raw_path = db_path_for(store);
+    let cas_path = cas_path_for(&raw_path);
+    let raw = datalib_etl::doltlite_raw::open_bare(&raw_path)
+        .await
+        .unwrap();
+    let cas = BlobCas::open(&cas_path).await.unwrap();
+    let edges = edges_of(&raw).await.unwrap();
+    sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+        .await
+        .unwrap();
+    let held: Vec<(String, String, String)> = rows.query_as().fetch_all(&raw).await.unwrap();
+    cas.close().await;
+    raw.close().await;
+    let mut out = Vec::new();
+    for (id, part, blake3) in held {
+        let own = datalib_blob_store::read(&cas_path, &blake3).await.unwrap();
+        let answered = datalib_blob_store::read_ref(&cas_path, table, &part, None)
+            .await
+            .unwrap();
+        out.push((id, own.is_some() && answered == own));
+    }
+    out
+}
+
+/// A part was named `native.json.gz` or `export.<ext>` with no file in
+/// the name, so every file's native JSON was one key in the blob store,
+/// and so was every Doc's ODT: asked for by name, each answered the last
+/// file written. Each part's key now answers its own file's bytes, and
+/// each old revision's export its own revision's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_parts_key_answers_its_own_files_bytes() {
+    let d = tempfile::tempdir().unwrap();
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::view_only_doc(&t, true);
+    let store = d.path().join("store");
+    run(&t, &store).await;
+    let captured = keys_answer_their_rows(
+        &store,
+        "capture_parts",
+        test_sql!(
+            "SELECT id, name, blake3 FROM capture_parts WHERE blake3 IS NOT NULL ORDER BY id"
+        ),
+    )
+    .await;
+    assert_eq!(captured.len(), 9, "{captured:?}");
+    let wrong: Vec<&String> = captured
+        .iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "these parts' keys answer another file: {wrong:?}"
+    );
+
+    // Revision 41 comes with the second tape, beside revision 1. A Doc's
+    // two captures share a key per part, which the newer answers, so only
+    // the revisions are asked about here.
+    run(&tape::tape(d.path(), Edition::After), &store).await;
+    let revisions = keys_answer_their_rows(
+        &store,
+        "revision_exports",
+        test_sql!(
+            "SELECT id, name, blake3 FROM revision_exports WHERE blake3 IS NOT NULL ORDER BY id"
+        ),
+    )
+    .await;
+    assert_eq!(revisions.len(), 2, "{revisions:?}");
+    let wrong: Vec<&String> = revisions
+        .iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "these revisions' keys answer another: {wrong:?}"
+    );
+}
+
+/// One problem row about a record, as these tests read it.
+#[derive(Debug)]
+struct LeftOut {
+    reason: String,
+    outcome: String,
+    severity: String,
+    rule: Option<String>,
+    path: Option<String>,
+    sample: String,
+}
+
+impl LeftOut {
+    fn what(&self) -> String {
+        format!(
+            "{} {} {} {} {}",
+            self.reason,
+            self.outcome,
+            self.severity,
+            self.rule.as_deref().unwrap_or("-"),
+            self.path.as_deref().unwrap_or("-")
+        )
+    }
+}
+
+/// Every problem row keyed `key`.
+async fn left_out(db: &RawDb, key: &str) -> Vec<LeftOut> {
+    test_sql!(
+        "SELECT reason, outcome, severity, rule, path, sample FROM problems \
+         WHERE scope_key = ? ORDER BY reason"
+    )
+    .query_as::<(
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+    )>()
+    .bind(key)
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(reason, outcome, severity, rule, path, sample)| LeftOut {
+        reason,
+        outcome,
+        severity,
+        rule,
+        path,
+        sample,
+    })
+    .collect()
 }

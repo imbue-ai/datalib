@@ -29,9 +29,8 @@ function scrollPane(el) {
  * Scroll `el` to the top of its scrollport.
  *
  * Sets scrollTop directly rather than calling `scrollIntoView`, which
- * silently no-ops in Chromium when the pane is re-rendering — that bug
- * is why "nothing happens when I click around inside one thread" was
- * reported once already.
+ * silently does nothing in Chromium while the pane is re-rendering, so
+ * a click inside a thread would move nothing.
  * @param {HTMLElement} el
  */
 export function scrollSectionToTop(el) {
@@ -41,99 +40,126 @@ export function scrollSectionToTop(el) {
 }
 
 /**
+ * The element that answers to `uuid`: the outermost one naming it. A
+ * message's box is drawn by the app around what the message says, so a
+ * copy of another message's `data-section-uuid` that a message carries
+ * sits inside a box and never answers in its place. An id nothing outside
+ * a box names (a reaction, a sentence) answers where it first appears.
+ * @param {ParentNode} root
+ * @param {string} uuid
+ * @returns {HTMLElement | null}
+ */
+export function sectionEl(root, uuid) {
+  const all = root.querySelectorAll(`[data-section-uuid="${uuid.replace(/["\\]/g, "\\$&")}"]`);
+  for (const el of all) {
+    if (!el.parentElement?.closest("[data-section-uuid]")) return /** @type {HTMLElement} */ (el);
+  }
+  return /** @type {HTMLElement | null} */ (all[0] ?? null);
+}
+
+/**
+ * Whether `el` is the element that answers to the id it names.
+ * @param {ParentNode} root
+ * @param {Element} el
+ */
+export function answers(root, el) {
+  const uuid = el.getAttribute("data-section-uuid");
+  return uuid !== null && sectionEl(root, uuid) === el;
+}
+
+/**
+ * The uuid of the message around `el`: the closest `id="m-{uuid}"` that
+ * answers to its id, so a copy of another message's wrapper inside a
+ * message is walked past.
+ * @param {Element | null | undefined} el
+ * @returns {string | null}
+ */
+export function messageAncestor(el) {
+  let cur = el ?? null;
+  while (cur) {
+    if (cur.id.startsWith("m-") && answers(cur.ownerDocument, cur)) return cur.id.slice(2);
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+/**
  * Open every `<details>` enclosing `el`. A tool step lives inside a
  * collapsed `.tool-group`, so "scroll to it" has nothing to scroll to
  * until the group is open. Walks the whole chain: groups nest.
  * @param {HTMLElement} el
  */
 export function openEnclosingDetails(el) {
-  for (
-    let d = el.closest("details");
-    d;
-    d = d.parentElement?.closest("details") ?? null
-  ) {
+  for (let d = el.closest("details"); d; d = d.parentElement?.closest("details") ?? null) {
     d.open = true;
   }
 }
 
 /**
- * Where a section's copy button goes: the chat-common message header
- * (the `## ` line whose author is a `.msg-author` span or a chip link,
- * then a `.msg-ts`),
- * else an explicit `.msg-meta` div, else the first `<p><em>…</em></p>`
- * some renderers emit as an italic meta line. Block sections have none
- * of the three and get the button at the top of the section.
+ * A section's header, where its controls go: the `## ` line every
+ * renderer writes for a message with an author and a time
+ * (`MessageHeader`), which always carries the `.msg-ts` time. A section
+ * with none, a page or a system note, gets its controls at its top.
  * @param {HTMLElement} el
  * @returns {HTMLElement | null}
  */
 export function metaHost(el) {
-  const header = el.querySelector(":scope > h2 > .msg-author, :scope > h2 > a.chip");
-  if (header?.parentElement) return header.parentElement;
-  const meta = el.querySelector(":scope > .msg-meta");
-  if (meta) return meta;
-  for (const p of el.querySelectorAll(":scope > p")) {
-    if (p.firstElementChild?.tagName === "EM" && p.children.length === 1) return p;
-  }
-  return null;
+  const h2 = el.querySelector(":scope > h2");
+  return h2?.querySelector(":scope > .msg-ts") ? /** @type {HTMLElement} */ (h2) : null;
 }
 
 /**
- * Add a control to the end of a header's controls, but ahead of the
- * source-link arrow — `↗` reads as "and here is the thing itself", so
- * it belongs last however many controls accumulate before it. The
- * renderer emits it inline at the end of the header, which is why this
- * inserts rather than appends.
+ * Add a control to a header's actions: the controls a reader points at
+ * the message to see, kept together at the header's end
+ * (`span.msg-actions`). The source-link arrow the renderer wrote is moved
+ * in as the last of them — `↗` reads as "and here is the thing itself",
+ * so it stays last however many controls accumulate before it.
  * @param {HTMLElement} host
- * @param {string} separator
  * @param {HTMLElement} control
  */
-function addHeaderControl(host, separator, control) {
+function addHeaderControl(host, control) {
   const doc = host.ownerDocument;
-  const link = host.querySelector(":scope > .source-link");
-  if (!link) {
-    host.append(doc.createTextNode(separator), control);
-    return;
+  let actions = host.querySelector(":scope > .msg-actions");
+  if (!actions) {
+    actions = doc.createElement("span");
+    actions.className = "msg-actions";
+    const link = host.querySelector(":scope > .source-link");
+    if (link) actions.append(link);
+    host.append(actions);
   }
-  link.before(
-    doc.createTextNode(separator),
-    control,
-    doc.createTextNode(" "),
-  );
+  const link = actions.querySelector(":scope > .source-link");
+  if (link) link.before(control);
+  else actions.append(control);
 }
 
 /**
- * Give every `[data-section-uuid]` a button that copies its uuid, and
- * the page title one that copies the document's — unless the page is
- * shown under a title bar that has one (`pageTitle: false`).
+ * Give every `[data-section-uuid]` a 🔗 button that copies a link to it,
+ * `datalib:node/<Title>-<message>`, and the page title one that copies the
+ * document's — unless the page is shown under a title bar that has one
+ * (`pageTitle: false`). The button keeps the uuid it names; the copy is
+ * written when it is clicked (`linkOfButton`).
  * @param {HTMLElement} root
  * @param {{ pageTitle?: boolean }} [opts]
  */
-export function injectCopyUuidButtons(root, { pageTitle = true } = {}) {
+export function injectCopyLinkButtons(root, { pageTitle = true } = {}) {
   const button = (uuid, label) => {
     const btn = root.ownerDocument.createElement("button");
     btn.type = "button";
-    btn.className = "copy-uuid";
+    btn.className = "copy-link";
     btn.dataset.uuid = uuid;
     btn.title = `${label} (${uuid})`;
     btn.setAttribute("aria-label", label);
-    btn.textContent = "🆔";
+    btn.textContent = "🔗";
     return btn;
   };
 
-  for (const el of root.querySelectorAll(
-    "div[data-section-uuid], section[data-section-uuid]",
-  )) {
-    if (
-      el.querySelector(
-        ":scope > h2 .copy-uuid, :scope > .msg-meta .copy-uuid, :scope > p .copy-uuid, :scope > .copy-uuid",
-      )
-    )
-      continue;
+  for (const el of root.querySelectorAll("div[data-section-uuid], section[data-section-uuid]")) {
+    if (el.querySelector(":scope > h2 .copy-link, :scope > .copy-link")) continue;
     const uuid = el.getAttribute("data-section-uuid") ?? "";
-    if (!uuid) continue;
-    const btn = button(uuid, "Copy section ID");
+    if (!uuid || !answers(root, el)) continue;
+    const btn = button(uuid, "Copy link to this message");
     const host = metaHost(el);
-    if (host) addHeaderControl(host, " · ", btn);
+    if (host) addHeaderControl(host, btn);
     else el.prepend(btn);
   }
 
@@ -142,10 +168,10 @@ export function injectCopyUuidButtons(root, { pageTitle = true } = {}) {
     // The id sits on the heading itself, or on a block whose heading is
     // a markdown `#` (a contact page's head, whose heading is a chip).
     const host = el.matches("h1") ? el : (el.querySelector("h1") ?? el);
-    if (host.querySelector(":scope > button.copy-uuid")) continue;
+    if (host.querySelector(":scope > .msg-actions > button.copy-link")) continue;
     const uuid = el.getAttribute("data-page-title-uuid") ?? "";
     if (!uuid) continue;
-    addHeaderControl(host, " ", button(uuid, "Copy page ID"));
+    addHeaderControl(host, button(uuid, "Copy link to this page"));
   }
 }
 
@@ -198,7 +224,7 @@ function foldRecipients(line) {
  */
 export function decorateLongMessages(root, opts = {}) {
   const clampPx = opts.clampPx ?? LONG_MESSAGE_PX;
-  // v-html replaces the body wholesale, so observers from the previous
+  // A new body replaces the old one's nodes, so observers from the previous
   // render are watching detached nodes. `root` survives; hang them off
   // it and drop them here rather than leaking one set per document.
   for (const io of root.__chatStickyObservers ?? []) io.disconnect();
@@ -227,7 +253,8 @@ export function decorateLongMessages(root, opts = {}) {
     foldRecipients(line);
   }
 
-  for (const el of root.querySelectorAll(":scope > .msg[data-section-uuid]")) {
+  // A part of a page (`msg--page`) is read whole, as the page is.
+  for (const el of root.querySelectorAll(":scope > .msg[data-section-uuid]:not(.msg--page)")) {
     if (el.dataset.longChecked) continue;
     el.dataset.longChecked = "1";
     // Measured before any clamp class lands, so this is the content's
@@ -271,7 +298,7 @@ export function decorateLongMessages(root, opts = {}) {
         else el.closest(".chat-preview")?.scrollTo({ top: 1e9 });
       }),
     );
-    host.append(nav);
+    addHeaderControl(host, nav);
 
     // A pinned header unavoidably covers the line of text passing under
     // it — that is what `position: sticky` does, and GitHub's file
@@ -290,7 +317,11 @@ export function decorateLongMessages(root, opts = {}) {
     // implicit root would be the app's window, not the frame's.
     const io = new IntersectionObserver(
       ([entry]) => host.classList.toggle("is-stuck", entry.intersectionRatio < 1),
-      { root: p.isViewport ? el.ownerDocument : p.pane, threshold: [1], rootMargin: "-1px 0px 0px 0px" },
+      {
+        root: p.isViewport ? el.ownerDocument : p.pane,
+        threshold: [1],
+        rootMargin: "-1px 0px 0px 0px",
+      },
     );
     io.observe(host);
     root.__chatStickyObservers.push(io);

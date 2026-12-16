@@ -2,7 +2,7 @@
 // Rust enums named below; a test fails when it drifts. Do not edit. What a
 // word means is on the Rust variant.
 
-/** `RunState in datalib/backend/dag/src/run_state.rs`. */
+/** `RunState in datalib/backend/supervisor_store/src/run_state.rs`. */
 export type DagRunState =
   | "running"
   | "succeeded"
@@ -10,6 +10,12 @@ export type DagRunState =
   | "blocked"
   | "failed"
   | "stopped";
+
+/** `RunKind in datalib/backend/app_schema/src/runs/run.rs`. */
+export type RunKind =
+  | "sync"
+  | "migrate"
+  | "shrink";
 
 /** `ColumnType in datalib/backend/columns/src/lib.rs`. */
 export type ColumnType =
@@ -26,7 +32,7 @@ export type ColumnType =
   | "status"
   | "chips"
   | "actions"
-  | "markdown_uuid"
+  | "image"
   | "membership";
 
 /** `ChipKind in datalib/backend/columns/src/lib.rs`. */
@@ -53,9 +59,30 @@ export type LiveTable =
   | "dag"
   | "manage.rows"
   | "runs"
+  | "requests"
   | "processes"
   | "log"
   | "storage"
   | "disk"
   | "curated";
+
+/** `PassState in datalib/backend/supervisor_store/src/pass.rs`. */
+export type PassState =
+  | "waiting"
+  | "running"
+  | "done"
+  | "failed";
+
+/** `JobKind in datalib/backend/supervisor_store/src/store.rs`. */
+export type JobKind =
+  | "reset"
+  | "purge"
+  | "compact"
+  | "collect"
+  | "prepare";
+
+/** `Network in datalib/backend/config/src/lib.rs`. */
+export type Network =
+  | "none"
+  | "any";
 

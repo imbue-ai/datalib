@@ -1,27 +1,24 @@
 //! One document per Todoist project: its comments, then its sections in
 //! order, each section's open tasks as a tree with every task's
 //! comments after it, then the section's completed tasks, folded. A
-//! grid row for the project, each task and each comment. TRANSLATE.md
+//! node for the project, each task and each comment. TRANSLATE.md
 //! says what becomes what.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
-use datalib_etl::layout::render_markdown_root;
-use datalib_etl_render::front_matter::yaml_scalar;
-use datalib_etl_render::grid_index::{doc_md_path, RenderedMarkdown};
-use datalib_etl_render::html::{
-    escape_html_outside_code, escape_md_inline, escape_text, md_link_dest,
+use datalib_etl_render::blocks::{
+    chip, em, joined, link, markdown, name, text, words, Block, Inline,
 };
+use datalib_etl_render::front_matter::Front;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::{chip_link, stamp_text_html, MessageHeader};
-use datalib_etl_render::section::{join, msg_div_open_with, Section, MSG_DIV_CLOSE};
+use datalib_etl_render::message::MessageHeader;
+use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_id::Identity;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -29,14 +26,11 @@ use serde_json::Value;
 use crate::ids;
 use crate::store::{flag, str_of, uid_of, Store};
 
-/// v1: one document per project, completed tasks folded under each
-///     section.
-pub const RENDER_VERSION: u32 = 1;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 8;
 
-const SOURCE_LABEL: &str = "Todoist";
-const KIND_PROJECT: &str = "Todoist Project";
-const KIND_TASK: &str = "Todoist Task";
-const KIND_COMMENT: &str = "Todoist Comment";
+pub const SOURCE_LABEL: &str = "Todoist";
 
 pub fn project_url(id: &str) -> String {
     format!("https://app.todoist.com/app/project/{id}")
@@ -119,8 +113,8 @@ impl<'a> Task<'a> {
 }
 
 /// A project's tasks. The sync's row wins over the completed list's: it
-/// is the newer word, and it says whether a completed task was opened
-/// again. A task either calls deleted is gone.
+/// is the more recent of the two, and it says whether a completed task
+/// was opened again. A task the winning row calls deleted is gone.
 fn tasks_of<'a>(store: &'a Store, project: &str, inputs: &Inputs) -> Vec<Task<'a>> {
     let mut out = Vec::new();
     let ids = store
@@ -171,36 +165,17 @@ struct ProjectFacts {
     name: String,
     known: bool,
     url: String,
-    md_rel: String,
     account: Option<String>,
 }
 
-/// One project's document: what the store holds of it, written to its
-/// `.md` under `root`. `inputs` gets every raw row it read.
-pub fn render_project(
-    root: &Path,
-    source_id: &str,
-    store: &Store,
-    project_id: &str,
-    inputs: &Inputs,
-) -> Result<RenderedMarkdown> {
-    let doc = build(source_id, store, project_id, inputs);
-    let md_path = root.join(&doc.md_path);
-    let dir = md_path.parent().expect("a document's file has a folder");
-    fs::create_dir_all(dir).with_context(|| format!("mkdir -p {}", dir.display()))?;
-    fs::write(&md_path, join(&doc.sections))
-        .with_context(|| format!("write {}", md_path.display()))?;
-    Ok(RenderedMarkdown { md_path, ..doc })
-}
-
-/// [`render_project`] without the file: the document as it would be
-/// stored, its `md_path` relative to the data root.
+/// One project's document: what the store holds of it. `inputs` gets
+/// every raw row it read.
 pub fn build(
     source_id: &str,
     store: &Store,
     project_id: &str,
     inputs: &Inputs,
-) -> RenderedMarkdown {
+) -> RenderedDocument {
     inputs.read("projects", project_id);
     let project = store.projects.get(project_id);
     if let Some((uid, _)) = &store.user {
@@ -208,9 +183,6 @@ pub fn build(
     }
     let people = People { store, inputs };
     let id = ids::project(source_id, project_id);
-    let rel = doc_md_path(&render_markdown_root(Path::new(""), source_id), &id.uuid)
-        .to_string_lossy()
-        .into_owned();
     let facts = ProjectFacts {
         source_id: source_id.to_string(),
         project_id: project_id.to_string(),
@@ -221,7 +193,6 @@ pub fn build(
             .unwrap_or_else(|| format!("Project {project_id}")),
         known: project.is_some(),
         url: project_url(project_id),
-        md_rel: rel,
         account: store
             .user
             .as_ref()
@@ -279,10 +250,41 @@ pub fn build(
         grouped.entry(at).or_default().push(t);
     }
 
+    let (own, in_project) = project_nodes(&facts, store, inputs);
+    let mut section_nodes = Vec::new();
+    let mut in_section: HashMap<&str, Lineage> = HashMap::new();
+    for (id, s) in &sections {
+        let node = DataNodeRow::new(
+            ids::section(source_id, id).uuid,
+            source_id,
+            crate::kinds::TODOIST_SECTION,
+        )
+        .named(str_of(s, "name").map(String::from))
+        .upstream(ids::KIND_SECTION, *id, facts.account.clone())
+        .sort_key(
+            s.get("section_order")
+                .and_then(Value::as_i64)
+                .map(order_key),
+        )
+        .under(&in_project);
+        in_section.insert(id, in_project.below(&node));
+        section_nodes.push(node);
+    }
+    let task_uuids: HashMap<&str, String> = tasks
+        .iter()
+        .map(|t| {
+            let added = str_of(t.row, "added_at");
+            (t.id, ids::task(source_id, t.id, added).uuid)
+        })
+        .collect();
+
     let mut out = Out {
         facts: &facts,
         people: &people,
-        sections: vec![Section::unkeyed(head(&facts, project))],
+        in_project,
+        in_section,
+        task_uuids,
+        sections: vec![Section::says(None, head(&facts, project))],
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),
@@ -295,43 +297,41 @@ pub fn build(
         out.stamp(s);
     }
     if !project_notes.is_empty() {
-        out.sections.push(Section::unkeyed(
-            "## Comments on the project\n\n".to_string(),
-        ));
+        let heading = Block::Heading(2, vec![text("Comments on the project")]);
+        out.sections.push(Section::says(None, vec![heading]));
         for (id, n) in &project_notes {
-            out.comment(id, n, None, true);
+            out.comment(id, n, None);
         }
     }
     for (at, group) in grouped {
         let section_name =
             (at > 0).then(|| str_of(sections[at - 1].1, "name").unwrap_or("(untitled section)"));
-        if let Some(name) = section_name {
+        if let Some(section) = section_name {
             let archived = if flag(sections[at - 1].1, "is_archived") {
                 " (archived)"
             } else {
                 ""
             };
-            out.sections.push(Section::unkeyed(format!(
-                "## {}{archived}\n\n",
-                escape_md_inline(name)
-            )));
+            out.sections.push(Section::says(
+                Some(&ids::section(source_id, sections[at - 1].0).uuid),
+                vec![Block::Heading(2, vec![name(section), text(archived)])],
+            ));
         }
         let open: Vec<&Task> = group.iter().copied().filter(|t| !t.done).collect();
         for (t, depth) in tree(&open) {
-            out.task(t, depth, section_name, notes.get(t.id));
+            out.task(t, depth, notes.get(t.id));
         }
         let mut done: Vec<&Task> = group.iter().copied().filter(|t| t.done).collect();
         done.sort_by(|a, b| (b.completed_at, b.id).cmp(&(a.completed_at, a.id)));
         if !done.is_empty() {
-            out.sections.push(Section::unkeyed(format!(
-                "<details class=\"todoist-completed\">\n<summary>{}</summary>\n\n",
-                escape_text(&format!("✓ {} completed", done.len()))
-            )));
+            out.sections.push(Section::fold_open(
+                "todoist-completed",
+                &format!("✓ {} completed", done.len()),
+            ));
             for t in done {
-                out.task(t, 0, section_name, notes.get(t.id));
+                out.task(t, 0, notes.get(t.id));
             }
-            out.sections
-                .push(Section::unkeyed("</details>\n\n".to_string()));
+            out.sections.push(Section::fold_close());
         }
     }
 
@@ -346,43 +346,145 @@ pub fn build(
     let created = stamps.iter().min().map(|(_, s)| s.clone());
     let modified = stamps.iter().max().map(|(_, s)| s.clone());
     let body = match project.and_then(|p| str_of(p, "description")) {
-        Some(d) => format!("{}\n{d}", facts.name),
+        Some(d) => format!("{}\n{}", facts.name, words(&markdown(d)).text),
         None => facts.name.clone(),
     };
-    let doc_row = GridRow::builder()
-        .uuid(facts.id.uuid.clone())
+    let doc_row = DatalibNode::builder()
+        .node(&own)
         .provider(Provider::Todoist)
-        .kind(KIND_PROJECT)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .account(facts.account.clone())
-        .conversation_name(Some(facts.name.clone()))
-        .conversation_uuid(facts.id.uuid.clone())
-        .entire_chat(format!("/chat/{}", facts.id.uuid))
-        .body(body)
-        .qmd_path(Some(facts.md_rel.clone()))
+        .words(body)
         .source_url(Some(facts.url.clone()))
-        .upstream_id(Some(facts.id.natural_key.clone()))
-        .upstream_entity_kind(Some(facts.id.entity_kind.to_string()))
-        .markdown_uuid(Some(facts.id.uuid.clone()))
+        .document_uuid(Some(facts.id.uuid.clone()))
         .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
-    rows.splice(0..0, doc_row);
-    RenderedMarkdown {
-        markdown_uuid: facts.id.uuid.clone(),
+    let section_rows: Vec<DatalibNode> = section_nodes
+        .iter()
+        .filter_map(|node| {
+            DatalibNode::builder()
+                .node(node)
+                .provider(Provider::Todoist)
+                .source_label(SOURCE_LABEL)
+                .words(node.name.clone().unwrap_or_default())
+                .document_uuid(Some(facts.id.uuid.clone()))
+                .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems)
+        })
+        .collect();
+    rows.splice(0..0, doc_row.into_iter().chain(section_rows));
+    RenderedDocument {
+        heading: None,
+        text_hash_blake3: None,
+        document_uuid: facts.id.uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
-        bucket_key: Some(project_id.to_string()),
-        md_path: PathBuf::from(&facts.md_rel),
+        render_unit_key: Some(project_id.to_string()),
         render_version: RENDER_VERSION,
         rows,
         sections: md_sections,
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
+        filings: Vec::new(),
+        photos: Vec::new(),
+        images: Vec::new(),
         problems,
+        front: front(&facts, project),
     }
+}
+
+/// A project: a document and a place, or, for one no document is rendered
+/// for, a node emitted once ([`containers`]); a project below it only
+/// says it sits there.
+fn project_node(source_id: &str, id: &str, name: Option<String>) -> DataNodeRow {
+    DataNodeRow::new(
+        ids::project(source_id, id).uuid,
+        source_id,
+        crate::kinds::TODOIST_PROJECT,
+    )
+    .named(name)
+    .upstream(ids::KIND_PROJECT, id, None)
+    .place()
+}
+
+/// The projects above `project_id`, top first, by id and name; a loop in
+/// the parents stops where it comes round again.
+fn ancestors<'s>(store: &'s Store, project_id: &str) -> Vec<(&'s str, Option<&'s str>)> {
+    let mut chain = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::from([project_id]);
+    let mut next = store
+        .projects
+        .get(project_id)
+        .and_then(|p| str_of(p, "parent_id"));
+    while let Some(id) = next.filter(|id| seen.insert(id)) {
+        let parent = store.projects.get(id);
+        chain.push((id, parent.and_then(|p| str_of(p, "name"))));
+        next = parent.and_then(|p| str_of(p, "parent_id"));
+    }
+    chain.reverse();
+    chain
+}
+
+/// Where a project sits: under the projects above it.
+fn lineage_of(source_id: &str, chain: &[(&str, Option<&str>)]) -> Lineage {
+    let mut at = Lineage::top();
+    for (id, name) in chain {
+        at = at.below(&project_node(source_id, id, name.map(String::from)));
+    }
+    at
+}
+
+/// This project's own node, under the projects above it. Returns where
+/// the project's own row sits and where what is in it sits.
+fn project_nodes(facts: &ProjectFacts, store: &Store, inputs: &Inputs) -> (DataNodeRow, Lineage) {
+    let chain = ancestors(store, &facts.project_id);
+    for (id, _) in &chain {
+        inputs.read("projects", id);
+    }
+    let at = lineage_of(&facts.source_id, &chain);
+    let own = project_node(
+        &facts.source_id,
+        &facts.project_id,
+        Some(facts.name.clone()),
+    )
+    .under(&at);
+    let inside = at.below(&own);
+    (own, inside)
+}
+
+/// The render unit the projects no document is rendered for are emitted
+/// under.
+pub const CONTAINERS_RENDER_UNIT: &str = "projects above a project";
+pub const CONTAINERS_READ: &[&str] = &["projects", "items", "completed"];
+
+/// Each project above a rendered one that is no document of its own,
+/// once: one Todoist deleted, or one the store holds no row of. Every
+/// other project is its own document.
+pub fn containers(store: &Store, source_id: &str) -> Vec<DataNodeRow> {
+    let documents: HashSet<String> = store
+        .project_ids()
+        .into_iter()
+        .filter(|p| !store.projects.get(p).is_some_and(|p| flag(p, "is_deleted")))
+        .collect();
+    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
+    for project in &documents {
+        let chain = ancestors(store, project);
+        for (i, (id, name)) in chain.iter().enumerate() {
+            if documents.contains(*id) {
+                continue;
+            }
+            let node = project_node(source_id, id, name.map(String::from))
+                .under(&lineage_of(source_id, &chain[..i]));
+            out.insert(node.uuid.clone(), node);
+        }
+    }
+    out.into_values().collect()
+}
+
+/// Upstream's order among siblings as a key that sorts as text: a
+/// section's `section_order`, a task's `child_order`.
+fn order_key(order: i64) -> String {
+    format!("{:020}", (order as i128 - i64::MIN as i128) as u64)
 }
 
 /// `tasks` in document order, each with its depth: every task after its
@@ -417,52 +519,53 @@ fn tree<'t, 'a>(tasks: &[&'t Task<'a>]) -> Vec<(&'t Task<'a>, usize)> {
     out
 }
 
-fn head(facts: &ProjectFacts, project: Option<&Value>) -> String {
-    let mut s = String::from("---\n");
-    s.push_str(&format!("title: {}\n", yaml_scalar(&facts.name)));
-    s.push_str(&format!("provider: {}\n", Provider::Todoist));
-    s.push_str(&format!("source_label: {}\n", yaml_scalar(SOURCE_LABEL)));
-    s.push_str(&format!("markdown_uuid: {}\n", facts.id.uuid));
-    s.push_str(&format!("project_id: {}\n", yaml_scalar(&facts.project_id)));
-    for k in ["created_at", "updated_at"] {
-        if let Some(v) = project.and_then(|p| str_of(p, k)) {
-            s.push_str(&format!("{k}: {}\n", yaml_scalar(v)));
-        }
+/// The document's front matter.
+fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
+    let mut front = Front::new()
+        .name("name", &facts.name)
+        .plain("provider", Provider::Todoist)
+        .text("source_label", SOURCE_LABEL)
+        .plain("document_uuid", &facts.id.uuid)
+        .text("project_id", &facts.project_id);
+    for (key, upstream) in [("created_at", "created_at"), ("modified_at", "updated_at")] {
+        front = front.text_if(key, project.and_then(|p| str_of(p, upstream)));
     }
-    s.push_str(&format!("source_url: {}\n", yaml_scalar(&facts.url)));
-    s.push_str("---\n\n");
-    s.push_str(
-        &Title {
-            text: &facts.name,
-            suffix: None,
-            markdown_uuid: Some(&facts.id.uuid),
-            source_url: Some(&facts.url),
-        }
-        .render(),
-    );
+    front.text("source_url", &facts.url)
+}
+
+fn head(facts: &ProjectFacts, project: Option<&Value>) -> Vec<Block> {
+    let title = Title {
+        text: &facts.name,
+        suffix: None,
+        document_uuid: Some(&facts.id.uuid),
+        source_url: Some(&facts.url),
+    };
+    let note = |said: &str| Block::Para(vec![em(said)]);
+    let mut says = vec![title.block()];
     if !facts.known {
-        s.push_str(
-            "*Todoist's sync did not send this project, so only its tasks are known; it may be \
-             archived.*\n\n",
-        );
+        says.push(note(
+            "Todoist's sync did not send this project, so only its tasks are known; it may be \
+             archived.",
+        ));
     }
     if let Some(p) = project {
-        if flag(p, "is_archived") {
-            s.push_str("*Archived.*\n\n");
-        }
-        if let Some(d) = str_of(p, "description") {
-            s.push_str(&escape_html_outside_code(d));
-            s.push_str("\n\n");
-        }
+        says.extend(flag(p, "is_archived").then(|| note("Archived.")));
+        says.extend(markdown(str_of(p, "description").unwrap_or("")));
     }
-    s
+    says
 }
 
 struct Out<'f, 'p, 'a> {
     facts: &'f ProjectFacts,
     people: &'p People<'a>,
+    /// Where a task in no section, or a comment on the project, sits.
+    in_project: Lineage,
+    in_section: HashMap<&'a str, Lineage>,
+    /// Every task of the project, by Todoist's id: a sub-task sits in its
+    /// parent, a comment in its task.
+    task_uuids: HashMap<&'a str, String>,
     sections: Vec<Section>,
-    rows: Vec<GridRow>,
+    rows: Vec<DatalibNode>,
     problems: Vec<ProblemRow>,
     /// Every stamp in the document, as `(ms, as written)`, for the
     /// document row's span.
@@ -480,13 +583,7 @@ impl Out<'_, '_, '_> {
         }
     }
 
-    fn task(
-        &mut self,
-        t: &Task,
-        depth: usize,
-        section: Option<&str>,
-        notes: Option<&Vec<(&str, &Value)>>,
-    ) {
+    fn task(&mut self, t: &Task, depth: usize, notes: Option<&Vec<(&str, &Value)>>) {
         let row = t.row;
         let added = str_of(row, "added_at");
         let updated = str_of(row, "updated_at");
@@ -497,35 +594,31 @@ impl Out<'_, '_, '_> {
         let content = str_of(row, "content").unwrap_or("(no text)");
         let description = str_of(row, "description");
 
-        let level = "#".repeat((3 + depth).min(6));
         let check = if t.done { "☑" } else { "☐" };
-        let mut s = msg_div_open_with(&id.uuid, Provider::Todoist, &["todoist-task"]);
-        s.push_str("\n\n");
-        s.push_str(&format!(
-            "{level} {check} {}\n\n",
-            escape_html_outside_code(&content.replace(['\r', '\n'], " "))
-        ));
+        let level = "#".repeat((3 + depth).min(6));
+        // The task's own words are markdown, so the line is.
+        let line = content.replace(['\r', '\n'], " ");
+        let mut says = markdown(&format!("{level} {check} {line}"));
         let meta = self.meta(t);
         if !meta.is_empty() {
-            s.push_str(&meta.join(" · "));
-            s.push_str("\n\n");
+            says.push(Block::Para(joined(meta, text(" · "))));
         }
-        if let Some(d) = description {
-            s.push_str(&escape_html_outside_code(d));
-            s.push_str("\n\n");
-        }
-        s.push_str(MSG_DIV_CLOSE);
-        s.push_str("\n\n");
-        self.sections.push(Section::keyed(&id.uuid, s));
+        let described = markdown(description.unwrap_or(""));
+        says.extend(described.clone());
+        self.sections.push(Section::in_box(
+            &id.uuid,
+            msg_class(Provider::Todoist, &["todoist-task"]),
+            says,
+        ));
 
         let adder = self
             .people
             .get(uid_of(row, "added_by_uid").or_else(|| uid_of(row, "user_id")));
         let labels = labels(row);
-        let mut body = content.to_string();
-        if let Some(d) = description {
+        let mut body = words(&markdown(content)).text;
+        if !described.is_empty() {
             body.push('\n');
-            body.push_str(d);
+            body.push_str(&words(&described).text);
         }
         if !labels.is_empty() {
             body.push('\n');
@@ -539,28 +632,24 @@ impl Out<'_, '_, '_> {
         }
         let modified = updated.filter(|u| Some(*u) != added).map(String::from);
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
-            .kind(KIND_TASK)
+            .kind(crate::kinds::TODOIST_TASK)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .created_at(added.map(String::from))
             .modified_at(modified)
             .author(adder.as_ref().map(|p| p.name.clone()))
             .author_handle(adder.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .account(self.facts.account.clone())
-            .channel(section.map(String::from))
-            .conversation_name(Some(self.facts.name.clone()))
-            .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.facts.id.uuid))
-            .body(body)
-            .qmd_path(Some(self.facts.md_rel.clone()))
+            .words(body)
             .source_url(Some(task_url(t.id)))
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .markdown_uuid(Some(self.facts.id.uuid.clone()))
+            .document_uuid(Some(self.facts.id.uuid.clone()))
+            .lineage(&self.task_at(t))
+            .sort_key((t.order() != i64::MAX).then(|| order_key(t.order())))
             .build_or_record(
                 &self.facts.source_id,
                 t.id,
@@ -571,120 +660,133 @@ impl Out<'_, '_, '_> {
         self.items += 1;
 
         for (note_id, n) in notes.into_iter().flatten() {
-            self.comment(note_id, n, section, false);
+            self.comment(note_id, n, Some(&id.uuid));
         }
     }
 
     /// The line under a task's text: its priority, dates, labels, who
     /// is to do it, and when it was done.
-    fn meta(&self, t: &Task) -> Vec<String> {
+    fn meta(&self, t: &Task) -> Vec<Vec<Inline>> {
         let row = t.row;
+        let dated = |said: &str, at: &str| vec![text(said), Inline::Time(at.to_string())];
         let mut out = Vec::new();
         // The API counts priority up (4 is most urgent); the app shows
         // it down (p1).
         if let Some(p @ 2..=4) = row.get("priority").and_then(Value::as_i64) {
-            out.push(format!("p{}", 5 - p));
+            out.push(vec![text(format!("p{}", 5 - p))]);
         }
         if let Some(due) = row.get("due").filter(|d| d.is_object()) {
             if let Some(date) = str_of(due, "date") {
-                let mut s = format!("due {}", stamp_text_html(date));
-                if flag(due, "is_recurring") {
-                    if let Some(said) = str_of(due, "string") {
-                        s.push_str(&format!(" ({})", escape_md_inline(said)));
-                    }
-                }
+                let mut s = dated("due ", date);
+                let said = str_of(due, "string").filter(|_| flag(due, "is_recurring"));
+                s.extend(said.map(|said| text(format!(" ({said})"))));
                 out.push(s);
             }
         }
         if let Some(date) = row.get("deadline").and_then(|d| str_of(d, "date")) {
-            out.push(format!("deadline {}", stamp_text_html(date)));
+            out.push(dated("deadline ", date));
         }
         if let Some(d) = row.get("duration").filter(|d| d.is_object()) {
             if let (Some(n), Some(unit)) =
                 (d.get("amount").and_then(Value::as_i64), str_of(d, "unit"))
             {
-                let unit = if n == 1 {
-                    unit.to_string()
-                } else {
-                    format!("{unit}s")
-                };
-                out.push(format!("takes {n} {}", escape_md_inline(&unit)));
+                let s = if n == 1 { "" } else { "s" };
+                out.push(vec![text(format!("takes {n} {unit}{s}"))]);
             }
         }
-        let labels = labels(row);
+        let labels: Vec<String> = labels(row).iter().map(|l| format!("@{l}")).collect();
         if !labels.is_empty() {
-            out.push(
-                labels
-                    .iter()
-                    .map(|l| escape_md_inline(&format!("@{l}")))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
+            out.push(vec![name(labels.join(" "))]);
         }
         if let Some(p) = self.people.get(uid_of(row, "responsible_uid")) {
-            out.push(format!("assigned to {}", person_md(&p)));
+            let who = match &p.handle {
+                Some(h) => chip(&p.name, h),
+                None => name(&p.name),
+            };
+            out.push(vec![text("assigned to "), who]);
         }
         if t.done {
-            match t.completed_at {
-                Some(at) => out.push(format!("completed {}", stamp_text_html(at))),
-                None => out.push("completed".to_string()),
-            }
+            out.push(match t.completed_at {
+                Some(at) => dated("completed ", at),
+                None => vec![text("completed")],
+            });
         }
         out
     }
 
-    fn comment(&mut self, note_id: &str, n: &Value, section: Option<&str>, on_project: bool) {
+    /// In its parent task where upstream names one in this project, else
+    /// in its section, else in the project.
+    fn task_at(&self, t: &Task) -> Lineage {
+        let parent = t
+            .parent()
+            .filter(|p| *p != t.id)
+            .and_then(|p| self.task_uuids.get(p));
+        match (parent, t.section().and_then(|s| self.in_section.get(s))) {
+            (Some(parent), _) => self.inside(parent),
+            (None, Some(section)) => section.clone(),
+            (None, None) => self.in_project.clone(),
+        }
+    }
+
+    /// Inside a task, which is neither read together nor a place.
+    fn inside(&self, task_uuid: &str) -> Lineage {
+        Lineage {
+            parent_uuid: Some(task_uuid.to_string()),
+            ..self.in_project.clone()
+        }
+    }
+
+    /// `task` is the uuid of the task it is on; `None` for a comment on
+    /// the project.
+    fn comment(&mut self, note_id: &str, n: &Value, task: Option<&str>) {
         let posted = str_of(n, "posted_at");
-        let id = if on_project {
-            ids::project_comment(&self.facts.source_id, note_id, posted)
-        } else {
-            ids::comment(&self.facts.source_id, note_id, posted)
+        let id = match task {
+            None => ids::project_comment(&self.facts.source_id, note_id, posted),
+            Some(_) => ids::comment(&self.facts.source_id, note_id, posted),
+        };
+        let at = match task {
+            None => self.in_project.clone(),
+            Some(task) => self.inside(task),
         };
         self.stamp(posted);
         let author = self.people.get(uid_of(n, "posted_uid"));
         let content = str_of(n, "content").unwrap_or("");
-        let mut s = msg_div_open_with(&id.uuid, Provider::Todoist, &["todoist-comment"]);
-        s.push_str("\n\n");
-        s.push_str(
-            &MessageHeader {
-                author: author.as_ref().map_or("", |p| p.name.as_str()),
-                handle: author.as_ref().and_then(|p| p.handle.as_ref()),
-                date_ms: posted.and_then(datalib_time::record_stamp_ms),
-                source_url: None,
-            }
-            .render(),
-        );
-        s.push_str("\n\n");
-        if !content.is_empty() {
-            s.push_str(&escape_html_outside_code(content));
-            s.push_str("\n\n");
-        }
+        let header = MessageHeader {
+            author: author.as_ref().map_or("", |p| p.name.as_str()),
+            handle: author.as_ref().and_then(|p| p.handle.as_ref()),
+            date_ms: posted.and_then(datalib_time::record_stamp_ms),
+            offset_secs: posted.and_then(datalib_time::written_offset_secs),
+            source_url: None,
+            ..Default::default()
+        };
+        let said = markdown(content);
+        let mut body = words(&said).text;
+        let mut says = vec![header.block()];
+        says.extend(said);
         let attachment = n.get("file_attachment").filter(|a| a.is_object());
         if let Some(a) = attachment {
-            let name = str_of(a, "file_name").unwrap_or("attachment");
-            match str_of(a, "file_url") {
-                Some(url) => s.push_str(&format!(
-                    "📎 [{}]({})\n\n",
-                    escape_md_inline(name),
-                    md_link_dest(url)
-                )),
-                None => s.push_str(&format!("📎 {}\n\n", escape_md_inline(name))),
-            }
+            let file = name(str_of(a, "file_name").unwrap_or("attachment"));
+            let file = match str_of(a, "file_url") {
+                Some(url) => link(url, vec![file]),
+                None => file,
+            };
+            says.push(Block::Para(vec![text("📎 "), file]));
         }
-        s.push_str(MSG_DIV_CLOSE);
-        s.push_str("\n\n");
-        self.sections.push(Section::keyed(&id.uuid, s));
+        self.sections.push(Section::in_box(
+            &id.uuid,
+            msg_class(Provider::Todoist, &["todoist-comment"]),
+            says,
+        ));
 
-        let mut body = content.to_string();
         if let Some(name) = attachment.and_then(|a| str_of(a, "file_name")) {
             body.push('\n');
             body.push_str(name);
         }
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
-            .kind(KIND_COMMENT)
+            .kind(crate::kinds::TODOIST_COMMENT)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
             .created_at(posted.map(String::from))
@@ -694,21 +796,16 @@ impl Out<'_, '_, '_> {
                     .and_then(|p| p.handle)
                     .map(|h| h.as_str().to_string()),
             )
-            .account(self.facts.account.clone())
-            .channel(section.map(String::from))
-            .conversation_name(Some(self.facts.name.clone()))
-            .conversation_uuid(self.facts.id.uuid.clone())
             .message_index(Some(index))
-            .entire_chat(format!("/chat/{}", self.facts.id.uuid))
-            .body(body)
-            .qmd_path(Some(self.facts.md_rel.clone()))
+            .words(body)
             .source_url(Some(match str_of(n, "item_id") {
                 Some(task) => task_url(task),
                 None => self.facts.url.clone(),
             }))
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .markdown_uuid(Some(self.facts.id.uuid.clone()))
+            .document_uuid(Some(self.facts.id.uuid.clone()))
+            .lineage(&at)
             .build_or_record(
                 &self.facts.source_id,
                 note_id,
@@ -727,11 +824,4 @@ fn labels(row: &Value) -> Vec<&str> {
         .flatten()
         .filter_map(Value::as_str)
         .collect()
-}
-
-fn person_md(p: &Person) -> String {
-    match &p.handle {
-        Some(h) => chip_link(&p.name, h),
-        None => escape_md_inline(&p.name),
-    }
 }

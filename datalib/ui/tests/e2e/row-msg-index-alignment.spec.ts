@@ -6,22 +6,32 @@ import { EVERY_ROW, openRowByUuid, docBody } from "./grid-helpers";
 // than the one the row pointed at. Repro fixture is "Sonnet on a Cat
 // Named Spot", where the underlying ChatGPT payload has a leading
 // system / model_editable_context message that the renderer filters
-// out — but grid_rows used to count it, so the rendered index and
+// out — but datalib_nodes used to count it, so the rendered index and
 // `message_index` were off by one.
 //
 // Selection is keyed off `data-section-uuid` (== the row's `uuid`):
-// the grid opens `documentView(markdown_uuid, row.uuid)` and the doc
+// the grid opens `documentView(document_uuid, row.uuid)` and the doc
 // card highlights the section whose `data-section-uuid` matches. The
 // invariant: whichever section ends up with `.selected`, its
 // `data-section-uuid` must equal the clicked row's `uuid`.
 
 type Row = {
   uuid: string;
-  conversation_uuid: string;
-  markdown_uuid: string | null;
+  document_uuid: string | null;
+  name: string | null;
+  above: { name: string | null }[];
+  source_id: string | null;
   kind: string;
   message_index: number | null;
 };
+
+// A renderer numbers every conversation of its source the same way, so a
+// few of each stand for the rest: a click per conversation in the corpus
+// grows past any timeout as sources are added to it.
+const CONVERSATIONS_PER_SOURCE = 3;
+
+// The conversation the bug was found in, which is always one of them.
+const REPRO = "Sonnet on a Cat Named Spot";
 
 test("clicked grid row highlights the section with the matching uuid", async ({
   page,
@@ -30,7 +40,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   // Per-row click + chat fetch is ~1s; with many candidates we need
   // headroom past the 30s default.
   test.setTimeout(120_000);
-  const resp = await request.get("/applet/unified_document_index/search?q=&limit=2000");
+  const resp = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const data = (await resp.json()) as { rows: Row[] };
 
@@ -42,13 +52,14 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   // renderer drops some messages — system / model_editable_context —
   // and those have no section to highlight). Cache chat bodies by
   // conversation so we don't refetch per row; sample one row per
-  // conversation so a fixture with thousands of messages still
-  // finishes in reasonable time.
+  // conversation, and a few conversations per source.
   const bodyCache = new Map<string, string>();
   async function bodyFor(conv: string): Promise<string | null> {
     const cached = bodyCache.get(conv);
     if (cached !== undefined) return cached;
-    const r = await request.get(`/applet/unified_document_index/chat/${encodeURIComponent(conv)}`);
+    const r = await request.get(
+      `/applet/unified_grid_and_search_index/doc/${encodeURIComponent(conv)}`,
+    );
     if (!r.ok()) {
       bodyCache.set(conv, "");
       return null;
@@ -60,16 +71,24 @@ test("clicked grid row highlights the section with the matching uuid", async ({
 
   const candidates: Row[] = [];
   const seenConvs = new Set<string>();
-  for (const r of data.rows) {
+  const perSource = new Map<string, number>();
+  const isRepro = (r: Row) => (r.name ?? r.above.at(-1)?.name) === REPRO;
+  const rows = [...data.rows.filter(isRepro), ...data.rows.filter((r) => !isRepro(r))];
+  for (const r of rows) {
     if (r.kind === "Chat") continue;
     if (r.message_index == null) continue;
-    if (seenConvs.has(r.conversation_uuid)) continue;
-    const body = await bodyFor(r.conversation_uuid);
+    if (r.document_uuid == null) continue;
+    if (seenConvs.has(r.document_uuid)) continue;
+    const taken = perSource.get(r.source_id ?? "") ?? 0;
+    if (taken >= CONVERSATIONS_PER_SOURCE) continue;
+    const body = await bodyFor(r.document_uuid);
     if (!body) continue;
     if (!body.includes(`id="m-${r.uuid}"`)) continue;
     candidates.push(r);
-    seenConvs.add(r.conversation_uuid);
+    seenConvs.add(r.document_uuid);
+    perSource.set(r.source_id ?? "", taken + 1);
   }
+  expect(candidates.some(isRepro), `${REPRO} is sampled`).toBe(true);
   expect(
     candidates.length,
     "fixture must contain at least one message row whose rendered section exists",
@@ -94,7 +113,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     // for the opened row's markdown being in place before reading
     // the selection.
     const card = page.locator(
-      `.chat-preview[data-markdown-uuid="${pick.markdown_uuid ?? pick.uuid}"]`,
+      `.chat-preview[data-document-uuid="${pick.document_uuid ?? pick.uuid}"]`,
     );
     await card.waitFor({ timeout: 10_000 });
 
@@ -135,7 +154,7 @@ test("clicked grid row highlights the section with the matching uuid", async ({
     if (selectedSectionUuid !== pick.uuid) {
       mismatches.push({
         uuid: pick.uuid,
-        conv: pick.conversation_uuid,
+        conv: pick.document_uuid!,
         messageIndex: pick.message_index!,
         selectedId: selectedSectionUuid,
       });

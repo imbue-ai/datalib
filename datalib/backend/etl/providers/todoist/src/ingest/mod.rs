@@ -18,8 +18,6 @@ pub mod schema_raw;
 pub mod windows;
 
 use anyhow::Result;
-use datalib_etl::download_problems::RunProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -27,9 +25,10 @@ use datalib_etl_todoist_config::TodoistSync;
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed;
+use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub use api::TodoistError;
 pub use db::{db_path_for, RawDb};
@@ -100,12 +99,6 @@ impl FetchSummary {
     }
 }
 
-/// The run ends here: a refused credential or a retry guard that gave
-/// up would fail every request left.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct RunEnded(pub TodoistError);
-
 struct Ctx<'a> {
     opts: &'a FetchOptions,
     found: &'a RunProblems,
@@ -150,7 +143,7 @@ impl Ctx<'_> {
             let answer = match self.ask(api::sync_request(&token)).await {
                 Ok(answer) => answer,
                 Err(_) if self.stopped() => return Ok(()),
-                Err(e) if e.ends_the_run() => return Err(RunEnded(e).into()),
+                Err(e) if e.ends_the_run() => return Err(RunEnded::new(&e, e.upstream()).into()),
                 Err(e) => {
                     return Err(Upstream::error(
                         e.upstream(),
@@ -174,7 +167,7 @@ impl Ctx<'_> {
         let Some(token) = answer.get("sync_token").and_then(Value::as_str) else {
             anyhow::bail!("Todoist's /sync answered with no sync_token, so nothing was stored");
         };
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let mut n = 0;
         for kind in SYNCED {
@@ -192,11 +185,14 @@ impl Ctx<'_> {
         self.wrote(n.max(1)).await
     }
 
-    /// Where the walk of completed tasks stops: the configured date, else
-    /// the day the account joined.
+    /// Where the walk of completed tasks stops: the configured `since`,
+    /// an offset counted back from this run, else the day the account
+    /// joined.
     async fn floor(&mut self) -> Result<Option<String>> {
-        if let Some(since) = &self.opts.sync.completed_since {
-            return Ok(windows::normalize(since));
+        if let Some(since) = &self.opts.sync.since {
+            let now = datalib_time::parse_strict(&self.now)?;
+            let since = datalib_time::TimeBound::absolute(since, &now)?;
+            return Ok(windows::normalize(&since));
         }
         let joined = db::joined_at(self.writes.tx().await?).await?;
         Ok(joined.as_deref().and_then(windows::normalize))
@@ -211,7 +207,7 @@ impl Ctx<'_> {
             self.found.phase(
                 COMPLETED_ITEMS.table,
                 "the account's user record says nothing of when it joined Todoist, so it is \
-                 not known how far back to read completed tasks; set `api.completed_since` \
+                 not known how far back to read completed tasks; set `api.since` \
                  to read them",
             );
             return Ok(());
@@ -238,7 +234,7 @@ impl Ctx<'_> {
             let page = match self.ask(req).await {
                 Ok(page) => page,
                 Err(_) if self.stopped() => return Ok(false),
-                Err(e) if e.ends_the_run() => return Err(RunEnded(e).into()),
+                Err(e) if e.ends_the_run() => return Err(RunEnded::new(&e, e.upstream()).into()),
                 Err(e) => {
                     self.found.listing(
                         COMPLETED_ITEMS.table,
@@ -296,7 +292,7 @@ impl Ctx<'_> {
                     .is_some_and(|h| h.satisfies(&db::version_of(r)))
             })
             .collect();
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let n = db::write(tx, COMPLETED_ITEMS, &changed, Stamp::Fetched, &now).await?;
         for r in &changed {
@@ -328,23 +324,19 @@ fn records_of(kind: Kind, answer: &Value) -> Vec<Value> {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
-}
-
-async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
-    let db = opts.db.clone();
-    let run_config = json!({
-        "completed": opts.sync.completed,
-        "completed_since": opts.sync.completed_since,
-    });
-    let run = DownloadRun::start(db.pool(), &run_config).await?;
     let now = opts
         .now
         .clone()
         .unwrap_or_else(IsoOffsetTimestamp::now_local);
-    let now = windows::stamp(now.to_unix_millis()).expect("now is a representable instant");
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
+}
+
+async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
+    let db = opts.db.clone();
+    let now = windows::stamp(found.now().to_unix_millis()).expect("now is a representable instant");
     let mut ctx = Ctx {
         opts: &opts,
         found: &found,
@@ -353,52 +345,12 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         writes: Batch::new(db.pool(), opts.sealer.as_ref()),
     };
     let mut s = FetchSummary::default();
-    let result = phases(&mut ctx, &mut s).await;
+    let result = run_phases(&mut ctx, &mut s).await;
+    let result = run_ended::record_run_ended(result, "Todoist", s.syncs > 0, &found);
     s.requests = ctx.requests;
-    // What failed may have struck between two writes that belong
-    // together, so it is rolled back; the batch frees the store's one
-    // connection either way before the run's record is written.
-    let Ctx { writes, .. } = ctx;
-    let result = match result {
-        Ok(()) => writes.finish().await,
-        Err(e) => {
-            drop(writes);
-            Err(e)
-        }
-    };
-    run.finish(&result, &s).await;
+    let result = ctx.writes.finish_or_roll_back(result).await;
+    found.summarize_run(&s);
     result.map(|()| s)
-}
-
-async fn phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
-    let ended = match run_phases(ctx, s).await {
-        Ok(()) => return Ok(()),
-        Err(e) => match e.downcast::<RunEnded>() {
-            Ok(ended) => ended,
-            Err(e) => return Err(e),
-        },
-    };
-    if s.syncs == 0 {
-        return Err(Upstream::error(
-            ended.0.upstream(),
-            format!("Todoist refused the run before anything came: {}", ended.0),
-        ));
-    }
-    let name = match &ended.0 {
-        TodoistError::Unauthorized(_) => "credential",
-        _ => "gave_up",
-    };
-    let problem = RunProblem::phase(
-        name,
-        format!(
-            "Todoist stopped answering part-way through, so the run stopped; what it fetched \
-             before is kept, and the next run carries on from there: {}",
-            ended.0
-        ),
-    );
-    ctx.found.gave_up(problem.detail.clone());
-    ctx.found.push(problem);
-    Ok(())
 }
 
 async fn run_phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
@@ -409,6 +361,7 @@ async fn run_phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_account_comes_as_one_object_and_the_rest_as_lists() {

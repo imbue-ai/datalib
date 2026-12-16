@@ -39,7 +39,7 @@ use crate::watch::{RootEvent, RootFrame, Table};
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The floor on the spacing between two recorded samples of one series.
-/// Equal to [`SAMPLE_INTERVAL`] today, so in practice every changed
+/// Equal to [`SAMPLE_INTERVAL`], so in practice every changed
 /// measurement is recorded; it is stated separately because it is a
 /// rule about the *timeseries*, not about how often we happen to look.
 pub const MIN_SAMPLE_GAP: Duration = Duration::from_secs(5);
@@ -367,7 +367,7 @@ impl MonitorState {
 fn parse_ms(at: &str) -> Option<i64> {
     datalib_time::parse_strict(at)
         .ok()
-        .map(|t| t.inner().timestamp_millis())
+        .map(|t| t.to_unix_millis())
 }
 
 /// Samples read back from a store, in any order, as a series' history:
@@ -375,7 +375,7 @@ fn parse_ms(at: &str) -> Option<i64> {
 /// — the value the window opens at. With nothing inside, only the last
 /// known value, which draws as a flat line until a new sample lands.
 pub(crate) fn seeded_window(samples: Vec<UsageSample>) -> VecDeque<UsageSample> {
-    let cutoff = chrono::Utc::now().timestamp_millis() - HISTORY_WINDOW.as_millis() as i64;
+    let cutoff = jiff::Timestamp::now().as_millisecond() - HISTORY_WINDOW.as_millis() as i64;
     let mut timed: Vec<(i64, UsageSample)> = samples
         .into_iter()
         .filter_map(|s| Some((parse_ms(&s.at)?, s)))
@@ -422,7 +422,7 @@ pub fn measured_trees(config_path: &Path) -> Vec<String> {
 }
 
 pub fn declared_trees(config_path: &Path) -> Vec<String> {
-    match datalib_dag::config::load(config_path) {
+    match datalib_config::load(config_path) {
         Ok((cfg, _root)) => {
             let mut seen = BTreeSet::new();
             cfg.groups
@@ -463,7 +463,7 @@ pub async fn sample_once(
         }
     }
     let walk_started = Instant::now();
-    let config_path = datalib_dag::config::root_config_path(&root);
+    let config_path = datalib_config::root_config_path(&root);
     // A recursive read_dir of a large root is not something to do on
     // the async executor.
     let measured = tokio::task::spawn_blocking(move || {
@@ -531,15 +531,15 @@ fn retention_cutoff(now: &datalib_time::IsoOffsetTimestamp, days: u32) -> String
 fn disk_usage_days_of(config_path: &Path) -> u32 {
     std::fs::read_to_string(config_path)
         .ok()
-        .and_then(|text| datalib_dag::config::parse_graded(&text).0.run_history)
+        .and_then(|text| datalib_config::parse_graded(&text).0.run_history)
         .unwrap_or_default()
         .disk_usage_days
 }
 
-async fn forget_old_samples(repo: &DynAppRepo, root: &Path) {
-    let days = disk_usage_days_of(&datalib_dag::config::root_config_path(root));
+async fn delete_old_samples(repo: &DynAppRepo, root: &Path) {
+    let days = disk_usage_days_of(&datalib_config::root_config_path(root));
     let cutoff = retention_cutoff(&datalib_time::IsoOffsetTimestamp::now_local(), days);
-    match repo.forget_disk_stats_before(&cutoff).await {
+    match repo.delete_disk_stats_before(&cutoff).await {
         Ok(0) => {}
         Ok(n) => tracing::debug!("usage: dropped {n} sample(s) older than {days} days"),
         Err(e) => tracing::warn!("usage: could not drop samples older than {days} days: {e}"),
@@ -560,7 +560,7 @@ pub async fn run(
     events: crate::watch::RootTx,
     sync: crate::supervisor::SyncControl,
 ) {
-    forget_old_samples(&repo, &root).await;
+    delete_old_samples(&repo, &root).await;
     match repo.recent_disk_usage(SEED_ROWS).await {
         Ok(rows) => monitor.seed(rows).await,
         Err(e) => tracing::warn!("usage: could not read the recorded history: {e}"),
@@ -593,7 +593,7 @@ pub async fn run(
             last_walk = Instant::now();
         }
         if was_running && !running {
-            forget_old_samples(&repo, &root).await;
+            delete_old_samples(&repo, &root).await;
         }
         was_running = running;
     }
@@ -669,13 +669,14 @@ id = "slack"
 type = "slack"
 
 [[steps]]
-group = "slack"
-function = "ingest"
+id = "slack/ingest"
+command = "datalib-step run ingest slack"
 
 [[steps]]
-group = "slack"
-function = "render_markdown"
+id = "slack/render_markdown"
+command = "datalib-step run render_markdown slack"
 inputs = ["slack/ingest"]
+reads = "pinned"
 
 [[steps]]
 id = "custom/out"
@@ -814,7 +815,7 @@ command = "my-step"
     fn disk_usage_days_comes_from_run_history() {
         let td = tempfile::tempdir().unwrap();
         let config = td.path().join("config.toml");
-        let default = datalib_dag::config::RunHistory::default().disk_usage_days;
+        let default = datalib_config::RunHistory::default().disk_usage_days;
         assert_eq!(default, 30);
         assert_eq!(disk_usage_days_of(&config), default);
         std::fs::write(&config, "[run_history]\nmax_runs = 5\n").unwrap();
@@ -875,18 +876,18 @@ command = "my-step"
     #[tokio::test]
     async fn seeding_keeps_one_sample_from_before_the_window() {
         let mon = UsageMonitor::new();
-        let old = chrono::Utc::now() - chrono::Duration::hours(2);
-        let older = old - chrono::Duration::hours(1);
+        let old = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2);
+        let older = old - jiff::SignedDuration::from_hours(1);
         mon.seed(vec![
             DiskUsageRow {
                 path: "a/raw".into(),
-                measured_at_utc: old.to_rfc3339(),
+                measured_at_utc: datalib_time::IsoOffsetTimestamp::utc(old).to_rfc3339(),
                 tz_offset: None,
                 bytes: 42,
             },
             DiskUsageRow {
                 path: "a/raw".into(),
-                measured_at_utc: older.to_rfc3339(),
+                measured_at_utc: datalib_time::IsoOffsetTimestamp::utc(older).to_rfc3339(),
                 tz_offset: None,
                 bytes: 41,
             },

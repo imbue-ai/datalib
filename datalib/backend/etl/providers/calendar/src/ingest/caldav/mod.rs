@@ -19,7 +19,7 @@ use tracing::info;
 
 use super::db::RawDb;
 use super::schema_raw::{AccountRow, CalendarRow, IcsObjectRow};
-use super::{select_calendars, FetchSummary, Window};
+use super::{select_calendars, summarized, FetchSummary, Window};
 use crate::ical;
 use dav::{CalendarProps, Multistatus};
 
@@ -34,15 +34,19 @@ pub struct FetchOptions {
     pub latchkey: LatchkeySettings,
     pub progress: Progress,
     pub control: DownloadControl,
-    /// Seals as pages land, when the step driver hands one over.
+    /// Told after each page is stored, so it seals when a seal is due;
+    /// the processor passes the one `RunCtx::run_store` gives it.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |problems| {
-        sync_account(opts, problems)
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |problems| {
+        summarized(problems.clone(), sync_account(opts, problems))
     })
     .await
 }
@@ -57,13 +61,16 @@ async fn sync_account(opts: FetchOptions, problems: RunProblems) -> Result<Fetch
         account_id,
         calendars,
     } = reach(&opts.server_url, lk, &mut summary).await?;
-    db.upsert_account(&AccountRow {
-        id: account_id.clone(),
-        method: "caldav".into(),
-        server_url: Some(opts.server_url.clone()),
-        principal_href: Some(found.principal_url.clone()),
-        login: found.login.clone(),
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: account_id.clone(),
+            method: "caldav".into(),
+            server_url: Some(opts.server_url.clone()),
+            principal_href: Some(found.principal_url.clone()),
+            login: found.login.clone(),
+        },
+        problems.now(),
+    )
     .await?;
     info!(
         event = "caldav_discovery",
@@ -72,8 +79,8 @@ async fn sync_account(opts: FetchOptions, problems: RunProblems) -> Result<Fetch
         "discovered the principal and its calendar home"
     );
 
-    db.upsert_calendars(&calendars.iter().map(|c| c.row.clone()).collect::<Vec<_>>())
-        .await?;
+    let rows: Vec<CalendarRow> = calendars.iter().map(|c| c.row.clone()).collect();
+    db.upsert_calendars(&rows, problems.now()).await?;
     let listed: Vec<String> = calendars.iter().map(|c| c.row.id.clone()).collect();
     summary.events_deleted += db.delete_calendars_not_in(&account_id, &listed).await?;
 
@@ -154,8 +161,13 @@ impl ObjectStore for RawDb {
         ))
     }
 
-    async fn put(&self, tx: &mut Transaction<'_, Sqlite>, rows: &[&IcsObjectRow]) -> Result<()> {
-        RawDb::upsert_ics_objects_in_tx(tx, rows).await
+    async fn put(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        rows: &[&IcsObjectRow],
+        now: &datalib_time::IsoOffsetTimestamp,
+    ) -> Result<()> {
+        RawDb::upsert_ics_objects_in_tx(tx, rows, now).await
     }
 
     async fn remove(

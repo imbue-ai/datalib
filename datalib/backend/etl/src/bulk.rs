@@ -5,6 +5,7 @@
 //! [`insert_sql`] for the one path that deliberately does not upsert.
 
 use anyhow::{Context, Result};
+use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
@@ -32,7 +33,7 @@ pub const SQL_CHUNK: usize = 400;
 /// every small test and fails on the user with the big mailbox (#1156);
 /// bind an IN list as one JSON array instead (`etl/README.md`
 /// §"Binding a set of values").
-pub const SQLITE_MAX_VARIABLES: usize = 32_766;
+pub const SQLITE_MAX_VARIABLES: usize = datalib_sql::values::MAX_VARIABLES;
 
 pub fn push_placeholders(sql: &mut String, count: usize, cols: usize) {
     for i in 0..count {
@@ -47,15 +48,6 @@ pub fn push_placeholders(sql: &mut String, count: usize, cols: usize) {
             sql.push('?');
         }
         sql.push(')');
-    }
-}
-
-pub fn push_placeholder_list(sql: &mut String, count: usize) {
-    for i in 0..count {
-        if i > 0 {
-            sql.push(',');
-        }
-        sql.push('?');
     }
 }
 
@@ -76,6 +68,7 @@ where
     }
     let (now, tz_offset) = now.to_utc_and_offset();
     let bk_table = format!("{table}_bookkeeping");
+    let attempts = crate::doltlite_raw::attempt_count_after(&bk_table);
     for chunk in ids.chunks(SQL_CHUNK) {
         let mut sql = format!(
             "INSERT INTO {bk_table} \
@@ -85,14 +78,14 @@ where
         sql.push_str(&format!(
             " ON CONFLICT(id) DO UPDATE SET
                 fetched_at_utc = excluded.fetched_at_utc,
-                attempt_count = {bk_table}.attempt_count + 1,
+                attempt_count = {attempts},
                 last_attempt_at_utc = excluded.last_attempt_at_utc,
                 last_error = NULL,
                 tz_offset = excluded.tz_offset"
         ));
         // Audited: only `bk_table` (= `{table}_bookkeeping`) is interpolated, and
         // the VALUES run is `push_placeholders` over `chunk.len()`. All bound.
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        let mut q = Sql::dynamic(sql_id!("etl.bulk.mark_fetched_batch"), sql).query();
         for id in chunk {
             q = q
                 .bind(*id)
@@ -117,10 +110,13 @@ async fn clear_fetch_problems(
     ids: &[&str],
 ) -> Result<()> {
     let keys: Vec<String> = ids.iter().map(|id| format!("{table}:{id}")).collect();
-    sqlx::query(
-        "DELETE FROM problems WHERE scope_kind = ? AND stage = ? \
-           AND scope_key IN (SELECT value FROM json_each(?))",
+    sql!(
+        "etl.bulk.delete_fetch_problems_of_ids",
+        "DELETE FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND stage = ? \
+           AND scope_key IN (SELECT value FROM json_each(?))"
     )
+    .query()
     .bind(datalib_problems::ScopeKind::Entity.as_str())
     .bind(datalib_problems::Stage::Fetch.as_str())
     .bind(serde_json::to_string(&keys)?)
@@ -147,6 +143,7 @@ where
     let ids: Vec<&str> = ids.into_iter().collect();
     let (now, tz_offset) = now.to_utc_and_offset();
     let bk_table = format!("{table}_bookkeeping");
+    let attempts = crate::doltlite_raw::attempt_count_after(&bk_table);
     for chunk in ids.chunks(SQL_CHUNK) {
         let mut sql = format!(
             "INSERT INTO {bk_table} \
@@ -156,7 +153,7 @@ where
         sql.push_str(&format!(
             " ON CONFLICT(id) DO UPDATE SET
                 fetched_at_utc = excluded.fetched_at_utc,
-                attempt_count = {bk_table}.attempt_count + 1,
+                attempt_count = {attempts},
                 last_attempt_at_utc = excluded.last_attempt_at_utc,
                 last_error = NULL,
                 tz_offset = excluded.tz_offset
@@ -165,7 +162,7 @@ where
         // Audited: only `bk_table` (= `{table}_bookkeeping`) is
         // interpolated, and the VALUES run is `push_placeholders` over
         // `chunk.len()`. All bound.
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        let mut q = Sql::dynamic(sql_id!("etl.bulk.mark_first_fetched_batch"), sql).query();
         for id in chunk {
             q = q
                 .bind(*id)
@@ -185,29 +182,7 @@ where
 /// The row-struct write contract. Re-exported so the `RawTable` /
 /// `WirePayloadRow` / `CasEdgeRow` derives can name it as
 /// `::datalib_etl::bulk::BulkUpsertable` from any provider crate.
-pub use datalib_table::BulkUpsertable;
-
-pub fn insert_sql<T: BulkUpsertable>() -> String {
-    let mut cols = String::from(T::ID_COLUMN);
-    for c in T::TYPED_COLUMNS {
-        cols.push_str(", ");
-        cols.push_str(c);
-    }
-    let n = 1 + T::TYPED_COLUMNS.len();
-    let mut placeholders = String::with_capacity(n * 3);
-    for i in 0..n {
-        if i > 0 {
-            placeholders.push_str(", ");
-        }
-        placeholders.push('?');
-    }
-    format!(
-        "INSERT INTO {} ({}) VALUES ({})",
-        T::TABLE,
-        cols,
-        placeholders
-    )
-}
+pub use datalib_table::{insert_head, insert_sql, BulkUpsertable};
 
 pub async fn bulk_upsert_in_tx<T: BulkUpsertable>(
     tx: &mut Transaction<'_, Sqlite>,
@@ -232,18 +207,21 @@ pub async fn bulk_upsert_first_seen_in_tx<T: BulkUpsertable>(
     bulk_stamp_first_seen(tx, T::TABLE, rows.iter().map(|r| r.id()), now).await
 }
 
-/// [`bulk_upsert_in_tx`] in a transaction of its own, stamped now.
-pub async fn bulk_upsert<T: BulkUpsertable>(pool: &sqlx::SqlitePool, rows: &[T]) -> Result<()> {
+/// [`bulk_upsert_in_tx`] in a transaction of its own.
+pub async fn bulk_upsert<T: BulkUpsertable>(
+    pool: &sqlx::SqlitePool,
+    rows: &[T],
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
     let table = T::TABLE;
-    let now = IsoOffsetTimestamp::now_local();
     let mut tx = pool
         .begin()
         .await
         .with_context(|| format!("begin {table} tx"))?;
-    bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, rows, now).await?;
     tx.commit()
         .await
         .with_context(|| format!("commit {table} tx"))
@@ -251,7 +229,7 @@ pub async fn bulk_upsert<T: BulkUpsertable>(pool: &sqlx::SqlitePool, rows: &[T])
 
 /// The entity-table half of [`bulk_upsert_in_tx`], WITHOUT the paired
 /// `<t>_bookkeeping` stamp. Use this for tables that deliberately have
-/// no bookkeeping sidecar — e.g. `datalib-etl-fsindex`, where the
+/// no bookkeeping sidecar — e.g. `datalib-etl-file_inventory`, where the
 /// sidecars (a) aren't needed (the scanner has no retry/attempt model)
 /// and (b) roughly double the row count, which matters at the
 /// tens-of-millions-of-rows design scale. The framework default is
@@ -338,7 +316,7 @@ async fn upsert_entity_rows<T: BulkUpsertable>(
         // Audited: `table`, `id_col`, `cols_csv` and `set_csv` all derive from the
         // `BulkUpsert` impl's associated consts, not from row data; the per-row
         // `tuple` is a `(?,?,?)` run. Every value is bound by `bind_into`.
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        let mut q = Sql::dynamic(sql_id!("etl.bulk.upsert_rows_batch"), sql).query();
         for row in chunk {
             q = row.bind_into(q);
         }
@@ -370,13 +348,6 @@ mod tests {
         let mut s = String::new();
         push_placeholders(&mut s, 2, 3);
         assert_eq!(s, "(?,?,?),(?,?,?)");
-    }
-
-    #[test]
-    fn placeholder_list_emits_bare_qs() {
-        let mut s = String::new();
-        push_placeholder_list(&mut s, 4);
-        assert_eq!(s, "?,?,?,?");
     }
 
     #[test]

@@ -1,6 +1,7 @@
-//! `POST /api/compact`: the loop the server runs asks each step that takes
-//! the verb to `--compact`, all of them when no target is named, and
-//! refuses a step that does not take it.
+//! `POST /api/compact`: the loop the server runs
+//! runs each step that takes the verbs with `--collect` appended, or
+//! `--compact` when old versions go, all of them when no target is named,
+//! and refuses a step that does not take them.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -17,7 +18,8 @@ const TOKEN: &str = "compact-endpoint-test-token";
 const FAKE_STEP: &str = r#"#!/bin/sh
 case " $* " in
   *" --compact "*) mode=compact ;;
-  *" --migrate "*) mode=migrate ;;
+  *" --collect "*) mode=collect ;;
+  *" --prepare "*) mode=prepare ;;
   *) mode=sync ;;
 esac
 echo "$mode $DATALIB_DAG_STEP" >> "$DATALIB_DAG_DATA_ROOT/invoked"
@@ -33,22 +35,27 @@ fn bin_dir_with_fake_step(dir: &Path) -> PathBuf {
     bin
 }
 
-const CONFIG: &str = "[[groups]]\nid = \"enterprise\"\ntype = \"calendar\"\n\n\
-    [[steps]]\ngroup = \"enterprise\"\nfunction = \"ingest\"\n\n\
-    [[steps]]\ngroup = \"enterprise\"\nfunction = \"render_markdown\"\n\
-    inputs = [\"enterprise/ingest\"]\n\n\
-    [[steps]]\ngroup = \"enterprise\"\nfunction = \"captains_log\"\n\
-    command = \"true\"\ninputs = [\"enterprise/render_markdown\"]\n";
+const CONFIG: &str = "[[programs]]\ncommand = \"datalib-step\"\n\
+    verbs = [\"reset\", \"prepare\", \"compact\", \"collect\", \"check\"]\n\n\
+    [[groups]]\nid = \"enterprise\"\ntype = \"calendar\"\n\n\
+    [[steps]]\nid = \"enterprise/ingest\"\ncommand = \"datalib-step run ingest calendar\"\n\n\
+    [[steps]]\nid = \"enterprise/render_markdown\"\n\
+    command = \"datalib-step run render_markdown calendar\"\n\
+    inputs = [\"enterprise/ingest\"]\nreads = \"pinned\"\n\n\
+    [[steps]]\nid = \"enterprise/captains_log\"\n\
+    command = \"true\"\ninputs = [\"enterprise/render_markdown\"]\nreads = \"pinned\"\n";
 
-fn compacted(root: &Path) -> Vec<String> {
-    let mut asked: Vec<String> = std::fs::read_to_string(root.join("invoked"))
+/// The steps invoked with `verb`, sorted.
+fn invoked_with(root: &Path, verb: &str) -> Vec<String> {
+    let prefix = format!("{verb} ");
+    let mut invoked: Vec<String> = std::fs::read_to_string(root.join("invoked"))
         .unwrap_or_default()
         .lines()
-        .filter_map(|l| l.strip_prefix("compact "))
+        .filter_map(|l| l.strip_prefix(prefix.as_str()))
         .map(str::to_string)
         .collect();
-    asked.sort();
-    asked
+    invoked.sort();
+    invoked
 }
 
 async fn boot(root: &Path, bin: &Path) -> AppState {
@@ -58,14 +65,15 @@ async fn boot(root: &Path, bin: &Path) -> AppState {
         None,
         ApiToken::from_value(TOKEN, root),
         Default::default(),
+        Default::default(),
     )
     .await
     .expect("the server boots");
-    // The launch's migrate pass comes first; wait it out.
+    // The launch's prepare pass comes first; wait it out.
     let deadline = Instant::now() + Duration::from_secs(30);
     while !std::fs::read_to_string(root.join("invoked"))
         .unwrap_or_default()
-        .contains("migrate enterprise/render_markdown")
+        .contains("prepare enterprise/render_markdown")
     {
         assert!(Instant::now() < deadline, "the launch pass never ran");
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -73,10 +81,10 @@ async fn boot(root: &Path, bin: &Path) -> AppState {
     state
 }
 
-async fn compact(state: &AppState, body: serde_json::Value) -> (StatusCode, String) {
+async fn post(state: &AppState, route: &str, body: serde_json::Value) -> (StatusCode, String) {
     let req = Request::builder()
         .method("POST")
-        .uri("/api/compact")
+        .uri(route)
         .header("x-datalib-token", TOKEN)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
@@ -89,67 +97,268 @@ async fn compact(state: &AppState, body: serde_json::Value) -> (StatusCode, Stri
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-async fn until_compacted(root: &Path, want: &[&str]) {
+async fn until_invoked_with(root: &Path, verb: &str, want: &[&str]) {
     let deadline = Instant::now() + Duration::from_secs(30);
-    while compacted(root) != want {
+    while invoked_with(root, verb) != want {
         assert!(
             Instant::now() < deadline,
-            "compacted {:?}, not {want:?}",
-            compacted(root)
+            "asked to {verb} {:?}, not {want:?}",
+            invoked_with(root, verb)
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
-/// No targets asks every built-in step, and not a step with a command of
-/// its own, which has never heard of the verb.
+/// Dropping old versions runs only a named step, with `--compact`; one the
+/// config lacks, or one that does not take the verb, is refused with the
+/// reason.
 #[tokio::test]
-async fn compact_with_no_targets_asks_every_step_that_takes_the_verb() {
+async fn dropping_old_versions_runs_the_named_step_and_refuses_one_it_cannot() {
     let td = tempfile::tempdir().unwrap();
     let root = td.path().join("root");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("config.toml"), CONFIG).unwrap();
     let state = boot(&root, &bin_dir_with_fake_step(td.path())).await;
 
-    let (status, body) = compact(&state, serde_json::json!({})).await;
-    assert!(
-        status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED,
-        "{status}: {body}"
-    );
-    until_compacted(&root, &["enterprise/ingest", "enterprise/render_markdown"]).await;
-    assert!(state.sync.shutdown(Duration::from_secs(10)).await);
-}
-
-/// A named step alone is asked; one the config lacks, or one that does
-/// not take the verb, is refused with the reason.
-#[tokio::test]
-async fn compact_asks_the_named_step_and_refuses_one_it_cannot() {
-    let td = tempfile::tempdir().unwrap();
-    let root = td.path().join("root");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("config.toml"), CONFIG).unwrap();
-    let state = boot(&root, &bin_dir_with_fake_step(td.path())).await;
-
-    let (status, body) = compact(
+    let (status, body) = post(
         &state,
-        serde_json::json!({"targets": ["enterprise/render_markdown"]}),
+        "/api/compact",
+        serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["enterprise/render_markdown"]}),
     )
     .await;
     assert!(
         status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED,
         "{status}: {body}"
     );
-    until_compacted(&root, &["enterprise/render_markdown"]).await;
+    until_invoked_with(&root, "compact", &["enterprise/render_markdown"]).await;
 
-    let (status, body) = compact(&state, serde_json::json!({"targets": ["borg/ingest"]})).await;
+    let (status, body) = post(
+        &state,
+        "/api/compact",
+        serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["borg/ingest"]}),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body.contains("no step \"borg/ingest\""), "{body}");
-    let (status, body) = compact(
+    let (status, body) = post(
         &state,
-        serde_json::json!({"targets": ["enterprise/captains_log"]}),
+        "/api/compact",
+        serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["enterprise/captains_log"]}),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body.contains("does not take --compact"), "{body}");
+    assert!(state.sync.shutdown(Duration::from_secs(10)).await);
+}
+
+/// With no targets and without dropping old versions, every built-in step
+/// is run with `--collect`, and not a step with a command of its own,
+/// which has never heard of the verb; a step that does not take it is
+/// refused by that verb's name.
+#[tokio::test]
+async fn compact_collects_every_step_that_takes_the_verb() {
+    let td = tempfile::tempdir().unwrap();
+    let root = td.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("config.toml"), CONFIG).unwrap();
+    let state = boot(&root, &bin_dir_with_fake_step(td.path())).await;
+
+    let (status, body) = post(&state, "/api/compact", serde_json::json!({})).await;
+    assert!(
+        status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED,
+        "{status}: {body}"
+    );
+    until_invoked_with(
+        &root,
+        "collect",
+        &["enterprise/ingest", "enterprise/render_markdown"],
+    )
+    .await;
+    assert!(
+        invoked_with(&root, "compact").is_empty(),
+        "nothing is folded"
+    );
+
+    let (status, body) = post(
+        &state,
+        "/api/compact",
+        serde_json::json!({"targets": ["enterprise/captains_log"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("does not take --collect"), "{body}");
+    assert!(state.sync.shutdown(Duration::from_secs(10)).await);
+}
+
+/// `drop_old_versions_on_derived_data` runs them with `--compact`.
+#[tokio::test]
+async fn compact_dropping_old_versions_runs_compact() {
+    let td = tempfile::tempdir().unwrap();
+    let root = td.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("config.toml"), CONFIG).unwrap();
+    let state = boot(&root, &bin_dir_with_fake_step(td.path())).await;
+
+    let (status, body) = post(
+        &state,
+        "/api/compact",
+        serde_json::json!({"drop_old_versions_on_derived_data": true, "targets": ["enterprise/render_markdown"]}),
+    )
+    .await;
+    assert!(
+        status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED,
+        "{status}: {body}"
+    );
+    until_invoked_with(&root, "compact", &["enterprise/render_markdown"]).await;
+    assert!(
+        invoked_with(&root, "collect").is_empty(),
+        "nothing is only collected"
+    );
+    assert!(state.sync.shutdown(Duration::from_secs(10)).await);
+}
+
+/// Like [`FAKE_STEP`], and its `--collect` reports its store's size; the
+/// render's waits for `go` under the root, so the test sees the
+/// collection with one step done and the next still running.
+const FAKE_STEP_REPORTING: &str = r#"#!/bin/sh
+case " $* " in
+  *" --collect "*) mode=collect ;;
+  *" --prepare "*) mode=prepare ;;
+  *) mode=sync ;;
+esac
+echo "$mode $DATALIB_DAG_STEP" >> "$DATALIB_DAG_DATA_ROOT/invoked"
+if [ "$mode" = collect ]; then
+  if [ "$DATALIB_DAG_STEP" = enterprise/render_markdown ]; then
+    while [ ! -e "$DATALIB_DAG_DATA_ROOT/go" ]; do sleep 0.05; done
+  fi
+  echo '{"event":"outcome","outputs":[],"store_bytes":{"before":3000,"after":1000}}'
+fi
+"#;
+
+async fn config(state: &AppState) -> serde_json::Value {
+    let req = Request::builder()
+        .uri("/api/config")
+        .header("x-datalib-token", TOKEN)
+        .body(Body::empty())
+        .unwrap();
+    let resp = router(state.clone()).oneshot(req).await.unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// The `compaction` rows as (step, state, bytes freed).
+fn rows(compaction: &serde_json::Value) -> Vec<(String, String, Option<u64>)> {
+    compaction["steps"]
+        .as_array()
+        .map(|steps| {
+            steps
+                .iter()
+                .map(|s| {
+                    let freed = s["store_bytes"]
+                        .as_object()
+                        .map(|b| b["before"].as_u64().unwrap() - b["after"].as_u64().unwrap());
+                    (
+                        s["step"].as_str().unwrap().to_string(),
+                        s["state"].as_str().unwrap().to_string(),
+                        freed,
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn until_compaction(
+    state: &AppState,
+    what: &str,
+    done: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let compaction = config(state).await["compaction"].clone();
+        if done(&compaction) {
+            return compaction;
+        }
+        assert!(Instant::now() < deadline, "never {what}: {compaction}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Guards the collection the app could not see move: `/api/config` says
+/// how each step it runs stands while it runs, with what each store
+/// gave back, and that it is over once it is.
+#[tokio::test]
+async fn compact_reports_each_step_as_it_goes() {
+    use std::os::unix::fs::PermissionsExt;
+    let td = tempfile::tempdir().unwrap();
+    let root = td.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("config.toml"), CONFIG).unwrap();
+    let bin = td.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("datalib-step"), FAKE_STEP_REPORTING).unwrap();
+    std::fs::set_permissions(
+        bin.join("datalib-step"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let state = boot(&root, &bin).await;
+    assert_eq!(
+        config(&state).await["compaction"],
+        serde_json::Value::Null,
+        "nothing asked yet"
+    );
+
+    let asking = {
+        let state = state.clone();
+        tokio::spawn(async move { post(&state, "/api/compact", serde_json::json!({})).await })
+    };
+    let midway = until_compaction(&state, "reached the render", |f| {
+        rows(f).get(1).is_some_and(|r| r.1 == "running")
+    })
+    .await;
+    assert_eq!(midway["kind"], "collect");
+    assert_eq!(midway["running"], true);
+    assert_eq!(
+        rows(&midway),
+        [
+            (
+                "enterprise/ingest".to_string(),
+                "done".to_string(),
+                Some(2000)
+            ),
+            (
+                "enterprise/render_markdown".to_string(),
+                "running".to_string(),
+                None
+            ),
+        ]
+    );
+
+    std::fs::write(root.join("go"), "").unwrap();
+    let over = until_compaction(&state, "ended", |f| f["running"] == false).await;
+    assert_eq!(over["error"], serde_json::Value::Null);
+    assert_eq!(
+        rows(&over),
+        [
+            (
+                "enterprise/ingest".to_string(),
+                "done".to_string(),
+                Some(2000)
+            ),
+            (
+                "enterprise/render_markdown".to_string(),
+                "done".to_string(),
+                Some(2000)
+            ),
+        ]
+    );
+    let (status, body) = asking.await.unwrap();
+    assert!(
+        status == StatusCode::NO_CONTENT || status == StatusCode::ACCEPTED,
+        "{status}: {body}"
+    );
     assert!(state.sync.shutdown(Duration::from_secs(10)).await);
 }

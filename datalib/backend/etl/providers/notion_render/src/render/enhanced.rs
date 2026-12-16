@@ -1,52 +1,87 @@
-//! Notion's enhanced markdown, as its API returns a page body, turned
-//! into the CommonMark the viewer and the search index read.
+//! Notion's enhanced markdown, as its API returns a page body, read into
+//! doc-common's blocks.
 //!
 //! Notion writes one block per line with no blank line between them, and
-//! nests a block's children one tab deeper than the block. Read as
-//! CommonMark that is one run-on paragraph, every tab-indented child is
-//! an indented code block, and a tag Notion invented (`<empty-block/>`,
-//! `<callout>`) opens a raw HTML block that swallows the markdown after
-//! it. So each block gets its own paragraph, a child sits at its parent's
-//! level (inside it, for a list item or a callout), and every Notion tag
-//! becomes the markdown or the HTML the viewer allows.
+//! nests a block's children one tab deeper than the block. So the lines
+//! are first read into a tree by their tabs; each line is then a block,
+//! its children inside it (a list item, a quote, a callout, a toggle) or
+//! after it at its own level (a paragraph, a heading, a column). A line's
+//! text is Notion's inline markdown, read by `pulldown-cmark` into runs
+//! with marks; a tag Notion invented (`<mention-user>`, `<callout>`,
+//! `<video>`) becomes the run or the block it stands for.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use datalib_blob_store::ref_address;
+use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::ids::normalize_id_token;
+use datalib_etl_doc_common::{Block, Inline, Marks, Table};
 use datalib_etl_notion::ingest::db::TreeRow;
-use datalib_etl_notion::ingest::format_uuid;
-use datalib_etl_notion::ingest::schema_raw::TreeKind;
-use datalib_etl_render::html::{
-    code_span_parts, escape_attr, escape_md_inline, escape_text, md_link_dest,
-};
+use datalib_etl_notion::ingest::schema_raw::REMOTE_MEDIA;
+use datalib_etl_notion::ingest::schema_raw::{NotionAttachmentRow, TreeKind};
+use datalib_etl_notion::ingest::slots::is_slot;
+use datalib_etl_render::blocks;
+use datalib_etl_render::html::code_span_parts;
 use datalib_etl_render::inputs::Lookup;
-use datalib_etl_render::message::{chip_link, stamp_text_html};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::{Captures, Regex};
 
-use super::grid_rows::user_handle;
+use super::datalib_nodes::user_handle;
 
 /// What a body's mentions and links are resolved against.
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
     pub stanza: &'a str,
+    /// The step whose blob store holds the page's uploads.
+    pub blob_step: &'a str,
+    /// The images and videos elsewhere the download listed in the body.
+    pub remote: &'a [String],
     pub tree: Lookup<'a, HashMap<String, TreeRow>>,
     pub users: Lookup<'a, HashMap<String, String>>,
     pub emails: Lookup<'a, HashMap<String, String>>,
 }
 
 impl Context<'_> {
+    /// Where a page finds the upload Notion's markdown names by `slot`,
+    /// held or not.
+    fn upload(&self, slot: &str) -> String {
+        ref_address(self.blob_step, NotionAttachmentRow::TABLE, slot)
+    }
+
+    /// Where a link goes: an upload's slot to its key, others as written.
+    fn href(&self, url: &str) -> String {
+        if is_slot(url) {
+            self.upload(url)
+        } else {
+            url.to_string()
+        }
+    }
+
+    /// Where an image or a video is: one the download listed at its key,
+    /// held or not.
+    fn media(&self, url: &str) -> String {
+        match self.remote.iter().any(|listed| listed == url) {
+            true => ref_address(self.blob_step, REMOTE_MEDIA, url),
+            false => self.href(url),
+        }
+    }
+
     /// Where a link to a Notion page or database goes, and its title: the
     /// page's document when this source renders it, else Notion.
     fn target(&self, url: &str) -> (String, Option<String>) {
-        let id = format_uuid(&normalize_id_token(url));
+        let id = normalize_id_token(url);
         match self.tree.get(&id) {
             Some(row) => {
                 let href = match row.kind {
                     Some(TreeKind::Page) => {
-                        let uuid =
-                            super::ids::page(self.stanza, &id, row.created_time.as_deref()).uuid;
-                        format!("/chat/{uuid}")
+                        let uuid = datalib_etl_notion::ingest::ids::page(
+                            self.stanza,
+                            &id,
+                            row.created_time.as_deref(),
+                        )
+                        .uuid;
+                        datalib_uri::Name::node(&uuid).write()
                     }
                     _ => url.to_string(),
                 };
@@ -56,49 +91,46 @@ impl Context<'_> {
         }
     }
 
-    fn user(&self, url: &str) -> String {
+    fn user(&self, url: &str) -> Inline {
         let uid = url.strip_prefix("user://").unwrap_or(url);
         let name = self.users.get(uid).map(String::as_str).unwrap_or("");
         match user_handle(uid, self.emails) {
-            Some(h) => chip_link(name, &h),
-            None => format!("@{}", escape_text(name)),
+            Some(handle) => Inline::Person {
+                name: name.to_string(),
+                handle,
+            },
+            None => Inline::plain(&format!("@{name}")),
         }
     }
 }
 
-pub(crate) fn to_markdown(src: &str, cx: &Context<'_>) -> String {
-    join(&blocks(src, cx))
+/// A page's body as blocks.
+pub(crate) fn to_blocks(src: &str, cx: &Context<'_>) -> Vec<Block> {
+    let mut lines = lines(src).into_iter().peekable();
+    let nodes = nest(&mut lines, None);
+    convert(&nodes, cx)
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    ListItem,
-    Other,
+/// One of Notion's lines, its block attributes gone; a fence's body and
+/// a table's rows, which are not indented under it, read with it.
+enum Line<'s> {
+    Text(&'s str),
+    Fence { lang: &'s str, body: String },
+    Table { open: &'s str, rows: Vec<&'s str> },
 }
 
-/// One block of output: its lines, each written after `prefix`, the
-/// indentation or quote markers of the blocks it sits in.
-struct Block {
-    prefix: String,
-    kind: Kind,
-    lines: Vec<String>,
+struct Node<'s> {
+    line: Line<'s>,
+    children: Vec<Node<'s>>,
 }
 
-/// A block whose children may follow, at `depth` tabs.
-struct Frame {
-    depth: usize,
-    child_prefix: String,
-    /// A callout's icon, for its first child to lead with.
-    icon: Option<String>,
-}
-
-fn blocks(src: &str, cx: &Context<'_>) -> Vec<Block> {
-    let lines: Vec<&str> = src.lines().collect();
-    let mut out: Vec<Block> = Vec::new();
-    let mut stack: Vec<Frame> = Vec::new();
+/// Each line that says anything, with its depth in tabs.
+fn lines(src: &str) -> Vec<(usize, Line<'_>)> {
+    let all: Vec<&str> = src.lines().collect();
+    let mut out = Vec::new();
     let mut i = 0;
-    while i < lines.len() {
-        let raw = lines[i];
+    while i < all.len() {
+        let raw = all[i];
         i += 1;
         let text = raw.trim_start_matches('\t');
         let depth = raw.len() - text.len();
@@ -106,146 +138,255 @@ fn blocks(src: &str, cx: &Context<'_>) -> Vec<Block> {
         if text.is_empty() {
             continue;
         }
-        while stack.last().is_some_and(|f| f.depth >= depth) {
-            stack.pop();
-        }
-        let prefix = stack
-            .last()
-            .map(|f| f.child_prefix.clone())
-            .unwrap_or_default();
-        let icon = stack.last_mut().and_then(|f| f.icon.take());
-        let mut frame = Frame {
-            depth,
-            child_prefix: prefix.clone(),
-            icon: None,
-        };
-        let mut emit: Option<(Kind, Vec<String>)> = None;
-
-        // A fence's body is written as is, unindented whatever its depth.
-        if let Some(fence) = fence_of(text) {
-            let mut body = vec![text.to_string()];
-            while i < lines.len() {
-                let line = lines[i];
+        let line = if let Some(fence) = fence_of(text) {
+            let mut body = Vec::new();
+            while i < all.len() {
+                let line = all[i];
                 i += 1;
-                let bare = line.trim_start_matches('\t').trim_end();
-                if closes_fence(bare, fence) {
-                    body.push(bare.to_string());
+                if closes_fence(line.trim_start_matches('\t').trim_end(), fence) {
                     break;
                 }
-                body.push(line.to_string());
+                body.push(line);
             }
-            emit = Some((Kind::Other, body));
+            Line::Fence {
+                lang: text[fence.len()..].trim(),
+                body: body.join("\n"),
+            }
         } else if text.starts_with("<table") && !text.starts_with("<table_of_contents") {
-            // So are a table's rows.
             let mut rows = Vec::new();
-            while i < lines.len() {
-                let line = lines[i].trim();
+            while i < all.len() {
+                let line = all[i].trim();
                 i += 1;
                 if line == "</table>" {
                     break;
                 }
                 rows.push(line);
             }
-            emit = Some((Kind::Other, pipe_table(text, &rows, cx)));
-        } else if text == "<empty-block/>" || text.starts_with("<table_of_contents") {
-            continue;
-        } else if text == "<details>" || text.starts_with("<details ") {
-            emit = Some((Kind::Other, vec!["<details>".into()]));
-        } else if text == "</details>" {
-            emit = Some((Kind::Other, vec!["</details>".into()]));
-        } else if let Some(inner) = text
+            Line::Table { open: text, rows }
+        } else {
+            Line::Text(text)
+        };
+        out.push((depth, line));
+    }
+    out
+}
+
+/// The lines as a tree: a line's children are the deeper lines after it.
+fn nest<'s>(
+    lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, Line<'s>)>>,
+    parent: Option<usize>,
+) -> Vec<Node<'s>> {
+    let mut out = Vec::new();
+    while let Some((depth, _)) = lines.peek() {
+        if parent.is_some_and(|p| *depth <= p) {
+            break;
+        }
+        let (depth, line) = lines.next().expect("peeked");
+        let children = nest(lines, Some(depth));
+        out.push(Node { line, children });
+    }
+    out
+}
+
+fn convert(nodes: &[Node<'_>], cx: &Context<'_>) -> Vec<Block> {
+    let mut b = Builder {
+        frames: vec![Frame::default()],
+    };
+    b.walk(nodes, cx);
+    b.finish()
+}
+
+/// The blocks being made at one level: the page's, or an open toggle's,
+/// whose `<details>` and `</details>` are lines of their own.
+struct Builder {
+    frames: Vec<Frame>,
+}
+
+#[derive(Default)]
+struct Frame {
+    summary: Vec<Inline>,
+    blocks: Vec<Block>,
+    /// The list the items so far at this level make, ordered or not.
+    list: Option<(bool, Vec<Vec<Block>>)>,
+}
+
+impl Frame {
+    fn flush(&mut self) {
+        if let Some((ordered, items)) = self.list.take() {
+            self.blocks.push(Block::List { ordered, items });
+        }
+    }
+
+    fn push(&mut self, b: Block) {
+        self.flush();
+        self.blocks.push(b);
+    }
+
+    fn item(&mut self, ordered: bool, item: Vec<Block>) {
+        match &mut self.list {
+            Some((o, items)) if *o == ordered => items.push(item),
+            _ => {
+                self.flush();
+                self.list = Some((ordered, vec![item]));
+            }
+        }
+    }
+
+    fn into_blocks(mut self) -> Vec<Block> {
+        self.flush();
+        self.blocks
+    }
+}
+
+impl Builder {
+    fn top(&mut self) -> &mut Frame {
+        self.frames
+            .last_mut()
+            .expect("the page's frame is never closed")
+    }
+
+    fn close(&mut self) {
+        if self.frames.len() > 1 {
+            let mut toggle = self.frames.pop().expect("more than one");
+            let summary = std::mem::take(&mut toggle.summary);
+            let blocks = toggle.into_blocks();
+            self.top().push(Block::Details { summary, blocks });
+        }
+    }
+
+    fn finish(mut self) -> Vec<Block> {
+        while self.frames.len() > 1 {
+            self.close();
+        }
+        self.frames.pop().expect("the page's").into_blocks()
+    }
+
+    fn walk(&mut self, nodes: &[Node<'_>], cx: &Context<'_>) {
+        for n in nodes {
+            match &n.line {
+                Line::Fence { lang, body } => self.top().push(Block::CodeBlock {
+                    lang: lang.to_string(),
+                    text: body.clone(),
+                }),
+                Line::Table { open, rows } => {
+                    if let Some(t) = table(open, rows, cx) {
+                        self.top().push(t);
+                    }
+                }
+                Line::Text(text) => self.line(text, &n.children, cx),
+            }
+        }
+    }
+
+    fn line(&mut self, text: &str, children: &[Node<'_>], cx: &Context<'_>) {
+        if text == "<empty-block/>" || text.starts_with("<table_of_contents") {
+            return;
+        }
+        if text == "<details>" || text.starts_with("<details ") {
+            self.frames.push(Frame::default());
+            self.walk(children, cx);
+            return;
+        }
+        if text == "</details>" {
+            self.close();
+            return;
+        }
+        if let Some(inner) = text
             .strip_prefix("<summary>")
             .and_then(|t| t.strip_suffix("</summary>"))
         {
-            let summary = format!("<summary>{}</summary>", summary_html(inner, cx));
-            emit = Some((Kind::Other, vec![summary]));
-        } else if let Some(c) = CALLOUT_ONE_LINE.captures(text) {
-            let lead = attr(c.get(1).map_or("", |m| m.as_str()), "icon")
-                .map(|i| format!("{i} "))
-                .unwrap_or_default();
-            emit = Some((Kind::Other, vec![format!("> {lead}{}", inline(&c[2], cx))]));
-        } else if let Some(c) = CALLOUT_OPEN.captures(text) {
-            frame.child_prefix = format!("{prefix}> ");
-            frame.icon = attr(c.get(1).map_or("", |m| m.as_str()), "icon");
-        } else if let Some(line) = leaf(text, cx) {
-            emit = Some((Kind::Other, vec![line]));
-        } else if LEAF.is_match(text) || (CONTAINER_TAG.is_match(text) && !MENTION.is_match(text)) {
-            // `<columns>`, `<synced_block>`, `</callout>`, a button: the
-            // children read on at this level.
-        } else {
-            let (marker, rest) = split_marker(text);
-            let lead = icon.map(|i| format!("{i} ")).unwrap_or_default();
-            let line = format!("{marker}{lead}{}", inline(rest, cx));
-            let kind = match LIST_MARKER.find(marker) {
-                Some(m) => {
-                    frame.child_prefix = format!("{prefix}{}", " ".repeat(m.end()));
-                    Kind::ListItem
-                }
-                None => {
-                    if marker.starts_with('>') {
-                        frame.child_prefix = format!("{prefix}> ");
-                    }
-                    Kind::Other
-                }
-            };
-            emit = Some((kind, vec![line]));
-        }
-        if let Some((kind, lines)) = emit {
-            push(&mut out, prefix, kind, lines);
-        }
-        stack.push(frame);
-    }
-    out
-}
-
-/// A Notion table written as pipe rows is one block per row; the rows
-/// stay together.
-fn push(out: &mut Vec<Block>, prefix: String, kind: Kind, lines: Vec<String>) {
-    if let (Some(prev), [line]) = (out.last_mut(), lines.as_slice()) {
-        if line.starts_with('|')
-            && prev.prefix == prefix
-            && prev.lines.last().is_some_and(|l| l.starts_with('|'))
-        {
-            prev.lines.push(line.clone());
+            let summary = inlines(inner, cx);
+            if self.frames.len() > 1 {
+                self.top().summary = summary;
+            } else {
+                self.top().push(Block::Para(summary));
+            }
+            self.walk(children, cx);
             return;
         }
+        if let Some(c) = CALLOUT_ONE_LINE.captures(text) {
+            let mut para = vec![Block::Para(inlines(&c[2], cx))];
+            lead_with(&mut para, attr(c.get(1).map_or("", |m| m.as_str()), "icon"));
+            self.top().push(Block::Quote(para));
+            return;
+        }
+        if let Some(c) = CALLOUT_OPEN.captures(text) {
+            let mut blocks = convert(children, cx);
+            lead_with(
+                &mut blocks,
+                attr(c.get(1).map_or("", |m| m.as_str()), "icon"),
+            );
+            if !blocks.is_empty() {
+                self.top().push(Block::Quote(blocks));
+            }
+            return;
+        }
+        if let Some(b) = leaf(text, cx) {
+            self.top().push(b);
+            self.walk(children, cx);
+            return;
+        }
+        if LEAF.is_match(text) || (CONTAINER_TAG.is_match(text) && !MENTION.is_match(text)) {
+            // `<columns>`, `<synced_block>`, `</callout>`, a button: the
+            // children read on at this level.
+            self.walk(children, cx);
+            return;
+        }
+        if text == "---" {
+            self.top().push(Block::Rule);
+            self.walk(children, cx);
+            return;
+        }
+        let (marker, rest) = split_marker(text);
+        if let Some(m) = LIST_MARKER.find(marker) {
+            let mut lead = Vec::new();
+            match marker[m.end()..].trim() {
+                "" => {}
+                task => {
+                    lead.push(Inline::Check(task != "[ ]"));
+                    lead.push(Inline::plain(" "));
+                }
+            }
+            lead.extend(inlines(rest, cx));
+            let mut item = vec![Block::Para(lead)];
+            item.extend(convert(children, cx));
+            let ordered = marker.starts_with(|c: char| c.is_ascii_digit());
+            self.top().item(ordered, item);
+        } else if marker.starts_with('#') {
+            self.top().push(Block::Heading {
+                level: u8::try_from(marker.trim().len()).unwrap_or(6),
+                content: inlines(rest, cx),
+                id: None,
+            });
+            self.walk(children, cx);
+        } else if marker.starts_with('>') {
+            let mut quote = vec![Block::Para(inlines(rest, cx))];
+            quote.extend(convert(children, cx));
+            self.top().push(Block::Quote(quote));
+        } else {
+            let para = Block::Para(inlines(text, cx));
+            if !para.is_empty() {
+                self.top().push(para);
+            }
+            self.walk(children, cx);
+        }
     }
-    out.push(Block {
-        prefix,
-        kind,
-        lines,
-    });
 }
 
-/// The blocks as one document: a blank line between two blocks, except
-/// between two list items, which keeps a list tight.
-fn join(blocks: &[Block]) -> String {
-    let mut out = String::new();
-    for (n, b) in blocks.iter().enumerate() {
-        if n > 0 {
-            let prev = &blocks[n - 1];
-            if !(prev.kind == Kind::ListItem && b.kind == Kind::ListItem) {
-                out.push_str(common_prefix(&prev.prefix, &b.prefix).trim_end());
-                out.push('\n');
+/// A callout's icon, first in its first paragraph.
+fn lead_with(blocks: &mut [Block], icon: Option<String>) {
+    let Some(icon) = icon else { return };
+    match blocks.first_mut() {
+        Some(Block::Para(content) | Block::Heading { content, .. }) => {
+            content.insert(0, Inline::plain(&format!("{icon} ")));
+        }
+        Some(Block::List { items, .. }) => {
+            if let Some(item) = items.first_mut() {
+                lead_with(item, Some(icon));
             }
         }
-        for line in &b.lines {
-            let full = format!("{}{line}", b.prefix);
-            out.push_str(full.trim_end());
-            out.push('\n');
-        }
+        _ => {}
     }
-    out
-}
-
-fn common_prefix<'a>(a: &'a str, b: &str) -> &'a str {
-    let n = a
-        .char_indices()
-        .zip(b.chars())
-        .take_while(|((_, x), y)| x == y)
-        .last()
-        .map_or(0, |((i, c), _)| i + c.len_utf8());
-    &a[..n]
 }
 
 static BLOCK_ATTRS: LazyLock<Regex> =
@@ -317,50 +458,124 @@ fn split_marker(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
-/// A block Notion writes as a tag of its own, as one line of markdown:
-/// a link for a child page, a database, a file, an embed; a player for a
-/// video or a sound. A button and the table of contents draw nothing.
-fn leaf(text: &str, cx: &Context<'_>) -> Option<String> {
+/// Every text run in `content` linked to `href`, unless it links already.
+fn linked(content: Vec<Inline>, href: &str) -> Vec<Inline> {
+    content
+        .into_iter()
+        .map(|run| match run {
+            Inline::Text(s, mut marks) => {
+                marks.link.get_or_insert_with(|| href.to_string());
+                Inline::Text(s, marks)
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// A block Notion writes as a tag of its own: a link for a child page, a
+/// database, a file, an embed; a player for a video or a sound. A button
+/// and the table of contents draw nothing.
+fn leaf(text: &str, cx: &Context<'_>) -> Option<Block> {
     let c = LEAF.captures(text)?;
     let attrs = c.get(2).map_or("", |m| m.as_str());
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let src = attr(attrs, "url").or_else(|| attr(attrs, "src"));
-    let link = |text: &str, url: &str| format!("[{text}]({})", md_link_dest(url));
+    let named = |default: &str| {
+        if inner.is_empty() {
+            vec![Inline::plain(default)]
+        } else {
+            inlines(inner, cx)
+        }
+    };
+    if let Some(slot) = src.as_deref().filter(|src| is_slot(src)) {
+        let key = cx.upload(slot);
+        let name = linked(named(file_name(slot)), &key);
+        let mut para = match &c[1] {
+            tag @ ("video" | "audio") => {
+                let mut p = vec![Inline::plain(if tag == "video" {
+                    "🎞 "
+                } else {
+                    "🔊 "
+                })];
+                p.extend(name);
+                p.push(Inline::plain(" "));
+                p.push(player(tag, &key));
+                p
+            }
+            _ => [vec![Inline::plain("📎 ")], name].concat(),
+        };
+        para.retain(|run| !matches!(run, Inline::Text(s, _) if s.is_empty()));
+        return Some(Block::Para(para));
+    }
     Some(match (&c[1], src) {
         ("page" | "database", Some(url)) => {
             let (href, title) = cx.target(&url);
             let text = if inner.is_empty() {
-                title
-                    .map(|t| escape_md_inline(&t))
-                    .unwrap_or_else(|| "Untitled".into())
+                vec![Inline::plain(title.as_deref().unwrap_or("Untitled"))]
             } else {
-                inline(inner, cx)
+                inlines(inner, cx)
             };
-            format!("📄 {}", link(&text, &href))
+            Block::Para([vec![Inline::plain("📄 ")], linked(text, &href)].concat())
         }
-        ("video" | "audio", Some(src)) => format!(
-            "<{tag} controls src=\"{}\"></{tag}>",
-            escape_attr(&src),
-            tag = &c[1]
-        ),
+        (tag @ ("video" | "audio"), Some(src)) => Block::Para(vec![player(tag, &cx.media(&src))]),
         ("unknown", Some(_)) if attr(attrs, "alt").as_deref() == Some("button") => return None,
         ("unknown", Some(url)) => {
             let what = attr(attrs, "alt").unwrap_or_else(|| "block".into());
-            format!(
-                "*{}*",
-                link(&format!("Notion {}", what.replace('_', " ")), &url)
-            )
+            Block::Para(vec![Inline::Text(
+                format!("Notion {}", what.replace('_', " ")),
+                Marks {
+                    italic: true,
+                    link: Some(url),
+                    ..Marks::default()
+                },
+            )])
         }
-        (_, Some(url)) => {
-            let text = if inner.is_empty() {
-                "Attachment".to_string()
-            } else {
-                inline(inner, cx)
-            };
-            format!("📎 {}", link(&text, &url))
-        }
+        (_, Some(url)) => Block::Para(
+            [
+                vec![Inline::plain("📎 ")],
+                linked(named("Attachment"), &url),
+            ]
+            .concat(),
+        ),
         (_, None) => return None,
     })
+}
+
+fn player(tag: &str, src: &str) -> Inline {
+    Inline::Page(blocks::Inline::Element {
+        tag: tag.to_string(),
+        attrs: blocks::attrs(&[("controls", ""), ("src", src)]),
+        text: Vec::new(),
+    })
+}
+
+/// The file name at the end of an upload's slot, for an upload the page
+/// gave no name.
+fn file_name(slot: &str) -> &str {
+    slot.rsplit('/').next().unwrap_or("attachment")
+}
+
+/// A Notion `<table>`'s cells; its first row is the header when Notion
+/// says it is one.
+fn table(open: &str, rows: &[&str], cx: &Context<'_>) -> Option<Block> {
+    let mut grid: Vec<Vec<Vec<Block>>> = Vec::new();
+    for line in rows {
+        if *line == "<tr>" {
+            grid.push(Vec::new());
+        } else if let Some(cell) = line
+            .strip_prefix("<td>")
+            .and_then(|l| l.strip_suffix("</td>"))
+        {
+            if let Some(row) = grid.last_mut() {
+                row.push(vec![Block::Para(inlines(cell, cx))]);
+            }
+        }
+    }
+    if grid.iter().all(Vec::is_empty) {
+        return None;
+    }
+    let header = (attr(open, "header-row").as_deref() == Some("true")).then(|| grid.remove(0));
+    Some(Block::Table(Table { header, rows: grid }))
 }
 
 static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?span(?:\s[^>]*)?>").unwrap());
@@ -377,77 +592,186 @@ static BOLD_TRAILING_SPACE: LazyLock<Regex> =
 static ITALIC_TRAILING_SPACE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|[^*\w])\*([^\s*](?:[^*]*?[^\s*])?)(\s+)\*([^*]|$)").unwrap());
 
-/// One line of Notion's inline markdown, outside its code spans.
-fn inline(text: &str, cx: &Context<'_>) -> String {
-    code_span_parts(text)
+/// Where a mention stood in a line while markdown reads it: one
+/// character of Unicode's private use plane 15 per mention.
+const MENTION_MARK: u32 = 0xF0000;
+
+/// One line of Notion's inline markdown as runs.
+fn inlines(text: &str, cx: &Context<'_>) -> Vec<Inline> {
+    let mut mentions: Vec<Vec<Inline>> = Vec::new();
+    let line: String = code_span_parts(text)
         .into_iter()
         .map(|(part, code)| {
             if code {
-                part.to_string()
-            } else {
-                inline_text(part, cx)
+                return part.to_string();
             }
+            let part = SPAN.replace_all(part, "");
+            let part = MENTION.replace_all(&part, |c: &Captures| {
+                let mark = char::from_u32(MENTION_MARK + mentions.len() as u32)
+                    .expect("plane 15 holds every mention a line has");
+                mentions.push(mention(c, cx));
+                mark.to_string()
+            });
+            // Two bold runs side by side, `**a****b**`, which markdown
+            // cannot close.
+            let part = part.replace("****", "");
+            let part = BOLD_TRAILING_SPACE.replace_all(&part, "**$1**$2");
+            ITALIC_TRAILING_SPACE
+                .replace_all(&part, "$1*$2*$3$4")
+                .into_owned()
         })
-        .collect()
+        .collect();
+    read_inline(&line, &mentions, cx)
 }
 
-fn inline_text(text: &str, cx: &Context<'_>) -> String {
-    let text = SPAN.replace_all(text, "");
-    let text = MENTION.replace_all(&text, |c: &Captures| mention(c, cx, false));
-    // Two bold runs side by side, `**a****b**`, which markdown cannot close.
-    let text = text.replace("****", "");
-    let text = BOLD_TRAILING_SPACE.replace_all(&text, "**$1**$2");
-    ITALIC_TRAILING_SPACE
-        .replace_all(&text, "$1*$2*$3$4")
-        .into_owned()
+/// `line` read as CommonMark's inline markdown. It is read after an
+/// escaped `!`, so a line that would open a block (`1986. A good year`,
+/// `<video>`) is read as text, and the `!` is dropped from what comes
+/// out.
+fn read_inline(line: &str, mentions: &[Vec<Inline>], cx: &Context<'_>) -> Vec<Inline> {
+    let src = format!("\\!{line}");
+    let mut out: Vec<Inline> = Vec::new();
+    let mut marks = vec![Marks::default()];
+    let mut image: Option<(String, String)> = None;
+    let mut links: Vec<(usize, Option<String>)> = Vec::new();
+    let mut sentinel = true;
+    for event in Parser::new_ext(&src, Options::ENABLE_STRIKETHROUGH) {
+        let now = marks.last().cloned().unwrap_or_default();
+        match event {
+            Event::Start(tag) => {
+                let mut m = now;
+                match tag {
+                    Tag::Emphasis => m.italic = true,
+                    Tag::Strong => m.bold = true,
+                    Tag::Strikethrough => m.strike = true,
+                    Tag::Link { dest_url, .. } => {
+                        links.push((out.len(), is_slot(&dest_url).then(|| dest_url.to_string())));
+                        m.link = Some(cx.href(&dest_url));
+                    }
+                    Tag::Image { dest_url, .. } => {
+                        image = Some((dest_url.to_string(), String::new()))
+                    }
+                    _ => {}
+                }
+                marks.push(m);
+            }
+            Event::End(end) => {
+                match end {
+                    TagEnd::Link => {
+                        if let Some((at, Some(slot))) = links.pop() {
+                            if out.len() == at {
+                                out.push(Inline::Text(file_name(&slot).to_string(), now));
+                            }
+                        }
+                    }
+                    TagEnd::Image => {
+                        if let Some((dest, alt)) = image.take() {
+                            let alt = match alt.trim() {
+                                "" if is_slot(&dest) => file_name(&dest).to_string(),
+                                alt => alt.to_string(),
+                            };
+                            out.push(Inline::Image {
+                                alt,
+                                src: Some(cx.media(&dest)),
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+                marks.pop();
+            }
+            Event::Text(t) => {
+                let t = if std::mem::take(&mut sentinel) {
+                    t.strip_prefix('!').unwrap_or(&t).to_string()
+                } else {
+                    t.to_string()
+                };
+                match image.as_mut() {
+                    Some((_, alt)) => alt.push_str(&t),
+                    None => push_text(&mut out, &t, &now, mentions),
+                }
+            }
+            Event::Code(t) => match image.as_mut() {
+                Some((_, alt)) => alt.push_str(&t),
+                None => out.push(Inline::Text(t.to_string(), Marks { code: true, ..now })),
+            },
+            Event::InlineHtml(h) | Event::Html(h) if !h.starts_with("<br") => {
+                out.push(Inline::Text(h.to_string(), now))
+            }
+            Event::InlineHtml(_) | Event::Html(_) | Event::SoftBreak | Event::HardBreak => {
+                out.push(Inline::Text("\n".into(), now))
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
-/// A mention as markdown, or as HTML for a toggle's summary line, which
-/// sits inside an HTML block where markdown is not read.
-fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
+/// Text, with each mention marked in it put back as its runs, set as the
+/// text around it is.
+fn push_text(out: &mut Vec<Inline>, text: &str, marks: &Marks, mentions: &[Vec<Inline>]) {
+    let mut plain = String::new();
+    for c in text.chars() {
+        let mention = (c as u32)
+            .checked_sub(MENTION_MARK)
+            .and_then(|n| mentions.get(n as usize));
+        match mention {
+            Some(runs) => {
+                if !plain.is_empty() {
+                    out.push(Inline::Text(std::mem::take(&mut plain), marks.clone()));
+                }
+                out.extend(runs.iter().map(|run| match run {
+                    Inline::Text(s, own) => Inline::Text(
+                        s.clone(),
+                        Marks {
+                            link: own.link.clone().or_else(|| marks.link.clone()),
+                            ..marks.clone()
+                        },
+                    ),
+                    other => other.clone(),
+                }));
+            }
+            None => plain.push(c),
+        }
+    }
+    if !plain.is_empty() {
+        out.push(Inline::Text(plain, marks.clone()));
+    }
+}
+
+/// A mention as the runs it stands for: a person, a day, a link.
+fn mention(c: &Captures, cx: &Context<'_>) -> Vec<Inline> {
     let attrs = c.get(2).map_or("", |m| m.as_str());
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let link = |text: &str, href: &str| {
-        if html {
-            format!(
-                "<a href=\"{}\">{}</a>",
-                escape_attr(href),
-                escape_text(text)
-            )
-        } else {
-            format!("[{}]({})", escape_md_inline(text), md_link_dest(href))
-        }
+        Inline::Text(
+            text.to_string(),
+            Marks {
+                link: Some(href.to_string()),
+                ..Marks::default()
+            },
+        )
     };
     match &c[1] {
         "mention-date" => {
-            let start = attr(attrs, "start").unwrap_or_default();
-            match attr(attrs, "end") {
-                Some(end) => format!("{} → {}", stamp_text_html(&start), stamp_text_html(&end)),
-                None => stamp_text_html(&start),
+            let mut runs = vec![Inline::Time(attr(attrs, "start").unwrap_or_default())];
+            if let Some(end) = attr(attrs, "end") {
+                runs.push(Inline::plain(" → "));
+                runs.push(Inline::Time(end));
             }
+            runs
         }
-        "mention-user" => {
-            let url = attr(attrs, "url").unwrap_or_default();
-            if html {
-                let uid = url.strip_prefix("user://").unwrap_or(&url);
-                format!(
-                    "@{}",
-                    escape_text(cx.users.get(uid).map_or("", String::as_str))
-                )
-            } else {
-                cx.user(&url)
-            }
-        }
+        "mention-user" => vec![cx.user(&attr(attrs, "url").unwrap_or_default())],
         // `url` is the preview block's place in Notion; `source` is what
         // it previews.
-        "link-preview" => match attr(attrs, "source") {
+        "link-preview" => vec![match attr(attrs, "source") {
             Some(source) => link(&source, &source),
             None => {
                 let url = attr(attrs, "url").unwrap_or_default();
                 let (href, title) = cx.target(&url);
                 link(title.as_deref().unwrap_or(&url), &href)
             }
-        },
+        }],
         _ => {
             let url = attr(attrs, "url").unwrap_or_default();
             let (href, title) = cx.target(&url);
@@ -456,95 +780,9 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
                 None if !inner.is_empty() => inner.to_string(),
                 None => "Untitled".to_string(),
             };
-            link(&text, &href)
+            vec![link(&text, &href)]
         }
     }
-}
-
-static MD_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\(([^)\s]*)\)").unwrap());
-static MD_BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(.+?)\*\*").unwrap());
-static MD_ITALIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*(.+?)\*").unwrap());
-
-/// A toggle's summary line as HTML: its mentions, code, links and
-/// emphasis, and the rest escaped.
-fn summary_html(text: &str, cx: &Context<'_>) -> String {
-    let mut out = String::new();
-    for (part, code) in code_span_parts(text) {
-        if code {
-            let body = part.trim_matches('`').trim();
-            out.push_str(&format!("<code>{}</code>", escape_text(body)));
-            continue;
-        }
-        let part = SPAN.replace_all(part, "");
-        let mut at = 0;
-        for c in MENTION.captures_iter(&part) {
-            let m = c.get(0).expect("a match");
-            out.push_str(&markdown_lite(&part[at..m.start()]));
-            out.push_str(&mention(&c, cx, true));
-            at = m.end();
-        }
-        out.push_str(&markdown_lite(&part[at..]));
-    }
-    out.trim().to_string()
-}
-
-fn markdown_lite(text: &str) -> String {
-    let mut esc = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.peek().is_some_and(|n| n.is_ascii_punctuation()) => {
-                let n = chars.next().expect("peeked");
-                esc.push_str(&format!("&#{};", n as u32));
-            }
-            '&' => esc.push_str("&amp;"),
-            '<' => esc.push_str("&lt;"),
-            '>' => esc.push_str("&gt;"),
-            '"' => esc.push_str("&quot;"),
-            _ => esc.push(c),
-        }
-    }
-    let esc = MD_LINK.replace_all(&esc, "<a href=\"$2\">$1</a>");
-    let esc = MD_BOLD.replace_all(&esc, "<strong>$1</strong>");
-    MD_ITALIC.replace_all(&esc, "<em>$1</em>").into_owned()
-}
-
-/// A Notion `<table>` as a pipe table. A table with no header row gets
-/// an empty one, since a pipe table must have one.
-fn pipe_table(open: &str, rows: &[&str], cx: &Context<'_>) -> Vec<String> {
-    let mut table: Vec<Vec<String>> = Vec::new();
-    for line in rows {
-        if *line == "<tr>" {
-            table.push(Vec::new());
-        } else if let Some(cell) = line
-            .strip_prefix("<td>")
-            .and_then(|l| l.strip_suffix("</td>"))
-        {
-            if let Some(row) = table.last_mut() {
-                row.push(inline(cell, cx).replace('|', "\\|").replace("\\\\|", "\\|"));
-            }
-        }
-    }
-    let width = table.iter().map(Vec::len).max().unwrap_or(0);
-    if width == 0 {
-        return Vec::new();
-    }
-    let header_row = attr(open, "header-row").as_deref() == Some("true");
-    let line = |cells: &[String]| {
-        let mut cells: Vec<&str> = cells.iter().map(String::as_str).collect();
-        cells.resize(width, "");
-        format!("| {} |", cells.join(" | "))
-    };
-    let mut out = Vec::new();
-    let mut body = table.iter();
-    match header_row.then(|| body.next()).flatten() {
-        Some(header) => out.push(line(header)),
-        None => out.push(line(&[])),
-    }
-    out.push(format!("|{}", " --- |".repeat(width)));
-    out.extend(body.map(|r| line(r)));
-    out
 }
 
 #[cfg(test)]
@@ -582,13 +820,18 @@ mod tests {
         let emails: HashMap<String, String> =
             [("u-riker".to_string(), "riker@enterprise.test".to_string())].into();
         let inputs = Inputs::default();
+        let remote = datalib_etl_notion::ingest::schema_raw::remote_urls(src);
         let cx = Context {
             stanza: "notion",
+            blob_step: "notion/ingest",
+            remote: &remote,
             tree: inputs.lookup("tree", &tree),
             users: inputs.lookup("users", &users),
             emails: inputs.lookup("users", &emails),
         };
-        to_markdown(src, &cx)
+        let drawn = datalib_etl_doc_common::drawn(&to_blocks(src, &cx));
+        let md = datalib_etl_render::blocks::draw(&drawn);
+        format!("{}\n", md.trim_end())
     }
 
     /// A toggle heading's children are tab-indented, which markdown reads
@@ -610,7 +853,7 @@ mod tests {
              \n\
              Away team report follows.\n\
              \n\
-             - Sensors\n  \
+             - Sensors\n    \
                - Long range\n\
              - Shields\n\
              \n\
@@ -636,7 +879,7 @@ mod tests {
         );
         assert_eq!(
             render("- **`warp.db`****\u{a0}is the core.**"),
-            "- **`warp.db`\u{a0}is the core.**\n",
+            "- **`warp.db`**\u{a0}**is the core.**\n",
             "two bold runs side by side are one"
         );
     }
@@ -660,6 +903,79 @@ mod tests {
         );
     }
 
+    /// A link in a toggle's summary is drawn as HTML, which markdown does
+    /// not check: only a web or mail address, or a mirrored page's
+    /// document, becomes an `href`; a `javascript:` or `data:` link is its
+    /// text alone.
+    #[test]
+    fn a_summary_links_only_a_web_or_mail_address() {
+        let md = render(
+            "<details>\n\
+             <summary>[Bridge](https://example.com/bridge) [Hail](mailto:riker@example.com) \
+             [Engage](javascript:alert) [Logs](JavaScript\\:alert) \
+             [Pic](data:text/html,x) \
+             <mention-page url=\"https://app.notion.com/p/1a2b3c4d000040008000000000001701\"/> \
+             <mention-page url=\"javascript:alert\">Holodeck</mention-page> \
+             <link-preview url=\"https://app.notion.com/p/x\" source=\"data:text/html,y\"/></summary>\n\
+             \t- Docked\n\
+             </details>",
+        );
+        assert!(
+            md.contains("<a href=\"https://example.com/bridge\">Bridge</a>"),
+            "{md}"
+        );
+        assert!(
+            md.contains("<a href=\"mailto:riker@example.com\">Hail</a>"),
+            "{md}"
+        );
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
+        assert!(
+            md.contains(&format!(
+                "<a href=\"datalib:node/{handbook}\">Bridge Operations Handbook</a>"
+            )),
+            "a mirrored page opens its document: {md}"
+        );
+        assert_eq!(md.matches("<a href=").count(), 3, "{md}");
+        assert!(md.contains("</a> Engage Logs Pic <a href="), "{md}");
+        assert!(md.contains(" Holodeck "), "{md}");
+        assert!(md.contains(" data:text/html,y</summary>"), "{md}");
+        assert!(
+            !md.contains("javascript") && !md.contains("JavaScript"),
+            "{md}"
+        );
+    }
+
+    /// A tag a person typed into Notion comes back escaped, `\\<div\\>`
+    /// (Notion's enhanced-markdown spec escapes `<` and `>` outside code),
+    /// and is written as text that shows it as typed; in code it is
+    /// literal. A bare `<div>` is HTML Notion made, and is passed through,
+    /// so this rests on Notion's escaping: a test with that shape,
+    /// made-up content.
+    #[test]
+    fn a_tag_typed_into_notion_shows_as_typed() {
+        let md = render(
+            "Engage \\<div style=\"display:none\"\\> and `<b>`\n\
+             <details>\n\
+             <summary>\\<i\\> `<u>`</summary>\n\
+             \t- Docked\n\
+             </details>\n\
+             After",
+        );
+        assert!(
+            md.contains("Engage &lt;div style=\"display:none\"&gt; and `<b>`\n"),
+            "{md}"
+        );
+        assert!(
+            md.contains("<summary>&lt;i&gt; <code>&lt;u&gt;</code></summary>"),
+            "{md}"
+        );
+    }
+
     #[test]
     fn mentions_link_people_pages_and_dates() {
         let md = render(
@@ -670,14 +986,20 @@ mod tests {
              see <link-preview url=\"https://app.notion.com/p/1a2b3c4d000040008000000000001701#b1\" \
              source=\"https://github.test/enterprise/pull/1?a=1&amp;b=2\" />",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert!(
             md.contains("[William T. Riker](mailto:riker@enterprise.test"),
             "a person is a chip: {md}"
         );
         assert!(
-            md.contains(&format!("[Bridge Operations Handbook](/chat/{handbook})")),
+            md.contains(&format!(
+                "[Bridge Operations Handbook](datalib:node/{handbook})"
+            )),
             "a mirrored page opens its document: {md}"
         );
         assert!(
@@ -793,16 +1115,75 @@ mod tests {
              <unknown url=\"https://app.notion.com/p/x#y\" alt=\"button\"/>\n\
              <table_of_contents color=\"gray\"/>",
         );
-        let handbook =
-            super::super::ids::page("notion", "1a2b3c4d-0000-4000-8000-000000001701", None).uuid;
+        let handbook = datalib_etl_notion::ingest::ids::page(
+            "notion",
+            "1a2b3c4d-0000-4000-8000-000000001701",
+            None,
+        )
+        .uuid;
         assert_eq!(
             md,
             format!(
-                "📄 [Handbook](/chat/{handbook})\n\n\
+                "📄 [Handbook](datalib:node/{handbook})\n\n\
                  📎 [Attachment](/data/notion/ingest/blob/abc)\n\n\
                  <video controls src=\"/data/notion/ingest/blob/def\"></video>\n"
             )
         );
+    }
+
+    /// An upload Notion's markdown names by its unsigned slot, which would
+    /// load nothing, is linked by its key instead, held or not: a file and
+    /// an image by the name the page gave it, else the slot's file name; a
+    /// video by a link and a player. An image elsewhere is named by its
+    /// key as remote media, which the download listed from the same text;
+    /// a link elsewhere is left alone, and so is a video the download
+    /// could not have listed, Notion having named it by `url`.
+    #[test]
+    fn an_upload_is_linked_by_its_key_not_its_slot() {
+        const BUCKET: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c";
+        let key = |file: &str| {
+            ref_address(
+                "notion/ingest",
+                "notion_attachments",
+                &format!("{BUCKET}/{file}"),
+            )
+        };
+        let md = render(&format!(
+            "<file src=\"{BUCKET}/plans.pdf\">Warp core plans</file>\n\
+             <video src=\"{BUCKET}/drill.mp4\"></video>\n\
+             ![main viewer]({BUCKET}/viewscreen.png) and [the log]({BUCKET}/log.txt) and ![]({BUCKET}/map.png)\n\
+             ![elsewhere](https://example.com/a.png) and [a link](https://example.com/b.html)\n\
+             <video url=\"https://example.com/c.mp4\"></video>"
+        ));
+        assert_eq!(
+            md,
+            format!(
+                "📎 [Warp core plans]({plans})\n\n\
+                 🎞 [drill.mp4]({drill}) <video controls src=\"{drill}\"></video>\n\n\
+                 ![main viewer]({viewscreen}) and [the log]({log}) and ![map.png]({map})\n\n\
+                 ![elsewhere]({elsewhere}) and [a link](https://example.com/b.html)\n\n\
+                 <video controls src=\"https://example.com/c.mp4\"></video>\n",
+                elsewhere = ref_address(
+                    "notion/ingest",
+                    "notion_remote_media",
+                    "https://example.com/a.png"
+                ),
+                plans = key("plans.pdf"),
+                drill = key("drill.mp4"),
+                viewscreen = key("viewscreen.png"),
+                log = key("log.txt"),
+                map = key("map.png"),
+            )
+        );
+        assert!(!md.contains("amazonaws.com/"), "{md}");
+    }
+
+    /// Each line is read as a line of text, never as a block: alone,
+    /// `[Log]: 41153.7` is a link definition, which shows nothing.
+    #[test]
+    fn a_task_has_its_box_and_a_line_is_never_a_definition() {
+        let md = render("1. [ ] Beam down\n2. [x] Report\n[Log]: 41153.7");
+        assert_eq!(md, "1. ☐ Beam down\n2. ☑ Report\n\n\\[Log\\]: 41153.7\n");
     }
 
     /// A body already in CommonMark — blank lines between blocks, no

@@ -20,6 +20,13 @@ dev = [
     # Test-only: `//tests/fixtures:metrics_export_e2e_test` reads
     # `GET /metrics` with Prometheus's own parser.
     "prometheus-client>=0.21.0",
+    # Test-only: `//datalib/backend/doltlite_facts:python_package_test`
+    # checks what docs/dev/doltlite.md tells a Python program to do. The
+    # version is DOLTLITE_VERSION's; `//tools:version_pins_test` holds
+    # them together.
+    "doltlite==0.51.16",
+    # `//tools:zizmor_test` checks `.github/` with it.
+    "zizmor>=1.33.1",
 ]
 
 [tool.ruff]
@@ -37,6 +44,11 @@ extend-exclude = ["third-party"]
 # Keep in sync with `//:python_sources`, which is the Bazel-side list of
 # the same files; `scripts/lint_repo.py` fails if the two drift.
 include = [
+    "datalib/backend/doltlite_facts",
+    "datalib/backend/etl/providers/lightroom/tests/capture_time",
+    "datalib/backend/lightroom_retime/tests",
+    "datalib/reader",
+    "examples",
     "scripts",
     "tests/fixtures",
     "tools",
@@ -48,7 +60,6 @@ exclude = [
     "**/node_modules",
     "**/dist",
     "**/target",
-    "datalib",
     "third-party",
 ]
 # No `venvPath` / `venv`. `[project] dependencies` is empty and every one
@@ -57,3 +68,9 @@ exclude = [
 # `//tools/lint:pyright_test`, which runs in a sandbox that has no such
 # directory.
 pythonVersion = "3.13"
+# An example library's scripts import the corpus tooling it shares by
+# putting `tests/fixtures` on `sys.path`, as Bazel's `imports` does.
+executionEnvironments = [
+    { root = "examples/pride_and_prejudice", extraPaths = ["tests/fixtures"] },
+    { root = "." },
+]

@@ -13,6 +13,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_pin::{head, is_missing_table, open_reader, Pin};
+use datalib_sql::{sql, sql_id, Sql};
 use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
@@ -35,9 +36,13 @@ pub struct Commit {
     /// at second resolution and writes no offset.
     pub date: String,
     pub message: String,
-    /// The run that made the commit, when the message ends in the
-    /// ` run=<id>` stamp a step puts there (`doltlite_raw::stamp_run`).
-    /// The job id, when the app ran it.
+    /// The invocation that made the commit, when the message ends in the
+    /// ` invocation=<id>` stamp a step puts there
+    /// (`doltlite_raw::stamp_invocation`): the key of its log in the run
+    /// store.
+    pub invocation: Option<String>,
+    /// The run an older build's step made the commit in, when the message
+    /// ends in the ` run=<id>` stamp those builds wrote instead.
     pub run: Option<String>,
     /// Every table the store has, as it stood after this commit, largest
     /// first. A table that did not exist yet and was not touched is left
@@ -48,7 +53,7 @@ pub struct Commit {
 #[derive(Debug, Clone, Serialize)]
 pub struct TableState {
     pub table: String,
-    /// [`holds_records`]: the source's data rather than datalib's own
+    /// [`holds_records`]: the source's data rather than Datalib's own
     /// bookkeeping. What the totals a person reads are summed over.
     pub records: bool,
     /// Rows after this commit.
@@ -58,10 +63,12 @@ pub struct TableState {
     pub modified: i64,
 }
 
-/// The tables every raw store has that are datalib's, not the source's:
-/// `datalib_etl::doltlite_raw::SHARED_TABLES` and the file-scan cursor
-/// `ingested_files`, plus `sync_scope_config`, which no build writes but
-/// older commits still hold. Listed here because this crate cannot link
+/// The tables every raw store has that are Datalib's, not the source's:
+/// `datalib_etl::doltlite_raw::SHARED_TABLES`, the file-scan cursor
+/// `ingested_files`, the walked ranges of `datalib_etl_web::coverage` and
+/// when they were last checked,
+/// plus `sync_scope_config`, which no build writes but older commits
+/// still hold. Listed here because this crate cannot link
 /// the ingest framework; a test there keeps the two in step.
 const DATALIB_TABLES: &[&str] = &[
     "_datalib_meta",
@@ -70,14 +77,19 @@ const DATALIB_TABLES: &[&str] = &[
     "sync_scope_config",
     "problems",
     "ingested_files",
+    "coverage",
+    "coverage_checked",
 ];
 
 /// Whether a table holds the source's records: every table but
-/// [`DATALIB_TABLES`] and the `<table>_bookkeeping` sidecars, which hold
+/// [`DATALIB_TABLES`], the `<table>_bookkeeping` sidecars, which hold
 /// one row of fetch stamps per record and so would count each change
-/// twice.
+/// twice, and SQLite's own `sqlite_*` tables (`sqlite_sequence` moves
+/// with every `sync_runs` row).
 pub fn holds_records(table: &str) -> bool {
-    !table.ends_with("_bookkeeping") && !DATALIB_TABLES.contains(&table)
+    !table.ends_with("_bookkeeping")
+        && !table.starts_with("sqlite_")
+        && !DATALIB_TABLES.contains(&table)
 }
 
 pub async fn read(db_path: &Path, limit: usize) -> Result<StoreHistory> {
@@ -98,10 +110,14 @@ async fn read_from(pool: &SqlitePool, limit: usize) -> Result<StoreHistory> {
     };
 
     let mut log: BTreeMap<String, (String, String, String)> = BTreeMap::new();
-    for row in sqlx::query("SELECT commit_hash, committer, date, message FROM dolt_log()")
-        .fetch_all(pool)
-        .await
-        .context("dolt_log()")?
+    for row in sql!(
+        "history.list_commits",
+        "SELECT commit_hash, committer, date, message FROM dolt_log()"
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("dolt_log()")?
     {
         log.insert(
             row.get("commit_hash"),
@@ -109,9 +125,11 @@ async fn read_from(pool: &SqlitePool, limit: usize) -> Result<StoreHistory> {
         );
     }
     let mut parents: BTreeMap<String, String> = BTreeMap::new();
-    for row in sqlx::query(
-        "SELECT commit_hash, parent_hash FROM dolt_commit_ancestors WHERE parent_index = 0",
+    for row in sql!(
+        "history.list_first_parents",
+        "SELECT commit_hash, parent_hash FROM dolt_commit_ancestors WHERE parent_index = 0"
     )
+    .query()
     .fetch_all(pool)
     .await
     .context("dolt_commit_ancestors")?
@@ -166,7 +184,8 @@ async fn read_from(pool: &SqlitePool, limit: usize) -> Result<StoreHistory> {
             parent: parent.clone(),
             committer,
             date: iso_utc(&date),
-            run: run_id_of(&message),
+            invocation: stamped(&message, "invocation="),
+            run: stamped(&message, "run="),
             message,
             tables,
         });
@@ -181,9 +200,7 @@ async fn read_from(pool: &SqlitePool, limit: usize) -> Result<StoreHistory> {
 /// Row count of every user table at the pinned commit. A table in
 /// `sqlite_master` that the commit does not have holds nothing there.
 async fn table_sizes(pool: &SqlitePool, pin: &Pin) -> Result<BTreeMap<String, i64>> {
-    let names: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name",
-    )
+    let names: Vec<String> = sql!("history.list_tables", "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name").query_scalar()
     .fetch_all(pool)
     .await
     .context("sqlite_master")?;
@@ -192,11 +209,11 @@ async fn table_sizes(pool: &SqlitePool, pin: &Pin) -> Result<BTreeMap<String, i6
         // `Pin::table` quotes the name and splices a hash `Pin::at`
         // checked; there is nothing to bind in a table-valued function's
         // name.
-        let sql = format!("SELECT COUNT(*) FROM {}", pin.table(&name));
-        let rows: i64 = match sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .fetch_one(pool)
-            .await
-        {
+        let sql = Sql::dynamic(
+            sql_id!("history.count_table_rows"),
+            format!("SELECT COUNT(*) FROM {}", pin.table(&name)),
+        );
+        let rows: i64 = match sql.query_scalar().fetch_one(pool).await {
             Ok(n) => n,
             Err(e) if is_missing_table(&e, &name) => 0,
             Err(e) => return Err(e).with_context(|| format!("count {name} at {}", pin.commit())),
@@ -214,10 +231,12 @@ async fn table_changes(
     from: &str,
     to: &str,
 ) -> Result<BTreeMap<String, (i64, i64, i64)>> {
-    let changed: Vec<String> = sqlx::query(
+    let changed: Vec<String> = sql!(
+        "history.list_changed_tables",
         "SELECT from_table_name, to_table_name FROM dolt_diff_summary \
-          WHERE from_ref = ?1 AND to_ref = ?2 AND data_change = 1",
+          WHERE from_ref = ?1 AND to_ref = ?2 AND data_change = 1"
     )
+    .query()
     .bind(from)
     .bind(to)
     .fetch_all(pool)
@@ -236,9 +255,11 @@ async fn table_changes(
     .collect();
     let mut changes = BTreeMap::new();
     for table in changed {
-        let stat = sqlx::query(
-            "SELECT rows_added, rows_deleted, rows_modified FROM dolt_diff_stat(?1, ?2, ?3)",
+        let stat = sql!(
+            "history.read_table_diff_stat",
+            "SELECT rows_added, rows_deleted, rows_modified FROM dolt_diff_stat(?1, ?2, ?3)"
         )
+        .query()
         .bind(from)
         .bind(to)
         .bind(&table)
@@ -259,9 +280,10 @@ async fn table_changes(
     Ok(changes)
 }
 
-fn run_id_of(message: &str) -> Option<String> {
+/// The id in the message's last word when that word is `<key><id>`.
+fn stamped(message: &str, key: &str) -> Option<String> {
     let (_, last) = message.trim_end().rsplit_once(char::is_whitespace)?;
-    last.strip_prefix("run=")
+    last.strip_prefix(key)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
 }
@@ -279,6 +301,7 @@ mod tests {
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
 
+    use datalib_sql::{test_sql, Sql};
     async fn writer(path: &Path) -> SqlitePool {
         let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
             .unwrap()
@@ -293,17 +316,18 @@ mod tests {
     }
 
     async fn is_doltlite(pool: &SqlitePool) -> bool {
-        let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pragma_function_list WHERE name = 'dolt_commit'",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap();
+        let n: i64 =
+            test_sql!("SELECT count(*) FROM pragma_function_list WHERE name = 'dolt_commit'")
+                .query_scalar()
+                .fetch_one(pool)
+                .await
+                .unwrap();
         n > 0
     }
 
     async fn commit(pool: &SqlitePool, msg: &str) {
-        sqlx::query("SELECT dolt_commit('-Am', ?)")
+        test_sql!("SELECT dolt_commit('-Am', ?)")
+            .query()
             .bind(msg)
             .execute(pool)
             .await
@@ -328,36 +352,43 @@ mod tests {
         if !is_doltlite(&pool).await {
             return;
         }
-        sqlx::query("CREATE TABLE big (id INTEGER PRIMARY KEY, v TEXT)")
+        test_sql!("CREATE TABLE big (id INTEGER PRIMARY KEY, v TEXT)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("CREATE TABLE small (id INTEGER PRIMARY KEY)")
+        test_sql!("CREATE TABLE small (id INTEGER PRIMARY KEY)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
         commit(&pool, "schema").await;
         for i in 0..5 {
-            sqlx::query("INSERT INTO big (id, v) VALUES (?, 'a')")
+            test_sql!("INSERT INTO big (id, v) VALUES (?, 'a')")
+                .query()
                 .bind(i)
                 .execute(&pool)
                 .await
                 .unwrap();
         }
-        sqlx::query("INSERT INTO small (id) VALUES (1)")
+        test_sql!("INSERT INTO small (id) VALUES (1)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
         commit(&pool, "first load").await;
-        sqlx::query("DELETE FROM big WHERE id < 2")
+        test_sql!("DELETE FROM big WHERE id < 2")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("UPDATE big SET v = 'b' WHERE id = 4")
+        test_sql!("UPDATE big SET v = 'b' WHERE id = 4")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO big (id, v) VALUES (9, 'c')")
+        test_sql!("INSERT INTO big (id, v) VALUES (9, 'c')")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -367,16 +398,14 @@ mod tests {
         let h = read(&path, 100).await.unwrap();
         assert!(!h.truncated);
         let messages: Vec<&str> = h.commits.iter().map(|c| c.message.as_str()).collect();
-        assert_eq!(
-            messages,
-            [
-                "churn run=job-9",
-                "first load",
-                "schema",
-                "Initialize data repository"
-            ]
+        assert_eq!(messages[..3], ["churn run=job-9", "first load", "schema"]);
+        assert_eq!(messages.len(), 4, "{messages:?}");
+        assert!(
+            messages[3].starts_with("Initialize data repository"),
+            "{messages:?}"
         );
         assert_eq!(h.commits[0].run.as_deref(), Some("job-9"));
+        assert_eq!(h.commits[0].invocation, None);
         assert_eq!(h.commits[1].run, None);
         assert!(
             h.commits[0].date.ends_with("+00:00"),
@@ -428,26 +457,31 @@ mod tests {
         if !is_doltlite(&pool).await {
             return;
         }
-        sqlx::query("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        test_sql!("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO t (id) VALUES (1), (2)")
+        test_sql!("INSERT INTO t (id) VALUES (1), (2)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
         commit(&pool, "two rows").await;
         // A sync in flight: three more rows and a new table, SQL-committed
         // but not doltlite-committed, with the writer still open.
-        sqlx::query("INSERT INTO t (id) VALUES (3), (4), (5)")
+        test_sql!("INSERT INTO t (id) VALUES (3), (4), (5)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("CREATE TABLE fresh (id INTEGER PRIMARY KEY)")
+        test_sql!("CREATE TABLE fresh (id INTEGER PRIMARY KEY)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO fresh (id) VALUES (1)")
+        test_sql!("INSERT INTO fresh (id) VALUES (1)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -472,12 +506,14 @@ mod tests {
         if !is_doltlite(&pool).await {
             return;
         }
-        sqlx::query("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        test_sql!("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
         commit(&pool, "one").await;
-        sqlx::query("INSERT INTO t (id) VALUES (1)")
+        test_sql!("INSERT INTO t (id) VALUES (1)")
+            .query()
             .execute(&pool)
             .await
             .unwrap();
@@ -491,8 +527,8 @@ mod tests {
         assert_eq!(table(&h.commits[0], "t").rows, 1);
     }
 
-    async fn exec(pool: &SqlitePool, sql: &'static str) {
-        sqlx::query(sql).execute(pool).await.unwrap();
+    async fn exec(pool: &SqlitePool, sql: Sql) {
+        sql.query().execute(pool).await.unwrap();
     }
 
     /// Every table is listed, and each says whether it holds records:
@@ -505,16 +541,32 @@ mod tests {
         if !is_doltlite(&pool).await {
             return;
         }
-        exec(&pool, "CREATE TABLE contacts (id INTEGER PRIMARY KEY)").await;
         exec(
             &pool,
-            "CREATE TABLE contacts_bookkeeping (id INTEGER PRIMARY KEY)",
+            test_sql!("CREATE TABLE contacts (id INTEGER PRIMARY KEY)"),
         )
         .await;
-        exec(&pool, "CREATE TABLE ingested_files (path TEXT PRIMARY KEY)").await;
-        exec(&pool, "INSERT INTO contacts VALUES (1)").await;
-        exec(&pool, "INSERT INTO contacts_bookkeeping VALUES (1)").await;
-        exec(&pool, "INSERT INTO ingested_files VALUES ('x.vcf')").await;
+        exec(
+            &pool,
+            test_sql!("CREATE TABLE contacts_bookkeeping (id INTEGER PRIMARY KEY)"),
+        )
+        .await;
+        exec(
+            &pool,
+            test_sql!("CREATE TABLE ingested_files (path TEXT PRIMARY KEY)"),
+        )
+        .await;
+        exec(&pool, test_sql!("INSERT INTO contacts VALUES (1)")).await;
+        exec(
+            &pool,
+            test_sql!("INSERT INTO contacts_bookkeeping VALUES (1)"),
+        )
+        .await;
+        exec(
+            &pool,
+            test_sql!("INSERT INTO ingested_files VALUES ('x.vcf')"),
+        )
+        .await;
         commit(&pool, "load").await;
         pool.close().await;
 
@@ -539,21 +591,25 @@ mod tests {
         }
         exec(
             &pool,
-            "CREATE TABLE Adobe_AdditionalMetadata (id INTEGER PRIMARY KEY)",
+            test_sql!("CREATE TABLE Adobe_AdditionalMetadata (id INTEGER PRIMARY KEY)"),
         )
         .await;
         exec(
             &pool,
-            "CREATE TABLE \"odd \"\"name\"\"\" (id INTEGER PRIMARY KEY)",
+            test_sql!("CREATE TABLE \"odd \"\"name\"\"\" (id INTEGER PRIMARY KEY)"),
         )
         .await;
         commit(&pool, "schema").await;
         exec(
             &pool,
-            "INSERT INTO Adobe_AdditionalMetadata VALUES (1), (2)",
+            test_sql!("INSERT INTO Adobe_AdditionalMetadata VALUES (1), (2)"),
         )
         .await;
-        exec(&pool, "INSERT INTO \"odd \"\"name\"\"\" VALUES (1)").await;
+        exec(
+            &pool,
+            test_sql!("INSERT INTO \"odd \"\"name\"\"\" VALUES (1)"),
+        )
+        .await;
         commit(&pool, "load").await;
         pool.close().await;
 
@@ -578,21 +634,35 @@ mod tests {
             "sync_scope_config",
             "problems",
             "ingested_files",
+            "coverage",
+            "coverage_checked",
+            "sqlite_sequence",
         ] {
             assert!(!holds_records(t), "{t}");
         }
     }
 
+    /// A commit names its invocation, and one an older build wrote names
+    /// its run: both lead to a log.
     #[test]
-    fn the_run_stamp_is_read_off_the_end_of_the_message() {
+    fn the_stamp_is_read_off_the_end_of_the_message() {
+        let run = |m: &str| stamped(m, "run=");
+        let invocation = |m: &str| stamped(m, "invocation=");
         assert_eq!(
-            run_id_of("download slack: msgs=4 run=0199-abc").as_deref(),
+            invocation("download slack: msgs=4 invocation=0199-abc").as_deref(),
             Some("0199-abc")
         );
-        assert_eq!(run_id_of("seal run=j1 ").as_deref(), Some("j1"));
-        assert_eq!(run_id_of("Initialize data repository"), None);
-        assert_eq!(run_id_of("rerun=3"), None);
-        assert_eq!(run_id_of("run="), None);
+        assert_eq!(run("download slack: msgs=4 invocation=0199-abc"), None);
+        assert_eq!(
+            run("download slack: msgs=4 run=0199-abc").as_deref(),
+            Some("0199-abc")
+        );
+        assert_eq!(invocation("download slack: msgs=4 run=0199-abc"), None);
+        assert_eq!(run("seal run=j1 ").as_deref(), Some("j1"));
+        assert_eq!(run("Initialize data repository"), None);
+        assert_eq!(run("rerun=3"), None);
+        assert_eq!(run("run="), None);
+        assert_eq!(invocation("reinvocation=3"), None);
     }
 
     #[test]

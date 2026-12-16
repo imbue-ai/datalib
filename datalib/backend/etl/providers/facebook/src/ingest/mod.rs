@@ -23,15 +23,17 @@ use datalib_etl::prune;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_files::export_files::ExportFiles;
+use datalib_etl_files::file_changes_scan::ScannedFile;
 use datalib_etl_files::file_checkpoint;
-use datalib_etl_files::fsscan::ScannedFile;
 use datalib_etl_macros::RawStoreHandle;
 use datalib_problems::Reason;
+use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::sqlite::SqlitePool;
 use uuid::Uuid;
 
+use datalib_sql::{sql, sql_id, Sql};
 use messenger::ThreadFile;
 use schema_raw::{
     canonical_table, facebook_ns, store_ddl, MediaBlobRow, MESSENGER_MESSAGES_TABLE,
@@ -43,9 +45,6 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 /// Rows per multi-VALUES INSERT statement. 2 binds/row keeps us well
 /// under SQLite's 32k-param ceiling.
 const INSERT_CHUNK: usize = 400;
-
-/// Ids per `DELETE … WHERE id IN (…)` statement, for the same reason.
-const DELETE_CHUNK: usize = 900;
 
 /// Media bytes held in memory before they are written to the CAS. An
 /// export's photos can run to gigabytes, so the walk flushes as it goes.
@@ -78,7 +77,7 @@ impl RawDb {
         })
     }
 
-    /// Open the store to *read* it, for the render pass: no discard of
+    /// Open the store to *read* it, for the render step: no discard of
     /// the working set, no DDL, no commit — three writes to a file render
     /// does not own. See `datalib_etl::doltlite_raw::open_reader`.
     ///
@@ -132,6 +131,8 @@ pub struct FetchOptions {
     pub input_path: PathBuf,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -156,7 +157,8 @@ type Tables = BTreeMap<String, BTreeMap<String, Value>>;
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_export(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_export(opts, found)).await
 }
 
 async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -178,7 +180,7 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     for path in export.with_extension("json") {
         let rel = relative(&opts.input_path, path);
         present.insert(rel.clone());
-        match read_records(path, &rel) {
+        match run_problems::catching_panics(|| read_records(path, &rel)) {
             Ok((records, file)) => {
                 summary.files += 1;
                 for table in tables_of(&rel) {
@@ -247,7 +249,7 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         }
         summary.rows += rows.len();
         for file in chunks.get(table).into_iter().flatten() {
-            file_checkpoint::record_file(&mut tx, &chunk_scope(table), file).await?;
+            file_checkpoint::record_file(&mut tx, &chunk_scope(table), file, found.now()).await?;
         }
     }
     summary.removed = pruned.len();
@@ -262,9 +264,10 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         store_media(
             &db,
             cas,
-            &opts.input_path,
+            &export,
             &by_table,
             &opts.progress,
+            found.now(),
             &mut summary,
         )
         .await?;
@@ -276,8 +279,8 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
 /// Delete the media edges that are no longer true, in the transaction that
 /// prunes the records: a deleted record's, and those of a record read this
 /// run, in a table that pruned, to a `uri` it no longer names. A record in
-/// a table held back keeps its edges, as it keeps its row. Returns how many
-/// went.
+/// a table not pruned this run keeps its edges, as it keeps its row.
+/// Returns how many went.
 async fn prune_media_edges(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     by_table: &Tables,
@@ -294,10 +297,14 @@ async fn prune_media_edges(
             named.extend(uris.iter().map(|uri| MediaBlobRow::pk_recipe(id, uri)));
         }
     }
-    let stored: Vec<(String, String)> = sqlx::query_as("SELECT id, owner_id FROM media_blobs")
-        .fetch_all(&mut **tx)
-        .await
-        .context("list media_blobs")?;
+    let stored: Vec<(String, String)> = sql!(
+        "facebook.list_media_edges",
+        "SELECT id, owner_id FROM media_blobs"
+    )
+    .query_as()
+    .fetch_all(&mut **tx)
+    .await
+    .context("list media_blobs")?;
     let held = stored.len();
     let keep: HashSet<String> = stored
         .into_iter()
@@ -309,7 +316,7 @@ async fn prune_media_edges(
         })
         .map(|(id, _)| id)
         .collect();
-    let gone = prune::prune_scope_in_tx(tx, MediaBlobRow::TABLE, &[], &keep).await?;
+    let gone = prune::prune_scope_in_tx(tx, MediaBlobRow::TABLE, prune::Scope::All, &keep).await?;
     prune::record(MediaBlobRow::TABLE, held, gone.len());
     Ok(gone.len())
 }
@@ -329,10 +336,14 @@ async fn upsert_and_prune(
     // constant — ASCII alphanumerics and `_` only — so it is safe as an
     // identifier; ids are bound.
     let existing: Vec<String> = if prune {
-        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT id FROM {table}")))
-            .fetch_all(&mut **tx)
-            .await
-            .with_context(|| format!("list ids in {table}"))?
+        Sql::dynamic(
+            sql_id!("facebook.list_table_ids"),
+            format!("SELECT id FROM {table}"),
+        )
+        .query_scalar()
+        .fetch_all(&mut **tx)
+        .await
+        .with_context(|| format!("list ids in {table}"))?
     } else {
         Vec::new()
     };
@@ -340,18 +351,17 @@ async fn upsert_and_prune(
         .iter()
         .filter(|id| !rows.contains_key(*id))
         .collect();
-    for chunk in gone.chunks(DELETE_CHUNK) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DELETE FROM {table} WHERE id IN ({placeholders})"
-        )));
-        for id in chunk {
-            q = q.bind((*id).clone());
-        }
-        q.execute(&mut **tx)
-            .await
-            .with_context(|| format!("prune {table}"))?;
-    }
+    // Audited: `table` is `canonical_table`'s output or a Messenger table
+    // constant; the ids are bound.
+    Sql::dynamic(
+        sql_id!("facebook.delete_unlisted_rows"),
+        format!("DELETE FROM {table} WHERE id IN (SELECT value FROM json_each(?))"),
+    )
+    .query()
+    .bind(serde_json::to_string(&gone)?)
+    .execute(&mut **tx)
+    .await
+    .with_context(|| format!("prune {table}"))?;
     Ok(gone.into_iter().cloned().collect())
 }
 
@@ -362,10 +372,14 @@ async fn upsert_rows(
     table: &str,
     rows: &BTreeMap<String, Value>,
 ) -> Result<()> {
-    sqlx::query(sqlx::AssertSqlSafe(dr::wire_payload_table_ddl(table, &[])))
-        .execute(&mut *conn)
-        .await
-        .with_context(|| format!("create table {table}"))?;
+    Sql::dynamic(
+        sql_id!("facebook.create_payload_table"),
+        dr::wire_payload_table_ddl(table, &[]),
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .with_context(|| format!("create table {table}"))?;
     let rows: Vec<(&String, String)> = rows.iter().map(|(id, v)| (id, v.to_string())).collect();
     for chunk in rows.chunks(INSERT_CHUNK) {
         let mut sql = format!("INSERT INTO {table} (id, payload) VALUES ");
@@ -376,7 +390,7 @@ async fn upsert_rows(
             sql.push_str("(?, jsonb(?))");
         }
         sql.push_str(" ON CONFLICT(id) DO UPDATE SET payload = excluded.payload");
-        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        let mut q = Sql::dynamic(sql_id!("facebook.upsert_payload_rows"), sql).query();
         for (id, payload) in chunk {
             q = q.bind((*id).clone()).bind(payload.clone());
         }
@@ -396,16 +410,18 @@ fn chunk_scope(table: &str) -> String {
 /// is export-relative (`your_facebook_activity/posts/media/…`), and one
 /// file can be reached from several records — an album and the post
 /// that added its photos — so the edge is per (record, uri) and the
-/// bytes are stored once.
+/// bytes are stored once. A `uri` is the export's own text, so only a file
+/// the walk found is read: one it names past a link is not in the export.
 async fn store_media(
     db: &RawDb,
     cas: &BlobCas,
-    root: &Path,
+    export: &ExportFiles,
     by_table: &Tables,
     progress: &Progress,
+    now: &IsoOffsetTimestamp,
     summary: &mut FetchSummary,
 ) -> Result<()> {
-    let mut known = load_blake3_index(db.pool(), MediaBlobRow::TABLE, MediaBlobRow::REF_COLUMN)
+    let mut known = load_blake3_index::<MediaBlobRow>(db.pool())
         .await
         .context("load media_blobs index")?;
     let mut acc = CasEdgeAccumulator::new();
@@ -436,25 +452,21 @@ async fn store_media(
                     continue;
                 }
                 if !unread.contains_key(&uri) {
-                    match std::fs::read(root.join(&uri)) {
-                        Ok(bytes) => {
+                    let why = match export.file(&uri).map(std::fs::read) {
+                        Some(Ok(bytes)) => {
                             pending_bytes += bytes.len();
                             acc.add_fetched(id, &uri, bytes, guess_content_type(&uri));
                             pending.insert(uri);
                             summary.media_stored += 1;
                             continue;
                         }
-                        Err(e) => {
-                            let not_found = e.kind() == std::io::ErrorKind::NotFound;
-                            let detail = if not_found {
-                                format!("media file not in the export: {e}")
-                            } else {
-                                format!("media file would not read: {e}")
-                            };
-                            unread.insert(uri.clone(), (not_found, detail));
-                            summary.media_missing += 1;
+                        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                            (false, format!("media file would not read: {e}"))
                         }
-                    }
+                        None | Some(Err(_)) => (true, "media file not in the export".to_string()),
+                    };
+                    unread.insert(uri.clone(), why);
+                    summary.media_missing += 1;
                 }
                 let (not_found, detail) = &unread[&uri];
                 if *not_found {
@@ -464,7 +476,7 @@ async fn store_media(
                 }
             }
             if pending_bytes >= MEDIA_FLUSH_BYTES {
-                known.extend(flush_media(&acc, db, cas).await?);
+                known.extend(flush_media(&acc, db, cas, now).await?);
                 pending.clear();
                 acc = CasEdgeAccumulator::new();
                 pending_bytes = 0;
@@ -472,7 +484,7 @@ async fn store_media(
             }
         }
     }
-    flush_media(&acc, db, cas).await?;
+    flush_media(&acc, db, cas, now).await?;
     Ok(())
 }
 
@@ -480,11 +492,12 @@ async fn flush_media(
     acc: &CasEdgeAccumulator,
     db: &RawDb,
     cas: &BlobCas,
+    now: &IsoOffsetTimestamp,
 ) -> Result<HashMap<String, String>> {
-    acc.flush(db.pool(), cas, |owning, uri, blake3| MediaBlobRow {
+    acc.flush(db.pool(), cas, now, |owning, uri, blake3| MediaBlobRow {
         id: MediaBlobRow::pk_recipe(owning, uri),
         owner_id: owning.to_string(),
-        uri: uri.to_string(),
+        name: uri.to_string(),
         blake3: blake3.map(str::to_string),
     })
     .await

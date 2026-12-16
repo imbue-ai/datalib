@@ -1,8 +1,9 @@
 //! Notion downloader: mirror pages via the official API.
 //!
-//! A run is a listing and six loops. The listing stores page objects
-//! held at their `last_edited_time` (`listing`); each loop then fetches
-//! what the store lists and does not yet hold at that stamp — the
+//! A run is a listing, a trash pass and six loops. The listing stores
+//! page objects held at their `last_edited_time` (`listing`), and the
+//! trash pass marks which of them are in Notion's trash; each loop then
+//! fetches what the store lists and does not yet hold at that stamp — the
 //! databases and blocks pages sit under, bodies, attachment bytes,
 //! comments, commented blocks, users — through
 //! `datalib_etl_web::owed`, which owns the stop, the failure budget, the
@@ -12,12 +13,14 @@
 
 pub mod db;
 mod fetchers;
+pub mod ids;
 mod listing;
 pub mod markdown;
 pub mod official;
 pub mod schema_raw;
 pub mod scope;
 pub mod slots;
+mod walk;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,7 +28,6 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use datalib_etl::download_problems::{DownloadProblem, RunProblem};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::RunBar;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -34,9 +36,8 @@ use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use serde::Serialize;
-use serde_json::json;
 
-pub use db::{db_path_for, AttachmentRow, RawDb};
+pub use db::{db_path_for, RawDb};
 pub use official::{NotionOfficialClient, NotionOfficialError};
 
 use fetchers::{
@@ -46,6 +47,7 @@ use listing::Listing;
 use schema_raw::{
     TreeKind, ATTACHMENTS, COMMENT_ANCHORS, PAGES, PAGE_COMMENTS, PAGE_MARKDOWN, TREE, USERS,
 };
+use walk::Walked;
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -82,6 +84,8 @@ pub struct FetchOptions {
     pub control: datalib_etl::control::DownloadControl,
     /// Seals as pages land, when the step driver hands one over.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -101,6 +105,7 @@ impl FetchOptions {
             progress: datalib_etl::progress::Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
             sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -110,7 +115,8 @@ pub struct FetchSummary {
     /// Page objects the listing read this run; in roots mode, the pages
     /// the roots reach.
     pub listed: usize,
-    /// In roots mode, the pages the search placed in the tree.
+    /// In roots mode, the pages the walk down and the search placed in
+    /// the tree.
     pub placed: usize,
     pub new_pages: usize,
     pub upd_pages: usize,
@@ -120,6 +126,12 @@ pub struct FetchSummary {
     /// all-failed check at the end of [`fetch`]: when this is the only
     /// thing that happened, the run fails.
     pub failed_pages: usize,
+    /// Held pages the trash listing wrote: newly in the trash, or there
+    /// at a new stamp.
+    pub trashed_pages: usize,
+    /// Pages back out of the trash, by asking for each one a complete
+    /// trash listing left out.
+    pub restored_pages: usize,
     /// Page bodies fetched from the markdown endpoint.
     pub bodies: usize,
     /// Bodies that came back empty — the common case for a database
@@ -128,7 +140,7 @@ pub struct FetchSummary {
     pub failed_bodies: usize,
     /// Truncated subtrees fetched as follow-ups.
     pub hole_followups: usize,
-    /// Pages with more truncated subtrees than one run will follow.
+    /// Pages with more holes than one run will follow.
     pub pages_left_incomplete: usize,
     /// Comment rows stored.
     pub comments: usize,
@@ -233,9 +245,9 @@ pub(crate) struct Ctx<'a> {
     /// anchor, a user. A page of search results is not one, since it is
     /// known only as it comes.
     pub bar: RunBar,
-    /// Per loop table, the ticks the listing announced for it ahead of
-    /// the loop, which the loop's owed list counts again.
-    foreseen: Mutex<HashMap<&'static str, u64>>,
+    /// Per loop table, the ticks the listing added to the bar's total for
+    /// it ahead of the loop, which the loop's owed list counts again.
+    counted_ahead: Mutex<HashMap<&'static str, u64>>,
 }
 
 impl Ctx<'_> {
@@ -266,17 +278,18 @@ impl Ctx<'_> {
     }
 
     /// A page stored at a new stamp owes a body, and a comment listing
-    /// when comments are mirrored. Announcing them as the listing goes
-    /// puts a search walk's work in the queue before its loops start.
-    pub fn foresee_pages(&self, pages: u64) {
+    /// when comments are mirrored. Adding them to the bar's total as the
+    /// listing goes puts a search walk's work in the queue before its
+    /// loops start.
+    pub fn expect_bodies_and_comments(&self, pages: u64) {
         let tables: &[&'static str] = if self.opts.comments {
             &[PAGE_MARKDOWN, PAGE_COMMENTS]
         } else {
             &[PAGE_MARKDOWN]
         };
-        let mut foreseen = self.foreseen.lock().unwrap();
+        let mut counted_ahead = self.counted_ahead.lock().unwrap();
         for t in tables {
-            *foreseen.entry(t).or_default() += pages;
+            *counted_ahead.entry(t).or_default() += pages;
         }
         self.bar.expect(pages * tables.len() as u64);
     }
@@ -289,9 +302,17 @@ impl Ctx<'_> {
         flush: usize,
         flush_bytes: usize,
     ) -> Result<owed::Drained> {
-        let foreseen = self.foreseen.lock().unwrap().remove(table).unwrap_or(0);
-        self.bar
-            .expect((owed.len() as u64).saturating_sub(foreseen));
+        let counted_ahead = self
+            .counted_ahead
+            .lock()
+            .unwrap()
+            .remove(table)
+            .unwrap_or(0);
+        let owed_here = owed.len() as u64;
+        // A page counted ahead as owing this whose record the store turns
+        // out to hold owes nothing, and leaves the queue.
+        self.bar.expect(owed_here.saturating_sub(counted_ahead));
+        self.bar.forgo(counted_ahead.saturating_sub(owed_here));
         self.bar.doing(table);
         let l = self.a_loop(table, flush, flush_bytes);
         owed::drain(&l, owed, f).await
@@ -323,15 +344,41 @@ impl Ctx<'_> {
     async fn comments(&self, s: &mut FetchSummary) -> Result<()> {
         let listed = self.db.pages_listed().await?;
         let owed = owed::owed(self.db.pool(), PAGE_COMMENTS, listed).await?;
+        let listings = owed.len() as u64;
+        let done_before = self.bar.done();
         match self
             .drain(PAGE_COMMENTS, owed, &Comments(self), 50, 0)
             .await
         {
             Ok(drained) => s.failed_comment_listings += drained.failed,
             Err(e) => match e.downcast::<CommentsForbidden>() {
-                Ok(forbidden) => self.found.push(comments_forbidden(&forbidden.0)),
+                Ok(forbidden) => {
+                    // No run lists comments until the integration may
+                    // read them, so the listings not reached are not owed.
+                    let reached = self.bar.done() - done_before;
+                    self.bar.forgo(listings.saturating_sub(reached));
+                    self.found.push(comments_forbidden(&forbidden.0))
+                }
                 Err(e) => return Err(e),
             },
+        }
+        Ok(())
+    }
+
+    /// Who the token acts as, kept for render to make the account's
+    /// card from. An answer other than a refused credential costs the
+    /// card this run and nothing else.
+    async fn account(&self) -> Result<()> {
+        match self.client.get_user("me").await {
+            Ok(me) => {
+                self.db.store_account(&me, self.found.now()).await?;
+                self.wrote(1).await;
+            }
+            Err(e) if e.ends_the_run() => return Err(run_over(e)),
+            Err(e) => self.found.push(RunProblem::phase(
+                "account",
+                format!("Notion would not say who the token acts as, so it is not stored: {e}"),
+            )),
         }
         Ok(())
     }
@@ -395,17 +442,67 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// The pages under the roots, and the pages a root's body links: the
-    /// search placing every page and database in the tree, the blocks
-    /// and hidden parents placed after it, the objects of the pages under
-    /// a root, their bodies; then the pages the roots' bodies link, and
-    /// theirs. A root the tree does not have is asked for as a page, so
-    /// one Notion has not got is a `config:` row.
-    async fn roots_mirror(&self, roots: &[String], s: &mut FetchSummary) -> Result<()> {
-        self.search_walk(Listing::Roots, s).await?;
+    /// What sits under the roots: with roots configured, the pages they
+    /// reach and the pages a root's body links; with none, every page
+    /// the search finds from the top of the workspace, where the
+    /// listing is the content.
+    ///
+    /// The first sync of configured roots walks down from them, so it
+    /// costs what is under them rather than what is in the workspace;
+    /// from then on the search's newest edits keep either kind current.
+    async fn mirror(&self, roots: &Roots, s: &mut FetchSummary) -> Result<()> {
+        let ids = match roots {
+            Roots::Workspace => {
+                self.search_walk(Listing::Workspace, s).await?;
+                self.trash_pass(Listing::Workspace, s).await?;
+                self.ancestors().await?;
+                return self.bodies(s).await;
+            }
+            Roots::Pages(ids) => ids,
+        };
+        self.under_roots(ids, s).await?;
+        self.forget_outside_roots(ids).await
+    }
+
+    /// Deletes what the search listed from elsewhere in the workspace and
+    /// placed only to learn whether it sits under a root (`scope::kept`).
+    async fn forget_outside_roots(&self, ids: &[String]) -> Result<()> {
+        let tree = self.db.load_tree().await?;
+        let roots: HashSet<String> = ids.iter().cloned().collect();
+        let mut also = self.db.page_ids().await?;
+        also.extend(self.db.pages_linked_from(ids).await?);
+        let keep = scope::kept(&tree, &roots, &also);
+        let gone = self.db.delete_tree_rows_but(&keep).await?;
+        self.wrote(gone as u64).await;
+        Ok(())
+    }
+
+    /// The pages under `ids` and the pages a root's body links: placed,
+    /// and their objects and bodies fetched.
+    async fn under_roots(&self, ids: &[String], s: &mut FetchSummary) -> Result<()> {
+        let held = datalib_etl_web::coverage::held(self.db.pool(), listing::ROOTS_SCOPE).await?;
+        if listing::walks_down(&held, self.opts.full_sync) {
+            let top = self.newest_edit().await?;
+            match self.walk_down(ids, s).await? {
+                Walked::Whole => {
+                    if let Some(top) = &top {
+                        self.cover_walked(top).await?;
+                    }
+                    self.search_walk(Listing::Roots, s).await?;
+                }
+                // Nothing covers the beginning, so this search lists the
+                // whole workspace; the walk's row says why.
+                Walked::Capped => self.search_walk(Listing::Roots, s).await?,
+                // The next run walks down again.
+                Walked::Short => {}
+            }
+        } else {
+            self.search_walk(Listing::Roots, s).await?;
+        }
+        self.trash_pass(Listing::Roots, s).await?;
         self.ancestors().await?;
         let tree = self.db.load_tree().await?;
-        let database_roots: Vec<&str> = roots
+        let database_roots: Vec<&str> = ids
             .iter()
             .filter(|r| {
                 tree.get(*r)
@@ -413,10 +510,10 @@ impl Ctx<'_> {
             })
             .map(String::as_str)
             .collect();
-        self.db.forget_failed_pages(&database_roots).await?;
-        let root_set: HashSet<String> = roots.iter().cloned().collect();
+        self.db.delete_page_stubs(&database_roots).await?;
+        let root_set: HashSet<String> = ids.iter().cloned().collect();
         let under = scope::pages_under(&tree, &root_set);
-        let unplaced: Vec<String> = roots
+        let unplaced: Vec<String> = ids
             .iter()
             .filter(|r| !tree.contains_key(*r))
             .cloned()
@@ -434,10 +531,17 @@ impl Ctx<'_> {
         }
         let linked: Vec<String> = self
             .db
-            .pages_linked_from(roots)
+            .pages_linked_from(ids)
             .await?
             .into_iter()
             .filter(|id| !root_set.contains(id) && !under.contains(id))
+            .collect();
+        // A link to a page outside the roots is placed by asking for it
+        // as a block, once: the walk down never saw it.
+        self.place_unplaced(&linked, &tree).await?;
+        let tree = self.db.load_tree().await?;
+        let linked: Vec<String> = linked
+            .into_iter()
             .filter(|id| tree.get(id).is_some_and(scope::is_page))
             .collect();
         if linked.is_empty() {
@@ -448,6 +552,32 @@ impl Ctx<'_> {
         self.bodies(s).await
     }
 
+    /// `GET /v1/blocks/{id}` for each of `ids` the tree has no row for,
+    /// through the ancestry loop's fetcher: a page is placed and listed
+    /// at its stamp, and one Notion will not show is kept so it is not
+    /// asked for again.
+    async fn place_unplaced(
+        &self,
+        ids: &[String],
+        tree: &HashMap<String, db::TreeRow>,
+    ) -> Result<()> {
+        let listed: Vec<Listed> = ids
+            .iter()
+            .filter(|id| !tree.contains_key(*id))
+            .map(|id| Listed::new(id.clone(), None::<String>))
+            .collect();
+        let owed = owed::owed(self.db.pool(), TREE, listed).await?;
+        if owed.is_empty() {
+            return Ok(());
+        }
+        let f = Ancestors {
+            ctx: self,
+            databases: HashSet::new(),
+        };
+        self.drain(TREE, owed, &f, 50, 0).await?;
+        Ok(())
+    }
+
     /// The objects of the pages `listed` names, each at the stamp the
     /// search listed it at, past `max_pages` cut off with a
     /// `listing:roots` row.
@@ -456,7 +586,7 @@ impl Ctx<'_> {
             let room = m.saturating_sub(s.listed);
             if listed.len() > room {
                 listed.truncate(room);
-                self.found.listing(
+                self.found.listing_cut_off(
                     "roots",
                     format!(
                         "the roots reach more than max_pages ({m}) pages, so the rest were \
@@ -496,6 +626,13 @@ impl Ctx<'_> {
     }
 }
 
+/// Where a mirror starts: the pages and databases the config names, or,
+/// with none named, the top of the workspace as the search finds it.
+enum Roots {
+    Workspace,
+    Pages(Vec<String>),
+}
+
 /// Runs one phase unless the run has already ended: an error that ends
 /// the run is kept and the phase returns as if done; any other error is
 /// the step's failure.
@@ -521,21 +658,15 @@ async fn phase(
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let _ = datalib_etl_web::latchkey::ensure_curl_router();
     let db = opts.db.clone();
-    let run_config = json!({
-        "roots": opts.subtree_pages,
-        "max_pages": opts.max_pages,
-        "page": opts.page,
-        "full_sync": opts.full_sync,
-        "refresh_window_days": opts.refresh_window_days,
-    });
-    let run = DownloadRun::start(db.pool(), &run_config).await?;
     let client = NotionOfficialClient::with_latchkey(opts.latchkey.clone());
     let ctx = Ctx {
         client: &client,
@@ -546,7 +677,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         unreadable: Mutex::new(HashMap::new()),
         counts: Counts::default(),
         bar: RunBar::new(&opts.progress, 0),
-        foreseen: Mutex::new(HashMap::new()),
+        counted_ahead: Mutex::new(HashMap::new()),
     };
     let mut s = FetchSummary::default();
     let mut result = phases(&ctx, &mut s).await;
@@ -566,8 +697,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     // misconfigured credential fails identically on all of them, and
     // without this the run reports success having stored nothing: the
     // DAG step goes green, render finds an empty raw store, and the
-    // provider looks healthy while being completely dead. That is how
-    // a missing `Notion-Version` header hid for two months.
+    // provider looks healthy while being completely dead.
     if result.is_ok() && all_pages_failed(&s) {
         result = Err(anyhow::anyhow!(
             "every page fetch failed ({} attempted, 0 succeeded) — the raw store \
@@ -582,7 +712,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
             s.failed_pages
         ));
     }
-    run.finish(&result, &s).await;
+    found.summarize_run(&s);
     result?;
     Ok(s)
 }
@@ -596,23 +726,24 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     let mut ended: Option<RunEnded> = None;
     let mut roots: Vec<(&str, String)> = Vec::new();
     if let Some(single) = opts.page.as_deref() {
-        let id = format_uuid(single);
+        let id = datalib_etl::ids::normalize_id_token(single);
         phase(&mut ended, ctx.single_page(id, s)).await?;
         phase(&mut ended, ctx.ancestors()).await?;
-    } else if opts.subtree_pages.is_empty() {
-        phase(&mut ended, ctx.search_walk(Listing::Workspace, s)).await?;
-        phase(&mut ended, ctx.ancestors()).await?;
-        phase(&mut ended, ctx.bodies(s)).await?;
     } else {
         let mut ids: Vec<String> = Vec::new();
         for raw in &opts.subtree_pages {
-            let id = format_uuid(&datalib_etl::ids::normalize_id_token(raw));
+            let id = datalib_etl::ids::normalize_id_token(raw);
             roots.push((raw, id.clone()));
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
-        phase(&mut ended, ctx.roots_mirror(&ids, s)).await?;
+        let scope = match ids.is_empty() {
+            true => Roots::Workspace,
+            false => Roots::Pages(ids),
+        };
+        phase(&mut ended, ctx.account()).await?;
+        phase(&mut ended, ctx.mirror(&scope, s)).await?;
         phase(&mut ended, ctx.ancestors()).await?;
     }
     if opts.attachments {
@@ -625,7 +756,8 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     phase(&mut ended, ctx.users()).await?;
 
     if let Some(e) = &ended {
-        if e.unauthorized && s.listed == 0 {
+        // Nothing listed or placed: the credential never worked.
+        if e.unauthorized && s.listed == 0 && s.placed == 0 {
             return Err(anyhow::Error::new(Upstream::CredentialRefused)
                 .context(format!("notion: {}", e.reason)));
         }
@@ -676,22 +808,6 @@ fn roots_upstream_lacks(
         .collect()
 }
 
-/// A Notion id in its dashed form, whichever form it came in.
-pub fn format_uuid(s: &str) -> String {
-    let raw: String = s.chars().filter(|c| *c != '-').collect();
-    if raw.len() != 32 {
-        return s.into();
-    }
-    format!(
-        "{}-{}-{}-{}-{}",
-        &raw[0..8],
-        &raw[8..12],
-        &raw[12..16],
-        &raw[16..20],
-        &raw[20..32]
-    )
-}
-
 /// The event-store entity names the synthesizer reads a recorded
 /// workspace under.
 pub const ENTITY_PAGE: &str = "notion_official_page";
@@ -699,20 +815,15 @@ pub const ENTITY_MARKDOWN: &str = "notion_page_markdown";
 pub const ENTITY_COMMENT: &str = "notion_official_comment";
 pub const ENTITY_USER: &str = "notion_user";
 pub const ENTITY_ANCHOR_BLOCK: &str = "notion_anchor_block";
+/// `GET /v1/databases/{id}`; its rows are the recorded pages whose parent
+/// names one of its data sources.
+pub const ENTITY_DATABASE: &str = "notion_database";
+/// `GET /v1/users/me`, one record.
+pub const ENTITY_SELF: &str = "notion_self";
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn format_uuid_handles_dashed_and_undashed() {
-        assert_eq!(
-            format_uuid("f9a3f309bde54852944042374cc01dc5"),
-            "f9a3f309-bde5-4852-9440-42374cc01dc5"
-        );
-        let already = "f9a3f309-bde5-4852-9440-42374cc01dc5";
-        assert_eq!(format_uuid(already), already);
-    }
 
     /// Nothing attempted is not a failure — an empty roots config,
     /// or a run where every page was already current, must stay green.
@@ -725,8 +836,8 @@ mod tests {
         }));
     }
 
-    /// The regression this guards: a systemic credential failure fails on
-    /// every page, and used to be reported as a successful run.
+    /// The regression this guards: a credential that fails on every page
+    /// was reported as a successful run.
     #[test]
     fn all_pages_failed_is_true_when_every_page_failed() {
         assert!(all_pages_failed(&FetchSummary {

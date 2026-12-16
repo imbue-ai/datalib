@@ -7,18 +7,19 @@ name = "Lightroom"
 type = "lightroom"
 
 [[steps]]
-group = "lightroom"
-function = "ingest"
-command = "datalib-step"
+id = "lightroom/ingest"
+command = "datalib-step run ingest lightroom"
+network = "any"
 
 [steps.params.catalog]
 path = "~/Pictures/Lightroom/Enterprise.lrcat"
 
-# Lightroom renders no documents yet: query the raw store with
-# `datalib-doltlite`. This step writes the storage report every source
-# gets, which is what puts Lightroom in the grid.
+# Lightroom's render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from.
 [[steps]]
-group = "lightroom"
-function = "render_markdown"
-command = "datalib-step"
+id = "lightroom/render_markdown"
+command = "datalib-step run render_markdown lightroom"
+network = "any"
 inputs = ["lightroom/ingest"]
+reads = "pinned"

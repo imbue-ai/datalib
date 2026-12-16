@@ -9,15 +9,15 @@ use anyhow::{bail, Context, Result};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
+use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fsscan;
 use datalib_problems::{Outcome, Problem, Reason};
 use tracing::warn;
 
 use super::db::RawDb;
 use super::schema_raw::{AccountRow, CalendarRow, IcsObjectRow};
-use super::FetchSummary;
+use super::{summarized, FetchSummary};
 use crate::ical;
 
 pub struct FetchOptions {
@@ -27,6 +27,8 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 const CHECKPOINT_SCOPE: &str = "calendar/ics";
@@ -34,24 +36,34 @@ const ACCOUNT_ID: &str = "ics";
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_folder(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| {
+        summarized(found.clone(), read_folder(opts, found))
+    })
+    .await
 }
 
 async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = &opts.db;
-    db.upsert_account(&AccountRow {
-        id: ACCOUNT_ID.into(),
-        method: "ics".into(),
-        server_url: Some(format!("file://{}", opts.input_path.display())),
-        principal_href: None,
-        login: None,
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: ACCOUNT_ID.into(),
+            method: "ics".into(),
+            server_url: datalib_uri::file_link(&opts.input_path),
+            principal_href: None,
+            login: None,
+        },
+        found.now(),
+    )
     .await?;
 
-    let scan = fsscan::scan(
+    let scan = file_changes_scan::list(
         &opts.cache,
         &opts.input_path,
-        &fsscan::ScanOptions::default(),
+        &file_changes_scan::ScanOptions {
+            progress: opts.progress.clone(),
+            ..Default::default()
+        },
         |p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics")),
     )
     .await?;
@@ -65,19 +77,41 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     }
 
     let prev = file_checkpoint::load_cursor(db.pool(), CHECKPOINT_SCOPE).await?;
-    let changes = scan.changes_since(&prev);
-    summary.files_skipped = changes.unchanged;
+    let changes = scan.changes_since(&prev, |_| true);
     opts.progress.set_length(Some(scan.files.len() as u64));
-    opts.progress.inc(changes.unchanged as u64);
+    opts.progress.inc(changes.unchanged() as u64);
     let mut read: BTreeSet<&str> = BTreeSet::new();
     scan.report_problems(&found, "files");
-    for f in changes.needs_reading_by_path() {
+    for &f in changes.to_read() {
         if opts.control.stop.requested() {
             break;
         }
         opts.progress
             .set_message(&format!("reading {}", f.path.display()));
-        match ingest_one(db, &scan.given_resolved, &f.path, &mut summary).await {
+        let file = match changes.read_if_changed_by_path(f).await {
+            Ok(Some(file)) => file,
+            Ok(None) => {
+                opts.progress.inc(1);
+                continue;
+            }
+            // Not stamped, so the next run reads it again.
+            Err(e) => {
+                summary.errors += 1;
+                found.listing(&format!("ics {}", f.rel), format!("{e:#}"));
+                opts.progress.inc(1);
+                continue;
+            }
+        };
+        match ingest_one(
+            db,
+            &scan.given_resolved,
+            &f.path,
+            &file.bytes,
+            found.now(),
+            &mut summary,
+        )
+        .await
+        {
             // Stamped only after a clean read, so a crash mid-file leaves
             // no cursor and the next run reads it again.
             Ok(without_uid) => {
@@ -85,8 +119,9 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
                 file_checkpoint::record_file_with_problem(
                     &mut tx,
                     CHECKPOINT_SCOPE,
-                    f,
+                    &file.file,
                     no_uid_problem(without_uid),
+                    found.now(),
                 )
                 .await?;
                 tx.commit().await.context("commit ics stamp tx")?;
@@ -110,6 +145,8 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
             .await?;
         summary.files_removed += 1;
     }
+    summary.files_skipped = changes.unchanged();
+    scan.finish().await?;
     Ok(summary)
 }
 
@@ -133,26 +170,36 @@ async fn ingest_one(
     db: &RawDb,
     root: &Path,
     file: &Path,
+    bytes: &[u8],
+    now: &datalib_time::IsoOffsetTimestamp,
     summary: &mut FetchSummary,
 ) -> Result<usize> {
-    let body = std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
-    let split = ical::split_file(&body);
-    ensure_whole_calendar(&body, &split)?;
+    let body = std::str::from_utf8(bytes).with_context(|| format!("read {}", file.display()))?;
+    // The parse is ours, but it reads whatever the file holds, so a
+    // panic in it is this file's failure, not the run's.
+    let split = run_problems::catching_panics(|| {
+        let split = ical::split_file(body);
+        ensure_whole_calendar(body, &split)?;
+        Ok(split)
+    })?;
     let calendar_id = calendar_id(root, file);
     let name = split.calendar_name.clone().or_else(|| {
         file.file_stem()
             .and_then(|s| s.to_str())
             .map(str::to_string)
     });
-    db.upsert_calendars(&[CalendarRow {
-        id: calendar_id.clone(),
-        account_id: ACCOUNT_ID.into(),
-        href: Some(relative(root, file)),
-        display_name: name,
-        description: None,
-        color: None,
-        time_zone: split.time_zone.clone(),
-    }])
+    db.upsert_calendars(
+        &[CalendarRow {
+            id: calendar_id.clone(),
+            account_id: ACCOUNT_ID.into(),
+            href: Some(relative(root, file)),
+            display_name: name,
+            description: None,
+            color: None,
+            time_zone: split.time_zone.clone(),
+        }],
+        now,
+    )
     .await?;
     summary.errors += split.events_without_uid;
 
@@ -169,7 +216,7 @@ async fn ingest_one(
             summary.events_new += 1;
         }
     }
-    db.upsert_ics_objects(&rows).await?;
+    db.upsert_ics_objects(&rows, now).await?;
     let kept: std::collections::HashSet<&str> = rows.iter().map(|r| r.uid.as_str()).collect();
     let mut gone: Vec<String> = existing
         .iter()
@@ -233,6 +280,7 @@ fn relative(root: &Path, file: &Path) -> String {
 mod tests {
     use super::*;
 
+    use datalib_sql::test_sql;
     fn ics(uid: &str) -> String {
         format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n\
@@ -277,31 +325,63 @@ mod tests {
                 cache: self.cache.clone(),
                 progress: Progress::default(),
                 control: DownloadControl::default(),
+                now: datalib_time::IsoOffsetTimestamp::now_local(),
             })
             .await
             .unwrap()
         }
 
         async fn calendars(&self) -> Vec<String> {
-            sqlx::query_scalar("SELECT id FROM calendars ORDER BY id")
+            test_sql!("SELECT id FROM calendars ORDER BY id")
+                .query_scalar()
                 .fetch_all(self.db.pool())
                 .await
                 .unwrap()
         }
 
         async fn problems(&self) -> Vec<(String, String)> {
-            sqlx::query_as("SELECT scope_key, reason FROM problems ORDER BY scope_key")
+            test_sql!("SELECT scope_key, reason FROM problems ORDER BY scope_key")
+                .query_as()
                 .fetch_all(self.db.pool())
                 .await
                 .unwrap()
         }
 
         async fn uids(&self) -> Vec<String> {
-            sqlx::query_scalar("SELECT uid FROM ics_objects ORDER BY uid")
+            test_sql!("SELECT uid FROM ics_objects ORDER BY uid")
+                .query_scalar()
                 .fetch_all(self.db.pool())
                 .await
                 .unwrap()
         }
+    }
+
+    /// Guards the account's address for a folder the config names from
+    /// the library's root (`sources/calendar`): it was `file://` and the
+    /// path as written, which reads `sources` as a host.
+    #[tokio::test]
+    async fn a_folder_named_from_the_library_is_linked_as_a_library_file() {
+        let mut e = Env::new().await;
+        // A relative path is relative to the data root, a step's working
+        // directory. A test's is its runfiles root, where the fixture is.
+        e.input_path = "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng".into();
+        assert!(
+            e.input_path.is_dir(),
+            "no {} under {:?}",
+            e.input_path.display(),
+            std::env::current_dir()
+        );
+        e.fetch().await;
+        let server_url: Option<String> = test_sql!("SELECT server_url FROM accounts")
+            .query_scalar()
+            .fetch_one(e.db.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            server_url.as_deref(),
+            Some("datalib:file/datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng")
+        );
+        e.db.close().await;
     }
 
     /// #898: deleting a whole `.ics` file left its events in the store.
@@ -377,7 +457,7 @@ mod tests {
         assert_eq!(
             e.problems().await,
             [(
-                "file:calendar/ics:Bridge.ics".to_string(),
+                "ingested_files:calendar/ics:Bridge.ics".to_string(),
                 "no_identity".to_string()
             )]
         );

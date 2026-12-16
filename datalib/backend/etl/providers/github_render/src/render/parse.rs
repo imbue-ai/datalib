@@ -1,5 +1,5 @@
 //! Parse the GitHub doltlite database written by [`datalib_etl_github::ingest`] into
-//! in-memory rows for the renderer + grid_rows pass. Each PR's
+//! in-memory rows for the renderer + datalib_nodes pass. Each PR's
 //! `issue_comments`, `pr_reviews`, and `pr_review_comments` collapse
 //! into one `Comment` stream sorted (per render) by section, then by
 //! file/line, then chronologically within a thread.
@@ -15,7 +15,7 @@ use serde_json::Value;
 use datalib_etl_github::ingest::db::{db_path_for, LoadedChild, LoadedRaw, RawDb};
 
 use datalib_etl_forge_render_common::{
-    opt_str, str_field, ChangeRequest, Comment, Parsed, Section,
+    opt_str, str_field, Account, ChangeRequest, Comment, Container, Parsed, Section,
 };
 
 use super::ids::{KIND_ISSUE_COMMENT, KIND_PR_REVIEW, KIND_PR_REVIEW_COMMENT};
@@ -72,7 +72,9 @@ async fn read_everything(
 )> {
     let pin = db.pin().expect("open_reader returns a pinned handle");
     let raw = LoadedRaw {
-        self_identity: db.load_self_identity().await?,
+        account: datalib_etl::account::load(db.pool())
+            .await?
+            .map(|(_, me)| me),
         pull_requests: db.load_pull_requests().await?,
         issue_comments: db.load_children("issue_comments").await?,
         pr_reviews: db.load_children("pr_reviews").await?,
@@ -82,7 +84,24 @@ async fn read_everything(
     Ok((raw, Some(pin.commit().to_string()), changed))
 }
 
-/// The bucket key a PR's rows share: `pull_requests.id`, and the same
+/// The repository a PR is in, by the id GitHub gives it on the PR's
+/// base, which a rename keeps; by its name where the payload has no id.
+fn repository(source_id: &str, base: Option<&Value>, name: &str) -> Container {
+    let id = base
+        .and_then(|b| b.pointer("/repo/id"))
+        .and_then(Value::as_i64)
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| name.to_string());
+    let id = super::ids::repository(source_id, &id);
+    Container {
+        uuid: id.uuid,
+        kind: crate::kinds::GITHUB_REPOSITORY,
+        entity_kind: id.entity_kind,
+        upstream_id: id.natural_key,
+    }
+}
+
+/// The render unit key a PR's rows share: `pull_requests.id`, and the same
 /// string composed from any child row's `(repo_full_name, pr_number)`.
 fn pr_pk(repo: &str, num: u32) -> String {
     format!("{repo}#{num}")
@@ -90,28 +109,33 @@ fn pr_pk(repo: &str, num: u32) -> String {
 
 pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     let mut out = Parsed {
-        account: raw
-            .self_identity
-            .as_ref()
-            .and_then(|me| opt_str(me, "login"))
-            .as_deref()
-            .and_then(Handle::github),
+        account: raw.account.as_ref().and_then(|me| {
+            Some(Account {
+                handle: Handle::github(&opt_str(me, "login")?)?,
+                name: opt_str(me, "name"),
+            })
+        }),
         ..Parsed::default()
     };
 
     for pr in raw.pull_requests {
         let repo = pr.repo_full_name;
         let num = pr.pr_number;
+        let p = &pr.payload;
+        let Some(id) = p.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
         if repo.is_empty() || num == 0 {
             continue;
         }
-        let p = &pr.payload;
         let created_at = opt_str(p, "created_at");
         let head = p.get("head");
         let base = p.get("base");
         out.change_requests.push(ChangeRequest {
-            uuid: super::ids::pull_request(source_id, &repo, num, created_at.as_deref()).uuid,
+            uuid: super::ids::pull_request(source_id, id, created_at.as_deref()).uuid,
+            id,
             row_id: pr.id,
+            container_node: Some(repository(source_id, base, &repo)),
             container: repo,
             number: num,
             title: str_field(p, "title"),
@@ -152,7 +176,7 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
 struct ChildKind {
     table: &'static str,
     entity: &'static str,
-    kind: &'static str,
+    kind: datalib_schema::kinds::Kind,
     section: Section,
     /// The payload field the row's `created_at` is read from.
     created_at: &'static str,
@@ -161,7 +185,7 @@ struct ChildKind {
 const ISSUE_COMMENTS: ChildKind = ChildKind {
     table: "issue_comments",
     entity: KIND_ISSUE_COMMENT,
-    kind: "GitHub PR Comment",
+    kind: crate::kinds::GITHUB_PR_COMMENT,
     section: Section::General,
     created_at: "created_at",
 };
@@ -169,7 +193,7 @@ const ISSUE_COMMENTS: ChildKind = ChildKind {
 const PR_REVIEWS: ChildKind = ChildKind {
     table: "pr_reviews",
     entity: KIND_PR_REVIEW,
-    kind: "GitHub Review",
+    kind: crate::kinds::GITHUB_REVIEW,
     section: Section::Review,
     created_at: "submitted_at",
 };
@@ -177,7 +201,7 @@ const PR_REVIEWS: ChildKind = ChildKind {
 const PR_REVIEW_COMMENTS: ChildKind = ChildKind {
     table: "pr_review_comments",
     entity: KIND_PR_REVIEW_COMMENT,
-    kind: "GitHub Review Comment",
+    kind: crate::kinds::GITHUB_REVIEW_COMMENT,
     section: Section::Inline,
     created_at: "created_at",
 };
@@ -194,18 +218,11 @@ fn push_children(
             continue;
         }
         let p = &c.payload;
-        let created_at = str_field(p, child.created_at);
+        let created_at = opt_str(p, child.created_at);
         let inline = child.section == Section::Inline;
         let review = child.section == Section::Review;
         out.push(Comment {
-            uuid: super::ids::comment(
-                source_id,
-                &c.repo_full_name,
-                child.entity,
-                id,
-                Some(&created_at),
-            )
-            .uuid,
+            uuid: super::ids::comment(source_id, child.entity, id, created_at.as_deref()).uuid,
             table: child.table,
             row_id: c.id,
             parent_row_id: pr_pk(&c.repo_full_name, c.pr_number),
@@ -228,13 +245,6 @@ fn push_children(
                         .or_else(|| p.get("original_line").and_then(|v| v.as_i64()))
                 })
                 .flatten(),
-            commit_sha: match child.section {
-                Section::Inline => {
-                    opt_str(p, "commit_id").or_else(|| opt_str(p, "original_commit_id"))
-                }
-                Section::Review => opt_str(p, "commit_id"),
-                Section::General => None,
-            },
             created_at,
             // A review has no `updated_at` of its own.
             updated_at: (!review).then(|| opt_str(p, "updated_at")).flatten(),
@@ -248,7 +258,7 @@ fn login(p: &Value) -> Option<String> {
 }
 
 #[cfg(test)]
-mod no_data_tests {
+mod tests {
     use super::*;
 
     /// A source that has never been downloaded renders as empty, not
@@ -261,5 +271,81 @@ mod no_data_tests {
             parse_api_dir(Path::new("/this/does/not/exist"), "src", RawRange::cold()).unwrap();
         assert!(parsed.change_requests.is_empty());
         assert!(parsed.comments.is_empty());
+    }
+    /// A repository is keyed by GitHub's id for it, so a renamed one is
+    /// the same container.
+    #[test]
+    fn a_renamed_repository_is_the_same_container() {
+        let base = serde_json::json!({"repo": {"id": 1701, "full_name": "o/r"}});
+        let before = repository("src", Some(&base), "o/r");
+        let after = repository("src", Some(&base), "o/renamed");
+        assert_eq!(before.uuid, after.uuid);
+        assert_eq!(before.upstream_id, "1701");
+        assert_eq!(before.entity_kind, "repository");
+    }
+
+    /// A review its author has not submitted yet is `PENDING`, and
+    /// GitHub sends it with `submitted_at: null`. It renders with no time
+    /// rather than as an empty stamp, which the node refused as a
+    /// `created_at` that would not parse.
+    #[test]
+    fn a_pending_review_has_no_time_and_no_problem() {
+        use datalib_etl_github::ingest::db::LoadedPullRequest;
+        use serde_json::json;
+
+        let raw = LoadedRaw {
+            pull_requests: vec![LoadedPullRequest {
+                id: "enterprise-d/warp#7".into(),
+                repo_full_name: "enterprise-d/warp".into(),
+                pr_number: 7,
+                payload: json!({
+                    "id": 1_701_007,
+                    "number": 7,
+                    "title": "Realign the nacelles",
+                    "created_at": "2364-02-11T11:33:35Z",
+                    "user": {"login": "geordi"},
+                }),
+            }],
+            pr_reviews: vec![LoadedChild {
+                id: "1701".into(),
+                repo_full_name: "enterprise-d/warp".into(),
+                pr_number: 7,
+                payload: json!({
+                    "id": 1701,
+                    "state": "PENDING",
+                    "submitted_at": null,
+                    "body": "",
+                    "user": {"login": "data"},
+                }),
+            }],
+            ..LoadedRaw::default()
+        };
+        let parsed = parse_loaded("gh", raw);
+        let mut docs = Vec::new();
+        crate::render::render_github(
+            &parsed,
+            "gh",
+            "gh/ingest",
+            &datalib_etl::progress::Progress::noop(),
+            &mut |d| {
+                docs.push(d);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let doc = &docs[0];
+        let fields: Vec<Option<&str>> = doc.problems.iter().map(|p| p.field.as_deref()).collect();
+        assert_eq!(fields, Vec::<Option<&str>>::new());
+        let review = doc
+            .rows
+            .iter()
+            .find(|r| r.upstream_entity_kind.as_deref() == Some("pr_review"))
+            .expect("the review has a row");
+        assert_eq!(review.created_at, None);
+        let markdown: String = doc.sections.iter().map(|s| s.md()).collect();
+        assert!(
+            markdown.contains("PENDING</span> <span class=\"msg-ts\">(no timestamp)</span>"),
+            "{markdown}"
+        );
     }
 }

@@ -1,27 +1,17 @@
 # GitHub Translate
 
-The render step for a `github` source reads the raw store `github-ingest`
+The render step for a `github` source reads the raw store its `ingest` step
 writes and emits **one markdown document per pull request**, plus that
-document's `grid_rows`. The document and its rows are built by
+document's `datalib_nodes`. The document and its nodes are built by
 `datalib/backend/etl/forge-render-common/`, which GitLab shares; this
 crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
 (`src/render/ids.rs`) and sets the GitHub `ForgeProfile`
 (`src/render/mod.rs`).
 
-```
-<root>/<source_id>/render_markdown/<xx>/<markdown_uuid>.md
-                            # the PR's document, filed by its id
-<root>/<source_id>/render_markdown/indexed_markdown.doltlite_db
-                            # its rows: one for the PR + one per comment
-```
-
-`<xx>` is the id's last two characters
-([`grid_rows.md`](../../../../../docs/dev/grid_rows.md) §"`qmd_path` and `source_id`").
-
 ## Markdown layout
 
-1. **Front matter** — `provider`, `repo`, `pr_number`, `title`, `state`,
-   `author`, `created_at`, `updated_at`, `merged_at`, `head_sha`,
+1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `state`,
+   `author`, `created_at`, `modified_at`, `merged_at`, `head_sha`,
    `base_sha`, `head_ref`, `base_ref`.
 2. **Title** — `{title} (#{num})` as the page title, with a ↗ link to
    the PR, then a one-line
@@ -39,22 +29,35 @@ crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
    stays together even if the diff has moved. Each links to
    `#discussion_rN`.
 
-An empty section says so (`*(no reviews)*` and the like). Each comment
-is a header line, `**@user** *(state)* *(reply)* @ <ts> — [link](...)`,
-over its body as a blockquote.
+An empty section says so (`*(no reviews)*` and the like). The
+description and each comment open with the one message header every
+renderer writes (`datalib_etl_render::message::MessageHeader`): who
+wrote it, a chip where GitHub names the account and `@user` otherwise,
+the review's state and `reply` as tags, the time, and `↗` to it on
+GitHub; then its body as its author wrote it, but for each image it
+loads, which names its key: `…/ref/github_attachments/<url>` for an
+upload, `…/ref/github_remote_media/<url>` for any other host
+(`forge-render-common/src/markdown.rs`).
 
-## Rows
+## Nodes
 
-- The PR's own row comes first (`kind = "GitHub PR"`, `is_document`),
-  its uuid minted by `datalib_id` from (repo, PR number) under the
-  source and stamped with the PR's `created_at`.
-- Then one row per comment, in the document's order (Reviews → General
-  → Inline by `(path, line)`), with `message_index` counting from 0.
+- **The repository** is a place of kind `GitHub Repository`, named by
+  its full name and keyed by the id GitHub gives it on the PR's
+  `base.repo`, which a rename keeps (its full name where the payload has
+  no id). It is emitted once for every repository a stored PR is in
+  (render unit `repositories`).
+- **The PR** (`GitHub PR`) is the document, in its repository. Its text
+  is the description, which has no node of its own. Its uuid is minted
+  by `datalib_id` from (repo, PR number) under the source and stamped
+  with the PR's `created_at`.
+- **Each review and comment** sits in the PR, in the document's order,
+  with `message_index` counting from 0. A review comment's
+  `in_reply_to_id` is a `ReplyTo` edge to the comment it answers, not a
+  parent.
 
-Every row shares the PR's `qmd_path`, `conversation_uuid` and
-`markdown_uuid`. `upstream_id` is (repo, PR number) for the PR's row and
-(repo, comment or review id) for the rest. A row that will not validate
-is dropped and recorded as a problem rather than failing the render.
+`upstream_id` is (repo, PR number) for the PR and (repo, comment or
+review id) for the rest. A node that will not validate is dropped and
+recorded as a problem rather than failing the render.
 
 ## Run it
 

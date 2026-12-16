@@ -145,14 +145,30 @@ export async function startFakeInternet(sites = FAKE_SITES) {
 /// curl-impersonate, for the hosts datalib marks — with every host sent
 /// to the fake internet. latchkey still sees the real URL, so its own
 /// service definitions match and inject as they would in production.
-/// The argv is logged, so a spec can read exactly what latchkey injected.
+/// Each call is logged, one line each.
+///
+/// latchkey runs it as `curl [-q] --config /dev/fd/3`, with the arguments
+/// in that file. The router reads the file only in that exact shape, so
+/// the two options go into a copy of the file rather than in front of it.
 function curlShim(dir, port) {
   const router = need("DATALIB_TEST_AUTH_CURL_ROUTER");
   const log = path.join(dir, "curl.log");
   const file = executable(
     path.join(dir, "curl"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${shellQuote(log)}\n` +
-      `exec ${shellQuote(router)} --connect-to ::127.0.0.1:${port} -k "$@"\n`,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> ${shellQuote(log)}
+lead=""
+case "$1" in -q|--disable) lead="$1"; shift ;; esac
+if [ "$#" -eq 2 ] && [ "$1" = --config ]; then
+  config="$(cat "$2")
+--connect-to \\"::127.0.0.1:${port}\\"
+--insecure"
+  exec ${shellQuote(router)} $lead --config /dev/fd/3 3<<EOF
+$config
+EOF
+fi
+exec ${shellQuote(router)} $lead --connect-to ::127.0.0.1:${port} -k "$@"
+`,
   );
   return { file, log };
 }
@@ -318,6 +334,7 @@ export async function startWorld(internet, options) {
     DATALIB_TOKEN: API_TOKEN,
     DATALIB_PARENT_PIPE: "0",
     DATALIB_STEP_BIN: need("DATALIB_STEP_BIN"),
+    DATALIB_PIPELINE_BIN: need("DATALIB_PIPELINE_BIN"),
     DATALIB_RUNTIME_DIR: runtime ? need("DATALIB_TEST_AUTH_RUNTIME_DIR") : path.join(dir, "no-runtime"),
     DATALIB_CACHE_DIR: path.join(dir, "cache"),
     DATALIB_TEST_AUTH_SPY_LOG: spyLog,
@@ -348,6 +365,13 @@ export async function startWorld(internet, options) {
   // latchkey refuses a browser login on Linux with no display named,
   // though the headless browser above never opens one.
   if (process.platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY) env.DISPLAY = ":0";
+  // The server hands its children only the variables it lists:
+  // fake_node.mjs, run as latchkey's node, reads the DATALIB_TEST_AUTH_
+  // ones, and a step reads the other three.
+  env.DATALIB_CHILD_ENV = Object.keys(env)
+    .filter((k) => k.startsWith("DATALIB_TEST_AUTH_"))
+    .concat(["DATALIB_CACHE_DIR", "DATALIB_EMBED_THREADS", "DATALIB_RUNTIME_DIR"])
+    .join(",");
 
   const urlFile = path.join(dir, "url");
   const log = path.join(dir, "datalib-http.log");

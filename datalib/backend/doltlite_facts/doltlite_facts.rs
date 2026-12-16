@@ -1,9 +1,10 @@
-//! The doltlite behaviour datalib depends on, one test per fact, grouped
+//! The doltlite behaviour Datalib depends on, one test per fact, grouped
 //! by the section of `docs/dev/doltlite.md` that states it. A doltlite bump
 //! that moves a fact fails here by name: fix the fact in doltlite.md, then
 //! the test, then whatever in the tree leaned on it. Facts about a writer
 //! and a reader in two processes live in
-//! `//datalib/backend/etl:doltlite_two_process_test` instead.
+//! `//datalib/backend/etl:doltlite_two_process_test` instead, but for
+//! the one about a reader's open, whose reader is the pinned CLI.
 //!
 //! Every store is a fresh tempdir file, and every connection is a single
 //! sqlx connection, so the library under test is the one the pipeline
@@ -13,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use datalib_sql::{test_sql_id, Sql};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 
-// ── plumbing ────────────────────────────────────────────────────────
+// ── helpers ─────────────────────────────────────────────────────────
 
 struct Store {
     _dir: tempfile::TempDir,
@@ -81,7 +83,8 @@ async fn try_connect(
 // Every statement below is written by this file with literal values, so
 // splicing it is safe.
 async fn exec(c: &mut SqliteConnection, sql: &str) -> Result<(), String> {
-    sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+    Sql::dynamic(test_sql_id!(), sql)
+        .query()
         .execute(&mut *c)
         .await
         .map(|_| ())
@@ -93,21 +96,24 @@ async fn ok(c: &mut SqliteConnection, sql: &str) {
 }
 
 async fn text(c: &mut SqliteConnection, sql: &str) -> Option<String> {
-    sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(sql.to_string()))
+    Sql::dynamic(test_sql_id!(), sql)
+        .query_scalar::<Option<String>>()
         .fetch_one(&mut *c)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
 }
 
 async fn int(c: &mut SqliteConnection, sql: &str) -> i64 {
-    sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql.to_string()))
+    Sql::dynamic(test_sql_id!(), sql)
+        .query_scalar::<i64>()
         .fetch_one(&mut *c)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
 }
 
 async fn texts(c: &mut SqliteConnection, sql: &str) -> Vec<String> {
-    let mut v: Vec<String> = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.to_string()))
+    let mut v: Vec<String> = Sql::dynamic(test_sql_id!(), sql)
+        .query_scalar::<String>()
         .fetch_all(&mut *c)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"));
@@ -116,8 +122,9 @@ async fn texts(c: &mut SqliteConnection, sql: &str) -> Vec<String> {
 }
 
 async fn plan(c: &mut SqliteConnection, sql: &str) -> String {
-    let explain = format!("EXPLAIN QUERY PLAN {sql}");
-    sqlx::query(sqlx::AssertSqlSafe(explain))
+    let explain = Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"));
+    explain
+        .query()
         .fetch_all(&mut *c)
         .await
         .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -293,7 +300,10 @@ mod locks {
             exec(&mut second, "INSERT INTO t VALUES ('d', 4)").await,
             "database is locked",
         );
-        err_contains(exec(&mut second, "SELECT dolt_branch('x')").await, "locked");
+        err_contains(
+            exec(&mut second, "SELECT dolt_branch('x')").await,
+            "database is busy: another connection holds the write lock",
+        );
 
         ok(&mut first, "COMMIT").await;
         ok(&mut second, "INSERT INTO t VALUES ('d', 4)").await;
@@ -307,6 +317,136 @@ mod locks {
             "no {}",
             sidecar_lock(&s.path).display()
         );
+    }
+
+    /// A read-only open holds the store's SHARED lock only to find where the
+    /// log ends and replays without it, so a writer's `COMMIT` goes through
+    /// while a reader opens a large store (dolthub/doltlite#5257). The reader
+    /// stops at doltlite's own test hook between the two; one whose replay a
+    /// commit overtook opens again and reads that commit.
+    #[tokio::test]
+    async fn a_read_only_open_replays_without_the_lock_and_a_commit_goes_through() {
+        let s = Store::new();
+        let mut c = s.rw().await;
+        ok(&mut c, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)").await;
+        ok(
+            &mut c,
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) \
+             INSERT INTO t SELECT i, printf('row %d', i) FROM n",
+        )
+        .await;
+        commit(&mut c, "rows").await;
+        c.close().await.unwrap();
+
+        let probe = std::fs::File::open(&s.path).expect("open the store to probe its locks");
+        let name = s.path.display().to_string();
+        let mut writer = connect(&name, false, Duration::from_millis(200)).await;
+        ok(&mut writer, "BEGIN").await;
+        ok(&mut writer, "INSERT INTO t VALUES (0, 'new')").await;
+
+        let mut reader = reader_paused_before_its_replay(&s);
+        assert_eq!(
+            shared_lock_holder(&probe),
+            None,
+            "the reader still holds the read lock while it replays"
+        );
+        ok(&mut writer, "COMMIT").await;
+        reader.assert_still_paused();
+        assert_eq!(int(&mut writer, "SELECT COUNT(*) FROM t").await, 20001);
+
+        assert_eq!(reader.finish(), "20001");
+        writer.close().await.unwrap();
+        drop(probe);
+    }
+
+    /// SQLite's unix VFS takes SHARED as a read lock on this byte range.
+    const SHARED_FIRST: i64 = 0x4000_0000 + 2;
+    const SHARED_SIZE: i64 = 510;
+
+    /// The pid of another process holding a lock on `probe`'s SHARED
+    /// range. The caller keeps `probe` open until every connection of its
+    /// own on the file is closed: closing any descriptor on a file drops
+    /// every POSIX lock this process holds on it.
+    fn shared_lock_holder(probe: &std::fs::File) -> Option<i32> {
+        use rustix::process::{Flock, FlockOffsetType, FlockType};
+        let wanted = Flock {
+            start: SHARED_FIRST as u64,
+            length: SHARED_SIZE as u64,
+            pid: None,
+            typ: FlockType::WriteLock,
+            offset_type: FlockOffsetType::Set,
+        };
+        let held = rustix::process::fcntl_getlk(probe, &wanted).expect("F_GETLK");
+        held.map(|lock| lock.pid.map_or(0, rustix::process::Pid::as_raw_pid))
+    }
+
+    /// A `doltlite` process opening the store read-only, waiting at
+    /// `DOLTLITE_PAUSE_READONLY_OPEN_REPLAY` for as long as `pause` exists.
+    /// Dropped without [`Paused::finish`], it is killed, so a failed test
+    /// leaves no waiting process behind.
+    struct Paused {
+        child: Option<std::process::Child>,
+        pause: PathBuf,
+    }
+
+    impl Paused {
+        fn assert_still_paused(&mut self) {
+            let exited = self.child.as_mut().unwrap().try_wait().unwrap();
+            assert!(exited.is_none(), "the reader did not wait: {exited:?}");
+        }
+
+        fn finish(mut self) -> String {
+            std::fs::remove_file(&self.pause).expect("remove the pause file");
+            let out = self
+                .child
+                .take()
+                .expect("not finished yet")
+                .wait_with_output()
+                .expect("wait for the reader");
+            assert!(out.status.success(), "the reader failed: {}", out.status);
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+    }
+
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    const PAUSE_DEADLINE: Duration = Duration::from_secs(30);
+
+    fn reader_paused_before_its_replay(s: &Store) -> Paused {
+        let pause = s.path.with_extension("pause");
+        // The hook takes an empty file for a missing one.
+        std::fs::write(&pause, "x").expect("write the pause file");
+        let ready = PathBuf::from(format!("{}.ready", pause.display()));
+        let child = Command::new(cli())
+            .args(["-readonly", &s.at("main"), "SELECT COUNT(*) FROM t"])
+            .env("DOLTLITE_PAUSE_READONLY_OPEN_REPLAY", &pause)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start a doltlite reader");
+        let mut reader = Paused {
+            child: Some(child),
+            pause,
+        };
+        let deadline = std::time::Instant::now() + PAUSE_DEADLINE;
+        while !ready.exists() {
+            let exited = reader.child.as_mut().unwrap().try_wait().unwrap();
+            assert!(
+                exited.is_none() && std::time::Instant::now() < deadline,
+                "the reader never reached DOLTLITE_PAUSE_READONLY_OPEN_REPLAY (exited: \
+                 {exited:?}); the hook moved or is gone, so restate this fact \
+                 (docs/dev/doltlite.md § Locks and writers)"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        reader
     }
 }
 
@@ -349,7 +489,7 @@ mod read_only {
     }
 
     #[tokio::test]
-    async fn a_scalar_answers_from_the_last_view_until_a_table_read() {
+    async fn a_scalar_sees_another_connections_commit_without_a_table_read() {
         let (s, first) = store_with_rows().await;
         let mut r = s.ro().await;
         assert_eq!(
@@ -361,11 +501,6 @@ mod read_only {
         ok(&mut w, "INSERT INTO t VALUES ('c', 3)").await;
         let second = commit(&mut w, "more").await;
 
-        assert_eq!(
-            text(&mut r, "SELECT dolt_hashof('HEAD')").await.as_deref(),
-            Some(first.as_str())
-        );
-        int(&mut r, "SELECT COUNT(*) FROM sqlite_master").await;
         assert_eq!(
             text(&mut r, "SELECT dolt_hashof('HEAD')").await.as_deref(),
             Some(second.as_str())
@@ -464,6 +599,29 @@ mod read_only {
 
 mod revision_by_path {
     use super::*;
+
+    /// A name that does not begin `file:` is a file name, whatever is in it,
+    /// and the revision is still found after it.
+    #[tokio::test]
+    async fn a_name_without_file_is_literal_and_still_takes_a_revision() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let dir = root.path().join("x%41y?z#w@v");
+        std::fs::create_dir(&dir).expect("mkdir");
+        std::fs::create_dir(root.path().join("xAy")).expect("mkdir");
+        let store = dir.join("store.doltlite_db");
+        let name = store.display().to_string();
+
+        let mut w = connect(&name, false, Duration::from_secs(5)).await;
+        ok(&mut w, "CREATE TABLE t (id TEXT PRIMARY KEY)").await;
+        ok(&mut w, "INSERT INTO t VALUES ('a')").await;
+        let hash = commit(&mut w, "a row").await;
+        w.close().await.expect("close");
+        assert!(store.is_file(), "nothing at {name}");
+
+        let mut d = connect(&format!("{name}@{hash}"), true, Duration::from_secs(5)).await;
+        assert_eq!(int(&mut d, "SELECT COUNT(*) FROM t").await, 1);
+        assert_eq!(text(&mut d, "SELECT active_branch()").await, None);
+    }
 
     #[tokio::test]
     async fn a_commit_opens_detached_read_only_and_indexed() {
@@ -663,6 +821,35 @@ mod diffs {
         assert_eq!(kinds, vec!["added", "modified", "removed"]);
     }
 
+    /// `dolt_diff_summary` names a table added or dropped between two
+    /// commits with `''`, not NULL, on the side it is missing from, and
+    /// says which by `diff_type`: `added` or `dropped`.
+    #[tokio::test]
+    async fn a_summary_names_an_added_or_dropped_table_with_an_empty_string() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        let before = head(&mut w).await;
+        ok(&mut w, "CREATE TABLE u (id TEXT PRIMARY KEY)").await;
+        ok(&mut w, "INSERT INTO u VALUES ('a')").await;
+        let added = commit(&mut w, "add u").await;
+        ok(&mut w, "DROP TABLE u").await;
+        let dropped = commit(&mut w, "drop u").await;
+        let row = |from: &str, to: &str| {
+            format!(
+                "SELECT quote(from_table_name) || ' ' || quote(to_table_name) || ' ' || diff_type \
+                 FROM dolt_diff_summary WHERE from_ref = '{from}' AND to_ref = '{to}'"
+            )
+        };
+        assert_eq!(
+            texts(&mut w, &row(&before, &added)).await,
+            vec!["'' 'u' added"]
+        );
+        assert_eq!(
+            texts(&mut w, &row(&added, &dropped)).await,
+            vec!["'u' '' dropped"]
+        );
+    }
+
     #[tokio::test]
     async fn an_unchanged_row_is_no_change() {
         let (s, _) = store_with_rows().await;
@@ -740,7 +927,7 @@ mod diffs {
     }
 
     #[tokio::test]
-    async fn a_diff_across_a_rename_shows_every_row_added() {
+    async fn a_diff_follows_a_rename() {
         let (s, before) = store_with_rows().await;
         let mut w = s.rw().await;
         ok(&mut w, "ALTER TABLE t RENAME TO u").await;
@@ -750,7 +937,45 @@ mod diffs {
             &format!("SELECT diff_type FROM dolt_diff_u('{before}', 'HEAD')"),
         )
         .await;
-        assert_eq!(rows, vec!["added", "added"]);
+        assert_eq!(rows, Vec::<String>::new(), "the rows did not change");
+    }
+
+    /// A table keyed `(doc, id)` diffs one row per key with both columns on
+    /// each side, and a row moved to another document is one removed and
+    /// one added: its key changed. A scan reading
+    /// `coalesce(to_doc, from_doc)` names both documents.
+    #[tokio::test]
+    async fn a_composite_key_diffs_each_row_and_a_move_is_a_remove_and_an_add() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        ok(
+            &mut w,
+            "CREATE TABLE g (doc TEXT NOT NULL, id TEXT NOT NULL, v INTEGER, \
+             PRIMARY KEY (doc, id))",
+        )
+        .await;
+        ok(
+            &mut w,
+            "INSERT INTO g VALUES ('d1', 'a', 1), ('d1', 'b', 2), ('d2', 'c', 3)",
+        )
+        .await;
+        let before = commit(&mut w, "rows").await;
+        ok(&mut w, "UPDATE g SET v = 10 WHERE doc = 'd1' AND id = 'a'").await;
+        ok(&mut w, "UPDATE g SET doc = 'd2' WHERE id = 'b'").await;
+        commit(&mut w, "edit a, move b").await;
+        let rows = texts(
+            &mut w,
+            &format!(
+                "SELECT coalesce(from_doc, '-') || '>' || coalesce(to_doc, '-') || ':' \
+                 || coalesce(to_id, from_id) || ':' || diff_type \
+                 FROM dolt_diff_g('{before}', 'HEAD')"
+            ),
+        )
+        .await;
+        assert_eq!(
+            rows,
+            vec!["->d2:b:added", "d1>-:b:removed", "d1>d1:a:modified"]
+        );
     }
 }
 
@@ -783,7 +1008,7 @@ mod revert {
         assert_eq!(texts(&mut c, "SELECT id FROM t").await, ["a", "b", "d"]);
         assert_eq!(
             text(&mut c, "SELECT message FROM dolt_log() LIMIT 1").await,
-            Some("Revert \"add c\"".to_string())
+            Some(format!("Revert \"add c\"\n\nThis reverts commit {add_c}."))
         );
         assert_eq!(
             texts(&mut c, "SELECT table_name FROM dolt_status").await,
@@ -855,6 +1080,7 @@ mod revert {
 mod drafts {
     use super::*;
 
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     /// `p(id TEXT PRIMARY KEY, name TEXT, note TEXT)` holding Riker and
     /// Worf, committed, with a branch `draft` cut there:
     /// `(store, hash of the cut)`.
@@ -956,9 +1182,11 @@ mod drafts {
         let (s, cut) = store_with_draft().await;
         let mut d = on_draft(&s).await;
         ok(&mut d, "UPDATE p SET name = 'Will Riker' WHERE id = 'r'").await;
-        let rows: Vec<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT from_name, to_name, diff_type FROM dolt_diff_p('{cut}', 'WORKING')"
-        )))
+        let rows: Vec<(String, String, String)> = Sql::dynamic(
+            test_sql_id!(),
+            format!("SELECT from_name, to_name, diff_type FROM dolt_diff_p('{cut}', 'WORKING')"),
+        )
+        .query_as()
         .fetch_all(&mut d)
         .await
         .unwrap();
@@ -1016,7 +1244,8 @@ mod drafts {
         both_edit_riker(&s, "note", "first officer").await;
         let mut m = s.rw().await;
         ok(&mut m, "SELECT dolt_merge('draft')").await;
-        let row: (String, String) = sqlx::query_as("SELECT name, note FROM p WHERE id = 'r'")
+        let row: (String, String) = test_sql!("SELECT name, note FROM p WHERE id = 'r'")
+            .query_as()
             .fetch_one(&mut m)
             .await
             .unwrap();
@@ -1038,6 +1267,28 @@ mod drafts {
         assert_eq!(name_of(&mut m, "r").await.as_deref(), Some("Number One"));
     }
 
+    /// Why a draft's save ends its transaction with `COMMIT` itself.
+    #[tokio::test]
+    async fn dolt_commit_inside_begin_leaves_the_transaction_open() {
+        let (s, _) = store_with_draft().await;
+        let mut m = s.rw().await;
+        ok(&mut m, "BEGIN").await;
+        ok(&mut m, "UPDATE p SET note = 'kept' WHERE id = 'r'").await;
+        let saved = commit(&mut m, "kept").await;
+        ok(&mut m, "BEGIN").await;
+        ok(&mut m, "UPDATE p SET note = 'undone' WHERE id = 'r'").await;
+        ok(&mut m, "ROLLBACK").await;
+        err_contains(exec(&mut m, "ROLLBACK").await, "no transaction is active");
+
+        assert_eq!(
+            text(&mut m, "SELECT note FROM p WHERE id = 'r'")
+                .await
+                .as_deref(),
+            Some("kept")
+        );
+        assert_eq!(head(&mut m).await, saved);
+    }
+
     #[tokio::test]
     async fn inside_a_transaction_a_conflict_resolves_as_theirs_and_commits() {
         let (s, _) = store_with_draft().await;
@@ -1049,7 +1300,8 @@ mod drafts {
             "Merge has 1 conflict(s)",
         );
         let sides: (String, String, String) =
-            sqlx::query_as("SELECT base_name, our_name, their_name FROM dolt_conflicts_p")
+            test_sql!("SELECT base_name, our_name, their_name FROM dolt_conflicts_p")
+                .query_as()
                 .fetch_one(&mut m)
                 .await
                 .unwrap();
@@ -1060,7 +1312,7 @@ mod drafts {
         ok(&mut m, "SELECT dolt_conflicts_resolve('--theirs', 'p')").await;
         assert_eq!(int(&mut m, "SELECT COUNT(*) FROM dolt_conflicts").await, 0);
         commit(&mut m, "save").await;
-        err_contains(exec(&mut m, "COMMIT").await, "no transaction is active");
+        ok(&mut m, "COMMIT").await;
 
         assert_eq!(name_of(&mut m, "r").await.as_deref(), Some("Will Riker"));
         assert_eq!(parents_of_head(&mut m).await, 2, "a merge commit");
@@ -1087,9 +1339,12 @@ mod drafts {
             Some(main_before)
         );
         assert_eq!(
-            texts(&mut m, "SELECT message FROM dolt_log()").await,
+            texts(
+                &mut m,
+                "SELECT message FROM dolt_log() WHERE message NOT LIKE 'Initialize data repository%'"
+            )
+            .await,
             [
-                "Initialize data repository",
                 "Merge branch 'draft' into main",
                 "base",
                 "edit on main"
@@ -1107,7 +1362,8 @@ mod drafts {
             ok(&mut m, &format!("SELECT dolt_merge({how})")).await;
             let save = head(&mut m).await;
             ok(&mut m, &format!("SELECT dolt_revert('{save}')")).await;
-            let row: (String, String) = sqlx::query_as("SELECT name, note FROM p WHERE id = 'r'")
+            let row: (String, String) = test_sql!("SELECT name, note FROM p WHERE id = 'r'")
+                .query_as()
                 .fetch_one(&mut m)
                 .await
                 .unwrap();
@@ -1121,7 +1377,6 @@ mod drafts {
         let mut d = on_draft(&s).await;
         ok(&mut d, "UPDATE p SET name = 'Will Riker' WHERE id = 'r'").await;
         commit(&mut d, "rename").await;
-        ok(&mut d, "UPDATE p SET note = 'dirty' WHERE id = 'r'").await;
         d.close().await.unwrap();
 
         let mut m = s.rw().await;
@@ -1129,6 +1384,12 @@ mod drafts {
             exec(&mut m, "SELECT dolt_branch('-d', 'draft')").await,
             "branch is not fully merged",
         );
+        m.close().await.unwrap();
+        let mut d = on_draft(&s).await;
+        ok(&mut d, "UPDATE p SET note = 'dirty' WHERE id = 'r'").await;
+        d.close().await.unwrap();
+
+        let mut m = s.rw().await;
         ok(&mut m, "SELECT dolt_branch('-D', 'draft')").await;
         assert_eq!(
             texts(&mut m, "SELECT name FROM dolt_branches").await,
@@ -1154,7 +1415,7 @@ mod drafts {
         let mut m = s.rw().await;
         ok(&mut m, "SELECT dolt_branch('-d', 'draft')").await;
         assert_eq!(
-            texts(&mut m, "SELECT name FROM dolt_branches").await,
+            texts(&mut m, "SELECT name FROM dolt_branches ORDER BY name").await,
             ["main"]
         );
     }
@@ -1176,7 +1437,8 @@ mod drafts {
     }
 
     async fn riker(c: &mut SqliteConnection) -> (String, String) {
-        sqlx::query_as("SELECT name, note FROM p WHERE id = 'r'")
+        test_sql!("SELECT name, note FROM p WHERE id = 'r'")
+            .query_as()
             .fetch_one(c)
             .await
             .unwrap()
@@ -1212,10 +1474,11 @@ mod drafts {
             riker(&mut m).await,
             ("Number One".into(), "first officer".into())
         );
-        let sides: (String, String, String, String, String, String) = sqlx::query_as(
+        let sides: (String, String, String, String, String, String) = test_sql!(
             "SELECT base_name, base_note, our_name, our_note, their_name, their_note
-               FROM dolt_conflicts_p",
+               FROM dolt_conflicts_p"
         )
+        .query_as()
         .fetch_one(&mut m)
         .await
         .unwrap();
@@ -1278,7 +1541,8 @@ mod drafts {
         ok(&mut d, "UPDATE p SET note = 'dirty' WHERE id = 'w'").await;
 
         let at_main: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, note FROM dolt_at_p('main') ORDER BY id")
+            test_sql!("SELECT id, note FROM dolt_at_p('main') ORDER BY id")
+                .query_as()
                 .fetch_all(&mut d)
                 .await
                 .unwrap();
@@ -1293,16 +1557,20 @@ mod drafts {
             text(&mut d, "SELECT dolt_merge_base('draft', 'main')").await,
             Some(cut.clone())
         );
-        let theirs: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT to_id, to_note FROM dolt_diff_p('{cut}', 'main')"
-        )))
+        let theirs: Vec<(String, String)> = Sql::dynamic(
+            test_sql_id!(),
+            format!("SELECT to_id, to_note FROM dolt_diff_p('{cut}', 'main')"),
+        )
+        .query_as()
         .fetch_all(&mut d)
         .await
         .unwrap();
         assert_eq!(theirs, [("r".to_string(), "first officer".to_string())]);
-        let mine: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT to_id, to_name FROM dolt_diff_p('{cut}', 'WORKING') ORDER BY to_id"
-        )))
+        let mine: Vec<(String, String)> = Sql::dynamic(
+            test_sql_id!(),
+            format!("SELECT to_id, to_name FROM dolt_diff_p('{cut}', 'WORKING') ORDER BY to_id"),
+        )
+        .query_as()
         .fetch_all(&mut d)
         .await
         .unwrap();
@@ -1393,6 +1661,7 @@ mod drafts {
 mod plans {
     use super::*;
 
+    use datalib_sql::test_sql;
     #[tokio::test]
     async fn dolt_at_seeks_the_key_and_ignores_secondary_indexes() {
         let (s, _) = store_with_rows().await;
@@ -1453,11 +1722,242 @@ mod plans {
         assert!(!(a == 1 && b == 2), "rowids count up again: {a}, {b}");
     }
 
+    /// A table keyed `(doc, id)`, with a unique index on `id`, as a render
+    /// store's rows would be keyed by their document: reading and deleting
+    /// one document's rows search the key, and the render's upsert on `id`
+    /// with its "same document" guard writes nothing for an `id` another
+    /// document holds — which is how the render tells a moved row — while
+    /// an upsert that sets `doc` moves the row.
+    #[tokio::test]
+    async fn a_document_keyed_table_searches_its_key_and_upserts_on_a_unique_index() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        ok(
+            &mut w,
+            "CREATE TABLE g (doc TEXT NOT NULL, id TEXT NOT NULL, v TEXT, \
+             PRIMARY KEY (doc, id))",
+        )
+        .await;
+        ok(&mut w, "CREATE UNIQUE INDEX g_by_id ON g (id)").await;
+        ok(
+            &mut w,
+            "INSERT INTO g VALUES ('d1', 'a', 'x'), ('d1', 'b', 'y')",
+        )
+        .await;
+        for sql in [
+            "SELECT v FROM g WHERE doc = 'd1' ORDER BY id",
+            "DELETE FROM g WHERE doc = 'd1' AND id NOT IN ('a')",
+        ] {
+            let p = plan(&mut w, sql).await;
+            assert!(
+                p.contains("SEARCH g") && p.contains("sqlite_autoindex_g_1 (doc=?)"),
+                "{sql}: {p}"
+            );
+        }
+        let guarded = test_sql!(
+            "INSERT INTO g VALUES ('d2', 'a', 'z') ON CONFLICT (id) \
+                       DO UPDATE SET v = excluded.v WHERE g.doc IS excluded.doc"
+        );
+        let written = guarded
+            .query()
+            .execute(&mut w)
+            .await
+            .expect("guarded upsert")
+            .rows_affected();
+        assert_eq!(written, 0, "the guard let another document's id through");
+        assert_eq!(
+            texts(&mut w, "SELECT doc || id || v FROM g").await,
+            vec!["d1ax", "d1by"]
+        );
+        ok(
+            &mut w,
+            "INSERT INTO g VALUES ('d2', 'a', 'w') ON CONFLICT (id) \
+             DO UPDATE SET doc = excluded.doc, v = excluded.v",
+        )
+        .await;
+        assert_eq!(
+            texts(&mut w, "SELECT doc || id || v FROM g").await,
+            vec!["d1by", "d2aw"]
+        );
+    }
+
+    /// The distinct values of a field in a JSONB payload, listed through
+    /// an expression index made after the rows were written, by a seek past
+    /// the value before: every step reads the index alone, never a
+    /// payload. How ChatGPT's and Claude's renders list the projects their
+    /// conversations are in.
+    #[tokio::test]
+    async fn an_expression_index_lists_a_payload_fields_values_by_seeks() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        ok(&mut w, "CREATE TABLE c (id TEXT PRIMARY KEY, payload BLOB)").await;
+        ok(
+            &mut w,
+            "INSERT INTO c VALUES \
+             ('c1', jsonb('{\"g\": \"g-p-engineering\", \"mapping\": {\"m\": \"long\"}}')), \
+             ('c2', jsonb('{\"g\": \"g-p-engineering\"}')), \
+             ('c3', jsonb('{\"g\": null}')), \
+             ('c4', jsonb('{}')), \
+             ('c5', jsonb('{\"g\": \"g-p-bridge\"}'))",
+        )
+        .await;
+        commit(&mut w, "rows").await;
+        ok(
+            &mut w,
+            "CREATE INDEX c_by_g ON c (json_extract(payload, '$.g'))",
+        )
+        .await;
+        commit(&mut w, "index").await;
+        const SEEKS: &str = "WITH RECURSIVE v(g) AS ( \
+               SELECT min(json_extract(payload, '$.g')) FROM c INDEXED BY c_by_g \
+               UNION ALL \
+               SELECT (SELECT min(json_extract(payload, '$.g')) FROM c INDEXED BY c_by_g \
+                        WHERE json_extract(payload, '$.g') > v.g) \
+                 FROM v WHERE v.g IS NOT NULL) \
+             SELECT g FROM v WHERE g IS NOT NULL";
+        assert_eq!(
+            texts(&mut w, SEEKS).await,
+            vec!["g-p-bridge", "g-p-engineering"]
+        );
+        let p = plan(&mut w, SEEKS).await;
+        let reads_of_c: Vec<&str> = p
+            .split(" | ")
+            .filter(|step| step.starts_with("SCAN c") || step.starts_with("SEARCH c"))
+            .collect();
+        assert_eq!(
+            reads_of_c,
+            [
+                "SEARCH c USING COVERING INDEX c_by_g",
+                "SEARCH c USING COVERING INDEX c_by_g (<expr>>?)"
+            ],
+            "the first value and each seek past one read the index alone: {p}"
+        );
+    }
+
     #[tokio::test]
     async fn dbstat_is_not_supported() {
         let (s, _) = store_with_rows().await;
         let mut r = s.ro().await;
         err_contains(exec(&mut r, "SELECT * FROM dbstat").await, "not supported");
+    }
+}
+
+// ── What a write costs ──────────────────────────────────────────────
+
+mod write_cost {
+    use super::*;
+
+    /// Bytes the file grew by when one commit changed `changed` rows' small
+    /// `mark` column, in a table of `rows` rows whose other column holds
+    /// `payload` bytes each, or no other column when `payload` is 0.
+    async fn growth(rows: i64, payload: i64, changed: i64) -> u64 {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        let ddl = if payload == 0 {
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, mark INTEGER)".to_string()
+        } else {
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, payload TEXT, mark INTEGER)".to_string()
+        };
+        ok(&mut w, &ddl).await;
+        let fill = if payload == 0 {
+            format!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows}) \
+                 INSERT INTO t SELECT i, 0 FROM n"
+            )
+        } else {
+            format!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {rows}) \
+                 INSERT INTO t SELECT i, hex(randomblob({})), 0 FROM n",
+                payload / 2
+            )
+        };
+        ok(&mut w, &fill).await;
+        commit(&mut w, "fill").await;
+        let before = s.size();
+        // Spread across the table, as read marks on many channels are.
+        let step = (rows / changed).max(1);
+        ok(
+            &mut w,
+            &format!(
+                "UPDATE t SET mark = mark + 1 WHERE id % {step} = 0 AND id <= {}",
+                step * changed
+            ),
+        )
+        .await;
+        commit(&mut w, "mark").await;
+        s.size() - before
+    }
+
+    /// A row is stored whole: changing one small column of a wide row
+    /// rewrites the row, so a value that changes often and alone (a read
+    /// mark) costs far less in a narrow table of its own than as a column
+    /// beside a large payload.
+    #[tokio::test]
+    async fn a_small_column_change_rewrites_its_whole_row() {
+        let one_wide = growth(400, 4_000, 1).await;
+        assert!(
+            one_wide >= 4_000,
+            "one mark on a 4 KB row grew the file by only {one_wide} bytes"
+        );
+        let many_wide = growth(400, 1_000, 50).await;
+        let many_narrow = growth(400, 0, 50).await;
+        assert!(
+            many_narrow * 10 < many_wide,
+            "50 marks: {many_narrow} bytes in a narrow table, {many_wide} beside 1 KB payloads"
+        );
+    }
+
+    /// Bytes the file grew by when one commit rewrote every row of 40 of
+    /// 1,000 documents of 8 rows each, the documents' rows spread through
+    /// the id order as messages of threads that interleave in time are.
+    async fn rewrite_documents(ddl: &[&str]) -> u64 {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        for stmt in ddl {
+            ok(&mut w, stmt).await;
+        }
+        ok(
+            &mut w,
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 7999) \
+             INSERT INTO g (id, doc, v) \
+             SELECT printf('%08d', i), printf('d%04d', i % 1000), hex(randomblob(100)) FROM n",
+        )
+        .await;
+        commit(&mut w, "fill").await;
+        let before = s.size();
+        ok(
+            &mut w,
+            "UPDATE g SET v = hex(randomblob(100)) WHERE doc IN \
+             (SELECT printf('d%04d', i * 25) FROM \
+              (WITH RECURSIVE k(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i < 39) \
+               SELECT i FROM k))",
+        )
+        .await;
+        commit(&mut w, "rewrite 40 documents").await;
+        s.size() - before
+    }
+
+    /// The tree is sorted by the whole primary key, a text composite one
+    /// included: with the document leading the key, one document's rows
+    /// sit in one or two leaves, so rewriting a document writes a few
+    /// pages instead of one per row. 3,148 rows of a 320k-row table cost
+    /// 756 bytes a row keyed `(doc, id)` and 4,771 keyed by `id` (0.51.13).
+    #[tokio::test]
+    async fn rows_keyed_by_their_document_sit_together() {
+        let by_row = rewrite_documents(&[
+            "CREATE TABLE g (id TEXT PRIMARY KEY, doc TEXT NOT NULL, v TEXT)",
+            "CREATE INDEX g_by_doc ON g (doc)",
+        ])
+        .await;
+        let by_document = rewrite_documents(&[
+            "CREATE TABLE g (doc TEXT NOT NULL, id TEXT NOT NULL, v TEXT, PRIMARY KEY (doc, id))",
+            "CREATE UNIQUE INDEX g_by_id ON g (id)",
+        ])
+        .await;
+        assert!(
+            by_document * 3 < by_row,
+            "rewriting 40 documents: {by_document} bytes keyed by document, {by_row} keyed by row"
+        );
     }
 }
 
@@ -1511,6 +2011,50 @@ mod gc {
         );
     }
 
+    const MIB: u64 = 1024 * 1024;
+
+    /// Small commits, each in a transaction of its own: what a writer that
+    /// creates a store's schema and bookkeeping does.
+    async fn small_commits(w: &mut SqliteConnection, n: usize) {
+        ok(w, "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)").await;
+        for i in 0..n {
+            ok(w, &format!("INSERT INTO t VALUES ({i}, 'row {i}')")).await;
+            commit(w, &format!("small {i}")).await;
+        }
+    }
+
+    /// A store that reads far larger than it holds: the Size column and a
+    /// test that compared two sizes of one store both met it.
+    #[tokio::test]
+    async fn small_commits_zero_fill_a_mebibyte_that_a_close_gives_back() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        small_commits(&mut w, 4).await;
+        let open = s.size();
+        assert!(open > MIB, "four small commits left {open} bytes");
+        w.close().await.expect("close");
+        let closed = s.size();
+        assert!(
+            closed < open - MIB / 2,
+            "the close kept the zeros: {open} bytes, then {closed}"
+        );
+
+        let mut w = s.rw().await;
+        ok(&mut w, "INSERT INTO t VALUES (100, 'one more')").await;
+        commit(&mut w, "one more").await;
+        assert!(
+            s.size() > MIB,
+            "a reopened store's next small commit did not zero-fill: {} bytes",
+            s.size()
+        );
+        w.close().await.expect("close");
+        assert!(
+            s.size() < MIB / 2,
+            "the second close kept {} bytes",
+            s.size()
+        );
+    }
+
     #[tokio::test]
     async fn gc_may_run_before_the_commit() {
         let s = Store::new();
@@ -1539,7 +2083,7 @@ mod trees {
     async fn first_commit(c: &mut SqliteConnection) -> String {
         text(
             c,
-            "SELECT commit_hash FROM dolt_log WHERE message = 'Initialize data repository'",
+            "SELECT commit_hash FROM dolt_log WHERE message LIKE 'Initialize data repository%'",
         )
         .await
         .expect("the store's first commit")
@@ -1689,7 +2233,8 @@ mod trees {
 
     /// A detached reader holds its commit against nothing: a fold and gc
     /// in another process that drop the commit leave the reader on a store
-    /// that no longer has it, and its next read of history is "malformed".
+    /// that no longer has it, and its next read of history says the
+    /// revision "is no longer available".
     /// A tag on the commit keeps it whole. The fold runs in the `doltlite`
     /// shell, a second process, as a real one would.
     #[tokio::test]
@@ -1719,7 +2264,7 @@ mod trees {
             if tagged {
                 assert_eq!(read, Ok(()), "tagged");
             } else {
-                err_contains(read, "malformed");
+                err_contains(read, "is no longer available");
             }
         }
     }
@@ -1786,7 +2331,8 @@ mod trees {
     /// Doltlite has no verb that drops history: no `dolt_squash_history`
     /// (Dolt, a separate project, has one), no orphan branch, and
     /// `dolt_gc` takes no options.
-    /// A fold is the whole kit; this fails when that changes.
+    /// A fold is the only way to drop history; this fails when that
+    /// changes.
     #[tokio::test]
     async fn there_is_no_verb_that_drops_history() {
         let (s, _) = store_with_rows().await;
@@ -1820,11 +2366,11 @@ mod fts5 {
         let mut c = s.rw().await;
         ok(
             &mut c,
-            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, markdown_uuid TEXT, \
+            "CREATE TABLE terms (term_id INTEGER PRIMARY KEY, document_uuid TEXT, \
              uuid TEXT, kind TEXT, value TEXT)",
         )
         .await;
-        ok(&mut c, "CREATE INDEX terms_by_md ON terms (markdown_uuid)").await;
+        ok(&mut c, "CREATE INDEX terms_by_md ON terms (document_uuid)").await;
         ok(
             &mut c,
             "CREATE VIRTUAL TABLE terms_fts USING fts5(value, content='', \
@@ -1864,7 +2410,7 @@ mod fts5 {
             "d1",
             "r1",
             "id",
-            "00000000-0000-8b8a-896d-63addc7b31ad",
+            "00000000-0000-8bad-8eef-0000bead0002",
         )
         .await;
         add(&mut c, 2, "d1", "r1", "from", "email:ann@example.com").await;
@@ -1882,7 +2428,7 @@ mod fts5 {
             ["r1:from", "r2:to"]
         );
         assert_eq!(
-            matching(&mut c, "\"00000000-0000-8b8a-896d-63addc7b31ad\"").await,
+            matching(&mut c, "\"00000000-0000-8bad-8eef-0000bead0002\"").await,
             ["r1:id"]
         );
         assert_eq!(matching(&mut c, "\"00000000\"").await, Vec::<String>::new());
@@ -1910,15 +2456,15 @@ mod fts5 {
     }
 
     /// Replacing a document's terms: its `term_id`s come from the plain
-    /// table's index, and the FTS5 index forgets each one by rowid.
+    /// table's index, and the FTS5 index deletes each one by rowid.
     #[tokio::test]
-    async fn a_contentless_delete_index_forgets_a_documents_terms_by_rowid() {
+    async fn a_contentless_delete_index_deletes_a_documents_terms_by_rowid() {
         let (_s, mut c) = two_documents().await;
         ok(
             &mut c,
             "DELETE FROM terms_fts WHERE rowid IN \
-             (SELECT term_id FROM terms WHERE markdown_uuid = 'd1'); \
-             DELETE FROM terms WHERE markdown_uuid = 'd1'",
+             (SELECT term_id FROM terms WHERE document_uuid = 'd1'); \
+             DELETE FROM terms WHERE document_uuid = 'd1'",
         )
         .await;
         assert_eq!(
@@ -1936,13 +2482,13 @@ mod fts5 {
         let (_s, mut c) = two_documents().await;
         ok(
             &mut c,
-            "INSERT INTO terms (term_id, markdown_uuid) VALUES (NULL, 'd3')",
+            "INSERT INTO terms (term_id, document_uuid) VALUES (NULL, 'd3')",
         )
         .await;
         assert_eq!(
             int(
                 &mut c,
-                "SELECT term_id FROM terms WHERE markdown_uuid = 'd3'"
+                "SELECT term_id FROM terms WHERE document_uuid = 'd3'"
             )
             .await,
             6
@@ -2022,12 +2568,12 @@ mod fts5 {
         let mut w = s.rw().await;
         ok(
             &mut w,
-            "CREATE TABLE grid_rows (uuid TEXT PRIMARY KEY, touched TEXT); \
-             INSERT INTO grid_rows VALUES ('r1', '2026-01-02'), ('r2', '2026-01-01')",
+            "CREATE TABLE datalib_nodes (uuid TEXT PRIMARY KEY, touched TEXT); \
+             INSERT INTO datalib_nodes VALUES ('r1', '2026-01-02'), ('r2', '2026-01-01')",
         )
         .await;
         let first = commit(&mut w, "rows").await;
-        ok(&mut w, "DELETE FROM grid_rows WHERE uuid = 'r1'").await;
+        ok(&mut w, "DELETE FROM datalib_nodes WHERE uuid = 'r1'").await;
         commit(&mut w, "r1 gone").await;
 
         let mut d = connect(&s.at(&first), true, Duration::from_secs(5)).await;
@@ -2040,7 +2586,7 @@ mod fts5 {
         )
         .await;
         let q = "SELECT g.uuid FROM t.terms_fts JOIN t.terms x ON x.term_id = terms_fts.rowid \
-                 JOIN grid_rows g ON g.uuid = x.uuid \
+                 JOIN datalib_nodes g ON g.uuid = x.uuid \
                  WHERE terms_fts MATCH '\"email:ann@example.com\"'";
         assert_eq!(texts(&mut d, q).await, ["r1", "r2"]);
         let p = plan(&mut d, q).await;
@@ -2054,6 +2600,7 @@ mod fts5 {
 mod compat {
     use super::*;
 
+    use datalib_sql::test_sql;
     #[tokio::test]
     async fn the_file_is_chunk_store_format_12() {
         let (s, _) = store_with_rows().await;
@@ -2099,10 +2646,9 @@ mod compat {
     }
 
     /// Doltlite reads a WAL another program wrote: a stock-SQLite file
-    /// in WAL mode, as qmd's index is between checkpoints, reads with the
-    /// rows its `-wal` holds. Without the `-wal` the same file holds only
-    /// what was checkpointed. `scripts/make_doltlite_wal_fixture.py` wrote the
-    /// pair.
+    /// in WAL mode, between checkpoints, reads with the rows its `-wal`
+    /// holds. Without the `-wal` the same file holds only what was
+    /// checkpointed. `scripts/make_doltlite_wal_fixture.py` wrote the pair.
     #[tokio::test]
     async fn a_plain_sqlite_file_in_wal_mode_is_read_with_its_wal() {
         let fixture = |name: &str| {
@@ -2169,12 +2715,12 @@ mod compat {
         assert_eq!(header("delete").await, [1, 1]);
     }
 
-    /// Stock SQLite checkpoints a WAL once a commit leaves it past
-    /// `wal_autocheckpoint` pages (1000). Doltlite never does on a plain
-    /// file, so its `-wal` keeps every page ever written until a
-    /// connection asks; asked, it copies all of them.
+    /// A commit that leaves a plain file's WAL past `wal_autocheckpoint`
+    /// pages (1000) checkpoints it, as stock SQLite does, so an explicit
+    /// checkpoint afterwards finds less than that left. Doltlite 0.51.3
+    /// never did, and a live grid index's `-wal` reached 4 GB.
     #[tokio::test]
-    async fn a_plain_file_in_wal_mode_is_checkpointed_only_when_asked() {
+    async fn a_plain_file_in_wal_mode_checkpoints_by_itself() {
         let s = Store::new();
         let plain = s.path.with_file_name("plain-wal.sqlite");
         let mut c = connect(
@@ -2186,22 +2732,162 @@ mod compat {
         text(&mut c, "PRAGMA journal_mode = wal").await;
         assert_eq!(int(&mut c, "PRAGMA wal_autocheckpoint").await, 1000);
         ok(&mut c, "CREATE TABLE a (b BLOB)").await;
-        for _ in 0..3 {
+        // 300 commits of about 10 pages each: some 3000 pages in all.
+        for _ in 0..300 {
             ok(
                 &mut c,
-                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) \
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10) \
                  INSERT INTO a SELECT randomblob(4000) FROM n",
             )
             .await;
         }
-        let row = sqlx::query_as::<_, (i64, i64, i64)>("PRAGMA wal_checkpoint(PASSIVE)")
+        let row = test_sql!("PRAGMA wal_checkpoint(PASSIVE)")
+            .query_as::<(i64, i64, i64)>()
             .fetch_one(&mut c)
             .await
             .unwrap();
         let (busy, frames, copied) = row;
         assert_eq!(busy, 0);
-        assert!(frames > 2000, "a checkpoint ran by itself: {frames} frames");
+        // At most the threshold and one commit's pages are left uncopied.
+        assert!(
+            frames < 1100,
+            "no checkpoint ran by itself: the WAL holds {frames} frames"
+        );
         assert_eq!(copied, frames);
+    }
+
+    /// The checkpoint happens in the process that commits, so it holds
+    /// while another process has the file open, as the search applet
+    /// holds the grid index's file while a step writes it. The writer is
+    /// the pinned CLI.
+    #[tokio::test]
+    async fn a_plain_wal_file_is_checkpointed_while_another_process_holds_it_open() {
+        let s = Store::new();
+        let plain = s.path.with_file_name("shared.sqlite");
+        let uri = format!("file:{}?doltlite_engine=sqlite", plain.display());
+        let mut c = connect(&uri, false, Duration::from_secs(60)).await;
+        text(&mut c, "PRAGMA journal_mode = wal").await;
+        ok(&mut c, "CREATE TABLE a (b BLOB)").await;
+        assert_eq!(int(&mut c, "SELECT COUNT(*) FROM a").await, 0);
+
+        let script = s.path.with_file_name("writer.sql");
+        let commit =
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10) \
+             INSERT INTO a SELECT randomblob(4000) FROM n;\n";
+        std::fs::write(&script, format!(".timeout 60000\n{}", commit.repeat(300))).unwrap();
+        let out = Command::new(cli())
+            .arg(&uri)
+            .stdin(std::fs::File::open(&script).unwrap())
+            .output()
+            .expect("run the CLI");
+        assert!(out.status.success(), "{out:?}");
+
+        assert_eq!(int(&mut c, "SELECT COUNT(*) FROM a").await, 3000);
+        let (busy, frames, _) = test_sql!("PRAGMA wal_checkpoint(PASSIVE)")
+            .query_as::<(i64, i64, i64)>()
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+        assert_eq!(busy, 0);
+        assert!(
+            frames < 1100,
+            "the other process's commits were never checkpointed: {frames} frames"
+        );
+    }
+
+    /// A checkpoint lets the WAL start over but leaves the `-wal` file at
+    /// its largest, which one large transaction sets; `journal_size_limit`
+    /// cuts the file back at the first write after the checkpoint. The
+    /// grid index loads a whole source in one transaction, so without the
+    /// limit its `-wal` keeps the largest load's size on disk.
+    #[tokio::test]
+    async fn journal_size_limit_cuts_a_plain_wal_file_back() {
+        const LIMIT: u64 = 1 << 20;
+        for limit in [None, Some(LIMIT)] {
+            let s = Store::new();
+            let plain = s.path.with_file_name("sized.sqlite");
+            let mut c = connect(
+                &format!("file:{}?doltlite_engine=sqlite", plain.display()),
+                false,
+                Duration::from_secs(5),
+            )
+            .await;
+            text(&mut c, "PRAGMA journal_mode = wal").await;
+            if let Some(limit) = limit {
+                int(&mut c, &format!("PRAGMA journal_size_limit = {limit}")).await;
+            }
+            ok(&mut c, "CREATE TABLE a (b BLOB)").await;
+            // About 20 MB in one transaction, then one small write.
+            ok(
+                &mut c,
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
+                 INSERT INTO a SELECT randomblob(4000) FROM n",
+            )
+            .await;
+            ok(&mut c, "INSERT INTO a VALUES (x'00')").await;
+            let wal = std::fs::metadata(plain.with_file_name("sized.sqlite-wal"))
+                .unwrap()
+                .len();
+            match limit {
+                None => assert!(wal > 16 << 20, "the -wal shrank by itself: {wal} bytes"),
+                Some(limit) => assert!(wal <= limit, "the -wal was not cut back: {wal} bytes"),
+            }
+        }
+    }
+
+    /// A writer waiting on a plain WAL file gets in between another
+    /// process's transactions, as with stock SQLite. Doltlite 0.51.3 kept
+    /// it waiting until the other writer had run every transaction it
+    /// had, so the grid index's step could not open its file while a
+    /// `keyword_index` ran for minutes. The other process is the pinned
+    /// CLI; what is checked is how many of its transactions had committed
+    /// when this one got in, never how long it waited.
+    #[tokio::test]
+    async fn a_waiting_writer_gets_in_between_another_processs_transactions() {
+        const ROUNDS: i64 = 60;
+        let s = Store::new();
+        let plain = s.path.with_file_name("shared.sqlite");
+        let uri = format!("file:{}?doltlite_engine=sqlite", plain.display());
+        let mut c = connect(&uri, false, Duration::from_secs(60)).await;
+        text(&mut c, "PRAGMA journal_mode = wal").await;
+        ok(&mut c, "CREATE TABLE rounds (n INTEGER)").await;
+        ok(&mut c, "CREATE TABLE pad (b BLOB)").await;
+        ok(&mut c, "CREATE TABLE waiter (rounds_before INTEGER)").await;
+
+        let script = s.path.with_file_name("writer.sql");
+        let mut sql = String::from(".timeout 60000\n");
+        for n in 1..=ROUNDS {
+            sql.push_str(&format!(
+                "BEGIN IMMEDIATE; INSERT INTO rounds VALUES ({n}); \
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) \
+                 INSERT INTO pad SELECT randomblob(100) FROM n; COMMIT;\n"
+            ));
+        }
+        std::fs::write(&script, sql).unwrap();
+        let mut writer = Command::new(cli())
+            .arg(&uri)
+            .stdin(std::fs::File::open(&script).unwrap())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("start the CLI");
+
+        // Wait until the other writer is mid-stream.
+        while int(&mut c, "SELECT COUNT(*) FROM rounds").await < 2 {
+            if let Some(status) = writer.try_wait().unwrap() {
+                panic!("the CLI writer stopped before its second round: {status}");
+            }
+            tokio::task::yield_now().await;
+        }
+        ok(&mut c, "BEGIN IMMEDIATE").await;
+        ok(&mut c, "INSERT INTO waiter SELECT COUNT(*) FROM rounds").await;
+        ok(&mut c, "COMMIT").await;
+        assert!(writer.wait().unwrap().success(), "the CLI writer failed");
+
+        let before = int(&mut c, "SELECT rounds_before FROM waiter").await;
+        assert!(
+            before < ROUNDS,
+            "the waiting writer got in only after all {ROUNDS} of the other's transactions"
+        );
     }
 
     #[tokio::test]
@@ -2238,9 +2924,11 @@ mod compat {
     async fn a_new_file_starts_with_one_commit() {
         let s = Store::new();
         let mut w = s.rw().await;
-        assert_eq!(
-            texts(&mut w, "SELECT message FROM dolt_log()").await,
-            vec!["Initialize data repository"]
+        let messages = texts(&mut w, "SELECT message FROM dolt_log()").await;
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(
+            messages[0].starts_with("Initialize data repository ("),
+            "{messages:?}"
         );
     }
 
@@ -2271,10 +2959,10 @@ mod compat {
         );
     }
 
-    /// Why `doltlite_raw` skips the reset when the store has only its
+    /// Why `doltlite_raw` runs the reset even when the store has only its
     /// initialization commit.
     #[tokio::test]
-    async fn a_hard_reset_at_the_first_commit_breaks_the_clean_after_it() {
+    async fn a_hard_reset_at_the_first_commit_leaves_the_clean_after_it_working() {
         let s = Store::new();
         let mut w = s.rw().await;
         ok(
@@ -2284,7 +2972,15 @@ mod compat {
         .await;
         ok(&mut w, "INSERT INTO a (v) VALUES ('x')").await;
         ok(&mut w, "SELECT dolt_reset('--hard')").await;
-        err_contains(exec(&mut w, "SELECT dolt_clean()").await, "sqlite_sequence");
+        ok(&mut w, "SELECT dolt_clean()").await;
+        assert_eq!(
+            texts(
+                &mut w,
+                "SELECT table_name || ': ' || status FROM dolt_status"
+            )
+            .await,
+            Vec::<String>::new()
+        );
     }
 
     /// sqlx's `try_get` skips its type check for a NULL, and its SQLite
@@ -2301,7 +2997,8 @@ mod compat {
         )
         .await;
         ok(&mut w, "INSERT INTO t VALUES (1, NULL, NULL), (2, '', 0)").await;
-        let rows = sqlx::query("SELECT s, n FROM t ORDER BY k")
+        let rows = test_sql!("SELECT s, n FROM t ORDER BY k")
+            .query()
             .fetch_all(&mut w)
             .await
             .unwrap();

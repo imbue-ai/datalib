@@ -14,7 +14,8 @@
 //! diff between two commits of a store. [`drain`] fetches what is owed,
 //! a batch per request and as many requests at once as the provider
 //! allows, writes what came back a flush at a time in one transaction
-//! each, and records what did not come. A provider is what it lists,
+//! each (or into the caller's [`Batch`], [`drain_into`]), and records
+//! what did not come. A provider is what it lists,
 //! how it fetches a batch, and how it stores one ([`Fetcher`]); how a
 //! stop, a failure, a skip or a give-up is handled is here, once.
 
@@ -25,9 +26,10 @@ use async_trait::async_trait;
 use futures::stream::{FuturesUnordered, StreamExt};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
-use datalib_etl::raw_store::Sealer;
+use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl::stop::StopFlag;
+use datalib_sql::{sql_id, Sql};
 
 /// A record upstream lists, at the version it lists it at. `None` is a
 /// listing with no version: the record only has to have been fetched.
@@ -44,6 +46,31 @@ impl Listed {
             version: version.map(Into::into),
         }
     }
+}
+
+/// The DDL of a listing a provider keeps, `listed_<things>`: a row per
+/// record upstream named, with the columns of a [`Listed`], then any a
+/// fetch needs to find the record (DAV's collection and href). Every
+/// kept listing is made here; `tests/fixtures/check_store_shapes.py`
+/// refuses one that is not this shape.
+#[macro_export]
+macro_rules! listing_ddl {
+    ($table:literal) => {
+        concat!(
+            "CREATE TABLE IF NOT EXISTS ",
+            $table,
+            " (id TEXT PRIMARY KEY, version TEXT NULL)"
+        )
+    };
+    ($table:literal, $columns:literal) => {
+        concat!(
+            "CREATE TABLE IF NOT EXISTS ",
+            $table,
+            " (id TEXT PRIMARY KEY, version TEXT NULL, ",
+            $columns,
+            ")"
+        )
+    };
 }
 
 /// What `table`'s sidecar says of a record: whether a fetch of it ever
@@ -66,7 +93,17 @@ impl Held {
 /// Of `listed`, the records `table` does not hold at that version.
 /// Order is the listing's.
 pub async fn owed(pool: &SqlitePool, table: &str, listed: Vec<Listed>) -> Result<Vec<Listed>> {
-    let held = held_versions(pool, table, listed.iter().map(|l| l.key.as_str())).await?;
+    let mut conn = pool.acquire().await.context("reach the store")?;
+    owed_in(&mut conn, table, listed).await
+}
+
+/// [`owed`] on a connection, an open transaction's included.
+pub async fn owed_in(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    listed: Vec<Listed>,
+) -> Result<Vec<Listed>> {
+    let held = held_versions_in(conn, table, listed.iter().map(|l| l.key.as_str())).await?;
     Ok(listed
         .into_iter()
         .filter(|l| !held.get(&l.key).is_some_and(|h| h.satisfies(&l.version)))
@@ -89,30 +126,24 @@ pub async fn held_versions_in<'k>(
     table: &str,
     keys: impl IntoIterator<Item = &'k str>,
 ) -> Result<HashMap<String, Held>> {
-    let keys: Vec<&str> = keys.into_iter().collect();
-    let mut out = HashMap::with_capacity(keys.len());
-    for chunk in keys.chunks(datalib_etl::bulk::SQL_CHUNK) {
-        // Audited: `table` is a provider's `&'static str`; the
-        // placeholders are one `?` per key, every key bound.
-        let sql = format!(
+    let keys = serde_json::to_string(&keys.into_iter().collect::<Vec<_>>())?;
+    // Audited: `table` is a provider's `&'static str`; the keys are bound.
+    let rows = Sql::dynamic(
+        sql_id!("etl.web.owed.list_held_versions_of_keys"),
+        format!(
             "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-             FROM {table}_bookkeeping WHERE id IN ({})",
-            vec!["?"; chunk.len()].join(",")
-        );
-        let mut q = sqlx::query_as::<_, (String, bool, Option<String>)>(sqlx::AssertSqlSafe(sql));
-        for key in chunk {
-            q = q.bind(*key);
-        }
-        let rows = q
-            .fetch_all(&mut *conn)
-            .await
-            .with_context(|| format!("read what {table} holds"))?;
-        out.extend(
-            rows.into_iter()
-                .map(|(id, fetched, version)| (id, Held { fetched, version })),
-        );
-    }
-    Ok(out)
+             FROM {table}_bookkeeping WHERE id IN (SELECT value FROM json_each(?))"
+        ),
+    )
+    .query_as::<(String, bool, Option<String>)>()
+    .bind(keys)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("read what {table} holds"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, fetched, version)| (id, Held { fetched, version }))
+        .collect())
 }
 
 /// Record that `table`'s content for `key` now satisfies `version`: in
@@ -123,8 +154,9 @@ pub async fn hold(
     table: &str,
     key: &str,
     version: Option<&str>,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    datalib_etl::doltlite_raw::record_object_attempt(tx, table, key, None).await?;
+    datalib_etl::doltlite_raw::record_object_attempt(tx, table, key, None, now).await?;
     set_held_version(tx, table, key, version).await
 }
 
@@ -138,8 +170,11 @@ pub async fn set_held_version(
     version: Option<&str>,
 ) -> Result<()> {
     // Audited: `table` is a provider's `&'static str`; values bound.
-    let sql = format!("UPDATE {table}_bookkeeping SET held_version = ? WHERE id = ?");
-    sqlx::query(sqlx::AssertSqlSafe(sql))
+    let sql = Sql::dynamic(
+        sql_id!("etl.web.owed.update_held_version"),
+        format!("UPDATE {table}_bookkeeping SET held_version = ? WHERE id = ?"),
+    );
+    sql.query()
         .bind(version)
         .bind(key)
         .execute(&mut **tx)
@@ -148,17 +183,21 @@ pub async fn set_held_version(
     Ok(())
 }
 
-/// Upstream no longer has `key`: its sidecar row and its fetch problem
-/// go, in the transaction that removes its content.
-pub async fn forget(tx: &mut Transaction<'_, Sqlite>, table: &str, key: &str) -> Result<()> {
+/// Upstream no longer has `key`: delete its sidecar row and its fetch
+/// problem, in the transaction that removes its content.
+pub async fn delete_gone(tx: &mut Transaction<'_, Sqlite>, table: &str, key: &str) -> Result<()> {
     // Audited: `table` is a provider's `&'static str`; the key is bound.
-    let sql = format!("DELETE FROM {table}_bookkeeping WHERE id = ?");
-    sqlx::query(sqlx::AssertSqlSafe(sql))
+    let sql = Sql::dynamic(
+        sql_id!("etl.web.owed.delete_bookkeeping_of_key"),
+        format!("DELETE FROM {table}_bookkeeping WHERE id = ?"),
+    );
+    sql.query()
         .bind(key)
         .execute(&mut **tx)
         .await
-        .with_context(|| format!("forget {table}={key}"))?;
-    datalib_etl::prune::forget_record_problems_in_tx(tx, table, key).await
+        .with_context(|| format!("delete {table}={key}"))?;
+    datalib_etl::download_problems::delete_record_problems(tx, table, &[key]).await?;
+    Ok(())
 }
 
 /// What one fetch of one owed record came to.
@@ -167,12 +206,13 @@ pub enum Outcome<T> {
     /// Fetched: `store` writes it, and the record is held at the
     /// version it was listed at.
     Got(T),
-    /// Fetched, and part of it cannot be used (a file that will not
-    /// decode, a body cut short): `store` writes what there is, the
-    /// record is held at its version, and the loss is a warning on it
-    /// with the reason it names. It is not asked for again until the
-    /// listing moves.
-    Unusable(T, datalib_problems::Reason, String),
+    /// Fetched, and some or all of it cannot be used: `store` writes
+    /// what there is, the record is held at its version, and each loss
+    /// is a warning on it. The outcome says what the mirror has: the
+    /// record less a part (`nulled`: a body cut short, an image left
+    /// out) or nothing of it (`dropped`: a file that will not decode).
+    /// It is not asked for again until the listing moves.
+    Unusable(T, datalib_problems::Outcome, Vec<datalib_problems::Problem>),
     /// Upstream no longer has it: `store` removes it, and nothing holds
     /// it any more.
     Gone,
@@ -251,7 +291,8 @@ pub struct Loop<'a> {
     pub batch: usize,
     /// Fetches in flight at once.
     pub concurrency: usize,
-    /// Records per transaction. A stop or a give-up writes what was
+    /// Records per write: a transaction each, or into the caller's
+    /// batch ([`drain_into`]). A stop or a give-up writes what was
     /// answered so far whatever the count.
     pub flush: usize,
     /// Bytes of fetched content per transaction, by [`Fetcher::weight`],
@@ -287,6 +328,28 @@ pub async fn drain<T: Send, F: Fetcher<T>>(
     owed: Vec<Listed>,
     f: &F,
 ) -> Result<Drained> {
+    drain_to(l, &mut Sink::Own, owed, f).await
+}
+
+/// [`drain`], each flush written into `writes`, which commits when a
+/// seal is due rather than once a flush. The loop's own pool and sealer
+/// go unused, and `fetch` must not touch the store: the batch holds its
+/// one connection.
+pub async fn drain_into<T: Send, F: Fetcher<T>>(
+    l: &Loop<'_>,
+    writes: &mut Batch<'_>,
+    owed: Vec<Listed>,
+    f: &F,
+) -> Result<Drained> {
+    drain_to(l, &mut Sink::Batch(writes), owed, f).await
+}
+
+async fn drain_to<T: Send, F: Fetcher<T>>(
+    l: &Loop<'_>,
+    sink: &mut Sink<'_, '_>,
+    owed: Vec<Listed>,
+    f: &F,
+) -> Result<Drained> {
     let mut done = Drained::default();
     let total = owed.len();
     let batch = l.batch.max(1);
@@ -313,9 +376,8 @@ pub async fn drain<T: Send, F: Fetcher<T>>(
         let Some((asked, answer)) = in_flight.next().await else {
             break;
         };
-        match answer {
+        match read(l, asked, answer) {
             Ok(answered) => {
-                let answered = with_the_unanswered(asked, answered);
                 if answered.iter().any(|a| a.outcome.is_fruit()) {
                     fruitless = 0;
                 } else {
@@ -324,19 +386,7 @@ pub async fn drain<T: Send, F: Fetcher<T>>(
                 pending_bytes += weigh(f, &answered);
                 pending.extend(answered);
             }
-            Err(_) if l.stop.requested() => {
-                ended = Some(End::Stopped);
-            }
-            Err(BatchError::Batch(e)) => {
-                let said = format!("{e:#}");
-                pending.extend(asked.into_iter().map(|listed| Fetched {
-                    listed,
-                    outcome: Outcome::Failed(said.clone()),
-                }));
-                fruitless += 1;
-            }
-            Err(BatchError::Terminal(e)) => ended = Some(End::Terminal(format!("{e:#}"))),
-            Err(BatchError::Abort(e)) => ended = Some(End::Abort(e)),
+            Err(end) => ended = Some(end),
         }
         if ended.is_none() && l.failures_in_a_row > 0 && fruitless >= l.failures_in_a_row {
             let said = pending
@@ -351,14 +401,14 @@ pub async fn drain<T: Send, F: Fetcher<T>>(
         }
         let heavy = l.flush_bytes > 0 && pending_bytes >= l.flush_bytes;
         if pending.len() >= flush || heavy || ended.is_some() {
-            write(l, f, &mut pending, &mut done).await?;
+            write(l, sink, f, &mut pending, &mut done).await?;
             pending_bytes = 0;
         }
     }
     // Requests still in flight at a stop or an end are dropped
     // unanswered; their records stay owed.
     drop(in_flight);
-    write(l, f, &mut pending, &mut done).await?;
+    write(l, sink, f, &mut pending, &mut done).await?;
     done.left = total - done.got - done.gone - done.failed - done.skipped;
     match ended {
         None | Some(End::Stopped) => {}
@@ -377,6 +427,78 @@ pub async fn drain<T: Send, F: Fetcher<T>>(
     Ok(done)
 }
 
+/// One answer to `asked`, written as [`drain`] writes a flush, for a
+/// provider whose own loop picks what to ask for next from what came
+/// back. Of `l`, only the store, the stop, the problems and the sealer
+/// are read; how many to ask for and when to give up are the caller's.
+pub async fn write_answer<T: Send, F: Fetcher<T>>(
+    l: &Loop<'_>,
+    f: &F,
+    asked: Vec<Listed>,
+    answer: std::result::Result<Vec<Fetched<T>>, BatchError>,
+) -> Result<Drained> {
+    write_answer_to(l, &mut Sink::Own, f, asked, answer).await
+}
+
+/// [`write_answer`] into `writes`, as [`drain_into`] writes a flush.
+pub async fn write_answer_into<T: Send, F: Fetcher<T>>(
+    l: &Loop<'_>,
+    writes: &mut Batch<'_>,
+    f: &F,
+    asked: Vec<Listed>,
+    answer: std::result::Result<Vec<Fetched<T>>, BatchError>,
+) -> Result<Drained> {
+    write_answer_to(l, &mut Sink::Batch(writes), f, asked, answer).await
+}
+
+async fn write_answer_to<T: Send, F: Fetcher<T>>(
+    l: &Loop<'_>,
+    sink: &mut Sink<'_, '_>,
+    f: &F,
+    asked: Vec<Listed>,
+    answer: std::result::Result<Vec<Fetched<T>>, BatchError>,
+) -> Result<Drained> {
+    let total = asked.len();
+    let mut done = Drained::default();
+    match read(l, asked, answer) {
+        Ok(mut answered) => write(l, sink, f, &mut answered, &mut done).await?,
+        Err(End::Stopped | End::GaveUp(_)) => done.left = total,
+        Err(End::Terminal(said)) => {
+            done.left = total;
+            give_up(l, &done, "a failure nothing after it would escape", &said);
+            done.terminal = Some(said);
+        }
+        Err(End::Abort(e)) => return Err(e),
+    }
+    Ok(done)
+}
+
+/// What one answer comes to: a record each, the ones `fetch` said
+/// nothing about and the whole of a failed batch as failed; or how the
+/// loop ends.
+fn read<T>(
+    l: &Loop<'_>,
+    asked: Vec<Listed>,
+    answer: std::result::Result<Vec<Fetched<T>>, BatchError>,
+) -> std::result::Result<Vec<Fetched<T>>, End> {
+    match answer {
+        Ok(answered) => Ok(with_the_unanswered(asked, answered)),
+        Err(_) if l.stop.requested() => Err(End::Stopped),
+        Err(BatchError::Batch(e)) => {
+            let said = format!("{e:#}");
+            Ok(asked
+                .into_iter()
+                .map(|listed| Fetched {
+                    listed,
+                    outcome: Outcome::Failed(said.clone()),
+                })
+                .collect())
+        }
+        Err(BatchError::Terminal(e)) => Err(End::Terminal(format!("{e:#}"))),
+        Err(BatchError::Abort(e)) => Err(End::Abort(e)),
+    }
+}
+
 enum End {
     Stopped,
     GaveUp(String),
@@ -393,8 +515,6 @@ impl<T> Outcome<T> {
     }
 }
 
-/// One transaction for everything answered so far: the provider's
-/// content, then what each record is held at or failed with.
 fn weigh<T: Send, F: Fetcher<T>>(f: &F, answered: &[Fetched<T>]) -> usize {
     answered
         .iter()
@@ -405,8 +525,19 @@ fn weigh<T: Send, F: Fetcher<T>>(f: &F, answered: &[Fetched<T>]) -> usize {
         .sum()
 }
 
+/// Where a flush is written.
+enum Sink<'w, 'b> {
+    /// A transaction of its own, then the loop's sealer.
+    Own,
+    /// The caller's batch, which commits when a seal is due.
+    Batch(&'w mut Batch<'b>),
+}
+
+/// Everything answered so far: the provider's content, then what each
+/// record is held at or failed with, in one transaction.
 async fn write<T: Send, F: Fetcher<T>>(
     l: &Loop<'_>,
+    sink: &mut Sink<'_, '_>,
     f: &F,
     pending: &mut Vec<Fetched<T>>,
     done: &mut Drained,
@@ -415,44 +546,65 @@ async fn write<T: Send, F: Fetcher<T>>(
         return Ok(());
     }
     let answered = std::mem::take(pending);
-    let mut tx = l.pool.begin().await.context("begin a flush")?;
-    f.store(&mut tx, &answered).await?;
-    for a in &answered {
+    let rows = answered.len() as u64;
+    match sink {
+        Sink::Own => {
+            let mut tx = l.pool.begin().await.context("begin a flush")?;
+            write_in(l, &mut tx, f, &answered, done).await?;
+            tx.commit().await.context("commit a flush")?;
+            if let Some(sealer) = l.sealer {
+                sealer.wrote(rows).await;
+            }
+        }
+        Sink::Batch(writes) => {
+            write_in(l, writes.tx().await?, f, &answered, done).await?;
+            writes.wrote_bytes(rows, weigh(f, &answered)).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn write_in<T: Send, F: Fetcher<T>>(
+    l: &Loop<'_>,
+    tx: &mut Transaction<'static, Sqlite>,
+    f: &F,
+    answered: &[Fetched<T>],
+    done: &mut Drained,
+) -> Result<()> {
+    f.store(tx, answered).await?;
+    let now = l.found.now();
+    for a in answered {
         let key = a.listed.key.as_str();
         let version = a.listed.version.as_deref();
         match &a.outcome {
             Outcome::Got(_) => {
-                hold(&mut tx, l.table, key, version).await?;
+                hold(tx, l.table, key, version, now).await?;
                 done.got += 1;
             }
-            Outcome::Unusable(_, reason, said) => {
-                hold(&mut tx, l.table, key, version).await?;
+            Outcome::Unusable(_, outcome, lost) => {
+                hold(tx, l.table, key, version, now).await?;
                 datalib_etl::doltlite_raw::record_object_unusable(
-                    &mut tx, l.table, key, *reason, said,
+                    tx, l.table, key, *outcome, lost, now,
                 )
                 .await?;
                 done.got += 1;
             }
             Outcome::Gone => {
-                forget(&mut tx, l.table, key).await?;
+                delete_gone(tx, l.table, key).await?;
                 done.gone += 1;
             }
             Outcome::Failed(said) => {
-                datalib_etl::doltlite_raw::record_object_error(&mut tx, l.table, key, said).await?;
+                datalib_etl::doltlite_raw::record_object_error(tx, l.table, key, said, now).await?;
                 done.failed += 1;
             }
             Outcome::Skipped(reason, said) => {
                 datalib_etl::doltlite_raw::record_object_skipped(
-                    &mut tx, l.table, key, *reason, said,
+                    tx, l.table, key, *reason, said, now,
                 )
                 .await?;
                 done.skipped += 1;
             }
         }
-    }
-    tx.commit().await.context("commit a flush")?;
-    if let Some(sealer) = l.sealer {
-        sealer.wrote(answered.len() as u64).await;
     }
     Ok(())
 }
@@ -485,11 +637,13 @@ fn with_the_unanswered<T>(asked: Vec<Listed>, answered: Vec<Fetched<T>>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl::run_problems::noting_give_up;
+    use datalib_etl::run_problems::{noting_run_end, RunEnd};
     use datalib_problems::Reason;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
+    use datalib_sql::test_sql;
+    use datalib_time::IsoOffsetTimestamp;
     const T: &str = "things";
 
     async fn store_at(dir: &tempfile::TempDir) -> SqlitePool {
@@ -508,14 +662,16 @@ mod tests {
     }
 
     async fn bodies(pool: &SqlitePool) -> Vec<(String, Option<String>)> {
-        sqlx::query_as("SELECT id, body FROM things ORDER BY id")
+        test_sql!("SELECT id, body FROM things ORDER BY id")
+            .query_as()
             .fetch_all(pool)
             .await
             .unwrap()
     }
 
     async fn problems(pool: &SqlitePool) -> Vec<(String, String)> {
-        sqlx::query_as("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+        test_sql!("SELECT scope_key, severity FROM problems ORDER BY scope_key")
+            .query_as()
             .fetch_all(pool)
             .await
             .unwrap()
@@ -598,9 +754,15 @@ mod tests {
                 .filter_map(|listed| {
                     let outcome = match answers.get(&listed.key).cloned() {
                         None => Outcome::Got(format!("log of {}", listed.key)),
-                        Some(Answer::Unusable(body, why)) => {
-                            Outcome::Unusable(body, Reason::DeliberateLoss, why)
-                        }
+                        Some(Answer::Unusable(body, why)) => Outcome::Unusable(
+                            body,
+                            datalib_problems::Outcome::Nulled,
+                            vec![datalib_problems::Problem::explained(
+                                Reason::DeliberateLoss,
+                                None,
+                                &why,
+                            )],
+                        ),
                         Some(Answer::Gone) => Outcome::Gone,
                         Some(Answer::Failed(why)) => Outcome::Failed(why),
                         Some(Answer::Skipped(why)) => Outcome::Skipped(Reason::OverSizeLimit, why),
@@ -619,14 +781,15 @@ mod tests {
             for f in batch {
                 match &f.outcome {
                     Outcome::Got(body) | Outcome::Unusable(body, ..) => {
-                        sqlx::query("INSERT INTO things (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body")
+                        test_sql!("INSERT INTO things (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body").query()
                             .bind(&f.listed.key)
                             .bind(body)
                             .execute(&mut **tx)
                             .await?;
                     }
                     Outcome::Gone => {
-                        sqlx::query("DELETE FROM things WHERE id = ?")
+                        test_sql!("DELETE FROM things WHERE id = ?")
+                            .query()
                             .bind(&f.listed.key)
                             .execute(&mut **tx)
                             .await?;
@@ -646,7 +809,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 10, 0);
         let listing = || {
             vec![
@@ -682,7 +845,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 10, 0);
         let listing = || vec![listed("picture", None), listed("log", Some("v1"))];
         drain(
@@ -712,7 +875,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 10, 0);
         let listing: Vec<Listed> = ["picard", "riker", "worf", "data", "troi", "crusher"]
             .iter()
@@ -785,7 +948,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let mut l = a_loop(&pool, &stop, &found, 1, 0);
         l.flush = 100;
         let listing: Vec<Listed> = ["a", "b", "c", "d"]
@@ -794,7 +957,8 @@ mod tests {
             .collect();
         let mut f = Scripted::all_got();
         f.stop = Some(stop.clone());
-        let (drained, gave_up) = noting_give_up(drain(&l, listing.clone(), &f)).await;
+        let (drained, RunEnd { gave_up, .. }) =
+            noting_run_end(drain(&l, listing.clone(), &f)).await;
         let drained = drained.unwrap();
         assert_eq!(gave_up, None, "a stop is not a give-up");
         assert_eq!(
@@ -824,11 +988,12 @@ mod tests {
             .map(|k| listed(k, Some("v1")))
             .collect();
 
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 2);
         let mut f = Scripted::all_got();
         f.batch_error = Some(|| BatchError::Batch(anyhow::anyhow!("HTTP 503")));
-        let (drained, gave_up) = noting_give_up(drain(&l, listing.clone(), &f)).await;
+        let (drained, RunEnd { gave_up, .. }) =
+            noting_run_end(drain(&l, listing.clone(), &f)).await;
         let drained = drained.unwrap();
         assert_eq!((drained.failed, drained.left), (2, 2));
         let gave_up = gave_up.expect("a give-up is said to the step, which ends incomplete");
@@ -836,11 +1001,11 @@ mod tests {
         assert!(gave_up.contains("2 left"), "{gave_up}");
         let phases = found.run_problems();
         assert_eq!(phases.len(), 1);
-        assert_eq!(phases[0].key(), "phase:things");
+        assert_eq!(phases[0].key().as_str(), "phase:things");
         assert!(phases[0].detail.contains("2 left"), "{}", phases[0].detail);
         assert_eq!(problems(&pool).await.len(), 2);
 
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 0);
         let mut f = Scripted::all_got();
         f.batch_error = Some(|| BatchError::Terminal(anyhow::anyhow!("HTTP 401")));
@@ -849,7 +1014,7 @@ mod tests {
         assert!(drained.terminal.unwrap().contains("HTTP 401"));
         assert_eq!(found.run_problems().len(), 1);
 
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 0);
         let mut f = Scripted::all_got();
         f.batch_error = Some(|| BatchError::Abort(anyhow::anyhow!("the store is read-only")));
@@ -865,7 +1030,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let mut l = a_loop(&pool, &stop, &found, 1, 0);
         l.concurrency = 4;
         l.flush = 3;
@@ -880,6 +1045,90 @@ mod tests {
             owed(&pool, T, listing).await.unwrap(),
             [listed("k05", Some("v1"))]
         );
+        pool.close().await;
+    }
+
+    /// An answer written on its own is held, failed and left as `drain`
+    /// would leave it: a failed batch owes every record again, and an
+    /// answer that came after a stop writes nothing.
+    #[tokio::test]
+    async fn one_answer_is_written_as_drain_writes_it() {
+        let d = tempfile::tempdir().unwrap();
+        let pool = store_at(&d).await;
+        let stop = StopFlag::new();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
+        let l = a_loop(&pool, &stop, &found, 1, 0);
+        let f = Scripted::all_got().with("k2", Answer::Silent);
+        let asked = vec![listed("k1", Some("v1")), listed("k2", Some("v1"))];
+        let answer = f.fetch(asked.clone()).await;
+        let done = write_answer(&l, &f, asked.clone(), answer).await.unwrap();
+        assert_eq!((done.got, done.failed, done.left), (1, 1, 0));
+
+        let refused = Err(BatchError::Batch(anyhow::anyhow!("HTTP 500")));
+        let done = write_answer::<String, _>(&l, &f, vec![listed("k3", None)], refused)
+            .await
+            .unwrap();
+        assert_eq!((done.got, done.failed), (0, 1));
+
+        stop.request();
+        let late = Err(BatchError::Batch(anyhow::anyhow!("interrupted")));
+        let done = write_answer::<String, _>(&l, &f, vec![listed("k4", None)], late)
+            .await
+            .unwrap();
+        assert_eq!((done.failed, done.left), (0, 1));
+
+        let mut listing = asked;
+        listing.extend([listed("k3", None), listed("k4", None)]);
+        assert_eq!(
+            owed(&pool, T, listing).await.unwrap(),
+            [
+                listed("k2", Some("v1")),
+                listed("k3", None),
+                listed("k4", None)
+            ]
+        );
+        pool.close().await;
+    }
+
+    /// Into a batch, a drain's flushes are one transaction with
+    /// whatever else the batch holds, committed by the batch and not
+    /// once a flush: a batch dropped keeps none of them, and one
+    /// finished keeps them all.
+    #[tokio::test]
+    async fn a_drain_into_a_batch_commits_nothing_of_its_own() {
+        let d = tempfile::tempdir().unwrap();
+        let pool = store_at(&d).await;
+        let stop = StopFlag::new();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
+        let l = a_loop(&pool, &stop, &found, 1, 0);
+        let listing: Vec<Listed> = ["a", "b", "c"]
+            .iter()
+            .map(|k| listed(k, Some("v1")))
+            .collect();
+
+        let mut writes = Batch::new(&pool, None);
+        let drained = drain_into(&l, &mut writes, listing.clone(), &Scripted::all_got())
+            .await
+            .unwrap();
+        assert_eq!(drained.got, 3);
+        drop(writes);
+        assert!(
+            bodies(&pool).await.is_empty(),
+            "three flushes, all rolled back"
+        );
+
+        let mut writes = Batch::new(&pool, None);
+        drain_into(&l, &mut writes, listing.clone(), &Scripted::all_got())
+            .await
+            .unwrap();
+        let f = Scripted::all_got();
+        let answer = f.fetch(vec![listed("d", None)]).await;
+        write_answer_into(&l, &mut writes, &f, vec![listed("d", None)], answer)
+            .await
+            .unwrap();
+        writes.finish().await.unwrap();
+        assert_eq!(bodies(&pool).await.len(), 4);
+        assert!(owed(&pool, T, listing).await.unwrap().is_empty());
         pool.close().await;
     }
 
@@ -925,7 +1174,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let mut l = a_loop(&pool, &stop, &found, 1, 0);
         l.flush = 100;
         l.flush_bytes = 10;

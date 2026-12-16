@@ -29,11 +29,54 @@ export function problemLabel(p: Pick<DocProblem, "field" | "reason" | "rule">): 
       return `${what} is not there upstream`;
     case "forbidden":
       return `${what} cannot be read with this credential`;
+    case "ignored":
+      return `${what} is set, but another setting takes its place, so it does nothing`;
     case "no_document":
       return "this document did not render again, though its rows are still upstream; this is the last rendering";
+    case "network_refused":
+      return `a program of this step tried to reach the network, which the step may not, and was refused${p.field ? `: ${p.field}` : ""}`;
+    case "no_picture":
+      return `${what} has no picture to read, so search by meaning cannot see it`;
+    case "not_decoded":
+      return `${what} is a picture in a format the search model does not read`;
     case "noted":
       return `${what}: a finding, nothing lost`;
     default:
       return `${what}: ${p.reason as string}`;
   }
+}
+
+/** How a severity reads on its chip, as the problems table writes it:
+ *  short and loud, as a log level does. */
+export function severityWord(severity: string): string {
+  switch (severity) {
+    case "error":
+      return "ERROR";
+    case "warning":
+      return "WARN";
+    case "info":
+      return "INFO";
+    default:
+      return severity;
+  }
+}
+
+/** How many lines the banner shows before it folds the rest away. */
+export const PROBLEMS_SHOWN = 3;
+
+/** The lines the banner shows: all of them when opened, else the first
+ *  `PROBLEMS_SHOWN`, errors first. */
+export function shownProblems<E, P>(
+  errors: E[],
+  problems: P[],
+  open: boolean,
+): { errors: E[]; problems: P[]; hidden: number } {
+  if (open) return { errors, problems, hidden: 0 };
+  const shownErrors = errors.slice(0, PROBLEMS_SHOWN);
+  const shown = problems.slice(0, PROBLEMS_SHOWN - shownErrors.length);
+  return {
+    errors: shownErrors,
+    problems: shown,
+    hidden: errors.length + problems.length - shownErrors.length - shown.length,
+  };
 }

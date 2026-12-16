@@ -1,47 +1,66 @@
 //! Doltlite-aware parse: the shared rows up front, then the threads a
 //! page at a time, their attachment bytes a batch at a time.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
-use std::future::Future;
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{self, BlobBundle, CasEdgeRow};
 use datalib_etl::doltlite_raw::Reader;
+use datalib_etl::read_marks::{self, ReadMark};
+use datalib_etl_chat_common::Page;
 use datalib_etl_render::inputs::{Inputs, RawRange};
-use datalib_etl_render::pages::{BucketPages, KeyColumn};
+use datalib_etl_render::pages::{block_on, KeyColumn, RenderUnitPages};
 use datalib_etl_render::processor::Unparsed;
 use serde_json::Value;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use datalib_etl_slack::ingest::db::db_path_for;
-use datalib_etl_slack::ingest::schema_raw::{slack_thread_key, split_key, SlackAttachmentRow};
-use datalib_etl_slack::ingest::shapes::{M_AUTH_TEST, M_CHANNELS, M_HISTORY, M_REPLIES, M_USERS};
+use datalib_etl_slack::ingest::schema_raw::{is_thread_mark, SlackAttachmentRow};
 
+use super::emoji::Listed;
 use super::{ts_to_iso, Channel, Message, User, Workspace};
+use datalib_sql::{sql, Sql};
 
-/// SQL projection that maps a Slack `file_id` to its CAS blake3.
+/// SQL projection that maps a Slack file id to its CAS blake3.
 /// Used by [`BlobBundle::load_many`] for a batch of threads.
 const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT file_id AS ref_id, MAX(blake3) AS blake3,
+    SELECT name AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM slack_attachments
-     WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL
-     GROUP BY file_id";
+      FROM slack_attachments INDEXED BY slack_attachments_by_name
+     WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL
+     GROUP BY name";
+
+/// Each channel, found by a seek past the one before it, with the team
+/// its first message names: a run walks one workspace, so every message of
+/// a channel names the same one.
+const CONVERSATIONS_SQL: Sql = sql!(
+    "slack_render.list_conversations",
+    "
+    WITH RECURSIVE c(id) AS (
+        SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts
+        UNION ALL
+        SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts
+                 WHERE channel_id > c.id)
+          FROM c WHERE c.id IS NOT NULL)
+    SELECT (SELECT team_id FROM messages INDEXED BY messages_by_channel_ts
+             WHERE channel_id = c.id LIMIT 1),
+           id
+      FROM c WHERE id IS NOT NULL"
+);
 
 const THREAD_KEY: KeyColumn = KeyColumn {
     table: "messages",
-    column: "thread_root_uuid",
+    column: "thread_key",
+    index: "messages_by_thread",
 };
 
 /// Result of the dolt_diff scan.
 #[derive(Debug, Clone, Default)]
 pub struct ScanResult {
-    /// `Some(set)` → render only threads whose `thread_root_uuid` is
+    /// `Some(set)` → render only threads whose `thread_key` is
     /// in `set`: the ones the driver found stale through their declared
     /// inputs, plus the ones the diff named. `None` → render everything.
     pub render: Option<HashSet<String>>,
@@ -55,9 +74,9 @@ pub struct ScanResult {
 /// One thread as it sits between parse and render: the messages
 /// belonging to this thread plus the attachment bytes they reference.
 #[derive(Debug, Clone)]
-pub struct SlackThreadBucket {
-    /// The raw store's `thread_root_uuid`: `{team}#{channel}#{thread_ts}`,
-    /// the bucket key. The thread's entity id is minted from its parts.
+pub struct SlackThreadRenderUnit {
+    /// The raw store's `thread_key`: `{team}#{channel}#{thread_ts}`,
+    /// the render unit key. The thread's entity id is minted from its parts.
     pub thread_key: String,
     pub messages: Vec<Message>,
     pub blobs: BlobBundle,
@@ -67,7 +86,7 @@ pub struct SlackThreadBucket {
     pub inputs: Inputs,
 }
 
-impl SlackThreadBucket {
+impl SlackThreadRenderUnit {
     /// The bytes its attachments take, as each message's `files[]` gives
     /// them: what loading its blobs costs.
     pub fn attachment_bytes(&self) -> u64 {
@@ -81,17 +100,17 @@ impl SlackThreadBucket {
 }
 
 /// How far the account has read, as the last download saw it: per
-/// conversation for its top-level messages, from `channel_read_states`,
-/// and per followed thread for its replies, from the root message's
-/// `last_read`. Both live in volatile sidecars (the ingest's
-/// `READ_STATE_VOLATILE_PATHS` and `MESSAGE_VOLATILE_PATHS`), so a moved
-/// mark reaches the render through [`scan_diff`], not the content diff.
+/// conversation for its top-level messages, and per followed thread for
+/// its replies, both from `read_marks` (the ingest's `is_thread_mark`
+/// tells them apart). No thread declares a mark as an input: a moved
+/// mark reaches the render through [`scan_diff`], which names only the
+/// threads it crossed.
 #[derive(Debug, Clone, Default)]
 pub struct ReadMarks {
-    /// Conversation id → its `last_read` `ts`.
-    pub channels: BTreeMap<String, String>,
-    /// Thread key → the thread's `last_read` `ts`.
-    pub threads: BTreeMap<String, String>,
+    /// Conversation id → its mark.
+    pub channels: BTreeMap<String, ReadMark>,
+    /// Thread key → the thread's mark.
+    pub threads: BTreeMap<String, ReadMark>,
 }
 
 /// What every thread looks up, read whole up front.
@@ -99,33 +118,33 @@ pub struct ReadMarks {
 pub struct Shared {
     pub workspace: Option<Workspace>,
     pub users: BTreeMap<String, User>,
+    /// Bot id → the name `bots.info` gave it.
+    pub bots: BTreeMap<String, String>,
     pub channels: BTreeMap<String, Channel>,
     pub read_marks: ReadMarks,
+    /// The workspace's custom emoji, by name.
+    pub custom_emoji: BTreeMap<String, Listed>,
+    /// Edge id → image hash, for each custom emoji image held.
+    pub emoji_images: BTreeMap<String, String>,
 }
 
 impl Shared {
-    /// What the grid's Account column shows: the login `auth.test`
-    /// named, resolved through its own `users` row — email, else real
-    /// name, else handle, else the bare user id. `None` when the store
-    /// has no workspace row at all.
-    pub fn account_label(&self) -> Option<String> {
-        let ws = self.workspace.as_ref()?;
-        let self_id = ws.self_user_id.as_deref()?;
-        let user = self.users.get(self_id);
-        datalib_etl_chat_common::account_label(
-            self_id,
-            user.and_then(|u| u.email.as_deref()),
-            user.map(|u| u.label()).as_deref(),
-        )
+    /// The team a message that names none is in: the login's.
+    pub fn team_id(&self) -> &str {
+        self.workspace
+            .as_ref()
+            .map_or("unknown", |w| w.team_id.as_str())
     }
-}
 
-/// A source read whole, from the legacy JSON tree: what every thread
-/// shares and every thread, attachments loaded.
-#[derive(Default)]
-pub struct ParsedSlack {
-    pub shared: Shared,
-    pub threads: Vec<SlackThreadBucket>,
+    /// The login's workspace by the name `auth.test` gave it, if any;
+    /// another organization's by its team id, which is all the store
+    /// holds of it.
+    pub fn workspace_name(&self, team_id: &str) -> Option<String> {
+        match &self.workspace {
+            Some(w) if w.team_id == team_id => w.team_name.clone().filter(|n| !n.trim().is_empty()),
+            _ => Some(team_id.to_string()),
+        }
+    }
 }
 
 /// The raw store and its blob CAS, open for one render: what every
@@ -135,7 +154,8 @@ pub struct ParsedSlack {
 pub struct SlackStore {
     reader: Reader,
     cas: Option<blob_cas::BlobCas>,
-    has_read_states: bool,
+    /// The step whose tree this store is in, which holds its files.
+    pub blob_step: String,
     pub shared: Shared,
     pub scan: ScanResult,
     /// Threads this run will look at: every one on a full walk, the
@@ -145,28 +165,21 @@ pub struct SlackStore {
     pub unparsed: Vec<Unparsed>,
 }
 
-/// One page of threads, their messages loaded and no attachment bytes.
-pub struct Page {
-    pub threads: Vec<SlackThreadBucket>,
-    /// On a narrowed run, the stale thread keys this page looked at,
-    /// declared empty before the ones it renders. Empty on a full walk,
-    /// whose threads all come from rows.
-    pub looked_at: Vec<String>,
-    /// `messages` rows of the page that would not read as JSON.
-    pub unparsed: Vec<Unparsed>,
-}
-
 impl SlackStore {
     /// The thread keys to render, a page of `page` at a time.
-    pub fn pages(&self, page: usize) -> BucketPages {
+    pub fn pages(&self, page: usize) -> RenderUnitPages {
         match &self.scan.render {
-            None => BucketPages::walk(THREAD_KEY, page),
-            Some(keys) => BucketPages::listed(keys.iter().cloned(), page),
+            None => RenderUnitPages::walk(THREAD_KEY, page),
+            Some(keys) => RenderUnitPages::listed(keys.iter().cloned(), page),
         }
     }
 
-    /// The next page's threads, or `None` once every page is read.
-    pub fn next_page(&self, pages: &mut BucketPages) -> Result<Option<Page>> {
+    /// The next page's threads and, on a narrowed run, the key of every one
+    /// it looked at; `None` once every page is read.
+    pub fn next_page(
+        &self,
+        pages: &mut RenderUnitPages,
+    ) -> Result<Option<Page<SlackThreadRenderUnit>>> {
         block_on(async {
             let pool = self.reader.pool();
             let Some(keys) = pages.next(pool).await? else {
@@ -180,20 +193,40 @@ impl SlackStore {
                 Some(_) => keys,
             };
             Ok(Some(Page {
-                threads,
+                conversations: threads,
                 looked_at,
                 unparsed,
             }))
         })
     }
 
+    /// Each `(team, channel)` a stored message is in, the team as a
+    /// thread's messages name it.
+    pub fn conversations(&self) -> Result<BTreeSet<(String, String)>> {
+        let rows: Vec<(String, String)> =
+            block_on(CONVERSATIONS_SQL.query_as().fetch_all(self.reader.pool()))
+                .context("list the channels messages are in")?;
+        let team_id = self.shared.team_id();
+        Ok(rows
+            .into_iter()
+            .map(|(team, channel)| {
+                let team = if team.is_empty() {
+                    team_id.to_string()
+                } else {
+                    team
+                };
+                (team, channel)
+            })
+            .collect())
+    }
+
     /// Messages, in thread order, grouped into their threads.
-    fn group(&self, messages: Vec<LoadedMessageWithThread>) -> Vec<SlackThreadBucket> {
+    fn group(&self, messages: Vec<LoadedMessageWithThread>) -> Vec<SlackThreadRenderUnit> {
         let workspace = self.shared.workspace.as_ref();
-        let team_id = workspace.map_or("unknown", |w| w.team_id.as_str());
+        let team_id = self.shared.team_id();
         let mut by_thread: BTreeMap<String, (Vec<Message>, Inputs)> = BTreeMap::new();
         for m in messages {
-            let (msgs, inputs) = by_thread.entry(m.thread_root_uuid.clone()).or_default();
+            let (msgs, inputs) = by_thread.entry(m.thread_key.clone()).or_default();
             let id = m.id.clone();
             inputs.read("messages", &id);
             let msg = loaded_to_message(m, team_id);
@@ -211,11 +244,6 @@ impl SlackStore {
                 msgs.sort_by(|a, b| {
                     (a.ts_iso.as_deref(), a.ts.as_str()).cmp(&(b.ts_iso.as_deref(), b.ts.as_str()))
                 });
-                if self.has_read_states {
-                    if let Some((_, channel, _)) = split_key(&thread_key) {
-                        inputs.read("channel_read_states", channel);
-                    }
-                }
                 // The login and its workspace name every document's header.
                 if let Some(ws) = workspace {
                     inputs.read("workspaces", &ws.row_id);
@@ -223,7 +251,7 @@ impl SlackStore {
                         inputs.read("users", me);
                     }
                 }
-                SlackThreadBucket {
+                SlackThreadRenderUnit {
                     thread_key,
                     messages: msgs,
                     blobs: BlobBundle::default(),
@@ -234,13 +262,17 @@ impl SlackStore {
     }
 
     /// Copies of `batch` with their attachment bytes loaded.
-    pub fn load_blobs(&self, batch: &[&SlackThreadBucket]) -> Result<Vec<SlackThreadBucket>> {
+    pub fn load_blobs(
+        &self,
+        batch: &[&SlackThreadRenderUnit],
+    ) -> Result<Vec<SlackThreadRenderUnit>> {
         block_on(async {
-            let mut threads: Vec<SlackThreadBucket> = batch.iter().map(|b| (*b).clone()).collect();
+            let mut threads: Vec<SlackThreadRenderUnit> =
+                batch.iter().map(|b| (*b).clone()).collect();
             let refs = threads
                 .iter()
                 .enumerate()
-                .map(|(i, bucket)| (i, collect_attachment_ref_ids(&bucket.messages)));
+                .map(|(i, render_unit)| (i, collect_attachment_ref_ids(&render_unit.messages)));
             let mut blobs = BlobBundle::load_many(
                 self.reader.pool(),
                 self.cas.as_ref(),
@@ -248,9 +280,9 @@ impl SlackStore {
                 refs,
             )
             .await?;
-            for (i, bucket) in threads.iter_mut().enumerate() {
+            for (i, render_unit) in threads.iter_mut().enumerate() {
                 if let Some(b) = blobs.remove(&i) {
-                    bucket.blobs = b;
+                    render_unit.blobs = b;
                 }
             }
             Ok(threads)
@@ -267,25 +299,17 @@ impl SlackStore {
     }
 }
 
-fn block_on<F: Future>(f: F) -> F::Output {
-    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
-}
-
 /// The store under `path`, open at the driver's commit. `None` when
 /// there is no store, or nothing committed in it, to read.
-pub fn open(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<SlackStore>> {
+pub fn open(path: &Path, range: RawRange<'_>) -> Result<Option<SlackStore>> {
     let db_path = db_path_for(path);
     if !db_path.exists() {
         return Ok(None);
     }
-    block_on(open_async(&db_path, source_id, range))
+    block_on(open_async(&db_path, range))
 }
 
-async fn open_async(
-    db_path: &Path,
-    source_id: &str,
-    range: RawRange<'_>,
-) -> Result<Option<SlackStore>> {
+async fn open_async(db_path: &Path, range: RawRange<'_>) -> Result<Option<SlackStore>> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
     // has been committed here to render: emptiness, not a reason to read
     // the working set.
@@ -298,17 +322,22 @@ async fn open_async(
     let pool = reader.pool().clone();
     let pin = reader.pin().clone();
 
-    // A store no download has opened since read states arrived lacks
-    // the table, and this read-only pool never adds it.
-    let has_read_states =
-        datalib_etl::doltlite_raw::column_exists(&pool, "channel_read_states", "id").await?;
-    let scan = scan_diff(&pool, source_id, range, &pin, has_read_states).await?;
-    let read_marks = load_read_marks(&pool, has_read_states).await?;
+    let scan = scan_diff(&pool, range, &pin).await?;
+    let read_marks = load_read_marks(&pool).await?;
 
     let mut unparsed: Vec<Unparsed> = Vec::new();
     let workspace = load_workspace(&pool).await?;
     let users = load_users(&pool, &mut unparsed).await?;
+    let bots = load_bots(&pool).await?;
     let channels = load_channels(&pool).await?;
+    let (custom_emoji, emoji_images) = if lists_custom_emoji(&pool).await? {
+        (
+            load_custom_emoji(&pool).await?,
+            load_emoji_images(&pool).await?,
+        )
+    } else {
+        Default::default()
+    };
     let threads = match &scan.render {
         None => thread_count(&pool).await?,
         Some(keys) => keys.len(),
@@ -320,12 +349,15 @@ async fn open_async(
     Ok(Some(SlackStore {
         reader,
         cas,
-        has_read_states,
+        blob_step: blob_cas::step_of_store(db_path),
         shared: Shared {
             workspace,
             users,
+            bots,
             channels,
             read_marks,
+            custom_emoji,
+            emoji_images,
         },
         scan,
         threads,
@@ -335,147 +367,138 @@ async fn open_async(
 
 /// Threads with a message or an attachment edge that changed.
 const CHANGED_MESSAGES_SQL: &str = "
-    SELECT coalesce(to_thread_root_uuid, from_thread_root_uuid) AS thread_root_uuid
+    SELECT coalesce(to_thread_key, from_thread_key) AS thread_key
       FROM dolt_diff_messages
      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
     UNION
-    SELECT m.thread_root_uuid
+    SELECT m.thread_key
       FROM dolt_diff_slack_attachments d
-      JOIN messages m ON m.id = coalesce(d.to_message_uuid, d.from_message_uuid)
+      JOIN messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id)
      WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'";
 
-/// Followed threads whose own `last_read` moved. The bookkeeping row
-/// changes on every upsert, so only a moved mark counts.
-const MOVED_THREAD_MARKS_SQL: &str = "
-    SELECT m.thread_root_uuid
-      FROM dolt_diff_messages_bookkeeping d
-      JOIN messages m ON m.id = coalesce(d.to_id, d.from_id)
-     WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'
-       AND json_extract(d.from_volatile_payload, '$.last_read')
-           IS NOT json_extract(d.to_volatile_payload, '$.last_read')";
-
-/// Threads whose root sits between a conversation's old and new
-/// `last_read` — the ones that turned read (or unread). Compared as
-/// REAL and inclusive at both ends, so rounding can only add a thread,
-/// never lose one; a thread rendered for nothing writes the same rows.
-/// A mark that appeared or went covers everything after the one there is.
-const MOVED_CHANNEL_MARKS_SQL: &str = "
-    SELECT m.thread_root_uuid
-      FROM (SELECT coalesce(to_id, from_id) AS channel_id,
-                   CAST(json_extract(from_volatile_payload, '$.last_read') AS REAL) AS was,
-                   CAST(json_extract(to_volatile_payload, '$.last_read') AS REAL) AS now
-              FROM dolt_diff_channel_read_states_bookkeeping
-             WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged') d
-      JOIN messages m ON m.channel_id = d.channel_id AND m.is_thread_root = 1
-     WHERE d.was IS NOT d.now
-       AND CAST(m.ts AS REAL) >= min(coalesce(d.was, d.now), coalesce(d.now, d.was))
-       AND (d.was IS NULL OR d.now IS NULL OR CAST(m.ts AS REAL) <= max(d.was, d.now))";
-
 /// Phase 1: union over the per-table dolt_diff vtabs to project
-/// touched `thread_root_uuid`s — what a new or changed message or
-/// attachment row maps to, and the threads a moved read mark crosses.
-/// A workspace, user or channel change reaches a thread through the
-/// inputs it declared, so none of them fans out.
+/// touched `thread_key`s — what a new or changed message or
+/// attachment row maps to — and then the threads a moved read mark
+/// crosses. A workspace, user or channel change reaches a thread through
+/// the inputs it declared, so none of them fans out.
 async fn scan_diff(
     pool: &SqlitePool,
-    source_id: &str,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
-    has_read_states: bool,
 ) -> Result<ScanResult> {
-    let mut union = format!("{CHANGED_MESSAGES_SQL} UNION {MOVED_THREAD_MARKS_SQL}");
-    if has_read_states {
-        union.push_str(" UNION ");
-        union.push_str(MOVED_CHANNEL_MARKS_SQL);
-    }
-    let bucket_query = format!(
-        "SELECT DISTINCT thread_root_uuid FROM ({union}) WHERE thread_root_uuid IS NOT NULL"
+    let render_unit_query = format!(
+        "SELECT DISTINCT thread_key FROM ({CHANGED_MESSAGES_SQL}) \
+         WHERE thread_key IS NOT NULL"
     );
-    let scan = datalib_etl::doltlite_raw::scan_buckets(
+    let mut scan = datalib_etl::doltlite_raw::scan_render_units(
         pool,
         range.cursor,
         pin,
         &datalib_etl::doltlite_raw::DiffScanSpec {
-            global_fanout_tables: &[],
-            bucket_query: &bucket_query,
+            fanout_query: None,
+            render_unit_query: &render_unit_query,
         },
     )
     .await?;
-    // The driver names stale buckets by the thread's entity id; the load
-    // wants the raw thread key the id was minted from.
-    // Only a run that narrows maps them.
-    let by_uuid: HashMap<String, String> = match (range.stale, &scan.render) {
-        (Some(stale), Some(_)) => load_thread_keys(pool)
-            .await?
-            .into_iter()
-            .filter_map(|key| {
-                let (team, channel, ts) = split_key(&key)?;
-                let uuid = super::ids::thread(source_id, team, channel, ts).uuid;
-                stale.contains(&uuid).then_some((uuid, key))
-            })
-            .collect(),
-        _ => HashMap::new(),
-    };
+    if let (Some(from), Some(render)) = (range.cursor, scan.render.as_mut()) {
+        render.extend(threads_a_moved_mark_crossed(pool, from, pin.commit()).await?);
+    }
     Ok(ScanResult {
-        render: range
-            .narrow_by(scan.render.as_ref(), |key| by_uuid.get(key).cloned())
-            .render,
+        render: range.narrow(scan.render.as_ref()),
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
     })
 }
 
-async fn load_read_marks(pool: &SqlitePool, has_read_states: bool) -> Result<ReadMarks> {
-    let pairs = |rows: Vec<(String, Option<String>)>| -> BTreeMap<String, String> {
-        rows.into_iter()
-            .filter_map(|(k, v)| Some((k, v?)))
-            .collect()
+/// The threads whose unread messages a read mark that moved between
+/// `from` and `to` changes: a thread whose own mark moved, and each root
+/// of a conversation between its old and new mark, inclusive at both
+/// ends, so a thread rendered for nothing writes the same rows. A mark
+/// that appeared or went, or will not parse, covers every root after the
+/// one there is.
+async fn threads_a_moved_mark_crossed(
+    pool: &SqlitePool,
+    from: &str,
+    to: &str,
+) -> Result<HashSet<String>> {
+    let micros = |mark: &Option<ReadMark>| match mark {
+        Some(ReadMark::Through(ts)) => super::ids::ts_micros(ts),
+        _ => None,
     };
-    let channels = if has_read_states {
-        pairs(
-            sqlx::query_as(
-                "SELECT r.id, json_extract(b.volatile_payload, '$.last_read')
-                   FROM channel_read_states r
-                   JOIN channel_read_states_bookkeeping b ON b.id = r.id",
-            )
-            .fetch_all(pool)
-            .await
-            .context("select channel read marks")?,
+    let mut threads: Vec<String> = Vec::new();
+    let mut out = HashSet::new();
+    for moved in read_marks::moved(pool, from, to).await? {
+        if is_thread_mark(&moved.id) {
+            threads.push(moved.id);
+            continue;
+        }
+        let (was, is) = (micros(&moved.was), micros(&moved.is));
+        let (lo, hi) = match (was, is) {
+            (Some(a), Some(b)) if a == b => continue,
+            (Some(a), Some(b)) => (a.min(b), Some(a.max(b))),
+            (Some(a), None) | (None, Some(a)) => (a, None),
+            (None, None) => continue,
+        };
+        // A second either side of the bounds as REAL, so rounding there
+        // loses no root; the exact test is on the parsed `ts`.
+        let seconds = |micros: i64| micros as f64 / 1e6;
+        let roots: Vec<(String, String)> = sql!(
+            "slack_render.list_roots_a_mark_crossed",
+            "SELECT thread_key, ts FROM messages \
+             WHERE channel_id = ? AND is_top_level = 1 AND CAST(ts AS REAL) >= ? \
+               AND (? IS NULL OR CAST(ts AS REAL) <= ?)"
         )
-    } else {
-        BTreeMap::new()
-    };
-    // A root's id is its thread's key, so the mark is keyed by thread.
-    let threads = pairs(
-        sqlx::query_as(
-            "SELECT m.thread_root_uuid, json_extract(b.volatile_payload, '$.last_read')
-               FROM messages m
-               JOIN messages_bookkeeping b ON b.id = m.id
-              WHERE m.is_thread_root = 1
-                AND json_extract(b.volatile_payload, '$.last_read') IS NOT NULL",
-        )
+        .query_as()
+        .bind(&moved.id)
+        .bind(seconds(lo) - 1.0)
+        .bind(hi.map(|h| seconds(h) + 1.0))
+        .bind(hi.map(|h| seconds(h) + 1.0))
         .fetch_all(pool)
         .await
-        .context("select thread read marks")?,
-    );
-    Ok(ReadMarks { channels, threads })
+        .with_context(|| format!("the roots a moved read mark crossed in {}", moved.id))?;
+        out.extend(roots.into_iter().filter_map(|(thread, ts)| {
+            let t = super::ids::ts_micros(&ts)?;
+            (t >= lo && hi.is_none_or(|h| t <= h)).then_some(thread)
+        }));
+    }
+    if !threads.is_empty() {
+        let held: Vec<String> = sql!(
+            "slack_render.list_threads_whose_mark_moved",
+            "SELECT DISTINCT thread_key FROM messages \
+             WHERE thread_key IN (SELECT value FROM json_each(?))"
+        )
+        .query_scalar()
+        .bind(serde_json::to_string(&threads)?)
+        .fetch_all(pool)
+        .await
+        .context("the threads whose own read mark moved")?;
+        out.extend(held);
+    }
+    Ok(out)
 }
 
-async fn load_thread_keys(pool: &SqlitePool) -> Result<Vec<String>> {
-    sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT thread_root_uuid FROM messages WHERE payload IS NOT NULL",
-    )
-    .fetch_all(pool)
-    .await
-    .context("list threads")
+async fn load_read_marks(pool: &SqlitePool) -> Result<ReadMarks> {
+    let mut marks = ReadMarks::default();
+    for (id, mark) in read_marks::load(pool).await? {
+        let into = if is_thread_mark(&id) {
+            &mut marks.threads
+        } else {
+            &mut marks.channels
+        };
+        into.insert(id, mark);
+    }
+    Ok(marks)
 }
 
 async fn load_workspace(pool: &SqlitePool) -> Result<Option<Workspace>> {
-    let row =
-        sqlx::query("SELECT id, json(payload) AS payload FROM workspaces ORDER BY id LIMIT 1")
-            .fetch_optional(pool)
-            .await
-            .context("select workspace")?;
+    let row = sql!(
+        "slack_render.load_workspace",
+        "SELECT id, json(payload) AS payload FROM workspaces ORDER BY id LIMIT 1"
+    )
+    .query()
+    .fetch_optional(pool)
+    .await
+    .context("select workspace")?;
     let Some(row) = row else { return Ok(None) };
     let Ok(s): Result<String, _> = row.try_get("payload") else {
         return Ok(None);
@@ -488,7 +511,7 @@ async fn load_workspace(pool: &SqlitePool) -> Result<Option<Workspace>> {
         return Ok(None);
     }
     Ok(Some(Workspace {
-        row_id: row.try_get("id").unwrap_or_default(),
+        row_id: row.try_get("id")?,
         team_id,
         team_name: opt_str(&v, "team"),
         team_url: opt_str(&v, "url"),
@@ -500,21 +523,22 @@ async fn load_users(
     pool: &SqlitePool,
     unparsed: &mut Vec<Unparsed>,
 ) -> Result<BTreeMap<String, User>> {
-    let rows = sqlx::query(
-        "SELECT id, team_id, json(payload) AS payload FROM users WHERE payload IS NOT NULL",
+    let rows = sql!(
+        "slack_render.load_users",
+        "SELECT id, team_id, json(payload) AS payload FROM users WHERE payload IS NOT NULL"
     )
+    .query()
     .fetch_all(pool)
     .await
     .context("select users")?;
     let mut out: BTreeMap<String, User> = BTreeMap::new();
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         if id.is_empty() {
             continue;
         }
         let team_id: String = r
-            .try_get::<Option<String>, _>("team_id")
-            .unwrap_or(None)
+            .try_get::<Option<String>, _>("team_id")?
             .unwrap_or_default();
         let payload_str: String = match r.try_get("payload") {
             Ok(s) => s,
@@ -540,50 +564,103 @@ async fn load_users(
                 email: profile.and_then(|p| opt_str(p, "email")),
                 title: profile.and_then(|p| opt_str(p, "title")),
                 avatar_url: profile.and_then(|p| opt_str(p, "image_192")),
+                tz: opt_str(&v, "tz"),
             },
         );
     }
     Ok(out)
 }
 
+/// Whether the commit read has the custom emoji tables. A diff group
+/// renders two fixed commits of the store's history, and one an older
+/// build made predates the rung that added them: no emoji were listed
+/// then. A migration cannot reach a past commit, so this is the one read
+/// that asks.
+async fn lists_custom_emoji(pool: &SqlitePool) -> Result<bool> {
+    sql!(
+        "slack_render.has_custom_emoji_tables",
+        "SELECT count(*) = 2 FROM sqlite_master WHERE type = 'table' \
+         AND name IN ('custom_emoji', 'custom_emoji_images')"
+    )
+    .query_scalar()
+    .fetch_one(pool)
+    .await
+    .context("look for the custom emoji tables")
+}
+
+/// Each custom emoji `emoji.list` named, as an image or an alias.
+async fn load_custom_emoji(pool: &SqlitePool) -> Result<BTreeMap<String, Listed>> {
+    let rows: Vec<(String, Option<String>, Option<String>)> = sql!(
+        "slack_render.load_custom_emoji",
+        "SELECT id, url, alias_for FROM custom_emoji"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("select custom_emoji")?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(name, url, alias_for)| {
+            let listed = match (url, alias_for) {
+                (Some(url), _) => Listed::Image(url),
+                (None, Some(target)) => Listed::Alias(target),
+                (None, None) => return None,
+            };
+            Some((name, listed))
+        })
+        .collect())
+}
+
+/// Each custom emoji image edge that holds its bytes.
+async fn load_emoji_images(pool: &SqlitePool) -> Result<BTreeMap<String, String>> {
+    let rows: Vec<(String, String)> = sql!(
+        "slack_render.load_custom_emoji_images",
+        "SELECT id, blake3 FROM custom_emoji_images WHERE blake3 IS NOT NULL"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("select custom_emoji_images")?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Each bot's name, as `bots.info` gave it.
+async fn load_bots(pool: &SqlitePool) -> Result<BTreeMap<String, String>> {
+    let rows: Vec<(String, String)> = sql!(
+        "slack_render.load_bots",
+        "SELECT id, name FROM bots WHERE name IS NOT NULL AND name != ''"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("select bots")?;
+    Ok(rows.into_iter().collect())
+}
+
 async fn load_channels(pool: &SqlitePool) -> Result<BTreeMap<String, Channel>> {
-    // The DM columns landed after the first stores were written, and
-    // this pool is read-only — it never runs `doltlite_raw::open`'s
-    // schema reconcile, so a store the current downloader has not
-    // touched still lacks them. Naming a missing column in the SELECT
-    // fails at prepare time and sinks the render step, so probe first
-    // and fall back to the columns that have always been there. Such a
-    // store has no DMs in it anyway: they could not have been listed.
-    let has_dm_columns = datalib_etl::doltlite_raw::column_exists(pool, "channels", "is_dm")
-        .await?
-        && datalib_etl::doltlite_raw::column_exists(pool, "channels", "dm_user_ids").await?;
-    let sql = if has_dm_columns {
+    let rows = sql!(
+        "slack_render.load_channels",
         "SELECT id, name, is_dm, dm_user_ids FROM channels"
-    } else {
-        "SELECT id, name FROM channels"
-    };
-    let rows = sqlx::query(sql)
-        .fetch_all(pool)
-        .await
-        .context("select channels")?;
+    )
+    .query()
+    .fetch_all(pool)
+    .await
+    .context("select channels")?;
     let mut out: BTreeMap<String, Channel> = BTreeMap::new();
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         if id.is_empty() {
             continue;
         }
-        let name: Option<String> = r.try_get("name").ok().flatten();
+        let name: Option<String> = r.try_get("name")?;
         out.insert(
             id.clone(),
             Channel {
                 channel_id: id,
                 name,
-                is_dm: r.try_get::<Option<i64>, _>("is_dm").ok().flatten() == Some(1),
+                is_dm: r.try_get::<Option<i64>, _>("is_dm")? == Some(1),
                 dm_user_ids: datalib_etl_slack::ingest::schema_raw::parse_dm_user_ids(
-                    r.try_get::<Option<String>, _>("dm_user_ids")
-                        .ok()
-                        .flatten()
-                        .as_deref(),
+                    r.try_get::<Option<String>, _>("dm_user_ids")?.as_deref(),
                 ),
             },
         );
@@ -591,7 +668,7 @@ async fn load_channels(pool: &SqlitePool) -> Result<BTreeMap<String, Channel>> {
     Ok(out)
 }
 
-/// Internal loaded-message shape carrying the thread_root_uuid column
+/// Internal loaded-message shape carrying the thread_key column
 /// (which `LoadedMessage` doesn't surface).
 struct LoadedMessageWithThread {
     id: String,
@@ -599,16 +676,18 @@ struct LoadedMessageWithThread {
     channel_id: String,
     ts: String,
     thread_ts: Option<String>,
-    is_thread_root: bool,
+    is_top_level: bool,
     user_id: Option<String>,
     payload: Value,
-    thread_root_uuid: String,
+    thread_key: String,
 }
 
 async fn thread_count(pool: &SqlitePool) -> Result<usize> {
-    let row = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(DISTINCT thread_root_uuid) FROM messages WHERE payload IS NOT NULL",
+    let row = sql!(
+        "slack_render.count_threads",
+        "SELECT COUNT(DISTINCT thread_key) FROM messages WHERE payload IS NOT NULL"
     )
+    .query_scalar::<i64>()
     .fetch_one(pool)
     .await
     .context("count threads")?;
@@ -624,28 +703,30 @@ async fn load_messages_for_threads(
     if keys.is_empty() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query(
-        "SELECT id, team_id, channel_id, ts, thread_ts, is_thread_root, user_id,
-                json(payload) AS payload, thread_root_uuid
-           FROM messages
+    let rows = sql!(
+        "slack_render.load_messages_of_threads",
+        "SELECT id, team_id, channel_id, ts, thread_ts, is_top_level, user_id,
+                json(payload) AS payload, thread_key
+           FROM messages INDEXED BY messages_by_thread
           WHERE payload IS NOT NULL
-            AND thread_root_uuid IN (SELECT value FROM json_each(?))
-          ORDER BY thread_root_uuid, ts",
+            AND thread_key IN (SELECT value FROM json_each(?))
+          ORDER BY thread_key, ts"
     )
+    .query()
     .bind(serde_json::to_string(keys)?)
     .fetch_all(pool)
     .await
     .context("select messages for threads")?;
-    Ok(rows_to_loaded(rows, unparsed))
+    Ok(rows_to_loaded(rows, unparsed)?)
 }
 
 fn rows_to_loaded(
     rows: Vec<sqlx::sqlite::SqliteRow>,
     unparsed: &mut Vec<Unparsed>,
-) -> Vec<LoadedMessageWithThread> {
+) -> Result<Vec<LoadedMessageWithThread>, sqlx::Error> {
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         let payload_str: String = match r.try_get("payload") {
             Ok(s) => s,
             Err(e) => {
@@ -657,20 +738,20 @@ fn rows_to_loaded(
             unparsed.push(Unparsed::new("messages", &id, &payload_str));
             continue;
         };
-        let is_root_int: Option<i64> = r.try_get("is_thread_root").unwrap_or(None);
+        let is_root_int: Option<i64> = r.try_get("is_top_level")?;
         out.push(LoadedMessageWithThread {
-            id: r.try_get("id").unwrap_or_default(),
-            team_id: r.try_get("team_id").unwrap_or_default(),
-            channel_id: r.try_get("channel_id").unwrap_or_default(),
-            ts: r.try_get("ts").unwrap_or_default(),
-            thread_ts: r.try_get::<Option<String>, _>("thread_ts").unwrap_or(None),
-            is_thread_root: is_root_int.unwrap_or(0) != 0,
-            user_id: r.try_get::<Option<String>, _>("user_id").unwrap_or(None),
+            id: r.try_get("id")?,
+            team_id: r.try_get("team_id")?,
+            channel_id: r.try_get("channel_id")?,
+            ts: r.try_get("ts")?,
+            thread_ts: r.try_get::<Option<String>, _>("thread_ts")?,
+            is_top_level: is_root_int.unwrap_or(0) != 0,
+            user_id: r.try_get::<Option<String>, _>("user_id")?,
             payload,
-            thread_root_uuid: r.try_get("thread_root_uuid").unwrap_or_default(),
+            thread_key: r.try_get("thread_key")?,
         });
     }
-    out
+    Ok(out)
 }
 
 fn loaded_to_message(m: LoadedMessageWithThread, default_team_id: &str) -> Message {
@@ -687,7 +768,7 @@ fn loaded_to_message(m: LoadedMessageWithThread, default_team_id: &str) -> Messa
         ts: m.ts,
         thread_ts: m.thread_ts,
         effective_thread_ts: effective,
-        is_thread_root: m.is_thread_root,
+        is_top_level: m.is_top_level,
         user_id: m.user_id,
         raw_json: m.payload,
     }
@@ -716,250 +797,6 @@ fn attachment_ref_ids(m: &Message) -> Vec<String> {
         .collect()
 }
 
-// Legacy JSON-tree reader (kept for the in-crate TNG render fixture).
-
-pub fn parse_raw_json_dir(out_dir: &Path) -> Result<ParsedSlack> {
-    let raw_dir = out_dir.join("raw_api");
-    let mut workspace: Option<Workspace> = None;
-    let mut users: BTreeMap<String, User> = BTreeMap::new();
-    let mut channels: BTreeMap<String, Channel> = BTreeMap::new();
-    let mut messages_by_key: BTreeMap<(String, String), Message> = BTreeMap::new();
-
-    for env in read_method_envelopes(&raw_dir, M_AUTH_TEST)? {
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        let team_id = str_or(&resp, "team_id");
-        if team_id.is_empty() {
-            continue;
-        }
-        workspace = Some(Workspace {
-            row_id: team_id.clone(),
-            team_id: team_id.clone(),
-            team_name: opt_str(&resp, "team"),
-            team_url: opt_str(&resp, "url"),
-            self_user_id: opt_str(&resp, "user_id"),
-        });
-    }
-    let team_id = workspace
-        .as_ref()
-        .map(|w| w.team_id.clone())
-        .unwrap_or_else(|| "unknown".into());
-
-    for env in read_method_envelopes(&raw_dir, M_USERS)? {
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for u in array_field(&resp, "members") {
-            ingest_user(u, &team_id, &mut users);
-        }
-    }
-    for env in read_method_envelopes(&raw_dir, M_CHANNELS)? {
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for c in array_field(&resp, "channels") {
-            ingest_channel(c, &mut channels);
-        }
-    }
-    for env in read_method_envelopes(&raw_dir, M_HISTORY)? {
-        let params = env.get("params");
-        let channel_id = params
-            .and_then(|p| p.get("channel"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if channel_id.is_empty() {
-            continue;
-        }
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for m in array_field(&resp, "messages") {
-            let ts = str_or(m, "ts");
-            if ts.is_empty() {
-                continue;
-            }
-            let thread_ts = opt_str(m, "thread_ts");
-            let effective = thread_ts.clone().unwrap_or_else(|| ts.clone());
-            let is_root = match &thread_ts {
-                None => true,
-                Some(t_ts) => t_ts == &ts,
-            };
-            insert_message(
-                &mut messages_by_key,
-                &team_id,
-                &channel_id,
-                &ts,
-                thread_ts,
-                effective,
-                is_root,
-                m,
-            );
-        }
-    }
-    for env in read_method_envelopes(&raw_dir, M_REPLIES)? {
-        let params = env.get("params");
-        let channel_id = params
-            .and_then(|p| p.get("channel"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let req_thread_ts = params
-            .and_then(|p| p.get("ts"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if channel_id.is_empty() || req_thread_ts.is_empty() {
-            continue;
-        }
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for m in array_field(&resp, "messages") {
-            let ts = str_or(m, "ts");
-            if ts.is_empty() {
-                continue;
-            }
-            let thread_ts = opt_str(m, "thread_ts").or_else(|| Some(req_thread_ts.clone()));
-            let effective = thread_ts.clone().unwrap_or_else(|| ts.clone());
-            let is_root = ts == req_thread_ts;
-            insert_message(
-                &mut messages_by_key,
-                &team_id,
-                &channel_id,
-                &ts,
-                thread_ts,
-                effective,
-                is_root,
-                m,
-            );
-        }
-    }
-
-    // Bucket by thread.
-    let mut by_thread: BTreeMap<String, Vec<Message>> = BTreeMap::new();
-    for (_, msg) in messages_by_key {
-        let key = slack_thread_key(&msg.team_id, &msg.channel_id, &msg.effective_thread_ts);
-        by_thread.entry(key).or_default().push(msg);
-    }
-    let mut threads: Vec<SlackThreadBucket> = Vec::with_capacity(by_thread.len());
-    for (thread_key, mut msgs) in by_thread {
-        msgs.sort_by(|a, b| {
-            (a.ts_iso.as_deref(), a.ts.as_str()).cmp(&(b.ts_iso.as_deref(), b.ts.as_str()))
-        });
-        threads.push(SlackThreadBucket {
-            thread_key,
-            messages: msgs,
-            blobs: BlobBundle::default(),
-            inputs: Inputs::default(),
-        });
-    }
-
-    Ok(ParsedSlack {
-        shared: Shared {
-            workspace,
-            users,
-            channels,
-            read_marks: ReadMarks::default(),
-        },
-        threads,
-    })
-}
-
-fn ingest_user(u: &Value, default_team_id: &str, out: &mut BTreeMap<String, User>) {
-    let id = str_or(u, "id");
-    if id.is_empty() {
-        return;
-    }
-    let profile = u.get("profile");
-    out.insert(
-        id.clone(),
-        User {
-            user_id: id,
-            team_id: opt_str(u, "team_id").unwrap_or_else(|| default_team_id.to_string()),
-            name: opt_str(u, "name"),
-            real_name: opt_str(u, "real_name")
-                .or_else(|| profile.and_then(|p| opt_str(p, "real_name"))),
-            display_name: profile.and_then(|p| opt_str(p, "display_name")),
-            email: profile.and_then(|p| opt_str(p, "email")),
-            title: profile.and_then(|p| opt_str(p, "title")),
-            avatar_url: profile.and_then(|p| opt_str(p, "image_192")),
-        },
-    );
-}
-
-fn ingest_channel(c: &Value, out: &mut BTreeMap<String, Channel>) {
-    let id = str_or(c, "id");
-    if id.is_empty() {
-        return;
-    }
-    let flag = |k: &str| c.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-    let is_im = flag("is_im");
-    let is_dm = is_im || flag("is_mpim");
-    out.insert(
-        id.clone(),
-        Channel {
-            channel_id: id,
-            name: opt_str(c, "name"),
-            is_dm,
-            dm_user_ids: if is_dm {
-                datalib_etl_slack::ingest::db::dm_participants(c, is_im)
-            } else {
-                Vec::new()
-            },
-        },
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn insert_message(
-    out: &mut BTreeMap<(String, String), Message>,
-    team_id: &str,
-    channel_id: &str,
-    ts: &str,
-    thread_ts: Option<String>,
-    effective_thread_ts: String,
-    is_thread_root: bool,
-    raw: &Value,
-) {
-    let key = (channel_id.to_string(), ts.to_string());
-    if out.contains_key(&key) {
-        return;
-    }
-    let msg = Message {
-        team_id: team_id.to_string(),
-        channel_id: channel_id.to_string(),
-        ts: ts.to_string(),
-        thread_ts,
-        effective_thread_ts,
-        is_thread_root,
-        user_id: opt_str(raw, "user"),
-        text: opt_str(raw, "text").unwrap_or_default(),
-        ts_iso: ts_to_iso(ts),
-        raw_json: raw.clone(),
-    };
-    out.insert(key, msg);
-}
-
-fn read_method_envelopes(raw_dir: &Path, method: &str) -> Result<Vec<Value>> {
-    let dir = raw_dir.join(method);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .with_context(|| format!("read_dir {}", dir.display()))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jsonl"))
-        .collect();
-    files.sort();
-    let mut out = Vec::new();
-    for path in files {
-        let f = File::open(&path).with_context(|| format!("open {}", path.display()))?;
-        for line in BufReader::new(f).lines() {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            let v: Value =
-                serde_json::from_str(&line).with_context(|| format!("parse {}", path.display()))?;
-            out.push(v);
-        }
-    }
-    Ok(out)
-}
-
 fn str_or(v: &Value, key: &str) -> String {
     v.get(key)
         .and_then(|x| x.as_str())
@@ -968,12 +805,6 @@ fn str_or(v: &Value, key: &str) -> String {
 }
 fn opt_str(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(|x| x.as_str()).map(str::to_string)
-}
-fn array_field<'a>(v: &'a Value, key: &str) -> &'a [Value] {
-    v.get(key)
-        .and_then(|x| x.as_array())
-        .map(|a| a.as_slice())
-        .unwrap_or(&[])
 }
 
 #[cfg(test)]
@@ -986,72 +817,84 @@ mod no_data_tests {
     /// "Rendering a source with no data".
     #[test]
     fn parse_missing_source_returns_empty_silently() {
-        let store = open(Path::new("/this/does/not/exist"), "src", RawRange::cold()).unwrap();
+        let store = open(Path::new("/this/does/not/exist"), RawRange::cold()).unwrap();
         assert!(store.is_none());
     }
 }
 
 #[cfg(test)]
-mod legacy_schema_tests {
+mod narrowing_tests {
     use super::*;
-    // A deliberately *writable* pool: this test builds the legacy store it
-    // then reads, so it cannot go through `open_reader`.
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-    use std::str::FromStr;
+    use datalib_etl::doltlite_raw::{commit_run, head_commit};
+    use datalib_etl_slack::ingest::schema_raw::slack_thread_key;
+    use datalib_etl_slack::ingest::RawDb;
+    use datalib_sql::test_sql;
 
-    /// Render must survive a raw store written before the DM columns
-    /// existed.
-    #[tokio::test]
-    async fn load_channels_tolerates_a_store_without_the_dm_columns() {
-        let d = tempfile::tempdir().unwrap();
-        let path = d.path().join("legacy.db");
-        let opts = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))
-            .unwrap()
-            .create_if_missing(true);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .idle_timeout(None)
-            .max_lifetime(None)
-            .connect_with(opts)
-            .await
-            .unwrap();
-        // The `channels` shape as it was before this change.
-        sqlx::query(
-            "CREATE TABLE channels (id TEXT PRIMARY KEY, payload BLOB, name TEXT,
-                                    is_member INTEGER, is_archived INTEGER)",
+    /// A narrowed render reads the stale threads and nothing else. It used
+    /// to list the thread of every message in the store to find the stale
+    /// ones, whose render units were named by a hash of their key.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_narrowed_render_reads_the_stale_threads_not_the_store() {
+        const THREADS: i64 = 2_000;
+        // Counting covers only connections opened after it starts.
+        datalib_sql_work::budget::start_counting();
+        let dir = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&db_path_for(dir.path())).await.unwrap();
+        // Each thread a root alone, in #ten-forward.
+        test_sql!(
+            "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
+             INSERT INTO messages (id, payload, team_id, channel_id, ts, thread_ts,
+                                   thread_key, is_top_level)
+             SELECT 'T1#C10#' || value || '.0', json_object('ts', value || '.0'), 'T1', 'C10',
+                    value || '.0', value || '.0', 'T1#C10#' || value || '.0', 1
+               FROM s"
         )
-        .execute(&pool)
+        .query()
+        .bind(THREADS)
+        .execute(db.pool())
         .await
         .unwrap();
-        sqlx::query("INSERT INTO channels (id, name, is_member) VALUES ('C1', 'bridge', 1)")
-            .execute(&pool)
-            .await
-            .unwrap();
+        commit_run(db.pool(), "seed").await.unwrap();
+        let head = head_commit(db.pool()).await.unwrap().unwrap();
+        db.close().await;
+        let key = |ts: &str| slack_thread_key("T1", "C10", ts);
+        // Two threads still held, and one whose messages are all gone.
+        let stale: HashSet<String> = [key("7.0"), key("1999.0"), key("4001.0")].into();
+        let range = RawRange {
+            cursor: Some(&head),
+            pin: None,
+            stale: Some(&stale),
+        };
 
-        // Read it the way render does: committed, through a reader at that
-        // commit. The store still lacks the DM columns, which is what this
-        // guards — a reader does not conjure a column the store never had.
-        datalib_etl::doltlite_raw::commit_run(&pool, "legacy store")
-            .await
-            .unwrap();
-        let reader = datalib_etl::doltlite_raw::open_reader(&path, None)
-            .await
-            .unwrap()
-            .expect("the legacy store has a commit now");
+        // Opening any store walks its schema, about 200 rows whatever its
+        // size; reading every thread's key would walk 2,000 more.
+        let ((loaded, looked_at), statements) = datalib_sql_work::Budget::rows_scanned(500)
+            .check("a render narrowed to three threads", async {
+                let store = open(dir.path(), range).unwrap().unwrap();
+                let mut pages = store.pages(100);
+                let (mut loaded, mut looked_at) = (Vec::new(), Vec::new());
+                while let Some(page) = store.next_page(&mut pages).unwrap() {
+                    loaded.extend(page.conversations.into_iter().map(|t| t.thread_key));
+                    looked_at.extend(page.looked_at);
+                }
+                store.close();
+                (loaded, looked_at)
+            })
+            .await;
 
-        let channels = load_channels(&reader)
-            .await
-            .expect("must not fail to prepare");
-        let c = channels.get("C1").expect("C1");
-        assert_eq!(c.name.as_deref(), Some("bridge"));
-        // Such a store could never have listed a DM, so "not a DM" is
-        // the truthful reading of the absent columns.
-        assert!(!c.is_dm);
-        assert!(c.dm_user_ids.is_empty());
-        let inputs = Inputs::default();
+        let sorted = |mut keys: Vec<String>| {
+            keys.sort();
+            keys
+        };
+        assert_eq!(sorted(loaded), sorted(vec![key("1999.0"), key("7.0")]));
         assert_eq!(
-            c.display(inputs.lookup("users", &BTreeMap::new()), None),
-            "#bridge"
+            sorted(looked_at),
+            sorted(stale.into_iter().collect()),
+            "the gone thread is looked at, so it is declared with nothing"
+        );
+        assert!(
+            statements.contains_key("slack_render.load_messages_of_threads"),
+            "{statements:?}"
         );
     }
 }

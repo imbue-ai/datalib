@@ -1,9 +1,11 @@
-//! Orchestrator-enforced limits for the shared HTTP chokepoint: when a
-//! source gives up, and how many requests it has out at once.
+//! The limits the shared HTTP chokepoint enforces on one source's
+//! download: when it gives up, and how many requests it has out at once.
+//! The step's ingest driver builds them from the source's download params
+//! and installs them for the run with [`scope`].
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -12,7 +14,7 @@ use crate::download_params::DownloadParams;
 
 /// Per-source give-up state, accumulated at the shared HTTP chokepoint for
 /// the duration of one source's download. Cheap to clone behind the `Arc`
-/// the orchestrator hands out.
+/// [`RetryGuard::from_params`] returns.
 pub struct RetryGuard {
     /// Give up once `last_progress.elapsed()` reaches this.
     max_time_without_progress: Duration,
@@ -30,10 +32,14 @@ pub struct RetryGuard {
     last_progress: Mutex<Instant>,
     /// Ends a backoff sleep early when the step is asked to stop.
     stop: datalib_etl::stop::StopFlag,
+    /// Why the source gave up, once it has: the next request it makes
+    /// stops it instead of leaving.
+    gave_up: OnceLock<String>,
     /// One permit per request the source may have out at once. A download
     /// that fans out at several levels multiplies their limits; this is the
     /// one bound on the product.
     requests: Semaphore,
+    requests_at_once: usize,
 }
 
 /// What the guard says to do after a failure.
@@ -95,7 +101,9 @@ impl RetryGuard {
             sequential_failures: AtomicU64::new(0),
             last_progress: Mutex::new(Instant::now()),
             stop,
+            gave_up: OnceLock::new(),
             requests: Semaphore::new(requests_at_once.max(1)),
+            requests_at_once: requests_at_once.max(1),
         })
     }
 
@@ -122,6 +130,26 @@ impl RetryGuard {
         self.max_backoff
     }
 
+    /// The first wait for a request that starts now: where the source's
+    /// streak of failures has the backoff, so a request handed back as
+    /// failed does not reset it for the next one, and an outage still
+    /// takes the guard's full time to give up on.
+    pub fn backoff_now(&self) -> Duration {
+        match self.sequential_failures.load(Ordering::Relaxed).min(32) as u32 {
+            0 => self.initial_backoff,
+            streak => self
+                .initial_backoff
+                .saturating_mul(2u32.saturating_pow(streak))
+                .min(self.max_backoff),
+        }
+    }
+
+    /// The most requests the source may have out at once, for a download
+    /// that sizes its own fan-out to fit.
+    pub fn requests_at_once(&self) -> usize {
+        self.requests_at_once
+    }
+
     /// Waits until the source has a request slot free. The request holds
     /// it until the permit drops.
     pub async fn request_slot(&self) -> SemaphorePermit<'_> {
@@ -129,6 +157,17 @@ impl RetryGuard {
             .acquire()
             .await
             .expect("the request semaphore is never closed")
+    }
+
+    /// The source sends no more requests this run. The request that found out
+    /// still fails as itself, for its caller to report; the next one stops
+    /// the source ([`RetryGuard::gave_up`]).
+    pub fn give_up(&self, why: impl Into<String>) {
+        let _ = self.gave_up.set(why.into());
+    }
+
+    pub fn gave_up(&self) -> Option<&str> {
+        self.gave_up.get().map(String::as_str)
     }
 
     pub fn on_progress(&self) {
@@ -169,10 +208,10 @@ tokio::task_local! {
     static GUARD: Arc<RetryGuard>;
 }
 
-/// Install `guard` as the ambient retry-guard context for the duration of
-/// `fut`. The chokepoint (and report-in providers) invoked anywhere within
-/// `fut` on the same task accumulate into it. Everything outside any
-/// `scope` is a no-op.
+/// Install `guard` as the retry guard for the duration of `fut`: every
+/// request through `datalib_etl_web::http` made within `fut` on the same
+/// task counts against it. A request outside any `scope` gets a fresh
+/// guard of its own ([`current_or_default`]).
 pub async fn scope<F>(guard: Arc<RetryGuard>, fut: F) -> F::Output
 where
     F: Future,
@@ -245,6 +284,30 @@ mod tests {
         assert_eq!(g.on_failure(), GuardVerdict::Continue);
         std::thread::sleep(Duration::from_millis(20));
         assert!(matches!(g.on_failure(), GuardVerdict::GiveUp(_)));
+    }
+
+    /// A request handed back as failed must not reset the backoff for the
+    /// next one, or an outage would use up the failure count in minutes
+    /// instead of taking the guard's full time.
+    #[test]
+    fn the_next_request_backs_off_from_the_sources_streak() {
+        let g = RetryGuard::new(
+            Duration::from_secs(3600),
+            100,
+            Duration::from_secs(2),
+            Duration::from_secs(60),
+            datalib_etl::stop::StopFlag::default(),
+        );
+        assert_eq!(g.backoff_now(), Duration::from_secs(2));
+        g.on_failure();
+        g.on_failure();
+        g.on_failure();
+        assert_eq!(g.backoff_now(), Duration::from_secs(16));
+        g.on_failure();
+        g.on_failure();
+        assert_eq!(g.backoff_now(), Duration::from_secs(60), "capped");
+        g.on_progress();
+        assert_eq!(g.backoff_now(), Duration::from_secs(2));
     }
 
     #[tokio::test]

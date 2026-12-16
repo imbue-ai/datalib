@@ -1,0 +1,55 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-83a1-a1d9-5e937dea3a48  Source
+  title: github
+00000000-0000-84cb-b82d-5a4126617c33  Step
+  title: github/ingest
+00000000-0000-889d-ab8c-e960fbf429ce  GitHub Repository
+  title: enterprise-d/replicator-firmware
+00000000-0000-88a3-940d-76bec0b69460  People
+  title: People
+00000000-0000-88d9-a1fd-a7e993b272c1  Source Data
+  title: github
+00000000-0000-8ffe-94bc-aaf03da2b45c  Step
+  title: github/render_markdown
+00000000-0000-8718-95aa-5ae6c24d83eb  Contact
+  title: Jean-Luc Picard
+  about: Jean-Luc Picard
+  about: github:jlpicard
+0b75b9f9-4400-8626-ba5d-6e1ccc589fe2  GitHub PR
+  from: github:jlpicard
+  title: Recalibrate replicator templates for Earl Grey, hot
+  author: jlpicard
+0b75ba67-2100-8529-bfb2-1f76fc06af93  GitHub Review
+  from: github:wtriker
+  author: wtriker
+0b75ba4b-a9c0-8db8-923a-37f6d1340777  GitHub PR Comment
+  from: github:geordi-laforge
+  author: geordi-laforge
+0b75ba67-24e8-810e-ae1f-11d11fc457fc  GitHub Review Comment
+  from: github:wtriker
+  author: wtriker
+0b75ba6b-b4e0-8bbe-a39d-9d3fa8b537eb  GitHub Review Comment
+  from: github:jlpicard
+  author: jlpicard
+0b75bad4-fe00-853f-a230-2a0dcdf8413f  GitHub PR
+  from: github:jlpicard
+  title: Add holodeck safety interlock for live phaser fire
+  author: jlpicard
+00000000-0000-864d-8bb4-9f653c5db5b9  GitHub Review
+  from: github:jlpicard
+  author: jlpicard
+0b75bb42-db00-86c8-9414-f1f6c6b6413f  GitHub Review
+  from: github:data-soong
+  author: data-soong
+0b75bb27-63c0-8b91-8ef1-28589ea8aad9  GitHub PR Comment
+  from: github:worf-rozhenko
+  author: worf-rozhenko
+0b75bb42-dee8-8912-9122-7e7b7f3315a2  GitHub Review Comment
+  from: github:data-soong
+  author: data-soong
+0b75bb42-e2d0-86e7-9fca-190572126bb0  GitHub Review Comment
+  from: github:data-soong
+  author: data-soong

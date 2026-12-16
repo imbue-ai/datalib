@@ -1,5 +1,5 @@
 //! Provider-owned config schema for the `notion` source. Schema-only
-//! (serde + anyhow), so the orchestrator and `http` can name
+//! (serde + anyhow), so `datalib-step` can name
 //! `NotionConfig` without linking the provider.
 
 use datalib_source_common::{LatchkeySettings, SourceCommon};
@@ -71,7 +71,8 @@ pub struct NotionSync {
     #[serde(default)]
     pub roots: Vec<String>,
     /// Stop after this many pages. A guard against a mis-scoped run,
-    /// not a tuning knob.
+    /// not a tuning knob. It caps the pages *mirrored*; a roots run's
+    /// listing is bounded by what sits under the roots, not by this.
     #[serde(default)]
     pub max_pages: Option<u32>,
     #[serde(default = "default_true")]
@@ -113,11 +114,8 @@ mod tests {
         assert!(NotionConfig::default().validate().is_ok());
     }
 
-    /// The rule this replaces: the old schema *rejected* an api block
-    /// that named neither an inbox nor a subtree page, because there
-    /// was no way to discover pages without a seed. Search removed that
-    /// constraint, so an empty api block is now the whole-workspace
-    /// mirror and must validate.
+    /// Search finds pages without a configured starting point, so an
+    /// empty api block is the whole-workspace mirror and must validate.
     #[test]
     fn empty_api_means_whole_workspace_and_validates() {
         let cfg = NotionConfig {
@@ -131,7 +129,7 @@ mod tests {
     #[test]
     fn roots_narrow_the_mirror() {
         let cfg: NotionConfig = serde_json::from_str(
-            r#"{"api":{"roots":["https://app.notion.com/p/Proj-348a550faf9580a08973e679d9e1c6c9"]}}"#,
+            r#"{"api":{"roots":["https://app.notion.com/p/Proj-1701d000a0004000800000000000d005"]}}"#,
         )
         .unwrap();
         assert!(cfg.validate().is_ok());

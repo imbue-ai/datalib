@@ -1,6 +1,6 @@
-//! The loop, run in-process by the one idle host (`supervisor::host::
-//! run_idle`), over a real `config.toml` of puppet steps; and a person at
-//! its controls, through the store. Everything the harness waits on is
+//! The loop, run in-process as a host runs it (`Runner::run_forever`),
+//! over a real `config.toml` of puppet steps; and a person at its
+//! controls, through the store. Everything the harness waits on is
 //! observable — a puppet's ack, a loop event, an announcement — and every
 //! wait has a deadline that names what never came.
 
@@ -12,16 +12,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use datalib_dag::config;
-use datalib_dag::scheduler::RetryPolicy;
-use datalib_dag::supervisor::announce::{
+use datalib_dag::events::FanOutSink;
+use datalib_dag::supervisor::host;
+use datalib_dag::supervisor::loop_host::LoopHost;
+use datalib_dag::supervisor::reload::ConfigFile;
+use datalib_dag::supervisor::tick::RetryPolicy;
+use datalib_dag::{Event, EventSink, Runner};
+use datalib_step_graph::config_check;
+use datalib_supervisor_store::announce::{
     announce, missed_announcements, Listener, CONFIG_CHANGED, FROM_SERVER,
 };
-use datalib_dag::supervisor::host;
-use datalib_dag::supervisor::record::{InvocationEnd, InvocationRow, Record};
-use datalib_dag::supervisor::reload::ConfigFile;
-use datalib_dag::supervisor::store::{RequestOutcome, RequestRow, Store, WipeKind, WipeRow};
-use datalib_dag::{Event, EventSink, Runner};
+use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState};
+use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, RequestRow, Store};
 use tokio::sync::{mpsc, watch};
 
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -48,14 +50,15 @@ impl Default for Clocks {
 }
 
 /// A step in the harness's config: a puppet, reading `inputs`, holding
-/// `locks` (as the config writes them, `locks = …`) and reading as
-/// `reads` says.
+/// `locks` (as the config writes them, `locks = …`), reading as `reads`
+/// says (pinned when it says nothing) and starting as `start` says.
 #[derive(Clone, Debug, Default)]
 pub struct Step {
     pub id: String,
     pub inputs: Vec<String>,
     pub locks: Option<String>,
     pub reads: Option<&'static str>,
+    pub start: Option<&'static str>,
 }
 
 pub fn source(id: &str) -> Step {
@@ -85,13 +88,19 @@ impl Step {
         self.reads = Some("files");
         self
     }
+
+    /// Starts once no step upstream of it is running or waiting, not on
+    /// each seal.
+    pub fn after_inputs_settle(mut self) -> Step {
+        self.start = Some("after_inputs_settle");
+        self
+    }
 }
 
 /// `[[locks]]` entries every harness config has: the default budgets wide
 /// enough that no scenario waits on one it does not mean to.
 const WIDE_DEFAULTS: &str = "[[locks]]\nname = \"network\"\nslots = 8\n\n\
-                             [[locks]]\nname = \"cpu\"\nslots = 8\n\n\
-                             [[locks]]\nname = \"index\"\nslots = 8\n\n";
+                             [[locks]]\nname = \"cpu\"\nslots = 8\n\n";
 
 #[derive(Debug, Clone)]
 pub enum Seen {
@@ -104,18 +113,18 @@ pub enum Seen {
     Event(Event),
     /// Something announced to the store's listeners.
     Heard(String),
-    /// What the host did: a busy period, a settle.
+    /// What the host did: a run opened or closed.
     Host(String),
     /// The loop returned an error.
     Broke(String),
 }
 
-/// What the store says now: the record, every invocation, and requests.
+/// What the store says now: the `LoopState`, every invocation, and requests.
 pub struct State {
-    pub record: Record,
+    pub record: LoopState,
     pub invocations: Vec<(InvocationRow, Option<InvocationEnd>)>,
     pub requests: Vec<RequestRow>,
-    pub wipes: Vec<WipeRow>,
+    pub wipes: Vec<JobRow>,
 }
 
 impl State {
@@ -226,6 +235,16 @@ impl Harness {
 
     /// With `[[locks]]` entries of the scenario's own, as TOML.
     pub async fn with_locks(steps: &[Step], clocks: Clocks, locks: &str) -> Harness {
+        Harness::build(steps, clocks, locks, false).await
+    }
+
+    /// Each run also writes the run store, as the server's does:
+    /// for a scenario about what a person reads there.
+    pub async fn recording(steps: &[Step]) -> Harness {
+        Harness::build(steps, Clocks::default(), "", true).await
+    }
+
+    async fn build(steps: &[Step], clocks: Clocks, locks: &str, record: bool) -> Harness {
         let root = tempfile::tempdir().unwrap();
         let puppets = root.path().join("puppets");
         std::fs::create_dir_all(&puppets).unwrap();
@@ -280,30 +299,57 @@ impl Harness {
             root,
         };
         h.write_config(steps);
-        h.start_host(tx, clocks).await;
+        h.start_host(tx, clocks, record).await;
         h
     }
 
-    async fn start_host(&mut self, tx: mpsc::UnboundedSender<Seen>, clocks: Clocks) {
+    async fn start_host(&mut self, tx: mpsc::UnboundedSender<Seen>, clocks: Clocks, record: bool) {
         let root = self.root.path().to_path_buf();
-        let mut stop = self.stop.subscribe();
+        let stop = self.stop.subscribe();
         let store = Store::open(&root).await.unwrap();
-        let mut listener = Listener::new(&store, "the loop's host").backstop(clocks.backstop);
-        let mut periods = Periods {
+        let record = record.then(|| {
+            Arc::new(
+                datalib_dag::runs_sink::RunStoreSink::start(&root, None, Default::default())
+                    .expect("open the run store"),
+            )
+        });
+        let run_host = RunHost {
             root,
             report: tx.clone(),
-            sink: Arc::new(ChannelSink(tx)),
-            clocks,
-            stop: stop.clone(),
+            record: record.clone(),
         };
+        let sink: Arc<dyn EventSink> = Arc::new(FanOutSink(
+            std::iter::once(Arc::new(ChannelSink(tx)) as Arc<dyn EventSink>)
+                .chain(record.map(|r| r as Arc<dyn EventSink>))
+                .collect(),
+        ));
         self.host = Some(tokio::spawn(async move {
-            host::run_idle(&store, &mut listener, &mut periods, &mut stop).await;
+            if let Some((checked, path)) = run_host.graph() {
+                let mut runner = Runner::new(&run_host.root)
+                    .sink(sink)
+                    .stop_on(stop.clone())
+                    .retry(RetryPolicy {
+                        backoff: clocks.backoff,
+                        ..RetryPolicy::default()
+                    })
+                    .reload_from(Arc::new(ConfigFile::new(path)));
+                runner.stop_grace = clocks.stop_grace;
+                runner.backstop = clocks.backstop;
+                let graph = checked.graph.map_run(datalib_dag::StepRun::Subprocess);
+                if let Err(e) = runner.run_forever(&graph, &store, &run_host).await {
+                    let _ = run_host.report.send(Seen::Broke(format!("{e:#}")));
+                }
+            }
             store.close().await;
         }));
     }
 
     fn config_text(&self, steps: &[Step], locks: &str) -> String {
-        let mut text = format!("{WIDE_DEFAULTS}{locks}");
+        // The puppet handles `--reset` itself.
+        let mut text = format!(
+            "[[programs]]\ncommand = {:?}\nverbs = [\"reset\"]\n\n{WIDE_DEFAULTS}{locks}",
+            self.puppet_bin
+        );
         for s in steps {
             let inputs: Vec<String> = s.inputs.iter().map(|i| format!("{i:?}")).collect();
             text.push_str(&format!(
@@ -315,8 +361,12 @@ impl Harness {
             if let Some(locks) = &s.locks {
                 text.push_str(&format!("locks = {locks}\n"));
             }
-            if let Some(reads) = s.reads {
-                text.push_str(&format!("reads = {reads:?}\n"));
+            // Pinned unless a scenario says files: most scenarios are about
+            // a consumer running beside its producer.
+            let reads = s.reads.unwrap_or("pinned");
+            text.push_str(&format!("reads = {reads:?}\n"));
+            if let Some(start) = s.start {
+                text.push_str(&format!("start = {start:?}\n"));
             }
             text.push_str(&format!(
                 "[steps.env]\nPUPPET_DIR = {:?}\n\n",
@@ -330,7 +380,7 @@ impl Harness {
         for s in steps {
             self.fifo(&s.id);
         }
-        let path = config::root_config_path(self.root.path());
+        let path = datalib_config::root_config_path(self.root.path());
         let tmp = path.with_extension("tmp");
         let text = self.config_text(steps, &self.locks);
         std::fs::write(&tmp, text).unwrap();
@@ -341,7 +391,7 @@ impl Harness {
     pub fn edit_config(&mut self, steps: &[Step]) {
         self.write_config(steps);
         announce(
-            &datalib_dag::supervisor::announce::listeners_dir(self.root.path()),
+            &datalib_supervisor_store::announce::listeners_dir(self.root.path()),
             FROM_SERVER,
             CONFIG_CHANGED,
         );
@@ -421,6 +471,29 @@ impl Harness {
         .await
     }
 
+    /// The environment variable `name` of `step`'s running puppet, its
+    /// lines joined with `,`.
+    pub async fn env(&mut self, step: &str, name: &str) -> String {
+        self.tell(step, &format!("env {name}"));
+        let prefix = format!("env {name} ");
+        let desc = format!("{step}'s {name}");
+        self.wait(&desc, |s| match s {
+            Seen::Ack { step: st, what, .. } if st == step && what.starts_with(&prefix) => {
+                Some(what[prefix.len()..].to_string())
+            }
+            _ => None,
+        })
+        .await
+    }
+
+    /// Wait for the loop's run to end, as the host says.
+    pub async fn run_over(&mut self) {
+        self.wait("the busy period to end", |s| {
+            matches!(s, Seen::Host(l) if l == "busy period over").then_some(())
+        })
+        .await
+    }
+
     /// Wait for `step`'s puppet to start; its pid.
     pub async fn started(&mut self, step: &str) -> i32 {
         self.ack(step, "started").await
@@ -450,8 +523,9 @@ impl Harness {
         }
     }
 
-    /// Like `wait`, but `None` once `pid` has exited without answering: a
-    /// puppet the loop killed at the end of its stop grace never will.
+    /// Like `wait`, but `None` once `pid` has exited before `pick` matched
+    /// anything: a puppet the loop killed at the end of its stop grace
+    /// never will.
     /// The loop reports each process it reaps, so every report is a
     /// moment to look again.
     pub async fn wait_while_alive<T>(
@@ -560,10 +634,10 @@ impl Harness {
 
     pub async fn state(&self) -> State {
         State {
-            record: self.person.load_record().await.unwrap(),
+            record: self.person.load_state().await.unwrap(),
             invocations: self.person.invocations().await.unwrap(),
             requests: self.person.recent_requests(1000).await.unwrap(),
-            wipes: self.person.wipes().await.unwrap(),
+            wipes: self.person.jobs().await.unwrap(),
         }
     }
 
@@ -595,7 +669,7 @@ impl Harness {
     /// that is waiting, and a loop that then does it had not heard.
     async fn probe<T>(&mut self, check: &mut impl FnMut(&State) -> Option<T>) -> &'static str {
         announce(
-            &datalib_dag::supervisor::announce::listeners_dir(self.root.path()),
+            &datalib_supervisor_store::announce::listeners_dir(self.root.path()),
             FROM_SERVER,
             "probe",
         );
@@ -620,6 +694,15 @@ impl Harness {
         id
     }
 
+    /// A sync of everything, with the roots the server's Sync all opens
+    /// one on: the config's steps with no declared inputs.
+    pub async fn sync_all(&mut self) -> String {
+        let path = datalib_config::root_config_path(self.root.path());
+        let (checked, _) = config_check::load_graded(&path).unwrap();
+        let roots = checked.graph.ids_without_inputs();
+        self.sync(&roots).await
+    }
+
     pub async fn stop(&mut self, request: &str) {
         self.person.request_stop(request, "person").await.unwrap();
         self.note(format!("person: stop {request}"));
@@ -636,18 +719,18 @@ impl Harness {
     }
 
     pub async fn reset(&mut self, steps: &[&str]) -> String {
-        self.wipe(WipeKind::Reset, steps).await
+        self.wipe(JobKind::Reset, steps).await
     }
 
     pub async fn purge(&mut self, groups: &[&str]) -> String {
-        self.wipe(WipeKind::Purge, groups).await
+        self.wipe(JobKind::Purge, groups).await
     }
 
-    async fn wipe(&mut self, kind: WipeKind, targets: &[&str]) -> String {
+    async fn wipe(&mut self, kind: JobKind, targets: &[&str]) -> String {
         let targets: Vec<String> = targets.iter().map(|t| t.to_string()).collect();
         let id = self
             .person
-            .open_wipe(kind, &targets, "person")
+            .open_job(kind, &targets, "person")
             .await
             .unwrap();
         self.note(format!("person: {} {targets:?} = {id}", kind.as_str()));
@@ -676,7 +759,7 @@ impl Harness {
             .await
     }
 
-    /// Stop the host as Ctrl-C does, and wait for it to let go.
+    /// Stop the host as Ctrl-C does, and wait for it to return.
     pub async fn stop_host(&mut self) {
         let _ = self.stop.send(true);
         if let Some(host) = self.host.take() {
@@ -698,18 +781,17 @@ impl Harness {
     }
 }
 
-struct Periods {
+struct RunHost {
     root: PathBuf,
-    sink: Arc<dyn EventSink>,
-    clocks: Clocks,
-    stop: watch::Receiver<bool>,
     report: mpsc::UnboundedSender<Seen>,
+    /// The run store's record, when the harness writes one.
+    record: Option<Arc<datalib_dag::runs_sink::RunStoreSink>>,
 }
 
-impl Periods {
-    fn graph(&self) -> Option<(config::ConfigCheck, PathBuf)> {
-        let path = config::root_config_path(&self.root);
-        match config::load_graded(&path) {
+impl RunHost {
+    fn graph(&self) -> Option<(config_check::ConfigCheck, PathBuf)> {
+        let path = datalib_config::root_config_path(&self.root);
+        match config_check::load_graded(&path) {
             Ok((checked, _)) if !checked.is_fatal() => Some((checked, path)),
             Ok((checked, _)) => {
                 let _ = self.report.send(Seen::Broke(checked.render(&path)));
@@ -723,45 +805,22 @@ impl Periods {
     }
 }
 
-impl host::Periods for Periods {
-    async fn busy_period(&mut self, store: &Store) {
-        let _ = self.report.send(Seen::Host("busy period".into()));
-        let Some((checked, path)) = self.graph() else {
-            return;
-        };
-        let run_id = datalib_dag::scheduler::new_run_id();
-        let now = datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs();
-        let env = host::step_env(&checked.cfg, None, &[], &now, &run_id).unwrap();
-        let mut runner = Runner::new(&self.root)
-            .sink(self.sink.clone())
-            .child_env(env.vars)
-            .stop_on(self.stop.clone())
-            .retry(RetryPolicy {
-                backoff: self.clocks.backoff,
-                ..RetryPolicy::default()
-            })
-            .reload_from(Arc::new(ConfigFile::new(path)));
-        runner.stop_grace = self.clocks.stop_grace;
-        runner.backstop = self.clocks.backstop;
-        if let Err(e) = runner.serve(&checked.graph, store).await {
-            let _ = self.report.send(Seen::Broke(format!("{e:#}")));
-        }
-        let _ = self.report.send(Seen::Host("busy period over".into()));
+impl LoopHost for RunHost {
+    fn step_env(&self) -> Result<BTreeMap<String, String>, String> {
+        let (checked, _) = self.graph().ok_or("the config does not load")?;
+        Ok(host::step_env(&checked.cfg, None, &self.root).unwrap().vars)
     }
 
-    async fn settle(&mut self, store: &Store) -> Option<BTreeMap<String, String>> {
-        let (checked, _) = self.graph()?;
-        match Runner::new(&self.root).settle(&checked.graph, store).await {
-            Ok(turned_off) => {
-                let steps: Vec<&String> = turned_off.keys().collect();
-                let _ = self.report.send(Seen::Host(format!("settled {steps:?}")));
-                Some(turned_off)
-            }
-            Err(e) => {
-                let _ = self.report.send(Seen::Broke(format!("{e:#}")));
-                None
-            }
+    /// The period is over once what it wrote can be read.
+    fn busy(&self, busy: bool) {
+        if busy {
+            let _ = self.report.send(Seen::Host("busy period".into()));
+            return;
         }
+        if let Some(record) = &self.record {
+            record.flush_blocking();
+        }
+        let _ = self.report.send(Seen::Host("busy period over".into()));
     }
 }
 
@@ -772,16 +831,18 @@ fn ids(steps: &[Step]) -> Vec<&str> {
 fn describe(e: &Event) -> String {
     match e {
         Event::StepStart { step, attempt, .. } => format!("start {step} attempt {attempt}"),
-        Event::PassEnd { step, .. } => format!("pass-end {step}"),
-        Event::StepFinish {
+        Event::InvocationEnd {
             step,
             status,
             error,
             ..
         } => format!(
-            "finish {step} {status:?} {}",
+            "invocation-end {step} {status:?} {}",
             error.as_deref().unwrap_or("")
         ),
+        Event::RequestEnd {
+            request, outcome, ..
+        } => format!("request-end {request} {outcome:?}"),
         Event::Checkpoint { step, version, .. } => format!("checkpoint {step} {version}"),
         Event::Metric {
             step,
@@ -797,14 +858,13 @@ fn describe(e: &Event) -> String {
 
 /// Whether `pid` is a live process (a zombie counts: it is not reaped).
 fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only asks.
-    unsafe { libc::kill(pid, 0) == 0 }
+    rustix::process::Pid::from_raw(pid)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
 }
 
 fn mkfifo(path: &Path) {
-    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: a NUL-terminated path and a mode.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+    use nix::sys::stat::Mode;
+    nix::unistd::mkfifo(path, Mode::S_IRUSR | Mode::S_IWUSR).expect("mkfifo");
 }
 
 trait OpenNonblocking {
@@ -823,13 +883,8 @@ fn read_acks(acks: File, tx: mpsc::UnboundedSender<Seen>) {
     use std::io::Read;
     // Blocking from here on: the fd was opened non-blocking only so the
     // open did not wait for a writer.
-    // SAFETY: clears O_NONBLOCK on an fd this thread owns.
-    unsafe {
-        use std::os::fd::AsRawFd;
-        let fd = acks.as_raw_fd();
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
-    }
+    let flags = rustix::fs::fcntl_getfl(&acks).expect("F_GETFL");
+    rustix::fs::fcntl_setfl(&acks, flags - rustix::fs::OFlags::NONBLOCK).expect("F_SETFL");
     let mut acks = acks;
     let mut partial = Vec::new();
     let mut buf = [0u8; 4096];

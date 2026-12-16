@@ -3,7 +3,6 @@
 use std::fs;
 use std::time::Duration;
 
-use chrono::DateTime;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_chatgpt::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_chatgpt::synthesize::ChatgptSynth;
@@ -19,10 +18,8 @@ fn write_json(path: &std::path::Path, v: &Value) {
 
 fn iso_for_epoch(epoch: f64) -> String {
     let micros = (epoch * 1_000_000.0).round() as i64;
-    DateTime::from_timestamp_micros(micros)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
-        .to_string()
+    let at = jiff::Timestamp::from_microsecond(micros).unwrap();
+    datalib_time::IsoOffsetTimestamp::utc(at).to_rfc3339_micros()
 }
 
 async fn run_fetch(
@@ -41,9 +38,10 @@ async fn run_fetch_since(
     // takes one writer at a time.
     let db = RawDb::open(&db_path_for(out_db)).await.unwrap();
     let download = fetch(FetchOptions {
-        max_pages: None,
-        limit: None,
-        sleep_between: Duration::ZERO,
+        max_listing_pages: None,
+        max_conversations_per_run: None,
+        refetch_newest_conversations: None,
+        wait_between_requests: Duration::ZERO,
         since: since.map(String::from),
         conv_uuids: Vec::new(),
         ..FetchOptions::new(db.clone())

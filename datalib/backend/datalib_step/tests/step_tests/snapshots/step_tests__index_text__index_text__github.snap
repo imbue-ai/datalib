@@ -1,0 +1,112 @@
+---
+source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
+expression: text
+---
+=== github 00000000-0000-8718-95aa-5ae6c24d83eb Jean-Luc Picard
+--- chunk 0
+title: Jean-Luc Picard | text: Source: GitHub
+In: People
+
+# Jean-Luc Picard
+
+=== github 0b75b9f9-4400-8626-ba5d-6e1ccc589fe2 Recalibrate replicator templates for Earl Grey, hot
+--- chunk 0
+title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub Repository)
+Repository: enterprise-d/replicator-firmware
+Pull request: 42
+State: closed
+Author: jlpicard
+Branch: picard/earl-grey-temp
+Into: main
+
+Recalibrate replicator templates for Earl Grey, hot (#42)
+
+*closed* — jlpicard — `picard/earl-grey-temp` → `main`
+
+## Description
+## jlpicard Tue Apr 15th, 2369 at 08:00
+
+Adjusts the steeping target to 85 degC. Tea is meant to be HOT.
+## Reviews
+## wtriker APPROVED Tue Apr 15th, 2369 at 10:00
+
+LGTM, Captain. Make it so.
+## General discussion
+## geordi-laforge Tue Apr 15th, 2369 at 09:30
+
+Did you account for water temperature drift on long-duration replicator runs?
+
+--- chunk 1
+title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub Repository)
+Repository: enterprise-d/replicator-firmware
+Pull request: 42
+State: closed
+Author: jlpicard
+Branch: picard/earl-grey-temp
+Into: main
+
+## Inline comments
+
+### `src/replicator/tea.c:17`
+## wtriker Tue Apr 15th, 2369 at 10:00
+
+Should be 85 degC, not 82. Earl Grey wants it HOT.
+## jlpicard reply Tue Apr 15th, 2369 at 10:05
+
+Quite right, Number One. Fixed in the next push.
+
+=== github 0b75bad4-fe00-853f-a230-2a0dcdf8413f Add holodeck safety interlock for live phaser fire
+--- chunk 0
+title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub Repository)
+Repository: enterprise-d/replicator-firmware
+Pull request: 43
+State: open
+Author: jlpicard
+Branch: picard/holodeck-safety
+Into: main
+
+Add holodeck safety interlock for live phaser fire (#43)
+
+*open* — jlpicard — `picard/holodeck-safety` → `main`
+
+## Description
+## jlpicard Tue Apr 15th, 2369 at 12:00
+
+Disables holodeck weapons fire when safeties are off, with audible warning.
+
+Fixes #41.
+## Reviews
+## jlpicard PENDING (no timestamp)
+
+Mr. Data, I will answer your second edge case once Geordi has run the numbers.
+## data-soong COMMENTED Tue Apr 15th, 2369 at 14:00
+
+I have run 47 simulations against this branch. Two edge cases warrant attention; see inline.
+
+--- chunk 1
+title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub Repository)
+Repository: enterprise-d/replicator-firmware
+Pull request: 43
+State: open
+Author: jlpicard
+Branch: picard/holodeck-safety
+Into: main
+
+## General discussion
+## worf-rozhenko Tue Apr 15th, 2369 at 13:30
+
+Approved. Honor demands no compromise on safety.
+## Inline comments
+
+### `src/holodeck/safety.c:200`
+## data-soong Tue Apr 15th, 2369 at 14:00
+
+If `safeties_engaged` is read after `weapons_armed` is set, there is a 12-microsecond window in which a discharge could occur. I recommend reordering the checks.
+### `src/holodeck/safety.c:215`
+## data-soong Tue Apr 15th, 2369 at 14:00
+
+The audible warning loops indefinitely. Counsellor Troi has noted that this may induce undue anxiety in trainees; consider capping the loop at 10 cycles.

@@ -2,7 +2,6 @@
 // table's schema, and its DDL, column list and upsert are derived from
 // it (`etl/macros/README.md` § "PortableTable").
 
-use datalib_contact_schema::ContactKind;
 use datalib_etl_macros::PortableTable;
 
 use crate::{DecidedHow, FieldKind};
@@ -15,8 +14,6 @@ pub mod contacts {
     pub struct ContactRow {
         #[col(sql = "TEXT")]
         pub contact_id: String,
-        #[col(sql = "TEXT", enum)]
-        pub kind: ContactKind,
         #[col(sql = "TEXT")]
         pub name: String,
         #[col(sql = "TEXT")]
@@ -38,14 +35,16 @@ pub mod contacts {
 pub mod handles {
     use super::*;
 
-    /// A link: a handle belongs to one contact for all time, and an
-    /// address two people share belongs to a group contact. A link an
-    /// agent made names the agent and its reason, and waits for a person
-    /// until `reviewed_at_utc` says one confirmed it.
+    /// A link: a handle is a contact's, and an address two people share
+    /// is linked to each of them, one row each. It is also a line of the
+    /// contact, with the person's label ("work") and the source record it
+    /// was copied from, where it was. A link an agent made names the
+    /// agent and its reason, and waits for a person until
+    /// `reviewed_at_utc` says one confirmed it.
     #[derive(Debug, Clone, PortableTable)]
     #[portable_table(
         table = "handles",
-        primary_key = "handle",
+        primary_key = "handle, contact_id",
         index = "handles_by_contact:contact_id"
     )]
     pub struct HandleRow {
@@ -54,7 +53,7 @@ pub mod handles {
         #[col(sql = "TEXT")]
         pub contact_id: String,
         #[col(sql = "TEXT", enum)]
-        pub linked_how: DecidedHow,
+        pub decided_how: DecidedHow,
         #[col(sql = "TEXT")]
         pub linked_at_utc: String,
         #[col(sql = "TEXT")]
@@ -72,18 +71,25 @@ pub mod handles {
         pub confidence: Option<f64>,
         #[col(sql = "TEXT")]
         pub run: Option<String>,
+        #[col(sql = "TEXT")]
+        pub label: Option<String>,
+        #[col(sql = "TEXT")]
+        pub copied_from_source: Option<String>,
+        #[col(sql = "TEXT")]
+        pub copied_from_key: Option<String>,
     }
 }
 
 pub mod not_linked {
     use super::*;
 
-    /// A person said `handle` is not `contact_id`: they unlinked or
+    /// A person said `handle` is not `contact_id`: they unlinked it or
     /// rejected an agent's link. An agent may not propose it again, and
     /// the row outlives the contact, so it names the contact as it was
-    /// called and keeps what the agent said. `contact_rejected` marks the
-    /// handles of a contact an agent made that the person rejected whole:
-    /// together they are a grouping no agent may propose again.
+    /// called and keeps what the agent said, where one had.
+    /// `contact_rejected` marks the handles of a contact an agent made that
+    /// the person rejected whole: together they are a grouping no agent
+    /// may propose again.
     #[derive(Debug, Clone, PortableTable)]
     #[portable_table(table = "not_linked", primary_key = "handle, contact_id")]
     pub struct NotLinkedRow {
@@ -103,23 +109,6 @@ pub mod not_linked {
         pub tz_offset: String,
         #[col(sql = "INTEGER")]
         pub contact_rejected: bool,
-    }
-}
-
-pub mod members {
-    use super::*;
-
-    #[derive(Debug, Clone, PortableTable)]
-    #[portable_table(table = "members", primary_key = "group_id, member_id")]
-    pub struct MemberRow {
-        #[col(sql = "TEXT")]
-        pub group_id: String,
-        #[col(sql = "TEXT")]
-        pub member_id: String,
-        #[col(sql = "TEXT")]
-        pub added_at_utc: String,
-        #[col(sql = "TEXT")]
-        pub tz_offset: String,
     }
 }
 
@@ -148,9 +137,9 @@ pub mod fields {
     use super::*;
 
     /// One line of what a contact says about a person, as vCard has
-    /// them: a number, an address, a title. A field links nothing, even
-    /// an email or a number; `handle` is its value as a handle, where it
-    /// is one, so the card can say how it stands against the links.
+    /// them: a title, a street address, a birthday. An email or a number
+    /// that is a handle is a link instead, from the save on; `handle` is
+    /// a field's value as a handle, where it is one, until that save.
     #[derive(Debug, Clone, PortableTable)]
     #[portable_table(
         table = "fields",
@@ -198,58 +187,14 @@ pub mod me {
     }
 }
 
-pub mod labels {
-    use super::*;
-
-    /// A label on a subject, which is a handle (`email:…`) or a contact
-    /// (`contact:<id>`), such as `REAL` (not spam). A row says
-    /// the label is in or out; no row says nobody knows. An agent's row
-    /// waits for a person (`reviewed_at_utc`); one the person overrode is
-    /// theirs (`manual`) and still names the agent, which said the
-    /// opposite.
-    #[derive(Debug, Clone, PortableTable)]
-    #[portable_table(
-        table = "labels",
-        primary_key = "subject, label",
-        index = "labels_by_label:label"
-    )]
-    pub struct LabelRow {
-        #[col(sql = "TEXT")]
-        pub subject: String,
-        #[col(sql = "TEXT")]
-        pub label: String,
-        #[col(sql = "INTEGER")]
-        pub applies: bool,
-        #[col(sql = "TEXT", enum)]
-        pub decided_how: DecidedHow,
-        #[col(sql = "TEXT")]
-        pub agent: Option<String>,
-        #[col(sql = "TEXT")]
-        pub reason: Option<String>,
-        #[col(sql = "TEXT")]
-        pub decided_at_utc: String,
-        #[col(sql = "TEXT")]
-        pub reviewed_at_utc: Option<String>,
-        #[col(sql = "TEXT")]
-        pub tz_offset: String,
-        #[col(sql = "REAL")]
-        pub confidence: Option<f64>,
-        #[col(sql = "TEXT")]
-        pub run: Option<String>,
-    }
-}
-
 /// Every table, then every index: what the store is opened with.
 pub const DDL: &[&str] = &[
     contacts::DDL[0].1,
     handles::DDL[0].1,
-    members::DDL[0].1,
     photos::DDL[0].1,
     fields::DDL[0].1,
     me::DDL[0].1,
     not_linked::DDL[0].1,
-    labels::DDL[0].1,
     handles::INDEXES[0].1,
     fields::INDEXES[0].1,
-    labels::INDEXES[0].1,
 ];

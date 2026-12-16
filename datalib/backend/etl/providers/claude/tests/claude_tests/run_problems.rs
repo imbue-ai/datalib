@@ -12,6 +12,7 @@ use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::playback;
 use datalib_etl_web::retry::{self, RetryGuard};
 use datalib_etl_web::synthesize::{write_fixture, Synthesizer};
+use datalib_sql::{test_sql, Sql};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -169,13 +170,17 @@ impl Account {
 
     /// `(scope_key, sample)` of every `problems` row.
     async fn problems(&self) -> Vec<(String, String)> {
-        self.query("SELECT scope_key, sample FROM problems ORDER BY scope_key")
-            .await
+        self.query(test_sql!(
+            "SELECT scope_key, sample FROM problems ORDER BY scope_key"
+        ))
+        .await
     }
 
     async fn problems_with_severity(&self) -> Vec<(String, String)> {
-        self.query("SELECT scope_key, severity FROM problems ORDER BY scope_key")
-            .await
+        self.query(test_sql!(
+            "SELECT scope_key, severity FROM problems ORDER BY scope_key"
+        ))
+        .await
     }
 
     async fn keys(&self) -> Vec<String> {
@@ -183,16 +188,16 @@ impl Account {
     }
 
     async fn conversation_ids(&self) -> Vec<String> {
-        self.query("SELECT id, id FROM conversations ORDER BY id")
+        self.query(test_sql!("SELECT id, id FROM conversations ORDER BY id"))
             .await
             .into_iter()
             .map(|(id, _)| id)
             .collect()
     }
 
-    async fn query(&self, sql: &'static str) -> Vec<(String, String)> {
+    async fn query(&self, sql: Sql) -> Vec<(String, String)> {
         let db = RawDb::open(&db_path_for(&self.raw)).await.unwrap();
-        let rows = sqlx::query_as(sql).fetch_all(db.pool()).await.unwrap();
+        let rows = sql.query_as().fetch_all(db.pool()).await.unwrap();
         db.close().await;
         rows
     }
@@ -244,6 +249,27 @@ async fn an_org_whose_listing_fails_costs_only_that_org() {
     acct.holds(&convs, &[]);
     acct.run(|_| {}).await.unwrap();
     assert_eq!(acct.keys().await, no_keys());
+}
+
+/// With `keep_local_copy`, a conversation a complete listing no longer
+/// names (deleted on claude.ai) stays, and the run counts it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keep_local_copy_keeps_a_conversation_deleted_upstream() {
+    let acct = Account::new(true);
+    let keeping = |o: &mut FetchOptions| {
+        o.when_deleted_upstream = datalib_etl_claude_config::WhenDeletedUpstream::KeepLocalCopy;
+    };
+    acct.holds(&[conv("c-a1", ENTERPRISE), conv("c-a2", ENTERPRISE)], &[]);
+    acct.run(keeping).await.unwrap();
+
+    acct.holds(&[conv("c-a1", ENTERPRISE)], &[]);
+    let s = acct.run(keeping).await.unwrap();
+    assert_eq!((s.pruned, s.kept_deleted_upstream), (0, 1), "{s:?}");
+    assert_eq!(acct.conversation_ids().await, ["c-a1", "c-a2"]);
+
+    let s = acct.run(|_| {}).await.unwrap();
+    assert_eq!((s.pruned, s.kept_deleted_upstream), (1, 0), "{s:?}");
+    assert_eq!(acct.conversation_ids().await, ["c-a1"]);
 }
 
 /// Every project listing that failed was a `warn!`, and a configured
@@ -430,11 +456,11 @@ async fn a_listed_conversation_whose_detail_is_missing_keeps_what_is_held() {
 }
 
 /// A stub belongs to whichever org listed it, so an org that refused its
-/// listing holds the stub prune back; and a run every org refuses (a
-/// session expired inside the org cache) fails rather than reading as
-/// "everything deleted".
+/// listing keeps every stub from being pruned; and a run every org
+/// refuses (a session expired inside the org cache) fails rather than
+/// reading as "everything deleted".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_org_holds_back_the_stub_prune_and_all_refused_fails() {
+async fn a_refused_org_keeps_every_stub_and_all_refused_fails() {
     let acct = Account::new(true);
     acct.holds(
         &[
@@ -520,7 +546,9 @@ async fn a_file_claude_no_longer_has_is_not_asked_for_again() {
     acct.fail(&contents(), 404);
     acct.run(|_| {}).await.unwrap();
     let rows = acct
-        .query("SELECT scope_key, reason FROM problems ORDER BY scope_key")
+        .query(test_sql!(
+            "SELECT scope_key, reason FROM problems ORDER BY scope_key"
+        ))
         .await;
     assert_eq!(
         rows,
@@ -591,4 +619,73 @@ async fn an_org_without_chat_is_not_walked_and_keeps_what_it_held() {
         ["c-a1", "c-d1"],
         "an org that is not walked is not pruned"
     );
+}
+
+/// Beside `conv_uuids` no listing runs, so every listing setting did
+/// nothing and nothing said so. Each is a warning row; the wait, which a
+/// named fetch keeps, is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_listing_settings_beside_named_conversations_are_warnings() {
+    let acct = Account::new(true);
+    acct.holds(&[conv("c-a1", ENTERPRISE)], &[]);
+    let s = acct
+        .run(|o| {
+            o.conv_uuids = vec!["c-a1".into()];
+            o.since = Some("2369-01-01".into());
+            o.max_conversations_per_run = Some(5);
+            o.refetch_newest_conversations = Some(2);
+            o.wait_between_requests = std::time::Duration::from_millis(1);
+        })
+        .await
+        .unwrap();
+    assert_eq!(s.fetched, 1, "{s:?}");
+    assert_eq!(
+        acct.keys().await,
+        [
+            "config:max_conversations_per_run:5",
+            "config:refetch_newest_conversations:2",
+            "config:since:2369-01-01",
+        ]
+    );
+}
+
+/// A run fetches at most `max_conversations_per_run`, and the next run
+/// the rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_fetches_at_most_its_cap() {
+    let acct = Account::new(true);
+    let convs = [
+        conv("c-a1", ENTERPRISE),
+        conv("c-a2", ENTERPRISE),
+        conv("c-a3", ENTERPRISE),
+    ];
+    acct.holds(&convs, &[]);
+    let capped = |o: &mut FetchOptions| o.max_conversations_per_run = Some(2);
+    assert_eq!(acct.run(capped).await.unwrap().fetched, 2);
+    assert_eq!(acct.run(capped).await.unwrap().fetched, 1);
+    assert_eq!(acct.conversation_ids().await, ["c-a1", "c-a2", "c-a3"]);
+}
+
+/// `refetch_newest_conversations` fetches the newest again though the
+/// copy here is at the version listed, and only those: the others'
+/// details now fail, so asking for one would be an error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_newest_conversations_are_fetched_again_every_run() {
+    let acct = Account::new(true);
+    let mut newest = conv("c-a3", ENTERPRISE);
+    newest["updated_at"] = json!("2369-01-03T00:00:00Z");
+    acct.holds(
+        &[conv("c-a1", ENTERPRISE), newest, conv("c-a2", ENTERPRISE)],
+        &[],
+    );
+    assert_eq!(acct.run(|_| {}).await.unwrap().fetched, 3);
+    assert_eq!(acct.run(|_| {}).await.unwrap().fetched, 0);
+
+    acct.fail(&detail(ENTERPRISE, "c-a1"), 500);
+    acct.fail(&detail(ENTERPRISE, "c-a2"), 500);
+    let s = acct
+        .run(|o| o.refetch_newest_conversations = Some(1))
+        .await
+        .unwrap();
+    assert_eq!((s.fetched, s.errors), (1, 0), "{s:?}");
 }

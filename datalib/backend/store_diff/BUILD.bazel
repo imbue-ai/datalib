@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Whether two stores hold the same thing (README.md): doltlite's diff of
+# their content tables, and the stamps a dump of one redacts. The live
+# bake and the upgrade test link it; two files are brought into one
+# store for a diff by `dirtree_diff`'s `unify`.
+rust_library(
+    name = "datalib_store_diff",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_store_diff",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/dirtree_diff:datalib_dirtree_diff",
+        "//datalib/backend/pin:datalib_pin",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/store_dump:datalib_store_dump",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:blake3",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+    ],
+)
+
+rust_test(
+    name = "store_diff_test",
+    size = "small",
+    crate = ":datalib_store_diff",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:tokio",
+    ],
+)

@@ -12,7 +12,7 @@ describe("refetchesOn", () => {
   /// refetched on the `log` frame its own request line caused.
   it("never refetches on a log frame", () => {
     for (const url of [
-      "/applet/unified_document_index/problems?q=",
+      "/applet/unified_grid_and_search_index/problems?q=",
       "/api/manage/rows",
       "/api/remote_media/allow",
     ]) {
@@ -21,7 +21,7 @@ describe("refetchesOn", () => {
   });
 
   it("refetches a Problems card when the index commits", () => {
-    const url = "/applet/unified_document_index/problems?q=source_id%3Agmail";
+    const url = "/applet/unified_grid_and_search_index/problems?q=source%3Agmail";
     expect(refetchesOn(url, index)).toBe(true);
     expect(refetchesOn(url, rows)).toBe(false);
   });
@@ -32,7 +32,7 @@ describe("refetchesOn", () => {
   });
 
   it("refetches a table no frame names on any frame but the log's", () => {
-    expect(refetchesOn("/api/remote_media/fetched", storage)).toBe(true);
-    expect(refetchesOn("/api/remote_media/fetched", index)).toBe(true);
+    expect(refetchesOn("/api/remote_media/allow", storage)).toBe(true);
+    expect(refetchesOn("/api/remote_media/allow", index)).toBe(true);
   });
 });

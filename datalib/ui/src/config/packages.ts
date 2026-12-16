@@ -48,6 +48,7 @@ export function entriesOfManifest(id: string, sha256: string, m: PackageManifest
       type: s.type,
       kind: "package",
       wizard: true,
+      canProbe: !!s.probe,
       rendersDocuments: "render_markdown" in s.commands,
       package: {
         id,
@@ -55,10 +56,24 @@ export function entriesOfManifest(id: string, sha256: string, m: PackageManifest
         version: m.version,
         dir: packageDir(sha256),
         commands: s.commands,
+        locks: m.locks ?? {},
         applets: s.applets ?? [],
       },
     } as CatalogEntry;
   });
+}
+
+/// The manifest's homepage when it is an https page, else nothing to
+/// link: the publisher writes the manifest, and the review draws the
+/// link under the package's own host.
+export function homepageLink(homepage: string | null | undefined): string | null {
+  if (!homepage) return null;
+  try {
+    const url = new URL(homepage);
+    return url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /// The id a new package gets: its name, made path-safe, unless taken.
@@ -110,7 +125,10 @@ export function addSourceApplets(
   );
   let next = text;
   for (const a of applets) {
-    const base = `${group}_${a.id}`.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(?=\d)/, "_");
+    const base = `${group}_${a.id}`
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "_")
+      .replace(/^(?=\d)/, "_");
     const appletId = suggestId(taken, base, base).replace(/-/g, "_");
     taken.add(appletId);
     next = `${next.replace(/\s*$/, "")}\n\n${appletBlock(appletId, group, dir, a)}\n`;
@@ -124,6 +142,7 @@ function appletBlock(id: string, group: string, dir: string, a: PackageApplet): 
     `id = ${quote(id)}`,
     `group = ${quote(group)}`,
     `command = ${quote(inPackage(dir, a.command))}`,
+    `network = ${quote(a.network ?? "any")}`,
     "[applets.params]",
     `source = ${quote(group)}`,
   ];
@@ -185,7 +204,7 @@ export function updatePackage(text: string, id: string, lookup: PackageLookup): 
   const gone: ConfiguredStep[] = [];
   for (const s of entries.filter((e) => e.package === id)) {
     if (s.kind === "step") {
-      const command = sourceOf(s.group)?.commands[s.function ?? ""];
+      const command = sourceOf(s.group)?.commands[s.function ?? ""]?.command;
       const value = command ? inPackage(newDir, command) : inPackage(newDir, insideOld(s));
       next = setIn(next, { array: "steps", index: stepIndex(s) }, ["command"], quote(value));
     } else if ((sourceOf(s.group)?.applets ?? []).some((a) => a.command === insideOld(s))) {

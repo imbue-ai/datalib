@@ -14,15 +14,46 @@
 //! - on one markdown line — a list item, a table cell, link text, a
 //!   heading, a paragraph: [`escape_md_inline`];
 //! - a multi-line plain-text body: [`escape_md_block`];
-//! - text in another markup that must not open markdown's own
-//!   constructs (Slack's mrkdwn): [`escape_md_syntax`];
-//! - markdown another tool built from plain text without escaping it:
-//!   [`escape_html_outside_code`];
+//! - markdown someone else wrote goes in as written: the page renders
+//!   each message alone and sanitizes it
+//!   (docs/dev/data_architecture_parse_and_render.md), and
+//!   [`close_open_blocks`] closes what it leaves open;
 //! - a link destination: [`md_link_dest`];
 //! - inside a code span: [`md_code_span`].
 //!
+//! A subject, a name or a filename also goes through
+//! [`without_bidi_controls`] first, wherever it lands: on a markdown line
+//! [`escape_name_inline`], between tags [`escape_name_text`].
+//!
 //! Here rather than in `datalib_etl`: that crate sits upstream of ~130
 //! test targets, and only the render side writes markup.
+
+/// Upstream text with Unicode's bidi overrides, embeddings and isolates
+/// taken out, for a short field a person reads to decide what something
+/// is: a subject, a name, a filename. An override makes `evil.exe` show
+/// as `exe.live`, and an unclosed one reorders whatever follows it on the
+/// page. The marks (U+200E, U+200F, U+061C) stay: they reorder no letters,
+/// and right-to-left names carry them.
+pub fn without_bidi_controls(s: &str) -> String {
+    s.chars().filter(|c| !is_bidi_control(*c)).collect()
+}
+
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// A name, a filename or a label bound for one markdown line:
+/// [`without_bidi_controls`], then [`escape_md_inline`]. A body keeps
+/// its controls and takes [`escape_md_inline`] or [`escape_md_block`].
+pub fn escape_name_inline(s: &str) -> String {
+    escape_md_inline(&without_bidi_controls(s))
+}
+
+/// A name, a filename or a label between raw HTML tags:
+/// [`without_bidi_controls`], then [`escape_text`].
+pub fn escape_name_text(s: &str) -> String {
+    escape_text(&without_bidi_controls(s))
+}
 
 /// Escape text that lands between tags. A line break becomes a
 /// character reference: in an HTML block a blank line ends the block and
@@ -46,6 +77,17 @@ pub fn escape_attr(s: &str) -> String {
         }
     }
     out
+}
+
+/// An emoji that is a picture the source keeps, at `address`, inline in
+/// text: named by `name` (`:party-parrot:`) where it does not load and
+/// on hover. The viewer sizes `img.emoji` to the line.
+pub fn emoji_image(address: &str, name: &str) -> String {
+    format!(
+        "<img class=\"emoji\" src=\"{a}\" alt=\"{n}\" title=\"{n}\">",
+        a = escape_attr(address),
+        n = escape_attr(name),
+    )
 }
 
 /// Plain text bound for one markdown line, escaped so it reads as typed:
@@ -77,39 +119,39 @@ pub fn escape_md_block(s: &str) -> String {
         .join("\n")
 }
 
-/// Text written in another markup — Slack's mrkdwn — with markdown's
-/// own syntax escaped, so only that markup's constructs survive: links
-/// and images (`[`, `]`), table cells (`|`), backslash escapes, and
-/// whatever would open a block at the start of a line, which the first
-/// line is only when `starts_line`. HTML entities, `*`, `_`, `~` and
-/// backticks are the other markup's and left alone.
-pub fn escape_md_syntax(text: &str, starts_line: bool) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
-    for (n, line) in text.split('\n').enumerate() {
-        if n > 0 {
-            out.push('\n');
-        }
-        let at_line_start = n > 0 || starts_line;
-        let body = if at_line_start {
-            line.trim_start()
-        } else {
-            line
+/// Text as a person typed it ([`escape_md_block`]), its bare addresses
+/// links.
+pub fn typed_md(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) else {
+            out.push_str(&escape_md_block(rest));
+            break;
         };
-        push_indent(&mut out, &line[..line.len() - body.len()], body);
-        let marker = block_marker_at(body).filter(|_| at_line_start);
-        let chars: Vec<(usize, char)> = body.char_indices().collect();
-        for (k, &(i, c)) in chars.iter().enumerate() {
-            let next = chars.get(k + 1).map(|&(_, c)| c);
-            let syntax = match c {
-                '[' | ']' | '|' => true,
-                '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
-                _ => false,
-            };
-            if syntax || Some(i) == marker {
-                out.push('\\');
+        out.push_str(&escape_md_block(&rest[..pos]));
+        let after = &rest[pos..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+            .unwrap_or(after.len());
+        let mut url = &after[..end];
+        while let Some(last) = url.chars().last() {
+            if matches!(last, '.' | ',' | ')' | ']' | '!' | '?' | ';' | ':') {
+                url = &url[..url.len() - last.len_utf8()];
+            } else {
+                break;
             }
-            out.push(c);
         }
+        if url.is_empty() {
+            out.push_str(&escape_md_block(&after[..end]));
+        } else {
+            out.push('<');
+            out.push_str(url);
+            out.push('>');
+            out.push_str(&escape_md_block(&after[url.len()..end]));
+        }
+        i += pos + end;
     }
     out
 }
@@ -121,7 +163,7 @@ pub fn escape_md_syntax(text: &str, starts_line: bool) -> String {
 pub fn md_link_dest(url: &str) -> String {
     let bare = !url
         .chars()
-        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\'));
+        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\' | '`'));
     if bare && !url.is_empty() {
         return url.to_string();
     }
@@ -131,6 +173,8 @@ pub fn md_link_dest(url: &str) -> String {
         match c {
             '<' => out.push_str("%3C"),
             '>' => out.push_str("%3E"),
+            // It would pair with a code span's after the link.
+            '`' => out.push_str("%60"),
             '\n' => out.push_str("%0A"),
             '\r' => out.push_str("%0D"),
             _ => out.push(c),
@@ -138,6 +182,30 @@ pub fn md_link_dest(url: &str) -> String {
     }
     out.push('>');
     out
+}
+
+/// Only a web or mail address becomes a link; anything else upstream
+/// names is left as text.
+pub fn safe_url(url: &str) -> Option<&str> {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+        .then_some(url)
+}
+
+/// `md` as a block quote.
+pub fn md_quote(md: &str) -> String {
+    md.lines()
+        .map(|line| {
+            if line.is_empty() {
+                ">".to_string()
+            } else {
+                format!("> {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Text inside a code span. Markdown takes a code span's content
@@ -178,35 +246,85 @@ pub fn md_code_block(lang: &str, body: &str) -> String {
     format!("{fence}{lang}\n{body}\n{fence}")
 }
 
-/// Markdown that a converter built from plain text without escaping the
-/// text — a PDF's words through pdf-inspector: `<`, `>` and `&` escaped
-/// wherever markdown would read them as HTML, and left alone inside code,
-/// which markdown shows literally. A line's leading `>` stays a quote.
-pub fn escape_html_outside_code(md: &str) -> String {
-    let mut out = String::with_capacity(md.len() + 16);
-    let mut open_fence: Option<String> = None;
-    for (i, line) in md.split('\n').enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        let trimmed = line.trim_start();
-        if let Some(fence) = &open_fence {
-            if closes_fence(trimmed, fence) {
-                open_fence = None;
+/// `md` with any block it leaves open closed at its end: a fence, or an
+/// HTML block that only a closing tag or marker ends (`<pre`, `<!--`,
+/// `<?`, `<!X`, `<![CDATA[`). Markdown from upstream is pasted into a
+/// page of many messages, and a block one message leaves open would
+/// swallow every message after it.
+pub fn close_open_blocks(md: &str) -> String {
+    let mut open: Option<String> = None;
+    for line in md.split('\n') {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let trimmed = &line[indent..];
+        open = match open {
+            Some(fence) if fence_opener(&fence).is_some() => {
+                (!closes_fence(trimmed, &fence)).then_some(fence)
             }
-            out.push_str(line);
-            continue;
-        }
-        if let Some(fence) = fence_opener(trimmed) {
-            open_fence = Some(fence);
-            out.push_str(line);
-            continue;
-        }
-        let rest = line.trim_start_matches(['>', ' ', '\t']);
-        out.push_str(&line[..line.len() - rest.len()]);
-        escape_html_outside_code_spans(rest, &mut out);
+            Some(end) => (!ends_html_block(line, &end)).then_some(end),
+            None if indent > 3 => None,
+            None => opens_fence(trimmed).or_else(|| {
+                let end = html_block_end(trimmed)?;
+                (!ends_html_block(trimmed, &end)).then_some(end)
+            }),
+        };
     }
-    out
+    match open {
+        Some(close) => format!("{md}\n{close}"),
+        None => md.to_string(),
+    }
+}
+
+/// [`fence_opener`], less a backtick run with a backtick after it on its
+/// line, which markdown reads as a code span.
+pub fn opens_fence(line: &str) -> Option<String> {
+    let fence = fence_opener(line)?;
+    (!(fence.starts_with('`') && line[fence.len()..].contains('`'))).then_some(fence)
+}
+
+/// What ends the HTML block `line` opens, for the kinds that a blank
+/// line does not end.
+fn html_block_end(line: &str) -> Option<String> {
+    if let Some(rest) = line.strip_prefix('<') {
+        let lower = rest.to_ascii_lowercase();
+        for tag in ["pre", "script", "style", "textarea"] {
+            let after = lower.strip_prefix(tag);
+            if after.is_some_and(|a| a.is_empty() || a.starts_with([' ', '\t', '>'])) {
+                return Some(format!("</{tag}>"));
+            }
+        }
+    }
+    let end = if line.starts_with("<!--") {
+        "-->"
+    } else if line.starts_with("<?") {
+        "?>"
+    } else if line.starts_with("<![CDATA[") {
+        "]]>"
+    } else if line
+        .strip_prefix("<!")
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic()))
+    {
+        ">"
+    } else {
+        return None;
+    };
+    Some(end.to_string())
+}
+
+/// Whether `line` holds what ends an HTML block. Any of the four
+/// closing tags ends a `<pre>`-kind block, whichever opened it.
+fn ends_html_block(line: &str, end: &str) -> bool {
+    if end.starts_with("</") {
+        let lower = line.to_ascii_lowercase();
+        return ["</pre>", "</script>", "</style>", "</textarea>"]
+            .iter()
+            .any(|t| lower.contains(t));
+    }
+    let after_opener = match end {
+        "-->" => line.strip_prefix("<!--").unwrap_or(line),
+        "?>" => line.strip_prefix("<?").unwrap_or(line),
+        _ => line,
+    };
+    after_opener.contains(end)
 }
 
 /// The backticks or tildes opening a fenced block, if `line` opens one.
@@ -216,20 +334,10 @@ fn fence_opener(line: &str) -> Option<String> {
     (run.len() >= 3).then_some(run)
 }
 
-fn closes_fence(line: &str, fence: &str) -> bool {
+pub fn closes_fence(line: &str, fence: &str) -> bool {
     let mark = fence.chars().next().expect("a fence has a mark");
     let run = line.chars().take_while(|&c| c == mark).count();
     run >= fence.len() && line[run..].trim().is_empty()
-}
-
-fn escape_html_outside_code_spans(line: &str, out: &mut String) {
-    for (part, is_code) in code_span_parts(line) {
-        if is_code {
-            out.push_str(part);
-        } else {
-            out.push_str(&escape_text(part));
-        }
-    }
 }
 
 /// `text` cut into its code spans (`true`, backticks included) and the
@@ -399,6 +507,20 @@ fn block_marker_at(body: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
+    /// A right-to-left override showed `orders\u{202E}fdp.exe` as
+    /// `ordersexe.pdf`.
+    #[test]
+    fn bidi_controls_go_and_marks_stay() {
+        assert_eq!(
+            without_bidi_controls("orders\u{202E}fdp.exe \u{2067}Worf\u{2069} \u{202A}a\u{202C}"),
+            "ordersfdp.exe Worf a"
+        );
+        assert_eq!(
+            without_bidi_controls("Deanna\u{200F} \u{200E}x\u{061C}"),
+            "Deanna\u{200F} \u{200E}x\u{061C}"
+        );
+    }
+
     #[test]
     fn text_escapes_markup_without_double_escaping() {
         assert_eq!(escape_text("Riker & Troi"), "Riker &amp; Troi");
@@ -451,27 +573,6 @@ mod tests {
         assert_eq!(
             escape_md_block(typed),
             "Hi &lt;b&gt;Data&lt;/b&gt;,\n\\# not a heading\n*really*\n\\---\n!\\[x\\](https://e.invalid/p.png)"
-        );
-    }
-
-    #[test]
-    fn converted_text_is_escaped_everywhere_but_in_code() {
-        let md = "# A <b> & B\n\
-                  > quoted <i>\n\
-                  run `a < b && c` then <x>\n\
-                  ```\n\
-                  <div> & </div>\n\
-                  ```\n\
-                  after <y>";
-        assert_eq!(
-            escape_html_outside_code(md),
-            "# A &lt;b&gt; &amp; B\n\
-             > quoted &lt;i&gt;\n\
-             run `a < b && c` then &lt;x&gt;\n\
-             ```\n\
-             <div> & </div>\n\
-             ```\n\
-             after &lt;y&gt;"
         );
     }
 
@@ -535,53 +636,42 @@ mod tests {
         assert_eq!(escape_md_block("-\t-\t-"), "\\-\t-\t-");
     }
 
-    /// The grid's Contents cell (`plain_text`) reads an escaped string
-    /// back as it was typed. Strings are drawn from markdown's
-    /// punctuation, less what `plain_text` drops on purpose whatever the
-    /// escaping: anything shaped like a tag, a run of punctuation with no
-    /// word in it (a divider), a bare `(http…)`, and runs of whitespace,
-    /// which it reads as one space. Emphasis is a block's to keep, so a
-    /// block's strings have no `*` or `_`.
+    /// A message that leaves a block open no longer takes the messages
+    /// after it into that block.
     #[test]
-    fn plain_text_reads_an_escaped_string_as_typed() {
-        const PUNCT: &[char] = &[
-            '[', ']', '(', ')', '!', '#', '-', '+', '=', '|', '\\', '~', '`', '*', '_', ':', '/',
-            '.', '&', ';', '"', '\'', '{', '}', '%', '$', '1',
-        ];
-        let plain = |md: &str| datalib_schema::plain_text::plain_text(md, usize::MAX);
-        let mut seed: u64 = 0x1701_d00d_5eed_cafe;
-        let mut next = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let mut failures = Vec::new();
-        for _ in 0..5000 {
-            let words: Vec<String> = (0..1 + next() % 4)
-                .map(|_| {
-                    let mut w = String::from(if next() % 2 == 0 { "a" } else { "bm" });
-                    for _ in 0..next() % 6 {
-                        w.push(PUNCT[(next() % PUNCT.len() as u64) as usize]);
-                    }
-                    w
-                })
-                .collect();
-            let typed = words.join(" ");
-            if plain(&escape_md_inline(&typed)) != typed {
-                failures.push(("inline", typed.clone(), escape_md_inline(&typed)));
-            }
-            let block: String = words
-                .join("\n")
-                .chars()
-                .filter(|c| !matches!(c, '*' | '_'))
-                .collect();
-            let squashed = block.split_whitespace().collect::<Vec<_>>().join(" ");
-            if plain(&escape_md_block(&block)) != squashed {
-                failures.push(("block", block.clone(), escape_md_block(&block)));
-            }
+    fn a_block_left_open_is_closed_at_the_end() {
+        assert_eq!(
+            close_open_blocks("```rust\nfn main() {"),
+            "```rust\nfn main() {\n```"
+        );
+        assert_eq!(
+            close_open_blocks("a\n````\n```\nb"),
+            "a\n````\n```\nb\n````"
+        );
+        assert_eq!(close_open_blocks("<PRE>x\ny"), "<PRE>x\ny\n</pre>");
+        assert_eq!(close_open_blocks("<!-- note\nmore"), "<!-- note\nmore\n-->");
+        assert_eq!(close_open_blocks("<![CDATA[x"), "<![CDATA[x\n]]>");
+        assert_eq!(close_open_blocks("<!DOCTYPE"), "<!DOCTYPE\n>");
+    }
+
+    #[test]
+    fn a_closed_block_is_left_alone() {
+        for md in [
+            "```\ncode\n```\nafter",
+            "~~~\n```\n~~~",
+            "<pre>x</pre>",
+            "<!-- one line -->",
+            "<!--\n-->",
+            "<script>\n</style>",
+            "<?php ?>",
+            "<!DOCTYPE html>",
+            "    ```",
+            "> ```",
+            "<prefix>",
+            "`` ``` ``",
+            "```x = 1```",
+        ] {
+            assert_eq!(close_open_blocks(md), md, "{md:?}");
         }
-        failures.truncate(10);
-        assert!(failures.is_empty(), "{failures:#?}");
     }
 }

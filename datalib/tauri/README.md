@@ -2,18 +2,18 @@
 
 Tauri v2 bin crate (bundle identifier `com.imbue.datalib`). On launch
 the **libraries screen** (`launcher-dist/index.html`) asks which
-library to open — one it lists, an existing folder via the native
+library to open — one it lists, an existing one via the native
 picker, or a new one — and the app then
 spawns the bundled **`datalib-http` binary** — the same binary the
 web packaging runs — on an ephemeral 127.0.0.1 port and opens the main
 window at that URL. That server serves both the rust-embed'd Vue UI and
 `/api/*`, so the UI's relative `fetch('/api/…')` transport works
-unchanged — same code as the hosted packaging, two front doors.
+unchanged — the same code the hosted packaging serves.
 
 The backend is deliberately **not** linked in-process: the shell is a
 thin process manager, so there is no backend crate graph in this cargo
 workspace, no doltlite static-link plumbing, and no drift between what
-the web and desktop packagings run. `datalib-http`, `datalib-dag`,
+the web and desktop packagings run. `datalib-http`, `datalib-pipeline`,
 `datalib-step`, `datalib-applet`, `datalib-migrate-config`,
 `datalib-doltlite`, the two latchkey curl binaries and the `latchkey`
 launcher are Bazel-built (fully cached) and shipped under the .app's
@@ -21,16 +21,17 @@ launcher are Bazel-built (fully cached) and shipped under the .app's
 (`stage-runtime.sh`); see `tauri.conf.json`'s
 `beforeBuildCommand` + `bundle.resources` and `resolve_bundled` in
 `src/main.rs`. Port handshake: the child gets
-`DATALIB_BIND=127.0.0.1:0` and `--url-file <tmp>` and announces its
-bound URL there; the shell polls for the file, opens the window, and
-kills the child on exit. That announced URL carries the backend's
-per-process API token as `?token=…` (every route requires it — see
-`datalib/backend/http/src/auth.rs`); the webview trades it for an
-HttpOnly session cookie on the first load and is redirected to the
-clean URL, so nothing else in the shell has to know about auth. The
-url-file (tightened by the backend) and the child's log (by the shell)
-are both mode 0600, since both end up holding that token in a shared
-temp dir.
+`DATALIB_BIND=127.0.0.1:0` and `--url-stdout`, and prints its bound
+URL as the first line of its stdout, a pipe only the shell holds; the
+shell reads it, opens the window, and kills the child on exit. That
+URL carries the backend's per-process API token as `?token=…`
+(every route requires it — see `datalib/backend/http/src/auth.rs`); the
+webview trades it for an HttpOnly session cookie on the first load and
+is redirected to the clean URL, so nothing else in the shell has to know
+about auth. The URL never goes through a file. A file's mode does not
+keep out another process of the same user, and with the token that
+process could read a library through the server without opening its
+folder (`src/backend_output.rs`).
 
 **Not owned by Bazel** — this crate is a standalone cargo workspace (see
 the `[workspace]` table in `Cargo.toml`) so that Bazel's crate_universe,
@@ -43,25 +44,28 @@ never has to resolve the tauri dependency tree. Drive it with cargo/pnpm:
 # launches it. Optional data-root arg skips the folder picker. Every
 # build below bundles `-c opt` binaries, as the release tarballs do;
 # DATALIB_COMPILATION_MODE=fastbuild builds quicker and syncs about
-# twice as slowly.
-./run.sh
-./run.sh ~/Datalib/Default
+# twice as slowly. From the repo root:
+./run-app.sh
+./run-app.sh ~/Datalib/Default.datalib
 
 # Release bundle → target/release/bundle/macos/Datalib.app. The CLI is
 # pinned by package.json + pnpm-lock.yaml here (never `pnpm dlx`, which
-# resolves from the live registry — the signing job runs this with the
-# Developer ID certificate in its environment).
+# resolves from the live registry — the signing job runs this CLI with
+# the Developer ID certificate in its environment).
 pnpm install --frozen-lockfile --ignore-scripts && pnpm exec tauri build
 
 # Signed + notarized release build (.app + .dmg) — the same script the
-# release workflow's macos-app job runs in CI. It also stamps the
-# binaries (DATALIB_STAMP=1, i.e. `--config=release`, so `datalib-dag
+# release workflow's macos-app-* jobs run in CI, a phase each. It also stamps the
+# binaries (DATALIB_STAMP=1, i.e. `--config=release`, so `datalib-pipeline
 # --version` names the tag rather than `dev`) and refuses a bundle whose
 # binaries are not optimized and stamped
 # (scripts/release/check_binaries.sh). Signing secrets come from
 # Vault (restricted/datalib-release/*); they're under restricted/, so log
 # in with the all-secrets role first:
 #   vault login -method oidc role=employee_all_secrets
+# It runs compile, sign and verify in turn; the release runs each on its
+# own machine, so no build has the key in reach
+# (docs/dev/release_steps.md §"Who holds what").
 ./build-signed-app.sh
 
 # Compile-only inner loop (no bundling), for a fast type/borrow check —
@@ -89,14 +93,18 @@ opens and asks.
 ## The libraries screen
 
 It lists the recent libraries (`~/.datalib/recent-roots.json`), then
-any other library in the libraries folder, `~/Datalib`. It is not in
+any other library in the libraries folder, `~/Datalib`, or in the
+protected folder (below), by name. The libraries folder is not in
 `~/Documents`, `~/Desktop` or `~/Downloads` because macOS asks before
 an app reads those.
 Each shows the source
 count, size and last sync that `datalib-http` last wrote to its
 `system/library-summary.json`; one whose folder is gone stays listed as
-not found. A folder icon at the end of each row opens the library's
-folder in Finder (`launcher_open_folder`, for a library only). A
+not found. A library is listed by its folder's name, less `.datalib`
+(below). A folder icon at the end of each row opens the library's
+folder in Finder (`launcher_open_folder`, for a library only), named
+as the app to open it with, since left to macOS a `.datalib` folder
+opens in Datalib. A
 library outside the libraries folder, or one whose folder is gone, can be
 forgotten, with an × left of the icon: it leaves the recent list and its folder is
 left as it is. One in the libraries folder is always listed while it is
@@ -112,41 +120,71 @@ library's `system/lock` and `system/runner-lock`). A library outside
 the libraries folder is never deleted from this screen. Once `Default`
 is deleted, "New library" offers that name again.
 
-Libraries used to go in `~/Documents/Datalib`. While the recent list
-names a library there, each such library's row carries a "Legacy
-location" tag and a banner under the list offers to move them all to
-the libraries folder (`move_from_documents`: each such library is renamed
-into the libraries folder under its own name, a library that is
+An earlier build put new libraries in `~/Documents/Datalib`. While the
+recent list names a library there, each such library's row carries a
+"Legacy location" tag and a banner under the list offers to move them
+all to the libraries folder (`move_from_documents`: each such library is
+renamed into the libraries folder under its own name, a library that is
 `~/Documents/Datalib` itself becomes `Default`, and one whose name is
 taken stays). Only the recent list says which libraries are there; the
-app never lists `~/Documents/Datalib`, so a person with nothing there
-is not asked by macOS for permission to read it. This is
-temporary: a TODO in `src/launcher.rs` says when to remove it.
+app never lists `~/Documents/Datalib`, so a person with nothing there is
+not asked by macOS for permission to read it. This is temporary: a TODO
+in `src/launcher.rs` says when to remove it.
 
 "New library" takes a name or a folder: a
 name is a library in the libraries folder, the first one called
-`Default`; `/…` and `~/…` are taken as they are, and "Create elsewhere…"
-fills one in. A folder that is already a library is opened instead,
-and one with other files in it is refused. The new library's server
-starts with `--init`, so it opens on the Dashboard.
+`Default`; `/…` and `~/…` are taken as they are. Either way the folder
+made is named with `.datalib` (`launcher::resolve_new`), unless what
+was typed already ends in it or is a library already, which a name for
+one made before the extension still finds. "Create elsewhere…" picks
+the folder to put it in and fills in the field's name there
+(`launcher::library_in`). A folder that is already a library is opened
+instead, and one with other files in it is refused. The new library's
+server starts with `--init`, so it opens on the Dashboard.
 
-The app's top bar leads back here: "Data Liberation ✊" closes the
+**Open…** opens a library by its folder. On macOS its panel chooses a
+folder or a file (`pick_library`, which calls `rfd` itself): a
+`.datalib` folder is a package, and a panel that chooses folders alone
+greys it out. A file is refused; any folder opens, and an empty one
+gets the app's first-run screen.
+
+The app's top bar leads back here: "Datalib ✊" closes the
 library and opens this screen, and the library's name opens a menu of
 the other libraries to switch to (`library_menu`, `library_switch`, `libraries_show`, granted to the
 app's page by `capabilities/switch-libraries.json`).
+
+The screen can delete a library, so it runs under a content security
+policy of its own (`app.security.csp` in `tauri.conf.json`): its own
+script and style and the shell's IPC, nothing else. A library's page is
+served by the backend and has the policy the backend sends. The screen
+calls the shell through `window.__TAURI_INTERNALS__.invoke`, the call
+`@tauri-apps/api` makes too; `withGlobalTauri` stays off, so no page,
+a library's included, gets `window.__TAURI__`.
+`//datalib/tauri:webview_policy_test` checks both.
 
 `src/launcher.rs` holds every decision the screen makes — which
 libraries it lists, whether a directory is a data library at all,
 where a new one goes and what is already there — and is
 written **free of `tauri` and of every dependency but `serde_json`** on
 purpose: it is compiled a second time, as its own crate, by
-`//datalib/tauri:launcher_test`. `src/raw_store.rs` (what Browse does
+`//datalib/tauri:launcher_test`. `src/encrypted.rs` (what `hdiutil` is
+run with for an encrypted library, below, and its unlock file) is kept
+free of `tauri` the same way, for `//datalib/tauri:encrypted_test`;
+`src/raw_store.rs` (what Browse does
 with a raw store: open it read-only in DB Browser for SQLite or the
 bundled doltlite shell) is kept free of `tauri` the same way, for
-`//datalib/tauri:raw_store_test`. Those two targets are the only way
-any of this crate's logic reaches `bazelisk test //...`, since the
-shell is a standalone cargo workspace Bazel does not build. Anything in
-either file that reaches for `tauri` breaks its target.
+`//datalib/tauri:raw_store_test`, `src/protected.rs` (the protected
+folder, below) for `//datalib/tauri:protected_test`,
+`src/backend_output.rs` (the backend's URL and output) for
+`//datalib/tauri:backend_output_test`, `src/deep_link.rs` (what a
+`datalib:` link from another app opens) for
+`//datalib/tauri:deep_link_test`, `src/navigation.rs` (where a window may go) for
+`//datalib/tauri:navigation_test`, and `src/zoom.rs` (the zoom level) for
+`//datalib/tauri:zoom_test`. Those
+targets are the only way any of this crate's logic reaches `bazelisk
+test //...`, since the shell is a standalone cargo workspace Bazel does
+not build. Anything in those files that reaches for `tauri` breaks its
+target.
 
 Picking a folder that turns out to be *empty* is not an error here: the
 shell opens it, and the app's own first-run screen
@@ -160,9 +198,14 @@ point it at a fresh Bazel build without rebundling) → the bundled
 `Resources/binaries/datalib-http`. The child finds the pipeline
 binaries itself: `$DATALIB_BINARY_DIR` (inherited) → a sibling of its
 own executable, which is exactly where
-the bundle puts them. The spawned backend logs to
-`$TMPDIR/datalib-http-<pid>.log`;
-startup failures quote the log tail in the error dialog.
+the bundle puts them. Once the spawned backend has taken its library,
+the shell keeps the backend's output in the library, in
+`system/server-output.log`, and the previous run's in
+`system/server-output.previous.log`. That is the only record of a panic.
+Startup failures quote the output's last lines in the error dialog. An
+earlier build kept this output in `$TMPDIR/datalib-http-<pid>.log`, with
+the token in it; the shell removes any such file, and any
+`datalib-http-<pid>.url`, when it starts a backend.
 
 `app-icon.png` is ✊ on a rounded tile: `app-icon/app-icon.html` drawn
 at 1024×1024 by headless Chromium. The fist is "Raised fist" from
@@ -172,6 +215,188 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
 `pnpm exec tauri icon app-icon.png -o icons` (delete the `android/` and
 `ios/` folders it also writes).
 
+## A protected library
+
+On macOS 15 or later, "New library" can put the library in a folder only
+Datalib opens without asking: the app group container
+`~/Library/Group Containers/LDDYAR29MP.com.imbue.datalib/Libraries/`.
+macOS guards a group container: any other app that reaches in
+(Terminal, an AI agent's shell, Finder) makes it ask the person first,
+and a yes lasts as long as that app runs. An app with Full Disk Access
+is the exception: a Terminal holding it got in with no prompt, and so
+can whatever that Terminal runs. An app gets into its own
+group container without asking when the group's name starts with the
+Team ID that signed it, so only the Imbue-signed app can use this; a
+build from source is asked too, or refused. The option is marked
+experimental; who it defends against, and who not, is in
+[`security_posture.md`](../../docs/dev/security_posture.md) §"What we
+defend".
+
+> **The keychain does not protect a protected library's sign-ins. Only
+> the folder does.** A library's keychain item lets in the app's Node,
+> and macOS judges a program by who signed it, not by who started it. So
+> any program running as you, an AI agent's shell included, can run that
+> Node and get the key without a prompt. All that stands between that
+> program and the sign-ins is macOS keeping it out of
+> `<library>/system/latchkey`. So anything that lets a program reach
+> those files gives it the sign-ins too: saying **Allow** for that
+> program, Full Disk Access, or any copy of the files outside the folder.
+> That is why deleting a protected library skips the Trash. Check any
+> change to where this store lives, or who may read it, against this.
+
+- **Before macOS 15 the folder is not offered.** macOS only guards a group
+  container from 15 on, so on an earlier version the option is greyed out
+  and says why, and the shell refuses to make one
+  (`make_protected_container`). A library already in the folder, made by
+  an earlier build or on a newer macOS, still opens with its own latchkey
+  store, and its row says "Not protected on this macOS".
+- **The server's output stays in the library** (`system/server-output.log`),
+  since a log line can quote what a library holds. The URL with the token
+  stays out of it. The server prints that URL to stderr only at a terminal,
+  and hands it to the shell over a pipe.
+- **Its temp files stay in the folder too.** The server of a protected
+  library starts with `TMPDIR` naming `<library>/system/tmp`, and every
+  program it runs inherits that: a web response on its way in, a decrypted
+  database, a browser's sign-in state. The server empties the folder when it
+  starts, since macOS only clears its own temp dir.
+- **Its pages stay out of the web view's disk cache.** That cache is under
+  `~/Library/Caches`, outside the folder, where any program running as you
+  can open it, so the server of a protected library answers everything but
+  the app's own code (`/assets/`) `Cache-Control: no-store`. The shell empties
+  the cache at launch for anyone with a protected folder, for what an earlier
+  build stored; it is only a cache, so an ordinary library loses nothing.
+- **What opens the library's servers stays in the folder too.** The API
+  token and the applets' secret are each in a file in `system/`, and in
+  no process's environment or arguments, where `ps eww` would show them
+  to any program running as you. Neither file may ever move or be copied
+  outside the library. Why, and what still reaches outside the folder:
+  [`security_posture.md`](../../docs/dev/security_posture.md) §"Another
+  program running as you". Read it before adding a secret, a log, a temp
+  file or a cache that a protected library's server writes.
+- **Only the app's own executable is entitled** (`Datalib.entitlements`,
+  `bundle.macOS.entitlements` in `tauri.conf.json`). macOS counts the
+  programs an app starts as that app, so `datalib-http` and everything
+  it runs reach the library because the app started them. If macOS
+  judged each program by its own signature instead, an entitled
+  `datalib-doltlite` would let anyone who runs it in; unentitled, the
+  library fails to open instead, which says so.
+- **macOS makes the folder**, the first time the app asks for it
+  (`make_protected_container`, `NSFileManager`); the shell only ever
+  creates libraries inside the one it names.
+- **Each library has a latchkey store of its own, and starts empty.**
+  The server of a protected library starts with `LATCHKEY_DIRECTORY`
+  naming `<library>/system/latchkey` and
+  `LATCHKEY_KEYRING_SERVICE_NAME` naming a keychain item of its own,
+  `Datalib Latchkey - <library's folder name>`, and every latchkey it runs
+  inherits both (`protected::server_env`). Nothing comes from
+  `~/.latchkey` or latchkey's shared `latchkey` item, which stay as they
+  were; a person signs in through the wizard. latchkey makes the item
+  the first time it needs a key, and the program that makes an item is
+  on its list, so macOS has no reason to ask.
+- **The wizard offers no terminal command in one.** A latchkey run from
+  a terminal has neither variable, so it signs in to `~/.latchkey`. The
+  server tells the wizard through `protected_library` in `/api/health`,
+  set by `DATALIB_PROTECTED_LIBRARY`. A source whose only sign-in is
+  those commands (CalDAV and CardDAV on a server of your own) says it
+  cannot sign in here yet.
+- **Deleting one is permanent.** After a confirmation that says so, the
+  app removes the folder, then the keychain item with
+  `/usr/bin/security`, and nothing goes to the Trash, because there the
+  sign-ins would sit outside the folder with the key still available
+  (`launcher_delete`). If only the item is left, the app says so and
+  names it.
+- **The item goes by the folder's name.** A folder given a new name
+  looks for a new item, and latchkey refuses its store until the old
+  name is back.
+- **An earlier build copied `~/.latchkey` to `<container>/latchkey`.**
+  Nothing reads that copy now, so a library that used it signs in again;
+  its raw stores are untouched. The copy stays where it is until someone
+  removes it from Terminal, and macOS asks first.
+- **Nothing hands it to another app.** The folder button is disabled on
+  a protected row, and Browse refuses a protected library's raw stores
+  (`refuse_if_protected`): Finder or Terminal would have to be let in,
+  and stay in.
+- **The release checks the signed app starts** (`datalib-tauri
+  --version` in `build-signed-app.sh`): macOS kills a program whose
+  signature cannot back its entitlements, before any window.
+
+Checked on a Mac with 0.51.0 (macOS 26.7.2): in a new protected library,
+signing in to GitHub and starting its sync put up no keychain prompt,
+and the login keychain then held `Datalib Latchkey - <folder name>`. To
+check another Mac, read the library's log: a line at launch names the
+store and the item, and a slow lookup says so (`docs/dev/latchkey.md`).
+
+What is still to be checked, on a Mac
+(#1525): the app makes and opens a protected library with no prompt; from
+Terminal, `ls` of the folder and
+each of `Resources/binaries/` run directly get a prompt naming
+Terminal rather than getting in; one Allow for Terminal lets in
+everything that Terminal runs until it quits, and an Allow given for another
+app's folder lets it in too: Terminal, allowed into Docker's group container,
+then listed this one with no second dialog (macOS 26.7.2). Run those checks from a
+Terminal without Full Disk Access: one that holds it got in with no
+prompt (macOS 26.7.2), so it proves nothing. A person can list what they have
+granted with the query in `docs/user/first_time_user.md`, "Which apps
+have you let in?".
+
+## An encrypted library
+
+On macOS, "New library" can make the library encrypted. Its folder then
+holds an encrypted disk image and the file that unlocks it:
+
+```
+<library>.datalib/
+  library.sparsebundle/   the encrypted volume (APFS, AES-256)
+  unlock.json             the Secure Enclave key and the sealed passphrase
+  data/                   while open, the volume is attached here, and this
+                          is the data root the server runs against
+```
+
+The plan it follows, with what was measured and what is not yet:
+[`docs/dev/plans/encrypted_library.md`](../../docs/dev/plans/encrypted_library.md).
+
+- **Making one** (`make_encrypted`): 20 random bytes, written as a
+  32-letter recovery key (`encrypted::recovery_key`), are the volume's
+  passphrase. The Mac's Secure Enclave makes a key that it uses only after
+  Touch ID or the login password (`.userPresence`), and the passphrase is
+  sealed to that key (`secure_enclave::seal_with_new_key`). `hdiutil`
+  makes the volume with the passphrase on its stdin, and attaches it. The
+  libraries screen shows the recovery key once, and opens the library only
+  once the person says they saved it (`launcher_open_new`).
+- **The key is in `unlock.json` and nowhere else.** What the Secure Enclave
+  hands back is the key encrypted by the chip itself, usable on this Mac
+  only; nothing goes in the keychain. The file holds no secret in the clear.
+- **Opening one** (`unlock_encrypted`): macOS's prompt names the app and
+  says "open the library “<name>”". With a fingerprint or the password the
+  passphrase comes back, `hdiutil` attaches the volume at `data/`, hidden
+  from Finder (`-nobrowse`), and the server starts there. Cancel leaves the
+  libraries screen up, saying the library is still locked. A volume already
+  attached (a crash left it so) is used as it is.
+- **Closing one** (`lock_encrypted`): the server is stopped, the shell waits
+  until nothing holds the library's `system/lock` and `system/runner-lock`,
+  then detaches the volume, retrying while `hdiutil` says a file on it is
+  still open, for up to a minute. It never forces a detach, which could cut
+  off a store's write. If something still holds a file, the volume stays
+  attached and the app says so. Quitting closes it the same way.
+- **On another Mac, or when Touch ID cannot open it,** the recovery key
+  does: in Finder, Control-click the library, choose Show Package
+  Contents, double-click `library.sparsebundle` and type it. Datalib has
+  no field for it yet.
+- **Deleting one** moves its folder to the Trash, which is safe: what goes
+  there is encrypted. It is refused while the volume is attached.
+- **A library can be both protected and encrypted**: its folder, with
+  the disk image, is in the protected folder, and the volume is attached
+  at `data/` there. Its latchkey store and temp files are then on the
+  volume (`data/system/`), its keychain item is still named for the
+  library's folder, and deleting it is permanent, as for any protected
+  library. **Not measured:** whether macOS makes another app ask before
+  it reads the attached volume, as it does for the protected folder. The
+  volume calls itself a removable disk, so macOS's "Removable Volumes"
+  permission may apply instead. Until that is known, treat the pair as
+  no better protected while open than an encrypted library alone.
+- **What it does not protect:** the library while it is open. The attached
+  volume is an ordinary folder to every program running as you.
+
 ## Behaviour worth knowing
 
 - The full backend runs against the chosen data root, one at a time,
@@ -179,8 +404,13 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
   library's page, and goes back to the libraries screen when the
   library closes. Switching library stops the open one's server and
   closes the windows it opened. The window's navigation rules
-  (`app_window`) read the open server's origin at each navigation,
-  since each library's server has a port of its own.
+  (`app_window`, deciding by `src/navigation.rs`) read the open
+  server's origin at each navigation, since each library's server has a
+  port of its own. A window shows that server's pages, the libraries
+  screen, and a frame's `about:srcdoc` or `about:blank`; a web, mail or
+  phone link goes to the OS; every other scheme, a file dropped on the
+  window among them, goes nowhere. A link asking for a new window gets a
+  second window of the app only for one of the app's pages.
 - View → Zoom In / Zoom Out / Actual Size (⌘= or ⌘+, ⌘−, ⌘0) zoom the
   page, as in a browser: the way to make text larger, since the status
   bar's density moves spacing only. The shell holds the level
@@ -193,10 +423,27 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
   closed at, via `tauri-plugin-window-state`, which keeps it in
   `.window-state.json` under the app's config directory. It cannot be
   made narrower than 720px, so the toolbar's search box stays in view.
-- No blocking model download at startup: qmd's models are fetched on
-  first need by the steps and the search applet (`datalib_qmd_models`),
+- No blocking model download at startup: the embedding model is fetched on
+  first need by the steps and the search applet (`datalib_embedding_models`),
   the same as the web packaging — the shell passes nothing besides
-  `--no-open` and the `--url-file` handshake.
-- There is no `datalib:` link handler; the shell does not link
-  `tauri-plugin-deep-link`. So the `datalib:doc/…` name a 🆔 button
-  becomes in a copied selection opens nothing outside the app yet.
+  `--no-open` and the `--url-stdout` handshake.
+- **A library's folder is named `<name>.datalib`, and Finder opens it
+  here.** The bundle exports the type `com.imbue.datalib.library`, a
+  package (`bundle.fileAssociations` in `tauri.conf.json`), so Finder
+  shows such a folder as one item with no contents, and a double-click,
+  a drop on the Dock icon or `open <library>.datalib` hands it to the
+  app. Show Package Contents lists its files. macOS sends the folder as
+  a `file:` URL, which `tauri-plugin-deep-link` passes on with the
+  `datalib:` links, and `open_folder` opens it, asking first when it
+  would close another library (`launcher::opening`). A library made
+  before the extension is a plain folder and still opens from the
+  libraries screen. Nothing renames one: a protected library's keychain
+  item is named for its folder, `Datalib Latchkey - Mail.datalib` for a
+  library made now.
+- A `datalib:` link clicked in any other app opens here: the bundle
+  registers the scheme (`tauri-plugin-deep-link`, `plugins.deep-link` in
+  `tauri.conf.json`), and `src/deep_link.rs` finds the library the link
+  names and sends the main window to its `/name/…` address. A link for a
+  library that is not open asks first, in a native dialog, since any
+  page can hand macOS one; `datalib/backend/uri/README.md` § "Opening a
+  link from another app" has the cases.
