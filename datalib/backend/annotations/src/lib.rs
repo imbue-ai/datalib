@@ -22,7 +22,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
-use datalib_decided_how::DecidedHow;
+use datalib_decision::{settled_sql, DecidedHow, Decision};
 
 pub mod read;
 pub mod rules;
@@ -52,6 +52,11 @@ pub const LADDER: &[Migration] = &[
         version: 2,
         name: "every group and step target names its node",
         apply: |conn| Box::pin(config_targets_become_nodes(conn)),
+    },
+    Migration {
+        version: 3,
+        name: "a person's own annotation is reviewed when made",
+        apply: |conn| Box::pin(review_manual_annotations(conn)),
     },
 ];
 
@@ -83,6 +88,50 @@ async fn config_targets_become_nodes(conn: &mut sqlx::SqliteConnection) -> Resul
     }
     Ok(())
 }
+
+/// Rung 3: a person's own word is reviewed as it is made, in every store
+/// an agent proposes to (`datalib_decision::Decision::manual`), and the
+/// table's `CHECK` holds it to that. A row an older build wrote, or one
+/// copied from the contacts store's labels, may have no review: it gets
+/// one before the copy, which the `CHECK` would refuse it.
+async fn review_manual_annotations(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    sql!(
+        "annotations.migrate.review_manual_annotations",
+        "UPDATE annotations SET reviewed_at_utc = decided_at_utc \
+          WHERE decided_how = ? AND reviewed_at_utc IS NULL"
+    )
+    .query()
+    .bind(DecidedHow::Manual.as_str())
+    .execute(&mut *conn)
+    .await
+    .context("review the annotations a person made")?;
+    doltlite_raw::copy_into_declared(conn, ANNOTATIONS_HOLDING_A_PERSON_REVIEWED, "annotations")
+        .await
+}
+
+/// The `annotations` table as rung 3 writes it. Frozen here rather than
+/// read from `schema.rs`, so a later rung starts from the shape this one
+/// left.
+const ANNOTATIONS_HOLDING_A_PERSON_REVIEWED: &str = "CREATE TABLE IF NOT EXISTS annotations (
+    annotation_uuid TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL,
+    shown_as TEXT,
+    label_uuid TEXT,
+    value INTEGER,
+    text TEXT,
+    decided_how TEXT NOT NULL,
+    agent TEXT,
+    reason TEXT,
+    confidence REAL,
+    run TEXT,
+    decided_at_utc TEXT NOT NULL,
+    reviewed_at_utc TEXT,
+    edited_at_utc TEXT,
+    tz_offset TEXT NOT NULL,
+    PRIMARY KEY (annotation_uuid),
+    CHECK (decided_how <> 'manual' OR reviewed_at_utc IS NOT NULL)
+)";
 
 /// What an annotation says.
 #[derive(
@@ -266,13 +315,8 @@ pub struct Annotation {
     pub label_role: Option<Role>,
     pub value: Option<i64>,
     pub text: Option<String>,
-    pub decided_how: DecidedHow,
-    pub agent: Option<String>,
-    pub reason: Option<String>,
-    pub confidence: Option<f64>,
-    pub run: Option<String>,
-    pub decided_at_utc: String,
-    pub reviewed_at_utc: Option<String>,
+    #[serde(flatten)]
+    pub decision: Decision,
     pub edited_at_utc: Option<String>,
     /// An agent's, waiting for a person: a suggestion, which nothing else
     /// reads until Yes.
@@ -764,8 +808,11 @@ impl Store {
         let (now, tz) = now();
         let after = AnnotationRow {
             text: Some(text),
-            decided_how: DecidedHow::Manual,
-            reviewed_at_utc: Some(now.clone()),
+            decision: Decision {
+                decided_how: DecidedHow::Manual,
+                reviewed_at_utc: Some(now.clone()),
+                ..row.decision
+            },
             edited_at_utc: Some(now),
             tz_offset: tz,
             ..row
@@ -880,12 +927,15 @@ impl Store {
                         annotation_uuid: stored
                             .map(|s| s.annotation_uuid)
                             .unwrap_or(fresh.annotation_uuid),
-                        decided_how: DecidedHow::Agent,
-                        agent: Some(agent.to_string()),
-                        reason: a.reason.clone(),
-                        confidence: a.confidence,
-                        run: p.run.clone(),
-                        reviewed_at_utc: None,
+                        decision: Decision {
+                            decided_how: DecidedHow::Agent,
+                            agent: Some(agent.to_string()),
+                            reason: a.reason.clone(),
+                            confidence: a.confidence,
+                            run: p.run.clone(),
+                            reviewed_at_utc: None,
+                            ..fresh.decision
+                        },
                         ..fresh
                     };
                     upsert_row(&self.pool, &row).await?;
@@ -924,7 +974,10 @@ impl Store {
                 upsert_row(
                     &self.pool,
                     &AnnotationRow {
-                        reviewed_at_utc: Some(now.clone()),
+                        decision: Decision {
+                            reviewed_at_utc: Some(now.clone()),
+                            ..row.decision
+                        },
                         ..row
                     },
                 )
@@ -937,9 +990,12 @@ impl Store {
                             &self.pool,
                             &AnnotationRow {
                                 value,
-                                decided_how: DecidedHow::Manual,
-                                decided_at_utc: now.clone(),
-                                reviewed_at_utc: Some(now.clone()),
+                                decision: Decision {
+                                    decided_how: DecidedHow::Manual,
+                                    decided_at_utc: now.clone(),
+                                    reviewed_at_utc: Some(now.clone()),
+                                    ..row.decision
+                                },
                                 tz_offset: tz.clone(),
                                 ..row
                             },
@@ -1042,13 +1098,7 @@ impl<'a> Slot<'a> {
             label_uuid: self.label_uuid.map(str::to_string),
             value,
             text,
-            decided_how: DecidedHow::Manual,
-            agent: None,
-            reason: None,
-            confidence: None,
-            run: None,
-            decided_at_utc: now.to_string(),
-            reviewed_at_utc: Some(now.to_string()),
+            decision: Decision::manual(now),
             edited_at_utc: None,
             tz_offset: tz.to_string(),
         }
@@ -1057,7 +1107,7 @@ impl<'a> Slot<'a> {
 
 impl AnnotationRow {
     fn awaiting(&self) -> bool {
-        !rules::settled(self.decided_how, self.reviewed_at_utc.is_some())
+        self.decision.awaiting()
     }
 }
 
@@ -1295,13 +1345,14 @@ pub(crate) async fn labels_in(pool: &SqlitePool) -> Result<Vec<Label>> {
     let rows = all_labels(pool).await?;
     let counts: HashMap<String, i64> = sql!(
         "annotations.count_filings_by_label",
-        "SELECT label_uuid, COUNT(*) FROM annotations INDEXED BY annotations_by_label \
-          WHERE label_uuid IS NOT NULL AND value = 1 \
-            AND (decided_how = ? OR reviewed_at_utc IS NOT NULL) \
-          GROUP BY label_uuid"
+        concat!(
+            "SELECT label_uuid, COUNT(*) FROM annotations INDEXED BY annotations_by_label \
+              WHERE label_uuid IS NOT NULL AND value = 1 AND ",
+            settled_sql!(),
+            " GROUP BY label_uuid"
+        )
     )
     .query_as::<(String, i64)>()
-    .bind(DecidedHow::Manual.as_str())
     .fetch_all(pool)
     .await
     .context("count the filings")?
@@ -1334,7 +1385,6 @@ fn by_path(a: &[String], b: &[String]) -> std::cmp::Ordering {
 
 fn row_of(r: &sqlx::sqlite::SqliteRow) -> Result<AnnotationRow> {
     let kind: String = r.try_get("kind")?;
-    let how: String = r.try_get("decided_how")?;
     Ok(AnnotationRow {
         annotation_uuid: r.try_get("annotation_uuid")?,
         kind: AnnotationKind::parse(&kind)
@@ -1344,13 +1394,7 @@ fn row_of(r: &sqlx::sqlite::SqliteRow) -> Result<AnnotationRow> {
         label_uuid: r.try_get("label_uuid")?,
         value: r.try_get("value")?,
         text: r.try_get("text")?,
-        decided_how: DecidedHow::parse(&how).unwrap_or(DecidedHow::Agent),
-        agent: r.try_get("agent")?,
-        reason: r.try_get("reason")?,
-        confidence: r.try_get("confidence")?,
-        run: r.try_get("run")?,
-        decided_at_utc: r.try_get("decided_at_utc")?,
-        reviewed_at_utc: r.try_get("reviewed_at_utc")?,
+        decision: Decision::read(r)?,
         edited_at_utc: r.try_get("edited_at_utc")?,
         tz_offset: r.try_get("tz_offset")?,
     })
@@ -1416,13 +1460,13 @@ pub(crate) async fn upsert_row(
     .bind(&row.label_uuid)
     .bind(row.value)
     .bind(&row.text)
-    .bind(row.decided_how.as_str())
-    .bind(&row.agent)
-    .bind(&row.reason)
-    .bind(row.confidence)
-    .bind(&row.run)
-    .bind(&row.decided_at_utc)
-    .bind(&row.reviewed_at_utc)
+    .bind(row.decision.decided_how.as_str())
+    .bind(&row.decision.agent)
+    .bind(&row.decision.reason)
+    .bind(row.decision.confidence)
+    .bind(&row.decision.run)
+    .bind(&row.decision.decided_at_utc)
+    .bind(&row.decision.reviewed_at_utc)
     .bind(&row.edited_at_utc)
     .bind(&row.tz_offset)
     .execute(conn)
@@ -1472,13 +1516,7 @@ fn answered(rows: Vec<AnnotationRow>, labels: &[LabelRow]) -> Vec<Annotation> {
                 label_uuid: r.label_uuid,
                 value: r.value,
                 text: r.text,
-                decided_how: r.decided_how,
-                agent: r.agent,
-                reason: r.reason,
-                confidence: r.confidence,
-                run: r.run,
-                decided_at_utc: r.decided_at_utc,
-                reviewed_at_utc: r.reviewed_at_utc,
+                decision: r.decision,
                 edited_at_utc: r.edited_at_utc,
                 awaiting,
             }
@@ -1508,7 +1546,11 @@ pub(crate) async fn about_in(pool: &SqlitePool, targets: &[String]) -> Result<Ve
     .context("read what is said about things")?;
     let mut rows = rows_of(rows)?;
     rows.sort_by(|a, b| {
-        (&a.target, a.kind, &a.decided_at_utc).cmp(&(&b.target, b.kind, &b.decided_at_utc))
+        (&a.target, a.kind, &a.decision.decided_at_utc).cmp(&(
+            &b.target,
+            b.kind,
+            &b.decision.decided_at_utc,
+        ))
     });
     Ok(answered(rows, &all_labels(pool).await?))
 }
@@ -1567,12 +1609,14 @@ pub(crate) async fn suggestions_in(pool: &SqlitePool) -> Result<Vec<Annotation>>
         .into_iter()
         .filter(AnnotationRow::awaiting)
         .collect();
-    rows.sort_by(|a, b| match (a.confidence, b.confidence) {
-        (Some(a), Some(b)) => a.total_cmp(&b),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a.target.cmp(&b.target),
-    });
+    rows.sort_by(
+        |a, b| match (a.decision.confidence, b.decision.confidence) {
+            (Some(a), Some(b)) => a.total_cmp(&b),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.target.cmp(&b.target),
+        },
+    );
     Ok(answered(rows, &all_labels(pool).await?))
 }
 
@@ -1583,7 +1627,11 @@ pub(crate) async fn recent_in(pool: &SqlitePool, limit: u32) -> Result<Vec<Annot
         .filter(|r| !r.awaiting())
         .collect();
     rows.sort_by(|a, b| {
-        let at = |r: &AnnotationRow| r.edited_at_utc.clone().unwrap_or(r.decided_at_utc.clone());
+        let at = |r: &AnnotationRow| {
+            r.edited_at_utc
+                .clone()
+                .unwrap_or(r.decision.decided_at_utc.clone())
+        };
         at(b).cmp(&at(a))
     });
     rows.truncate(limit as usize);

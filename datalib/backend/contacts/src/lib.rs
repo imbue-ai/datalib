@@ -123,6 +123,12 @@ pub const LADDER: &[Migration] = &[
         name: "labels are the Annotations app's; a link's maker is its decided_how",
         apply: |conn| Box::pin(drop_labels_and_name_decided_how(conn)),
     },
+    Migration {
+        version: 6,
+        name: "a link's decision is the columns every agent-proposed row has, in their order, \
+               and a person's own link is reviewed when made",
+        apply: |conn| Box::pin(handles_take_the_decision_columns(conn)),
+    },
 ];
 
 /// Rung 4: a contact is anyone the person added, so a group is an
@@ -171,6 +177,50 @@ async fn drop_labels_and_name_decided_how(conn: &mut sqlx::SqliteConnection) -> 
     }
     doltlite_raw::rename_columns(conn, "handles", &[("linked_how", "decided_how")]).await
 }
+
+/// Rung 6: a link's `decided_how` to `reviewed_at_utc` are a
+/// `datalib_decision::Decision`, named and ordered as every store an
+/// agent proposes to keeps them, so `linked_at_utc` is `decided_at_utc`.
+/// The check at open compares columns by name, so the rows are copied
+/// into the new order rather than left as they lie, and so the table
+/// takes the decision's `CHECK`. A link a person made was stored with no
+/// review; it is reviewed when made, as an annotation a person makes is,
+/// before the copy, which the `CHECK` would refuse it.
+async fn handles_take_the_decision_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    doltlite_raw::rename_columns(conn, "handles", &[("linked_at_utc", "decided_at_utc")]).await?;
+    sql!(
+        "contacts_app.migrate.review_manual_links",
+        "UPDATE handles SET reviewed_at_utc = decided_at_utc \
+          WHERE decided_how = ? AND reviewed_at_utc IS NULL"
+    )
+    .query()
+    .bind(DecidedHow::Manual.as_str())
+    .execute(&mut *conn)
+    .await
+    .context("review the links a person made")?;
+    doltlite_raw::copy_into_declared(conn, HANDLES_WITH_THE_DECISION_COLUMNS, "handles").await
+}
+
+/// The `handles` table as rung 6 writes it. Frozen here rather than read
+/// from `schema.rs`, so a later rung starts from the shape this one left.
+const HANDLES_WITH_THE_DECISION_COLUMNS: &str = "CREATE TABLE IF NOT EXISTS handles (
+    handle TEXT NOT NULL,
+    contact_id TEXT NOT NULL,
+    stopped_working_by TEXT,
+    label TEXT,
+    copied_from_source TEXT,
+    copied_from_key TEXT,
+    decided_how TEXT NOT NULL,
+    agent TEXT,
+    reason TEXT,
+    confidence REAL,
+    run TEXT,
+    decided_at_utc TEXT NOT NULL,
+    reviewed_at_utc TEXT,
+    tz_offset TEXT NOT NULL,
+    PRIMARY KEY (handle, contact_id),
+    CHECK (decided_how <> 'manual' OR reviewed_at_utc IS NOT NULL)
+)";
 
 /// The `handles` table as rung 3 writes it, keyed `(handle, contact_id)`.
 /// Frozen here rather than read from `schema.rs`, so a later rung starts
@@ -396,7 +446,7 @@ fn stored_link(
     link
 }
 
-use datalib_decided_how::DecidedHow;
+use datalib_decision::{settled_sql, DecidedHow, Decision};
 
 /// Who makes a link or a contact: a person, or an agent giving its
 /// reason, how sure it is and which of its runs this is.
@@ -412,13 +462,6 @@ pub(crate) enum Maker<'a> {
 }
 
 impl Maker<'_> {
-    fn how(self) -> DecidedHow {
-        match self {
-            Maker::Person => DecidedHow::Manual,
-            Maker::Agent { .. } => DecidedHow::Agent,
-        }
-    }
-
     fn agent(self) -> Option<String> {
         match self {
             Maker::Person => None,
@@ -426,24 +469,23 @@ impl Maker<'_> {
         }
     }
 
-    fn reason(self) -> Option<String> {
+    fn decision(self, now: &str) -> Decision {
         match self {
-            Maker::Person => None,
-            Maker::Agent { reason, .. } => reason.map(str::to_string),
-        }
-    }
-
-    fn confidence(self) -> Option<f64> {
-        match self {
-            Maker::Person => None,
-            Maker::Agent { confidence, .. } => confidence,
-        }
-    }
-
-    fn run(self) -> Option<String> {
-        match self {
-            Maker::Person => None,
-            Maker::Agent { run, .. } => run.map(str::to_string),
+            Maker::Person => Decision::manual(now),
+            Maker::Agent {
+                agent,
+                reason,
+                confidence,
+                run,
+            } => Decision {
+                decided_how: DecidedHow::Agent,
+                agent: Some(agent.to_string()),
+                reason: reason.map(str::to_string),
+                confidence,
+                run: run.map(str::to_string),
+                decided_at_utc: now.to_string(),
+                reviewed_at_utc: None,
+            },
         }
     }
 }
@@ -533,15 +575,19 @@ pub(crate) async fn search_in(
     );
     let rows = sql!(
         "contacts_app.search_contacts_by_name",
-        "SELECT contact_id, name FROM contacts c \
-          WHERE merged_into IS NULL AND name LIKE ? ESCAPE '\\' AND NOT (agent IS NOT NULL \
-            AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                         WHERE h.contact_id = c.contact_id \
-                           AND h.decided_how = 'agent' AND h.reviewed_at_utc IS NULL) \
-            AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                             WHERE h.contact_id = c.contact_id \
-                               AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
-          ORDER BY name COLLATE NOCASE LIMIT ?"
+        concat!(
+            "SELECT contact_id, name FROM contacts c \
+              WHERE merged_into IS NULL AND name LIKE ? ESCAPE '\\' AND NOT (agent IS NOT NULL \
+                AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                             WHERE h.contact_id = c.contact_id AND NOT ",
+            settled_sql!("h"),
+            ") \
+                AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                                 WHERE h.contact_id = c.contact_id AND ",
+            settled_sql!("h"),
+            ")) \
+              ORDER BY name COLLATE NOCASE LIMIT ?"
+        )
     )
     .query()
     .bind(pattern)
@@ -749,9 +795,12 @@ impl Store {
         .context("read whether a contact has a photo")?;
         let links = sql!(
             "contacts_app.list_handles_of_contact",
-            "SELECT handle, stopped_working_by, label FROM handles INDEXED BY handles_by_contact \
-              WHERE contact_id = ? AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL) \
-              ORDER BY stopped_working_by IS NOT NULL, handle"
+            concat!(
+                "SELECT handle, stopped_working_by, label FROM handles INDEXED BY handles_by_contact \
+                  WHERE contact_id = ? AND ",
+                settled_sql!(),
+                " ORDER BY stopped_working_by IS NOT NULL, handle"
+            )
         )
         .query()
         .bind(contact_id)
@@ -786,9 +835,11 @@ impl Store {
         let mut links: HashMap<String, Vec<ContactHandle>> = HashMap::new();
         for h in sql!(
             "contacts_app.list_all_handles",
-            "SELECT contact_id, handle, stopped_working_by, label FROM handles \
-              WHERE decided_how = 'manual' OR reviewed_at_utc IS NOT NULL \
-              ORDER BY contact_id, stopped_working_by IS NOT NULL, handle"
+            concat!(
+                "SELECT contact_id, handle, stopped_working_by, label FROM handles WHERE ",
+                settled_sql!(),
+                " ORDER BY contact_id, stopped_working_by IS NOT NULL, handle"
+            )
         )
         .query()
         .fetch_all(&self.pool)
@@ -1212,12 +1263,12 @@ impl Store {
         .context("read where the survivor's fields end")?;
         for (sql, what) in [
             (
-                "INSERT OR IGNORE INTO handles (handle, contact_id, decided_how, linked_at_utc, \
-                   tz_offset, stopped_working_by, agent, reason, reviewed_at_utc, confidence, run, \
-                   label, copied_from_source, copied_from_key) \
-                 SELECT handle, ?2, decided_how, linked_at_utc, tz_offset, stopped_working_by, \
-                   agent, reason, reviewed_at_utc, confidence, run, label, copied_from_source, \
-                   copied_from_key FROM handles WHERE contact_id = ?1",
+                "INSERT OR IGNORE INTO handles (handle, contact_id, stopped_working_by, label, \
+                   copied_from_source, copied_from_key, decided_how, agent, reason, confidence, \
+                   run, decided_at_utc, reviewed_at_utc, tz_offset) \
+                 SELECT handle, ?2, stopped_working_by, label, copied_from_source, \
+                   copied_from_key, decided_how, agent, reason, confidence, run, decided_at_utc, \
+                   reviewed_at_utc, tz_offset FROM handles WHERE contact_id = ?1",
                 "move the links, the survivor's own winning",
             ),
             (
@@ -1305,9 +1356,12 @@ async fn holders<'e>(
 ) -> Result<Vec<String>> {
     sql!(
         "contacts_app.find_handle_holders",
-        "SELECT h.contact_id FROM handles h JOIN contacts c USING (contact_id) \
-          WHERE h.handle = ? AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL) \
-          ORDER BY c.name COLLATE NOCASE, h.contact_id"
+        concat!(
+            "SELECT h.contact_id FROM handles h JOIN contacts c USING (contact_id) \
+              WHERE h.handle = ? AND ",
+            settled_sql!("h"),
+            " ORDER BY c.name COLLATE NOCASE, h.contact_id"
+        )
     )
     .query_scalar()
     .bind(h.as_str())
@@ -1347,8 +1401,10 @@ async fn settle_suggestions(
 ) -> Result<bool> {
     let suggested: Vec<String> = sql!(
         "contacts_app.list_suggested_for_handle",
-        "SELECT contact_id FROM handles \
-          WHERE handle = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
+        concat!(
+            "SELECT contact_id FROM handles WHERE handle = ? AND NOT ",
+            settled_sql!()
+        )
     )
     .query_scalar()
     .bind(h.as_str())
@@ -1539,43 +1595,37 @@ async fn insert_handle(
     let row = HandleRow {
         handle: h.as_str().to_string(),
         contact_id: contact_id.to_string(),
-        decided_how: by.how(),
-        linked_at_utc: now.to_string(),
-        tz_offset: tz.to_string(),
         stopped_working_by: None,
-        agent: by.agent(),
-        reason: by.reason(),
-        reviewed_at_utc: None,
-        confidence: by.confidence(),
-        run: by.run(),
         label: from.label(),
         copied_from_source: from.copied_from.as_ref().map(|c| c.source_id.clone()),
         copied_from_key: from.copied_from.as_ref().map(|c| c.key.clone()),
+        decision: by.decision(now),
+        tz_offset: tz.to_string(),
     };
     // `handles` has a two-column key, which `PortableTable` derives no
     // upsert for.
     sql!(
         "contacts_app.insert_handle",
-        "INSERT OR REPLACE INTO handles (handle, contact_id, decided_how, linked_at_utc, \
-           tz_offset, stopped_working_by, agent, reason, reviewed_at_utc, confidence, run, \
-           label, copied_from_source, copied_from_key) \
+        "INSERT OR REPLACE INTO handles (handle, contact_id, stopped_working_by, label, \
+           copied_from_source, copied_from_key, decided_how, agent, reason, confidence, run, \
+           decided_at_utc, reviewed_at_utc, tz_offset) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
     .query()
     .bind(&row.handle)
     .bind(&row.contact_id)
-    .bind(row.decided_how.as_str())
-    .bind(&row.linked_at_utc)
-    .bind(&row.tz_offset)
     .bind(&row.stopped_working_by)
-    .bind(&row.agent)
-    .bind(&row.reason)
-    .bind(&row.reviewed_at_utc)
-    .bind(row.confidence)
-    .bind(&row.run)
     .bind(&row.label)
     .bind(&row.copied_from_source)
     .bind(&row.copied_from_key)
+    .bind(row.decision.decided_how.as_str())
+    .bind(&row.decision.agent)
+    .bind(&row.decision.reason)
+    .bind(row.decision.confidence)
+    .bind(&row.decision.run)
+    .bind(&row.decision.decided_at_utc)
+    .bind(&row.decision.reviewed_at_utc)
+    .bind(&row.tz_offset)
     .execute(&mut *tx)
     .await
     .context("link a handle")?;
@@ -1587,15 +1637,19 @@ async fn insert_handle(
 async fn listed_rows_in(pool: &SqlitePool) -> Result<Vec<sqlx::sqlite::SqliteRow>> {
     let rows = sql!(
         "contacts_app.list_unmerged_contacts",
-        "SELECT contact_id, name, note, created_at_utc, updated_at_utc \
-           FROM contacts c WHERE merged_into IS NULL AND NOT (agent IS NOT NULL \
-            AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                         WHERE h.contact_id = c.contact_id \
-                           AND h.decided_how = 'agent' AND h.reviewed_at_utc IS NULL) \
-            AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
-                             WHERE h.contact_id = c.contact_id \
-                               AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
-          ORDER BY name COLLATE NOCASE, contact_id"
+        concat!(
+            "SELECT contact_id, name, note, created_at_utc, updated_at_utc \
+               FROM contacts c WHERE merged_into IS NULL AND NOT (agent IS NOT NULL \
+                AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                             WHERE h.contact_id = c.contact_id AND NOT ",
+            settled_sql!("h"),
+            ") \
+                AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
+                                 WHERE h.contact_id = c.contact_id AND ",
+            settled_sql!("h"),
+            ")) \
+              ORDER BY name COLLATE NOCASE, contact_id"
+        )
     )
     .query()
     .fetch_all(pool)
@@ -1809,8 +1863,10 @@ mod tests {
         let picard = store.create("Jean-Luc Picard", &[]).await.unwrap();
         for old in ["email:mailto:picard@enterprise.org", "tel:+1123456"] {
             test_sql!(
-                "INSERT INTO handles (handle, contact_id, decided_how, linked_at_utc, tz_offset) \
-                 VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', '+00:00')"
+                "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, \
+                   reviewed_at_utc, tz_offset) \
+                 VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', \
+                   '2364-03-01T09:00:00.000000Z', '+00:00')"
             )
             .query()
             .bind(old)
@@ -1869,8 +1925,10 @@ mod tests {
             .unwrap();
         let hidden = "email:riker\u{202E}@enterprise.org";
         test_sql!(
-            "INSERT INTO handles (handle, contact_id, decided_how, linked_at_utc, tz_offset) \
-             VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', '+00:00')"
+            "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, \
+               reviewed_at_utc, tz_offset) \
+             VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', \
+               '2364-03-01T09:00:00.000000Z', '+00:00')"
         )
         .query()
         .bind(hidden)
@@ -2023,6 +2081,7 @@ mod tests {
         for sql in [
             test_sql!("ALTER TABLE contacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'person'"),
             test_sql!("ALTER TABLE handles RENAME COLUMN decided_how TO linked_how"),
+            test_sql!("ALTER TABLE handles RENAME COLUMN decided_at_utc TO linked_at_utc"),
             Sql::dynamic(test_sql_id!(), MEMBERS_BEFORE_RUNG_4),
             Sql::dynamic(test_sql_id!(), LABELS_BEFORE_RUNG_5),
         ] {
@@ -2085,6 +2144,129 @@ mod tests {
     run TEXT,
     PRIMARY KEY (subject, label)
 )";
+
+    /// `handles` as rung 5 left it: `linked_at_utc`, and the agent's
+    /// columns where they were added.
+    const HANDLES_BEFORE_RUNG_6: &str = "CREATE TABLE IF NOT EXISTS handles (
+    handle TEXT NOT NULL,
+    contact_id TEXT NOT NULL,
+    decided_how TEXT NOT NULL,
+    linked_at_utc TEXT NOT NULL,
+    tz_offset TEXT NOT NULL,
+    stopped_working_by TEXT,
+    agent TEXT,
+    reason TEXT,
+    reviewed_at_utc TEXT,
+    confidence REAL,
+    run TEXT,
+    label TEXT,
+    copied_from_source TEXT,
+    copied_from_key TEXT,
+    PRIMARY KEY (handle, contact_id)
+)";
+
+    /// Rung 6 renames `linked_at_utc` and puts a link's decision in the
+    /// order every store keeps one, keeping every value of every link;
+    /// a person's link is reviewed when it was made, an agent's still
+    /// waits.
+    #[tokio::test]
+    async fn rung_6_gives_the_links_the_decision_columns_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = store_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let before: Vec<&str> = DDL
+            .iter()
+            .map(|d| {
+                if d.starts_with("CREATE TABLE IF NOT EXISTS handles ") {
+                    HANDLES_BEFORE_RUNG_6
+                } else {
+                    d
+                }
+            })
+            .collect();
+        let pool = doltlite_raw::open_curated(&path, &before, StoreKind::Contacts, &LADDER[..5])
+            .await
+            .unwrap();
+        for sql in [
+            test_sql!(
+                "INSERT INTO contacts (contact_id, name, created_at_utc, updated_at_utc, \
+                   tz_offset) VALUES ('riker', 'Will Riker', '2364-03-01T09:00:00Z', \
+                   '2364-03-01T09:00:00Z', '+00:00'), ('troi', 'Deanna Troi', \
+                   '2364-03-01T09:00:00Z', '2364-03-01T09:00:00Z', '+00:00')"
+            ),
+            test_sql!(
+                "INSERT INTO handles VALUES \
+                 ('email:riker@enterprise.org', 'riker', 'manual', '2364-03-01T09:00:00Z', \
+                   '+00:00', '2370', NULL, NULL, NULL, NULL, NULL, 'work', 'vcard', 'r1'), \
+                 ('email:troi@enterprise.org', 'troi', 'agent', '2364-03-02T09:00:00Z', \
+                   '+01:00', NULL, 'claude-test', 'signs as Deanna', NULL, 0.8, 'run-1', \
+                   NULL, NULL, NULL)"
+            ),
+        ] {
+            sql.query().execute(&pool).await.unwrap();
+        }
+        doltlite_raw::commit_run(&pool, "a store at rung 5")
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let store = Store::open(&path).await.unwrap();
+        let stored: Vec<String> = test_sql!("SELECT name FROM pragma_table_info('handles')")
+            .query_scalar()
+            .fetch_all(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            stored,
+            schema::handles::COLUMNS[0].1,
+            "in the declared order"
+        );
+        let rows: Vec<String> = test_sql!(
+            "SELECT handle || ' ' || contact_id || ' ' || IFNULL(stopped_working_by, '-') || ' ' \
+                 || IFNULL(label, '-') || ' ' || IFNULL(copied_from_source, '-') || ' ' \
+                 || IFNULL(copied_from_key, '-') || ' ' || decided_how || ' ' \
+                 || IFNULL(agent, '-') || ' ' || IFNULL(reason, '-') || ' ' \
+                 || IFNULL(confidence, '-') || ' ' || IFNULL(run, '-') || ' ' || decided_at_utc \
+                 || ' ' || IFNULL(reviewed_at_utc, '-') || ' ' || tz_offset \
+               FROM handles ORDER BY handle"
+        )
+        .query_scalar()
+        .fetch_all(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [
+                "email:riker@enterprise.org riker 2370 work vcard r1 manual - - - - \
+                 2364-03-01T09:00:00Z 2364-03-01T09:00:00Z +00:00",
+                "email:troi@enterprise.org troi - - - - agent claude-test signs as Deanna 0.8 \
+                 run-1 2364-03-02T09:00:00Z - +01:00",
+            ]
+        );
+        let riker = store.contact("riker").await.unwrap().unwrap();
+        assert_eq!(riker.handles.len(), 1, "the person's link counts");
+        let troi = store.contact("troi").await.unwrap().unwrap();
+        assert!(troi.handles.is_empty(), "the agent's link waits");
+        let review = store.review().await.unwrap();
+        assert_eq!(
+            review[0].links[0].decision.decided_at_utc,
+            "2364-03-02T09:00:00Z"
+        );
+        let refused = test_sql!(
+            "INSERT INTO handles (handle, contact_id, decided_how, decided_at_utc, tz_offset) \
+             VALUES ('email:troi@betazed.org', 'troi', 'manual', '2364-03-03T09:00:00Z', \
+               '+00:00')"
+        )
+        .query()
+        .execute(&store.pool)
+        .await
+        .unwrap_err();
+        assert!(
+            refused.to_string().contains("CHECK constraint failed"),
+            "a person's link with no review: {refused}"
+        );
+        store.close().await;
+    }
 
     /// This build's tables as they were before rung `rung`, which is 3 or
     /// 4.

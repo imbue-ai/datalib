@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{bail, Context, Result};
+use datalib_decision::{settled_sql, Decision};
 use datalib_handle::Handle;
 use datalib_time::IsoOffsetTimestamp;
 use serde::{Deserialize, Serialize};
@@ -304,18 +305,13 @@ async fn check_subject(conn: &mut sqlx::SqliteConnection, subject: &str) -> Resu
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReviewLink {
     pub handle: String,
-    pub decided_how: DecidedHow,
-    pub agent: Option<String>,
-    pub reason: Option<String>,
-    pub confidence: Option<f64>,
-    pub run: Option<String>,
-    pub linked_at_utc: String,
-    pub reviewed_at_utc: Option<String>,
+    #[serde(flatten)]
+    pub decision: Decision,
 }
 
 impl ReviewLink {
     pub fn awaiting(&self) -> bool {
-        self.decided_how == DecidedHow::Agent && self.reviewed_at_utc.is_none()
+        self.decision.awaiting()
     }
 }
 
@@ -342,7 +338,7 @@ impl ReviewItem {
         self.links
             .iter()
             .filter(|l| l.awaiting())
-            .filter_map(|l| l.confidence)
+            .filter_map(|l| l.decision.confidence)
             .reduce(f64::min)
     }
 }
@@ -382,7 +378,10 @@ impl Suggestion {
         let mut agents = Vec::new();
         let mut runs = Vec::new();
         let mut reasons = Vec::new();
-        for (agent, run, reason) in waiting.iter().map(|l| (&l.agent, &l.run, &l.reason)) {
+        for (agent, run, reason) in waiting
+            .iter()
+            .map(|l| (&l.decision.agent, &l.decision.run, &l.decision.reason))
+        {
             for (v, into) in [
                 (agent, &mut agents),
                 (run, &mut runs),
@@ -591,15 +590,19 @@ impl Store {
             let pending: Vec<(String, String)> = match subject.strip_prefix("contact:") {
                 Some(id) => sql!(
                     "contacts_app.review.list_agent_links_of_contact",
-                    "SELECT handle, contact_id FROM handles \
-                      WHERE contact_id = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
+                    concat!(
+                        "SELECT handle, contact_id FROM handles WHERE contact_id = ? AND NOT ",
+                        settled_sql!()
+                    )
                 )
                 .query_as()
                 .bind(id),
                 None => sql!(
                     "contacts_app.review.list_agent_link_of_handle",
-                    "SELECT handle, contact_id FROM handles \
-                      WHERE handle = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
+                    concat!(
+                        "SELECT handle, contact_id FROM handles WHERE handle = ? AND NOT ",
+                        settled_sql!()
+                    )
                 )
                 .query_as()
                 .bind(&subject),
@@ -644,24 +647,21 @@ impl Store {
     /// itself: what the review lists, by name.
     pub async fn review(&self) -> Result<Vec<ReviewItem>> {
         let mut links: HashMap<String, Vec<ReviewLink>> = HashMap::new();
-        for r in sql!("contacts_app.review.list_all_links", "SELECT handle, contact_id, decided_how, agent, reason, confidence, run, linked_at_utc, \
-                    reviewed_at_utc FROM handles ORDER BY contact_id, handle").query()
+        for r in sql!(
+            "contacts_app.review.list_all_links",
+            "SELECT handle, contact_id, decided_how, agent, reason, confidence, run, \
+                    decided_at_utc, reviewed_at_utc FROM handles ORDER BY contact_id, handle"
+        )
+        .query()
         .fetch_all(&self.pool)
         .await
         .context("read the links")?
         {
-            let how: String = r.get("decided_how");
             let handle: String = r.get("handle");
             let contact_id: String = r.get("contact_id");
             links.entry(contact_id).or_default().push(ReviewLink {
                 handle,
-                decided_how: DecidedHow::parse(&how).unwrap_or(DecidedHow::Agent),
-                agent: r.get("agent"),
-                reason: r.get("reason"),
-                confidence: r.get("confidence"),
-                run: r.get("run"),
-                linked_at_utc: r.get("linked_at_utc"),
-                reviewed_at_utc: r.get("reviewed_at_utc"),
+                decision: Decision::read(&r).context("read a link's decision")?,
             });
         }
         let contacts = sql!(
@@ -679,7 +679,9 @@ impl Store {
             let name: String = r.get("name");
             let agent: Option<String> = r.get("agent");
             let held = links.remove(&id).unwrap_or_default();
-            let by_agent = held.iter().any(|l| l.decided_how == DecidedHow::Agent);
+            let by_agent = held
+                .iter()
+                .any(|l| l.decision.decided_how == DecidedHow::Agent);
             if agent.is_none() && !by_agent {
                 continue;
             }
@@ -887,7 +889,7 @@ mod tests {
             Some(0.55),
             "the join is the close call"
         );
-        assert_eq!(items[1].links[0].run.as_deref(), Some("run-1"));
+        assert_eq!(items[1].links[0].decision.run.as_deref(), Some("run-1"));
 
         assert_eq!(store.confirm(&[contact_subject(&picard)]).await.unwrap(), 1);
         assert_eq!(store.reject(std::slice::from_ref(&riker)).await.unwrap(), 2);

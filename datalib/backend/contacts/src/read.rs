@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use datalib_decision::settled_sql;
 use datalib_etl::doltlite_raw;
 
 use crate::{search_in, store_path, ContactSummary};
@@ -107,8 +108,11 @@ impl ContactsReader {
         for id in ids {
             let own: Vec<String> = sql!(
                 "contacts_app.read.list_handles_of_contact",
-                "SELECT handle FROM handles INDEXED BY handles_by_contact \
-                  WHERE contact_id = ? AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL)"
+                concat!(
+                    "SELECT handle FROM handles INDEXED BY handles_by_contact \
+                      WHERE contact_id = ? AND ",
+                    settled_sql!()
+                )
             )
             .query_scalar()
             .bind(&id)
@@ -156,8 +160,7 @@ impl ContactsReader {
         }
         let held: Vec<String> = sql!(
             "contacts_app.read.list_held_handles",
-            "SELECT DISTINCT handle FROM handles \
-              WHERE decided_how = 'manual' OR reviewed_at_utc IS NOT NULL"
+            concat!("SELECT DISTINCT handle FROM handles WHERE ", settled_sql!())
         )
         .query_scalar()
         .fetch_all(pool)
