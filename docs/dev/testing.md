@@ -666,20 +666,21 @@ and never goes in this repo. How to run it and read it: its docstring
 measured: [`search.md`](search.md) §"Measuring".
 
 `scripts/filter_eval.py` asks the other question, also by hand on a
-clone: whether a search narrowed by keys and exact words answers with
-every row it should and no other, and how long it takes. It works each
+clone: whether a search narrowed by keys and words answers with every row
+or document it should and no other, in every order, group and page of the
+grid, and how long it takes. Only search by meaning is out of it. It works each
 answer out a second time from `searching.md` and the nodes alone,
 checks every step of a search narrowed a filter at a time, and asks the
 same filters in every order. Run it after a change to what a key keeps,
-to filings or the tables `under:` reads, or to the indexes a search
-plans with. It can draw its own searches from any library (`--random`,
-`--trees`), and its docstring is its manual too.
+to the words index, to filings or the tables `under:` reads, or to the
+indexes a search plans with. It can draw its own searches from any library
+(`--random`, `--trees`, `--views`), and its docstring is its manual too.
 
 A large library shows what is slow; the TNG library shows, the same way
 every time, what is wrong. `//:filter_eval_tng_test` runs the eval over
 it with the shipped applet and the searches in
 `tests/fixtures/filter_eval_tng.json`: a key given twice, holes cut out
-of a time, a subtree and a box, filings, one document. Add a search there
+of a time, a subtree and a box, filings, one document, words. Add a search there
 when a filter turns out wrong. The eval's own reading of the query
 language and its checks are `//:filter_eval_test`.
 

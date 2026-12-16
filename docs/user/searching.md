@@ -42,7 +42,7 @@ a document near the top of both comes first, and the closest in meaning
 comes before one that only holds your words:
 
 - **By their words:** a conversation matches when one of its messages holds
-  every word, and opens at that message. A page (a document, a calendar, a
+  every word, and opens at that message, or when its name does. A page (a document, a calendar, a
   device's readings) also matches when its parts hold the words between
   them, ranked below every document that says them in one place. Words
   typed together in that order rank first.

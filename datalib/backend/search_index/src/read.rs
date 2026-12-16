@@ -1019,8 +1019,17 @@ pub struct KeptRows<'a> {
     pub messages: Vec<&'a str>,
 }
 
-/// [`KeptRows`] as each words statement binds it: whether there is a
-/// filter, then the messages and the documents it keeps, each a JSON array.
+/// Words as the two FTS5 queries each statement asks: in a piece's title or
+/// text, and in the title alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordsQuery {
+    pub anywhere: String,
+    pub title: String,
+}
+
+/// [`KeptRows`] as each words statement binds it, `?1` to `?3`: whether there
+/// is a filter, then the messages and the documents it keeps, each a JSON
+/// array.
 type Bound = (bool, String, String);
 
 fn bound(kept: Option<&KeptRows<'_>>) -> Result<Bound> {
@@ -1034,51 +1043,64 @@ fn bound(kept: Option<&KeptRows<'_>>) -> Result<Bound> {
     })
 }
 
+/// The pieces holding a [`WordsQuery`], `?4` and `?5`, and whether by the
+/// title alone.
+const MATCHED: &str = "m AS MATERIALIZED ( \
+     SELECT rowid AS section_id, 0 AS titled, -bm25(search_fts, 2.0, 1.0) AS score \
+       FROM search_fts WHERE search_fts MATCH ?4 \
+     UNION ALL \
+     SELECT rowid, 1, -bm25(search_fts, 2.0, 1.0) FROM search_fts WHERE search_fts MATCH ?5)";
+
 /// The condition on a `hit` row that keeps it, taking a [`Bound`]: no
-/// filter, its row kept, or its document kept whole.
-const KEEPS: &str =
-    "(NOT ? OR COALESCE(hit.uuid, hit.document_uuid) IN (SELECT value FROM json_each(?)) \
-     OR hit.document_uuid IN (SELECT value FROM json_each(?)))";
+/// filter, its row kept, or its document kept whole. The index files a
+/// title with its document's first message, so a title whose message the
+/// filter drops is kept where the document's own row is.
+const KEEPS: &str = "(CASE hit.titled \
+     WHEN 0 THEN NOT ?1 \
+       OR COALESCE(hit.uuid, hit.document_uuid) IN (SELECT value FROM json_each(?2)) \
+       OR hit.document_uuid IN (SELECT value FROM json_each(?3)) \
+     ELSE hit.uuid NOT IN (SELECT value FROM json_each(?2)) \
+       AND hit.document_uuid IN (SELECT value FROM json_each(?2)) END)";
 
 impl Reader {
-    /// The documents whose best message `kept` keeps holds `query`, an FTS5
-    /// query, of `sources` (all when `None`), best first by that message's
+    /// The documents whose best message `kept` keeps holds `query`,
+    /// of `sources` (all when `None`), best first by that message's
     /// BM25, at most `limit`, each with that message. Each document's best
     /// is taken before the cut (SQLite gives a bare column of the row
     /// `MAX` chose), so one long chat cannot fill it.
     pub async fn words(
         &self,
-        query: &str,
+        query: &WordsQuery,
         sources: Option<&[String]>,
         kept: Option<&KeptRows<'_>>,
         limit: usize,
     ) -> Result<Vec<MessageHit>> {
         let (filtered, messages, whole) = bound(kept)?;
-        // Audited: `KEEPS` is a literal.
+        // Audited: `MATCHED` and `KEEPS` are literals.
         let sql = Sql::dynamic(
             sql_id!("search_index.read.rank_documents_by_words"),
             format!(
-                "WITH m AS MATERIALIZED ( \
-                 SELECT rowid AS section_id, -bm25(search_fts, 2.0, 1.0) AS score \
-                   FROM search_fts WHERE search_fts MATCH ?), \
+                "WITH {MATCHED}, \
              hit AS MATERIALIZED ( \
-                 SELECT d.document_uuid, s.uuid, m.score \
+                 SELECT d.document_uuid, s.uuid, m.titled, m.score \
                    FROM m JOIN search_sections s ON s.section_id = m.section_id \
                    JOIN search_nodes n ON n.node_id = s.node_id \
                    JOIN search_documents d ON d.doc_id = n.doc_id \
-                  WHERE NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
-             SELECT document_uuid, uuid, MAX(score) AS score FROM hit WHERE {KEEPS} \
-              GROUP BY document_uuid ORDER BY score DESC, document_uuid LIMIT ?"
+                  WHERE NOT ?6 OR d.source_id IN (SELECT value FROM json_each(?7))) \
+             SELECT document_uuid, iif(titled, NULL, uuid), MAX(score) AS score \
+               FROM hit WHERE {KEEPS} \
+              GROUP BY document_uuid ORDER BY score DESC, document_uuid LIMIT ?8"
             ),
         );
         let rows: Vec<(String, Option<String>, f64)> = sql
             .query_as()
-            .bind(query)
-            .bind(sources.is_some())
-            .bind(serde_json::to_string(&sources.unwrap_or_default())?)
             .bind(filtered)
             .bind(messages)
             .bind(whole)
+            .bind(&query.anywhere)
+            .bind(&query.title)
+            .bind(sources.is_some())
+            .bind(serde_json::to_string(&sources.unwrap_or_default())?)
             .bind(i64::try_from(limit)?)
             .fetch_all(&self.index)
             .await
@@ -1094,7 +1116,7 @@ impl Reader {
     }
 
     /// Pages (documents that are no conversation) holding every one of
-    /// `terms`, each an FTS5 query, somewhere among the pieces `kept`
+    /// `terms` somewhere among the pieces `kept`
     /// keeps, of `sources` (all when `None`): a page's pieces are parts of
     /// one thing, where a conversation's messages are each said on their
     /// own. Best first by the sum of each term's best piece's BM25, at most
@@ -1102,7 +1124,7 @@ impl Reader {
     /// item before the text above them.
     pub async fn page_words(
         &self,
-        terms: &[String],
+        terms: &[WordsQuery],
         sources: Option<&[String]>,
         kept: Option<&KeptRows<'_>>,
         limit: usize,
@@ -1176,38 +1198,38 @@ impl Reader {
     /// document_uuid, section_id, uuid, score)`, of `within` documents when given.
     async fn term_pieces(
         &self,
-        term: &str,
+        term: &WordsQuery,
         sources: Option<&[String]>,
         (filtered, messages, whole): &Bound,
         within: Option<&[i64]>,
     ) -> Result<Vec<(i64, String, i64, Option<String>, f64)>> {
-        // Audited: `KEEPS` is a literal.
+        // Audited: `MATCHED` and `KEEPS` are literals.
         let sql = Sql::dynamic(
             sql_id!("search_index.read.rank_pieces_holding_term"),
             format!(
-                "WITH m AS MATERIALIZED ( \
-                 SELECT rowid AS section_id, -bm25(search_fts, 2.0, 1.0) AS score \
-                   FROM search_fts WHERE search_fts MATCH ?), \
+                "WITH {MATCHED}, \
              hit AS MATERIALIZED ( \
-                 SELECT d.doc_id, d.document_uuid, s.section_id, s.uuid, m.score \
+                 SELECT d.doc_id, d.document_uuid, s.section_id, s.uuid, m.titled, m.score \
                    FROM m JOIN search_sections s ON s.section_id = m.section_id \
                    JOIN search_nodes n ON n.node_id = s.node_id \
                    JOIN search_documents d ON d.doc_id = n.doc_id \
                   WHERE d.conversation = 0 \
-                    AND (NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
-                    AND (NOT ? OR d.doc_id IN (SELECT value FROM json_each(?)))) \
-             SELECT doc_id, document_uuid, section_id, uuid, score FROM hit WHERE {KEEPS}"
+                    AND (NOT ?6 OR d.source_id IN (SELECT value FROM json_each(?7))) \
+                    AND (NOT ?8 OR d.doc_id IN (SELECT value FROM json_each(?9)))) \
+             SELECT doc_id, document_uuid, section_id, iif(titled, NULL, uuid), score \
+               FROM hit WHERE {KEEPS}"
             ),
         );
         sql.query_as()
-            .bind(term)
+            .bind(filtered)
+            .bind(messages)
+            .bind(whole)
+            .bind(&term.anywhere)
+            .bind(&term.title)
             .bind(sources.is_some())
             .bind(serde_json::to_string(&sources.unwrap_or_default())?)
             .bind(within.is_some())
             .bind(serde_json::to_string(&within.unwrap_or_default())?)
-            .bind(filtered)
-            .bind(messages)
-            .bind(whole)
             .fetch_all(&self.index)
             .await
             .with_context(|| format!("match {term:?} in the search index's pages"))

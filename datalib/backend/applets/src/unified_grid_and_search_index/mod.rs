@@ -797,29 +797,26 @@ async fn groups_handler(
     Json(out)
 }
 
-/// The groups of a search: over the search's ranking for free text, else over
-/// every row its structured terms match.
+/// The groups of a search: of the rows its ranking shows for free text, as
+/// a page of one group is cut ([`search_results`]), else of every row its
+/// structured terms match.
 async fn group_list(
     s: &Index,
     q: &str,
     parsed: &ParsedQuery,
     by: &[RowValue<DatalibNodeColumn>],
 ) -> Result<datalib_unified_grid_and_search_index::group::Grouping, SearchFailure> {
-    let among = if parsed.free_text.is_empty() {
-        None
-    } else {
-        let head = s.repo.head().await.map_err(index)?;
-        let answer = ranked(s, q, parsed, head, vectors_stamp(s, parsed)).await?;
-        Some(
-            answer
-                .list
-                .iter()
-                .map(|e| e.uuid.clone())
-                .collect::<Vec<_>>(),
-        )
-    };
+    if parsed.free_text.is_empty() {
+        return s.repo.group_counts(parsed, by, None).await.map_err(index);
+    }
+    let head = s.repo.head().await.map_err(index)?;
+    let ranked = ranked(s, q, parsed, head, vectors_stamp(s, parsed))
+        .await?
+        .list;
+    land(s, parsed, &ranked).await?;
+    let rows: Vec<String> = ranked.iter().map(|e| e.row().to_string()).collect();
     s.repo
-        .group_counts(parsed, by, among.as_deref())
+        .group_counts(&parse_query(""), by, Some(&rows))
         .await
         .map_err(index)
 }

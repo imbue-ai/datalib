@@ -340,14 +340,9 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
         })
 }
 
-/// `text` as an FTS5 phrase over the search index's titles and bodies: its
-/// words in order, each whole.
-pub fn fts5_phrase(text: &str) -> String {
-    phrase_in("title body", text)
-}
-
-fn phrase_in(columns: &str, text: &str) -> String {
-    format!("{{{columns}}} : (\"{}\")", text.replace('"', "\"\""))
+/// `text` as an FTS5 phrase: its words in order, each whole.
+pub fn phrase(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 /// The rows whose text holds `term`'s words in order, or with `-`, does
@@ -358,6 +353,7 @@ fn phrase_in(columns: &str, text: &str) -> String {
 /// hold holds no words.
 fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
     let not = if term.negate { "NOT " } else { "" };
+    let words = phrase(&term.value);
     (
         format!(
             "{set}{pk} {not}IN (SELECT s.uuid FROM search_fts f \
@@ -368,7 +364,10 @@ fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<Str
              JOIN search_nodes n ON n.node_id = s.node_id \
              JOIN search_documents d ON d.doc_id = n.doc_id WHERE search_fts MATCH ?)"
         ),
-        vec![phrase_in("body", &term.value), fts5_phrase(&term.value)],
+        vec![
+            format!("{{body}} : {words}"),
+            format!("{{title body}} : {words}"),
+        ],
     )
 }
 

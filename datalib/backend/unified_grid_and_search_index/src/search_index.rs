@@ -60,7 +60,7 @@ pub async fn word_hits(
             .map(|q| (q, WordsTier::Phrase))
             .chain([(&all, WordsTier::Message)]);
         for (query, tier) in queries {
-            let found = reader.words(&query.expr, sources, kept, limit).await?;
+            let found = reader.words(query, sources, kept, limit).await?;
             append_below(&mut hits, found, tier);
         }
         if let Some(terms) = lex::fts5_page_terms(words) {

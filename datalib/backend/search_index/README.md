@@ -183,7 +183,9 @@ body. A section is filed under its node (`search_nodes`), as its
 `part`, so a node's rows are dropped and written without touching
 another's. The title is on a document's first section: the `title` its
 renderer put in `node_renders.front` where it wrote one (a name it cut, whole), else its
-row's name (`text::title`).
+row's name (`text::title`). It is the document's own all the same: where a
+filter drops that first message and keeps the document's row, the title still
+finds it.
 
 Every word typed is required, each quoted, so none is matched as a
 prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`).
