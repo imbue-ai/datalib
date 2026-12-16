@@ -55,10 +55,14 @@ The URI for each kind of handle, and the trust rule a viewer keeps, are
 in [the document contract](../user/rendered_documents.md#a-person); every
 `datalib:` name, who writes it and how the desktop app opens one are in
 [`datalib/backend/uri/README.md`](../../datalib/backend/uri/README.md).
-Only the server writes a group's or a step's name, which carries its id
-as words (`datalib:node/slack-ingest-<uuid>`): the UI reads it off the
-answer that named the group or step, and where all it has is the id (a
-typed `source:slack`, a card's arguments) it asks `entries`, below.
+A group's or a step's name carries its config id as words
+(`datalib:node/slack-ingest-<uuid>`, `library::group_name`,
+`library::step_name`), and only the server writes one: the UI never
+mints a uuid. So every answer that names a group or a step by its id
+names its node beside it (a Sources row's `node`, a log line's
+`group_node` and `step_node`, a Library child's `source_node`), and
+where all the UI has is the id (a typed `source:slack`, a card's
+arguments) it asks `entries`, below.
 
 Two functions in `datalib_etl_render::message` write the links, so the
 escaping lives in one place: `chip_link(shown, &handle)` for a person,
@@ -176,7 +180,7 @@ and grid in the page shares it:
   already out may have been answered before whatever prompted this, so
   it is asked once more when it lands; `ask` waits for that answer too.
 
-The three instances:
+There are six instances: three in this table, three below it.
 
 | | `people` (`contacts.ts`) | `entities` (`entities.ts`) | `nodes` (`nodeChip.ts`) |
 |---|---|---|---|
@@ -192,6 +196,14 @@ node's name. A chip drawn from an id (`entryCell`, `EntityChip`'s
 `entry`) is the node's chip once that answer lands. Which group or step
 a node is, `entryOf`, is read off either resolver's answer, never off
 the name.
+
+`contactsById` (`contacts.ts`) is keyed by a contact's id
+(`from:contact:<id>`), asks the contacts app's `GET /contact/{id}`, and
+revalidates after every contact edit and whenever `people` does. `contactPages` (`contactPages.ts`)
+is keyed by a contact source's page and asks `POST /people`'s `pages`
+([A contact's page](#a-contacts-page)). It never revalidates: what its
+chip shows moves with `people`'s answers about the card's numbers
+(`movesPages`).
 
 Why the viewer joins this itself rather than the producer sending
 finished chips: a contact a person linked and a step's status are live
@@ -222,8 +234,9 @@ A grid draws a chip from an `identity` typed cell,
   the config it is. The id stays bare because other code keys on it: the
   document view stores a source's "always load images" setting under
   the Source cell's id.
-- **A node**: the cell's `entity` is its `datalib:node/<uuid>`, its
-  `label` a name to draw until `nodes` answers, and its `icon` and
+- **A node** (a document, a row in one, a place): the cell's `entity`
+  is its `datalib:node/<uuid>`, its `label` a name to draw until `nodes`
+  answers, and its `icon` and
   `detail` its source's mark and name. `nodeChip.ts::nodeCell` draws it
   whether or not the grid resolves chips (§"A node").
 - **A date**: a `datetime` cell (the search grid's Touched, Created
@@ -237,9 +250,6 @@ A grid draws a chip from an `identity` typed cell,
   The log's Time column is the same chip to the millisecond,
   `2026-09-22 14:07:47.190` (`dates.ts::millisDateCell`), which a
   narrow column cuts from the left so the seconds stay.
-  An applet's card has none of this code: the `<time datetime>` it
-  writes is drawn by the app, which mounts it
-  (`appletDates.ts::withDateChips`), as the photo card's Taken is.
 
 The applet builds the search's cells in `columns.rs`; `typedColumns.ts`
 draws them through `chipCell` or `entityCell` when given its `chips`
@@ -272,14 +282,22 @@ A card that uses it lists it, `ChipMenu` and `chip.css` in its
 puts their styles in the document (`documentStyles.ts::adoptStyles`) and
 imports `chip.css`.
 
+## In the Library tree and the breadcrumbs
+
+The breadcrumbs over a tab's view are where the view lives in the
+Library: the nodes `GET /library/path` answers for the view's
+`datalib:` name (`library.ts::treeNameOf`), then the view itself.
+
 **The Library card and the breadcrumbs** draw each node through
 `nodeChip.ts::treeChipCell`: a group or a step as its own chip, any other
 node as a node's, a link under *Home* as the chip of what it names with ↪
-after it, or greyed words once that is gone. What only the Library makes
-(an area, an applet, a folder, a label) is words. The tree is inside
-`<vs-tree>`'s shadow root, so its chips go in through the tree's
-`renderLabel` and `extraCss`, and `ChipMenu` listens for Escape on the
-window in the capture phase, since the tree takes the key for itself.
+after it, or greyed words once that is gone. A chip there takes a
+chip's double-click and right-click. What only the Library makes (an
+area, an applet, a folder, a label) is words, and in the breadcrumbs a
+click on one goes to it. The tree is inside `<vs-tree>`'s shadow root,
+so its chips go in through the tree's `renderLabel` and `extraCss`, and
+`ChipMenu` listens for Escape on the window in the capture phase, since
+the tree takes the key for itself.
 
 ## In the search field
 
@@ -304,7 +322,8 @@ does not open what the chip names. The right-click menu is the field's
 
 A card may hold no handle: only a number with no country code, or no way
 to reach the person at all. Its person is then named by the card's own
-page, in the page's heading, the grid's Contact and Name cells and
+page, `datalib:contact_page/<page>`, which `datalib_contact_schema`
+writes (the page itself is `datalib:node/<page>`): in the page's heading, the grid's Contact and Name cells and
 the search list's title. `contactPages.ts` resolves the page
 (`POST /people`'s `pages`) and draws the chip grey, under the card's
 name, or as your contact's where its number is the only one a source
@@ -353,7 +372,9 @@ people's chips (`nodeChip.ts::decoratePageTitle`).
   its node card led by the page, any other node of a source's tree as its
   node card (`nodeView`, a search of it and everything under it), and
   a group or a step as its card. A node only the Library makes (a
-  folder of *Home*, a person's label) is shown where it lives. In the
+  folder of *Home*, a person's label) is shown where it lives, and a
+  name this library has no node for opens nothing and says so. The
+  router opens a `datalib:` name's address the same way. In the
   search and problems grids the chip of the row's own document opens
   beside the grid at the row's own section, as clicking the row does.
 - **right-click**: Open “<title>”; *Show in canonical location*; Copy
@@ -373,23 +394,19 @@ no resolver; the `<time>` element is the chip link. `dates.ts` is the one
 formatter, and the rules are pure functions over the parsed stamp and the
 **time view**.
 
-**The clock in the status bar sets the time view** for every date in the
-app, chips and every other stamp (`ui/src/config/timeView.ts`, kept per
-browser). A click or a right-click on it picks the zone — this computer's,
-**as written** (each stamp in the offset its source wrote it in), UTC, the
-last few named zones, or any zone found by place or offset — and how a
-date is written: `Wed, Apr 15, 2026` or `2026-04-15`, on a 24- or 12-hour
-clock. The clock shows the time now in that zone, outlined when it is not
-this computer's. Under "as written", a stamp with no offset of its own
-reads as this computer does; a day is the same day in every zone, and so
-is a stamp in `Z` (or the older `-00:00`), whose clock is unknown. Picking
-any other zone reads every stamp in that zone, whatever its offset
-(`parseStamp` in `dates.ts`, `parseInstant` in `timeView.ts`). Anything
-that formats a stamp goes through `timeView.ts`, and anything that draws
-one into the page itself (a grid, a document, the search field) draws it
-again when the view changes. So does a chat's divider for each day
-(`decorateChatDays`), which falls where the day changes in the view's
-zone.
+**The clock in the status bar sets the time view** for every stamp in
+the app (`ui/src/config/timeView.ts`, kept per browser): the zone, and
+whether a date is written `Wed, Apr 15, 2026` or `2026-04-15`, on a 24-
+or 12-hour clock. The zone is this computer's, **as written** (each
+stamp in the offset its source wrote), UTC, or any named zone; the clock
+shows the time now in it, outlined when it is not this computer's. Under
+"as written", a stamp with no offset of its own reads as this computer
+does, and so does one in `Z` (or the older `-00:00`), whose clock is
+unknown; any other zone reads every stamp in that zone (`parseStamp` in
+`dates.ts`, `parseInstant` in `timeView.ts`). Anything that formats a
+stamp goes through `timeView.ts`, and anything that draws one into the
+page (a grid, a document, the search field, a chat's divider for each
+day, `decorateChatDays`) draws it again when the view changes.
 
 - **text**: the instant in the view's zone, `Wed, Apr 15, 2026, 12:05`;
   a day, `Wed, Apr 15, 2026`, the same day wherever it is read.
@@ -408,19 +425,17 @@ zone.
 - **double-click**: a search card for its day.
 
 **T0 draws every date from one instant.** "Use as T0" on an instant's
-menu sets the time view's `t0`, and from then on every date chip that
-names an instant (`dateText`) shows its distance from it, to the
-millisecond, earlier ones negative: `0.000`, `+1.250`, `-4:05.000`,
-`+2:00:00.000`, `-3d 04:05:06.789`, `+343y 075d 00:23:24.454`
-(`timeView.ts::sinceT0`, which drops the units that are zero in front;
-a year is a calendar year). A column of them is right-justified
-so the units line up. A day stays a day, since it names no instant; the
-hover, the copy and a chip's name in a menu stay the date, since a
-distance from T0 means nothing pasted elsewhere. The clock shows
-`T0=2026-10-26 09:21:57.190` in the view's zone in place of the time now,
-with a × beside it. "Set T0…" in the clock's menu takes one by hand
-(`timeView.ts::instantOfInput`). T0 is kept per browser with the rest of
-the view. Every chart's time axis is drawn from T0 too
+menu, or "Set T0…" in the clock's menu (`timeView.ts::instantOfInput`),
+sets the time view's `t0`. Every date chip that names an instant
+(`dateText`) then shows its distance from T0 to the millisecond, earlier
+ones negative and the zero units in front dropped: `0.000`, `+1.250`,
+`-4:05.000`, `-3d 04:05:06.789`, `+343y 075d 00:23:24.454`, a year being
+a calendar year (`timeView.ts::sinceT0`). A column of them is
+right-justified so the units line up. A day stays a day, since it names
+no instant; the hover, the copy and a chip's name in a menu stay the
+date, since a distance from T0 means nothing pasted elsewhere. The clock
+shows `T0=2026-10-26 09:21:57.190` in the view's zone in place of the
+time now, with a × beside it. Every chart's time axis counts from T0 too
 (`docs/dev/cards.md` §"Charts").
 
 **A chip short of room ends in "…"** on the side `ChipLook.elide`
@@ -437,6 +452,12 @@ distance.
 plain words (`datalib_etl_render::blocks::words`), which hold each instant
 as its stamp, and `dates.ts::datesInText` shows it as a chip's text would.
 A day keeps the render's words: it reads the same in every zone.
+
+**An applet's card writes a date as `<time datetime="…">`.** A
+component has none of the app's code, so the app mounts its card
+through `appletDates.ts::withDateChips`, which draws each `<time>` as
+this chip, as the photo card's Taken is; that is how its dates follow
+the clock. A `datetime` the chip cannot read stays as written.
 
 **A date in the search field is one too.** A value of a key that takes
 dates (`after:`, `before:`) that reads as a day or an instant is drawn
@@ -488,36 +509,25 @@ and no resolver.
 
 | | a person | a group | a step |
 |---|---|---|---|
-| **click** | nothing (in a grid, it selects the row); the href is never followed | the same | the same |
+| **click** | nothing (in a grid, it selects the row); with a modifier, a web, mail or phone link opens outside the app, as any link does | nothing (in a grid, it selects the row) | the same |
 | **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), how it syncs | its group's card, scrolled to the step's section |
-| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, less Rename and the sync dashboard (the chip's own open is that) |
+| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, which has no Rename |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:node/slack-<uuid>)`, and the link | the same |
 
-**Every chip's menu ends in *Annotate…*** where what it names can be
-annotated: a person, a contact, a contact's page, a node
-(`chipActions.ts::annotationTarget`). It opens the Annotations card on
-the thing (`annotationsView({target, name})`). A date, a place and a
-label a source gave have none.
+**A click on a chip is safe**, so a person can click anywhere in a
+document or a grid without looking first: what a chip opens is a
+double-click away, and what changes anything is a menu entry or a
+button. A `slack://` link goes nowhere, no click on a `datalib:` link
+ever leaves the app (`externalLinks.ts`), and the mail app opens only
+from the menu's Compose entry (`openExternal`).
 
-**The menu of a node, a contact and a contact's page has *Show in
-canonical location*** after its first entry: the Library shows the thing
-where it lives (`chipActions.ts::withLocate`). A person's chip has none:
-a handle can be on several contacts, so it lives nowhere.
-
-**A group or step chip's menu is its row of the Sources table.**
-`/api/entities` answers each with its `row`, and the menu is built as
-the right-click lands by the Sources table's own `rowMenu`
-(`chipActions.ts::entityChipMenu`), less what the chip's own entries
-already are (Copy id; a step's sync dashboard). An entry runs through
-`rowActions` on rows read fresh at that moment, and says what it did in
-a toast. Edit settings, Rename and Remove need the config's text and the
-Sources card's own editors, so they open the Sources card, which does
-the entry there: the source form, the Name cell's editor, the removal
-question (`sourcesAsk.ts`). What to do is held in the page's memory,
-never in the card's source, so a link can open the Sources card but
-never start one of these (`cards.md` § "Card source"). Until the answer
-lands, the chip offers its own entries alone.
+**Every surface opens a chip through `openChip`**, by its card source
+(`cardSources.ts`, which carries no components, so naming a card does
+not load it). Opening a person's card this way also says so
+(`justOpened`), and the card takes the keyboard, so that Enter on *Add
+to contacts* adds them; a card opened by a link or a kept layout leaves
+the keyboard alone.
 
 **`ui/src/cards/chipActions.ts` is the one place a chip's clicks are
 decided**: which chip a press landed on (`chipElAt`, `chipOf`), what its
@@ -531,20 +541,34 @@ search grid narrows its own query for "Everything with" and replaces it
 for a group chip's own Browse; everywhere else both open a search
 beside the card.
 
-**A click on a chip is safe**: it changes nothing and opens nothing, so a
-person can click anywhere in a document or a grid without looking first.
-What a chip opens is a double-click away (`openChip`, the one function
-every surface calls), and what changes anything is a menu entry or a
-button. Opening a person's card this way also says so (`justOpened`),
-and the card takes the keyboard, so that Enter on *Add to contacts* adds
-them; a card opened by a link or a kept layout leaves the keyboard alone.
+**A group or step chip's menu is its row of the Sources table**, built
+as the right-click lands by the Sources table's own `rowMenu`
+(`chipActions.ts::entityChipMenu`) from the `row` `/api/entities`
+answers, less what the chip's own entries already are (Copy id; a
+step's sync dashboard, which its open is). Until that answer lands, the
+chip offers its own entries alone. An entry runs through `rowActions`
+on rows read fresh at that moment, and says what it did in a toast.
+Edit settings, Rename and Remove need the config's text and the Sources
+card's own editors, so they open the Sources card, which does the entry
+there: the source form, the Name cell's editor, the removal question
+(`sourcesAsk.ts`). What to do is held in the page's memory, never in
+the card's source, so a link can open the Sources card but never start
+one of these (`cards.md` § "Card source").
 
-A click with a modifier on a person chip opens a web, mail or phone
-link outside the app, as on any link; a `slack://` one goes nowhere, and
-no click on a `datalib:` link ever leaves the app (`externalLinks.ts`).
-The mail app opens only from the menu's Compose entry (`openExternal`).
-A double-click opens a card by its card source (`cardSources.ts`, which
-carries no components, so naming a card does not load it).
+**The menu of a node, a contact and a contact's page has *Show in
+canonical location*** after its first entry (`chipActions.ts::withLocate`).
+It asks the browser to show the thing where it lives
+(`surface.ts::locate`), which publishes `library.reveal`: the Library
+tree opens each node on the path `GET /library/path` answers and selects
+the last, and when the thing is no row of the tree, the tab opens the
+`open` that route answers. A person's chip has none: a handle can be on
+several contacts, so it lives nowhere.
+
+**Every chip's menu ends in *Annotate…*** where what it names can be
+annotated: a person, a contact, a contact's page, a node
+(`chipActions.ts::annotationTarget`). It opens the Annotations card on
+the thing (`annotationsView({target, name})`). A date, a place and a
+label a source gave have none.
 
 ## Adding a kind of chip
 
