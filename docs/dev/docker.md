@@ -83,7 +83,7 @@ plain image it holds:
   `ggml-cuda-x86_64-unknown-linux-gnu.tar.gz` asset unpacked, which
   `datalib-step` loads from `lib/` beside itself when there is a GPU
   ([`embedder/README.md`](../../datalib/backend/embedder/README.md)
-  § "Measured by hand");
+  § "CUDA");
 - **cuBLAS 12** (`libcublas.so.12`, `libcublasLt.so.12`) in
   `/usr/local/lib/datalib-cuda/cublas`, on `LD_LIBRARY_PATH`. NVIDIA's
   container runtime passes a container the driver (`libcuda.so.1`) and

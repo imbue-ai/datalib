@@ -152,8 +152,8 @@ The keys for what a row is and where it lives are `source:` (a
 source by its id in the config), `kind:` (`Email`,
 `Slack Message`, …), `subject:`, `channel:`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
-repository, a folder a source files its conversations in), `id:` (a row
-by the id its source gave it),
+repository, a folder a source files its conversations in), `id:` (one
+thing, by the id its source gave it or by Datalib's),
 `under:` (anything in the Library by Datalib's id for it, and
 everything under it), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a

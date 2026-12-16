@@ -1,7 +1,7 @@
 //! `DoltRepo` — production [`IndexRepo`](crate::repo::IndexRepo) backed
 //! by a `sqlx::SqlitePool` against the grid index on disk. Every request
 //! reads inside one read transaction, so it sees one state of the index
-//! (`docs/dev/datalib_nodes.md` § "Consumer side").
+//! (`docs/dev/search.md` §"What a search reads").
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -265,11 +265,11 @@ pub const SHOWN_SQL: Sql = sql!(
      WHERE author_handle IN (SELECT value FROM json_each(?1)) \
      GROUP BY author_handle, source_id, shown_as \
     UNION ALL \
-    SELECT p.handle, g.source_id, p.name, 0 AS wrote, count(*) AS n \
+    SELECT p.handle, s.source_id, p.name, 0 AS wrote, count(*) AS n \
       FROM row_people p INDEXED BY row_people_by_handle \
-      JOIN datalib_nodes g ON g.rowid = p.row_id \
+      JOIN row_sources s ON s.row_id = p.row_id \
      WHERE p.handle IN (SELECT value FROM json_each(?1)) \
-     GROUP BY p.handle, g.source_id, p.name"
+     GROUP BY p.handle, s.source_id, p.name"
 );
 
 /// Every source's account handles.

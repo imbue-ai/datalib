@@ -126,8 +126,8 @@ refuses the chunks that use them and reads the rest.
 
 Measured on one person's 13 Garmin activities, 257,694 values at one a
 second, the store takes 0.75 bytes a value on disk, against 5.32 for
-the FIT files themselves. The measurement, the other chunk sizes and
-layouts tried, and how to run it are in
+the FIT files themselves. How to run the measurement, and what the
+other chunk sizes and layouts tried showed, are in
 `datalib/backend/etl/time_series/measure/README.md`.
 
 A render computing a float should take an offset off before dividing.

@@ -5,8 +5,9 @@ the labels they make to say it with. The `datalib_annotations` applet
 (`applets/src/datalib_annotations.rs`) is its one writer; the grid
 applet reads it to draw the Library tree and answer a search, the
 contacts applet to show a contact's labels. Its store is
-`datalib_curated/datalib_annotations/annotations.doltlite_db`, and like
-every curated store nothing can rebuild it: every write is a commit.
+`datalib_curated/datalib_annotations/annotations.doltlite_db`, a
+curated store, which nothing can rebuild
+([`app_stores.md`](../../../docs/dev/app_stores.md#the-curated-stores)).
 
 What an agent is told about it is
 [`docs/user/annotations_app.md`](../../../docs/user/annotations_app.md);
@@ -52,14 +53,12 @@ made again.
 
 ## Who said so
 
-The rules are the ones the contacts app kept for its links, for every
-kind (`rules.rs`, pure functions over values):
+An agent proposes and a person decides, by the rules
+[`contacts.md`](../../../docs/dev/contacts.md#agents-propose-a-person-decides)
+gives for both apps; `rules.rs` holds them for annotations, as pure
+functions over values (`plan_agent` decides what an agent may write).
+What is particular to annotations:
 
-- A person's word is final (`decided_how` `manual`). An agent's waits
-  for a person (`reviewed_at_utc` none) and counts for nothing until Yes:
-  no listing, count or search reads it.
-- An agent writes over nothing, or over its own word no person has
-  looked at; a person's word stands, a No included (`plan_agent`).
 - A person saying what an agent said confirms it, and the row still
   names the agent; saying something else makes the row the person's
   (`person_says`).
