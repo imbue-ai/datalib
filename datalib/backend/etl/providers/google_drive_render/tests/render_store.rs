@@ -297,11 +297,10 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     .unwrap();
     db.close().await;
 
-    assert!(
-        md.rows.iter().all(|r| !r.is_place),
-        "a Doc holds no folder: {:?}",
-        md.rows
-    );
+    for r in &md.rows {
+        let browsed = r.is_document || r.kind == "Heading";
+        assert_eq!(r.is_place, browsed, "the Doc and its headings: {r:?}");
+    }
 
     // A heading is a row in the Doc, and a comment thread sits in the
     // heading whose part it was made on.
@@ -531,7 +530,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             (
                 "Google Doc",
                 Some("Captain's log, supplemental"),
-                false,
+                true,
                 Some(folder.as_str())
             ),
             ("Google Doc Comment", Some("Warp core?"), false, Some(file)),
@@ -553,8 +552,8 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         at,
         vec![
             (folder, Some(file), folder),
-            (Some(file), Some(file), folder),
-            (Some(thread), Some(file), folder),
+            (Some(file), Some(file), Some(file)),
+            (Some(thread), Some(file), Some(file)),
         ]
     );
 }

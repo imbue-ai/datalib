@@ -11,8 +11,11 @@ thread, a chat, a page, a PDF, a photo. Most nodes are not documents:
 they are read inside one, as a message is, or hold others and have no
 page, as a channel does. **A place is a node a person browses to**
 (`is_place`): a channel, a mailbox, a calendar, a folder. The two are
-independent: a Notion page and a Todoist project are both, and a message
-is neither.
+independent: a Notion page, a note and a Todoist project are both, and a
+message is neither. A document's headings are places too, so a person
+opens the tree from a folder down to a section; `doc-common`'s `outline`
+makes both for every source whose documents have headings
+(`doc-common/README.md` §"Headings as nodes").
 
 Every node of every source is one row of one table, **`datalib_nodes`**,
 told apart by `provider` and `kind`. Each source's render store holds its
@@ -271,12 +274,14 @@ reaction as its own event) sits under the document, as a message does.
 `place_uuid` is the nearest place above the row. A place lives in one place
 only. Besides its parent, a document may be filed under other nodes, an
 email thread under each of its labels: those are `node_filings` rows, and a
-place has none.
+place that is no document has none. The tree lists a document under its
+parent alone; a search at any node it is filed under finds it.
 
 `sort_key` is how a row sorts among its parent's children: its
 `created_at` in UTC, unless the source orders children without times, as a
-page orders its blocks. It is never a position counted by us, so a row that
-arrives late moves none of its siblings. A row with neither has `""`, which
+page orders its blocks and a folder its files: a note, a Google file and a
+Notion page each have their name, lowercased. It is never a position
+counted by us, so a row that arrives late moves none of its siblings. A row with neither has `""`, which
 sorts first; the column is never null, because a page of children is read
 past a `(sort_key, uuid)` pair, and a null in that comparison would put the
 row on no page.

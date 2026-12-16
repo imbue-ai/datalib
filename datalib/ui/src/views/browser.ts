@@ -8,7 +8,7 @@
 import type { LibraryChild } from "@/api";
 import { parseCardSource } from "@/cards/cardCall";
 import { cardType } from "@/cards/cardId";
-import { paneSource, treeNameOf } from "@/cards/library";
+import { docOf, paneSource, treeNameOf } from "@/cards/library";
 import { routeOfLink, type NameRoute } from "@/router/names";
 
 /// A card in a tab: what it runs, the state it keeps, and what it last
@@ -319,6 +319,13 @@ export type Crumb = {
   child?: LibraryChild;
 };
 
+/// The document a heading's crumb opens, at it; nothing for a crumb that
+/// is a document itself, which shows what is under it.
+function headingOf(c: Crumb): ReturnType<typeof docOf> {
+  const at = docOf(c.name, c.child?.doc);
+  return at.section === undefined ? {} : at;
+}
+
 /// What the pane shows for a crumb.
 export function crumbPane(c: Crumb): string | null {
   return paneSource({
@@ -326,6 +333,7 @@ export function crumbPane(c: Crumb): string | null {
     name: c.label,
     ...(c.group !== undefined ? { group: c.group } : {}),
     ...(c.step !== undefined ? { step: c.step } : {}),
+    ...headingOf(c),
   });
 }
 

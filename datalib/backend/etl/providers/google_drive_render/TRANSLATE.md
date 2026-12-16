@@ -196,7 +196,9 @@ Drive. A run narrowed to one file reads that one file's rows.
 
 **Where a file sits** (`datalib_nodes.md` §"`parent_uuid`…"; `src/tree.rs`).
 The file is in its folder, under the folders above that one, each a
-place of kind `Folder`, named. A file's folders are its
+place of kind `Folder`, named. The file is a place as well, and so is each
+heading or slide in it, so the tree opens a Doc down to its last heading;
+files sort by name, after the folders. A file's folders are its
 `file_parents` row, from the newest listing, else its `files` row's
 `parents`, as of its capture. The row's own `parents` come first, then
 the folders of each shortcut that points at the file, each folder once

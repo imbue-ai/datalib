@@ -13,8 +13,8 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 - **Its title** is the file name without `.md` or `.markdown`, the way
   Obsidian names a note. A `#` heading the note opens with that says
   the title again (by its key, below) is not drawn, so the page shows
-  the title once; it is still a heading's node and section, with the
-  note's other headings under it.
+  the title once; it is still a heading's node and section, but no level
+  of the tree: the headings under it sit directly in the note.
 - **Its front matter** carries `source_path`, the path under the folder,
   and `modified_at`, the file's mtime. The link to the note's
   file, built from the scan's root, is on its node only: in the
@@ -27,7 +27,9 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   `folder`, minted from its path under the root), a place under the
   folder above it, as the PDF source's folders are
   (`datalib_etl_render::folders`). A folder with no note under it is
-  none of the source's; a note at the root sits at the top.
+  none of the source's; a note at the root sits at the top. The note is
+  a place too, and so is each heading in it, so the tree opens down to
+  the last one. Notes sort by name, after the folders beside them.
 - **Properties**: a note that opens with a YAML block (`---` on its
   first line, closed by `---` or `...`) has the block split off and
   shown as a fenced `yaml` code block, so markdown does not read it as

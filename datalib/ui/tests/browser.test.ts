@@ -5,6 +5,7 @@ import {
   closeTab,
   go,
   makeBrowser,
+  crumbPane,
   makeCard,
   makeTab,
   open,
@@ -23,7 +24,7 @@ import {
   type Browser,
 } from "@/views/browser";
 import { parseCardSource } from "@/cards/cardCall";
-import { nodeSource } from "@/cards/cardSources";
+import { documentSource, nodeSource } from "@/cards/cardSources";
 
 const PLACE = 'nodeView({"node":"datalib:node/bridge"})';
 const SEARCH = 'searchView({"q":"warbird"})';
@@ -247,6 +248,21 @@ describe("where a card lives", () => {
     });
     expect(listOfPlace(null)).toBeNull();
     expect(listOfPlace({ name: "datalib:area/manage", label: "Manage" })).toBeNull();
+  });
+
+  it("opens a heading's crumb as its document, and a document's as what is under it", () => {
+    const doc = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b11";
+    const at = (id: string) => {
+      const name = `datalib:node/${id}`;
+      return crumbPane({
+        name,
+        label: "it",
+        child: { name, label: "it", has_children: true, doc },
+      });
+    };
+    const heading = BRIDGE.slice("datalib:node/".length);
+    expect(at(heading)).toBe(documentSource(doc, heading));
+    expect(parseCardSource(at(doc)!).name).toBe("nodeView");
   });
 
   it("keeps a list that already shows the place", () => {

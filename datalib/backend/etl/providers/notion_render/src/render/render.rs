@@ -39,7 +39,7 @@ use datalib_etl_notion::ingest::schema_raw::{remote_urls, TreeKind};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 31;
+pub const RENDER_VERSION: u32 = 32;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -469,7 +469,7 @@ pub fn render_notion(
             document_uuid,
             page_title,
             inputs,
-            inside,
+            in_library,
             ..
         } = doc;
         let Some(page) = pages_by_id.get(page_uuid.as_str()) else {
@@ -502,7 +502,7 @@ pub fn render_notion(
         } else {
             blocks.extend(body);
         }
-        let headings = HeadingNodes::new(HEADING, outline(&blocks), stanza, inside, |h| {
+        let headings = HeadingNodes::new(HEADING, outline(&blocks), stanza, in_library, |h| {
             datalib_etl_notion::ingest::ids::heading(stanza, h.natural_key(page_uuid))
         });
         let front = page_front(page_title, document_uuid, page_uuid, page);

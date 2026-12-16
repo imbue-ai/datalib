@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use datalib_blob_store::ref_address;
-use datalib_etl_doc_common::outline::{outline_of, Heading, HeadingNodes};
+use datalib_etl_doc_common::outline::{outline_of, Document, Heading, HeadingNodes};
 use datalib_etl_doc_common::{drawn, Block};
 use datalib_etl_google_drive::ingest::api::kind_of_mime;
 use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
@@ -37,7 +37,7 @@ use crate::{doc, sheet, slide};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 22;
+pub const RENDER_VERSION: u32 = 23;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -110,9 +110,9 @@ pub fn render_file(
 
     let tree = file.tree(places, inputs);
     let headings = match file.kind {
-        Rendered::Doc => doc_headings(source_id, file_id, &body.blocks, &tree.inside),
-        Rendered::Deck => slides(source_id, file_id, &body.blocks, &tree.inside),
-        Rendered::Sheet => doc_headings(source_id, file_id, &[], &tree.inside),
+        Rendered::Doc => doc_headings(source_id, file_id, &body.blocks, &tree.document),
+        Rendered::Deck => slides(source_id, file_id, &body.blocks, &tree.document),
+        Rendered::Sheet => doc_headings(source_id, file_id, &[], &tree.document),
     };
 
     let front = file.front();
@@ -121,15 +121,15 @@ pub fn render_file(
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows: Vec<DatalibNode> = Vec::new();
-    rows.extend(file.row(&text_of(&body.blocks), &tree.file, &mut problems));
+    rows.extend(file.row(&text_of(&body.blocks), &tree.document.node, &mut problems));
     for (node, part) in headings.parts(body.blocks.len()) {
         rows.extend(file.heading_row(node, &text_of(&body.blocks[part]), &mut problems));
     }
     let firsts = first_comment_indexes(&threads, &placed);
     for ((t, first), at) in threads.iter().zip(firsts).zip(&placed) {
         let in_part = match at {
-            Some(at) => headings.holding(*at, &tree.inside),
-            None => &tree.inside,
+            Some(at) => headings.holding(*at, &tree.document),
+            None => &tree.document.inside,
         };
         let thread = file.thread_node(t, in_part);
         rows.extend(comment_rows_of(
@@ -137,7 +137,7 @@ pub fn render_file(
             t,
             first,
             &thread,
-            &tree.inside.below(&thread),
+            &in_part.below(&thread),
             &mut problems,
         ));
     }
@@ -222,19 +222,14 @@ fn first_comment_indexes(threads: &[Thread], placed: &[Option<usize>]) -> Vec<i6
 
 /// A Doc's headings as rows, each keyed by its id within the Doc. A
 /// heading with no id is no row: its text is the part above's.
-fn doc_headings(
-    source_id: &str,
-    file_id: &str,
-    blocks: &[Block],
-    in_file: &Lineage,
-) -> HeadingNodes {
+fn doc_headings(source_id: &str, file_id: &str, blocks: &[Block], file: &Document) -> HeadingNodes {
     let keyed = blocks.iter().enumerate().filter_map(|(at, b)| match b {
         Block::Heading {
             level, id: Some(_), ..
         } => Some((at, *level, b.text())),
         _ => None,
     });
-    HeadingNodes::new(HEADING, outline_of(keyed), source_id, in_file, |h| {
+    HeadingNodes::new(HEADING, outline_of(keyed), source_id, file, |h| {
         let Block::Heading { id: Some(id), .. } = &blocks[h.at] else {
             unreachable!("the outline holds only headings with an id")
         };
@@ -245,7 +240,7 @@ fn doc_headings(
 /// A deck's slides as rows, each directly in the deck, whatever it is
 /// called: [`outline_of`] would leave out one titled "?". A slide with no
 /// `objectId` is no row: its text is the slide above's.
-fn slides(source_id: &str, file_id: &str, blocks: &[Block], in_file: &Lineage) -> HeadingNodes {
+fn slides(source_id: &str, file_id: &str, blocks: &[Block], file: &Document) -> HeadingNodes {
     let outline = blocks.iter().enumerate().filter_map(|(at, b)| match b {
         Block::Heading {
             level,
@@ -261,7 +256,7 @@ fn slides(source_id: &str, file_id: &str, blocks: &[Block], in_file: &Lineage) -
         }),
         _ => None,
     });
-    HeadingNodes::new(SLIDE, outline.collect(), source_id, in_file, |h| {
+    HeadingNodes::new(SLIDE, outline.collect(), source_id, file, |h| {
         ids::slide(source_id, file_id, &h.key)
     })
 }
@@ -389,13 +384,11 @@ impl Rendered {
     }
 }
 
-/// The node one file is, what it is filed under, and where its rows sit.
+/// The node one file is, which its own row is, where a thread's first
+/// comment sits in it, and what it is filed under.
 struct FileTree {
-    /// The node the file's own row is.
-    file: DataNodeRow,
+    document: Document,
     filings: Vec<FilingRow>,
-    /// Inside the file: where a thread's first comment sits.
-    inside: Lineage,
 }
 
 /// What the rows and the head of one file share.
@@ -462,13 +455,10 @@ impl FileFacts {
         let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
         let file = DataNodeRow::new(md, &self.source_id, self.kind.kind())
             .named(Some(self.title.clone()))
-            .upstream(self.id.entity_kind, self.id.natural_key.clone(), None)
-            .under(&at);
-        let inside = at.below(&file);
+            .upstream(self.id.entity_kind, self.id.natural_key.clone(), None);
         FileTree {
-            file,
+            document: Document::new(file, &at),
             filings,
-            inside,
         }
     }
 
@@ -626,14 +616,19 @@ mod tests {
         }
     }
 
+    fn a_file() -> Document {
+        let file = DataNodeRow::new("f", "src", Rendered::Doc.kind());
+        Document::new(file, &Lineage::top())
+    }
+
     fn no_headings() -> HeadingNodes {
-        HeadingNodes::new(HEADING, Vec::new(), "src", &Lineage::top(), |_| {
+        HeadingNodes::new(HEADING, Vec::new(), "src", &a_file(), |_| {
             unreachable!("no heading to mint")
         })
     }
 
     fn headings_of(blocks: &[Block]) -> HeadingNodes {
-        doc_headings("src", "f", blocks, &Lineage::top())
+        doc_headings("src", "f", blocks, &a_file())
     }
 
     fn thread(source: &str, key: &str, quote: &str) -> Thread {

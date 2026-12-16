@@ -435,7 +435,7 @@ the file named below says how it decides. Paths are under
 |---|---|---|
 | `dashboardView()` | `Dashboard*.ce.vue`, `libs/dashboardSections.ts` | what a new window opens on: five sections, each also a card of its own (`syncStatusView()`, `needsYouView()`, `libraryView()`, `sourcesOverviewView()`, `latestActivityView()`), reading only `GET /api/manage/rows` and the search (`useDashboard.ts`) |
 | `searchView({ q, columns, name, view })` | `GridCard.ce.vue`, `SearchList.ce.vue` | the Search card: one query as a **List** and as a **Table** |
-| `nodeView({ node, name, doc, q })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), led by the document it opens as |
+| `nodeView({ node, name, doc, section, q })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), led by the document it opens as, at the heading `section` when the node is one in `doc` |
 | `libraryTreeView()` | `LibraryCard.ce.vue`, `library.ts` | the Library tree down the sidebar, one per window |
 | `documentView(documentUuid, sectionUuid)` | `DocCard.ce.vue` | one document, scrolled to a section, read a page at a time (`pieceWindow.ts`); its title bar's menu is `documentMenu.ts`, its edges [`edges.md`](edges.md) |
 | `documentPickerView()` | | the gallery's stand-in for `documentView`: every document, replaced by the one picked |
