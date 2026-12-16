@@ -1183,7 +1183,10 @@ impl Reader {
 
     /// Hands `each` every piece holding `query` that `kept` keeps. What is
     /// kept is looked up here, not bound: a wide date range keeps a million
-    /// rows, and SQLite took twenty seconds to read their ids as JSON.
+    /// rows, and SQLite took twenty seconds to read their ids as JSON. A
+    /// document's pieces come as one row: a common word is in half a million
+    /// pieces, and handing those over one at a time took twice as long as
+    /// finding them.
     async fn each_piece(
         &self,
         query: &WordsQuery,
@@ -1197,22 +1200,24 @@ impl Reader {
             Among::Every | Among::Pages => None,
         };
         let mut rows = sql!(
-            "search_index.read.list_pieces_holding_words",
+            "search_index.read.list_matches_by_document",
             "WITH m AS MATERIALIZED ( \
                  SELECT rowid AS section_id, 0 AS titled, -bm25(search_fts, 2.0, 1.0) AS score \
                    FROM search_fts WHERE search_fts MATCH ?1 \
                  UNION ALL \
                  SELECT rowid, 1, -bm25(search_fts, 2.0, 1.0) \
                    FROM search_fts WHERE ?3 AND search_fts MATCH ?2) \
-             SELECT d.doc_id, d.document_uuid, s.section_id, s.uuid, m.titled, m.score \
+             SELECT d.doc_id, d.document_uuid, \
+                    json_group_array(json_array(s.section_id, s.uuid, m.titled, m.score)) \
                FROM m JOIN search_sections s ON s.section_id = m.section_id \
                JOIN search_nodes n ON n.node_id = s.node_id \
                JOIN search_documents d ON d.doc_id = n.doc_id \
               WHERE (NOT ?4 OR d.source_id IN (SELECT value FROM json_each(?5))) \
                 AND (NOT ?6 OR d.conversation = 0) \
-                AND (NOT ?7 OR d.doc_id IN (SELECT value FROM json_each(?8)))"
+                AND (NOT ?7 OR d.doc_id IN (SELECT value FROM json_each(?8))) \
+              GROUP BY d.doc_id"
         )
-        .query_as::<(i64, String, i64, Option<String>, bool, f64)>()
+        .query_as::<(i64, String, String)>()
         .bind(&query.anywhere)
         .bind(&query.title)
         .bind(kept.is_some())
@@ -1222,19 +1227,23 @@ impl Reader {
         .bind(these.is_some())
         .bind(serde_json::to_string(&these.unwrap_or_default())?)
         .fetch(&self.index);
-        while let Some((doc_id, document_uuid, section_id, uuid, titled, score)) = rows
+        while let Some((doc_id, document_uuid, pieces)) = rows
             .try_next()
             .await
             .with_context(|| format!("match {query:?} in the search index"))?
         {
-            if let Some(uuid) = kept_on(kept, &document_uuid, uuid, titled) {
-                each(Piece {
-                    doc_id,
-                    document_uuid,
-                    section_id,
-                    uuid,
-                    score,
-                });
+            let pieces: Vec<(i64, Option<String>, u8, f64)> =
+                serde_json::from_str(&pieces).context("read a document's matches")?;
+            for (section_id, uuid, titled, score) in pieces {
+                if let Some(uuid) = kept_on(kept, &document_uuid, uuid, titled == 1) {
+                    each(Piece {
+                        doc_id,
+                        document_uuid: document_uuid.clone(),
+                        section_id,
+                        uuid,
+                        score,
+                    });
+                }
             }
         }
         Ok(())
