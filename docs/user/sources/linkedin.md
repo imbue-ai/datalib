@@ -125,8 +125,8 @@ an empty one in its place.
   `LinkedIn Chat` and `LinkedIn Message`; `LinkedIn Post` and
   `LinkedIn Post Message`; `Contact`, each under the source's one
   `People` place (kind `People`);
-  `LinkedIn Skills` and `LinkedIn Skill`. No time series, no
-  occurrences.
+  `LinkedIn Skills` and `LinkedIn Skill`, and the skills page's title
+  is its `Opening`. No time series, no occurrences.
 
 ## The raw store
 

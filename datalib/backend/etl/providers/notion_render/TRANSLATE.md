@@ -17,7 +17,9 @@ reads into doc-common's blocks: a callout is a quote led by its icon, a
 toggle a `<details>`, a table a table, a mention a person, a page link or
 a time. A layout tag such as `<columns>` shows its children, and HTML
 Notion wrote inside a line passes through. Each heading is a node of the
-page (doc-common's `outline`).
+page (doc-common's `outline`), and its part of the page is that node's
+body. The title, the path and the text above the first heading are the
+body of the page's `Opening`, a node under the page's own.
 
 - **An empty body is not an empty page.** Most real pages have none: a
   database row's content is its properties, and the properties table is
@@ -41,7 +43,9 @@ under it is left out. `tree` keeps no position among siblings.
 ## Comment threads and people
 
 A thread opens with the text its block holds (`comment_anchors`) as a
-quote, or says the text was deleted (`original_content_deleted`). An
+quote, or says the text was deleted (`original_content_deleted`); that
+head is the body of the thread's `Opening`, and a thread with neither
+has no opening. An
 author Notion will not name is shown as an id prefix. The token's owner
 (`account`'s `bot.owner.user`) is the account's card under `People`, by
 the address Notion gives for them, else by their user id; an

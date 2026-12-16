@@ -156,7 +156,9 @@ link made before then stops working; one made after keeps working.
   `file://` link to the note on disk, or a `datalib:file/<path>` link
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
-  file's mtime; it has no `created_at`. No time series, no occurrences.
+  file's mtime; it has no `created_at`. The title, the properties and
+  the text above the first heading are a node under it of kind
+  `Opening`. No time series, no occurrences.
 - **Each heading starts a section of the page and is a node of its
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`

@@ -23,7 +23,9 @@ GitLab `ForgeProfile` (`src/render/mod.rs`). What differs:
 - **`system: true` notes are dropped** — label changes, draft toggles
   and the like are GitLab's audit log, not conversation.
 - **Nodes**: the MR is a `GitLab MR`; a note is a
-  `GitLab Discussion Note` or a `GitLab Inline Note`.
+  `GitLab Discussion Note` or a `GitLab Inline Note`. The parts of the
+  page are the same `Opening` and `Part` nodes, from `ids::part`, with
+  no "Reviews".
 - **The project** is the place, of kind `GitLab Project`, named by its
   full path, keyed by the MR's `project_id`,
   which a rename or a move keeps, emitted once for every project a stored MR is

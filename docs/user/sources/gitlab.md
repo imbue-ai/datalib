@@ -39,7 +39,7 @@ earlier list covered.
 
 ### Reading the copy
 
-One rendered document per merge request, with its description and its discussions unrolled into separate notes. The merge request's own node has `kind = "GitLab MR"` and carries the description. Each note a person wrote is a node of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every node of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab Project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
+One rendered document per merge request, with its description and its discussions unrolled into separate notes. The merge request's own node has `kind = "GitLab MR"` and carries the description. Each note a person wrote is a node of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Inside the merge request, an `Opening` holds the title and state, and nodes of kind `Part` named "Description", "General discussion" and "Inline comments" hold the description and the notes, with a `Part` named `path:line` for each inline thread. Every note after the first in a discussion is a reply to that first note. Every node of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab Project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
 
 ## The raw store
 
