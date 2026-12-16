@@ -79,9 +79,6 @@ struct Index {
     grid_sources: Arc<tokio::sync::Mutex<Option<GridSources>>>,
     /// Turns for `/sql`'s queries, [`sql::AT_ONCE`] at a time.
     sql_slots: Arc<tokio::sync::Semaphore>,
-    /// The problem rows a person muted: this applet is the store's one
-    /// writer (`problem_mutes/README.md`).
-    mutes: mutes::Mutes,
     /// The folders and links a person keeps under *Home*: this applet is
     /// the store's one writer (`home/README.md`).
     home: home::Home,
@@ -108,7 +105,6 @@ impl Index {
             keyed: Arc::default(),
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
-            mutes: mutes::Mutes::new(&root),
             home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
@@ -223,14 +219,6 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
-        // Here and not in `Index::open`, which `search_once` and
-        // `tree_once` share: they must not take the store's writer lock
-        // from the app serving the same root. A failure costs the problems
-        // grid and the Manage counts, not search, and each read of the
-        // mutes tries the open again and reports it.
-        if let Err(e) = state.mutes.open_at_start().await {
-            tracing::error!(error = %format!("{e:#}"), "could not open the mutes store");
-        }
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
@@ -270,11 +258,6 @@ fn routes() -> Router<Index> {
         .route("/cells/{z}/{x}/{y}", get(tiles::handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
-        .route("/problems", get(problems::handler))
-        .route("/problems/groups", get(problems::groups_handler))
-        .route("/problems/keys", get(problems::keys_handler))
-        .route("/problems/values", get(problems::values_handler))
-        .route("/problems/mute", post(mutes::handler))
         .route("/doc/{document_uuid}", get(document))
         // The route's first name, which agents and scripts were taught.
         .route("/chat/{document_uuid}", get(document))
@@ -338,8 +321,8 @@ pub struct SearchResponse {
     pub query_echo: serde_json::Value,
     /// The columns the rows carry, typed — see `datalib_columns`.
     pub columns: Vec<datalib_columns::ColumnSpec>,
-    #[serde(flatten)]
-    pub rows_spec: datalib_columns::RowsSpec,
+    /// The field of a row that names it.
+    pub row_key: &'static str,
     pub rows: Vec<SearchRow>,
     /// Every row the search holds, not just this page's.
     pub total: u64,
@@ -427,7 +410,7 @@ impl SearchResponse {
         SearchResponse {
             query_echo: serde_json::json!({}),
             columns: columns::columns(),
-            rows_spec: columns::rows_spec(),
+            row_key: DatalibNodeColumn::Uuid.as_str(),
             rows: Vec::new(),
             total: 0,
             next_offset: None,
@@ -485,8 +468,8 @@ pub struct DocumentResponse {
     /// is good for this version; a page read at another may not line up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// What render could not fully do to this document, errors first.
-    /// Drawn above the body.
+    /// The problems filed in this document, errors first. Drawn above the
+    /// body.
     pub problems: Vec<problems::DocProblem>,
     /// Anything the applet could not read while answering; the document
     /// still opens.
@@ -630,9 +613,12 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
         sources.resolve(row);
         row.link = link_of(row);
     }
+    if let Err(why) = mutes::mark(&s.root, &mut rows).await {
+        errors.push(why);
+    }
     SearchResponse {
         columns: columns::columns(),
-        rows_spec: columns::rows_spec(),
+        row_key: DatalibNodeColumn::Uuid.as_str(),
         query_echo: serde_json::json!({
             "free_text": parsed.free_text,
             "semantic_cutoff": parsed.semantic.cutoff(),
@@ -1761,8 +1747,8 @@ async fn said_by_sources(
 }
 
 /// `parsed` with each `me` and `contact:` value given the handles it
-/// reaches, and each key that finds what a person said given the rows of
-/// it, and the key its results are cached under: the query and those
+/// reaches, and each key that finds what a person said, or muted, given
+/// the rows of it, and the key its results are cached under: the query and those
 /// handles and the commits they were read at, so a search after they
 /// change is a new search.
 pub async fn with_people(
@@ -1772,7 +1758,8 @@ pub async fn with_people(
 ) -> Result<(ParsedQuery, String), String> {
     let (parsed, key) = with_me(root, q, parsed).await?;
     let (parsed, key) = with_contacts(root, &key, parsed).await?;
-    with_said(root, &key, parsed).await
+    let (parsed, key) = with_said(root, &key, parsed).await?;
+    mutes::with_muted(root, &key, parsed).await
 }
 
 /// Each term on a key that finds what a person said (`label:`,
@@ -2058,6 +2045,10 @@ async fn search_values(
                 )
             });
     }
+    if p.key == datalib_unified_grid_and_search_index::query::MUTED {
+        let words = datalib_unified_grid_and_search_index::query::MUTED_WORDS;
+        return Ok(Json(columns::words_holding(words, &p.typed)));
+    }
     if let Some(column) = kind_columns::key(&p.key) {
         if let Some(words) = column.vocabulary {
             return Ok(Json(columns::words_holding(&words(), &p.typed)));
@@ -2228,31 +2219,23 @@ async fn document(
         .outgoing_edges(&document_uuid)
         .await
         .unwrap_or_default();
-    // What render could not fully do to this document, for the banner
-    // above the body. A read that fails is said, not swallowed: the
-    // document still opens, and the banner says the problems could not
-    // be read rather than showing none.
+    // A read that fails is said, not swallowed: the document still opens,
+    // and the banner says the problems could not be read.
     let (problems, errors) = match s.repo.document_problems(&document_uuid).await {
-        Ok(mut rows) => {
-            problems::sort_for_banner(&mut rows);
-            // A muted line stays, marked; a store that will not read
-            // leaves every line unmarked and says so.
-            let (mutes, errors) = match s.mutes.all().await {
-                Ok(mutes) => (mutes, Vec::new()),
-                Err(e) => (
-                    Default::default(),
-                    vec![format!("could not read which problems are muted: {e:#}")],
-                ),
+        Ok(rows) => {
+            let uuids: Vec<&str> = rows.iter().map(|p| p.uuid.as_str()).collect();
+            let (muted, errors) = match mutes::among(&s.root, &uuids).await {
+                Ok(muted) => (muted, Vec::new()),
+                Err(why) => (Default::default(), vec![why]),
             };
-            (
-                rows.into_iter()
-                    .map(|row| {
-                        let muted = mutes.contains_key(&row.problem_uuid);
-                        problems::DocProblem::of(row, muted)
-                    })
-                    .collect(),
-                errors,
-            )
+            let problems = rows
+                .into_iter()
+                .map(|p| {
+                    let muted = muted.contains(&p.uuid);
+                    problems::DocProblem::of(p, &document_uuid, muted)
+                })
+                .collect();
+            (problems, errors)
         }
         Err(e) => (
             Vec::new(),

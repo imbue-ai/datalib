@@ -199,6 +199,9 @@ pub enum Role {
     /// A person or a sender is not spam: someone the person deals with,
     /// or a machine they want. *Hide this sender* files the sender out.
     Real,
+    /// A problem a person has seen: it counts toward nothing
+    /// (`README.md` §"Muting a problem").
+    Muted,
 }
 
 impl Role {
@@ -215,6 +218,7 @@ impl Role {
     pub fn first_name(self) -> &'static str {
         match self {
             Role::Real => "Real",
+            Role::Muted => "Muted problems",
         }
     }
 }
@@ -231,7 +235,7 @@ const BOOKMARKS_ONCE: &str = "make the label Bookmarks";
 /// The uuid of the label for `role`, minted from its name by the one rule
 /// (`docs/dev/entity_ids.md`), as the Library tree minted the contacts
 /// app's labels, so the label `real` keeps the uuid links and pins to it
-/// name. Any other label gets a fresh uuid.
+/// name. A label with no role gets a fresh uuid.
 fn role_label_uuid(role: Role) -> String {
     datalib_id::Identity::mint(
         datalib_id::IdNamespace::Contacts,
@@ -383,8 +387,9 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens the store of `data_root` as its writer. The first open makes
-    /// the label for [`Role::Real`] and the label *Bookmarks*.
+    /// Opens the store of `data_root` as its writer. An open makes the
+    /// label of each [`Role`] that has none, and the first one the label
+    /// *Bookmarks*.
     pub async fn open(data_root: &Path) -> Result<Self> {
         let pool =
             doltlite_raw::open_curated(&store_path(data_root), DDL, StoreKind::Annotations, LADDER)
@@ -405,12 +410,14 @@ impl Store {
         let (now, tz) = now();
         let mut made = Vec::new();
         for role in Role::VARIANTS {
-            if role_label(&self.pool, *role).await?.is_none() {
+            let labels = all_labels(&self.pool).await?;
+            if labels.iter().all(|l| l.role != Some(*role)) {
+                let name = free_name(&labels, role.first_name());
                 insert_label(
                     &self.pool,
                     &LabelRow {
                         label_uuid: role_label_uuid(*role),
-                        name: role.first_name().to_string(),
+                        name: name.clone(),
                         parent_uuid: None,
                         role: Some(*role),
                         created_at_utc: now.clone(),
@@ -418,7 +425,7 @@ impl Store {
                     },
                 )
                 .await?;
-                made.push(role.first_name());
+                made.push(name);
             }
         }
         if !done_once(&self.pool, BOOKMARKS_ONCE).await? {
@@ -437,7 +444,7 @@ impl Store {
             .await?;
             record_once(&mut *tx, BOOKMARKS_ONCE, None, 1, &now, &tz).await?;
             tx.commit().await?;
-            made.push(BOOKMARKS);
+            made.push(BOOKMARKS.to_string());
         }
         if !made.is_empty() {
             self.commit(&format!("annotations: make the label {}", made.join(", ")))
@@ -629,13 +636,14 @@ impl Store {
 
     /// Files each target under the label in (`Some(true)`), out
     /// (`Some(false)`), or neither again (`None`, which removes the
-    /// filing, an agent's included). Returns how many changed.
+    /// filing, an agent's included). `shown_as` is what each target is
+    /// called, in their order, or empty. Returns how many changed.
     pub async fn file(
         &self,
         targets: &[String],
         label: &LabelRef,
         applies: Option<bool>,
-        shown_as: Option<&str>,
+        shown_as: &[Option<&str>],
     ) -> Result<Result<usize, Refused>> {
         let targets = match checked_targets(targets) {
             Ok(t) => t,
@@ -647,7 +655,8 @@ impl Store {
         };
         let value = applies.map(i64::from);
         let mut changed = 0;
-        for t in &targets {
+        for (i, t) in targets.iter().enumerate() {
+            let shown_as = shown_as.get(i).copied().flatten();
             let slot = Slot::filing(t, &label.label_uuid).shown(shown_as);
             if self.person_sets(&slot, value).await? {
                 changed += 1;
@@ -1122,6 +1131,15 @@ fn not_a_target(raw: &str) -> Refused {
     ))
 }
 
+/// `first`, or `first 2`, … where a person's own label at the top is
+/// called that already.
+fn free_name(rows: &[LabelRow], first: &str) -> String {
+    std::iter::once(first.to_string())
+        .chain((2..).map(|n| format!("{first} {n}")))
+        .find(|name| checked_place(rows, None, name, None).is_ok())
+        .expect("one of endlessly many names is free")
+}
+
 fn checked_targets(raw: &[String]) -> Result<Vec<String>, Refused> {
     if raw.is_empty() {
         return Err(Refused("name at least one target".into()));
@@ -1278,13 +1296,6 @@ pub(crate) async fn record_once(
     .await
     .context("record what the store did once")?;
     Ok(())
-}
-
-async fn role_label(pool: &SqlitePool, role: Role) -> Result<Option<LabelRow>> {
-    Ok(all_labels(pool)
-        .await?
-        .into_iter()
-        .find(|r| r.role == Some(role)))
 }
 
 pub(crate) async fn insert_label(
@@ -1545,6 +1556,15 @@ pub(crate) async fn about_in(pool: &SqlitePool, targets: &[String]) -> Result<Ve
 }
 
 pub(crate) async fn filed_under_in(pool: &SqlitePool, label_uuid: &str) -> Result<Vec<Annotation>> {
+    let rows = filings_under_in(pool, label_uuid).await?;
+    Ok(answered(rows, &all_labels(pool).await?))
+}
+
+/// The settled filings directly under a label, in.
+pub(crate) async fn filings_under_in(
+    pool: &SqlitePool,
+    label_uuid: &str,
+) -> Result<Vec<AnnotationRow>> {
     let rows = sql!(
         "annotations.list_filings_under_label",
         "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
@@ -1559,11 +1579,10 @@ pub(crate) async fn filed_under_in(pool: &SqlitePool, label_uuid: &str) -> Resul
     .fetch_all(pool)
     .await
     .context("list what is filed under a label")?;
-    let rows: Vec<AnnotationRow> = rows_of(rows)?
+    Ok(rows_of(rows)?
         .into_iter()
         .filter(|r| !r.awaiting())
-        .collect();
-    Ok(answered(rows, &all_labels(pool).await?))
+        .collect())
 }
 
 /// Every row, as stored: what a search reads beside the index, and what

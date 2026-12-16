@@ -124,7 +124,9 @@ assemble the assets are scripts under `scripts/release/`, run by
 `bazel test //...` before any tag runs them, and no job that builds
 holds a write token or the signing key: `release_steps.md`.
 
-The other workflows: **`reader-wheels.yml`** builds the
+The other workflows: **`pages.yml`** builds the landing page in
+`site/` on a PR that could break it, and on `main` publishes it to GitHub
+Pages ([`site/README.md`](../../site/README.md)); **`reader-wheels.yml`** builds the
 `imbue-datalib-reader` wheels and, on a tag, publishes them to PyPI
 (`release_steps.md` §"The reader wheels"); **`cuda.yml`** builds what
 CUDA adds to a release, on a PR that could change it

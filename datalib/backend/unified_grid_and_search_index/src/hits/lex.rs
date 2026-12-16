@@ -4,7 +4,7 @@
 
 use datalib_query::tokenize;
 
-use crate::db::fts5_phrase;
+use crate::db::{fts5_phrase, fts5_word};
 
 /// Free text as an FTS5 query over the keyword index's titles and bodies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub struct Fts5Query {
 
 /// Every word required. `None` with no word.
 pub fn fts5_query(s: &str) -> Option<Fts5Query> {
-    let words: Vec<String> = tokenize(s).iter().map(|w| quoted(w)).collect();
+    let words: Vec<String> = tokenize(s).iter().map(|w| fts5_word(w)).collect();
     (!words.is_empty()).then(|| Fts5Query {
         expr: format!("{{title body}} : ({})", words.join(" AND ")),
     })
@@ -34,12 +34,11 @@ pub fn fts5_phrase_query(s: &str) -> Option<Fts5Query> {
 /// between its pieces where a message holds them all at once. `None` for
 /// fewer than two, which [`fts5_query`] already asks of each piece.
 pub fn fts5_page_terms(s: &str) -> Option<Vec<String>> {
-    let words: Vec<String> = tokenize(s).iter().map(|w| fts5_phrase(w)).collect();
+    let words: Vec<String> = tokenize(s)
+        .iter()
+        .map(|w| format!("{{title body}} : ({})", fts5_word(w)))
+        .collect();
     (words.len() >= 2).then_some(words)
-}
-
-fn quoted(word: &str) -> String {
-    format!("\"{}\"", word.replace('"', "\"\""))
 }
 
 #[cfg(test)]
@@ -66,6 +65,20 @@ mod fts5_tests {
             })
         );
         assert_eq!(fts5_query(""), None);
+    }
+
+    /// A pull request is found in each way a text writes it.
+    #[test]
+    fn a_reference_is_any_of_its_spellings() {
+        assert_eq!(
+            fts5_query("warp-core#1701 breach").map(|q| q.expr),
+            Some(
+                "{title body} : ((\"warp-core 1701\" OR \"warp-core pull 1701\" \
+                 OR \"warp-core issues 1701\" OR \"warp-core merge_requests 1701\") \
+                 AND \"breach\")"
+                    .into()
+            )
+        );
     }
 
     /// A quote typed inside a word cannot end the phrase it is put in.

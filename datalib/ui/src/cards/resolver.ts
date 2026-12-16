@@ -84,6 +84,12 @@ export class Resolver<V> {
     }
   }
 
+  /** Tell every surface to draw its answers again, though none changed:
+   *  something drawn beside them did. */
+  redraw(): void {
+    if (this.known.size > 0) this.notify(new Set(this.known.keys()));
+  }
+
   /** Be told which keys' answers changed; returns the way to stop. */
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);

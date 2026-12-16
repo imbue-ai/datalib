@@ -325,7 +325,7 @@ const chipHost: ChipHost = {
 
 function onDblClick(ev: MouseEvent) {
   const el = chipElAt(ev.target);
-  const chip = el ? chipOf(el) : null;
+  const chip = el ? chipOf(el, ev.target) : null;
   if (!el || !chip) return;
   ev.preventDefault();
   void runChipAction("open", chip, chipHost);

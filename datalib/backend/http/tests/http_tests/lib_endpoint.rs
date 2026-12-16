@@ -338,8 +338,8 @@ async fn put_rejects_names_that_are_not_identifiers() {
     }
 }
 
-/// Builtin view names need no reserving: a component called `gridView` is
-/// `comp.user.gridView`, which cannot shadow the builtin `gridView()`.
+/// Builtin view names need no reserving: a component called `searchView` is
+/// `comp.user.searchView`, which cannot shadow the builtin `searchView()`.
 #[tokio::test]
 async fn a_component_may_take_a_builtin_view_name() {
     let tmp = tempfile::tempdir().unwrap();
@@ -347,13 +347,13 @@ async fn a_component_may_take_a_builtin_view_name() {
     let (status, _) = json_req(
         &app,
         "PUT",
-        "/api/lib/gridView",
+        "/api/lib/searchView",
         serde_json::json!({ "source": "export default 1;", "title": "Mine" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let entries = user_entries(&app).await;
-    assert_eq!(entries["gridView"]["title"], "Mine");
+    assert_eq!(entries["searchView"]["title"], "Mine");
 }
 
 #[tokio::test]

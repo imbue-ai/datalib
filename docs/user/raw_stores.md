@@ -419,8 +419,8 @@ the zone database does not know, a rule part this build does not follow
 (`BYWEEKNO`, a sub-daily `FREQ`), no start. Nothing is guessed. Each
 event here is also a warning in the store's `problems`, with the
 columns a raw store's has (§ "What every raw store has"), `stage`
-`occurrences` and the raw row as `scope_key`; that is the row the
-problems list shows and the Manage row counts.
+`occurrences` and the raw row as `scope_key`; the app
+shows each as a problem under the event.
 
 | column | what it holds |
 |---|---|

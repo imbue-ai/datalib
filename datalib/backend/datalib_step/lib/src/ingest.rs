@@ -6,8 +6,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_etl::processor::RunCtx;
-use datalib_etl::progress::Progress;
-use datalib_schema::problems::{metric_label, Severity, METRIC};
 
 use crate::events::{Emitter, OutputClaim};
 use crate::planned_source::{PlannedSource, Processors};
@@ -119,8 +117,6 @@ async fn run_unboxed(
         .unfinished
         .filter(|_| planned.reach == Some(datalib_source_common::Reach::Origin));
 
-    report_problems(&progress, &planned.raw_path).await;
-
     // What it got is committed; failing now is how the Manage row says
     // the rest is not, and the outcome still reports the version.
     if let Some(said) = gave_up {
@@ -149,35 +145,10 @@ async fn keep(
         store.display()
     );
     tracing::info!(source = %planned.name, "not downloading: the raw store is kept as it is");
-    let progress = emitter.progress();
-    progress.set_message("Not downloading: keeps what it has");
-    report_problems(&progress, &planned.raw_path).await;
+    emitter
+        .progress()
+        .set_message("Not downloading: keeps what it has");
     published(planned, tree_rel).await
-}
-
-/// What the download could not fetch, counted the way every render step
-/// counts its own: the Manage row's errors and warnings. Whole store, zero
-/// included; never a reason to fail the step.
-async fn report_problems(progress: &Progress, raw_path: &Path) {
-    match datalib_etl::doltlite_raw::problem_counts_at_path(&datalib_etl::raw_layout::entities_db(
-        raw_path,
-    ))
-    .await
-    {
-        Ok(counts) => {
-            for severity in [Severity::Error, Severity::Warning] {
-                progress.metric(
-                    METRIC,
-                    &[metric_label(severity)],
-                    counts.get(&severity).copied().unwrap_or(0),
-                );
-            }
-        }
-        Err(e) => tracing::warn!(
-            error = %format!("{e:#}"),
-            "could not count the raw store's problems; the Manage row shows none"
-        ),
-    }
 }
 
 /// The raw store's version, as the step's output claim. A version that

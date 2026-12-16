@@ -1,10 +1,10 @@
 //! A decision a person's store keeps, and who made it: the person, or an
 //! agent on their behalf, whose word waits until a person reviews it.
-//! [`DecidedHow`] is the contacts app's links', the Annotations app's
-//! annotations' and the problem mutes' answer to who. A store whose rows
-//! an agent may propose keeps the whole [`Decision`], as the same columns
-//! in the same order (`decision_columns!`), and reads whether one stands
-//! with [`Decision::settled`] or, in a statement, [`settled_sql!`].
+//! [`DecidedHow`] is the contacts app's links' and the Annotations app's
+//! annotations' answer to who. A store whose rows an agent may propose
+//! keeps the whole [`Decision`], as the same columns in the same order
+//! (`decision_columns!`), and reads whether one stands with
+//! [`Decision::settled`] or, in a statement, [`settled_sql!`].
 
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqliteRow;

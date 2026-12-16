@@ -1,8 +1,8 @@
 //! What the runner does with each thing a step held to no network tried
 //! and its sandbox refused (`datalib_step_sandbox::Attempt`): an error
 //! line in the step's log, and an error row in `sandbox.sqlite` in the
-//! step's folder, where the Manage counts and the problems grid read it
-//! beside the step's own problems. The runner never clears those rows; a
+//! step's folder, which the index files as a problem of the step beside
+//! those the step found itself. The runner never clears those rows; a
 //! person mutes what they have seen.
 
 use std::path::{Path, PathBuf};

@@ -1,7 +1,7 @@
 """Serves the applets that write `datalib_curated/` on a data root, as the
 gateway would but without `datalib-http` and its sync loop (`Served`), and
 calls them as the app's buttons and an agent call them (`Applets`): the
-contacts app's and the Annotations app's routes, and the index's mute and
+contacts app's and the Annotations app's routes, and the index's
 Library tree. `make_curated.py`, `serve_applets.sh` and the curation scripts
 beside this file and in the live bake's data repo use it.
 
@@ -25,8 +25,8 @@ import urllib.parse
 import zlib
 
 # The applets that write `datalib_curated/`: the contacts app, the
-# Annotations app, and the grid and search index, which writes the mutes
-# and Home and answers the searches and the tree a curation reads.
+# Annotations app, and the grid and search index, which writes Home and
+# answers the searches and the tree a curation reads.
 WRITERS = ("datalib_contacts", "datalib_annotations", "unified_grid_and_search_index")
 
 # How long an applet may take to say it is ready.
@@ -163,14 +163,6 @@ class Applets:
             {"seen": draft["published_commit"]},
         )
         assert saved["outcome"] == "saved", saved
-
-    def mute(self, problem_uuids, agent=None):
-        body = {"problem_uuids": problem_uuids, "muted": True}
-        if agent:
-            body["agent"] = agent
-        return self.call(
-            "unified_grid_and_search_index", "POST", "/problems/mute", body
-        )
 
     def library(self, method, path, body=None):
         return self.call(

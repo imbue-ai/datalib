@@ -6,56 +6,29 @@ search. (Building a card instead? Read `<origin>/agent/cards.md`.)
 
 ## Authentication (do this first)
 
-Every `/api/*` route requires the server's API token — the same scheme
-Jupyter uses, and for the same reason: without it any web page the user
-has open could rewrite this config and run the commands in it. (This
-guide itself is public, so you can read it before you have the token.)
-
-The token is minted per server process and published to a file:
+Every `/api/*` route needs the server's API token; without it, any web
+page the user has open could call this API, change the config and run
+the commands in it. This guide needs no token.
 
 ```sh
 TOKEN=$(cat <data root>/system/api-token)
 curl -H "Authorization: Bearer $TOKEN" "<origin>/api/health"
 ```
 
-`<data root>` is the directory `config.toml` sits in. **Read the
-token fresh** rather than caching it: a 401 from any call below almost
-always means the server restarted and minted a new one.
+`<data root>` is the folder `config.toml` is in. The server writes a
+new token to that file each time it starts, so read it fresh rather
+than keeping it: a 401 almost always means the server restarted.
 
 ## The model
 
-The sync pipeline is driven by `<root>/config.toml`, which holds three
-kinds of entry. `[[groups]]` is what a person sees as one thing: an `id`
-(one directory name), a `name`, and for a source a `type`. `[[steps]]`
-is the pipeline: each step has an `id` — the one tree it writes, whose
-first part is its group — the `command` it runs, and the `inputs` it
-reads. Datalib's own steps run `datalib-step run <function> [<type>]`
-(the functions `ingest`, `render_markdown`, `render_time_series`,
-`render_occurrences`, `embed`, `embed_images`,
-`unified_grid_and_search_index`, `embedding_map` and
-`time_series_index`), with an id of `<group>/<function>` and the group's
-`type` as `<type>`; a custom step names its own program. `[[applets]]`
-is the app surface — long-lived servers that contribute card components
-and the endpoints behind them, filed under a group but declaring no
-inputs because they read what steps wrote. This guide is about groups
-and steps; for applets see `datalib-step help applets`. Edges are the
-declared `inputs`, which name steps by id — file order does not matter
-to the runner. It does to a person: the Sources screen lists groups and
-steps in file order, and writes them in the order data flows, each
-source above the `unified_grid_and_search_index` group and each step
-below the steps it reads. Write yours the same way. A step with no
-`inputs` is a **source step** (where a sync normally starts); every
-source feeds the fan-in step under the `unified_grid_and_search_index`
-group.
-
-Each `datalib-step` step also says how it reads its inputs and which
-locks it holds, because the runner works out nothing from the program's
-name: copy `reads` and `locks` exactly as below. `locks` keeps the
-embeddings from loading the model twice at once, and the index steps to
-a budget of their own, and every lock a step holds needs a `[[locks]]`
-entry. The `[[programs]]` entry says which requests (a reset, the check
-at each start, a compaction) `datalib-step` understands. A config the
-app wrote already has all three entries at the top:
+The sync pipeline runs from `<data root>/config.toml`. A config the app
+wrote looks like this: the `[[programs]]` and `[[locks]]` entries at
+the top, then one source as a group with its steps, then the
+`unified_grid_and_search_index` group every source's render feeds.
+Copy each step's `reads` and `locks` exactly as written here.
+`datalib-step help config-model` explains every kind of entry and
+field, and the order the app keeps them in; `datalib-step help
+applets` covers `[[applets]]`, which this guide does not.
 
 ```toml
 [[programs]]
@@ -166,8 +139,10 @@ From a terminal, `datalib-pipeline check <data_root>/config.toml` prints
 the same diagnostics as `file:line:col: severity: message`, with the
 offending line and a `help:` line under each. Exit 0 when every entry
 loads, 1 if the file is not a config at all, 2 if some entries were
-dropped. It does not check a step's params; the PUT and
-`POST /api/config/check` do, for every `datalib-step` step.
+dropped or a step would refuse its params. Like the PUT and
+`POST /api/config/check`, it runs each step whose program lists the
+`check` verb (every `datalib-step` step) with `--check`, and reports
+what that step says of its params.
 
 ### A file already on disk is treated more leniently than your PUT
 

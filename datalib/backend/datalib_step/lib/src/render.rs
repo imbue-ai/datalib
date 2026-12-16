@@ -13,7 +13,7 @@ use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::processor::{
     Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
 };
-use datalib_schema::problems::{metric_label, ProblemRow, Severity, Stage, METRIC};
+use datalib_schema::problems::{ProblemRow, Severity, Stage};
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
@@ -139,12 +139,9 @@ async fn run_unboxed(
     // success. These are whole-store counts, not this-run counts: a
     // problem on a document this run skipped is still current, which is
     // the point of the per-document sweep. They leave out the
-    // download's rows copied in beside render's own: the download's row
-    // counts those. The metrics are what the
-    // Manage row's errors/warnings cell reads, so they are reported
-    // every run, zero included: a missing series means "never counted",
-    // not "clean".
-    let (errors, warnings) = report_problems(&progress, &report.problems);
+    // download's rows copied in beside render's own.
+    let of = |s| report.problems.get(&s).copied().unwrap_or(0);
+    let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
     if errors + warnings > 0 {
         tracing::debug!(
             source = %name,
@@ -158,18 +155,6 @@ async fn run_unboxed(
         ));
     }
     Ok(claims(&env.step, &report))
-}
-
-/// Render's whole-store errors and warnings as its `problems` metric,
-/// zero included. Sent at each checkpoint and at the end: while the step
-/// runs, the Manage row counts this rather than opening the store its
-/// writer holds (`problem_mutes/README.md`).
-fn report_problems(progress: &Progress, counts: &HashMap<Severity, i64>) -> (i64, i64) {
-    let of = |s| counts.get(&s).copied().unwrap_or(0);
-    let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
-    progress.metric(METRIC, &[metric_label(Severity::Error)], errors);
-    progress.metric(METRIC, &[metric_label(Severity::Warning)], warnings);
-    (errors, warnings)
 }
 
 /// The Manage screen's Documents and Items, as one pair so they never
@@ -403,7 +388,6 @@ pub fn render_source(
             // screen's Documents column moving while a render runs;
             // between seals it stands still, which is honest.
             report_holdings(&progress, store.holdings()?);
-            report_problems(&progress, &store.own_problem_counts()?);
             store.begin_batch()?;
         }
         writing_micros.fetch_add(
@@ -1290,6 +1274,9 @@ const HANDLE_RULES_PARAM: &str = "_handle_rules";
 /// the shared writers put on every source's pages changed.
 const SHARED_RULES_PARAM: &str = "_shared_render_rules";
 
+/// The params a new build changes, rather than a person.
+const OF_THE_BUILD: &[&str] = &[STORE_SCHEMA_PARAM, HANDLE_RULES_PARAM, SHARED_RULES_PARAM];
+
 /// Every processor's params under its id, plus the render store's DDL
 /// hash, the handle rules and the shared render rules, so one source's
 /// cursor carries all of them and a change to any one — a processor's
@@ -1335,6 +1322,33 @@ fn one_consumed_commit(source: &str, consumed: &[Option<String>]) -> Option<Stri
         }
     }
     Some(first)
+}
+
+/// Whether another version of this source's renderer, or of the rules every
+/// renderer shares, made what is under `rendered_root`: the next run renders
+/// all of it, and nothing else would say one is owed. A param a person
+/// changed is the runner's to notice.
+pub fn another_version_rendered(
+    rendered_root: &Path,
+    processors: &[Box<dyn RenderProcessor>],
+) -> Result<bool> {
+    let Some(store) = IndexedMarkdownStore::open_for_reading(rendered_root, None)? else {
+        return Ok(false);
+    };
+    let read = (|| {
+        let versions = store.render_versions()?;
+        let rules = store.cursor()?.map(|c| c.params);
+        anyhow::Ok((versions, rules))
+    })();
+    store.close();
+    let (versions, rules) = read?;
+    let declared = declared_render_versions(processors);
+    Ok(tree_is_from_an_older_renderer(&versions, declared.as_ref())
+        || rules.is_some_and(|stored| {
+            changed_params(&stored, &declared_render_params(processors))
+                .iter()
+                .any(|key| OF_THE_BUILD.contains(&key.as_str()))
+        }))
 }
 
 pub(crate) fn tree_is_from_an_older_renderer(

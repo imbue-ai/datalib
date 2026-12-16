@@ -573,7 +573,7 @@ error line in the step's log, naming the program, its pid and what it
 tried, and an error row in `sandbox.sqlite` in the step's folder: stage
 `run`, reason `network_refused`, scope `process:<program>`, the call as
 its `field`. That file is read with the step's own problems. The runner
-never clears it: a person mutes a row once they have seen it. What each
+never clears it: a person mutes the problem once they have seen it. What each
 platform can say:
 
 - **Linux** reports every refused call, as `socket(AF_INET,
@@ -740,11 +740,11 @@ it leaves both and logs an error naming them.
 - **Row 11** (`move_index_step_dir`): the step's tree with one rename,
   carrying its rows the same way.
 
-Row 3's old names still answer, for a config, a card script or an agent
-that names them: `datalib-applet` runs under either
-(`applets/src/main.rs`), and the gateway answers
-`/applet/unified_index/…` and `/applet/unified_document_index/…`
-(`http/src/lib.rs`).
+Row 3's old names answer nowhere else: `datalib-applet` refuses them,
+and the gateway answers `/applet/unified_index/…` and
+`/applet/unified_document_index/…` with 502, `no applet "<id>"` and
+the config's applets in `applets`. A config that names them is
+rewritten first.
 
 `datalib-migrate-config` is Datalib's own migration tool, not a step
 program's protocol: most of its rewrites are about `datalib-step`'s

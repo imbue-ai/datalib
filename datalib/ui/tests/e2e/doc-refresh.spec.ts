@@ -9,16 +9,13 @@ import { test, expect } from "@playwright/test";
 import { docBody, EVERY_ROW, SEARCH_ROWS, openRowByUuid, stubStream } from "./grid-helpers";
 
 const PROBLEM = {
-  problem_uuid: "00000000-0000-4000-8000-00000000d0c5",
+  uuid: "00000000-0000-4000-8000-00000000d0c5",
   severity: "error",
-  stage: "render",
-  outcome: "dropped",
-  reason: "render_failed",
-  field: null,
-  rule: null,
-  sample: "",
+  code: "render_failed",
+  message: "This document could not be rendered",
   item_uuid: null,
-  first_seen_at_utc: "2026-01-01T00:00:00Z",
+  first_seen_at: "2026-01-01T00:00:00Z",
+  muted: false,
 };
 
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
@@ -50,7 +47,7 @@ test("an index commit clears a problem the open document no longer has", async (
   await openRowByUuid(page, pick!.uuid);
   const card = page.locator(`.chat-preview[data-document-uuid="${pick!.document_uuid}"]`);
   await expect(docBody(card)).toBeVisible();
-  const banner = card.locator(`[data-problem-uuid="${PROBLEM.problem_uuid}"]`);
+  const banner = card.locator(`[data-problem-uuid="${PROBLEM.uuid}"]`);
   await expect(banner).toBeVisible();
 
   stale = false;

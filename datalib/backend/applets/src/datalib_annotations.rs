@@ -150,7 +150,8 @@ fn api() -> Api<Arc<App>> {
             "`{targets, label_uuid | role | label, in, shown_as?}`: file each target under the \
              label (`in: true`), say it is not (`false`), or neither again (`null`). `label`, a \
              name, finds the label called that or makes it at the top; `shown_as` is what the \
-             target is called, drawn for it once it is gone. Answers `{changed}`",
+             targets are called, one name or a list of one each, drawn for a target once it is \
+             gone. Answers `{changed}`",
             file,
         )
         .add(
@@ -486,21 +487,38 @@ struct FileBody {
     #[serde(rename = "in")]
     applies: Option<bool>,
     #[serde(default)]
-    shown_as: Option<String>,
+    shown_as: Option<ShownAs>,
+}
+
+/// What the targets are called: one name for them all, or each its own.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ShownAs {
+    All(String),
+    Each(Vec<Option<String>>),
 }
 
 async fn file(
     State(app): AppState,
     Json(body): Json<FileBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let n = body.targets.len();
+    let shown_as: Vec<Option<&str>> = match &body.shown_as {
+        None => Vec::new(),
+        Some(ShownAs::All(name)) => vec![Some(name); n],
+        Some(ShownAs::Each(names)) if names.len() == n => {
+            names.iter().map(Option::as_deref).collect()
+        }
+        Some(ShownAs::Each(names)) => {
+            return Err(refused(Refused(format!(
+                "`shown_as` lists {} names for {n} targets",
+                names.len()
+            ))))
+        }
+    };
     let changed = answer(
         app.store
-            .file(
-                &body.targets,
-                &body.label,
-                body.applies,
-                body.shown_as.as_deref(),
-            )
+            .file(&body.targets, &body.label, body.applies, &shown_as)
             .await,
     )?;
     Ok(Json(json!({ "changed": changed })))

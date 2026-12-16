@@ -620,7 +620,9 @@ needs latchkey credentials for Thad's accounts. Its config (`dag.toml`),
 the files its sources read and its goldens live in the private
 `data_liberation_manual_e2e_test_data` repo, outside this one, because
 they hold slightly sensitive personal data. `DATALIB_MANUAL_E2E_DIR`
-names it (default `~/data_liberation_manual_e2e_test_data`).
+names it (default `~/data_liberation_manual_e2e_test_data`). That
+`dag.toml` is the "tiny" config, a handful of sources; the script below
+points the runner at it, so you rarely do by hand.
 
 ```bash
 datalib/backend/dag/manual_e2e_run.sh --config   # validate config only: offline, no creds
@@ -664,6 +666,24 @@ how search ranks, matches or reads. Its eval set is the library's data
 and never goes in this repo. How to run it and read it: its docstring
 (`uv run python scripts/search_eval.py --help`); how search is
 measured: [`search.md`](search.md) §"Measuring".
+
+`scripts/filter_eval.py` asks the other question, also by hand on a
+clone: whether a search narrowed by keys and exact words answers with
+every row it should and no other, and how long it takes. It works each
+answer out a second time from `searching.md` and the nodes alone,
+checks every step of a search narrowed a filter at a time, and asks the
+same filters in every order. Run it after a change to what a key keeps,
+to filings or the tables `under:` reads, or to the indexes a search
+plans with. It can draw its own searches from any library (`--random`,
+`--trees`), and its docstring is its manual too.
+
+A large library shows what is slow; the TNG library shows, the same way
+every time, what is wrong. `//:filter_eval_tng_test` runs the eval over
+it with the shipped applet and the searches in
+`tests/fixtures/filter_eval_tng.json`: a key given twice, holes cut out
+of a time, a subtree and a box, filings, one document. Add a search there
+when a filter turns out wrong. The eval's own reading of the query
+language and its checks are `//:filter_eval_test`.
 
 ## A statement that walks a whole table needs a reason
 

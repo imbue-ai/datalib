@@ -14,7 +14,6 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_render::grid_index::{
     build_grid_index_for, config_nodes, open_index, IndexProgress,
 };
-use datalib_schema::problems::{metric_label, Severity, METRIC};
 use datalib_step_protocol::ConfigEntries;
 use serde::Deserialize;
 
@@ -226,17 +225,6 @@ pub(crate) async fn run_with_config(
             removed = filed.removed,
             took_ms = started.elapsed().as_millis() as u64,
             "filed the problems no render files"
-        );
-    }
-
-    // The problems the index recorded itself, the way every step reports
-    // what it found: what the Manage row for the index shows.
-    let counts = datalib_etl_render::grid_index::own_problem_counts(&pool).await?;
-    for severity in [Severity::Error, Severity::Warning] {
-        progress.metric(
-            METRIC,
-            &[metric_label(severity)],
-            counts.get(&severity).copied().unwrap_or(0),
         );
     }
 

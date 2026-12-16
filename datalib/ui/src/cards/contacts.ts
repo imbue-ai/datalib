@@ -13,6 +13,7 @@ import { PLACE_GLYPH, STATUS_GLYPHS, STEP_GLYPHS, glyphSvg } from "@/config/glyp
 import { filterToken } from "@/grid/query";
 import { handleNamedBy, uriFromHandle } from "./chipLinks";
 import { Resolver, type Listener } from "./resolver";
+import { throttled } from "./throttled";
 import { pushToast } from "@/toasts";
 import { UNIFIED_GRID_AND_SEARCH_INDEX, appletAbsent, type ColumnSpec } from "@/api";
 import { changed, subscribeLive, type RootEvent } from "@/live";
@@ -979,15 +980,23 @@ export function movesPeople(e: RootEvent): boolean {
   return changed(e, "curated");
 }
 
+/// How often, at most, the index is asked again about everyone drawn. A
+/// sync commits to it every few seconds, and asking reads every row that
+/// names them.
+const ASK_INDEX_EVERY_MS = 30_000;
+
 /// Subscribed on the first question, for the life of the page, as
-/// `entities` does: an edit made elsewhere is asked about again, each
-/// chip keeping its answer drawn until the new one lands.
+/// `entities` does: an edit made elsewhere, or what a sync changed, is
+/// asked about again, each chip keeping its answer drawn until the new
+/// one lands.
 let following = false;
 function followLive() {
   if (following) return;
   following = true;
+  const indexMoved = throttled(() => inSources.revalidate(), ASK_INDEX_EVERY_MS);
   subscribeLive({
     root: (e) => {
+      if (e.kind === "index_changed") indexMoved();
       if (movesPeople(e)) {
         people.revalidate();
         contactsById.revalidate();
