@@ -17,6 +17,7 @@ pub const KIND_SHARE: &str = "share";
 pub const KIND_COMMENT: &str = "comment";
 pub const KIND_POST_ORIGIN: &str = "post_origin";
 pub const KIND_SKILLS: &str = "skills";
+pub const KIND_SKILLS_OPENING: &str = "skills_opening";
 pub const KIND_SKILL: &str = "skill";
 pub const KIND_PEOPLE: &str = "people";
 
@@ -87,6 +88,17 @@ pub fn post_origin(source_id: &str, key: &str, date_ms: Option<i64>) -> Identity
 /// kind's own name.
 pub fn skills(source_id: &str) -> Identity {
     IDS.mint(source_id, KIND_SKILLS, KIND_SKILLS.to_string(), None)
+}
+
+/// What the skills page shows above its skills: one per source, as the
+/// page is.
+pub fn skills_opening(source_id: &str) -> Identity {
+    IDS.mint(
+        source_id,
+        KIND_SKILLS_OPENING,
+        KIND_SKILLS_OPENING.to_string(),
+        None,
+    )
 }
 
 /// A skill has no time of its own in the export.
