@@ -238,3 +238,55 @@ fair-haired beauty with the cheerful red-gold-haired young man, and the
 dark-haired young woman laughing up at the tall dark-haired gentleman, who
 is smiling openly; a carriage with ribbons waits at the gate."""
 people = ["jane", "bingley", "elizabeth", "darcy"]
+
+[[image]]
+id = "hunsford_proposal"
+seed = 34
+prompt = """The small parlour of a Kent parsonage on an April evening, lit by one
+candle and the last blue daylight at the window: the height of a furious
+quarrel, seen from the side, two people in profile glaring into each other's
+eyes across an arm's length. On the left, facing right, the dark-haired young
+woman is in a rage, shouting at him, her brows drawn hard together, her cheeks
+flushed, tears of anger on them, one hand flung up between them to refuse him.
+On the right, facing left, the tall dark-haired gentleman has gone white, his
+brow furrowed in pain and anger, his lips parted, as if she had struck him.
+Neither looks toward the camera. Only these two people."""
+people = ["elizabeth", "darcy"]
+
+[[image]]
+id = "lambton_letter"
+seed = 1813
+prompt = """The plain upstairs parlour of a Derbyshire country inn on a grey
+August morning: the dark-haired young woman has collapsed into a chair,
+crying bitterly, her face crumpled and wet with tears, one hand pressed to
+her mouth, an opened letter crushed in the other. The tall dark-haired
+gentleman kneels on one knee beside her chair, leaning toward her with an
+anguished, tender face, his hand held out but not daring to touch her. They
+look at each other or at the letter; neither looks toward the camera. Only
+these two people."""
+people = ["elizabeth", "darcy"]
+
+[[image]]
+id = "lane_engaged"
+seed = 1811
+prompt = """A Hertfordshire lane between golden October hedges in low warm
+sunlight: the dark-haired young woman and the tall dark-haired gentleman
+have stopped walking and stand face to face, very close, holding both of
+each other's hands between them, foreheads almost touching. She is laughing
+with tears of joy in her eyes; he is smiling openly, his whole face lit with
+heartfelt happiness and relief. Both are seen in profile, gazing at each
+other; neither looks toward the camera. Only these two people."""
+people = ["elizabeth", "darcy"]
+
+[[image]]
+id = "pemberley_frost"
+seed = 1813
+prompt = """The edge of a frozen lake in the park of a great Derbyshire house
+on a bright hard frosty January morning, breath smoking in the cold: the
+dark-haired young woman, in a red wool cloak, has just said something
+teasing and clings to the arm of the tall dark-haired gentleman, her
+husband; he has thrown back his head in a great helpless laugh, eyes shut,
+and she is laughing up at him in delight. Their hats are off and their hair
+blown about. Neither looks toward the camera. White trees and the stone
+house far off across the ice. Only these two people."""
+people = ["elizabeth", "darcy"]

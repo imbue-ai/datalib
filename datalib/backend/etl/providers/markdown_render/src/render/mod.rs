@@ -25,7 +25,7 @@ use links::Vault;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 10;
+pub const RENDER_VERSION: u32 = 11;
 
 /// The render unit every folder is emitted under. It reads the notes'
 /// paths whole, so a note added, moved or removed anywhere names it.

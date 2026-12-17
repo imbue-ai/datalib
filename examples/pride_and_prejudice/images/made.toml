@@ -410,6 +410,31 @@ stands at the gate in a shawl, waving; the great house of Rosings Park
 visible over the trees beyond."""
 
 [[image]]
+id = "hunsford_proposal"
+model = "Qwen/Qwen-Image-2.1"
+seed = 34
+drawn = 2026-12-16T19:31:57+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The small parlour of a Kent parsonage on an April evening, lit by one
+candle and the last blue daylight at the window: the height of a furious
+quarrel, seen from the side, two people in profile glaring into each other's
+eyes across an arm's length. On the left, facing right, the dark-haired young
+woman is in a rage, shouting at him, her brows drawn hard together, her cheeks
+flushed, tears of anger on them, one hand flung up between them to refuse him.
+On the right, facing left, the tall dark-haired gentleman has gone white, his
+brow furrowed in pain and anger, his lips parted, as if she had struck him.
+Neither looks toward the camera. Only these two people."""
+
+[[image]]
 id = "jane_engaged"
 model = "Qwen/Qwen-Image-2.1"
 seed = 553896937
@@ -468,6 +493,53 @@ A small wild garden of shrubs and paths beside a Hertfordshire
 house in October: the tall imperious lady in a plumed bonnet and travelling
 cloak points her finger and lectures; the dark-haired young woman faces her,
 quite composed, chin up, refusing."""
+
+[[image]]
+id = "lambton_letter"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1813
+drawn = 2026-12-16T19:17:01+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The plain upstairs parlour of a Derbyshire country inn on a grey
+August morning: the dark-haired young woman has collapsed into a chair,
+crying bitterly, her face crumpled and wet with tears, one hand pressed to
+her mouth, an opened letter crushed in the other. The tall dark-haired
+gentleman kneels on one knee beside her chair, leaning toward her with an
+anguished, tender face, his hand held out but not daring to touch her. They
+look at each other or at the letter; neither looks toward the camera. Only
+these two people."""
+
+[[image]]
+id = "lane_engaged"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-16T19:19:08+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A Hertfordshire lane between golden October hedges in low warm
+sunlight: the dark-haired young woman and the tall dark-haired gentleman
+have stopped walking and stand face to face, very close, holding both of
+each other's hands between them, foreheads almost touching. She is laughing
+with tears of joy in her eyes; he is smiling openly, his whole face lit with
+heartfelt happiness and relief. Both are seen in profile, gazing at each
+other; neither looks toward the camera. Only these two people."""
 
 [[image]]
 id = "lydia_bonnet"
@@ -591,6 +663,30 @@ Netherfield Park, a handsome pale-stone Georgian country house in
 Hertfordshire in late September, seen from the end of its gravel drive; a
 chaise and four and a loaded baggage cart arriving at the door, servants
 unloading trunks, autumn trees turning gold."""
+
+[[image]]
+id = "pemberley_frost"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1813
+drawn = 2026-12-16T19:25:28+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The edge of a frozen lake in the park of a great Derbyshire house
+on a bright hard frosty January morning, breath smoking in the cold: the
+dark-haired young woman, in a red wool cloak, has just said something
+teasing and clings to the arm of the tall dark-haired gentleman, her
+husband; he has thrown back his head in a great helpless laugh, eyes shut,
+and she is laughing up at him in delight. Their hats are off and their hair
+blown about. Neither looks toward the camera. White trees and the stone
+house far off across the ice. Only these two people."""
 
 [[image]]
 id = "pemberley_house"

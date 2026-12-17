@@ -56,6 +56,17 @@ from their blocks; a Markdown note, which is not read into blocks, from
 the pieces its own heading cut makes (`outline_of`), so all three nest
 and are keyed one way.
 
+`outline::Document` makes the document's own node. It and each heading in
+it are places (`docs/dev/datalib_nodes.md`), which is what the Library
+tree lists, so a person opens a document there and goes down its
+headings. Two choices are made here for every source:
+
+- **A document sorts by its name**, after the folders beside it.
+- **The title written again is no level.** Where a document's first
+  heading says its title, the heading is still a node a link opens, but
+  it is not in the tree, and what is under it sits directly in the
+  document.
+
 ## How it is drawn
 
 - Neighbouring runs with the same marks are merged first, so a

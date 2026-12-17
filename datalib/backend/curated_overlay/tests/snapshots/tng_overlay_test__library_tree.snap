@@ -74,8 +74,19 @@ Data  [area]
       - Recommend we lower sensor gain to avoid tipping off the Romulans.  (Notion Comment Thread)
       Crew Manifest  [Notion Database]
         Data  [Notion Page] · document
+      Mission Overview  [Heading] · document
+        - Bridge Operations Handbook  (Notion Page)
+        Crew Roster  [Heading] · document
+        Standing Orders  [Heading] · document
+        Reference Material  [Heading] · document
       Incident Log: Stardate 47988.1  [Notion Page] · document
+        Audit  [Heading] · document
+        Planning  [Heading] · document
+        Reflection  [Heading] · document
       Shift Roster  [Notion Page] · document
+        Alpha shift  [Heading] · document
+        Beta shift  [Heading] · document
+        Swaps  [Heading] · document
     Starfleet Command  [Notion Page] · document
       Prime Directive Briefing  [Notion Page] · document
   beeper  [data]
@@ -282,22 +293,30 @@ Data  [area]
     Enterprise-D Engineering  [Shared Drive]
       Engineering  [Folder]
         Warp core  [Folder]
-          - Warp core maintenance schedule  (Google Doc)
+          Warp core maintenance schedule  [Google Doc] · document
     Geordi's notes  [Folder]
-      - Engineering notes  (Google Doc)
+      Engineering notes  [Google Doc] · document
+        Warp core  [Heading] · document
+        Holodeck  [Heading] · document
     My Drive  [Folder]
       Captain's logs  [Folder]
         Stardate 41000s  [Folder]
-          - Captain's log, stardate 41153.7  (Google Doc)
+          Captain's log, stardate 41153.7  [Google Doc] · document
+            Away team  [Heading] · document
+              - Captain's log, stardate 41153.7  (Google Doc)
       Ready room  [Folder]
         - Captain's log, stardate 41153.7  (Google Doc)
         - Engineering notes  (Google Doc)
       Senior staff  [Folder]
         - Captain's log, stardate 41153.7  (Google Doc)
-        - Duty roster  (Google Doc)
         - Warp core maintenance schedule  (Google Doc)
-        - Ten Forward stores  (Google Sheet)
-        - Away team briefing  (Google Slides)
+        Away team briefing  [Google Slides] · document
+          Away team briefing  [Slide] · document
+          Who goes  [Slide] · document
+            - Away team briefing  (Google Slides)
+          Schedule  [Slide] · document
+        Duty roster  [Google Doc] · document
+        Ten Forward stores  [Google Sheet] · document
     People  [People]
       - Jean-Luc Picard  (Contact)
   discord  [data]
@@ -380,16 +399,21 @@ Data  [area]
     Senior staff: the Dyson sphere  [Granola Meeting] · document
   tng_notes  [data]
     Bridge  [Folder]
-      - Warp core  (Note)
       Away teams  [Folder]
-        - Roster  (Note)
+        Roster  [Note] · document
+      Warp core  [Note] · document
+        Diagnostics  [Heading] · document
     Crew  [Folder]
       Data  [Folder]
-        - Spot  (Note)
+        Spot  [Note] · document
     Ready room  [Folder]
-      - Captain's log  (Note)
+      Captain's log  [Note] · document
+        Captain's log, stardate 41153.7  [Heading] · document
     Sickbay  [Folder]
-      - Medical log  (Note)
+      Medical log  [Note] · document
+        Follow-up  [Heading] · document
+    Captain's log  [Note] · document
+      Captain's log, stardate 41153.7  [Heading] · document
   google-calendar  [data]
     People  [People]
       - picard@enterprise.starfleet  (Contact)

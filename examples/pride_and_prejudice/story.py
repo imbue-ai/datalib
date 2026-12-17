@@ -126,6 +126,8 @@ class Image:
     height: int
     # Put before the prompt in place of images.toml's `style`.
     style: str | None = None
+    # The draw chosen of several; with none, a seed made from the id.
+    seed: int | None = None
 
     @property
     def drawn(self) -> Path:
@@ -298,6 +300,7 @@ def load(root: Path = HERE) -> Story:
             i.get("width", 1536),
             i.get("height", 1024),
             i.get("style"),
+            i.get("seed"),
         )
         for i in images_toml["image"]
     }

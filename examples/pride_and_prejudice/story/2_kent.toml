@@ -213,6 +213,19 @@ displeased by your staying at home. I will tell her it was the headache. Eliza:
 do not do anything rash."""
 
 [[beat]]
+kind = "photo"
+at = 1812-04-09T19:24:00+00:00
+image = "hunsford_proposal"
+title = "The last man in the world"
+caption = """I had propped the telephone on the table to read Jane's letters by, and
+forgot it. Mr. Darcy had just told me how ardently he admired and loved me, and
+how much against his will. He turned pale with anger when I refused him. I have
+never been so angry in my life, nor, I think, has he."""
+place = "hunsford"
+people = ["elizabeth", "darcy"]
+album = "Kent"
+
+[[beat]]
 kind = "whatsapp"
 at = 1812-04-09T19:52:00+00:00
 chat = "charlotte"

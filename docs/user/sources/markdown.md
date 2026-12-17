@@ -166,6 +166,11 @@ link made before then stops working; one made after keeps working.
   `##` heading finds it and every `###` heading under it. A heading's
   node holds its text up to the next heading, whatever that heading's
   level.
+- **In the Library** a note sits in its folder, after the folders
+  beside it, by name, and opens there to its headings and the headings
+  under those. Picking one opens the note at it. A `#` heading that says
+  the note's title again is left out, and what is under it is directly
+  in the note.
 - **A link in a note** to another note is `datalib:node/<uuid>`, that
   note's page, or for a heading the heading's own node; to an image,
   its key in the blob store,

@@ -127,6 +127,27 @@ Then, one person at a time ([sheet](7_tweaks.jpg)):
   ([sheet](6_elizabeth_from_1813_vs_1811.jpg)): the maintainer liked her
   better there, and she has Austen's "faintly amused half-smile".
 
+## Scenes with feeling in them
+
+*Added 2026-12-16.* A search for "emotionally intense moments with
+Darcy" found the right words and few pictures worth the name: in most
+scenes people stood side by side and looked at the camera, as they do in
+the portraits given. Four were drawn for it, several seeds each: the
+proposal refused at Hunsford, Jane's news at Lambton, the proposal
+accepted in the lane, and Mr. Darcy laughing at Pemberley.
+
+- **Say where each person faces.** "Seen in profile", "gazing at each
+  other", "neither looks toward the camera" and "only these two people"
+  kept the portraits' pose out. Asked for a quarrel without the first,
+  four draws of five had Mr. Darcy looking at the camera.
+- **Say what the face does, not what the person feels.** "A furious
+  quarrel", eyes "blazing", drew two calm people talking. "Shouting, her
+  brows drawn hard together, tears of anger on her cheeks" drew a
+  quarrel. It took three rounds and fifteen draws; the other three scenes
+  took four each.
+
+The chosen draw's seed is in `images.toml`.
+
 ## Drawing again from the record
 
 The chosen pictures were tried in a scratch script and filed into
