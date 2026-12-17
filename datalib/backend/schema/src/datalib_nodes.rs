@@ -173,10 +173,6 @@ pub struct DatalibNode {
     /// body itself is not stored here: the document's sections hold it.
     #[col(sql = "TEXT")]
     pub preview: String,
-    /// blake3 of the whole body, hex. A change past the preview still
-    /// changes the row, so a diff and doltlite's own dedup both see it.
-    #[col(sql = "TEXT")]
-    pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
     /// it. Set when the row is written
@@ -358,7 +354,6 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("sort_key", Order),
         ("place_uuid", Tree),
         ("preview", Drawn),
-        ("body_hash_blake3", Diff),
         ("source_id", Identity),
         ("source_url", Drawn),
         ("upstream_id", Identity),

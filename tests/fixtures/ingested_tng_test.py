@@ -2026,7 +2026,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "Data": ("removed", ""),
                 "Jean-Luc Picard": (
                     "modified",
-                    "body_hash_blake3|modified_at|preview|touched_at",
+                    "modified_at|preview|text|touched_at",
                 ),
                 "Kalita": ("removed", ""),
                 "Ro Laren": ("removed", ""),
@@ -2097,12 +2097,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 (
                     "Slack Message",
                     "modified",
-                    "body_hash_blake3|people|preview",
+                    "people|preview|text",
                 ),
                 (
                     "Slack Thread",
                     "modified",
-                    "body_hash_blake3|name|preview|supplied_terms",
+                    "name|preview|supplied_terms",
                 ),
             ],
             "the edited message names its text and the new "
@@ -2117,10 +2117,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 (
                     "Slack Thread",
                     "modified",
-                    (
-                        "body_hash_blake3|item_count|modified_at|preview"
-                        "|supplied_terms|touched_at"
-                    ),
+                    "item_count|modified_at|preview|supplied_terms|touched_at",
                 ),
             ],
             "the reply added to the grown thread, whose own row grew with it "

@@ -2568,8 +2568,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.body_hash_blake3
-                    == datalib_schema::datalib_nodes::body_hash_blake3(&typed)),
+                .any(|r| r.preview == datalib_schema::datalib_nodes::preview(&typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2629,8 +2628,8 @@ mod tests {
             "{md}"
         );
         assert!(
-            docs[0].rows.iter().any(|r| r.body_hash_blake3
-                == datalib_schema::datalib_nodes::body_hash_blake3(
+            docs[0].rows.iter().any(|r| r.preview
+                == datalib_schema::datalib_nodes::preview(
                     &datalib_etl_render::words::of_markdown(typed).text
                 )),
             "the grid's words are the words of the text as typed"

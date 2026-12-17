@@ -1929,9 +1929,9 @@ function gridOptions(): GridOption {
 function changedColumns(row: Row | undefined): Set<string> {
   const names = row?.diff_changed_columns;
   if (!names) return new Set();
-  // The body is shown as Contents: its preview, or its hash when the
+  // The body is shown as Contents: its preview, or its text when the
   // change is past the preview.
-  const asShown = (c: string) => (c === "preview" || c === "body_hash_blake3" ? "snippet" : c);
+  const asShown = (c: string) => (c === "preview" || c === "text" ? "snippet" : c);
   return new Set(names.split("|").map(asShown));
 }
 

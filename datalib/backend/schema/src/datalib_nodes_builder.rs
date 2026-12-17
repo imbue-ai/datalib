@@ -33,10 +33,6 @@ pub fn preview(words: &str) -> String {
     out
 }
 
-pub fn body_hash_blake3(words: &str) -> String {
-    blake3::hash(words.as_bytes()).to_hex().to_string()
-}
-
 /// Why a [`DatalibNodeBuilder::build`] call was rejected.
 #[derive(Debug)]
 pub enum DatalibNodeError {
@@ -438,7 +434,6 @@ impl DatalibNodeBuilder {
             sort_key,
             place_uuid: self.place_uuid,
             preview: preview(&self.words),
-            body_hash_blake3: body_hash_blake3(&self.words),
             source_id: None,
             source_url: self.source_url,
             upstream_id: self.upstream_id,
@@ -534,17 +529,6 @@ mod builder_tests {
             preview(&"é".repeat(PREVIEW_CHARS + 1)),
             "é".repeat(PREVIEW_CHARS) + "…"
         );
-    }
-
-    /// A body that differs only past the preview must still change the
-    /// row, or a diff calls an edited email unchanged.
-    #[test]
-    fn a_change_past_the_preview_changes_the_hash() {
-        let head = "a".repeat(PREVIEW_CHARS);
-        let a = ok_builder().words(format!("{head} one")).build().unwrap();
-        let b = ok_builder().words(format!("{head} two")).build().unwrap();
-        assert_eq!(a.preview, b.preview);
-        assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }
 
     #[test]

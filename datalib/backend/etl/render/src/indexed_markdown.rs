@@ -719,11 +719,14 @@ const RESHAPED: &[(u32, &str, &str)] = &[
     (5, "sections", SECTIONS_KEYED_BY_POSITION),
     (5, "folds", FOLDS_KEYED_BY_POSITION),
     (6, "datalib_nodes", NODES_WITH_MESSAGE_INDEX),
+    (8, "datalib_nodes", NODES_WITH_BODY_HASH),
 ];
 
 const SECTIONS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS sections (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    uuid TEXT,\n    text TEXT NOT NULL,\n    text_form TEXT NOT NULL,\n    form TEXT,\n    heading TEXT,\n    link TEXT,\n    reactions TEXT,\n    replies INTEGER,\n    replies_held INTEGER,\n    aside INTEGER NOT NULL,\n    branch TEXT,\n    unread INTEGER NOT NULL,\n    author_named INTEGER NOT NULL,\n    addressed TEXT,\n    labels TEXT,\n    class TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
 
 const NODES_WITH_MESSAGE_INDEX: &str = "CREATE TABLE IF NOT EXISTS datalib_nodes (\n    uuid TEXT NOT NULL,\n    provider TEXT NOT NULL,\n    kind TEXT NOT NULL,\n    source_label TEXT NOT NULL,\n    created_at TEXT,\n    created_at_utc TEXT,\n    modified_at TEXT,\n    modified_at_utc TEXT,\n    touched_at TEXT,\n    touched_at_utc TEXT,\n    is_document INTEGER NOT NULL,\n    author TEXT,\n    author_handle TEXT,\n    email TEXT,\n    phone TEXT,\n    name TEXT,\n    parent_uuid TEXT,\n    sort_key TEXT NOT NULL,\n    place_uuid TEXT,\n    message_index INTEGER,\n    preview TEXT NOT NULL,\n    body_hash_blake3 TEXT NOT NULL,\n    source_id TEXT,\n    source_url TEXT,\n    upstream_id TEXT,\n    upstream_entity_kind TEXT,\n    upstream_account TEXT,\n    document_uuid TEXT,\n    size_bytes INTEGER,\n    item_count INTEGER,\n    diff_status TEXT,\n    diff_changed_columns TEXT,\n    supplied_terms TEXT,\n    people TEXT,\n    image TEXT,\n    h3 INTEGER,\n    search_key TEXT,\n    is_place INTEGER DEFAULT 0 NOT NULL,\n    PRIMARY KEY (uuid)\n)";
+
+const NODES_WITH_BODY_HASH: &str = "CREATE TABLE IF NOT EXISTS datalib_nodes (\n    uuid TEXT NOT NULL,\n    provider TEXT NOT NULL,\n    kind TEXT NOT NULL,\n    source_label TEXT NOT NULL,\n    created_at TEXT,\n    created_at_utc TEXT,\n    modified_at TEXT,\n    modified_at_utc TEXT,\n    touched_at TEXT,\n    touched_at_utc TEXT,\n    is_document INTEGER NOT NULL,\n    author TEXT,\n    author_handle TEXT,\n    email TEXT,\n    phone TEXT,\n    name TEXT,\n    parent_uuid TEXT,\n    sort_key TEXT NOT NULL,\n    place_uuid TEXT,\n    preview TEXT NOT NULL,\n    body_hash_blake3 TEXT NOT NULL,\n    source_id TEXT,\n    source_url TEXT,\n    upstream_id TEXT,\n    upstream_entity_kind TEXT,\n    upstream_account TEXT,\n    document_uuid TEXT,\n    size_bytes INTEGER,\n    item_count INTEGER,\n    diff_status TEXT,\n    diff_changed_columns TEXT,\n    supplied_terms TEXT,\n    people TEXT,\n    image TEXT,\n    h3 INTEGER,\n    search_key TEXT,\n    is_place INTEGER DEFAULT 0 NOT NULL,\n    PRIMARY KEY (uuid)\n)";
 
 const FOLDS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS folds (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    class TEXT,\n    summary TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
 
@@ -899,6 +902,22 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
                 ] {
                     step.query().execute(&mut *conn).await?;
                 }
+                Ok(())
+            })
+        },
+    },
+    datalib_store_meta::Migration {
+        version: 8,
+        name: "a node keeps no hash of its text",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "etl.render.store.drop_body_hash",
+                    "ALTER TABLE datalib_nodes DROP COLUMN body_hash_blake3"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
                 Ok(())
             })
         },
@@ -4479,6 +4498,59 @@ mod tests {
         rd.close();
     }
 
+    /// A store whose nodes hold a hash of their text climbs without it
+    /// and keeps every node.
+    #[test]
+    fn a_store_whose_nodes_hold_a_hash_climbs_without_it() {
+        let td = tempfile::tempdir().unwrap();
+        let path = path_for(td.path());
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path,
+                &store_ddl_at(7),
+                &indexes,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            test_sql!(
+                "INSERT INTO datalib_nodes \
+                 (uuid, provider, kind, source_label, is_document, sort_key, preview, \
+                  body_hash_blake3) \
+                 VALUES ('m1', 'test', 'Test Message', 'Test', 0, '', 'Engage.', 'af1349b9')"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            datalib_store_meta::write(
+                &pool,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+                &shape_at(7),
+            )
+            .await
+            .unwrap();
+            datalib_etl::doltlite_raw::commit_run(&pool, "as rung 7 wrote it")
+                .await
+                .unwrap();
+            pool.close().await;
+        });
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("the climbed store is in this build's shape");
+        let nodes: Vec<(String, String)> = blocking(
+            test_sql!("SELECT uuid, preview FROM datalib_nodes")
+                .query_as()
+                .fetch_all(&rd.pool),
+        )
+        .unwrap();
+        assert_eq!(nodes, [("m1".to_string(), "Engage.".to_string())]);
+        rd.close();
+    }
+
     /// A rung reads the shape it was written for: a store from before
     /// `sections` keyed its rows by `document_uuid` would fail it, and the
     /// render step with it. A store in any other shape skips the ladder and
@@ -4582,10 +4654,14 @@ mod tests {
                 .replace("(document_uuid, seq)", "(document_uuid, order_key)")
         );
         assert_eq!(
-            DATALIB_NODES_DDL[0].1,
+            NODES_WITH_BODY_HASH,
             NODES_WITH_MESSAGE_INDEX.replace("    message_index INTEGER,\n", "")
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 7);
+        assert_eq!(
+            DATALIB_NODES_DDL[0].1,
+            NODES_WITH_BODY_HASH.replace("    body_hash_blake3 TEXT NOT NULL,\n", "")
+        );
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 8);
         assert_ne!(schema_hash(), shape().tables);
     }
 
@@ -5601,14 +5677,18 @@ mod tests {
 
     /// Puts `sections` and `folds` back in the shape the builds below
     /// [`LADDER`]'s fifth rung wrote, each piece at its place in order,
-    /// and gives each node the position those builds kept.
+    /// and gives each node the position and the hash of its text those
+    /// builds kept.
     fn as_below_rung_5(pool: &sqlx::SqlitePool) {
         blocking(async {
-            test_sql!("ALTER TABLE datalib_nodes ADD COLUMN message_index INTEGER")
-                .query()
-                .execute(pool)
-                .await
-                .unwrap();
+            for column in [
+                test_sql!("ALTER TABLE datalib_nodes ADD COLUMN message_index INTEGER"),
+                test_sql!(
+                    "ALTER TABLE datalib_nodes ADD COLUMN body_hash_blake3 TEXT NOT NULL DEFAULT ''"
+                ),
+            ] {
+                column.query().execute(pool).await.unwrap();
+            }
             for (table, before, columns) in [
                 (
                     "sections",

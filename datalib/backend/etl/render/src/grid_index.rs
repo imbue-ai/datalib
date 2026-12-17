@@ -3346,7 +3346,7 @@ mod insert_round_trip_tests {
     //! reports success. So every
     //! column gets a distinct sentinel and nothing may read back NULL.
     use super::*;
-    use datalib_schema::datalib_nodes::{body_hash_blake3, DatalibNode};
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use sqlx::{Column, Row, ValueRef};
@@ -3377,7 +3377,6 @@ mod insert_round_trip_tests {
             sort_key: "2026-06-02T20:00:00Z".into(),
             place_uuid: Some("place-everything".into()),
             preview: "Tea. Earl Grey. Hot.".into(),
-            body_hash_blake3: body_hash_blake3("Tea. Earl Grey. Hot."),
             source_id: Some("claude_web".into()),
             source_url: Some("https://claude.ai/chat/conv-1701".into()),
             upstream_id: Some("upstream-1701".into()),
@@ -3462,7 +3461,7 @@ mod write_lock_tests {
     //! and the losers time out. No artificial sleeps — the contention is real,
     //! from the same code path production uses.
     use super::*;
-    use datalib_schema::datalib_nodes::{body_hash_blake3, DatalibNode};
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
@@ -3492,7 +3491,6 @@ mod write_lock_tests {
             sort_key: String::new(),
             place_uuid: None,
             preview: format!("body for {uuid}"),
-            body_hash_blake3: body_hash_blake3(&format!("body for {uuid}")),
             source_id: Some("test".into()),
             source_url: None,
             upstream_id: None,
