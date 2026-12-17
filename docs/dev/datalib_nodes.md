@@ -141,6 +141,12 @@ To add one, add the column and its index to the kind's table, and a
 `KindColumn` (`kind_columns.rs` in `unified_grid_and_search_index`), then
 the table column as in step 5 above.
 
+A search of that kind alone, grouped by the source and such columns (the
+Manage screen's counts of problems), reads the kind's table and none of
+the nodes' rows, so the kind's table holds a row for every node of the
+kind and for no other. Its `KindTable::counted_by` index holds the source
+and every such column; add a new column to it too.
+
 ## Column conventions
 
 The rules every provider follows. What one provider puts in a column is in

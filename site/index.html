@@ -49,10 +49,38 @@
         <a class="btn pale" href="https://github.com/imbue-ai/datalib"><svg class="gh" aria-hidden="true"><use href="#github"/></svg>Star on GitHub</a>
       </div>
         <p class="free">Free and completely open source, under the <a href="https://github.com/imbue-ai/datalib/blob/main/LICENSE">MIT license</a>.</p>
-      <figure class="shot">
-        <a href="search.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="search-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="search-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="search-dark.webp"><img src="search.webp" width="2400" height="1548" alt="Datalib showing a search for “Darcy”. The results include a photo, two contacts, a chapter of a novel, a WhatsApp message, a text message and a Google Drive document."></picture></a>
-        <figcaption class="note">One search across photos, contacts, notes, WhatsApp, texts and Drive. This is the <a href="https://github.com/imbue-ai/datalib/releases/latest/download/pride_and_prejudice_library.zip"><em>Pride and Prejudice</em> sample library</a>, as if Elizabeth Bennet had kept one.</figcaption>
-      </figure>
+      <!-- Four pictures, one shown at a time, picked with the radio buttons:
+           no script (README.md). site/screenshots.sh takes every picture. -->
+      <div class="shots" role="group" aria-label="Pictures of the app">
+        <input type="radio" name="shot" id="shot-1" checked>
+        <input type="radio" name="shot" id="shot-2">
+        <input type="radio" name="shot" id="shot-3">
+        <input type="radio" name="shot" id="shot-4">
+        <div class="pick">
+          <label for="shot-1">Search by name</label>
+          <label for="shot-2">Open a chat</label>
+          <label for="shot-3">Search by meaning</label>
+          <label for="shot-4">Map</label>
+        </div>
+        <div class="slides">
+          <figure class="shot shot-1">
+            <a href="search.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="search-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="search-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="search-dark.webp"><img src="search.webp" width="2400" height="1548" alt="Datalib showing a search for “Darcy”. The results include photos, contacts, a chapter of a novel, a WhatsApp message, a text message and a Google Drive document. The sidebar is open to the folders of Elizabeth Bennet’s letters and photos."></picture></a>
+            <figcaption class="note">One search across photos, contacts, notes, WhatsApp, texts and Drive. This is the <a href="https://github.com/imbue-ai/datalib/releases/latest/download/pride_and_prejudice_library.zip"><em>Pride and Prejudice</em> sample library</a>, as if Elizabeth Bennet had kept one.</figcaption>
+          </figure>
+          <figure class="shot shot-2">
+            <a href="chat.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="chat-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="chat-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="chat-dark.webp"><img src="chat.webp" width="2400" height="1548" loading="lazy" alt="Datalib showing a search for “Netherfield Park” with its first result, a WhatsApp message, open beside the list: the Bennet family’s group chat from its first message, with Mrs. Bennet’s photo of a carriage. The sidebar is open to Data, WhatsApp, Longbourn."></picture></a>
+            <figcaption class="note">Open a result to read the whole conversation it came from: here the family’s WhatsApp chat, photos and all.</figcaption>
+          </figure>
+          <figure class="shot shot-3">
+            <a href="meaning.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="meaning-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="meaning-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="meaning-dark.webp"><img src="meaning.webp" width="2400" height="1548" loading="lazy" alt="Datalib showing a search for “emotionally intense moments with Darcy”. The results include Mr. Darcy’s letter, a text message, a WhatsApp message and three photographs: Mr. Darcy laughing, his first proposal and the inn at Lambton. The sidebar is open to Pemberley, a folder of links Elizabeth Bennet keeps."></picture></a>
+            <figcaption class="note">A search by meaning finds what you describe, not only the words you type: letters, messages and photographs of the scenes.</figcaption>
+          </figure>
+          <figure class="shot shot-4">
+            <a href="map.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="map-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="map-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="map-dark.webp"><img src="map.webp" width="2400" height="1548" loading="lazy" alt="Datalib showing the search for “Darcy” beside a map of England, with its results counted where they happened: Derbyshire, Hertfordshire, Kent and Brighton."></picture></a>
+            <figcaption class="note">Any search can be drawn on a map: the photos, chapters and messages that say where they happened.</figcaption>
+          </figure>
+        </div>
+      </div>
     </div>
   </section>
 

@@ -522,7 +522,8 @@ pub fn listing_sql(q: &ParsedQuery, sort: &[Sort], within: &[Within]) -> (String
     )
 }
 
-/// What `group_counts` runs, with its parameters.
+/// What `group_counts` runs, with its parameters, where the kind's own
+/// table cannot answer ([`crate::kind_columns::groups_off_the_kinds_table`]).
 pub fn groups_sql(
     q: &ParsedQuery,
     by: &[RowValue<DatalibNodeColumn>],
@@ -963,20 +964,38 @@ impl At {
             .map_err(|e| RepoError::Internal(format!("read the stamp of {uuid}: {e}")))
     }
 
-    /// Runs [`groups_sql`]: at most [`MAX_GROUPS`] groups, and whether there
-    /// were more.
+    /// Runs [`groups_sql`], or the same search off the kind's own table:
+    /// at most [`MAX_GROUPS`] groups, and whether there were more.
     async fn group_keys(
         &mut self,
         q: &ParsedQuery,
         by: &[RowValue<DatalibNodeColumn>],
         among: Option<&[String]>,
     ) -> Result<(Vec<GroupKey>, bool), RepoError> {
-        let (sql, params) = groups_sql(q, by, among);
-        let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.list_group_keys"),
-            sql,
-        );
-        // Audited: as `listed`.
+        let off_the_kinds_table = among
+            .is_none()
+            .then(|| crate::kind_columns::groups_off_the_kinds_table(q, by))
+            .flatten();
+        let (sql, params) = match off_the_kinds_table {
+            Some((sql, params)) => (
+                Sql::dynamic(
+                    sql_id!("unified_grid_and_search_index.list_group_keys_of_kind"),
+                    sql,
+                ),
+                params,
+            ),
+            None => {
+                let (sql, params) = groups_sql(q, by, among);
+                (
+                    Sql::dynamic(
+                        sql_id!("unified_grid_and_search_index.list_group_keys"),
+                        sql,
+                    ),
+                    params,
+                )
+            }
+        };
+        // Audited: as `listed`; a kind's table and columns are `&'static str`.
         let mut query = sql.query();
         for p in &params {
             query = query.bind(p);
@@ -1371,7 +1390,7 @@ impl IndexRepo for DoltRepo {
         let q = at.read_at(q).await?;
         let (keys, truncated) = at.group_keys(&q, by, among).await?;
         let sample_uuids: Vec<String> = keys.iter().map(|(_, _, uuid)| uuid.clone()).collect();
-        // In the same snapshot as the counts, so every group's newest row
+        // In the same snapshot as the counts, so every group's sample
         // is there and the samples line up with the groups one for one.
         let samples = rows_in(&mut at, &sample_uuids).await?;
         Ok(grouping(keys, samples, truncated, at.commit))

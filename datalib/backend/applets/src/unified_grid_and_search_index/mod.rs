@@ -720,7 +720,8 @@ pub struct GroupOut {
     /// back.
     pub values: Vec<Option<String>>,
     pub count: u64,
-    /// The group's newest row, which its labels are read from.
+    /// One of the group's rows, which its labels are read from: its
+    /// newest, but in a count of problems by what only a problem has.
     pub sample: SearchRow,
 }
 

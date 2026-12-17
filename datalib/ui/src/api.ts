@@ -861,7 +861,8 @@ export async function fetchSearch(
 }
 
 /// One group of a table's rows: its value in each grouped column, how
-/// many rows it holds, and its newest row, which its labels are read from.
+/// many rows it holds, and one of its rows, which its labels are read from
+/// (its newest, but in a count of problems by what only a problem has).
 export type RowGroup<Row> = { values: (string | null)[]; count: number; sample: Row };
 
 export type GroupsResponse = {

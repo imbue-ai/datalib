@@ -148,6 +148,38 @@ accepted in the lane, and Mr. Darcy laughing at Pemberley.
 
 The chosen draw's seed is in `images.toml`.
 
+## Places, in every weather
+
+*Added 2026-12-17.* Of 29 scenes, only Pemberley from the rise and the
+house had no one in them, and the pictures looked alike: every scene
+came out in the same warm, earthy grade, the one `style` asks for. Fourteen
+places were added with no one in them, across the seasons, the weather
+and the hours: mist at dawn, a November of rain, Christmas snow, Kentish
+blossom, bluebells, rain on a lake, a June thunderstorm, Kenilworth at
+dusk, a heron at Matlock, the Peak's heather at sunset, Pemberley's deer,
+its library, Lambton by moonlight and a sunset from Oakham Mount.
+
+- **They name `look = "place"`**: the same phone and period film as
+  `style`, with "a warm earthy palette" taken out and the colours tied
+  to the hour, the season and the weather. It kept the look and ended the
+  sameness.
+- **A thing named in the look turns up in every picture.** The first
+  draft listed "buildings, fences, carts, tack, books, candles" as things
+  to keep true to the period. Of the 39 draws whose prompt named no cart,
+  21 had a farm cart in them, in a bluebell wood and on the top of the
+  Peak among them. "Whatever people
+  have made is exact to the Regency period" names nothing.
+- **Filming locations, by description.** Some prompts describe places the
+  adaptations used: Stourhead's temple and bridge (the 2005 proposal in
+  the rain) for the lake at Rosings, Chatsworth's bridge and deer park
+  for Pemberley's, its library for Pemberley's, and Stanage Edge (the 2005
+  film's rock) for the Peak. The model was given words, never a
+  photograph. Kenilworth and Matlock are on Elizabeth's tour in the novel.
+- **Where each was taken.** Each photograph's `spot`, `lat` and `lon` put
+  it where it was taken: the real Kenilworth, High Tor and Stanage Edge,
+  Chatsworth's bridge for Pemberley's, and spots by the story's own
+  Longbourn, Hunsford and Rosings.
+
 ## Drawing again from the record
 
 The chosen pictures were tried in a scratch script and filed into

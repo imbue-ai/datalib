@@ -17,6 +17,19 @@ meadows and working farms. Everything in frame is exact to the Regency
 period: costume, hair, rooms, carriages, candles. No modern object, no text,
 no watermark. The people are the ones in the reference portraits."""
 
+# Looks a picture may name with `look = "<name>"` in place of `style`.
+[look]
+# A place with no one in it. The same phone and period film as `style`,
+# but its colours follow the hour, the season and the weather.
+place = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark."""
+
 [[image]]
 id = "netherfield_let"
 prompt = """Netherfield Park, a handsome pale-stone Georgian country house in
@@ -290,3 +303,154 @@ and she is laughing up at him in delight. Their hats are off and their hair
 blown about. Neither looks toward the camera. White trees and the stone
 house far off across the ice. Only these two people."""
 people = ["elizabeth", "darcy"]
+
+# Places with no one in them, in every season and weather. Several were
+# drawn with filming locations of the novel's adaptations in mind.
+
+[[image]]
+id = "longbourn_mist"
+seed = 1811
+look = "place"
+prompt = """The meadow below an old Hertfordshire manor house at sunrise in early
+October: a low white mist lying over the grass, an old hawthorn hedge whose
+cobwebs are beaded with dew, a few sheep half-lost in the mist, a line of
+elms, and the sun a pale disc just clearing them. Cold blue shadows and the
+first thin gold light."""
+
+[[image]]
+id = "rainy_window"
+seed = 1811
+look = "place"
+width = 1024
+height = 1536
+prompt = """Indoors, a Regency morning room on a dark November afternoon of heavy
+rain: rain running down the small panes of a tall sash window, the garden a
+grey blur beyond. On the cushioned window seat a tabby cat asleep, curled
+nose to tail; beside it a work basket spilling ribbons and two half-made
+pink shoe-roses. One candle lit early on the sill. Grey daylight and a
+little candlelight."""
+
+[[image]]
+id = "christmas_snow"
+seed = 1811
+look = "place"
+prompt = """The walled garden of a Hertfordshire manor house on Christmas morning
+under fresh deep snow, more still falling softly: a holly bush heavy with red
+berries, a robin perched on the handle of a garden spade left in the snow,
+an old red-brick wall with a wooden door, the house's windows lit yellow
+behind. Blue-grey winter light, the snow untouched but for a cat's
+footprints."""
+
+[[image]]
+id = "kent_blossom"
+seed = 1811
+look = "place"
+prompt = """An old Kentish cherry orchard in full white blossom in mid-April:
+gnarled trees in long rows, petals drifting onto the grass, ewes and newborn
+lambs grazing beneath the trees, one lamb leaping. A wooden hurdle fence in
+front, the North Downs a soft blue line beyond. Bright fresh spring sunshine
+with a few small white clouds, clean greens and whites."""
+
+[[image]]
+id = "bluebell_wood"
+seed = 1811
+look = "place"
+prompt = """A beech wood in a great Kentish park in late April, early morning: the
+ground a haze of bluebells as far as can be seen, smooth grey beech trunks,
+the new leaves an almost luminous pale green, sunlight slanting in long
+shafts through a little mist, a cock pheasant stepping across the path.
+Cool blues and fresh greens."""
+
+[[image]]
+id = "rosings_lake_rain"
+seed = 1812
+look = "place"
+prompt = """A Palladian landscape park in heavy April rain: across a dark lake
+dimpled all over by rain stands a classical domed temple with white columns,
+a stone bridge of five arches in the middle distance, wet beeches and dark
+rhododendrons along the shore, low grey cloud on the hills. A pair of swans
+on the water. Everything grey-green, dripping and soft."""
+
+[[image]]
+id = "summer_storm"
+seed = 1811
+look = "place"
+prompt = """A summer thunderstorm coming over Hertfordshire hay meadows on a June
+evening: towering dark slate-grey clouds filling the sky, a shaft of low sun
+lighting the haycocks and a line of elms a brilliant gold against the storm,
+swallows flying low over the grass, a farm cart left by a field gate, the
+first big raindrops. Dramatic contrast of gold light and blue-black sky."""
+
+[[image]]
+id = "kenilworth_dusk"
+seed = 1812
+look = "place"
+prompt = """The red sandstone ruins of Kenilworth Castle in Warwickshire at dusk
+in July, seen across a meadow: the roofless great hall with its tall empty
+traceried windows and the broken keep against a lavender and apricot sky,
+ivy on the walls, rooks wheeling over the towers, red cattle grazing in the
+long grass of the meadow below. Soft fading light."""
+
+[[image]]
+id = "matlock_heron"
+seed = 1812
+look = "place"
+prompt = """The gorge at Matlock Bath in Derbyshire on a July morning: the River
+Derwent running clear and quick over brown stones, mist lifting off the
+water, the sheer grey limestone cliff of High Tor rising above steep hanging
+woods, and a grey heron standing quite still in the shallows in the
+foreground. Cool morning light, greens, greys and silver."""
+
+[[image]]
+id = "peak_heather"
+seed = 1812
+look = "place"
+prompt = """Stanage Edge in the Peak of Derbyshire at sunset in August: a long
+dark gritstone crag running away along the top of the hill, great rounded
+boulders below it, the moor all purple with flowering heather, a few
+blackface sheep among the rocks, and the whole valley beyond in gold haze
+under a sky of apricot, rose and pale blue."""
+
+[[image]]
+id = "pemberley_deer"
+seed = 1812
+look = "place"
+prompt = """Fallow deer grazing in a great Derbyshire deer park on an August
+evening: a buck with broad palmate antlers in the foreground lifting his
+head, does and dappled fawns beyond, an old stone bridge of three arches over
+a river, and far off a great golden-stone house with many windows catching
+the last sun, wooded hills behind. Long shadows, warm low light and a little
+evening mist on the river."""
+
+[[image]]
+id = "pemberley_library"
+seed = 1812
+look = "place"
+prompt = """Indoors, the library of a great Derbyshire country house in the late
+afternoon: tall mahogany shelves of leather-bound books with gilt spines, a
+gallery with a brass rail running round the room, sunlight from tall windows
+falling in long bright bars across a faded Turkey carpet, a big shaggy grey
+deerhound asleep in front of the cold marble fireplace, a library globe and
+a reading stand with a book left open. Dust motes in the light; deep browns,
+reds and gold."""
+
+[[image]]
+id = "lambton_moonlight"
+seed = 1812
+look = "place"
+prompt = """A small Derbyshire stone village late at night by the light of a full
+moon: a steep street of grey stone cottages with one or two windows still lit
+by candles, the inn's painted sign hanging over its door, a church spire
+against a deep blue sky with stars, a cat sitting on a dry-stone wall in
+the foreground. Cool blue and silver moonlight and small warm points of
+candlelight, as a phone sees at night."""
+
+[[image]]
+id = "oakham_sunset"
+seed = 1812
+look = "place"
+prompt = """The view from the top of a low wooded hill in Hertfordshire at sunset
+in October: stubble fields and hedgerows falling away below, a square church
+tower and the roofs of a village among trees, smoke rising from chimneys,
+and a sky of flaming orange and rose with long violet clouds; rooks flying
+home in a loose line across it. Rich deep sunset colour."""

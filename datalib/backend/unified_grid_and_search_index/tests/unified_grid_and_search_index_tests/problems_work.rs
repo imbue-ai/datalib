@@ -234,12 +234,14 @@ async fn counting_and_listing_problems_walks_the_problems_alone() {
     let before = opened(&lib.stores);
     let total = 2 * ELSEWHERE + 1;
     let q = parse_query("kind:Problem muted:no").with_muted(&[]);
-    // Each problem is found, looked up in its own table once a column,
-    // and sampled.
-    let whole = Budget::rows_scanned(5 * total as u64)
+    // Each problem is walked once, in its own table's index, and no node's
+    // row is read for it (#2315); the first read checks the index's shape,
+    // some 120 rows, and the samples are two.
+    let counted = Budget::rows_scanned(total as u64 + 150)
         .runs(LISTED, 0)
-        .runs(COPIED, 0);
-    let (groups, _) = whole
+        .runs(COPIED, 0)
+        .runs("unified_grid_and_search_index.list_group_keys", 0);
+    let (groups, _) = counted
         .check(
             "the counts by source, step and severity",
             lib.repo.group_counts(
@@ -276,6 +278,9 @@ async fn counting_and_listing_problems_walks_the_problems_alone() {
     );
 
     let one = parse_query("kind:Problem source:defiant muted:no").with_muted(&[]);
+    let whole = Budget::rows_scanned(5 * total as u64)
+        .runs(LISTED, 0)
+        .runs(COPIED, 0);
     let (listing, _) = whole
         .check(
             "one source's problems",

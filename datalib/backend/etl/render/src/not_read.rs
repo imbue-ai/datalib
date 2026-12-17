@@ -66,6 +66,20 @@ pub fn tables_not_read_row(source_id: &str, tables: &[(String, i64)]) -> Option<
         0 => String::new(),
         n => format!(" and {n} more"),
     };
+    let (rows, them) = match rows {
+        1 => (
+            "1 row".to_string(),
+            "is stored, but no page shows it and search cannot find it",
+        ),
+        n => (
+            format!("{n} rows"),
+            "are stored, but no page shows them and search cannot find them",
+        ),
+    };
+    let in_tables = match tables.len() {
+        1 => "1 table".to_string(),
+        n => format!("{n} tables"),
+    };
     Some(ProblemRow::new(
         source_id,
         Stage::Render,
@@ -75,12 +89,15 @@ pub fn tables_not_read_row(source_id: &str, tables: &[(String, i64)]) -> Option<
         Problem::explained(
             Reason::DeliberateLoss,
             None,
-            &format!(
-                "Stored and not searchable, {rows} rows in table(s): {}{more}",
-                names.join(", "),
-            ),
+            &format!("{rows} in {in_tables} {them}: {}{more}", names.join(", ")),
         ),
     ))
+}
+
+/// Whether `row` is the one [`tables_not_read_row`] makes, whose explanation
+/// is its whole title: nothing of it was trimmed, it is stored whole.
+pub fn is_its_row(row: &ProblemRow) -> bool {
+    row.scope_key.strip_suffix(":all") == Some(SCOPE)
 }
 
 #[cfg(test)]
@@ -114,8 +131,10 @@ mod tests {
         assert_eq!(row.severity, Severity::Warning);
         assert_eq!(
             row.sample,
-            "Stored and not searchable, 2 rows in table(s): education"
+            "2 rows in 1 table are stored, but no page shows them and search cannot find them: \
+             education"
         );
+        assert!(is_its_row(&row));
         assert!(tables_not_read_row("li", &[]).is_none());
         pool.close().await;
     }
