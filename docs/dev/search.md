@@ -105,7 +105,18 @@ some twenty rows.
    few milliseconds to pass, where reading them back out one row at a time
    costs far more.
 7. **A page is quoted** (`quote`): only the rows a page shows have their
-   text read.
+   text read, and each reads only the pieces it needs. What a row is
+   quoted from is what matched:
+   - **found by words**, that row's text, from the first line holding one
+     of them;
+   - **found by meaning**, the chunk that was nearest
+     (`search_index::Passage`), from where it holds the most of the
+     query's words, or from its top when it holds none. The chunk's bytes
+     count into the text drawn for the index, so the render store draws the
+     pieces up to the chunk again and gives back its words without the
+     marks (`IndexedMarkdownStore::passages`);
+   - **found by a picture**, or moved by the terms to another row, as by
+     words.
 
 A part that fails costs that part and says so. The list and what the terms
 keep are cached under the query and the grid index's commit, so the next

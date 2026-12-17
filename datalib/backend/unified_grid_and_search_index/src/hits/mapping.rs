@@ -3,7 +3,8 @@
 //! can be landed, to sort or group by. What the landed item says is read
 //! by the caller for the hits a page shows, and cut by [`Quoter`].
 
-use datalib_search_index::Kept;
+use datalib_schema::datalib_nodes::PREVIEW_CHARS;
+use datalib_search_index::{HeldPassage, Kept};
 
 /// One document a ranking found: by its words or by its meaning.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,6 +17,9 @@ pub struct SearchHit {
     /// Which of the words ranking's queries found it; `None` for a hit by
     /// meaning.
     pub words: Option<WordsTier>,
+    /// The chunk a hit by meaning is, which is what it is quoted from;
+    /// `None` for a hit by words, or at a picture.
+    pub passage: Option<HeldPassage>,
 }
 
 /// Which query of a words search found a document, best first: its
@@ -31,18 +35,28 @@ pub enum WordsTier {
     Page,
 }
 
-/// Where a hit landed, by uuid: the row, and the item whose text to quote.
+/// Where a hit landed, by uuid: the row, and the text to quote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Landed {
     pub row: String,
-    pub quote: String,
+    pub quote: Quote,
+}
+
+/// The text a hit is quoted from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Quote {
+    /// All that an item says, by its uuid.
+    Item(String),
+    /// The chunk whose meaning matched.
+    Passage(HeldPassage),
 }
 
 /// The row `hit` on `document` lands on, of those the search's filters
 /// keep of it (all when `None`): the item it names, else the document's
 /// own row, else the first message kept, by uuid, which is the order they
 /// were said in. A search for documents (`documents_only`) lands on the
-/// document's own row and quotes the item that matched.
+/// document's own row and quotes the item that matched. A hit by meaning
+/// is quoted from its chunk, unless the filters moved it to another row.
 pub fn land(document: &str, hit: &SearchHit, kept: Option<&Kept>, documents_only: bool) -> Landed {
     let keeps = |row: &str| match kept {
         None => true,
@@ -58,11 +72,22 @@ pub fn land(document: &str, hit: &SearchHit, kept: Option<&Kept>, documents_only
             Some(Kept::Whole) | None => None,
         })
         .unwrap_or(document);
-    let quote = item.filter(|_| documents_only).unwrap_or(row);
+    let quote = match &hit.passage {
+        Some(passage) if quotes_its_chunk(item, row, documents_only) => {
+            Quote::Passage(passage.clone())
+        }
+        _ => Quote::Item(item.filter(|_| documents_only).unwrap_or(row).to_string()),
+    };
     Landed {
         row: row.to_string(),
-        quote: quote.to_string(),
+        quote,
     }
+}
+
+/// Whether a hit by meaning shown at `row` is quoted from its chunk: not
+/// where the search's filters moved it off the `item` it matched.
+fn quotes_its_chunk(item: Option<&str>, row: &str, documents_only: bool) -> bool {
+    documents_only || item.is_none_or(|item| item == row)
 }
 
 /// A search's words as hits are placed by: lowercased runs of letters and
@@ -120,6 +145,75 @@ impl Quoter {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// `text`, what the chunk that matched by meaning says, from where a
+    /// row's length of it holds the most of the search's words: the first
+    /// such place, opening on the last sentence that keeps them all, or the
+    /// last line where no sentence does. All of it where it is short, or
+    /// holds none of them: its meaning matched and not its words.
+    pub fn quote_passage<'t>(&self, text: &'t str) -> &'t str {
+        let shown = |from: usize| {
+            let past = text[from..].char_indices().nth(PREVIEW_CHARS);
+            past.map_or(text.len(), |(at, _)| from + at)
+        };
+        if shown(0) == text.len() {
+            return text;
+        }
+        let held = |from: usize, to: usize| {
+            let words = text[from..to].to_lowercase();
+            self.terms.iter().filter(|t| holds(&words, t)).count()
+        };
+        let starts = starts(text);
+        let Some((most, std::cmp::Reverse(first))) = starts
+            .iter()
+            .map(|&(from, _)| (held(from, shown(from)), std::cmp::Reverse(from)))
+            .max()
+            .filter(|(most, _)| *most > 0)
+        else {
+            return text;
+        };
+        let to = shown(first);
+        let from = starts
+            .iter()
+            .filter(|(from, _)| (first..to).contains(from) && held(*from, to) == most)
+            .max_by_key(|(from, sentence)| (*sentence, *from))
+            .map_or(first, |(from, _)| *from);
+        &text[from..]
+    }
+}
+
+/// Where a quote of `text` may start, and whether a sentence does there:
+/// its top, each line, and each sentence inside one.
+fn starts(text: &str) -> Vec<(usize, bool)> {
+    let mut out = Vec::new();
+    // Whether a sentence has ended since the last word.
+    let mut ended = true;
+    let mut spaced = true;
+    let mut lined = true;
+    let mut word = 0;
+    for (at, c) in text.char_indices() {
+        if c.is_whitespace() {
+            // A blank line ends a sentence that has no full stop.
+            ended |= c == '\n' && lined;
+            lined |= c == '\n';
+            spaced = true;
+            continue;
+        }
+        if lined || (spaced && ended) {
+            out.push((at, ended));
+        }
+        if spaced {
+            word = at;
+        }
+        // A title's full stop ("Mrs.") ends nothing.
+        let title = |w: &str| w.starts_with(char::is_uppercase) && w.chars().count() <= 3;
+        // A closing quote or bracket after the full stop keeps it ended.
+        ended = (c == '.' && !title(&text[word..at]))
+            || matches!(c, '!' | '?' | '…')
+            || (ended && !spaced && matches!(c, '"' | '\'' | '”' | '’' | ')' | ']'));
+        (spaced, lined) = (false, false);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -136,8 +230,12 @@ mod tests {
             score: 1.0,
             item: item.map(String::from),
             words: None,
+            passage: None,
         };
         let Landed { row, quote } = land(CHAT, &hit, kept, documents_only);
+        let Quote::Item(quote) = quote else {
+            panic!("a hit by words is quoted from an item: {quote:?}")
+        };
         (row, quote)
     }
 
@@ -196,5 +294,30 @@ mod tests {
             Quoter::new("tea").quote(said),
             "## Assistant\nsecond message text"
         );
+    }
+
+    /// A hit by meaning is quoted from its chunk where it is shown at the
+    /// message it names, or at its document; one the search's filters moved
+    /// to another message is quoted from that one.
+    #[test]
+    fn a_hit_by_meaning_is_quoted_from_its_chunk_where_it_lands() {
+        assert!(quotes_its_chunk(Some(SECOND), SECOND, false));
+        assert!(quotes_its_chunk(Some(SECOND), CHAT, true));
+        assert!(quotes_its_chunk(None, CHAT, false));
+        assert!(!quotes_its_chunk(Some(SECOND), FIRST, false));
+    }
+
+    /// A passage is quoted from where a row's length of it holds the most
+    /// of the search's words, whole sentences where it can, and from its
+    /// top where it holds none.
+    #[test]
+    fn a_passage_is_quoted_where_it_holds_the_most_words() {
+        let dull = "Nothing happened on deck twelve with Mr. Barclay all day. ".repeat(6);
+        let best = "Then Mr. Worf raged at the\nRomulans. It ended well.";
+        let text = format!("Worf slept.\n\n{dull}{best}");
+        let quote = |typed: &str| Quoter::new(typed).quote_passage(&text).to_string();
+        assert_eq!(quote("Worf raging at Romulans"), best);
+        assert_eq!(quote("sleep"), text, "no word of it is there");
+        assert_eq!(quote("worf"), text);
     }
 }

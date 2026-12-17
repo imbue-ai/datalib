@@ -149,7 +149,7 @@ SEARCHES = [
                 "One word from me",
                 "Mr. Darcy, learning to be laughed at",
             ],
-            "letters": ["which were last night so disgusting to you"],
+            "letters": ["I write without any intention of paining you"],
             "novel": ["Chapter 34", "Chapter 58"],
         },
     ),
