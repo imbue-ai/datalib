@@ -258,16 +258,46 @@ class Region(unittest.TestCase):
         "region": REGION,
     }
 
-    def land(self, snippet, uuid="m2"):
-        body = (
-            '<div data-section-uuid="m1"><p>Engineering log</p></div>'
-            f'<div data-section-uuid="m2"><p>{self.BEFORE}</p>'
-            f"<p>{self.REGION}</p><p>{self.AFTER}</p></div>"
+    def land(self, snippet, uuid="m2", target=None):
+        pieces = [
+            {"uuid": "m1", "class": "msg", "md": "Engineering log\n\n"},
+            {
+                "uuid": "m2",
+                "class": "msg",
+                "md": f"{self.BEFORE}\n\n{self.REGION}\n\n{self.AFTER}\n\n",
+            },
+        ]
+        pages = Pages(lambda _path: {"pieces": pieces})
+        found = landing(
+            target or self.TARGET, {"uuid": uuid, "snippet": snippet}, pages
         )
-        pages = Pages(lambda _path: {"body": body})
-        found = landing(self.TARGET, {"uuid": uuid, "snippet": snippet}, pages)
         assert found is not None
         return found
+
+    def test_a_node_drawn_in_no_box_holds_its_own_text(self):
+        """A Google Doc's text after a comment thread is a `Part` the page
+        draws in no box; the passage in it is the Part's, not the thread's."""
+        pieces = [
+            {"uuid": "doc", "md": "# Away team report\n\n"},
+            {"uuid": "h1", "class": "msg", "md": "## Away team\n\nPhaser on stun.\n\n"},
+            {
+                "fold": "comment-thread",
+                "summary": "1 comment",
+                "pieces": [
+                    {"uuid": "c1", "class": "msg", "md": "Set phasers to kill."}
+                ],
+            },
+            {"uuid": "p1", "md": f"{self.REGION}\n\n{self.AFTER}\n\n"},
+        ]
+        pages = Pages(lambda _path: {"pieces": pieces})
+        target = {**self.TARGET, "uuid": "p1", "document_uuid": "doc"}
+        found = landing(target, {"uuid": "p1", "snippet": self.REGION[:60]}, pages)
+        assert found is not None
+        self.assertEqual((found["section"], found["off"]), (True, 0))
+        self.assertEqual((found["on_region"], found["region_chars"]), (True, 0))
+        beside = landing(target, {"uuid": "c1", "snippet": "Set phasers"}, pages)
+        assert beside is not None
+        self.assertEqual((beside["section"], beside["off"]), (False, 1))
 
     def test_a_quote_of_the_passage_is_on_it(self):
         found = self.land("…" + self.REGION[4:60] + "…")

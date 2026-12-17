@@ -22,9 +22,11 @@ itself, for one message of a chat too long for the chat to be an answer. For
 a target that is one message of a page, the report also says where the first
 hit on that page lands, read from the row's `link`: on the message, how many
 messages off, and whether the snippet shown came from it. A target may add
-"region", a passage copied from its page, for a page that is one long section
-(a Notion page of weekly notes) or for one long message (an email, an LLM's
-answer): the report then says whether the words shown came from within about
+"region", a passage copied from its page, for a long section of a page (a
+heading's part of a Notion page or a Google Doc) or one long message (an
+email, an LLM's answer); its "uuid" is then the node whose text holds the
+passage, the page itself only when the page has no headings. The report
+then says whether the words shown came from within about
 a screen of that passage and how far off they were, and, closer, whether the
 quote itself overlaps the passage and how many characters lie between them.
 A target's "at", where it sits in its page from 0 to 1, splits the scores by
@@ -154,7 +156,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -532,7 +534,6 @@ def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
     return None
 
 
-SECTION_RE = re.compile(r'data-section-uuid="([^"]+)"')
 WORD_RE = re.compile(r"[a-z0-9]{4,}")
 
 
@@ -544,8 +545,12 @@ def plain(html_text: str) -> str:
 
 
 class Pages:
-    """Each target page's sections in order, each section's text, and the
-    whole page's text, read once from the applet's `/chat/<page>`."""
+    """Each target page's nodes in order, the text each node's pieces say,
+    and the whole page's text, read once from the applet's
+    `/chat/<page>?pieces=true`. A piece names the node it is the body of,
+    as the document view draws it, so a node holds its own text even where
+    the page draws it in no box: a Google Doc's text after a comment
+    thread is its `Part`'s, not the thread's."""
 
     def __init__(self, get: Callable[[str], Any]):
         self.get = get
@@ -554,17 +559,30 @@ class Pages:
     def of(self, page: str) -> tuple[list[str], dict[str, str], str]:
         if page not in self.read:
             try:
-                body = self.get(f"/chat/{urllib.parse.quote(page)}").get("body", "")
+                answer = self.get(f"/chat/{urllib.parse.quote(page)}?pieces=true")
             except (OSError, ValueError):
-                body = ""
-            marks = list(SECTION_RE.finditer(body))
-            order = [m.group(1) for m in marks]
-            text = {
-                m.group(1): plain(body[m.end() : nxt.start() if nxt else len(body)])
-                for m, nxt in zip(marks, [*marks[1:], None])
-            }
-            self.read[page] = (order, text, plain(body))
+                answer = {}
+            said: dict[str, list[str]] = {}
+            everything: list[str] = []
+            for uuid, md in pieces_of(answer.get("pieces") or []):
+                words = plain(md)
+                everything.append(words)
+                if uuid:
+                    said.setdefault(uuid, []).append(words)
+            text = {uuid: " ".join(parts) for uuid, parts in said.items()}
+            self.read[page] = (list(said), text, " ".join(everything))
         return self.read[page]
+
+
+def pieces_of(nodes: list[dict[str, Any]]) -> Iterator[tuple[str | None, str]]:
+    """A page's pieces in order, each as the node it is the body of and its
+    markdown; a fold's summary is a piece of no node."""
+    for node in nodes:
+        if "fold" in node:
+            yield None, node.get("summary", "")
+            yield from pieces_of(node["pieces"])
+        else:
+            yield node.get("uuid"), node.get("md", "")
 
 
 # How far either side of a target passage the words shown may come from and
