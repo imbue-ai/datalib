@@ -22,7 +22,8 @@ fails when the page links to a file in this repo that is gone.
   stacks in `style.css` are the fallbacks that page names. Studio's page has
   no dark theme; this one does, and follows the visitor's system setting.
 - **No scripts, and nothing loaded from another site.** The page says so in
-  its footer, and its `Content-Security-Policy` holds it to that.
+  its footer, and its `Content-Security-Policy` holds it to that. The demo's
+  page, `try/`, is the one exception (below).
 - **Every claim has a source.** A statement about an outage links to the
   provider's own report, and says no more about the cause than it does.
   Microsoft 365's reports need an admin's sign-in, so that one links to
@@ -31,6 +32,32 @@ fails when the page links to a file in this repo that is gone.
 - **The New Year's parts are marked** with a `New year 2027` comment: the
   strip at the top and the checklist under "Get it". Delete both once
   January is over.
+
+## The demo's page, `try/`
+
+`try/index.html` is where a person starts the demo: the *Pride and
+Prejudice* library served read-only
+([`read_only_library.md`](../docs/dev/plans/read_only_library.md)). It is
+the one page here that runs a script, `try/consent.js`, which counts visits
+the way imbue.com does:
+
+- **Imbue's Google Tag Manager container** (`GTM-W6KPP2NL`), loaded with
+  Google's consent mode set to deny every kind of storage until the
+  visitor presses "Accept all" in the banner. The choice is kept in
+  `localStorage` under `consent`, as imbue.com keeps it, and "Manage privacy
+  choices" in the footer shows the banner again. Google Analytics still
+  sends a page view without cookies before a choice is made.
+- **Its `Content-Security-Policy` lets the page reach Tag Manager and Google
+  Analytics, and nothing else.** The container also loads Reddit's, X's and
+  LinkedIn's ad pixels and Google Ads' conversion calls, before any choice
+  (seen on imbue.com too). The policy refuses them, and the footer says the
+  page loads no other tracker, so keep it that way.
+- **The build fails while the page still links to `DEMO_URL`**: put the
+  demo's address there once it is served, since a merge to `main` publishes
+  the page.
+
+The main page does not link to `try/` until the demo is served. The demo
+itself, the app, runs no tracking.
 
 ## The pictures of the app
 
