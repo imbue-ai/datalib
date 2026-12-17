@@ -1,4 +1,4 @@
-//! `DATALIB_READ_ONLY=1`: a library served to people who may only read it,
+//! `datalib-http --read-only`: a library served to people who may only read it,
 //! such as a demo on the web (`docs/dev/plans/read_only_library.md`). The
 //! server answers only the routes [`READS`] lists, and the gateway starts
 //! only an applet that says it answers nothing but its own reads.
@@ -16,13 +16,6 @@ pub enum ReadOnly {
 }
 
 impl ReadOnly {
-    pub fn from_env() -> anyhow::Result<Self> {
-        match datalib_env::read_only().map_err(anyhow::Error::msg)? {
-            true => Ok(Self::On),
-            false => Ok(Self::Off),
-        }
-    }
-
     pub fn is_on(self) -> bool {
         self == Self::On
     }

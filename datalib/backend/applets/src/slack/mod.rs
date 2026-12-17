@@ -305,7 +305,11 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
 
 // Serve mode
 
-pub fn serve(socket: std::path::PathBuf, params: &serde_json::Value) -> Result<()> {
+pub fn serve(
+    socket: std::path::PathBuf,
+    params: &serde_json::Value,
+    read_only: bool,
+) -> Result<()> {
     let tree = str_param(params, "tree")
         .context("params.tree is required: which render_markdown tree this instance reads")?;
     let workspace = str_param(params, "workspace")
@@ -317,7 +321,7 @@ pub fn serve(socket: std::path::PathBuf, params: &serde_json::Value) -> Result<(
 
     let listener = std::os::unix::net::UnixListener::bind(&socket)
         .with_context(|| format!("listen on {}", socket.display()))?;
-    let gate = crate::gate::Gate::from_env({
+    let gate = crate::gate::Gate::from_env(read_only, {
         use crate::route_list::Verb::Get;
         vec![(Get, "/channels"), (Get, "/channel"), (Get, "/health")]
     })?;

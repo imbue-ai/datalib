@@ -84,7 +84,7 @@ fn blake3_hex(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-pub fn serve(socket: PathBuf) -> Result<()> {
+pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -99,7 +99,7 @@ pub fn serve(socket: PathBuf) -> Result<()> {
         .context("build tokio runtime")?;
     rt.block_on(async move {
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env({
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, {
             use crate::route_list::Verb::Get;
             vec![
                 (Get, "/photos"),

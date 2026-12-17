@@ -806,7 +806,7 @@ impl Supervisor {
             .map_err(|e| format!("applet {:?}: make its socket's directory: {e}", entry.id))?;
         let socket = socket_dir.path().join("s");
         if self.read_only.is_on() {
-            cmd.env(datalib_env::DATALIB_READ_ONLY, "1");
+            cmd.arg(format!("--{}", datalib_env::APPLET_READ_ONLY_FLAG));
         }
         cmd.arg("--socket")
             .arg(&socket)
@@ -951,15 +951,15 @@ impl Supervisor {
                 };
                 let why = match outcome {
                     Ok(Some(Ready::Listening)) => format!(
-                        "the library is served read-only ({}=1), and it printed \
-                         `{APPLET_READY_LINE}` without `{READ_ONLY_WORD}`: it did not say \
-                         it answers only reads (docs/dev/applets.md)",
-                        datalib_env::DATALIB_READ_ONLY
+                        "the library is served read-only, and the applet, started with \
+                         `--{flag}`, printed `{APPLET_READY_LINE}` without `{READ_ONLY_WORD}`: \
+                         it did not say it answers only reads (docs/dev/applets.md)",
+                        flag = datalib_env::APPLET_READ_ONLY_FLAG
                     ),
                     Ok(Some(Ready::ListeningReadOnly)) => format!(
                         "it printed `{APPLET_READY_LINE} {READ_ONLY_WORD}`, but the library is \
-                         not served read-only and {} was not set",
-                        datalib_env::DATALIB_READ_ONLY
+                         not served read-only and it was not started with `--{}`",
+                        datalib_env::APPLET_READ_ONLY_FLAG
                     ),
                     Ok(Some(Ready::OnATcpPort)) => format!(
                         "printed `{RETIRED_PORT_LINE}…`: it listens on a TCP port, and the \
@@ -1728,7 +1728,7 @@ mod tests {
         }
     }
 
-    /// A read-only gateway hands each applet `DATALIB_READ_ONLY=1` and starts
+    /// A read-only gateway starts each applet with `--read-only`, and keeps
     /// only one that answers `read_only`; a gateway that is not read-only
     /// refuses an applet that says it is, rather than proxy to one that
     /// refuses writes.
@@ -1738,10 +1738,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let says_when_asked = shell_applet(
             "asked",
+            // `sh -c` puts the first argument after the script in `$0`.
             &format!(
-                "if [ \"${}\" = 1 ]; then echo '{APPLET_READY_LINE} {READ_ONLY_WORD}'; \
-                 else echo {APPLET_READY_LINE}; fi; sleep 30",
-                datalib_env::DATALIB_READ_ONLY
+                "case \" $0 $* \" in *' --{} '*) echo '{APPLET_READY_LINE} {READ_ONLY_WORD}';; \
+                 *) echo {APPLET_READY_LINE};; esac; sleep 30",
+                datalib_env::APPLET_READ_ONLY_FLAG
             ),
         );
         let never_says = shell_applet("plain", &format!("echo {APPLET_READY_LINE}; sleep 30"));

@@ -32,7 +32,7 @@ const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 const DEFAULT_BUDGET: i64 = 1_000;
 const MAX_BUDGET: i64 = 20_000;
 
-pub fn serve(socket: PathBuf) -> Result<()> {
+pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -47,7 +47,7 @@ pub fn serve(socket: PathBuf) -> Result<()> {
         .context("build tokio runtime")?;
     rt.block_on(async move {
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env({
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, {
             use crate::route_list::Verb::{Get, Post};
             vec![
                 (Get, "/time_series"),

@@ -107,7 +107,7 @@ pub struct AppState {
     /// when a request carries no token (`$DATALIB_ALLOWED_HOSTS`); see
     /// [`crate::allowed_hosts`].
     pub allowed_hosts: AllowedHosts,
-    /// Whether the library is served read-only (`$DATALIB_READ_ONLY`); see
+    /// Whether the library is served read-only (`--read-only`); see
     /// [`crate::read_only`].
     pub read_only: ReadOnly,
     /// Bytes on disk, over time. A background task folds what it finds in

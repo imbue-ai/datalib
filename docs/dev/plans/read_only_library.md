@@ -84,15 +84,14 @@ changes something.
 
 ### Step 1: the server and the applets refuse writes
 
-`DATALIB_READ_ONLY=1` in `datalib-http`'s environment opens the library
-read-only:
+`datalib-http --read-only` opens the library read-only:
 
 1. **The server's own routes** are answered only from a list of reads
    (the `GET` and `POST` reads of §3, and the guides under `/agent/`).
    Every other route is refused with `403` and a body that names the
    method and the route. The list names what is allowed, so a route
    added later is refused until someone adds it.
-2. **Each applet** is started with `DATALIB_READ_ONLY=1` too. Its gate
+2. **Each applet** is started with `--read-only` too. Its gate
    then answers only the routes it declares as reads, and its ready line
    says it did: `DATALIB_APPLET_READY read_only`. The contacts and
    Annotations applets already mark each route `read`, `propose` or
