@@ -10,12 +10,36 @@ const path = require("node:path");
 const [base, token, outDir] = process.argv.slice(2);
 if (!outDir) throw new Error("usage: node screenshots.cjs <server url> <api token> <output folder>");
 
-// `pictures`: scroll the list until that many photographs are in view,
-// since a search by meaning ranks them below its first screen. `map`: the
-// search's places map beside it, which takes the whole width on a phone.
+// Each slide is a search, then:
+// - `open`: open the first result from that source in the reader beside
+//   the list (on a phone, the reader alone).
+// - `pictures`: scroll the list until that many photographs are in view,
+//   since a search by meaning ranks them below its first screen.
+// - `map`: the search's places map beside the list (on a phone, alone),
+//   with the sidebar hidden to give it the width.
+// - `tree`: the branches of the sidebar's tree to open, each a path of
+//   names from the top, on a desktop.
 const SLIDES = [
-  { name: "search", query: "Darcy" },
-  { name: "meaning", query: "emotionally intense moments with Darcy", pictures: 3 },
+  {
+    name: "search",
+    query: "Darcy",
+    tree: [
+      ["Data", "Letters", "elizabeth@longbourn.example"],
+      ["Data", "Photos", "Elizabeth"],
+    ],
+  },
+  {
+    name: "chat",
+    query: "Netherfield Park",
+    open: "WhatsApp",
+    tree: [["Data", "WhatsApp"], ["Data", "The Novel"]],
+  },
+  {
+    name: "meaning",
+    query: "emotionally intense moments with Darcy",
+    pictures: 3,
+    tree: [["Home", "Pemberley"]],
+  },
   { name: "map", query: "Darcy", map: true },
 ];
 
@@ -64,6 +88,37 @@ function trackRequests(page) {
   return () => waitFor("the page's requests to finish", () => open <= 0 && Date.now() - lastChange > 1000);
 }
 
+// Opens each name in `names` in the sidebar's tree, top down. A name is
+// the row's own: the first row of that name one level below the last.
+async function openTree(page, names) {
+  let above = -Infinity;
+  for (const [i, name] of names.entries()) {
+    const rows = page.locator(`[role=treeitem][aria-level="${i + 1}"][aria-label=${JSON.stringify(name)}]`);
+    const row = await waitFor(`"${names.slice(0, i + 1).join(" › ")}" in the tree`, async () => {
+      for (const r of await rows.all()) {
+        const at = await r.boundingBox();
+        if (at && at.y > above) return { r, y: at.y };
+      }
+      return null;
+    });
+    above = row.y;
+    if ((await row.r.getAttribute("aria-expanded")) === "false") {
+      await row.r.locator(".monaco-tl-twistie").click();
+      await waitFor(`"${name}" to open`, async () => (await row.r.getAttribute("aria-expanded")) === "true");
+    }
+  }
+}
+
+// On a phone, the card beside the list takes the whole screen, and the
+// screen is cut to the picture's height so that it lays out to fit.
+async function alone(page, size) {
+  await page.getByRole("button", { name: "Show or hide the list" }).click();
+  const view = page.getByRole("region", { name: "View" });
+  const at = await view.boundingBox();
+  await page.setViewportSize({ width: size.viewport.width, height: size.viewport.height - (at.height - size.height) });
+  return view;
+}
+
 async function take(browser, slide, size, scheme) {
   const context = await browser.newContext({
     viewport: size.viewport,
@@ -92,23 +147,37 @@ async function take(browser, slide, size, scheme) {
   await list.getByText(/^\d+ results?$/).waitFor({ timeout: DEADLINE_MS });
 
   let shown = list;
+  if (slide.open) {
+    await list.getByRole("option").filter({ hasText: `${slide.open} ·` }).first().click();
+    const reader = page.getByRole("region", { name: "View" });
+    await reader.locator("img").first().waitFor({ timeout: DEADLINE_MS });
+    if (size.phone) shown = await alone(page, size);
+  }
   if (slide.map) {
     await page.getByTestId("search-open-map").click();
     await waitFor("the map to show its cells", () =>
       page.getByText(/located rows? in view · [1-9]\d* cells?/).isVisible(),
     );
-    if (size.phone) {
-      await page.getByRole("button", { name: "Show or hide the list" }).click();
-      shown = page.getByRole("region", { name: "View" });
-      // As tall as the picture, so that Fit puts every cell in it.
-      const at = await shown.boundingBox();
-      const height = size.viewport.height - (at.height - size.height);
-      await page.setViewportSize({ width: size.viewport.width, height });
-    }
+    if (size.phone) shown = await alone(page, size);
     await page.getByRole("button", { name: "Fit", exact: true }).click();
   }
+  if (!size.phone) for (const names of slide.tree ?? []) await openTree(page, names);
+  // No focus ring on the last row opened.
+  await page.evaluate(() => {
+    let e = document.activeElement;
+    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+    e?.blur();
+  });
   await settled();
 
+  if (slide.open) {
+    // From the chat's title, not the result's message halfway under the bar.
+    const frame = await page.getByRole("region", { name: "View" }).locator("iframe.doc-frame").elementHandle();
+    await (await frame.contentFrame()).evaluate(() => {
+      for (const e of [document.scrollingElement, ...document.querySelectorAll("*")]) if (e.scrollTop > 0) e.scrollTop = 0;
+    });
+    await settled();
+  }
   const top = size.phone ? (await shown.boundingBox()).y : 0;
   const clip = { x: 0, y: top, width: size.viewport.width, height: size.height };
   if (slide.pictures) {
