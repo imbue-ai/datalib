@@ -52,7 +52,7 @@ CUDA_TRIPLES = ("x86_64-unknown-linux-gnu",)
 DMG = "Datalib-aarch64-apple-darwin.dmg"
 # The libraries a person tries the app on (docs/user/sample_library.md):
 # the TNG library, synced, and Elizabeth Bennet's
-# (examples/pride_and_prejudice/); the `tng-library` job builds both.
+# (examples/pride_and_prejudice/); the `sample-libraries` job builds both.
 SAMPLE_LIBRARIES = (
     "star_trek_tng_demo_library.zip",
     "pride_and_prejudice_library.zip",
