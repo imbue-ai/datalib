@@ -1270,7 +1270,10 @@ def region_table(results: list[dict[str, Any]], modes: list[str]) -> list[str]:
     """For targets that are a passage of a long page: whether the words a
     hit shows came from near that passage, and how far off they were; and
     whether the quote itself overlaps the passage, and how many characters
-    lie between them. A run from before the quote was placed shows `-`."""
+    lie between them. A run from before the quote was placed shows `-`.
+    Each answer is split again by where its hit landed: on the item that
+    holds the passage, or on another item of its page, whose quote cannot
+    show the passage whatever it quotes."""
     lines = [
         "",
         "where the words shown come from, for targets that are a passage of a page:",
@@ -1287,19 +1290,27 @@ def region_table(results: list[dict[str, Any]], modes: list[str]) -> list[str]:
         if not landed:
             continue
         rows += 1
-        apart = [
-            abs(x["shown_at"] - x["region_at"])
-            for x in landed
-            if x.get("shown_at") is not None
-        ]
-        chars = [x["region_chars"] for x in landed if x.get("region_chars") is not None]
-        lines.append(
-            f"| {m} | {len(landed)} | {share([x['snippet'] for x in landed])} | "
-            f"{f'{statistics.median(apart):.0%}' if apart else '-'} | "
-            f"{share([x.get('on_region') for x in landed])} | "
-            f"{f'{statistics.median(chars):g}' if chars else '-'} |"
-        )
+        lines.append(region_row(m, landed))
+        for where, on_item in (("on its item", True), ("elsewhere on its page", False)):
+            split = [x for x in landed if (x["section"] is not False) == on_item]
+            if split:
+                lines.append(region_row(f"{m}, {where}", split))
     return lines if rows else []
+
+
+def region_row(answer: str, landed: list[dict[str, Any]]) -> str:
+    apart = [
+        abs(x["shown_at"] - x["region_at"])
+        for x in landed
+        if x.get("shown_at") is not None
+    ]
+    chars = [x["region_chars"] for x in landed if x.get("region_chars") is not None]
+    return (
+        f"| {answer} | {len(landed)} | {share([x['snippet'] for x in landed])} | "
+        f"{f'{statistics.median(apart):.0%}' if apart else '-'} | "
+        f"{share([x.get('on_region') for x in landed])} | "
+        f"{f'{statistics.median(chars):g}' if chars else '-'} |"
+    )
 
 
 POSITIONS = (("start", 0.0), ("middle", 1 / 3), ("end", 2 / 3))

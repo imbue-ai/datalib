@@ -258,14 +258,14 @@ class Region(unittest.TestCase):
         "region": REGION,
     }
 
-    def land(self, snippet):
+    def land(self, snippet, uuid="m2"):
         body = (
             '<div data-section-uuid="m1"><p>Engineering log</p></div>'
             f'<div data-section-uuid="m2"><p>{self.BEFORE}</p>'
             f"<p>{self.REGION}</p><p>{self.AFTER}</p></div>"
         )
         pages = Pages(lambda _path: {"body": body})
-        found = landing(self.TARGET, {"uuid": "m2", "snippet": snippet}, pages)
+        found = landing(self.TARGET, {"uuid": uuid, "snippet": snippet}, pages)
         assert found is not None
         return found
 
@@ -290,17 +290,41 @@ class Region(unittest.TestCase):
         self.assertIsNone(found["on_region"])
         self.assertIsNone(found["region_chars"])
 
+    def report(self, results, modes):
+        return {
+            line.split(" | ")[0][2:]: line
+            for line in region_table(results, modes)
+            if line.startswith("| o")
+        }
+
     def test_the_report_shows_a_dash_for_a_run_from_before_the_quote_was_placed(self):
         old = {"section": True, "off": 0, "snippet": True, "region_at": 0.5}
         new = self.land(filler(150, 20))
-        results = [
-            {"modes": {"on": {"landing": old}}},
-            {"modes": {"off": {"landing": new}}},
-        ]
-        rows = [line for line in region_table(results, ["on", "off"]) if "| o" in line]
-        self.assertTrue(rows[0].endswith("| - | - |"), rows[0])
+        rows = self.report(
+            [{"modes": {"on": {"landing": old}}}, {"modes": {"off": {"landing": new}}}],
+            ["on", "off"],
+        )
+        self.assertTrue(rows["on"].endswith("| - | - |"), rows["on"])
         self.assertTrue(
-            rows[1].endswith(f"| 0% of 1 | {new['region_chars']} |"), rows[1]
+            rows["off"].endswith(f"| 0% of 1 | {new['region_chars']} |"), rows["off"]
+        )
+
+    def test_the_report_splits_hits_by_the_item_they_landed_on(self):
+        on_it = self.land("…" + self.REGION[4:60] + "…")
+        beside = self.land("Engineering log", uuid="m1")
+        self.assertFalse(beside["section"])
+        rows = self.report(
+            [{"modes": {"on": {"landing": x}}} for x in (on_it, beside)], ["on"]
+        )
+        self.assertEqual(
+            sorted(rows), ["on", "on, elsewhere on its page", "on, on its item"]
+        )
+        self.assertTrue(rows["on"].startswith("| on | 2 |"), rows["on"])
+        self.assertIn("| 100% of 1 | 0 |", rows["on, on its item"])
+        self.assertTrue(
+            rows["on, elsewhere on its page"].startswith(
+                "| on, elsewhere on its page | 1 |"
+            )
         )
 
 
