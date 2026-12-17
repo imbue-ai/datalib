@@ -9,7 +9,10 @@
 // docs/dev/data_architecture_parse_and_render.md §"One section cannot
 // reach the next". A message in a box comes as the box's class and what
 // is inside it, and a fold as a node around its pieces; both are drawn
-// here.
+// here. A piece of a node below the document that has no box of its own
+// (a Google Doc's text after a comment thread, a pull request's list of
+// reviews) is drawn in a plain one carrying its id, so a link to that node
+// opens the document there.
 import MarkdownIt from "markdown-it";
 import hljs from "highlight.js";
 import type { BodyFold, BodyNode, BodyPiece } from "@/api";
@@ -36,9 +39,13 @@ const md = new MarkdownIt({
 });
 md.use(chipLinks);
 
-export type RenderOptions = Pick<SanitizeOptions, "accept" | "held">;
+export type RenderOptions = Pick<SanitizeOptions, "accept" | "held"> & {
+  /// The document the pieces are of: its own pieces are drawn as they
+  /// come, and those of every other node with an element a link finds.
+  document?: string;
+};
 
-type Signed = SanitizeOptions & { chipMark: string };
+type Signed = RenderOptions & SanitizeOptions & { chipMark: string };
 
 /// A document's markdown whole: its pieces joined, each box and fold drawn
 /// as render draws it (`layout::Node::draw`).
@@ -59,9 +66,17 @@ export function isFold(node: BodyNode): node is BodyFold {
   return "fold" in node;
 }
 
-/// The opening tag of a message's box (`section::box_open`).
-function boxOpen(uuid: string, cls: string): string {
-  return `<div id="m-${escapeHtml(uuid)}" data-section-uuid="${escapeHtml(uuid)}" class="${escapeHtml(cls)}">`;
+/// Whether a piece draws an element of its own that answers to `uuid`, as
+/// a diff's piece does around what changed.
+function names(html: string, uuid: string): boolean {
+  return html.includes(`data-section-uuid="${escapeHtml(uuid)}"`);
+}
+
+/// The opening tag of a message's box (`section::box_open`), or of a
+/// node's plain one when it has no class.
+function boxOpen(uuid: string, cls: string | null | undefined): string {
+  const named = `id="m-${escapeHtml(uuid)}" data-section-uuid="${escapeHtml(uuid)}"`;
+  return cls ? `<div ${named} class="${escapeHtml(cls)}">` : `<div ${named}>`;
 }
 
 /// The opening tag of a fold (`section::draw_fold_open`).
@@ -113,8 +128,11 @@ function renderFold(fold: BodyFold, options: Signed): Sanitized {
 /// answers to its id (`sectionEl` in `chatSections.js`), whatever the
 /// message holds.
 function renderPiece(piece: BodyPiece, options: Signed): Sanitized {
-  if (piece.uuid === null || !piece.class) return renderWhole(piece.md, options);
   const inside = renderWhole(piece.md, options);
+  if (piece.uuid === null) return inside;
+  if (!piece.class && (piece.uuid === options.document || names(inside.html, piece.uuid))) {
+    return inside;
+  }
   return {
     html: `${boxOpen(piece.uuid, piece.class)}${inside.html}</div>`,
     remote: inside.remote,
