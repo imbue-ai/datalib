@@ -61,14 +61,6 @@ fn bin_dir() -> PathBuf {
 /// (`tests/fixtures/run_sync_pipeline.py`'s INPUTS).
 const INPUTS_PLACEHOLDER: &str = "@INPUTS@";
 
-fn temp_dir() -> tempfile::TempDir {
-    match std::env::var_os("TEST_TMPDIR") {
-        Some(t) => tempfile::tempdir_in(t),
-        None => tempfile::tempdir(),
-    }
-    .expect("a temp dir")
-}
-
 /// `tar -xf`, as an owner-less archive is unpacked.
 fn untar(archive: &Path, into: &Path, strip: u32) {
     let status = Command::new("tar")
@@ -90,7 +82,7 @@ fn untar(archive: &Path, into: &Path, strip: u32) {
 /// config names them there, because they stand for a person's exports,
 /// which a copy of the library does not carry.
 fn synced_tng() -> Tng {
-    let dir = temp_dir();
+    let dir = tempfile::tempdir().expect("a temp dir");
     let library = dir.path().join("library");
     std::fs::create_dir(&library).expect("make the library");
     untar(&runfile("tests/fixtures/ingested/library.tar"), &library, 1);
@@ -246,7 +238,7 @@ fn tail(s: &str) -> String {
 fn models_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = temp_dir();
+        let dir = tempfile::tempdir().expect("a temp dir");
         let model = datalib_runtime::models::EMBED_MODELS[0].relative_path();
         let at = dir.path().join(&model);
         std::fs::create_dir_all(at.parent().expect("a model's folder")).expect("the models folder");
