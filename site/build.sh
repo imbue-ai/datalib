@@ -13,7 +13,7 @@ pages=("$here/index.html" "$here/try/index.html")
 
 mkdir -p "$out/icons" "$out/try"
 cp "$here/index.html" "$here/style.css" "$here"/images/* "$repo"/docs/assets/mission-light.png "$out/"
-cp "$here/try/index.html" "$here/try/consent.js" "$out/try/"
+cp "$here/try/index.html" "$out/try/"
 
 for icon in $(grep -ohE 'icons/[a-z_]+\.(svg|png)' "${pages[@]}" | sort -u); do
   cp "$repo/datalib/ui/src/assets/${icon#icons/}" "$out/icons/"

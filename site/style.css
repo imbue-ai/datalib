@@ -165,13 +165,6 @@ footer a:hover { text-decoration: underline; }
   .top nav .gh + span { position: absolute; clip-path: inset(50%); }
 }
 
-/* try/: the demo's page, and its consent banner. */
+/* try/: the demo's page. */
 .tryshot { display: block; width: min(100%, 1000px); margin: 36px auto 0; border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.18); }
 .band ul.lead { text-align: left; display: grid; gap: 10px; padding-left: 1.2em; }
-footer button.link { display: block; padding-block: 5px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
-footer button.link:hover { text-decoration: underline; }
-.consent { position: fixed; right: 24px; bottom: 24px; z-index: 10; max-width: 28rem; padding: 24px; border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 8px 30px rgb(0 0 0 / 0.25); }
-.consent[hidden] { display: none; }
-.consent .row { justify-content: flex-start; margin-top: 16px; }
-.consent .btn { border: 0; cursor: pointer; }
-@media (max-width: 640px) { .consent { left: 24px; } }

@@ -3,11 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Unlike the main page, this one runs a script: Imbue's Google Tag Manager,
-     behind a consent banner (site/README.md). The policy lets it reach Tag
-     Manager and Google Analytics and nothing else: the container's ad pixels
-     are refused here. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; style-src 'self'; script-src 'self' https://www.googletagmanager.com; connect-src https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'">
 <title>Try Datalib in your browser</title>
 <meta name="description" content="Open a sample Datalib library in your browser: Elizabeth Bennet's letters, chats, photographs and walks, made from Jane Austen's Pride and Prejudice. Nothing to download.">
 <link rel="canonical" href="https://imbue-ai.github.io/datalib/try/">
@@ -18,7 +14,6 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="../icon.svg">
 <link rel="stylesheet" href="../style.css">
-<script src="consent.js"></script>
 </head>
 <body>
 
@@ -73,20 +68,9 @@
       <a href="https://github.com/imbue-ai/datalib#readme">README</a>
       <a href="https://github.com/imbue-ai/datalib/blob/main/docs/user/sample_library.md">The sample libraries</a>
     </div>
-    <div><h3>Privacy</h3>
-      <a href="https://imbue.com/website/privacy">Privacy Policy</a>
-      <button type="button" class="link" id="consent-manage">Manage privacy choices</button>
-    </div>
-    <p>Datalib is made by Imbue. This page counts visits with Google Analytics, through Imbue’s Google Tag Manager, and stores nothing on your device until you accept cookies. It loads no other tracker. The demo it opens runs none.</p>
+    <p>Datalib is made by Imbue. This page runs no scripts and loads nothing from other sites.</p>
   </div>
 </footer>
 
-<div class="consent" id="consent" role="dialog" aria-label="Cookies" hidden>
-  <p>We use cookies to improve our services. With your consent, we may also personalize your experience. Read our <a href="https://imbue.com/website/privacy">Privacy Policy</a>.</p>
-  <div class="row">
-    <button type="button" class="btn pale" id="consent-reject">Reject all</button>
-    <button type="button" class="btn" id="consent-accept">Accept all</button>
-  </div>
-</div>
 </body>
 </html>
