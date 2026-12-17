@@ -47,13 +47,21 @@ pub fn serve(socket: PathBuf) -> Result<()> {
         .context("build tokio runtime")?;
     rt.block_on(async move {
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        let gate = Arc::new(crate::gate::Gate::from_env({
+            use crate::route_list::Verb::{Get, Post};
+            vec![
+                (Get, "/time_series"),
+                (Get, "/time_series/{id}"),
+                (Post, "/points"),
+                (Get, "/health"),
+            ]
+        })?);
         let app = routes(Arc::new(root)).layer(middleware::from_fn_with_state(
-            gate,
+            gate.clone(),
             crate::gate::require_gateway,
         ));
         tracing::info!(socket = %socket.display(), "listening");
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, app).await.context("serve")
     })
 }

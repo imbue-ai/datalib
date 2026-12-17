@@ -50,6 +50,7 @@ mod params_check;
 pub mod plugins;
 pub mod probe;
 pub mod prometheus;
+pub mod read_only;
 pub mod remote_media;
 pub mod request_log;
 pub mod request_progress;
@@ -67,6 +68,7 @@ pub use allowed_hosts::AllowedHosts;
 pub use auth::ApiToken;
 pub use boot::build_state;
 pub use embed::FrameAncestors;
+pub use read_only::ReadOnly;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -105,6 +107,9 @@ pub struct AppState {
     /// when a request carries no token (`$DATALIB_ALLOWED_HOSTS`); see
     /// [`crate::allowed_hosts`].
     pub allowed_hosts: AllowedHosts,
+    /// Whether the library is served read-only (`$DATALIB_READ_ONLY`); see
+    /// [`crate::read_only`].
+    pub read_only: ReadOnly,
     /// Bytes on disk, over time. A background task folds what it finds in
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
     /// walking the disk per open tab. See [`crate::usage`].
@@ -175,6 +180,9 @@ pub struct Health {
     /// A latchkey run from a person's terminal signs in to `~/.latchkey`,
     /// not this library, so the wizard offers no command to run.
     pub protected_library: bool,
+    /// The server answers only reads (`crate::read_only`), so the UI shows
+    /// no control that writes.
+    pub read_only: bool,
 }
 
 fn protected_library() -> bool {
@@ -215,7 +223,8 @@ fn routes(state: AppState) -> Router {
     let gate = state.api_token.clone();
     let allowed_hosts = state.allowed_hosts.clone();
     let echoes = state.echoes.clone();
-    Router::new()
+    let read_only = state.read_only;
+    let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/config/check", post(check_config))
@@ -339,7 +348,15 @@ fn routes(state: AppState) -> Router {
         .route(
             "/data/{group}/{function}/{kind}/{*rest}",
             get(data::get_data),
-        )
+        );
+    // Last, so it covers every route above. The SPA fallback below only
+    // serves the UI's own files.
+    let routes = if read_only.is_on() {
+        routes.route_layer(axum::middleware::from_fn(read_only::only_reads))
+    } else {
+        routes
+    };
+    routes
         // SPA fallback — anything not matched above is served from the
         // embedded Vite bundle. Client-side routing turns unknown paths
         // into `index.html`.
@@ -391,6 +408,7 @@ async fn health(State(s): State<AppState>) -> Json<Health> {
         token_file: s.api_token.token_file().display().to_string(),
         library_id: crate::library_id::read(&s.root).ok().flatten(),
         protected_library: protected_library(),
+        read_only: s.read_only.is_on(),
     })
 }
 

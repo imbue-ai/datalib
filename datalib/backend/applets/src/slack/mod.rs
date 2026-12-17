@@ -317,10 +317,13 @@ pub fn serve(socket: std::path::PathBuf, params: &serde_json::Value) -> Result<(
 
     let listener = std::os::unix::net::UnixListener::bind(&socket)
         .with_context(|| format!("listen on {}", socket.display()))?;
-    let gate = crate::gate::Gate::from_env()?;
+    let gate = crate::gate::Gate::from_env({
+        use crate::route_list::Verb::Get;
+        vec![(Get, "/channels"), (Get, "/channel"), (Get, "/health")]
+    })?;
     tracing::info!(socket = %socket.display(), tree = %tree, "listening");
     // Written and listening, in that order — now the gateway may look.
-    crate::print_ready();
+    crate::print_ready(&gate);
 
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -340,11 +343,10 @@ fn handle(
     let mut buf = [0u8; 8192];
     let n = stream.read(&mut buf)?;
     let head = String::from_utf8_lossy(&buf[..n]);
-    let target = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .unwrap_or("/");
+    let mut request_line = head.lines().next().unwrap_or("").split_whitespace();
+    let method = axum::http::Method::from_bytes(request_line.next().unwrap_or("").as_bytes())
+        .unwrap_or_default();
+    let target = request_line.next().unwrap_or("/");
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p, q),
         None => (target, ""),
@@ -353,6 +355,8 @@ fn handle(
 
     let (status, body, rows_read) = if !gate.admits(header(crate::gate::SECRET_HEADER)) {
         (401, crate::gate::REFUSAL.to_string(), None)
+    } else if !gate.allows(&method, path) {
+        (403, crate::gate::Gate::refusal(&method, path), None)
     } else {
         let (answer, rows_read) =
             datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
@@ -364,6 +368,7 @@ fn handle(
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         _ => "Not Found",
     };
     let rows_read = rows_read

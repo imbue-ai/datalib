@@ -76,13 +76,13 @@ pub fn serve(socket: PathBuf) -> Result<()> {
             .with_context(|| format!("open {}", path.display()))?;
         let store = Arc::new(store);
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        let gate = Arc::new(crate::gate::Gate::from_env(api().reads())?);
         let app = routes(store, &root).layer(middleware::from_fn_with_state(
-            gate,
+            gate.clone(),
             crate::gate::require_gateway,
         ));
         tracing::info!(socket = %socket.display(), "listening");
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, app).await.context("serve")
     })
 }

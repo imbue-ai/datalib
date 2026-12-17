@@ -224,7 +224,35 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        // Everything here but `/sql`, which runs any statement a caller
+        // writes. The rest change nothing.
+        let gate = Arc::new(crate::gate::Gate::from_env({
+            use crate::route_list::Verb::{Get, Post};
+            vec![
+                (Get, "/health"),
+                (Get, "/search"),
+                (Get, "/search/groups"),
+                (Get, "/search/keys"),
+                (Get, "/search/values"),
+                (Post, "/index_state"),
+                (Get, "/docs"),
+                (Post, "/people"),
+                (Post, "/said_by_sources"),
+                (Get, "/people/contacts"),
+                (Get, "/people/unfiled"),
+                (Get, "/cells/{z}/{x}/{y}"),
+                (Get, "/embedding_map"),
+                (Get, "/embedding_map/matches"),
+                (Get, "/doc/{document_uuid}"),
+                (Get, "/chat/{document_uuid}"),
+                (Get, "/node/{uuid}"),
+                (Get, "/library/children"),
+                (Get, "/library/node"),
+                (Post, "/library/nodes"),
+                (Get, "/library/path"),
+                (Get, "/sql/stores"),
+            ]
+        })?);
         let app = routes()
             .route(
                 "/health",
@@ -232,13 +260,13 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
             )
             .with_state(state)
             .layer(middleware::from_fn_with_state(
-                gate,
+                gate.clone(),
                 crate::gate::require_gateway,
             ));
         tracing::info!(socket = %socket.display(), "listening");
         // There was nothing to write first, so binding is all this one
         // owes before the gateway may look.
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, app).await.context("serve")
     })
 }

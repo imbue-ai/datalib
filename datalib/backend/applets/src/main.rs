@@ -147,13 +147,20 @@ pub fn listen(socket: &std::path::Path) -> Result<tokio::net::UnixListener> {
 }
 
 /// Tells the gateway this applet has written its components and listens.
-pub fn print_ready() {
+pub fn print_ready(gate: &gate::Gate) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
+    // Said only by a gate that holds the applet's reads, so the gateway of
+    // a read-only library is never told so by an applet that does not.
+    let read_only = if gate.read_only() {
+        format!(" {}", datalib_env::APPLET_READY_READ_ONLY)
+    } else {
+        String::new()
+    };
     // Best effort on both counts: a gateway that has already given up
     // leaves us writing to a closed pipe, and there is nothing useful
     // to do about it that killing the process would not do worse.
-    let _ = writeln!(out, "DATALIB_APPLET_READY");
+    let _ = writeln!(out, "DATALIB_APPLET_READY{read_only}");
     let _ = out.flush();
 }
 

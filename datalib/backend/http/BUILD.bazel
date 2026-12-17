@@ -65,6 +65,7 @@ rust_library(
         "src/plugins.rs",
         "src/probe.rs",
         "src/prometheus.rs",
+        "src/read_only.rs",
         "src/remote_media.rs",
         "src/request_log.rs",
         "src/request_progress.rs",
