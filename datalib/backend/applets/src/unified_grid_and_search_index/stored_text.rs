@@ -84,7 +84,11 @@ fn quoted_in(
     for (document, quote) in quotes {
         match quote {
             Quote::Item(uuid) => items.push((document.clone(), uuid.clone())),
-            Quote::Passage(passage) => passages.push((document.clone(), passage.clone())),
+            Quote::Passage(held) => {
+                if let Some(passage) = held.passage() {
+                    passages.push((document.clone(), passage));
+                }
+            }
         }
     }
     let mut out = HashMap::new();

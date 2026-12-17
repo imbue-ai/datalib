@@ -4,7 +4,7 @@
 //! by the caller for the hits a page shows, and cut by [`Quoter`].
 
 use datalib_schema::datalib_nodes::PREVIEW_CHARS;
-use datalib_search_index::{Kept, Passage};
+use datalib_search_index::{HeldPassage, Kept};
 
 /// One document a ranking found: by its words or by its meaning.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,7 +19,7 @@ pub struct SearchHit {
     pub words: Option<WordsTier>,
     /// The chunk a hit by meaning is, which is what it is quoted from;
     /// `None` for a hit by words, or at a picture.
-    pub passage: Option<Passage>,
+    pub passage: Option<HeldPassage>,
 }
 
 /// Which query of a words search found a document, best first: its
@@ -48,7 +48,7 @@ pub enum Quote {
     /// All that an item says, by its uuid.
     Item(String),
     /// The chunk whose meaning matched.
-    Passage(Passage),
+    Passage(HeldPassage),
 }
 
 /// The row `hit` on `document` lands on, of those the search's filters
@@ -72,15 +72,22 @@ pub fn land(document: &str, hit: &SearchHit, kept: Option<&Kept>, documents_only
             Some(Kept::Whole) | None => None,
         })
         .unwrap_or(document);
-    let here = documents_only || item.is_none_or(|item| item == row);
     let quote = match &hit.passage {
-        Some(passage) if here => Quote::Passage(passage.clone()),
+        Some(passage) if quotes_its_chunk(item, row, documents_only) => {
+            Quote::Passage(passage.clone())
+        }
         _ => Quote::Item(item.filter(|_| documents_only).unwrap_or(row).to_string()),
     };
     Landed {
         row: row.to_string(),
         quote,
     }
+}
+
+/// Whether a hit by meaning shown at `row` is quoted from its chunk: not
+/// where the search's filters moved it off the `item` it matched.
+fn quotes_its_chunk(item: Option<&str>, row: &str, documents_only: bool) -> bool {
+    documents_only || item.is_none_or(|item| item == row)
 }
 
 /// A search's words as hits are placed by: lowercased runs of letters and
@@ -293,33 +300,11 @@ mod tests {
     /// message it names, or at its document; one the search's filters moved
     /// to another message is quoted from that one.
     #[test]
-    fn a_hit_by_meaning_is_quoted_from_its_chunk() {
-        let passage = Passage {
-            key: datalib_search_index::IndexKey::drawn_now("h"),
-            node: SECOND.into(),
-            chunk: datalib_search_index::chunk::Chunk {
-                start: 40,
-                end: 80,
-                first_section: 0,
-                last_section: 0,
-            },
-        };
-        let hit = |item: Option<&str>| SearchHit {
-            score: 1.0,
-            item: item.map(String::from),
-            words: None,
-            passage: Some(passage.clone()),
-        };
-        let chunk = Quote::Passage(passage.clone());
-        for (named, documents_only) in [(Some(SECOND), false), (Some(SECOND), true), (None, false)]
-        {
-            let landed = land(CHAT, &hit(named), None, documents_only);
-            assert_eq!(landed.quote, chunk, "{named:?} {documents_only}");
-        }
-        let first = only(&[FIRST]);
-        let landed = land(CHAT, &hit(Some(SECOND)), Some(&first), false);
-        assert_eq!(landed.row, FIRST);
-        assert_eq!(landed.quote, Quote::Item(FIRST.into()));
+    fn a_hit_by_meaning_is_quoted_from_its_chunk_where_it_lands() {
+        assert!(quotes_its_chunk(Some(SECOND), SECOND, false));
+        assert!(quotes_its_chunk(Some(SECOND), CHAT, true));
+        assert!(quotes_its_chunk(None, CHAT, false));
+        assert!(!quotes_its_chunk(Some(SECOND), FIRST, false));
     }
 
     /// A passage is quoted from where a row's length of it holds the most

@@ -114,6 +114,49 @@ pub struct Passage {
     pub chunk: crate::chunk::Chunk,
 }
 
+/// A chunk a search found, as the document that holds it was read: a
+/// pointer and a number, kept for every hit a search finds, and made a
+/// [`Passage`] only for the rows a page quotes. It keeps that reading of
+/// the document alive, which is the same one the next reading shares
+/// unless the document changed.
+#[derive(Clone)]
+pub struct HeldPassage {
+    doc: Arc<HeldDoc>,
+    chunk: u32,
+}
+
+impl HeldPassage {
+    /// Chunk `chunk` of `doc`, `None` for a picture, which covers no text.
+    pub fn of(doc: &Arc<HeldDoc>, chunk: usize) -> Option<Self> {
+        doc.chunks.get(chunk).filter(|c| c.start < c.end)?;
+        Some(HeldPassage {
+            doc: doc.clone(),
+            chunk: u32::try_from(chunk).ok()?,
+        })
+    }
+
+    pub fn passage(&self) -> Option<Passage> {
+        self.doc.passage(self.chunk as usize)
+    }
+}
+
+impl PartialEq for HeldPassage {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.doc, &other.doc) && self.chunk == other.chunk
+    }
+}
+
+impl Eq for HeldPassage {}
+
+impl std::fmt::Debug for HeldPassage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldPassage")
+            .field("document_uuid", &self.doc.document_uuid)
+            .field("chunk", &self.chunk)
+            .finish()
+    }
+}
+
 impl HeldDoc {
     /// Chunk `chunk` as a passage, `None` for a picture, which covers no
     /// text.
@@ -236,7 +279,7 @@ impl Held {
         &'a self,
         query: &[f32],
         keep: impl Fn(&'a HeldDoc) -> Option<F>,
-    ) -> Vec<(&'a HeldDoc, f32, usize)> {
+    ) -> Vec<(&'a Arc<HeldDoc>, f32, usize)> {
         let kept: Vec<Option<F>> = self.embedded.iter().map(|d| keep(d)).collect();
         let mut best: Vec<Option<(f32, u32)>> = vec![None; self.embedded.len()];
         let values = self.values();
@@ -269,7 +312,7 @@ impl Held {
         self.embedded
             .iter()
             .zip(best)
-            .filter_map(|(d, b)| b.map(|(score, c)| (d.as_ref(), score, c as usize)))
+            .filter_map(|(d, b)| b.map(|(score, c)| (d, score, c as usize)))
             .collect()
     }
 

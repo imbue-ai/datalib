@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use datalib_runtime::layout;
-use datalib_search_index::{Held, HeldDoc, Kept, KeptDocuments, MessageHit, Reader};
+use datalib_search_index::{Held, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Reader};
 
 use crate::hits::index_state::IndexStamp;
 use crate::hits::lex;
@@ -292,7 +292,7 @@ fn nearest_in(
     }
     let norm = norm2.sqrt();
     let sources: Option<HashSet<&str>> = sources.map(|s| s.iter().map(String::as_str).collect());
-    let mut ranked: Vec<(&HeldDoc, f32, usize)> = held.best_chunks(query, |d| {
+    let mut ranked: Vec<(&Arc<HeldDoc>, f32, usize)> = held.best_chunks(query, |d| {
         if sources
             .as_ref()
             .is_some_and(|s| !s.contains(d.source_id.as_str()))
@@ -323,7 +323,7 @@ fn nearest_in(
                 score: f64::from(score),
                 item: doc.covered(c).next().map(str::to_string),
                 words: None,
-                passage: doc.passage(c),
+                passage: HeldPassage::of(doc, c),
             };
             (doc.document_uuid.clone(), hit)
         })
