@@ -495,7 +495,6 @@ mod tests {
             "sort_key",
             "place_uuid",
             "preview",
-            "body_hash_blake3",
             "source_id",
             "source_url",
             "upstream_id",

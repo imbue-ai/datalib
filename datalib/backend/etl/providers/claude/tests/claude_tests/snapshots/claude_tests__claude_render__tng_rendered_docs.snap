@@ -10,7 +10,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "a98e7420851e989fc6e726a118924c126a633b7994c8dcef20a82024624bf105",
       "created_at": "2369-05-02T10:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -46,7 +45,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "6d6214459590930d0d223cbd9008d98605140044d381153ac0181cc4400a866d",
       "created_at": "2369-05-02T10:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -82,7 +80,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "bbb291775718c3a368b74bf9a71f9d8245ac6a2fa2d8b20bf45c3d8023a5b284",
       "created_at": "2369-05-02T10:00:10Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -118,7 +115,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "73282848ec98d002e478ce226c7da68e52aa21b988680439e875670de306af61",
       "created_at": "2369-05-02T10:00:12Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -154,7 +150,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "9d3bf0aea4ef5c01e53859d57755b8baa5e1673efa9e38020c3333bb29c33ebc",
       "created_at": "2369-05-02T10:00:12Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -190,7 +185,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "7393ea2e57da3aa0ca68faf536f5a168281fac24405af6f73d1bee04b8fc39c8",
       "created_at": "2369-05-02T10:00:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -226,7 +220,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "9c0369d15ec5426fdb6d7e4b0b26962b1de3ac3fa787c16c6f2ceb52a2d49ccb",
       "created_at": "2369-05-02T10:02:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -262,7 +255,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "b0dd0a06fe322e0c8ad9ba1ef96fe10ca54b5b19bef2a05b6992ca526be9cf49",
       "created_at": "2369-05-02T10:02:10Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -298,7 +290,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "5b3135fcb8f0b94fc05683ff5d5562ef9e8b4e56985eb2aa1be8bfc8fcf20a80",
       "created_at": "2369-05-02T10:02:12Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -334,7 +325,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "9d3bf0aea4ef5c01e53859d57755b8baa5e1673efa9e38020c3333bb29c33ebc",
       "created_at": "2369-05-02T10:02:12Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -370,7 +360,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "1dbc1109b3f4df163a86f2bd995ae96e01f4723688f129258adbb4205eeed0c7",
       "created_at": "2369-05-02T10:02:40Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -406,7 +395,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "ea85ed471507912cf41c95954c417d4b3b94acf3741b8504aaaec11be54823ad",
       "created_at": "2369-05-02T10:03:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -442,7 +430,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "5ba00194eaaf52b9c549644482040edc3b196fffcf0ba457a304d992f9fdbf6d",
       "created_at": "2369-05-02T10:03:05Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -478,7 +465,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "f01454579a7a5178a796cdad37c730d858f1b8aac8acd0aa13490fbb87b89dd2",
       "created_at": "2369-05-02T10:03:10Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -514,7 +500,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "523fde3e1d8316610d3b7ae732e343afbd483fcdbc89525663fd1569c31379a4",
       "created_at": "2369-05-02T10:03:11Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -550,7 +535,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "d2907ced3b57e87f0b14d0c7e4fc031580bf6e13c7294c7e0ac15a428b2d3610",
       "created_at": "2369-05-02T10:03:20Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -586,7 +570,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "ae612d8f08ac16b4ca81801deba813fe17b8ed1c0d919b29d58eff56d57b0be2",
       "created_at": "2369-05-02T10:03:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -622,7 +605,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "ccea07ce176762fb4a14238d0f7dcdd522e7dda4194f4d0417b2a7964f6b5d5f",
       "created_at": "2369-05-02T10:03:40Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -658,7 +640,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "4eaa00f494bba953e100fe9b7d82c578c9a9b28ee51beb7b4fa07440471eb005",
       "created_at": "2369-05-02T10:03:41Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -694,7 +675,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "f83e2319c808b112505ae9d50d097a0e9d3579f476b6e456c93b16b5260bc597",
       "created_at": "2369-05-02T10:03:50Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -730,7 +710,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "012c17d23bb1f10ea0c5e55e62cd90a3ebb01544da42b62ce537056ddc4b8da2",
       "created_at": "2369-05-02T10:05:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -766,7 +745,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "3ad5ae0caa4b317567ad9c4cc32fed98f2680cb320428896dc05f3bb93fa9ab5",
       "created_at": "2369-05-02T10:05:05Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -802,7 +780,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "cfee85c9400f1840833636d422575e064c329e23dde475ca66617c169ed19f4c",
       "created_at": "2369-05-02T10:05:10Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -838,7 +815,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "524b2b2e66dffb6ac39edd27e1f62bca8a5a6c290415332bc5b82fe0ec0efa97",
       "created_at": "2369-05-02T10:05:11Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -874,7 +850,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "ed2ddb6e27f69a93f9c475e00ad377e8809ea3b48465ce1e4ef5f95802fb3c17",
       "created_at": "2369-05-02T10:05:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -910,7 +885,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "7a8e5678a4460df3204102f3b11829cf98bb2ae61f748d2cd0f942f69a668f74",
       "created_at": "2369-05-02T10:06:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -953,7 +927,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Data",
       "author_handle": null,
-      "body_hash_blake3": "6547dc1be239d2ae4b61572027747d58294a617dee711295d71bbe0aa413702b",
       "created_at": null,
       "diff_changed_columns": null,
       "diff_status": null,
@@ -989,7 +962,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "5c3b1355670d32c061e866c8acdd1069ab41de450464776ec9ef1dd9571950b0",
       "created_at": null,
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1025,7 +997,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "635bd442161b71aa1a1b5ba23c1794256f6f05bd34d7e3276d23d5c0ff9940db",
       "created_at": null,
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1061,7 +1032,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "3e705e8a4aa5e7d1733125f1f762786d6d605040eeb798820bee0e6df66aca35",
       "created_at": null,
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1104,7 +1074,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "888bf1cb829d2fa163a313100f1fab47bd8993b681e4875982dc24bbbd8ff462",
       "created_at": "2369-04-17T10:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1140,7 +1109,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "5c36862d8318d11c9051c104d6db231c6379843cc2ca1446c026fbcf0388cb9a",
       "created_at": "2369-04-17T10:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1176,7 +1144,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "8bde8b052ebd63b4317bd38c1f3910f19cfcc9649d92404dc40f58394fb16682",
       "created_at": "2369-04-17T10:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1219,7 +1186,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "8ba1d39dd0448fc1c5c3e96bacf82bc6a3eb0b1383eb9a4b060fa8545c0872a9",
       "created_at": "2369-04-14T10:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1255,7 +1221,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "e0930d893f1d9f20b12a19283e238723cad85ad9ce321fd02a4c39e672ef4777",
       "created_at": "2369-04-14T10:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1291,7 +1256,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "55d00737f99653178288dcb8ff8c2ab55a623f3d25d08d688cb0f229a65a2e87",
       "created_at": "2369-04-14T10:00:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1327,7 +1291,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "501e7e9f49c14373caaa873c52e3d1357e727d3cc3f896567a60a912701b849d",
       "created_at": "2369-04-14T10:00:32Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1363,7 +1326,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "1a238e9167a047bd60d3c0ad3415b9c9eb061f9dd6daac90ed1ef8130a630844",
       "created_at": "2369-04-14T10:01:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1399,7 +1361,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "3dc2c5861510669e53c4db4adc611f84c9f7e9ac2215c9353a5b5e2be41e6d7e",
       "created_at": "2369-04-14T10:01:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1435,7 +1396,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "01b5e6ab96b8d432127d9398d63c4a525f0e2aef5d5909dfc7e70e4fb4e21c85",
       "created_at": "2369-04-14T10:02:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1478,7 +1438,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "d25e71a01c6ef61caafb07048d14bdfdf3039edf4c475af3fbf7d9657f1e872a",
       "created_at": "2369-04-18T09:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1514,7 +1473,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "9d8e195f96a19654713b0062ad5b928aa84a96bea5cef7d749d90ffb0aa0fce4",
       "created_at": "2369-04-18T09:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1550,7 +1508,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "27c3cd01a695842b235c24decd58d6ac879e38ed71ebadc36e11f7252c2e7381",
       "created_at": "2369-04-18T09:00:05Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1586,7 +1543,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "558f71709489d0aab398ed619189e91585a4f74aec2321418c396409f563bb36",
       "created_at": "2369-04-18T09:00:08Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1622,7 +1578,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "b6c69eab559aa7db14d6c476ad88ef006d5f5b011bb42c35411d472ea76399e4",
       "created_at": "2369-04-18T09:00:20Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1658,7 +1613,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "6980c3a5f89b3b79e5fe867ceeeada3aacb2479f37c79f32d767d738dea0fce2",
       "created_at": "2369-04-18T09:01:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1694,7 +1648,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "6123a1058f0ec6bbd6a7746e46275264fce9cbb075efeb604d2f9800923518b1",
       "created_at": "2369-04-18T09:01:10Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1730,7 +1683,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "102e49688019a3b391680dd51be3b6d134b635339c98088f845f8b99aae539e4",
       "created_at": "2369-04-18T09:02:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1766,7 +1718,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "ac21de6a2036508d5dcbcc2549652aa3b0288fc1024d8f7314e6c46b2bf769d6",
       "created_at": "2369-04-18T09:02:05Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1802,7 +1753,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "a34a3689abc94abaff2190b0879a305b7ff811b3010d6f4512116a934cbefbc8",
       "created_at": "2369-04-18T09:02:06Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1838,7 +1788,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "f3313dde93f1e96579dbe32918c57b2f2303b1644823d6b53213b0327facc9f2",
       "created_at": "2369-04-18T09:02:10Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1874,7 +1823,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "88287c40359db2aae3f6e7d5739fcb390cfcefc534a368fd31e06da0cfd15d12",
       "created_at": "2369-04-18T09:02:15Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1910,7 +1858,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "fdbf8e1b4cc7e94f70430a88df6836680017aeb24bd3d5404ba80ee1d5e7fc3c",
       "created_at": "2369-04-18T09:02:20Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1946,7 +1893,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "3fa8c5ae2d5f35926925320645582622b159ed2584077af19a459da86c81c5a9",
       "created_at": "2369-04-18T09:02:25Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -1982,7 +1928,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "b0c044e00df69c056127f313109d329bfd506bb915484d2612935e9c203357e3",
       "created_at": "2369-04-18T09:02:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2025,7 +1970,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "f779dbe41451fb058b15bebe3513d22b33976a5b5131eee65b9f47c681cc62c2",
       "created_at": "2369-04-16T09:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2061,7 +2005,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "a5a9bd51162c6cba5ba10ceac15650d036d6895d15c1ffb668190c65905d417f",
       "created_at": "2369-04-16T09:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2097,7 +2040,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "28770d524f9fa65638cf847f23ac00599d3791e814c8ef3de7266a447cae65a0",
       "created_at": "2369-04-16T09:00:10Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2133,7 +2075,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "142ee8b87d081584ba9e291d84964a841abee8681bf8639ee178f8a47ed1947a",
       "created_at": "2369-04-16T09:00:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2169,7 +2110,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "112cf3e880af67b4e9ea0d072cfd4b61f84370a448835e5558336efacbfa473a",
       "created_at": "2369-04-16T09:01:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2205,7 +2145,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "ec0aa8391a114a8e8f469d66b1d308bd822a7ac02dfb04716bcdea42923a0ac9",
       "created_at": "2369-04-16T09:01:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2241,7 +2180,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "7d4024b71a255e3e1f00c6085337e8c0ee0bfdc3e6e0b6f93dffe2f7d8080fa3",
       "created_at": "2369-04-16T09:01:30Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2284,7 +2222,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "b91ae1638a9c346a69a905fd12ccc4490340cb5e59b77348661201bf3206058e",
       "created_at": "2369-04-15T08:30:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2320,7 +2257,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Me",
       "author_handle": "me:self",
-      "body_hash_blake3": "b205d38a07bd38b3b827ffcfb18ad6b11d0c50f0a43558306c89ef9db84831ba",
       "created_at": "2369-04-15T08:30:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2356,7 +2292,6 @@ expression: docs_bundle(&docs)
     {
       "author": "claude-opus-4-7",
       "author_handle": "ai_model:claude-opus-4-7",
-      "body_hash_blake3": "acb2523aa70679822a022daffe3f26cf6034c62884c228ad18d7959c7cab247e",
       "created_at": "2369-04-15T08:30:45Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2399,7 +2334,6 @@ expression: docs_bundle(&docs)
     {
       "author": "Jean-Luc Picard",
       "author_handle": null,
-      "body_hash_blake3": "b32e46422708bef3f551b9c783eec9be36e5881390ae2601a06404511e26758f",
       "created_at": "2364-03-01T09:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2435,7 +2369,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "983bb7f97a9f09df7b2ecfbcf2588faf39d0bd1e5160cb642089545d6baa687c",
       "created_at": "2364-03-01T09:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2471,7 +2404,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "c4f56afd7bc1c6775cfe2ec2700bbb4e9eeaeebc4f9244f1e658a73447c02034",
       "created_at": "2364-03-01T09:00:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2507,7 +2439,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "73e168b4c41deb9bfc0ad998cb383e4532c4f533405fb358675b195209b81cc7",
       "created_at": "2364-03-01T09:05:00Z",
       "diff_changed_columns": null,
       "diff_status": null,
@@ -2543,7 +2474,6 @@ expression: docs_bundle(&docs)
     {
       "author": null,
       "author_handle": null,
-      "body_hash_blake3": "da00860d35667ae2705f427153867a0ed962387e13543f09527a207f767cdbb2",
       "created_at": "2364-03-02T11:30:00Z",
       "diff_changed_columns": null,
       "diff_status": null,

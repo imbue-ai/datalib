@@ -381,14 +381,14 @@ alone, from the rows the index holds.
 `place_uuid` it is, those filed under it, and its own document when it is
 one (`at_node.rs`).
 
-### `preview`, `body_hash_blake3`
+### `preview`
 
 A producer hands the builder the node's whole text as plain words
-(`.words(…)`), and the builder keeps two things from it: `preview`, the
-first 240 characters of it on one line (`PREVIEW_CHARS`), and
-`body_hash_blake3`, the BLAKE3 of the whole of it, so a change past the
-preview still changes the row. The text itself is in its document's
-`sections`, which is what free text searches.
+(`.words(…)`), and the builder keeps the first 240 characters of it on
+one line (`PREVIEW_CHARS`). The text itself is in its document's
+`sections`, which is what free text searches. A diff names `text` among
+a node's changed columns when its piece of the document changed, so an
+edit past the preview is still a change.
 
 The words come from the value the document keeps
 (`datalib_etl_render::blocks::words`), never from its markdown: a link

@@ -622,8 +622,8 @@ mod tests {
             .unwrap();
         test_sql!(
             "INSERT INTO datalib_nodes (uuid, provider, kind, source_label, \
-     sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
-     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, '', '', 0, ?2)"
+     sort_key, preview, is_document, touched_at_utc) \
+     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, '', 0, ?2)"
         )
         .query()
         .bind(uuid)
