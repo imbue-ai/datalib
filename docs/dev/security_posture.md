@@ -287,6 +287,28 @@ your user id, so it can do whatever you can unless macOS itself says no:
 - **Connect to any port on 127.0.0.1**, the app's, and to every applet's
   unix socket.
 
+### A library is a program, not a document
+
+**Anything that can write to a library's folder can run code as you the
+next time Datalib opens it**, outside the folder: its `config.toml` names
+programs, and the server starts every `[[applets]]` entry as it opens.
+A command can name a file inside the library by a relative path, run it
+from `system/bin/`, or hand it to an interpreter, so no list of what a
+library runs is complete. Who can write to a folder that seems to hold
+only data:
+
+1. Whoever made a library you downloaded or were sent. The desktop app
+   asks before it opens one it does not list (`launcher::opens_unasked`);
+   "Open…", the command line and Studio do not.
+2. Anyone else who can write to a folder it is synced or shared through.
+3. An agent or a tool given the library's folder and nothing else.
+4. One of the library's own steps, even one held to `network = "none"`:
+   it can add an `[[applets]]` entry, which the server starts with the
+   network.
+
+Give write access to a library only where you would give it to your
+shell's startup files.
+
 ### What we defend
 
 **An ordinary library: nothing.** It is files in your home folder, and any

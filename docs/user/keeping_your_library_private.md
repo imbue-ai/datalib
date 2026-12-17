@@ -22,6 +22,25 @@ others can too. That covers both halves of what Datalib keeps:
   it. That is handy when it's your own AI agent fetching something for
   you, and dangerous when it's a program you didn't mean to trust.
 
+### A library runs programs
+
+A library is not only data. Its settings, `config.toml`, name the
+programs that sync it, and Datalib runs them as you whenever it opens
+the library. So **anything that can change the files in a library's
+folder can run a program as you**, with access to everything else on
+your computer, the next time you open it in Datalib:
+
+- **A library you downloaded or were sent.** The desktop app asks before
+  it opens one it has not opened before. Open only one you trust whoever
+  made it.
+- **A library in a shared or synced folder**, such as Dropbox: anyone
+  else who can change that folder.
+- **An AI agent or a tool you gave the library's folder to.** Letting it
+  edit the library lets it run programs outside it.
+
+Treat write access to a library like write access to your shell's
+startup files, such as `~/.zshrc`.
+
 ### How the macOS keychain guards a secret
 
 macOS does have one way to give a secret to one program and not the
