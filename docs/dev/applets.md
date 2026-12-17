@@ -97,7 +97,7 @@ grid.
 One invocation, one process:
 
 ```
-<command> --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
+<command> [--read-only] --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
 ```
 
 **Write the directory, listen on the unix socket `--socket` names, then
@@ -176,13 +176,15 @@ fixing, one line from the exit that fixes it. Write best-effort
 
 ### A library served read-only
 
-When the server runs with `DATALIB_READ_ONLY=1`, it starts each applet
-with `DATALIB_READ_ONLY=1` too. The applet must then refuse every route
-that changes anything, with a `403`, and print
-`DATALIB_APPLET_READY read_only` instead of the bare line. The gateway
-starts no applet that prints the bare line, and refuses one that prints
-`read_only` when it was not asked to, so an applet that has never heard
-of the mode is not proxied to at all. A read that is sent as a `POST`,
+When the server runs as `datalib-http --read-only`, it adds
+`--read-only` to each applet's command line, beside `--socket` and
+`--frontend-dir`. The applet must then refuse every route that changes
+anything, with a `403`, and print `DATALIB_APPLET_READY read_only`
+instead of the bare line. The gateway starts no applet that prints the
+bare line, and refuses one that prints `read_only` when it was not
+asked to, so an applet that has never heard of the mode is not proxied
+to at all; one whose argument parser refuses an unknown flag stops
+before it is ready, which comes to the same. A read that is sent as a `POST`,
 because its question is long, is still a read.
 
 In `datalib-applet` the gate does this (`applets/src/gate.rs`): each

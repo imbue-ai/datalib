@@ -47,7 +47,7 @@ struct App {
 
 type AppState = State<Arc<App>>;
 
-pub fn serve(socket: PathBuf) -> Result<()> {
+pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -66,7 +66,7 @@ pub fn serve(socket: PathBuf) -> Result<()> {
         })?;
         let app = Arc::new(App { store, root });
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env(api().reads())?);
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, api().reads())?);
         let router = routes(app).layer(middleware::from_fn_with_state(
             gate.clone(),
             crate::gate::require_gateway,

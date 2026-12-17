@@ -202,7 +202,7 @@ fn embeds(parsed: &ParsedQuery) -> bool {
     !parsed.free_text.is_empty() && parsed.semantic != Semantic::Off
 }
 
-pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
+pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Result<()> {
     let params = warm::Params::from_json(params)?;
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
@@ -226,7 +226,7 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         // Outermost, so every route is behind it, `/health` included.
         // Everything here but `/sql`, which runs any statement a caller
         // writes. The rest change nothing.
-        let gate = Arc::new(crate::gate::Gate::from_env({
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, {
             use crate::route_list::Verb::{Get, Post};
             vec![
                 (Get, "/health"),

@@ -1,4 +1,4 @@
-//! `DATALIB_READ_ONLY=1`: the server answers its reads and refuses every
+//! `datalib-http --read-only`: the server answers its reads and refuses every
 //! other route with a 403 that names it, to a caller holding the token too.
 
 use axum::body::Body;

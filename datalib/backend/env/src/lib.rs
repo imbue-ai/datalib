@@ -24,38 +24,18 @@ names! { DATALIB_STEP_KNOBS:
     DATALIB_STEP_MODAL_MAX_SANDBOXES,
 }
 
-// `DATALIB_READ_ONLY` is also the server's own switch: set to `1`, it
-// answers only reads, and hands the same to each applet it starts.
 names! { APPLET_PROTOCOL:
     DATALIB_APPLET_ID,
     DATALIB_APPLET_BASE,
     DATALIB_APPLET_SECRET_FILE,
-    DATALIB_READ_ONLY,
 }
 
-/// Whether [`DATALIB_READ_ONLY`] asks for a read-only library: `1` does,
-/// unset or empty does not, and anything else is refused, so a typo does
-/// not leave a library open to writes.
-pub fn read_only() -> Result<bool, String> {
-    match std::env::var(DATALIB_READ_ONLY) {
-        Err(std::env::VarError::NotPresent) => Ok(false),
-        Err(e) => Err(format!("{DATALIB_READ_ONLY}: {e}")),
-        Ok(v) => read_only_from(&v),
-    }
-}
+/// The flag, without its `--`, the gateway of a library served read-only
+/// adds to each applet's command line. Not a variable, but named here with
+/// the rest of what the gateway and an applet both spell.
+pub const APPLET_READ_ONLY_FLAG: &str = "read-only";
 
-fn read_only_from(value: &str) -> Result<bool, String> {
-    match value {
-        "" => Ok(false),
-        "1" => Ok(true),
-        other => Err(format!(
-            "{DATALIB_READ_ONLY} is {other:?}: set it to 1 to serve the library \
-             read-only, or leave it unset"
-        )),
-    }
-}
-
-/// What an applet started with [`DATALIB_READ_ONLY`] adds to its ready
+/// What an applet started with [`APPLET_READ_ONLY_FLAG`] adds to its ready
 /// line, after a space, to say it refuses every route but its reads.
 pub const APPLET_READY_READ_ONLY: &str = "read_only";
 
@@ -382,15 +362,6 @@ mod tests {
             child_env_names(Some(" A, ,B ")),
             vec!["A".to_string(), "B".to_string()]
         );
-    }
-
-    #[test]
-    fn read_only_is_one_or_unset() {
-        assert_eq!(read_only_from(""), Ok(false));
-        assert_eq!(read_only_from("1"), Ok(true));
-        for refused in ["0", "true", "yes", " 1"] {
-            assert!(read_only_from(refused).is_err(), "{refused:?}");
-        }
     }
 
     /// The macro spells the value from the identifier; a typo in one is a

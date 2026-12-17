@@ -7,9 +7,10 @@
 //! applet would be a second, open door to the same data. The variable's
 //! and the header's names are `datalib_env`'s, shared with the gateway.
 //!
-//! In a library served read-only (`DATALIB_READ_ONLY=1`, which the gateway
-//! hands each applet) the gate also refuses every route the applet does not
-//! list as a read, and the applet's ready line says so (`print_ready`).
+//! Started with `--read-only`, which the gateway of a library served
+//! read-only passes each applet, the gate also refuses every route the
+//! applet does not list as a read, and the applet's ready line says so
+//! (`print_ready`).
 
 use anyhow::{Context, Result};
 use axum::body::Body;
@@ -36,14 +37,12 @@ pub struct Gate {
 }
 
 impl Gate {
-    /// `reads` is what the applet answers if the library is served
-    /// read-only, and is ignored otherwise.
-    pub(crate) fn from_env(reads: Reads) -> Result<Self> {
-        let read_only = datalib_env::read_only().map_err(anyhow::Error::msg)?;
-        let gate = Self::from_secret_env()?;
+    /// `reads` is what the applet answers if it was started `--read-only`,
+    /// and is ignored otherwise.
+    pub(crate) fn from_env(read_only: bool, reads: Reads) -> Result<Self> {
         Ok(Self {
             reads: read_only.then_some(reads),
-            ..gate
+            ..Self::from_secret_env()?
         })
     }
 

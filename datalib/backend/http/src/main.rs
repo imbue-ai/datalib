@@ -21,7 +21,7 @@ A request that carries the token is answered whatever name it was sent to; \
 one that does not only when sent to localhost, a name under .localhost, \
 127.0.0.1, [::1] or a name DATALIB_ALLOWED_HOSTS lists \
 (`datalib.lan *.proxy.example`, no port); sent anywhere else, it gets a 421. \
-With DATALIB_READ_ONLY=1 it answers only the routes that read, and starts \
+With --read-only it answers only the routes that read, and starts \
 only the applets that say they answer only reads, so a visitor holding \
 the token still cannot change the library or run a program.";
 
@@ -87,6 +87,13 @@ struct Args {
     /// without starting a server.
     #[arg(long)]
     init: bool,
+
+    /// Answer only the routes that read, and start only the applets that
+    /// say they answer only reads: for a library served to visitors who
+    /// hold the token, such as a demo on the web. Each applet is started
+    /// with `--read-only` too.
+    #[arg(long)]
+    read_only: bool,
 }
 
 fn rfc3339(s: &str) -> Result<String, String> {
@@ -175,7 +182,11 @@ async fn main() -> anyhow::Result<()> {
             allowed_hosts.names().join(" ")
         );
     }
-    let read_only = ReadOnly::from_env()?;
+    let read_only = if args.read_only {
+        ReadOnly::On
+    } else {
+        ReadOnly::Off
+    };
     if read_only.is_on() {
         tracing::info!("serving the library read-only: every route but its reads is refused");
     }
