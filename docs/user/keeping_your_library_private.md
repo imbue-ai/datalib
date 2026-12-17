@@ -91,6 +91,19 @@ Datalib. A build of Datalib from source is asked too, or refused.
   protected row is disabled, and **Browse** refuses a protected
   library's raw stores, since Finder or Terminal would have to be let
   in, and would stay in.
+- **Everything the app runs can read the protected folder**, whichever
+  library it has open, so once you have a protected library:
+  1. A library outside the folder asks before it opens, from Finder
+     too, and says so.
+  2. Steps find programs only in the system's folders. A custom step
+     that runs a program from Homebrew names its full path, such as
+     `/opt/homebrew/bin/uv`.
+  3. Variables set with `launchctl setenv` no longer reach the app's
+     steps.
+- **An ordinary library can still read your protected ones.** Any
+  program running as you can change what an ordinary library runs, and
+  it runs inside the app when you next open it. If that matters to you,
+  keep every library you open in the protected folder.
 
 ### Its sign-ins
 

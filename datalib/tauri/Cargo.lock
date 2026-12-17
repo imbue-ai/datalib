@@ -677,6 +677,7 @@ name = "datalib-tauri"
 version = "0.10.0"
 dependencies = [
  "anyhow",
+ "libc",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",

@@ -32,7 +32,9 @@ bring your own data, beside the binaries on the
    is the library.
 2. Open the folder:
    - **The desktop app:** double-click it in Finder, or choose it with
-     **Open…** on the libraries screen. Finder shows a `.datalib`
+     **Open…** on the libraries screen. The first time, the app asks
+     before it opens a library it does not list yet, since a library
+     runs the programs its settings name. Finder shows a `.datalib`
      folder as one item; Control-click it and choose **Show Package
      Contents** to see the files inside.
    - **The command line:**

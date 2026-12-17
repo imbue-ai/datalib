@@ -92,7 +92,9 @@ word resolves via `PATH`, with the runner's `--binary-dir` (default:
 the directory `datalib-pipeline` itself lives in; also settable as
 `binary_dir` in the config, above the first `[[steps]]`) first and the
 library's own `<data_root>/system/bin/` second, both ahead of the
-inherited `PATH`. The first is how a program shipped beside the runner
+inherited `PATH`. The desktop app hands the server its login shell's
+`PATH`, or `/usr/bin:/bin:/usr/sbin:/sbin` once the person has a
+protected folder (`datalib/tauri/README.md` §"A protected library"). The first is how a program shipped beside the runner
 is found without an absolute path; the second is where a library's own programs go, so
 they travel with it. (At boot the server copies into `system/bin/` any
 program the config runs that only `~/.datalib/bin`, a directory shared
