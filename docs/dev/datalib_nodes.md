@@ -365,7 +365,8 @@ so a thread filed under three labels is under its account and all three.
 `under:`, `channel:` and the like read it, and go down from a row inside a
 document by its children (`unified_grid_and_search_index/src/under_node.rs`).
 Beside it, `node_counts` holds how many rows are below each node, documents'
-inner rows included. The writer keeps both as it writes rows, walking up
+inner rows included, and the sum of their `size_bytes`, which the Library's
+`/library/children` answers as `bytes`. The writer keeps both as it writes rows, walking up
 again from each row a write touched (`grid_index/descendants.rs`); they are
 a part of the file of their own, so a build that changes them refills them
 alone, from the rows the index holds.
