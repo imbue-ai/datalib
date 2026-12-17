@@ -2188,7 +2188,6 @@ datalib_nodes
     parent_uuid
     sort_key
     place_uuid
-    message_index
     preview
     body_hash_blake3
     source_id

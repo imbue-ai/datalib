@@ -31,7 +31,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// the rows' people and search terms among them: a change only there
 /// still needs every document rendered again for an existing root to
 /// hold it.
-pub const LAYOUT_VERSION: u32 = 34;
+pub const LAYOUT_VERSION: u32 = 35;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -57,6 +57,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
+use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::{msg_class, ChatFacts, Section};
 use datalib_etl_render::title::{first_line, first_line_name};
 use datalib_schema::datalib_nodes::DatalibNode;
@@ -568,22 +569,52 @@ fn front(profile: &RenderProfile, chat: &NormalizedChat, doc: &NormalizedDoc) ->
 /// A chat's messages, each with what its reader lays it out by
 /// (`datalib_etl_render::layout`): its heading, its folds and the runs
 /// drawn under one header are the reader's. Reactions the provider could
-/// not place go last, as text.
+/// not place go last, as text. Each is keyed by when it was sent
+/// ([`by_time`]).
 fn render_markdown(profile: &RenderProfile, doc: &NormalizedDoc) -> Vec<Section> {
     if doc.items.is_empty() {
         return Vec::new();
     }
-    let mut sections: Vec<Section> = doc
+    let sent = doc
+        .items
+        .iter()
+        .map(|item| item.date_ms)
+        .chain(doc.orphan_reactions.iter().map(|_| Some(i64::MAX)));
+    let pieces = doc
         .items
         .iter()
         .map(|item| render_item(profile, item))
-        .collect();
-    sections.extend(
-        doc.orphan_reactions
-            .iter()
-            .map(|group| Section::says(Some(&group.target_uuid), orphan_reactions(group))),
-    );
-    sections
+        .chain(
+            doc.orphan_reactions
+                .iter()
+                .map(|group| Section::says(Some(&group.target_uuid), orphan_reactions(group))),
+        );
+    pieces
+        .zip(by_time(sent))
+        .map(|(piece, key)| piece.at(key))
+        .collect()
+}
+
+/// The order key of each of a document's pieces, `sent` being when each
+/// was sent, in the order they are drawn: the latest time at or before
+/// it, then how many pieces before it have that same time. A
+/// message that arrives late moves only the keys it ties with, where its
+/// position would move every key after it. Undated pieces take the time
+/// before them, or the least key where none is.
+fn by_time(sent: impl IntoIterator<Item = Option<i64>>) -> Vec<OrderKey> {
+    let mut last: Option<(i64, i64)> = None;
+    sent.into_iter()
+        .map(|at| {
+            let latest = last.map(|(latest, _)| latest);
+            let at = at.max(latest).unwrap_or(i64::MIN);
+            let tied = match last {
+                Some((latest, tied)) if latest == at => tied + 1,
+                _ => 0,
+            };
+            last = Some((at, tied));
+            OrderKey::default().number(at).number(tied)
+        })
+        .collect()
 }
 
 /// Who reacted: a chip where the provider has their handle, so the
@@ -1088,7 +1119,7 @@ fn build_datalib_nodes(
 
     let _ = chat_title; // reserved for future per-message title context
 
-    for (idx, (item, text)) in doc.items.iter().zip(bodies).enumerate() {
+    for (item, text) in doc.items.iter().zip(bodies) {
         // What the provider could not do with the item while
         // normalizing it: a document-scoped row per problem, keyed to
         // the item, swept with the document like the builder's own.
@@ -1124,7 +1155,6 @@ fn build_datalib_nodes(
                 .item_count(item.is_message().then_some(1))
                 .author(row_author(&item.author_display, item.author_kind))
                 .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
-                .message_index(Some(idx as i64))
                 .geo(item.place.as_ref().map(|p| (p.lat, p.lon)))
                 .words(text)
                 // Per-message linkout wins; fall back to an attachment's URL.
@@ -2957,6 +2987,62 @@ mod tests {
             ["aside-1", "aside-2"]
         );
         assert_eq!(boxed(last), spoken.message_uuid);
+    }
+
+    /// A message that arrives late, between two that are held, keeps
+    /// every other piece's key and every other message's row, so the store
+    /// rewrites only its own and the chat's.
+    #[test]
+    fn a_message_put_mid_chat_changes_no_other_message() {
+        let chat = mk_chat();
+        let first = chat.render_units[0].items[0].clone();
+        let at = |uuid: &str, minutes: Option<i64>| NormalizedChatItem {
+            message_uuid: uuid.to_string(),
+            date_ms: minutes.map(|m| first.date_ms.unwrap() + m * 60_000),
+            reactions: Vec::new(),
+            ..first.clone()
+        };
+        let rendered = |items: Vec<NormalizedChatItem>| {
+            let mut chat = chat.clone();
+            chat.render_units[0].items = items;
+            let keys: Vec<_> = render_markdown(&test_profile(), &chat.render_units[0])
+                .into_iter()
+                .map(|s| (s.uuid.unwrap(), s.order_key.unwrap()))
+                .collect();
+            let doc = chat.render_units[0].document_uuid.clone();
+            let rows: Vec<_> = rows_of(&test_profile(), &chat)
+                .into_iter()
+                .filter(|r| r.uuid != doc)
+                .collect();
+            (keys, rows)
+        };
+        let held = vec![
+            at("undated", None),
+            at("a", Some(0)),
+            at("b", Some(0)),
+            at("c", Some(10)),
+            at("d", Some(20)),
+        ];
+        let (keys_before, rows_before) = rendered(held.clone());
+        let mut late = held;
+        late.insert(3, at("late", Some(5)));
+        let (keys_after, rows_after) = rendered(late);
+        assert!(
+            keys_after.windows(2).all(|w| w[0].1 < w[1].1),
+            "{keys_after:?}"
+        );
+        let moved: Vec<_> = keys_after
+            .iter()
+            .filter(|k| !keys_before.contains(k))
+            .map(|(uuid, _)| uuid.as_str())
+            .collect();
+        assert_eq!(moved, ["late"]);
+        let changed: Vec<_> = rows_after
+            .iter()
+            .filter(|r| !rows_before.contains(r))
+            .map(|r| r.uuid.as_str())
+            .collect();
+        assert_eq!(changed, ["late"]);
     }
 
     #[test]

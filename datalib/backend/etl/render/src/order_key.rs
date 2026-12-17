@@ -1,6 +1,6 @@
 //! Where a piece sits in its document: `sections.order_key`. A renderer
 //! that knows an order of its own (a chat's messages by when they were
-//! sent, then upstream's id) keys each piece by it, so a piece keeps its key
+//! sent) keys each piece by it, so a piece keeps its key
 //! when another is put before it; one that does not is keyed by position.
 //! Keys compare as text the way their parts compare as a tuple, in SQL and
 //! in Rust alike.

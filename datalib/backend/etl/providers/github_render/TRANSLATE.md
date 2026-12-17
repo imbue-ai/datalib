@@ -63,8 +63,7 @@ upload, `…/ref/github_remote_media/<url>` for any other host
   The title, the state line and the Description heading are the PR's
   own body, the page's first piece.
 - **Each review and comment** sits under its list's part or its
-  thread's, in the document's order, with `message_index` counting
-  from 0. A review comment's `in_reply_to_id` is a `ReplyTo` edge to
+  thread's, in the document's order. A review comment's `in_reply_to_id` is a `ReplyTo` edge to
   the comment it answers, not a parent.
 
 `upstream_id` is GitHub's numeric `id`, of the PR, the review or the

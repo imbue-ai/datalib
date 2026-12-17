@@ -166,8 +166,6 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
     );
     assert_eq!(doc.rows[1].uuid, paragraph_uuid("1", "1", "1", GRC));
     assert_eq!(doc.rows[2].uuid, paragraph_uuid("1", "1", "2", GRC));
-    assert_eq!(doc.rows[1].message_index, Some(0));
-    assert_eq!(doc.rows[2].message_index, Some(1));
 
     // English side has only section 1.
     let ch11_eng = chapter_uuid("1", "1", ENG);

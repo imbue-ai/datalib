@@ -279,7 +279,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
         .filter(|x| x.kind == "PDF Page")
         .collect();
     assert_eq!(page_rows.len(), 2, "both pages are nodes");
-    assert_eq!(page_rows[0].message_index, Some(1));
+    assert_eq!(page_rows[0].sort_key, "0000000001");
     assert!(page_rows[0].preview.contains("Ablative plating"));
     assert_eq!(page_rows[1].preview, "", "no search finds the note");
 

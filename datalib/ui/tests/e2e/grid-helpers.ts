@@ -248,6 +248,34 @@ export async function openRowByUuid(page: Page, uuid: string): Promise<void> {
   await page.keyboard.press("Enter");
 }
 
+// Whether the node of `uuid` has a box of its own in `body`, its
+// document's drawn text: a message has one, a reaction drawn inside a
+// message has none. A box opens with its node's anchor (`box_open` in
+// etl/render/src/section.rs). A search row names no parent, so this is
+// how a spec tells a message from what sits inside one.
+export const hasOwnBox = (body: string, uuid: string) => body.includes(`<div id="m-${uuid}"`);
+
+// The first of `rows` inside a document that has a box of its own there
+// (`hasOwnBox`), each document's body fetched once.
+export async function firstBoxedRow<
+  T extends { uuid: string; document_uuid: string | null; is_document: boolean },
+>(request: APIRequestContext, rows: T[]): Promise<T | undefined> {
+  const bodies = new Map<string, string>();
+  for (const r of rows) {
+    if (r.is_document || !r.document_uuid) continue;
+    let body = bodies.get(r.document_uuid);
+    if (body === undefined) {
+      const resp = await request.get(
+        `/applet/unified_grid_and_search_index/doc/${encodeURIComponent(r.document_uuid)}`,
+      );
+      body = resp.ok() ? ((await resp.json()) as { body: string }).body : "";
+      bodies.set(r.document_uuid, body);
+    }
+    if (hasOwnBox(body, r.uuid)) return r;
+  }
+  return undefined;
+}
+
 // Right-click a row located by uuid. Same virtualization dance as
 // `selectRowByUuid` — a row scrolled out of the viewport has no DOM
 // node to dispatch at — but opens the context menu instead of

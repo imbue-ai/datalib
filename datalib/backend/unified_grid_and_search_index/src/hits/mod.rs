@@ -7,4 +7,4 @@ pub mod mapping;
 pub mod vectors;
 
 pub use index_state::IndexSummary;
-pub use mapping::{DatalibNodeRef, GridIndex, Landed, Quote, SearchHit, WordsTier};
+pub use mapping::{land, Landed, Quote, Quoter, SearchHit, WordsTier};

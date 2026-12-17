@@ -6,7 +6,7 @@
 // with that many.
 
 import { test, expect } from "@playwright/test";
-import { docBody, EVERY_ROW, SEARCH_ROWS, openRowByUuid } from "./grid-helpers";
+import { docBody, EVERY_ROW, firstBoxedRow, SEARCH_ROWS, openRowByUuid } from "./grid-helpers";
 
 const PROBLEMS = Array.from({ length: 8 }, (_, i) => ({
   uuid: `00000000-0000-4000-8000-0000000f01d${i}`,
@@ -24,9 +24,13 @@ test("a long problems list folds past its first lines", async ({ page }) => {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=1000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { uuid: string; document_uuid: string | null; message_index: number | null }[];
+    rows: {
+      uuid: string;
+      document_uuid: string | null;
+      is_document: boolean;
+    }[];
   };
-  const pick = rows.find((r) => r.message_index != null && r.document_uuid);
+  const pick = await firstBoxedRow(page.request, rows);
   expect(pick, "the fixture has a message row").toBeDefined();
 
   const chat = `/applet/unified_grid_and_search_index/doc/${pick!.document_uuid}`;

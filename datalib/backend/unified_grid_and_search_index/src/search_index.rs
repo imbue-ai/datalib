@@ -13,7 +13,6 @@ use datalib_search_index::{Held, HeldDoc, Kept, KeptDocuments, MessageHit, Reade
 
 use crate::hits::index_state::IndexStamp;
 use crate::hits::lex;
-use crate::hits::mapping::Place;
 use crate::hits::vectors::dot_and_norm;
 use crate::hits::{SearchHit, WordsTier};
 
@@ -32,7 +31,7 @@ pub async fn open(root: &Path) -> Result<Option<Reader>> {
 }
 
 /// The documents `words` find, of `sources`, within the rows `kept` keeps,
-/// best first, at most `limit`, each placed at its message: those saying
+/// best first, each placed at its message: those saying
 /// the words in the order typed, then those with a message holding every
 /// word, then pages holding them between their pieces (a page's heading and
 /// its rows are parts of one thing, where a conversation's messages are
@@ -44,7 +43,6 @@ pub async fn word_hits(
     words: &str,
     sources: Option<&[String]>,
     kept: Option<&KeptDocuments>,
-    limit: usize,
 ) -> Result<Option<Vec<DocumentHit>>> {
     let Some(all) = lex::fts5_query(words) else {
         return Ok(Some(Vec::new()));
@@ -60,14 +58,13 @@ pub async fn word_hits(
             .map(|q| (q, WordsTier::Phrase))
             .chain([(&all, WordsTier::Message)]);
         for (query, tier) in queries {
-            let found = reader.words(query, sources, kept, limit).await?;
+            let found = reader.words(query, sources, kept).await?;
             append_below(&mut hits, found, tier);
         }
         if let Some(terms) = lex::fts5_page_terms(words) {
-            let found = reader.page_words(&terms, sources, kept, limit).await?;
+            let found = reader.page_words(&terms, sources, kept).await?;
             append_below(&mut hits, found, WordsTier::Page);
         }
-        hits.truncate(limit);
         anyhow::Ok(hits)
     }
     .await;
@@ -87,24 +84,15 @@ fn append_below(hits: &mut Vec<DocumentHit>, found: Vec<MessageHit>, tier: Words
             .filter(|h| !seen.contains(&h.document_uuid))
             .map(|h| {
                 let score = floor.map_or(h.score, |f| h.score.min(f));
-                let place = Place::Item { uuid: h.uuid };
                 let hit = SearchHit {
+                    score,
+                    item: h.uuid,
                     words: Some(tier),
-                    ..hit(score, place)
+                    passage: None,
                 };
                 (h.document_uuid, hit)
             }),
     );
-}
-
-fn hit(score: f64, place: Place) -> SearchHit {
-    SearchHit {
-        score,
-        snippet: String::new(),
-        place: Some(place),
-        passage: None,
-        words: None,
-    }
 }
 
 /// Every embedded chunk, read once and kept across searches. Before a
@@ -221,8 +209,8 @@ impl HeldVectors {
         read.map(Some)
     }
 
-    /// The `limit` documents nearest `query` by cosine, each at its nearest
-    /// chunk, of `sources` (all when `None`) and of what `among` keeps of
+    /// The documents at least `cutoff` near `query` by cosine, nearest first,
+    /// each at its nearest chunk, of `sources` (all when `None`) and of what `among` keeps of
     /// each (all when `None`). `None` when no step has written the index.
     pub async fn nearest(
         &self,
@@ -230,12 +218,12 @@ impl HeldVectors {
         query: &[f32],
         sources: Option<&[String]>,
         among: Option<&KeptDocuments>,
-        limit: usize,
+        cutoff: f64,
     ) -> Result<Option<Vec<DocumentHit>>> {
         let Some(held) = self.current(root).await? else {
             return Ok(None);
         };
-        nearest_in(&held, query, sources, among, limit).map(Some)
+        nearest_in(&held, query, sources, among, cutoff).map(Some)
     }
 
     /// [`HeldVectors::nearest`] over the pictures: each document at its
@@ -246,12 +234,12 @@ impl HeldVectors {
         query: &[f32],
         sources: Option<&[String]>,
         among: Option<&KeptDocuments>,
-        limit: usize,
+        cutoff: f64,
     ) -> Result<Option<Vec<DocumentHit>>> {
         let Some(held) = self.current_images(root).await? else {
             return Ok(None);
         };
-        nearest_in(&held, query, sources, among, limit).map(Some)
+        nearest_in(&held, query, sources, among, cutoff).map(Some)
     }
 }
 
@@ -279,14 +267,14 @@ fn reread<S: PartialEq>(held: Option<(&(S, S), i64)>, now: &(S, S), generation: 
     }
 }
 
-/// The `limit` documents of `held` nearest `query`, as
+/// The documents of `held` at least `cutoff` near `query`, nearest first, as
 /// [`HeldVectors::nearest`] says.
 fn nearest_in(
     held: &Held,
     query: &[f32],
     sources: Option<&[String]>,
     among: Option<&KeptDocuments>,
-    limit: usize,
+    cutoff: f64,
 ) -> Result<Vec<DocumentHit>> {
     if held.chunks() == 0 {
         return Ok(Vec::new());
@@ -323,20 +311,19 @@ fn nearest_in(
     for (_, score, _) in &mut ranked {
         *score /= norm;
     }
+    ranked.retain(|(_, score, _)| f64::from(*score) >= cutoff);
     ranked.sort_by(|a, b| {
         b.1.total_cmp(&a.1)
             .then_with(|| a.0.document_uuid.cmp(&b.0.document_uuid))
     });
-    ranked.truncate(limit);
     Ok(ranked
         .into_iter()
         .map(|(doc, score, c)| {
-            let place = Place::Item {
-                uuid: doc.covered(c).next().map(str::to_string),
-            };
             let hit = SearchHit {
+                score: f64::from(score),
+                item: doc.covered(c).next().map(str::to_string),
+                words: None,
                 passage: doc.passage(c),
-                ..hit(f64::from(score), place)
             };
             (doc.document_uuid.clone(), hit)
         })

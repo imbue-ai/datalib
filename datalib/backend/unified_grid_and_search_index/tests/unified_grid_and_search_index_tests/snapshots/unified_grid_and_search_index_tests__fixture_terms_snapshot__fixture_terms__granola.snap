@@ -43,21 +43,21 @@ expression: source.render()
   from: me:self
   to: email:barclay@enterprise.starfleet
   author: Me
-00000000-0000-8b3c-8aa5-fc6776c9d9aa  Granola Summary
 00000000-0000-86ea-8ee9-7f68fc97f043  Granola Notes
+00000000-0000-8b3c-8aa5-fc6776c9d9aa  Granola Summary
 00000000-0000-8c28-b543-44e24cae971b  Granola Meeting
   title: Ten Forward: poker night
   author: William Riker
   participant: Guinan
   participant: email:riker@enterprise.starfleet
   participant: email:troi@enterprise.starfleet
+00000000-0000-8752-a798-5918e2d2d75a  Granola Summary
 00000000-0000-87b3-8e6a-a4cadec3cdc9  Granola Invitation
   from: email:riker@enterprise.starfleet
   to: email:riker@enterprise.starfleet
   to: email:troi@enterprise.starfleet
   to: me:self
   author: William Riker
-00000000-0000-8752-a798-5918e2d2d75a  Granola Summary
 0b7569ef-cf38-8a12-8e37-36962e2e4db0  Granola Transcript Line
   author: Speaker A
 0b7569ef-e6a8-8ebc-b4ed-163d04f56a03  Granola Transcript Line

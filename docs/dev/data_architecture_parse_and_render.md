@@ -102,7 +102,10 @@ keyed by `(document_uuid, order_key)` and read in key order. A renderer
 that knows an order of its own names each piece's key (`Section::at`,
 `etl/render/src/order_key.rs`), so a piece put before others changes no
 other piece's row; one that names none is kept at each piece's
-position. A page of a document is asked for by a key a page gave
+position. Every chat-common source keys a message by when it was sent
+(`by_time` in `chat-common/src/render.rs`). No node holds its position
+either, so a message that arrives late rewrites its own piece and row
+and no other. A page of a document is asked for by a key a page gave
 (`before=`, `after=`).
 
 **A file is linked by its address, never copied beside the page**

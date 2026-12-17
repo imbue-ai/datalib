@@ -652,7 +652,6 @@ impl Out<'_, '_, '_> {
             );
         }
         let modified = updated.filter(|u| Some(*u) != added).map(String::from);
-        let index = self.rows.len() as i64;
         let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
@@ -663,7 +662,6 @@ impl Out<'_, '_, '_> {
             .modified_at(modified)
             .author(adder.as_ref().map(|p| p.name.clone()))
             .author_handle(adder.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .message_index(Some(index))
             .words(body)
             .source_url(Some(task_url(t.id)))
             .upstream_id(Some(id.natural_key.clone()))
@@ -798,7 +796,6 @@ impl Out<'_, '_, '_> {
             body.push('\n');
             body.push_str(name);
         }
-        let index = self.rows.len() as i64;
         let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
@@ -812,7 +809,6 @@ impl Out<'_, '_, '_> {
                     .and_then(|p| p.handle)
                     .map(|h| h.as_str().to_string()),
             )
-            .message_index(Some(index))
             .words(body)
             .source_url(Some(match str_of(n, "item_id") {
                 Some(task) => task_url(task),

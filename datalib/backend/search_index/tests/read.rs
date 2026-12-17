@@ -163,13 +163,13 @@ async fn a_hit_is_a_message_holding_every_word() {
     let f = fixture(&[t, both], &[]).await;
     let spread = f
         .reader
-        .words(&all_of(&["warp", "coolant"]), None, None, 10)
+        .words(&all_of(&["warp", "coolant"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&spread), ["both"]);
     let one = f
         .reader
-        .words(&all_of(&["coolant"]), None, None, 10)
+        .words(&all_of(&["coolant"]), None, None)
         .await
         .unwrap();
     let thread_hit = one.iter().find(|h| h.document_uuid == "thread").unwrap();
@@ -198,7 +198,7 @@ async fn a_document_answers_once_at_its_best_message() {
     let f = fixture(&[many.clone(), other], &[]).await;
     let hits = f
         .reader
-        .words(&all_of(&["warp"]), None, None, 10)
+        .words(&all_of(&["warp"]), None, None)
         .await
         .unwrap();
     let mut found = ids(&hits);
@@ -206,24 +206,16 @@ async fn a_document_answers_once_at_its_best_message() {
     assert_eq!(found, ["many", "other"]);
     let best = hits.iter().find(|h| h.document_uuid == "many").unwrap();
     assert_eq!(best.uuid.as_deref(), Some("m2"), "warp warp warp");
-    assert_eq!(
-        f.reader
-            .words(&all_of(&["warp"]), None, None, 1)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
     let kept = only_document("other");
     let narrowed = f
         .reader
-        .words(&all_of(&["warp"]), None, Some(&kept), 10)
+        .words(&all_of(&["warp"]), None, Some(&kept))
         .await
         .unwrap();
     assert_eq!(ids(&narrowed), ["other"]);
     let not_breach = f
         .reader
-        .words(&asked("\"breach\" NOT \"warp\""), None, None, 10)
+        .words(&asked("\"breach\" NOT \"warp\""), None, None)
         .await
         .unwrap();
     assert!(not_breach.is_empty(), "the breach is said with warp");
@@ -237,7 +229,7 @@ async fn a_source_left_out_is_not_matched() {
     let only_slack = ["slack".to_string()];
     let found = f
         .reader
-        .words(&all_of(&["warp"]), Some(&only_slack), None, 10)
+        .words(&all_of(&["warp"]), Some(&only_slack), None)
         .await
         .unwrap();
     assert_eq!(ids(&found), ["chat"]);
@@ -697,14 +689,14 @@ async fn a_page_holds_the_words_between_its_pieces() {
     let f = fixture(&[page("page"), conversation()], &[]).await;
     let hits = f
         .reader
-        .page_words(&page_terms(&["bedroom", "air", "quality"]), None, None, 10)
+        .page_words(&page_terms(&["bedroom", "air", "quality"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&hits), ["page"]);
     assert_eq!(hits[0].uuid.as_deref(), Some("bedroom"));
     let missing = f
         .reader
-        .page_words(&page_terms(&["bedroom", "tribble"]), None, None, 10)
+        .page_words(&page_terms(&["bedroom", "tribble"]), None, None)
         .await
         .unwrap();
     assert!(missing.is_empty(), "a page lacking a word: {missing:?}");
@@ -719,13 +711,13 @@ async fn the_kept_rows_and_the_sources_narrow_the_pages() {
     let kept = only_document("other");
     let narrowed = f
         .reader
-        .page_words(&terms, None, Some(&kept), 10)
+        .page_words(&terms, None, Some(&kept))
         .await
         .unwrap();
     assert_eq!(ids(&narrowed), ["other"]);
     let elsewhere = f
         .reader
-        .page_words(&terms, Some(&["slack".to_string()]), None, 10)
+        .page_words(&terms, Some(&["slack".to_string()]), None)
         .await
         .unwrap();
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
@@ -747,13 +739,13 @@ async fn a_piece_that_is_no_rows_is_its_documents_row() {
         let kept = only_rows("page", &rows);
         let heading = f
             .reader
-            .words(&all_of(&["quality"]), None, Some(&kept), 10)
+            .words(&all_of(&["quality"]), None, Some(&kept))
             .await
             .unwrap();
         assert_eq!(ids(&heading), found, "words, keeping {rows:?}");
         let across = f
             .reader
-            .page_words(&page_terms(&["bedroom", "quality"]), None, Some(&kept), 10)
+            .page_words(&page_terms(&["bedroom", "quality"]), None, Some(&kept))
             .await
             .unwrap();
         assert_eq!(ids(&across), found, "page words, keeping {rows:?}");
@@ -1021,7 +1013,7 @@ async fn a_title_is_its_documents_own_whatever_message_is_dropped() {
         let kept = only_rows("chat", &rows);
         let hits = f
             .reader
-            .words(&all_of(&["shore", "leave"]), None, Some(&kept), 10)
+            .words(&all_of(&["shore", "leave"]), None, Some(&kept))
             .await
             .unwrap();
         let at: Vec<Option<&str>> = hits.iter().map(|h| h.uuid.as_deref()).collect();
