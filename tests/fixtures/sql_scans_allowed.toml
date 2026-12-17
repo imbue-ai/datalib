@@ -1525,9 +1525,9 @@ files = ["*/remote_media.doltlite_db"]
 why = "Each ingest run reads every allow row: one row per decision a person made by hand, so the table stays small."
 
 [[scan]]
-statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes"
+statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(size_bytes), 0) FROM datalib_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "The index sums every document's size once a pass that reads a source's store whole (a first index, or a rebuild), which reads every row anyway; the table is two columns, one row a document."
+why = "The index sums every node's size once a pass that reads a source's store whole (a first index, or a rebuild), which then reads every node anyway."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings INDEXED BY sqlite_autoindex_meetings_1 WHERE id IS NOT NULL ORDER BY id LIMIT ?1"

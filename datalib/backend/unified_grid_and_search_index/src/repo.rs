@@ -85,12 +85,12 @@ pub trait IndexRepo: Send + Sync {
     /// Which of `nodes` have a place directly under them.
     async fn holding_places(&self, nodes: &[String]) -> Result<Vec<String>, RepoError>;
 
-    /// How many rows are below each of `nodes` ([`crate::places::ITEMS_BELOW_SQL`]),
-    /// keyed by uuid; a node the index holds nothing below is absent.
-    async fn items_below(
+    /// What is below each of `nodes` ([`crate::places::BELOW_SQL`]), keyed
+    /// by uuid; a node the index holds nothing below is absent.
+    async fn below(
         &self,
         nodes: &[String],
-    ) -> Result<std::collections::HashMap<String, i64>, RepoError>;
+    ) -> Result<std::collections::HashMap<String, crate::places::Below>, RepoError>;
 
     /// The node `uuid` names, `None` when the index holds none.
     async fn node(&self, uuid: &str) -> Result<Option<crate::places::Node>, RepoError>;

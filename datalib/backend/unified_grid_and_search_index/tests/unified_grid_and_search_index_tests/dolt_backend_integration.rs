@@ -590,15 +590,15 @@ async fn every_wire_field_survives_the_round_trip() {
         .upstream_entity_kind(Some("conversation".to_string()))
         .upstream_account(Some("org-1701".to_string()))
         .document_uuid(Some("row-1".to_string()))
-        .size_bytes(Some(4096))
         .item_count(Some(7))
         .image(Some("datalib:photo/row-1".to_string()))
         .build()
         .unwrap();
     // The builder has no setters for these: the writer files a row under
-    // its source, and a diff marks a finished row.
+    // its source, the render store sizes it, and a diff marks a finished row.
     let row = DatalibNode {
         source_id: Some("claude-api".to_string()),
+        size_bytes: Some(4096),
         diff_status: Some("modified".to_string()),
         diff_changed_columns: Some("text".to_string()),
         ..row

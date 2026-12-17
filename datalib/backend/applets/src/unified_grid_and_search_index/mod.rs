@@ -4230,11 +4230,12 @@ mod tests {
     async fn a_sort_puts_rows_with_no_value_last_either_way_and_ignores_case() {
         let tmp = tempfile::tempdir().unwrap();
         let row = |uuid: &str, created: &str, author: Option<&str>, size: Option<i64>| {
-            document_row(uuid, created, "Chat")
+            let mut row = document_row(uuid, created, "Chat")
                 .author(author.map(String::from))
-                .size_bytes(size)
                 .build()
-                .unwrap()
+                .unwrap();
+            row.size_bytes = size;
+            row
         };
         let mut undated = row("no-date", "2026-01-02T09:00:00+00:00", None, None);
         undated.created_at = None;

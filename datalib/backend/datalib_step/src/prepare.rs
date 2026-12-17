@@ -1819,9 +1819,9 @@ mod tests {
         assert_eq!(made, 1);
     }
 
-    /// A render store from before `document_sizes` climbs to it in
-    /// prepare, which fills it from the sections the store holds, rather
-    /// than rendering every document of the source again. It asks for one
+    /// A render store below its ladder's top climbs in prepare, which
+    /// fills what it lacks from what the store holds, rather than
+    /// rendering every document of the source again. It asks for one
     /// run all the same, which files the download's problems: a source
     /// with nothing new to download would get no other.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1846,11 +1846,6 @@ mod tests {
         let db = indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
         let below = indexed_markdown::shape_at(0);
-        test_sql!("DROP TABLE document_sizes")
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
         for (key, value) in [
             ("schema_hash", below.tables.clone()),
             ("schema_version", "0".to_string()),
@@ -1863,7 +1858,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        test_sql!("SELECT dolt_commit('-Am', 'a build before the sizes')")
+        test_sql!("SELECT dolt_commit('-Am', 'a build below the top')")
             .query()
             .execute(&pool)
             .await

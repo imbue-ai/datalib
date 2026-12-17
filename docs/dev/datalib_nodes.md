@@ -405,11 +405,16 @@ the writer then files each row under the group whose store holds it.
 
 ### `size_bytes`, `item_count`
 
-Two nullable measurements, whose meaning `kind` decides.
+Two nullable measurements.
 
-**`size_bytes`** is set by `chat-common` alone: a message's is its words'
-UTF-8 length, not its attachments' or its raw payload's, and a
-conversation's is the sum of its messages'.
+**`size_bytes`** is the UTF-8 length of the node's own piece of its
+document, as the render store keeps it, and NULL for a node with no piece.
+The render store sets it whatever the renderer handed over, for every
+source: a message's is its own text, not its attachments' or its raw
+payload's, and a chat's is its own piece's, not its messages' summed.
+What a document holds in all is its nodes' sizes summed.
+
+**`item_count`**'s meaning is `kind`'s to decide.
 
 **Every document row has an `item_count`**, and the render store refuses one
 without. It is what a source's count of items sums, so a new renderer has to

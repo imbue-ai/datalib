@@ -237,14 +237,10 @@ pub struct DatalibNode {
     /// (`grid_index::misfiled`).
     #[col(sql = "TEXT")]
     pub document_uuid: Option<String>,
-    /// How many bytes the thing this row describes occupies. A file's
-    /// size on disk, a store's size, a chat message's body in UTF-8, a
-    /// conversation's messages summed. NULL when the row describes
-    /// something with no meaningful size.
-    ///
-    /// Which of those it is depends on `kind`, and the table in
-    /// `docs/dev/datalib_nodes.md` says which. Never mix them under one
-    /// kind: a store row measures the file, never a sum of its fields.
+    /// The UTF-8 bytes of the node's own piece of its document, as the
+    /// render store keeps it; NULL for a node with no piece. The render
+    /// store sets it, whatever a renderer handed over: a node's size is
+    /// its own, and a document's is its nodes' summed.
     #[col(sql = "INTEGER", search)]
     pub size_bytes: Option<i64>,
     /// How many things this row counts: rows in a table, files under a

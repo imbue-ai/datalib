@@ -33,7 +33,7 @@ use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDE
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::blocks;
-use crate::grid_index::{RenderedDocument, WriteLock};
+use crate::grid_index::{PieceSizes, RenderedDocument, WriteLock};
 use crate::order_key::OrderKey;
 use crate::problem::{self, ProblemRows, Severity};
 use crate::processor::Emitted;
@@ -81,10 +81,6 @@ const REMOVED_FOLDS: Sql = sql!(
     "etl.render.store.delete_folds_of_documents",
     "DELETE FROM folds WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
-const REMOVED_SIZES: Sql = sql!(
-    "etl.render.store.delete_sizes_of_documents",
-    "DELETE FROM document_sizes WHERE document_uuid IN (SELECT value FROM json_each(?))"
-);
 const REMOVED_KEPT: Sql = sql!(
     "etl.render.store.delete_kept_documents",
     "DELETE FROM kept_documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
@@ -124,12 +120,6 @@ const GONE_FOLDS: Sql = sql!(
     "DELETE FROM folds \
      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
        AND (document_uuid, order_key) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2))"
-);
-const GONE_SIZES: Sql = sql!(
-    "etl.render.store.delete_sizes_gone",
-    "DELETE FROM document_sizes \
-     WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-       AND document_uuid NOT IN (SELECT value FROM json_each(?2))"
 );
 
 /// A kept section as [`IndexedMarkdownStore::kept_sections`] reads it.
@@ -330,21 +320,77 @@ fn runs(page: &[Emitted]) -> Vec<Run<'_>> {
     out
 }
 
-/// Replace what the store keeps of each document's sections for a page
-/// whose documents are each named once. The grid index keeps none, so this
-/// is the render store's own write beside `grid_index::apply_page`. A
-/// renderer hands a document whole, so its sections replace the ones kept,
-/// even when it has none (a chat with no messages): the pieces it no
-/// longer has go, and the rest are written where they differ, so a piece
-/// kept as it was costs no write. A document read back from the store,
-/// which carries the hash of its text, has no sections and keeps the ones
-/// it has.
-async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Result<()> {
-    let replaced: Vec<&RenderedDocument> = page
-        .iter()
-        .copied()
-        .filter(|md| md.rows.is_empty() || md.text_hash_blake3.is_none())
-        .collect();
+/// The pieces of each document of a page that a renderer handed whole, as
+/// the store keeps them. A document read back from the store carries the
+/// hash of its text and no sections, and keeps the pieces it has.
+struct Pieces<'a> {
+    /// The documents whose pieces are replaced.
+    replaced: Vec<&'a RenderedDocument>,
+    sections: Vec<datalib_schema::sections::SectionRow>,
+    folds: Vec<datalib_schema::folds::FoldRow>,
+}
+
+impl<'a> Pieces<'a> {
+    /// The pieces of `page`, and the size of each node they name, which
+    /// its row carries: worked out once for both.
+    fn of(page: &[&'a RenderedDocument]) -> Result<(Self, PieceSizes)> {
+        let replaced: Vec<&RenderedDocument> = page
+            .iter()
+            .copied()
+            .filter(|md| md.rows.is_empty() || md.text_hash_blake3.is_none())
+            .collect();
+        let mut sections = Vec::new();
+        let mut folds = Vec::new();
+        let mut sizes = PieceSizes::default();
+        for md in replaced.iter().filter(|md| !md.rows.is_empty()) {
+            let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+            let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
+            anyhow::ensure!(
+                strays.is_empty(),
+                "document {} (provider {}) has pieces that are not one node's body: {}",
+                md.document_uuid,
+                md.rows.first().map_or("", |r| r.provider.as_str()),
+                strays.join("; ")
+            );
+            let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
+            folds.extend(crate::section::folds(
+                &md.document_uuid,
+                &md.sections,
+                &keys,
+            ));
+            let stored = crate::section::stored(&md.document_uuid, &md.sections, &keys);
+            sizes.add(
+                &md.document_uuid,
+                stored
+                    .iter()
+                    .filter_map(|row| Some((row.uuid.as_deref()?, row.text.as_str()))),
+            );
+            sections.extend(stored);
+        }
+        Ok((
+            Pieces {
+                replaced,
+                sections,
+                folds,
+            },
+            sizes,
+        ))
+    }
+}
+
+/// Replace what the store keeps of the pieces of each document `pieces`
+/// replaces, for a page whose documents are each named once. The grid
+/// index keeps none, so this is the render store's own write beside
+/// `grid_index::apply_page`. A renderer hands a document whole, so its
+/// pieces replace the ones kept, even when it has none (a chat with no
+/// messages): the pieces it no longer has go, and the rest are written
+/// where they differ, so a piece kept as it was costs no write.
+async fn put_sections(write_lock: &WriteLock, pieces: Pieces<'_>) -> Result<()> {
+    let Pieces {
+        replaced,
+        sections,
+        folds,
+    } = pieces;
     if replaced.is_empty() {
         return Ok(());
     }
@@ -362,36 +408,6 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         .execute(&mut *conn)
         .await
         .context("forget that these documents were kept")?;
-    let kept: Vec<&RenderedDocument> = replaced
-        .into_iter()
-        .filter(|md| !md.rows.is_empty())
-        .collect();
-    let mut folds = Vec::new();
-    let mut sizes: Vec<(&str, i64)> = Vec::new();
-    let mut sections = Vec::new();
-    for md in &kept {
-        let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
-        let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
-        anyhow::ensure!(
-            strays.is_empty(),
-            "document {} (provider {}) has pieces that are not one node's body: {}",
-            md.document_uuid,
-            md.rows.first().map_or("", |r| r.provider.as_str()),
-            strays.join("; ")
-        );
-        let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
-        folds.extend(crate::section::folds(
-            &md.document_uuid,
-            &md.sections,
-            &keys,
-        ));
-        let stored = crate::section::stored(&md.document_uuid, &md.sections, &keys);
-        if !md.sections.is_empty() {
-            let text_bytes = stored.iter().map(|row| row.text.len() as i64).sum();
-            sizes.push((md.document_uuid.as_str(), text_bytes));
-        }
-        sections.extend(stored);
-    }
     let section_keys: Vec<(&str, &str)> = sections
         .iter()
         .map(|r| (r.document_uuid.as_str(), r.order_key.as_str()))
@@ -400,11 +416,9 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         .iter()
         .map(|r| (r.document_uuid.as_str(), r.order_key.as_str()))
         .collect();
-    let sized: Vec<&str> = sizes.iter().map(|(md, _)| *md).collect();
     for (gone, keys) in [
         (GONE_SECTIONS, serde_json::to_string(&section_keys)?),
         (GONE_FOLDS, serde_json::to_string(&fold_keys)?),
-        (GONE_SIZES, serde_json::to_string(&sized)?),
     ] {
         gone.query()
             .bind(&set)
@@ -469,22 +483,6 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
     )
     .await
     .context("store sections")?;
-    let (head, tail) = crate::grid_index::upsert_where_differs(
-        "document_sizes",
-        &["document_uuid"],
-        &["document_uuid", "text_bytes"],
-    );
-    values(
-        conn,
-        sql_id!("etl.render.store.upsert_document_sizes"),
-        &head,
-        2,
-        &tail,
-        &sizes,
-        |q, (document_uuid, text_bytes)| q.bind(*document_uuid).bind(*text_bytes),
-    )
-    .await
-    .context("store document sizes")?;
     Ok(())
 }
 
@@ -696,7 +694,7 @@ const LADDERED: &[(u32, &str)] = &[
 
 /// The tables [`LADDER`] retires, each with the rung that does. The
 /// owner's open drops them ([`IndexedMarkdownStore::open`]).
-const RETIRED: &[(u32, &str)] = &[(4, "problems"), (4, "entity_items")];
+const RETIRED: &[(u32, &str)] = &[(4, "problems"), (4, "entity_items"), (7, "document_sizes")];
 
 /// The tables [`LADDER`] makes again in a new shape, each with the rung
 /// that does and its DDL below that rung.
@@ -722,7 +720,7 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
             Box::pin(async move {
                 Sql::ddl(
                     sql_id!("etl.render.store.create_document_sizes"),
-                    datalib_schema::document_sizes::DDL[0].1,
+                    DOCUMENT_SIZES_OF_AN_EARLIER_BUILD.1,
                 )
                 .query()
                 .execute(&mut *conn)
@@ -861,6 +859,33 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
             })
         },
     },
+    datalib_store_meta::Migration {
+        version: 7,
+        name: "a node's size is its piece's",
+        // The owner's open drops `document_sizes`: what it summed, the
+        // nodes' sizes now sum.
+        apply: |conn| {
+            Box::pin(async move {
+                for step in [
+                    sql!(
+                        "etl.render.store.clear_node_sizes",
+                        "UPDATE datalib_nodes SET size_bytes = NULL WHERE size_bytes IS NOT NULL"
+                    ),
+                    sql!(
+                        "etl.render.store.size_nodes_by_their_pieces",
+                        "UPDATE datalib_nodes SET size_bytes = p.bytes \
+                           FROM (SELECT document_uuid, uuid, length(CAST(text AS BLOB)) AS bytes \
+                                   FROM sections WHERE uuid IS NOT NULL) p \
+                          WHERE datalib_nodes.uuid = p.uuid \
+                            AND datalib_nodes.document_uuid = p.document_uuid"
+                    ),
+                ] {
+                    step.query().execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
+        },
+    },
 ];
 
 /// A store climbing from below this rung of its [`LADDER`] holds less than
@@ -874,6 +899,10 @@ const PROBLEMS_OF_AN_EARLIER_BUILD: (&str, &str) = ("problems", problem::TABLE_O
 const ENTITY_ITEMS_OF_AN_EARLIER_BUILD: (&str, &str) = (
     "entity_items",
     "CREATE TABLE IF NOT EXISTS entity_items (\n    entity_key TEXT PRIMARY KEY NOT NULL,\n    item_uuid TEXT NOT NULL\n)",
+);
+const DOCUMENT_SIZES_OF_AN_EARLIER_BUILD: (&str, &str) = (
+    "document_sizes",
+    "CREATE TABLE IF NOT EXISTS document_sizes (\n    document_uuid TEXT NOT NULL,\n    text_bytes INTEGER NOT NULL,\n    PRIMARY KEY (document_uuid)\n)",
 );
 
 /// `(table, CREATE TABLE)` for every table this store holds but
@@ -891,7 +920,7 @@ fn every_table() -> impl Iterator<Item = (&'static str, &'static str)> {
         .chain(datalib_schema::node_renders::DDL.iter())
         .chain(datalib_schema::sections::DDL.iter())
         .chain(datalib_schema::folds::DDL.iter())
-        .chain(datalib_schema::document_sizes::DDL.iter())
+        .chain(std::iter::once(&DOCUMENT_SIZES_OF_AN_EARLIER_BUILD))
         .chain(CONTACT_RECORDS_DDL.iter())
         .chain(SOURCE_PHOTOS_DDL.iter())
         .chain(datalib_schema::row_images::DDL.iter())
@@ -1478,7 +1507,8 @@ impl IndexedMarkdownStore {
     }
 
     async fn write_documents(&self, docs: &[&RenderedDocument]) -> Result<()> {
-        crate::grid_index::apply_page(&self.write_lock, docs)
+        let (pieces, sizes) = Pieces::of(docs)?;
+        crate::grid_index::apply_page_sized(&self.write_lock, docs, &sizes)
             .await
             .with_context(|| match docs {
                 [md] => format!("apply {}", md.document_uuid),
@@ -1489,7 +1519,7 @@ impl IndexedMarkdownStore {
                     docs[docs.len() - 1].document_uuid
                 ),
             })?;
-        put_sections(&self.write_lock, docs).await?;
+        put_sections(&self.write_lock, pieces).await?;
         let mut guard = self.write_lock.acquire().await?;
         let conn = guard.conn();
         let before = self
@@ -1506,7 +1536,7 @@ impl IndexedMarkdownStore {
         let set = serde_json::to_string(&nodes.iter().map(|n| n.uuid()).collect::<Vec<_>>())?;
         let mut guard = self.write_lock.acquire().await?;
         let conn = guard.conn();
-        for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_SIZES, REMOVED_KEPT] {
+        for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_KEPT] {
             sql.query()
                 .bind(&set)
                 .execute(&mut **conn)
@@ -1540,7 +1570,7 @@ impl IndexedMarkdownStore {
                 )
                 .await
                 .context("remove documents from the store")?;
-                for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_SIZES, REMOVED_KEPT] {
+                for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_KEPT] {
                     sql.query()
                         .bind(&set)
                         .execute(&mut **conn)
@@ -1914,7 +1944,7 @@ impl IndexedMarkdownStore {
 
     /// How many bytes of text the documents `only` names hold between them,
     /// or every document when it is `None`: how much a reader has ahead of
-    /// it before it reads one.
+    /// it before it reads one. Each node's size is its piece's.
     pub fn text_bytes(&self, only: Option<&[String]>) -> Result<i64> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
@@ -1923,7 +1953,7 @@ impl IndexedMarkdownStore {
                 None => {
                     sql!(
                         "etl.render.store.sum_text_bytes",
-                        "SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes"
+                        "SELECT COALESCE(SUM(size_bytes), 0) FROM datalib_nodes"
                     )
                     .query_scalar()
                     .fetch_one(&mut **conn)
@@ -1932,8 +1962,9 @@ impl IndexedMarkdownStore {
                 Some(documents) => {
                     sql!(
                         "etl.render.store.sum_text_bytes_of_documents",
-                        "SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes \
-                         WHERE document_uuid IN (SELECT value FROM json_each(?))"
+                        "SELECT COALESCE(SUM(size_bytes), 0) \
+                           FROM datalib_nodes INDEXED BY nodes_by_document \
+                          WHERE document_uuid IN (SELECT value FROM json_each(?))"
                     )
                     .query_scalar()
                     .bind(serde_json::to_string(documents)?)
@@ -3235,7 +3266,6 @@ mod tests {
             crate::grid_index::PROBLEM_NODES_OF_SCOPES,
             REMOVED_SECTIONS,
             REMOVED_FOLDS,
-            REMOVED_SIZES,
             REMOVED_KEPT,
         ];
         statements.extend_from_slice(crate::grid_index::DELETE_PROBLEM_NODES);
@@ -4050,38 +4080,66 @@ mod tests {
     }
 
     /// The index said how many documents it had left, which told nothing
-    /// of how long they would take. Each document's text bytes are kept
-    /// beside it as its sections hold them, go with it, and are summed for
-    /// any set of documents; a document with no sections holds none.
+    /// of how long they would take. Each node's size is the bytes of its
+    /// piece's text as the store keeps it, whatever the renderer set; a
+    /// node with no piece has none, and a document's bytes are its
+    /// nodes'.
     #[test]
-    fn a_documents_text_bytes_are_kept_beside_it() {
+    fn a_nodes_size_is_its_pieces_bytes() {
         use crate::section::Section;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
-        for (id, text) in [("a", "Page text\n"), ("b", "Pagé\n")] {
-            let d = RenderedDocument {
-                sections: vec![Section::says(Some(id), blocks::markdown(text))],
-                ..doc(id, "fp")
-            };
-            st.put_document(&d).unwrap();
+        let mut a = with_pieces(
+            doc("a", "fp"),
+            vec![
+                Section::says(Some("a1"), blocks::markdown("Make it so.\n")),
+                Section::says(Some("a2"), blocks::markdown("Engagé\n")),
+            ],
+        );
+        for row in &mut a.rows {
+            row.size_bytes = Some(4096);
         }
+        st.put_document(&a).unwrap();
+        st.put_document(&RenderedDocument {
+            sections: vec![Section::says(Some("b"), blocks::markdown("Pagé\n"))],
+            ..doc("b", "fp")
+        })
+        .unwrap();
         st.put_document(&doc("c", "fp")).unwrap();
         st.commit("three documents").unwrap();
-        let in_sections = |st: &IndexedMarkdownStore, id: &str| -> i64 {
-            blocking(
-                test_sql!(
-                    "SELECT COALESCE(SUM(length(CAST(text AS BLOB))), 0) FROM sections \
-                     WHERE document_uuid = ?"
-                )
-                .query_scalar()
-                .bind(id)
-                .fetch_one(&st.pool),
+        let stored: Vec<(String, i64)> = blocking(
+            test_sql!(
+                "SELECT uuid, length(CAST(text AS BLOB)) FROM sections \
+                 WHERE uuid IS NOT NULL ORDER BY uuid"
             )
-            .unwrap()
-        };
-        let (a, b) = (in_sections(&st, "a"), in_sections(&st, "b"));
-        assert!(a > 0 && b > 0, "the sections hold text: {a}, {b}");
+            .query_as()
+            .fetch_all(&st.pool),
+        )
+        .unwrap();
+        let sizes: Vec<(String, Option<i64>)> = blocking(
+            test_sql!("SELECT uuid, size_bytes FROM datalib_nodes ORDER BY uuid")
+                .query_as()
+                .fetch_all(&st.pool),
+        )
+        .unwrap();
         st.close();
+        let piece = |uuid: &str| stored.iter().find(|(u, _)| u == uuid).unwrap().1;
+        let (a1, a2, b) = (piece("a1"), piece("a2"), piece("b"));
+        assert!(
+            a1 > 0 && a2 > 0 && b > 0,
+            "the pieces hold text: {stored:?}"
+        );
+        let of = |uuid: &str, size: Option<i64>| (uuid.to_string(), size);
+        assert_eq!(
+            sizes,
+            [
+                of("a", None),
+                of("a1", Some(a1)),
+                of("a2", Some(a2)),
+                of("b", Some(b)),
+                of("c", None)
+            ]
+        );
 
         let sums = |only: Option<&[&str]>| -> i64 {
             let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
@@ -4093,7 +4151,7 @@ mod tests {
             rd.close();
             bytes
         };
-        assert_eq!(sums(None), a + b);
+        assert_eq!(sums(None), a1 + a2 + b);
         assert_eq!(sums(Some(&["b"])), b);
         assert_eq!(sums(Some(&["c"])), 0);
 
@@ -4104,42 +4162,79 @@ mod tests {
         assert_eq!(sums(None), b);
     }
 
-    /// A store rendered before `document_sizes` gets the table filled from
-    /// the sections it holds when its owner next opens it, without the
-    /// render that a change to any other table costs.
+    /// A store that kept each document's size apart climbs to sizing each
+    /// node by its piece in place, without a render: a node with no piece
+    /// loses the size it had, and the sizes summed are what the table held.
     #[test]
-    fn a_store_from_before_the_sizes_climbs_to_them_in_place() {
+    fn a_store_that_sized_documents_climbs_to_sizing_nodes() {
         let td = tempfile::tempdir().unwrap();
         let path = path_for(td.path());
-        let indexes = lookup_indexes_before_the_ladder();
+        let indexes: Vec<&str> = lookup_indexes().collect();
         blocking(async {
             let pool = datalib_etl::doltlite_raw::open_derived_indexed(
                 &path,
-                &store_ddl_at(0),
+                &store_ddl_at(6),
                 &indexes,
                 datalib_etl::doltlite_raw::StoreKind::Render,
             )
             .await
             .unwrap();
-            for (id, at, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
+            for (uuid, document, size) in [
+                ("a", "a", Some(6)),
+                ("a1", "a", Some(1)),
+                ("a2", "a", None),
+                ("b1", "b", None),
+            ] {
                 test_sql!(
-                    "INSERT INTO sections \
-                     (document_uuid, seq, text, text_form, aside, unread, author_named) \
-                     VALUES (?, ?, ?, 'plain', 0, 0, 0)"
+                    "INSERT INTO datalib_nodes \
+                     (uuid, provider, kind, source_label, is_document, sort_key, preview, \
+                      body_hash_blake3, document_uuid, size_bytes) \
+                     VALUES (?, 'test', 'Test', 'Test', 0, '', '', '', ?, ?)"
                 )
                 .query()
-                .bind(id)
-                .bind(at)
+                .bind(uuid)
+                .bind(document)
+                .bind(size)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            for (document, key, uuid, text) in [
+                ("a", "a0", Some("a1"), "abc"),
+                ("a", "a1", Some("a2"), "dé"),
+                ("b", "a0", Some("b1"), "xy"),
+                ("b", "a1", None, "unnamed"),
+            ] {
+                test_sql!(
+                    "INSERT INTO sections \
+                     (document_uuid, order_key, uuid, text, text_form, aside, unread, \
+                      author_named) \
+                     VALUES (?, ?, ?, ?, 'plain', 0, 0, 0)"
+                )
+                .query()
+                .bind(document)
+                .bind(key)
+                .bind(uuid)
                 .bind(text)
                 .execute(&pool)
                 .await
                 .unwrap();
             }
-            datalib_etl::doltlite_raw::commit_run(&pool, "rendered before the sizes")
+            test_sql!("INSERT INTO document_sizes VALUES ('a', 6), ('b', 9)")
+                .query()
+                .execute(&pool)
                 .await
                 .unwrap();
-            let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
-            assert_eq!(meta.shape().tables, shape_at(0).tables);
+            datalib_store_meta::write(
+                &pool,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+                &shape_at(6),
+            )
+            .await
+            .unwrap();
+            datalib_etl::doltlite_raw::commit_run(&pool, "sized by document")
+                .await
+                .unwrap();
             pool.close().await;
         });
 
@@ -4147,8 +4242,30 @@ mod tests {
         let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
             .unwrap()
             .expect("the climbed store is in this build's shape");
-        assert_eq!(rd.text_bytes(Some(&["a".to_string()])).unwrap(), 3 + 3);
-        assert_eq!(rd.text_bytes(None).unwrap(), 3 + 3 + 2);
+        let sizes: Vec<(String, Option<i64>)> = blocking(
+            test_sql!("SELECT uuid, size_bytes FROM datalib_nodes ORDER BY uuid")
+                .query_as()
+                .fetch_all(&rd.pool),
+        )
+        .unwrap();
+        let of = |uuid: &str, size: Option<i64>| (uuid.to_string(), size);
+        assert_eq!(
+            sizes,
+            [
+                of("a", None),
+                of("a1", Some(3)),
+                of("a2", Some(3)),
+                of("b1", Some(2))
+            ]
+        );
+        assert_eq!(rd.text_bytes(Some(&["a".to_string()])).unwrap(), 6);
+        let tables: i64 = blocking(
+            test_sql!("SELECT COUNT(*) FROM sqlite_master WHERE name = 'document_sizes'")
+                .query_scalar()
+                .fetch_one(&rd.pool),
+        )
+        .unwrap();
+        assert_eq!(tables, 0, "the climb retires document_sizes");
         rd.close();
     }
 
@@ -4332,15 +4449,14 @@ mod tests {
         rd.close();
     }
 
-    /// `document_sizes` is filled by a rung and left out of what the render
-    /// step folds into its params, so nothing re-renders when it changes. A
-    /// change to it needs a rung of its own: this spells it out, so one
-    /// made without a rung fails here rather than emptying it.
+    /// A rung reads and writes each table in the shape it was written for.
+    /// A change to such a table needs a rung of its own: this spells each
+    /// out, so one made without a rung fails here rather than emptying it.
     #[test]
     fn each_laddered_table_is_what_its_rung_made() {
         let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!(
-            norm(datalib_schema::document_sizes::DDL[0].1),
+            norm(DOCUMENT_SIZES_OF_AN_EARLIER_BUILD.1),
             norm(
                 "CREATE TABLE IF NOT EXISTS document_sizes (
                     document_uuid TEXT NOT NULL,
@@ -4388,7 +4504,7 @@ mod tests {
             DATALIB_NODES_DDL[0].1,
             NODES_WITH_MESSAGE_INDEX.replace("    message_index INTEGER,\n", "")
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 6);
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 7);
         assert_ne!(schema_hash(), shape().tables);
     }
 
