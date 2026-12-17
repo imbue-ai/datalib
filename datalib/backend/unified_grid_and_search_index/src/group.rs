@@ -21,8 +21,10 @@ pub struct Within<C = DatalibNodeColumn> {
 }
 
 /// One group: its value in each grouped column, how many rows it holds,
-/// and its newest row, which the grid shows the group's labels from
-/// before any of its rows are read.
+/// and one of its rows, which the grid shows the group's labels from
+/// before any of its rows are read: its newest, but where the count reads
+/// a kind's own table, which holds no time
+/// (`kind_columns::groups_off_the_kinds_table`).
 #[derive(Debug, Clone)]
 pub struct GroupCount<R = SearchRow> {
     pub values: Vec<Option<String>>,
