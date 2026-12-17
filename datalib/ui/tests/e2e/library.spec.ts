@@ -271,6 +271,28 @@ test("a Notion page is a place in the tree, and shows its own text beside it", a
   await expect(docTitle(page)).toContainText("Bridge Operations Handbook");
 });
 
+// A note was no place, so the tree stopped at its folder. A heading holds
+// no document, so picking one listed nothing until it opened its note.
+test("a note opens in the tree to its headings, and one picked opens the note there", async ({
+  page,
+}) => {
+  // The tree draws only the rows in view, and the notes are far down it.
+  await page.setViewportSize({ width: 1280, height: 2400 });
+  await openLibrary(page);
+  await treeRow(page, "tng_notes").click();
+  await treeRow(page, "Sickbay").click();
+  await treeRow(page, "Medical log").click();
+  await expect(docTitle(page)).toContainText("Medical log");
+  const followUp = treeRow(page, "Follow-up");
+  // The note's first heading says its title again, and is no level.
+  await expect(followUp).toHaveAttribute("aria-level", "5");
+  await followUp.click();
+  await expect(docTitle(page)).toContainText("Medical log");
+  const picked = page.frameLocator("iframe.doc-frame").locator("[data-section-uuid].selected");
+  await expect(picked).toContainText("Follow-up");
+  await expect(nodeRows(page).filter({ hasText: "Medical log" })).toHaveCount(1);
+});
+
 test("what was open in the tree and in the tab comes back after a reload", async ({ page }) => {
   await openLibrary(page);
   await treeRow(page, "slack").click();

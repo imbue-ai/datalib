@@ -259,10 +259,10 @@ keyword. A message and a reaction are in the Library too: a message's own id
 keeps that message and the reactions to it, and a Google Doc comment's id
 keeps the comment and its replies.
 
-`at:` takes a **place** (a channel, a label, a folder, a page with pages
-in it) by its id, or the link its chip copies, and keeps what is
+`at:` takes a **place** (a channel, a label, a folder, a page or a
+heading in one) by its id, or the link its chip copies, and keeps what is
 directly in it: a channel's threads and their messages, the threads
-filed under a label, a page and the pages in it. It also takes a thread
+filed under a label, a page and the headings and pages in it. It also takes a thread
 or a chat, for what is in that. What is in a place below it is not
 directly in it, so a Slack workspace, which holds only channels, finds
 no thread: `under:` finds those. A place picked in the Library is

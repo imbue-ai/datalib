@@ -1629,7 +1629,7 @@ fn places_list_a_library_a_level_at_a_time() {
 /// one or under the folder a shortcut to it is in. A Doc shared with the
 /// account in no folder it can see sits in its shortcut's folder. Before,
 /// a Doc sat in a nameless folder of one level, and a shortcut put it
-/// nowhere.
+/// nowhere. A Doc opens onto its headings, down to the last.
 #[test]
 fn a_drive_opens_onto_its_folders() {
     let root = tempfile::tempdir().unwrap();
@@ -1705,6 +1705,7 @@ fn a_drive_opens_onto_its_folders() {
             "children",
         )
         .iter()
+        .filter(|p| p["kind"] == "Folder")
         .map(|p| {
             (
                 "Folder".to_string(),
@@ -1783,6 +1784,29 @@ fn a_drive_opens_onto_its_folders() {
     assert_eq!(
         holds(&place("Folder", "Geordi's notes")),
         vec![a_doc("Engineering notes")]
+    );
+    let names = |uuid: &str| -> Vec<String> {
+        let children = rows(
+            &format!("/library/children?node=datalib:node/{uuid}"),
+            "children",
+        );
+        let label = |c: &serde_json::Value| c["label"].as_str().unwrap().to_string();
+        children.iter().map(label).collect()
+    };
+    assert_eq!(
+        names(&senior_staff),
+        ["Away team briefing", "Duty roster", "Ten Forward stores"],
+        "a folder lists its files by name"
+    );
+    assert_eq!(
+        names(&doc("Engineering notes")),
+        ["Warp core", "Holodeck"],
+        "and a Doc its headings as they are written"
+    );
+    assert_eq!(
+        names(&doc("Captain's log, stardate 41153.7")),
+        ["Away team"],
+        "less one that says the Doc's title again"
     );
     child.kill().ok();
 }

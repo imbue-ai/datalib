@@ -9,11 +9,14 @@ import unittest
 from typing import ClassVar
 
 from search_eval import (
+    Pages,
     add_work,
     attribute,
+    landing,
     left_out,
     out_of_order,
     rank_of,
+    region_table,
     sql_work_of,
     sql_work_table,
     statement_from_log_line,
@@ -117,10 +120,6 @@ class RankOf(unittest.TestCase):
     def test_only_the_target_itself_counts_for_an_exact_one(self):
         self.assertEqual(rank_of({**self.TARGET, "exact": True}, self.ANSWER), 3)
         self.assertIsNone(rank_of({**self.TARGET, "exact": True}, self.ANSWER[:2]))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 # One instant, which both lines below spell: one in +01:00, one in UTC.
@@ -238,3 +237,72 @@ class SqlWork(unittest.TestCase):
         self.assertTrue(rows[1].startswith("| b.costly | 4 | 80 |"), rows)
         self.assertIn("USING INDEX terms_by_value", rows[1])
         self.assertTrue(rows[2].startswith("| a.cheap |"), rows)
+
+
+def filler(start, n):
+    return " ".join(f"word{i:04d}" for i in range(start, start + n))
+
+
+class Region(unittest.TestCase):
+    """A passage in the middle of one long message: the quote counts as on
+    it only where it overlaps the passage itself, though anything within a
+    screen of it counts as near."""
+
+    BEFORE = filler(0, 300)
+    REGION = "the warp core breach was contained by venting plasma into the nacelles"
+    AFTER = filler(300, 300)
+    TARGET: ClassVar[dict[str, str]] = {
+        "id": "R",
+        "uuid": "m2",
+        "document_uuid": "chat",
+        "region": REGION,
+    }
+
+    def land(self, snippet):
+        body = (
+            '<div data-section-uuid="m1"><p>Engineering log</p></div>'
+            f'<div data-section-uuid="m2"><p>{self.BEFORE}</p>'
+            f"<p>{self.REGION}</p><p>{self.AFTER}</p></div>"
+        )
+        pages = Pages(lambda _path: {"body": body})
+        found = landing(self.TARGET, {"uuid": "m2", "snippet": snippet}, pages)
+        assert found is not None
+        return found
+
+    def test_a_quote_of_the_passage_is_on_it(self):
+        found = self.land("…" + self.REGION[4:60] + "…")
+        self.assertEqual((found["on_region"], found["region_chars"]), (True, 0))
+        self.assertTrue(found["snippet"])
+
+    def test_a_quote_in_other_marks_is_placed_by_its_words(self):
+        found = self.land("The **warp core** breach was [contained](x) by venting")
+        self.assertEqual((found["on_region"], found["region_chars"]), (True, 0))
+
+    def test_a_quote_from_the_same_message_away_from_the_passage_is_not_on_it(self):
+        found = self.land(filler(150, 20))
+        self.assertTrue(found["section"])
+        self.assertTrue(found["snippet"], "within a screen counts as near")
+        self.assertFalse(found["on_region"])
+        self.assertEqual(found["region_chars"], len(f" {filler(170, 130)} "))
+
+    def test_a_quote_not_on_the_page_is_not_placed(self):
+        found = self.land("nothing here matches anything at all")
+        self.assertIsNone(found["on_region"])
+        self.assertIsNone(found["region_chars"])
+
+    def test_the_report_shows_a_dash_for_a_run_from_before_the_quote_was_placed(self):
+        old = {"section": True, "off": 0, "snippet": True, "region_at": 0.5}
+        new = self.land(filler(150, 20))
+        results = [
+            {"modes": {"on": {"landing": old}}},
+            {"modes": {"off": {"landing": new}}},
+        ]
+        rows = [line for line in region_table(results, ["on", "off"]) if "| o" in line]
+        self.assertTrue(rows[0].endswith("| - | - |"), rows[0])
+        self.assertTrue(
+            rows[1].endswith(f"| 0% of 1 | {new['region_chars']} |"), rows[1]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

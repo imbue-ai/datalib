@@ -23,8 +23,10 @@ a target that is one message of a page, the report also says where the first
 hit on that page lands, read from the row's `link`: on the message, how many
 messages off, and whether the snippet shown came from it. A target may add
 "region", a passage copied from its page, for a page that is one long section
-(a Notion page of weekly notes): the report then says whether the words shown
-came from within about a screen of that passage, and how far off they were.
+(a Notion page of weekly notes) or for one long message (an email, an LLM's
+answer): the report then says whether the words shown came from within about
+a screen of that passage and how far off they were, and, closer, whether the
+quote itself overlaps the passage and how many characters lie between them.
 A target's "at", where it sits in its page from 0 to 1, splits the scores by
 the page's first, middle and last third, so a search that finds the start of
 a long page but not its end shows up. An optional "tz" (an IANA zone) is the
@@ -492,7 +494,9 @@ def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
             "title": (document_name(r) or "")[:80],
             "sender": (r.get("sender") or "")[:40],
             "score": r.get("score"),
-            "snippet": " ".join((r.get("snippet") or "").split())[:200],
+            # The whole quote, which runs to some 240 characters, so the
+            # report can find where on the page it was cut from.
+            "snippet": " ".join((r.get("snippet") or "").split())[:400],
             "link": r.get("link"),
         }
         for r in answer.get("rows", [])
@@ -576,26 +580,65 @@ def from_there(shown: set[str], there: str) -> bool | None:
     return len(shown & set(WORD_RE.findall(there))) / len(shown) >= 0.6
 
 
-def shown_at(shown: set[str], whole: str) -> int | None:
-    """Where in the page the words shown most likely came from: the middle
-    of the stretch, REGION_REACH wide, that holds the most of them."""
-    if not shown:
-        return None
+def best_stretch(
+    shown: set[str], whole: str, reach: int
+) -> tuple[int, int, int, int] | None:
+    """The stretch of the page, no wider than `reach` from its first word's
+    start to its last's, that holds the most of the words shown: its first
+    word's start, its last word's start and end, and how many of them it
+    holds. The first such stretch wins a tie."""
     hits = [
-        (m.start(), m.group(0)) for m in WORD_RE.finditer(whole) if m.group(0) in shown
+        (m.start(), m.end(), m.group(0))
+        for m in WORD_RE.finditer(whole)
+        if m.group(0) in shown
     ]
-    best, best_at, lo, held = 0, None, 0, {}
-    for pos, word in hits:
+    best: tuple[int, int, int, int] | None = None
+    lo, held = 0, {}
+    for pos, end, word in hits:
         held[word] = held.get(word, 0) + 1
-        while pos - hits[lo][0] > REGION_REACH:
-            gone = hits[lo][1]
+        while pos - hits[lo][0] > reach:
+            gone = hits[lo][2]
             held[gone] -= 1
             if not held[gone]:
                 del held[gone]
             lo += 1
-        if len(held) > best:
-            best, best_at = len(held), (hits[lo][0] + pos) // 2
-    return best_at
+        if best is None or len(held) > best[3]:
+            best = (hits[lo][0], pos, end, len(held))
+    return best
+
+
+def shown_at(shown: set[str], whole: str) -> int | None:
+    """Where in the page the words shown most likely came from: the middle
+    of the stretch, REGION_REACH wide, that holds the most of them."""
+    found = best_stretch(shown, whole, REGION_REACH) if shown else None
+    return None if found is None else (found[0] + found[1]) // 2
+
+
+ELLIPSIS_RE = re.compile(r"^(?:…|\.\.\.)\s*|\s*(?:…|\.\.\.)$")
+
+
+def quote_span(snippet: str, whole: str) -> tuple[int, int] | None:
+    """Where in the page the quote sits, as character offsets: the quote
+    word for word, else the stretch no wider than it holding most of its
+    words, since the quote is cut from markdown and the page is HTML. None
+    when no stretch holds most of them."""
+    text = ELLIPSIS_RE.sub("", plain(snippet))
+    if not text:
+        return None
+    at = whole.find(text)
+    if at >= 0:
+        return at, at + len(text)
+    shown = set(WORD_RE.findall(text))
+    found = best_stretch(shown, whole, len(text)) if len(shown) >= 3 else None
+    if found is None or found[3] / len(shown) < 0.6:
+        return None
+    return found[0], found[2]
+
+
+def chars_apart(span: tuple[int, int], start: int, end: int) -> int:
+    """How many characters lie between a span and [start, end): 0 when
+    they overlap."""
+    return max(0, start - span[1], span[0] - end)
 
 
 def landing(
@@ -604,7 +647,8 @@ def landing(
     """Where a hit on the target's page landed, for a target that is a
     section of its page or a passage (`region`) of it: on the target
     section or not, how many sections off, and whether the words shown came
-    from the target section, or from near the passage."""
+    from the target section, or from near the passage; for a passage, also
+    how many characters lie between the quote and it."""
     region = target.get("region")
     whole_page = target["uuid"] == target.get("document_uuid")
     if whole_page and not region:
@@ -636,11 +680,15 @@ def landing(
         seen is not None
         and at - REGION_REACH <= seen <= at + len(region) + REGION_REACH
     )
+    quoted = quote_span(row["snippet"], whole)
+    apart = None if quoted is None else chars_apart(quoted, at, at + len(plain(region)))
     return {
         **out,
         "snippet": bool(close and from_there(shown, near)),
         "region_at": round(at / len(whole), 3),
         "shown_at": None if seen is None else round(seen / len(whole), 3),
+        "on_region": None if apart is None else apart == 0,
+        "region_chars": apart,
     }
 
 
@@ -1220,13 +1268,18 @@ def share(judged: list[bool | None]) -> str:
 
 def region_table(results: list[dict[str, Any]], modes: list[str]) -> list[str]:
     """For targets that are a passage of a long page: whether the words a
-    hit shows came from near that passage, and how far off they were."""
+    hit shows came from near that passage, and how far off they were; and
+    whether the quote itself overlaps the passage, and how many characters
+    lie between them. A run from before the quote was placed shows `-`."""
     lines = [
         "",
         "where the words shown come from, for targets that are a passage of a page:",
         "",
-        "| answer | hits | from near the passage | median distance, share of page |",
-        "|---|---|---|---|",
+        (
+            "| answer | hits | from near the passage | median distance, share of page "
+            "| quote on the passage | median chars off |"
+        ),
+        "|---|---|---|---|---|---|",
     ]
     rows = 0
     for m in modes:
@@ -1239,9 +1292,12 @@ def region_table(results: list[dict[str, Any]], modes: list[str]) -> list[str]:
             for x in landed
             if x.get("shown_at") is not None
         ]
+        chars = [x["region_chars"] for x in landed if x.get("region_chars") is not None]
         lines.append(
             f"| {m} | {len(landed)} | {share([x['snippet'] for x in landed])} | "
-            f"{f'{statistics.median(apart):.0%}' if apart else '-'} |"
+            f"{f'{statistics.median(apart):.0%}' if apart else '-'} | "
+            f"{share([x.get('on_region') for x in landed])} | "
+            f"{f'{statistics.median(chars):g}' if chars else '-'} |"
         )
     return lines if rows else []
 

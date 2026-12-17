@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use anyhow::Result;
+use datalib_etl_doc_common::outline::Document;
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::title::first_line_name;
 use datalib_handle::Handle;
@@ -17,7 +18,7 @@ use serde_json::Value;
 
 use super::parse::{parent_block_of, ParsedNotion};
 use super::render::{notion_thread_url, notion_url};
-use super::tree::{self, PageNode, Placed};
+use super::tree::{self, PageNode};
 use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::ids;
 
@@ -224,7 +225,7 @@ fn thread_rows(
     page_id: &str,
     page_uuid: &str,
     stanza: &str,
-    at: &Placed,
+    at: &Document,
     thread_node: &DataNodeRow,
     parent_block_id: Option<&str>,
     anchor: Option<&str>,
@@ -343,8 +344,8 @@ pub struct PageDocument {
     pub inputs: Inputs,
     /// Its row is the page's node.
     pub rows: Vec<DatalibNode>,
-    /// Where the rows inside the page sit: its headings'.
-    pub inside: Lineage,
+    /// The page as the Library lists it, which its headings sit in.
+    pub in_library: Document,
     /// What this document lost on the way here; travels with the rows
     /// so both commit together.
     pub problems: Vec<ProblemRow>,
@@ -427,11 +428,11 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             },
             inputs.lookup("tree", &parsed.tree),
         );
-        if let Some(r) = page_row(page, &title, stanza, &at.own, users, emails, &mut problems) {
+        if let Some(r) = page_row(page, &title, stanza, &at.node, users, emails, &mut problems) {
             rows.push(r);
         }
         pages.push(PageDocument {
-            inside: at.inside,
+            in_library: at,
             document_uuid,
             page_uuid: pid,
             page_title: title,

@@ -40,9 +40,33 @@ impl Heading {
     }
 }
 
+/// A document that can hold headings, in the Library tree. It is a place,
+/// as each heading in it is: the tree lists only the children of places,
+/// so a person opens it from the folder down to the last heading. Among
+/// the others beside it, it sorts by its name.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Document {
+    pub node: DataNodeRow,
+    /// Where what sits directly in it goes.
+    pub inside: Lineage,
+}
+
+impl Document {
+    /// `node`, sitting `at`.
+    pub fn new(node: DataNodeRow, at: &Lineage) -> Self {
+        let by_name = node.name.as_deref().map(str::to_lowercase);
+        let node = node.place().sort_key(by_name).under(at);
+        let inside = at.below(&node);
+        Document { node, inside }
+    }
+}
+
 /// A document's headings as nodes in the Library tree, in outline order:
-/// each under the heading it sits under, a heading under none directly
-/// in the document.
+/// each a place under the heading it sits under, a heading under none
+/// directly in the document. A document's title, written again as its
+/// first heading, is no place: it would be a level that says nothing, so
+/// what is under it sits directly in the document.
 pub struct HeadingNodes {
     pub outline: Vec<Heading>,
     pub nodes: Vec<DataNodeRow>,
@@ -57,20 +81,29 @@ impl HeadingNodes {
         kind: Kind,
         outline: Vec<Heading>,
         source_id: &str,
-        in_document: &Lineage,
+        document: &Document,
         mint: impl Fn(&Heading) -> Identity,
     ) -> Self {
+        let title = document.node.name.as_deref().map(key);
         let mut nodes = Vec::with_capacity(outline.len());
         let mut inside: Vec<Lineage> = Vec::with_capacity(outline.len());
         for (i, heading) in outline.iter().enumerate() {
             let id = mint(heading);
-            let parent = heading.parent.map_or(in_document, |p| &inside[p]);
+            let parent = heading.parent.map_or(&document.inside, |p| &inside[p]);
             let node = DataNodeRow::new(&id.uuid, source_id, kind)
                 .named(heading.name.clone())
                 .upstream(id.entity_kind, id.natural_key, None)
                 .sort_key(format!("{:010}", i + 1))
                 .under(parent);
-            inside.push(parent.below(&node));
+            let says_the_title = i == 0 && title.as_ref() == Some(&heading.key);
+            let (node, within) = if says_the_title {
+                (node, document.inside.clone())
+            } else {
+                let node = node.place();
+                let within = parent.below(&node);
+                (node, within)
+            };
+            inside.push(within);
             nodes.push(node);
         }
         HeadingNodes {
@@ -81,12 +114,12 @@ impl HeadingNodes {
     }
 
     /// Where what sits in the heading whose part holds `at` goes, or
-    /// `in_document` for what is above the first heading.
-    pub fn holding<'a>(&'a self, at: usize, in_document: &'a Lineage) -> &'a Lineage {
+    /// in `document` itself for what is above the first heading.
+    pub fn holding<'a>(&'a self, at: usize, document: &'a Document) -> &'a Lineage {
         self.outline
             .iter()
             .rposition(|h| h.at <= at)
-            .map_or(in_document, |i| &self.inside[i])
+            .map_or(&document.inside, |i| &self.inside[i])
     }
 
     /// The node of the heading at `at`, where one is.
@@ -237,6 +270,65 @@ mod tests {
         );
     }
 
+    fn document(name: &str) -> Document {
+        let node = DataNodeRow::new("doc", "src", datalib_etl_render::kinds::FOLDER)
+            .named(Some(name.to_string()));
+        Document::new(node, &Lineage::top())
+    }
+
+    fn mint(h: &Heading) -> Identity {
+        Identity {
+            uuid: h.key.clone(),
+            natural_key: h.natural_key("d"),
+            entity_kind: "heading",
+            at: None,
+        }
+    }
+
+    /// A page called "Mission" that opens "# Mission" listed itself, then
+    /// the heading, and only then what is in it.
+    #[test]
+    fn a_first_heading_that_says_the_title_is_no_level_of_the_tree() {
+        let blocks = [h(1, "Mission"), para("Orders"), h(2, "Day 1"), h(1, "Crew")];
+        let nodes_in = |name: &str| {
+            let doc = document(name);
+            let nodes = HeadingNodes::new(HEADING, outline(&blocks), "src", &doc, mint);
+            assert_eq!(
+                nodes.holding(1, &doc).parent_uuid.as_deref(),
+                nodes.nodes[1].parent_uuid.as_deref(),
+                "what is in the first heading is beside Day 1"
+            );
+            nodes
+                .nodes
+                .iter()
+                .map(|n| (n.uuid.clone(), n.is_place, n.parent_uuid.clone().unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let row = |uuid: &str, place: bool, under: &str| (uuid.into(), place, under.into());
+        assert_eq!(
+            nodes_in("Mission!"),
+            vec![
+                row("mission", false, "doc"),
+                row("day1", true, "doc"),
+                row("crew", true, "doc"),
+            ]
+        );
+        assert_eq!(
+            nodes_in("Farpoint"),
+            vec![
+                row("mission", true, "doc"),
+                row("day1", true, "mission"),
+                row("crew", true, "doc"),
+            ]
+        );
+    }
+
+    #[test]
+    fn documents_sort_by_name_whatever_its_case() {
+        let keys = ["Away team", "bridge", "Crew"].map(|n| document(n).node.sort_key);
+        assert!(keys.is_sorted(), "{keys:?}");
+    }
+
     #[test]
     fn a_headings_node_sits_under_its_parents_and_its_part_runs_to_the_next_heading() {
         let blocks = [
@@ -247,22 +339,18 @@ mod tests {
             para("Arrival"),
             h(1, "Crew"),
         ];
-        let in_doc = Lineage {
-            parent_uuid: Some("doc".to_string()),
-            place_uuid: None,
-        };
-        let mint = |h: &Heading| Identity {
-            uuid: h.key.clone(),
-            natural_key: h.natural_key("d"),
-            entity_kind: "heading",
-            at: None,
-        };
+        let in_doc = document("Farpoint");
         let nodes = HeadingNodes::new(HEADING, outline(&blocks), "src", &in_doc, mint);
         let parent = |i: usize| nodes.nodes[i].parent_uuid.as_deref();
         assert_eq!(
             (parent(0), parent(1), parent(2)),
             (Some("doc"), Some("mission"), Some("doc"))
         );
+        assert!(in_doc.node.is_place, "the tree opens the document");
+        for node in &nodes.nodes {
+            assert!(node.is_place, "and each heading in it: {node:?}");
+            assert_eq!(node.place_uuid, node.parent_uuid);
+        }
         let parts: Vec<_> = nodes
             .parts(blocks.len())
             .into_iter()

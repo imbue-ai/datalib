@@ -1,5 +1,6 @@
 // What a document is filed under besides the node that holds it: an email thread under each of its labels, a
-// photo under its keywords. A place is never filed: it lives in one place.
+// photo under its keywords. A folder is never filed: it lives in one
+// place, and so does what it holds.
 // Carried by the document that names it. A person's
 // filings are the Annotations store's (`annotations/README.md`), read live.
 

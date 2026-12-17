@@ -454,7 +454,7 @@ onMounted(async () => {
   props.ctx.setHelp(
     "<p>Your library as a tree. <b>Sources</b> holds each source: its steps, " +
       "then the places in it — accounts, labels, workspaces, channels, " +
-      "folders, chats — a level at a time. <b>Applets</b> holds your contacts " +
+      "folders, chats, pages and the headings in them — a level at a time. <b>Applets</b> holds your contacts " +
       "and the labels you gave them, and the other applets you open. " +
       "<b>Home</b> is yours: right-click it for a new folder, and drag anything " +
       "with a name — a source, a step, a place, a chip from a document — onto " +

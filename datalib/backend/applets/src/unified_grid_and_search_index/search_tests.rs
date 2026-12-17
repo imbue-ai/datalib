@@ -999,10 +999,11 @@ async fn a_document_is_found_at_its_picture() {
 
 /// A Markdown note is found section by section: a word in one section,
 /// the `date::` written under a heading, or the `geo:` place under it
-/// finds that heading's row and no other part of the note, and `under:`
-/// on a heading keeps the headings under it. TNG's `Medical log` opens
-/// with a heading dated and placed in San Francisco and has a `##
-/// Follow-up` under it, dated a week later and placed in Paris.
+/// finds that heading's row and no other part of the note. TNG's `Medical
+/// log` opens with a heading that says so again, dated and placed in San
+/// Francisco, and has a `## Follow-up`, dated a week later and placed in
+/// Paris. `under:` the note finds both, and `under:` its title's heading
+/// that heading alone, as what follows it sits in the note.
 #[tokio::test]
 async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
     let root = fixture_root();
@@ -1061,12 +1062,19 @@ async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
         }
     }
 
-    let q = format!("under:{log}");
-    assert_eq!(
-        found(&search(&s, &q, None, 100, None).await),
-        BTreeSet::from([log.clone(), follow_up.clone()]),
-        "{q}"
-    );
+    let q = "source:tng_notes kind:Note subject:\"Medical log\"";
+    let notes = search(&s, q, None, 100, None).await;
+    let [note] = &notes.rows[..] else {
+        panic!("one note called that: {:?}", notes.rows)
+    };
+    for (node, holds) in [(&note.uuid, vec![&log, &follow_up]), (&log, vec![&log])] {
+        let q = format!("under:{node} kind:Heading");
+        assert_eq!(
+            found(&search(&s, &q, None, 100, None).await),
+            holds.into_iter().cloned().collect(),
+            "{q}"
+        );
+    }
 }
 
 /// A Google Doc and a Notion page are found heading by heading: a phrase

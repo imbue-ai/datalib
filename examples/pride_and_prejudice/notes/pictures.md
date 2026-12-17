@@ -127,6 +127,59 @@ Then, one person at a time ([sheet](7_tweaks.jpg)):
   ([sheet](6_elizabeth_from_1813_vs_1811.jpg)): the maintainer liked her
   better there, and she has Austen's "faintly amused half-smile".
 
+## Scenes with feeling in them
+
+*Added 2026-12-16.* A search for "emotionally intense moments with
+Darcy" found the right words and few pictures worth the name: in most
+scenes people stood side by side and looked at the camera, as they do in
+the portraits given. Four were drawn for it, several seeds each: the
+proposal refused at Hunsford, Jane's news at Lambton, the proposal
+accepted in the lane, and Mr. Darcy laughing at Pemberley.
+
+- **Say where each person faces.** "Seen in profile", "gazing at each
+  other", "neither looks toward the camera" and "only these two people"
+  kept the portraits' pose out. Asked for a quarrel without the first,
+  four draws of five had Mr. Darcy looking at the camera.
+- **Say what the face does, not what the person feels.** "A furious
+  quarrel", eyes "blazing", drew two calm people talking. "Shouting, her
+  brows drawn hard together, tears of anger on her cheeks" drew a
+  quarrel. It took three rounds and fifteen draws; the other three scenes
+  took four each.
+
+The chosen draw's seed is in `images.toml`.
+
+## Places, in every weather
+
+*Added 2026-12-17.* Of 29 scenes, only Pemberley from the rise and the
+house had no one in them, and the pictures looked alike: every scene
+came out in the same warm, earthy grade, the one `style` asks for. Fourteen
+places were added with no one in them, across the seasons, the weather
+and the hours: mist at dawn, a November of rain, Christmas snow, Kentish
+blossom, bluebells, rain on a lake, a June thunderstorm, Kenilworth at
+dusk, a heron at Matlock, the Peak's heather at sunset, Pemberley's deer,
+its library, Lambton by moonlight and a sunset from Oakham Mount.
+
+- **They name `look = "place"`**: the same phone and period film as
+  `style`, with "a warm earthy palette" taken out and the colours tied
+  to the hour, the season and the weather. It kept the look and ended the
+  sameness.
+- **A thing named in the look turns up in every picture.** The first
+  draft listed "buildings, fences, carts, tack, books, candles" as things
+  to keep true to the period. Of the 39 draws whose prompt named no cart,
+  21 had a farm cart in them, in a bluebell wood and on the top of the
+  Peak among them. "Whatever people
+  have made is exact to the Regency period" names nothing.
+- **Filming locations, by description.** Some prompts describe places the
+  adaptations used: Stourhead's temple and bridge (the 2005 proposal in
+  the rain) for the lake at Rosings, Chatsworth's bridge and deer park
+  for Pemberley's, its library for Pemberley's, and Stanage Edge (the 2005
+  film's rock) for the Peak. The model was given words, never a
+  photograph. Kenilworth and Matlock are on Elizabeth's tour in the novel.
+- **Where each was taken.** Each photograph's `spot`, `lat` and `lon` put
+  it where it was taken: the real Kenilworth, High Tor and Stanage Edge,
+  Chatsworth's bridge for Pemberley's, and spots by the story's own
+  Longbourn, Hunsford and Rosings.
+
 ## Drawing again from the record
 
 The chosen pictures were tried in a scratch script and filed into
