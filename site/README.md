@@ -32,10 +32,46 @@ fails when the page links to a file in this repo that is gone.
   strip at the top and the checklist under "Get it". Delete both once
   January is over.
 
-`images/search*.webp` are the app, in its light and dark themes, searching
+## The pictures of the app
+
+The first screen shows four pictures of the app, one at a time, with
 the *Pride and Prejudice* sample library
 ([`examples/pride_and_prejudice`](../examples/pride_and_prejudice/README.md))
-for "Darcy". Retake them from that library, never from a real one.
+open:
+
+1. `images/search*.webp`: a search for "Darcy".
+2. `images/chat*.webp`: a search for "Netherfield Park", its first
+   result open in the reader: the family's WhatsApp chat, with a photo.
+3. `images/meaning*.webp`: a search for "emotionally intense moments with
+   Darcy", scrolled to its first three photographs.
+4. `images/map*.webp`: the "Darcy" search with its map beside it.
+
+On a desktop, the sidebar's tree is open a little differently in each,
+to show how the library is filed. Each picture comes four ways:
+`<name>.webp` for a desktop, `-phone` for a screen 640px wide or less,
+and `-dark` for the dark theme. Four radio buttons pick the picture, in
+CSS alone, as the page runs no script.
+
+One command retakes all sixteen from the current UI and writes them over
+the old ones:
+
+```sh
+bazelisk run //site:screenshots
+```
+
+It builds the library and the shipped binaries, unzips the library to a
+temporary folder, serves it, takes each picture in Chromium with
+Playwright (`screenshots.cjs`) and converts it with `cwebp -q 80`. It
+needs the network, for Playwright's Chromium and the map's OpenStreetMap
+tiles, and `node` and `cwebp` on PATH (`brew install webp`). What each
+picture shows, which branches of the tree it opens and how it is framed
+is the list at the top of `screenshots.cjs`. After retaking them, look
+at each one, and check that the `alt` text and captions in `index.html`
+still say what they show.
+Take them from that library, never from a real one.
+
+## The other images
+
 `images/mission-night.png` is `docs/assets/mission.svg` in this page's dark
 colours, drawn on a Mac for the same reason that file's PNGs are.
 `images/card.png` is what a chat app shows beside a link to the page.
