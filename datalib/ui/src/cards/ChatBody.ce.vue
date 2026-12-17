@@ -162,6 +162,7 @@ function render(nodes: readonly BodyNode[]) {
   return renderDocument(nodes, {
     accept: props.remoteAccept,
     held: props.keyHeld,
+    document: props.documentUuid ?? undefined,
   });
 }
 
