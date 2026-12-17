@@ -192,6 +192,9 @@ Qwen-Image-2.1, in three stages:
 3. **The scenes**, from `images.toml`, given the faces of the people in
    them, so a person looks the same everywhere. `seed` names the draw
    chosen when several were tried; without one it comes from the id.
+   Each scene is drawn after `images.toml`'s `style`, or after its own
+   `style`, or after the `[look]` it names: `look = "place"` is for a
+   place with no one in it, whose colours follow the weather and the hour.
 
 `images/made.toml` records what each picture was drawn from and when,
 and a picture whose record still matches is kept. A face is the top middle of
