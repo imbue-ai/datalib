@@ -108,7 +108,7 @@ async fn renders_tng_fixture_datalib_nodes() {
         Some("https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100")
     );
 
-    // The root message row keeps its own message uuid + index 0.
+    // The root message row keeps its own message uuid.
     let root_msg = rows
         .iter()
         .find(|r| {
@@ -116,10 +116,6 @@ async fn renders_tng_fixture_datalib_nodes() {
                 && field(r, "uuid").as_deref() == Some(&picard_root_uuid)
         })
         .expect("Picard root message row");
-    assert_eq!(
-        root_msg.get("message_index").and_then(|v| v.as_i64()),
-        Some(0)
-    );
     assert_ne!(
         field(root_msg, "uuid").as_deref(),
         Some(picard_thread_uuid.as_str())

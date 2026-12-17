@@ -204,7 +204,6 @@ fn cut_body(
                 continue;
             }
             Some(node) => {
-                let index = out.headings.len() + 1;
                 let place = place_of(marked.place, source_id, note, &node.uuid, problems);
                 out.headings.extend(
                     DatalibNode::builder()
@@ -213,7 +212,6 @@ fn cut_body(
                         .source_label(SOURCE_LABEL)
                         .created_at(marked.date)
                         .geo(place)
-                        .message_index(Some(index as i64))
                         .words(words(&says).text)
                         .document_uuid(in_note.parent_uuid.clone())
                         .build_or_record(source_id, &note.id, problems),
@@ -618,7 +616,6 @@ mod tests {
                     r.uuid.as_str(),
                     r.kind.as_str(),
                     r.name.as_deref(),
-                    r.message_index,
                     r.parent_uuid.as_deref(),
                     r.document_uuid.as_deref(),
                     r.is_document,
@@ -629,24 +626,8 @@ mod tests {
         assert_eq!(
             headings,
             vec![
-                (
-                    keyed[0],
-                    "Heading",
-                    Some("Diagnostics"),
-                    Some(1),
-                    doc,
-                    doc,
-                    false
-                ),
-                (
-                    keyed[1],
-                    "Heading",
-                    Some("Repairs"),
-                    Some(2),
-                    doc,
-                    doc,
-                    false
-                ),
+                (keyed[0], "Heading", Some("Diagnostics"), doc, doc, false),
+                (keyed[1], "Heading", Some("Repairs"), doc, doc, false),
             ]
         );
         assert!(core.problems.is_empty(), "{:?}", core.problems);

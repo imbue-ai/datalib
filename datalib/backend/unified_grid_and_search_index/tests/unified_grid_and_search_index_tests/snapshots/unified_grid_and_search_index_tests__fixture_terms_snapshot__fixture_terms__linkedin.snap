@@ -30,12 +30,12 @@ expression: source.render()
 00000000-0000-84c5-a0e7-167d60e47f98  LinkedIn Post
   title: Comment: Captain, I must respectfully disagree: the odds are 1 in 4.7 trillion, not "ast…
   participant: email:data@enterprise.starfleet.test
-0b75aa93-eba0-8d7e-aecf-f814af3527d5  LinkedIn Post Message
-  author: LinkedIn
 0b75aa93-eba0-82a6-896c-c5d51aaaf0c1  LinkedIn Post Message
   from: email:data@enterprise.starfleet.test
   author: Me
   upstream_id: 4a7a53ba-b02c-5fc2-86f1-d1eb357f1b4c
+0b75aa93-eba0-8d7e-aecf-f814af3527d5  LinkedIn Post Message
+  author: LinkedIn
 0b75aa98-f4b0-8678-9884-d96821160511  LinkedIn Post Message
   from: email:data@enterprise.starfleet.test
   author: Me
@@ -52,9 +52,9 @@ expression: source.render()
   upstream_id: 75aeef26-cf4e-51b6-8ca2-f08d2235842c
 00000000-0000-8980-b4a1-ea8e394399fe  LinkedIn Skills
   title: LinkedIn skills
+00000000-0000-8068-a764-f47052ad2e6e  LinkedIn Skill
 00000000-0000-8251-bf2a-e6c7cb665574  LinkedIn Skill
 00000000-0000-8a6a-8901-f5acbd5843d6  LinkedIn Skill
-00000000-0000-8068-a764-f47052ad2e6e  LinkedIn Skill
 00000000-0000-8bbb-8c8b-8ae1dedef5e2  Contact
   title: Jean-Luc Picard
   about: Jean-Luc Picard

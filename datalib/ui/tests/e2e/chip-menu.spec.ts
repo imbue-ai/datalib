@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { EVERY_ROW, openRowByUuid, inDocFrame, stubClipboard } from "./grid-helpers";
+import { EVERY_ROW, firstBoxedRow, openRowByUuid, inDocFrame, stubClipboard } from "./grid-helpers";
 
 // A person in a document is a chip (docs/dev/chips.md). Right-click
 // on one opens the chip's own menu rather than the document's; its
@@ -10,7 +10,13 @@ import { EVERY_ROW, openRowByUuid, inDocFrame, stubClipboard } from "./grid-help
 // the chips are unresolved and the menu offers to add nobody — the copies,
 // the search and the card are what every root has.
 
-type Row = { uuid: string; kind: string; message_index: number | null; author: string };
+type Row = {
+  uuid: string;
+  kind: string;
+  document_uuid: string | null;
+  is_document: boolean;
+  author: string;
+};
 
 // The search box of the Search card an "everything with" opens (its source
 // names a query), not that of the search the page opened on.
@@ -28,8 +34,9 @@ async function openADocumentWithAChip(
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
-  const message = rows.find(
-    (r) => !/(Chat|Thread|Reaction)$/.test(r.kind) && r.message_index != null && r.author,
+  const message = await firstBoxedRow(
+    request,
+    rows.filter((r) => r.author),
   );
   expect(message, `the ${source} fixture must have a message row with an author`).toBeTruthy();
   await page.goto(EVERY_ROW);

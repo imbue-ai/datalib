@@ -135,8 +135,7 @@ pub fn render_file(
     for (node, text) in &laid.composed {
         rows.extend(file.heading_row(node, text, &mut problems));
     }
-    let firsts = first_comment_indexes(&threads, &placed);
-    for ((t, first), at) in threads.iter().zip(firsts).zip(&placed) {
+    for (t, at) in threads.iter().zip(&placed) {
         let in_part = match at {
             Some(at) => headings.holding(*at, &tree.inside),
             None => laid
@@ -148,7 +147,6 @@ pub fn render_file(
         rows.extend(comment_rows_of(
             &file,
             t,
-            first,
             &thread,
             &tree.inside.below(&thread),
             &mut problems,
@@ -219,21 +217,6 @@ pub fn render_file(
         problems,
     };
     Ok(doc)
-}
-
-/// Where each thread's first comment falls among the document's comments
-/// in the order [`interleave`] lays them out: by the block each follows,
-/// then those tied to no text.
-fn first_comment_indexes(threads: &[Thread], placed: &[Option<usize>]) -> Vec<i64> {
-    let mut in_page_order: Vec<usize> = (0..threads.len()).collect();
-    in_page_order.sort_by_key(|&k| (placed[k].is_none(), placed[k]));
-    let mut first = vec![0; threads.len()];
-    let mut next = 0;
-    for k in in_page_order {
-        first[k] = next;
-        next += threads[k].messages.len() as i64;
-    }
-    first
 }
 
 /// A Doc's headings as rows, each keyed by its id within the Doc. A
@@ -631,7 +614,6 @@ impl FileFacts {
 fn comment_rows_of(
     file: &FileFacts,
     t: &Thread,
-    first: i64,
     thread: &DataNodeRow,
     in_thread: &Lineage,
     problems: &mut Vec<ProblemRow>,
@@ -667,7 +649,6 @@ fn comment_rows_of(
                 .modified_at(m.modified.clone())
                 .author(Some(m.author.clone()))
                 .author_handle(m.handle.as_ref().map(|h| h.as_str().to_string()))
-                .message_index(Some(first + i as i64))
                 .words(body)
                 .source_url(url.clone())
                 .document_uuid(Some(file.id.uuid.clone()))
@@ -747,17 +728,15 @@ mod tests {
         assert!(md[list..].contains("</details>\n\nEnergize.\n"), "{md}");
     }
 
-    /// The TNG Doc's three threads each numbered their first comment 0.
+    /// A thread is drawn after the text it is on, and one on no text last.
     #[test]
-    fn comments_are_numbered_in_the_order_the_page_shows_them() {
+    fn comments_are_drawn_after_the_text_they_are_on() {
         let b = vec![para("Captain's log."), para("Engage.")];
         let t = vec![
             thread("src", "f#1", "not in the text"),
             thread("src", "f#2", "Engage."),
             thread("src", "f#3", "Captain's log."),
         ];
-        let placed = comments::place(&t, &b);
-        assert_eq!(first_comment_indexes(&t, &placed), [2, 1, 0]);
         let md = join(&laid(&b, &t, &no_headings()).sections);
         let at = |k: usize| md.find(&t[k].messages[0].id.uuid).expect(&md);
         assert!(at(2) < at(1) && at(1) < at(0), "{md}");

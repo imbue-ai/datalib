@@ -125,10 +125,9 @@ struct Thread {
 
 #[derive(Default)]
 struct ThreadData {
-    /// The lowest `message_index` seen, and that message's fields. The
-    /// opening message is index 0, but taking the minimum means a
-    /// partially-rendered thread still shows something sensible.
-    opening_index: Option<i64>,
+    /// The `(sort_key, uuid)` of the first message seen in that order,
+    /// and that message's fields.
+    opening: Option<(String, String)>,
     author: String,
     text: String,
     when_raw: String,
@@ -170,22 +169,19 @@ fn scan(tree: &Path) -> (Channels, Vec<String>) {
         }
     };
 
-    for (channel, md, index, when_raw, author, text) in rows {
+    for (channel, md, message, when_raw, author, text) in rows {
         let thread = by_channel
             .entry(channel)
             .or_default()
             .entry(md)
             .or_default();
 
-        // `message_index` is absent on the row that *is* the document
-        // and present on each message inside it, so it is the
-        // discriminator — sturdier than matching the `kind` display
-        // string.
-        if let Some(index) = index {
+        // A message sits directly under its thread; the thread's own row
+        // and a reaction, under its message, do not.
+        if let Some(at) = message {
             thread.messages += 1;
-            // The opening message is the lowest index present.
-            if thread.opening_index.is_none_or(|prev| index < prev) {
-                thread.opening_index = Some(index);
+            if thread.opening.as_ref().is_none_or(|prev| at < *prev) {
+                thread.opening = Some(at);
                 thread.author = author;
                 thread.text = text;
                 thread.when = when_key(&when_raw);
@@ -200,10 +196,18 @@ fn scan(tree: &Path) -> (Channels, Vec<String>) {
     (by_channel, warnings)
 }
 
-#[allow(clippy::type_complexity)]
-fn read_rows(
-    store: &Path,
-) -> anyhow::Result<Vec<(String, String, Option<i64>, String, String, String)>> {
+/// A row of a thread: its channel, its thread, its `(sort_key, uuid)` where
+/// it is a message, when, who and what.
+type ThreadRow = (
+    String,
+    String,
+    Option<(String, String)>,
+    String,
+    String,
+    String,
+);
+
+fn read_rows(store: &Path) -> anyhow::Result<Vec<ThreadRow>> {
     use sqlx::Row as _;
     // `blocking` copes with both situations this applet is in: no
     // ambient runtime when serving (a plain blocking TCP accept loop),
@@ -220,8 +224,8 @@ fn read_rows(
         let pool = reader.pool();
         let rows = sql!(
             "applets.slack.list_message_rows",
-            "SELECT c.name, g.document_uuid, g.message_index, \
-                        IFNULL(g.created_at, ''), IFNULL(g.author, ''), g.preview \
+            "SELECT c.name, g.document_uuid, g.parent_uuid = g.document_uuid, g.sort_key, \
+                        g.uuid, IFNULL(g.created_at, ''), IFNULL(g.author, ''), g.preview \
                  FROM datalib_nodes g \
                  JOIN datalib_nodes d ON d.uuid = g.document_uuid \
                  JOIN datalib_nodes c ON c.uuid = d.parent_uuid \
@@ -236,10 +240,12 @@ fn read_rows(
                 Ok((
                     r.try_get::<String, _>(0)?,
                     r.try_get::<String, _>(1)?,
-                    r.try_get::<Option<i64>, _>(2)?,
-                    r.try_get::<String, _>(3)?,
-                    r.try_get::<String, _>(4)?,
+                    r.try_get::<bool, _>(2)?
+                        .then(|| Ok::<_, sqlx::Error>((r.try_get(3)?, r.try_get(4)?)))
+                        .transpose()?,
                     r.try_get::<String, _>(5)?,
+                    r.try_get::<String, _>(6)?,
+                    r.try_get::<String, _>(7)?,
                 ))
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -496,8 +502,12 @@ mod tests {
         .named(Some(channel.to_string()));
         let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
         thread.parent_uuid = Some(channel_uuid);
-        for row in rows.iter_mut().filter(|row| row.uuid == md) {
-            row.set_node(&thread);
+        for row in rows.iter_mut() {
+            if row.uuid == md {
+                row.set_node(&thread);
+            } else {
+                row.parent_uuid = Some(md.to_string());
+            }
         }
         let store =
             IndexedMarkdownStore::open(dir, datalib_schema::providers::Provider::Test).unwrap();
@@ -547,7 +557,6 @@ mod tests {
                 .item_count(Some(1))
                 .created_at(Some(when.to_string()))
                 .author((!author.is_empty()).then(|| author.to_string()))
-                .message_index(index)
                 .words(text)
                 .document_uuid(Some(md.to_string()))
                 .build()
@@ -563,7 +572,7 @@ mod tests {
     }
 
     /// Like [`write_thread`], but the caller supplies each message's
-    /// index explicitly — so a test can insert them out of order. The
+    /// number and time explicitly — so a test can insert them out of order. The
     /// thread row the store requires is written first, stamped with the
     /// first message's time.
     fn write_thread_rows(dir: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str)]) {
@@ -590,7 +599,6 @@ mod tests {
                     .source_label("Slack")
                     .created_at(Some((*when).to_string()))
                     .author(Some((*author).to_string()))
-                    .message_index(Some(*index))
                     .words(*text)
                     .document_uuid(Some(md.to_string()))
                     .build()
@@ -736,15 +744,12 @@ mod tests {
     }
 
     /// Row order out of the store is not guaranteed to be message
-    /// order, so "opening message" has to mean lowest
-    /// `message_index` rather than first row seen.
+    /// order, so "opening message" has to mean the earliest rather than
+    /// the first row seen.
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_opening_message_is_the_lowest_index_not_the_first_row() {
+    async fn the_opening_message_is_the_earliest_not_the_first_row() {
         let tmp = tempfile::tempdir().unwrap();
-        // Deliberately inserted out of index order: nothing about the
-        // read path promises rows come back in `message_index` order —
-        // the query has no ORDER BY — so "the opening message" has to be
-        // the lowest index, not whichever row arrived first.
+        // Deliberately inserted out of order: the query has no ORDER BY.
         write_thread_rows(
             tmp.path(),
             "t",

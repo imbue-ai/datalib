@@ -483,7 +483,6 @@ fn section_datalib_node(
         .source_label("Perseus")
         .created_at(Some(created_at))
         .author(Some("Thucydides".to_string()))
-        .message_index(Some(idx))
         .words(text.to_string())
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci}.{si}/",
