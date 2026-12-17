@@ -7,7 +7,6 @@ use async_trait::async_trait;
 
 use crate::db::ChatMeta;
 use crate::group::{Grouping, Within};
-use crate::hits::DatalibNodeRef;
 use crate::kind_columns::{KindColumn, RowValue};
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
@@ -210,12 +209,6 @@ pub trait IndexRepo: Send + Sync {
         document_uuids: &[String],
     ) -> Result<std::collections::HashMap<String, DocumentStore>, RepoError>;
 
-    /// The rows of the documents the search's hits name, by `document_uuid`.
-    async fn datalib_node_refs_for_documents(
-        &self,
-        document_uuids: &[String],
-    ) -> Result<Vec<DatalibNodeRef>, RepoError>;
-
     /// Every row that is a whole document, with just what the embedding
     /// map shows of it. Empty for a root with no index yet.
     async fn document_rows(&self) -> Result<Vec<MapDocRow>, RepoError>;
@@ -232,11 +225,10 @@ pub trait IndexRepo: Send + Sync {
     /// left out.
     async fn matching_rows(&self, q: &ParsedQuery) -> Result<Vec<MatchingRows>, RepoError>;
 
-    /// Which of `document_uuids` hold a row `q`'s structured terms match.
-    async fn documents_kept(
+    /// Which of `uuids` are no row of the index.
+    async fn missing_rows(
         &self,
-        q: &ParsedQuery,
-        document_uuids: &[String],
+        uuids: &[String],
     ) -> Result<std::collections::HashSet<String>, RepoError>;
 
     /// List outgoing edges originating from `document_uuid`. Each
@@ -266,8 +258,7 @@ pub trait IndexRepo: Send + Sync {
 
     /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
-    /// or missing store — like [`datalib_node_refs_for_documents`](Self::datalib_node_refs_for_documents),
-    /// a bare data root just means there's nothing to pick yet.
+    /// or missing store: a bare data root has nothing to pick yet.
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError>;
 
     /// [`Self::value_counts`] of what only one kind of row has.

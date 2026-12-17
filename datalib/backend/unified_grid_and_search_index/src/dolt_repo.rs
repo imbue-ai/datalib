@@ -12,12 +12,11 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use crate::at_node::Arms;
-use crate::db::{build_where, matching_sql, vals_holding, ChatMeta, KEPT_DOCUMENTS, KEPT_ROWS};
+use crate::db::{among_rows, matching_sql, vals_holding, ChatMeta, KEPT_DOCUMENTS, KEPT_ROWS};
 use crate::group::{
     group_sql, like_pattern, values_sql, where_within, GroupCount, Grouping, Within, MAX_GROUPS,
     MAX_VALUES,
 };
-use crate::hits::DatalibNodeRef;
 use crate::kind_columns::{KindColumn, RowValue};
 use crate::places::{self, Key, Place, PlacesPage};
 use crate::query::ParsedQuery;
@@ -477,17 +476,6 @@ const SEARCH_ROW_COLUMNS: &[DatalibNodeColumn] = {
 fn search_row_select() -> String {
     let names: Vec<&str> = SEARCH_ROW_COLUMNS.iter().map(|c| c.as_str()).collect();
     names.join(", ")
-}
-
-/// Every row of the documents one bound JSON array names, for a page's hits
-/// to land on: an index's columns alone, since a page of long chats has a
-/// hundred thousand. By uuid: an item's is time-prefixed, so a document's
-/// messages come in the order they were said.
-pub fn landing_rows_sql(datalib_nodes: &str) -> String {
-    format!(
-        "SELECT uuid, document_uuid, is_document FROM {datalib_nodes} \
-         WHERE document_uuid IN (SELECT value FROM json_each(?)) ORDER BY uuid"
-    )
 }
 
 /// Whether the index a search walks holds `column`, so that an answer made
@@ -1332,8 +1320,9 @@ impl IndexRepo for DoltRepo {
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.filter_uuids"),
             format!(
-                "SELECT uuid FROM {}{where_sql}{joiner} uuid IN (SELECT value FROM json_each(?)){}",
+                "SELECT uuid FROM {}{where_sql}{joiner} {}{}",
                 at.datalib_nodes,
+                among_rows(at.datalib_nodes),
                 order
                     .as_deref()
                     .map(|o| format!(" ORDER BY {o}"))
@@ -1734,83 +1723,32 @@ impl IndexRepo for DoltRepo {
             .map_err(|e| RepoError::Internal(format!("decode a document's matching rows: {e}")))
     }
 
-    async fn documents_kept(
+    async fn missing_rows(
         &self,
-        q: &ParsedQuery,
-        document_uuids: &[String],
+        uuids: &[String],
     ) -> Result<std::collections::HashSet<String>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Default::default());
         };
-        let q = at.read_at(q).await?;
-        let (where_sql, params) = build_where(&q);
-        let wanted = serde_json::to_string(document_uuids)
-            .map_err(|e| RepoError::Internal(format!("encode document ids: {e}")))?;
-        let also = match where_sql.strip_prefix(" WHERE ") {
-            Some(clauses) => format!(" AND {clauses}"),
-            None if where_sql.is_empty() => String::new(),
-            None => {
-                return Err(RepoError::Internal(format!(
-                    "build_where wrote no leading WHERE: {where_sql}"
-                )))
-            }
-        };
-        // Each document asks for one node it keeps and stops there: a
-        // conversation holds hundreds, and 1000 ranked ones read half a
-        // million index entries when every node was read.
-        // Audited: as `matching` — a literal table name and `build_where`'s
-        // static column names; every value is bound, the ids first.
-        let mut query = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.list_kept_documents"),
+        let asked = serde_json::to_string(uuids)
+            .map_err(|e| RepoError::Internal(format!("encode row ids: {e}")))?;
+        // The missing, which are nearly always none, not the found: a
+        // common word finds a hundred thousand rows.
+        // Audited: `at.datalib_nodes` is a literal; the ids are bound.
+        let missing = Sql::dynamic(
+            sql_id!("unified_grid_and_search_index.list_missing_rows"),
             format!(
-                "SELECT e.value FROM json_each(?) e WHERE EXISTS \
-                 (SELECT 1 FROM {} WHERE document_uuid = e.value{also})",
+                "SELECT e.value FROM json_each(?) e WHERE NOT EXISTS \
+                 (SELECT 1 FROM {} WHERE uuid = e.value)",
                 at.datalib_nodes
             ),
         )
-        .query_as::<(String,)>()
-        .bind(wanted);
-        for p in &params {
-            query = query.bind(p);
-        }
-        match query.fetch_all(&mut *at.tx).await {
-            Ok(rows) => Ok(rows.into_iter().map(|(d,)| d).collect()),
-            Err(e) => Err(RepoError::Internal(e.to_string())),
-        }
-    }
-
-    async fn datalib_node_refs_for_documents(
-        &self,
-        document_uuids: &[String],
-    ) -> Result<Vec<DatalibNodeRef>, RepoError> {
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(Vec::new());
-        };
-        let wanted = serde_json::to_string(document_uuids)
-            .map_err(|e| RepoError::Internal(format!("encode document ids: {e}")))?;
-        // Audited: `at.datalib_nodes` is a literal; the ids are bound.
-        let rows = match Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.list_rows_of_documents"),
-            landing_rows_sql(at.datalib_nodes),
-        )
-        .query()
-        .bind(wanted)
+        .query_scalar::<String>()
+        .bind(asked)
         .fetch_all(&mut *at.tx)
         .await
-        {
-            Ok(rows) => rows,
-            Err(e) => return Err(RepoError::Internal(e.to_string())),
-        };
-        Ok(rows
-            .iter()
-            .map(|r| {
-                Ok::<_, sqlx::Error>(DatalibNodeRef {
-                    uuid: r.try_get("uuid")?,
-                    document_uuid: r.try_get("document_uuid")?,
-                    is_document: r.try_get("is_document")?,
-                })
-            })
-            .collect::<Result<_, _>>()?)
+        .map_err(|e| RepoError::Internal(format!("look for missing rows: {e}")))?;
+        Ok(missing.into_iter().collect())
     }
 
     async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError> {

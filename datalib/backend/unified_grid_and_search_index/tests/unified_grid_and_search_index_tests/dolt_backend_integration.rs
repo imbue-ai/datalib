@@ -9,11 +9,9 @@ use datalib_sql::{test_sql, test_sql_id, Sql};
 use datalib_table::BulkUpsertable;
 use datalib_unified_grid_and_search_index::at_node::Arms;
 use datalib_unified_grid_and_search_index::db::{
-    matching_sql, DOCUMENTS_INDEX, KEPT_DOCUMENTS, KEPT_ROWS,
+    among_rows, matching_sql, DOCUMENTS_INDEX, KEPT_DOCUMENTS, KEPT_ROWS,
 };
-use datalib_unified_grid_and_search_index::dolt_repo::{
-    groups_sql, landing_rows_sql, listing_sql, DoltRepo,
-};
+use datalib_unified_grid_and_search_index::dolt_repo::{groups_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
@@ -144,11 +142,6 @@ async fn an_index_reads_as_empty_until_filled_and_is_refused_in_another_shape() 
         .await
         .unwrap()
         .is_empty());
-    assert!(repo
-        .datalib_node_refs_for_documents(&["c-1".into()])
-        .await
-        .unwrap()
-        .is_empty());
     assert!(repo.chat_meta("c-1").await.unwrap().is_none());
     assert!(repo
         .document_stores(&["c-1".to_string()])
@@ -177,29 +170,18 @@ async fn an_index_reads_as_empty_until_filled_and_is_refused_in_another_shape() 
     let _ = std::fs::remove_file(&db_path);
 }
 
-/// A hit's rows are its document's, and no other document's.
 #[tokio::test]
-async fn a_hit_finds_the_rows_of_its_document_and_no_others() {
+async fn a_row_the_index_lacks_is_missing() {
     let db_path = unique_db_path();
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
-    insert_rows(
-        &writer,
-        &[
-            chat_row("week-12", "calendar"),
-            chat_row("week-13", "calendar"),
-        ],
-    )
-    .await;
+    insert_rows(&writer, &[chat_row("week-12", "calendar")]).await;
     commit(&writer, "rows").await;
 
-    let refs = repo
-        .datalib_node_refs_for_documents(&["week-12".to_string()])
-        .await
-        .unwrap();
-    let uuids: Vec<&str> = refs.iter().map(|r| r.uuid.as_str()).collect();
-    assert_eq!(uuids, ["week-12"]);
+    let asked = ["week-12", "week-13"].map(String::from);
+    let missing = repo.missing_rows(&asked).await.unwrap();
+    assert_eq!(missing, ["week-13".to_string()].into());
 }
 
 #[tokio::test]
@@ -1341,21 +1323,26 @@ async fn a_sort_and_a_grouping_read_their_rows_in_the_tables_order() {
     );
 }
 
-/// A date range grouped by source or by kind, and the rows a page's hits
-/// may land on, come off an index alone. Read from the table, a row at a
-/// time, the groups of 1.2M rows took 17 s and a page of long chats 3.
+/// A date range grouped by source or by kind comes off an index alone: read
+/// from the table, in date order, the groups of 1.2M rows took 17 s. The
+/// rows a ranking found are found by an index alone too, then read in the
+/// table's order.
 #[tokio::test]
-async fn groups_of_a_date_range_and_landings_read_no_row_of_the_table() {
+async fn groups_of_a_date_range_read_no_row_of_the_table() {
     let db_path = unique_db_path();
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let writer = writer(&root).await;
     commit(&writer, "schema").await;
     let wide = parse_query("after:2024-01-01");
     let grouped = |by| groups_sql(&wide, &[RowValue::Column(by)], None).0;
+    let ranked = format!(
+        "SELECT uuid FROM datalib_nodes WHERE {} ORDER BY touched_at_utc",
+        among_rows("datalib_nodes")
+    );
     for (sql, index) in [
         (grouped(DatalibNodeColumn::SourceId), "nodes_by_touched"),
         (grouped(DatalibNodeColumn::Kind), "nodes_by_touched"),
-        (landing_rows_sql("datalib_nodes"), "nodes_in_document"),
+        (ranked, "sqlite_autoindex_datalib_nodes_1"),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
             Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))

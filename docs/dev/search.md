@@ -76,7 +76,7 @@ some twenty rows.
 
 1. **The terms become the rows they keep** (`keyed`), and per document
    either all of it or certain messages (`kept_of`). Nothing is ranked
-   that a term would drop, so a cut never empties a filtered search. The
+   that a term would drop. The
    answer is worked out once, and a words statement takes it as two bound
    JSON arrays (`KeptRows`): a person filter can take a second, too long to
    evaluate in each statement.
@@ -93,11 +93,19 @@ some twenty rows.
    its pictures, so a document whose picture is nearer is placed at that
    picture's row.
 4. **Words and meaning are fused** by weighted reciprocal rank (`fuse`),
-   words first, one entry a document, and cut at `RANK_DEPTH`
-   (§"How the rankings are fused").
-5. **Each document shown opens on one of its rows** (`land`): the
-   message its hit named where the terms keep it, and it is quoted from
-   that row's text.
+   words first, one entry a document (§"How the rankings are fused").
+   **Nothing is cut to its best**: the cutoff on meaning is the one limit
+   on what a search finds. The list is sorted by date and grouped after
+   this, and a list cut to its best thousand has lost the newest by then.
+5. **Each document opens on one of its rows** (`land`): the message its
+   hit named where the terms keep it. That is worked out in memory, for
+   every document found, since a sort or a grouping needs every row.
+6. **A sort or a grouping orders those rows**, which go to SQLite as one
+   bound JSON array of uuids (`among_rows`): a hundred thousand take a
+   few milliseconds to pass, where reading them back out one row at a time
+   costs far more.
+7. **A page is quoted** (`quote`): only the rows a page shows have their
+   text read.
 
 A part that fails costs that part and says so. The list and what the terms
 keep are cached under the query and the grid index's commit, so the next
