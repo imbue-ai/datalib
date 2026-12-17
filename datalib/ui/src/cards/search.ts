@@ -131,11 +131,18 @@ export function titleWithin(
 
 export type Part = { text: string; hit: boolean };
 
-/// `snippet` split so `words`, the ones its answer says to mark
-/// (`query_echo.marked_words`), stand out. Matching is on whole words,
-/// case-blind; a result found by meaning may mark nothing, which is the
-/// truth about it.
-export function markWords(snippet: string, words: readonly string[]): Part[] {
+/// `snippet` split so the words of `query` stand out. Matching is on
+/// whole words, case-blind; a result found by meaning may mark nothing,
+/// which is the truth about it.
+export function markWords(snippet: string, query: string): Part[] {
+  const words = [
+    ...new Set(
+      freeText(query)
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length > 1),
+    ),
+  ];
   if (words.length === 0) return [{ text: snippet, hit: false }];
   const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(${escaped.join("|")})(?![\\p{L}\\p{N}])`, "giu");

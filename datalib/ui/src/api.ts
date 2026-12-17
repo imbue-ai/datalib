@@ -161,9 +161,6 @@ export type QueryEcho = {
   search_index_missing?: boolean;
   // What part of the search could not answer, when the rest did.
   partial?: string | null;
-  // The words typed that a result marks where it says them: the common ones
-  // left out, unless nothing else was typed.
-  marked_words?: string[];
   [key: string]: unknown;
 };
 

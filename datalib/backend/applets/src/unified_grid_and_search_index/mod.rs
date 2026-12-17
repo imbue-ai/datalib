@@ -49,7 +49,7 @@ use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
-use datalib_unified_grid_and_search_index::hits::{telling, GridIndex, IndexSummary, Quote};
+use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary, Quote};
 use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
@@ -620,7 +620,6 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
         row_key: DatalibNodeColumn::Uuid.as_str(),
         query_echo: serde_json::json!({
             "free_text": parsed.free_text,
-            "marked_words": telling(&parsed.free_text),
             "semantic_cutoff": parsed.semantic.cutoff(),
             "search_error": search_error,
             "search_index_missing": search_index_missing,
@@ -2948,10 +2947,6 @@ mod tests {
         assert_eq!(
             found.rows[0].snippet,
             "The Romulans decloaked off the bow, and the two captains raged at each other."
-        );
-        assert_eq!(
-            found.query_echo["marked_words"],
-            serde_json::json!(["quarrels", "romulans"])
         );
     }
 

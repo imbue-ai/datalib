@@ -110,10 +110,7 @@ some twenty rows.
      words.
 
    Only the rows of one page are quoted, and each reads only the pieces it
-   needs. Common words ("with", "the") choose no quote by meaning and are not
-   marked in a result, unless nothing else was typed (`hits/telling.rs`);
-   the answer names the words to mark in `query_echo.marked_words`.
-   Ranking takes every word typed.
+   needs.
 
 A part that fails costs that part and says so. The list and what the terms
 keep are cached under the query and the grid index's commit, so the next

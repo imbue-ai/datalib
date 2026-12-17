@@ -94,8 +94,6 @@ const notice = ref<string | null>(null);
 const loading = ref(false);
 // The query the results on screen answer; null before the first answer.
 const shownQuery = ref<string | null>(null);
-// The words that query's answer says to mark in a result.
-const markedWords = ref<readonly string[]>([]);
 // That query with the order it was answered in.
 let answered: string | null = null;
 const keyNow = () => `${props.sort ?? ""}\u0000${props.query}`;
@@ -161,7 +159,6 @@ async function run(keepPick = false, seek = false) {
     total.value = page.total;
     nextOffset.value = win.next;
     shownQuery.value = q;
-    markedWords.value = echo?.marked_words ?? [];
     answered = key;
     if (!again) {
       const { rows, next } = win;
@@ -603,7 +600,7 @@ onBeforeUnmount(() => {
             </span>
             <span class="sc-snippet"
               ><template
-                v-for="(p, i) in markWords(datesInText(titled(r).snippet), markedWords)"
+                v-for="(p, i) in markWords(datesInText(titled(r).snippet), shownQuery ?? '')"
                 :key="i"
                 ><mark v-if="p.hit">{{ p.text }}</mark
                 ><template v-else>{{ p.text }}</template></template

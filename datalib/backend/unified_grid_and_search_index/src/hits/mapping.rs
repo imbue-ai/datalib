@@ -7,8 +7,6 @@ use std::collections::{HashMap, HashSet};
 use datalib_schema::datalib_nodes::PREVIEW_CHARS;
 use datalib_search_index::Passage;
 
-use super::telling::telling;
-
 /// One document a ranking found: by its words or by its meaning.
 #[derive(Debug, Clone)]
 pub struct SearchHit {
@@ -103,8 +101,6 @@ pub struct GridIndex {
     /// The search's words, lowercased: a quote starts at the first line of
     /// its message that holds one.
     terms: Vec<String>,
-    /// Those of them that tell one result from another ([`telling`]).
-    telling: Vec<String>,
     /// The rows the search's other terms keep, when it has any: a hit
     /// lands only on one of them.
     allowed: Option<HashSet<String>>,
@@ -125,7 +121,6 @@ impl GridIndex {
             by_uuid,
             by_document,
             terms: Vec::new(),
-            telling: Vec::new(),
             allowed: None,
         }
     }
@@ -136,7 +131,6 @@ impl GridIndex {
         self.terms = words(free_text);
         self.terms.sort();
         self.terms.dedup();
-        self.telling = telling(free_text);
         self
     }
 
@@ -268,7 +262,7 @@ impl GridIndex {
         }
         let held = |from: usize, to: usize| {
             let words = text[from..to].to_lowercase();
-            self.telling.iter().filter(|t| holds(&words, t)).count()
+            self.terms.iter().filter(|t| holds(&words, t)).count()
         };
         let starts = starts(text);
         let Some((most, std::cmp::Reverse(first))) = starts
@@ -482,8 +476,8 @@ mod tests {
     }
 
     /// A passage is quoted from where a row's length of it holds the most
-    /// of the search's words that tell it apart, whole sentences where it
-    /// can, and from its top where it holds none.
+    /// of the search's words, whole sentences where it can, and from its
+    /// top where it holds none.
     #[test]
     fn a_passage_is_quoted_where_it_holds_the_most_words() {
         let dull = "Nothing happened on deck twelve with Mr. Barclay all day. ".repeat(6);
@@ -495,7 +489,6 @@ mod tests {
         };
         assert_eq!(quote("Worf raging at Romulans"), best);
         assert_eq!(quote("sleep"), text, "no word of it is there");
-        assert_eq!(quote("calm with Picard"), text, "\"with\" is no match");
         assert_eq!(quote("worf"), text);
     }
 
