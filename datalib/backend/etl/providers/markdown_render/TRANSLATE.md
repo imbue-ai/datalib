@@ -62,8 +62,7 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 - **Each heading is a node** of the note's document, kind `Heading`
   (`src/kinds.rs`), under that section uuid, named by the heading's
   text, its parent the nearest heading above it with fewer `#`s, or the
-  note when there is none, its `message_index` its place among the
-  note's headings from 1. Its document is the note whatever its parent.
+  note when there is none. Its document is the note whatever its parent.
   It has no `modified_at`, since a note keeps no edit time for a
   heading, and no `item_count`; the note counts 1 whatever it holds.
 - **A date and a place** come from the lines directly under a heading,

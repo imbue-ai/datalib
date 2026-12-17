@@ -119,7 +119,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
     let in_doc = Lineage::top().below(&node);
     let mut sections = vec![Section::says(Some(&doc_id.uuid), head(&doc_id))];
     let mut rows_out: Vec<DatalibNode> = Vec::new();
-    for (index, (row_id, name)) in skills.iter().enumerate() {
+    for (row_id, name) in skills.iter() {
         let id = ids::skill(source_id, row_id);
         sections.push(Section::in_box(
             &id.uuid,
@@ -132,7 +132,6 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             .kind(crate::kinds::LINKEDIN_SKILL)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
-            .message_index(Some(index as i64))
             .words(*name)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))

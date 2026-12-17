@@ -39,7 +39,6 @@ export type SearchRow = {
   // `is_document` row. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
-  message_index: number | null;
   snippet: string;
   sender: string;
   // When the thing came into being, as the source wrote it. Null when

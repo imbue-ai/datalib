@@ -299,12 +299,11 @@ A document's items have two orders, which need not agree:
 - **`(sort_key, uuid)` is the time order.** Siblings may share a sort key,
   as the blocks of one Claude reply do, and `uuid` breaks the tie. Nothing
   renumbers siblings to make a sort key unique.
-- **`message_index` is the page order**: where the item sits on its
-  document's page, from 0, unique within the document. It follows time
-  except where the page does not: a Google Doc's comment sits after the text
-  it is on, and a GitHub pull request shows its reviews before its comments.
-  It is null on the document's own row and on an item the page shows inside
-  another, as a reaction is shown under its message.
+- **The page order is the order of the document's pieces**, each keyed by
+  `sections.order_key`, not a column of the node. It follows time except
+  where the page does not: a Google Doc's comment sits after the text it is
+  on, and a GitHub pull request shows its reviews before its comments. No
+  node holds a position: one arriving late would move every node after it.
 
 **How a render hands a node over.** One of two ways, and a node goes one way
 only:

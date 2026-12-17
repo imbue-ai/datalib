@@ -78,7 +78,7 @@ pub(crate) fn rows_for(
         rows.extend(builder.build_or_record(stanza, &cr.uuid, problems));
     }
 
-    for (idx, c) in comments.into_iter().enumerate() {
+    for c in comments.into_iter() {
         rows.extend(
             DatalibNode::builder()
                 .uuid(c.uuid.clone())
@@ -97,7 +97,6 @@ pub(crate) fn rows_for(
                 )
                 .author(c.author.clone())
                 .author_handle(c.author_handle.as_ref().map(|h| h.as_str().to_string()))
-                .message_index(Some(idx as i64))
                 .words(of_markdown(&c.body).text)
                 .source_url(c.url.clone())
                 .upstream_id(Some(c.external_id.to_string()))

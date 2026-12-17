@@ -43,18 +43,6 @@ expression: source.render()
   participant: tel:+17015550103
   participant: tel:+17015550104
   participant: tel:+17015550105
-0b50e813-7b00-8a32-be7f-8f586d628d6f  WhatsApp Reaction
-  from: tel:+17015550101
-  author: William Riker
-0b50e813-a210-8617-a983-e795a58de3e0  WhatsApp Reaction
-  from: tel:+17015550102
-  author: Data
-0b50e813-c920-8af9-96b0-6a359372900f  WhatsApp Reaction
-  from: tel:+17015550103
-  author: Geordi La Forge
-0b50e813-f030-864d-8fec-9c62c9aeb6fb  WhatsApp Reaction
-  from: tel:+17015550105
-  author: +17015550105
 0b50e80c-2800-80ba-ad92-7dade4f4d7f3  WhatsApp Message
   from: me:self
   author: Me
@@ -84,6 +72,18 @@ expression: source.render()
 0b50e812-90a0-8688-bbc1-5a80e14d22f9  WhatsApp Message
   from: me:self
   author: Me
+0b50e813-7b00-8a32-be7f-8f586d628d6f  WhatsApp Reaction
+  from: tel:+17015550101
+  author: William Riker
+0b50e813-a210-8617-a983-e795a58de3e0  WhatsApp Reaction
+  from: tel:+17015550102
+  author: Data
+0b50e813-c920-8af9-96b0-6a359372900f  WhatsApp Reaction
+  from: tel:+17015550103
+  author: Geordi La Forge
+0b50e813-f030-864d-8fec-9c62c9aeb6fb  WhatsApp Reaction
+  from: tel:+17015550105
+  author: +17015550105
 0b50e815-4fc0-80f2-af4f-05e409dee22b  WhatsApp Message
   from: tel:+17015550103
   to: me:self
@@ -134,7 +134,6 @@ expression: source.render()
   title: Worf
   participant: tel:+17015550104
   subject: tel:+17015550104
-00000000-0000-8fbe-9af2-fc1e1e5d37c8  Problem
 0b50e81b-b860-83fd-88c2-2f8ca4d6ba7d  WhatsApp Message
   from: tel:+17015550104
   to: me:self
@@ -150,6 +149,7 @@ expression: source.render()
 0b50e827-9f40-836b-8215-f6d133fab696  WhatsApp Message
   from: me:self
   author: Me
+00000000-0000-8fbe-9af2-fc1e1e5d37c8  Problem
 00000000-0000-8cc8-ac11-3319a56c424a  Contact
   title: Deanna Troi
   about: Deanna Troi
@@ -158,18 +158,17 @@ expression: source.render()
   title: William Riker
   participant: tel:+17015550101
   subject: tel:+17015550101
-00000000-0000-8e48-a139-88f6c66d8395  Problem
-0b50e814-8c70-8f37-9055-53f77edad01c  WhatsApp Reaction
-  from: tel:+17015550101
-  author: William Riker
-0b50e814-b380-89ee-80d5-a8690f7c2273  WhatsApp Reaction
-  from: me:self
-  author: Me
 0b50e813-7b00-8228-997a-4b68f85a4eb0  WhatsApp Message
   from: tel:+17015550101
   to: me:self
   author: William Riker
 0b50e814-6560-8132-8c89-474f38b638c6  WhatsApp Message
+  from: me:self
+  author: Me
+0b50e814-8c70-8f37-9055-53f77edad01c  WhatsApp Reaction
+  from: tel:+17015550101
+  author: William Riker
+0b50e814-b380-89ee-80d5-a8690f7c2273  WhatsApp Reaction
   from: me:self
   author: Me
 0b50e817-2480-8dbf-8855-78fecef33dc9  WhatsApp Message
@@ -191,6 +190,7 @@ expression: source.render()
   from: tel:+17015550101
   to: me:self
   author: William Riker
+00000000-0000-8e48-a139-88f6c66d8395  Problem
 00000000-0000-8fd1-a5d1-576e1cc4df4e  Contact
   title: Worf
   about: Worf

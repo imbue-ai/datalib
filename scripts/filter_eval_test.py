@@ -29,6 +29,7 @@ from filter_eval import (
     bound,
     climb,
     dialled_at_home,
+    finds_words,
     grow,
     parse,
     slow_orders,
@@ -183,7 +184,9 @@ class FakeSearch:
     def get(self, path: str):
         asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(path).query))
         q, f = asked["q"].removesuffix(" semantic:off"), self.oracle.facts
-        kept = [f.uuid[i] for i in self.oracle.rows(parse(q))]
+        terms = parse(q)
+        rows = self.oracle.found if finds_words(terms) else self.oracle.rows
+        kept = [f.uuid[i] for i in rows(terms)]
         kept = [u for u in kept if not self.loses(q, u)]
         kept.sort(key=lambda u: (f.touched[f.id[u]] or "", u), reverse=True)
         if sort := asked.get("sort"):
@@ -212,6 +215,13 @@ class WithALibrary(unittest.TestCase):
         self.facts = Facts(self.root)
         self.oracle = Oracle(self.root, self.root, PARIS, self.facts)
         self.addCleanup(self.oracle.grid.close)
+
+    def say(self, document: str, title: str, **messages: str) -> None:
+        i = self.facts.id
+        self.oracle.drawn[i[document]] = [
+            (i[document], words_of(title)),
+            *((i[m.replace("_", "-")], words_of(text)) for m, text in messages.items()),
+        ]
 
     def kept(self, query: str) -> set[str]:
         return {self.facts.uuid[i] for i in self.oracle.rows(parse(query))}
@@ -264,13 +274,6 @@ class TheOracle(WithALibrary):
             self.oracle.rows(parse("rating:5"))
         with self.assertRaises(SystemExit):
             parse("3f225d008b37e7f0ecb2e83a90d7a8d8")
-
-    def say(self, document: str, title: str, **messages: str) -> None:
-        i = self.facts.id
-        self.oracle.drawn[i[document]] = [
-            (i[document], words_of(title)),
-            *((i[m.replace("_", "-")], words_of(text)) for m, text in messages.items()),
-        ]
 
     def found(self, query: str) -> set[str]:
         return {self.facts.uuid[i] for i in self.oracle.found(parse(query))}
@@ -355,6 +358,20 @@ class TheChecks(WithALibrary):
             checker = self.checker(lambda _, u: u == "log-1", most)
             found = " ".join(self.wrong(climb(checker, self.LADDER)))
             self.assertIn("1 missing: 1 Message of slack", found)
+
+    def test_a_document_the_words_find_is_missing_listed_or_sampled(self):
+        self.say("log", "Away team", log_1="Warp core")
+        self.say("poker", "Poker", poker_1="Warp in")
+        self.oracle.drawn |= {self.facts.id[p]: [] for p in ("risa", "vulcan")}
+        self.oracle.talks = {self.facts.id["log"], self.facts.id["poker"]}
+        for most in (100, 0):
+            self.assertEqual(
+                self.checker(max_list=most).check(parse("warp"))["wrong"], []
+            )
+            short = self.checker(lambda _, u: u == "poker", most)
+            wrong = " ".join(short.check(parse("warp"))["wrong"])
+            self.assertIn("total 1, expected 2 documents", wrong)
+            self.assertIn("1 missing", wrong)
 
     def test_a_split_that_loses_a_row_needs_no_oracle(self):
         checker = self.checker(lambda q, u: "-from" in q and u == "log-2")

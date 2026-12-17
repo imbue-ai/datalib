@@ -16,11 +16,11 @@ expression: source.render()
   title: Sonnet on a Cat Named Spot
   participant: System
   participant: ai_model:gpt-5
-0b80ee6f-7000-8780-8c9c-f86c1c65ce83  System
-  author: System
 0b80ee6f-7000-8264-8005-f040582f6f37  User Input
   from: me:self
   author: Me
+0b80ee6f-7000-8780-8c9c-f86c1c65ce83  System
+  author: System
 0b80ee71-44c0-8e9c-b418-d92e15aaa9aa  LLM Response
   from: ai_model:gpt-5
   author: gpt-5

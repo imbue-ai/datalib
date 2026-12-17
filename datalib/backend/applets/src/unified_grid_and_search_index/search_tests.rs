@@ -166,7 +166,7 @@ async fn warming_waits_for_an_index_in_another_shape() {
 
 /// A source the search index holds and the grid does not, as a turned-off
 /// one is once its render store falls behind a change of shape: a search
-/// draws nothing from it, so its hits take no place in the ranking's cut.
+/// ranks nothing of it.
 #[tokio::test]
 async fn a_search_reads_only_the_sources_the_grid_holds() {
     let root = fixture_root();
@@ -177,7 +177,7 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
         .clone();
     let named = parse_query(&format!("source:{gone} {QUERY}"));
     assert!(
-        !word_hits(&s, &named).await.unwrap().is_empty(),
+        !words_ranking(&s, &named).await.unwrap().is_empty(),
         "the source has hits to lose"
     );
 
@@ -198,20 +198,13 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
         .unwrap();
     pool.close().await;
 
-    let hits = word_hits(&s, &plain).await.unwrap();
+    let hits = words_ranking(&s, &plain).await.unwrap();
     assert!(!hits.is_empty(), "the other sources still answer");
     let documents: Vec<String> = hits.iter().map(|(d, _)| d.clone()).collect();
-    let with_rows = s
-        .repo
-        .documents_kept(&parse_query(""), &documents)
-        .await
-        .unwrap();
-    assert_eq!(documents.len(), hits.len());
-    for document in &documents {
-        assert!(with_rows.contains(document), "no row for {document}");
-    }
+    let missing = s.repo.missing_rows(&documents).await.unwrap();
+    assert!(missing.is_empty(), "no row for {missing:?}");
     assert!(
-        word_hits(&s, &named).await.unwrap().is_empty(),
+        words_ranking(&s, &named).await.unwrap().is_empty(),
         "naming the source reads no more of it"
     );
 
@@ -220,64 +213,35 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
     assert!(!near.is_empty(), "the other sources answer by meaning");
 }
 
-/// Which ranked documents a query's terms keep, each asked for one node
-/// it keeps: a term still narrows them to the documents holding such a
-/// node, and none drops them all.
+/// A hit on a message the grid no longer holds opens its document: the
+/// match is still there to find.
 #[tokio::test]
-async fn the_documents_kept_are_those_holding_a_node_the_terms_keep() {
+async fn a_hit_on_a_message_gone_from_the_grid_opens_its_document() {
     let root = fixture_root();
-    let s = index_over(root.path()).await;
-    let hits = word_hits(&s, &parse_query(QUERY)).await.unwrap();
-    let documents: Vec<String> = hits.iter().map(|(d, _)| d.clone()).collect();
-    let source = search(&s, QUERY, None, 1_000, None).await.rows[0]
-        .source_id
-        .clone();
+    let words = format!("{QUERY} semantic:off");
+    let before = search(&index_over(root.path()).await, &words, None, 1_000, None).await;
+    assert!(before.rows.iter().any(|r| !r.is_document));
 
     let db = datalib_runtime::layout::grid_index_db(root.path());
-    let pool = datalib_etl_render::grid_index::open_for_reading(&db)
+    let pool = datalib_etl_render::grid_index::open_index(&db)
         .await
-        .unwrap()
-        .expect("the fixture has a grid index");
-    let of_source: HashSet<String> =
-        test_sql!("SELECT DISTINCT document_uuid FROM datalib_nodes WHERE source_id = ? AND document_uuid IS NOT NULL")
-            .query_scalar()
-            .bind(&source)
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .into_iter()
-            .collect();
+        .unwrap();
+    test_sql!("DELETE FROM datalib_nodes WHERE is_document = 0")
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
     pool.close().await;
-    let expected: HashSet<String> = documents
-        .iter()
-        .filter(|d| of_source.contains(*d))
-        .cloned()
-        .collect();
-    assert!(
-        !expected.is_empty() && expected.len() < documents.len(),
-        "the hits span {source} and others: {} of {}",
-        expected.len(),
-        documents.len()
-    );
 
-    let all = s
-        .repo
-        .documents_kept(&parse_query(""), &documents)
-        .await
-        .unwrap();
-    assert_eq!(all, documents.iter().cloned().collect());
-    let kept = s
-        .repo
-        .documents_kept(&parse_query(&format!("source:{source}")), &documents)
-        .await
-        .unwrap();
-    assert_eq!(kept, expected);
+    let after = search(&index_over(root.path()).await, &words, None, 1_000, None).await;
+    assert_eq!(after.total, before.total);
+    assert!(after.rows.iter().all(|r| r.is_document));
 }
 
 /// `source:` scopes the ranking, not only the rows the grid keeps: a
 /// source whose hits rank below another source's still answers in full.
 #[tokio::test]
-async fn source_id_scopes_the_ranking_before_its_cut() {
+async fn source_id_scopes_the_ranking() {
     let root = fixture_root();
     let s = index_over(root.path()).await;
     let ranked = search(&s, QUERY, None, 1_000, None).await;

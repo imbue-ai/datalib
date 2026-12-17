@@ -140,8 +140,19 @@ const WRAP_CLOSE: &str = "</div>\n\n";
 /// marked inside. An unkeyed section — a page's text between its items —
 /// is structure rather than content and comes through from `to` as it
 /// is. A marked section keeps what a chat's reader lays it out by, so a
-/// diff of a chat is laid out as the chat is.
+/// diff of a chat is laid out as the chat is. Each is kept at its
+/// position: the two sides' order keys may tie where they interleave.
 pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
+    marked_sections(from, to)
+        .into_iter()
+        .map(|s| Section {
+            order_key: None,
+            ..s
+        })
+        .collect()
+}
+
+fn marked_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
     if to.is_empty() {
         // No `to` side at all: the document is gone, and what is shown
         // is `from`'s, its structure included, every section removed.
@@ -603,6 +614,18 @@ mod tests {
             "{}\n\n{MODIFIED_OPEN}",
             crate::section::box_open("m", "msg msg--slack")
         )));
+    }
+
+    /// A message gone from before one that stays: the two sides' keys tie
+    /// where they interleave, so the diff is kept in its own order.
+    #[test]
+    fn a_diff_of_keyed_pieces_is_kept_in_its_own_order() {
+        let key = |n| crate::order_key::OrderKey::default().number(5).number(n);
+        let boxed =
+            |uuid: &str, n| Section::in_box(uuid, "msg".into(), markdown("hi\n\n")).at(key(n));
+        let d = diff_sections(&[boxed("a", 0), boxed("b", 1)], &[boxed("b", 0)]);
+        assert_eq!(d.len(), 2);
+        crate::section::order_keys("doc", &d).unwrap();
     }
 
     #[test]

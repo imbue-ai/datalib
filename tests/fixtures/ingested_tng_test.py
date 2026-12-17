@@ -2412,18 +2412,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._duplicate_uuids(), [], "datalib_nodes.uuid must be unique"
         )
-        # An item has one place on its document's page: the TNG Doc's
-        # comment threads each numbered their first comment 0.
-        self.assertEqual(
-            self._query(
-                self._index_db,
-                "SELECT document_uuid, message_index FROM datalib_nodes "
-                "WHERE message_index IS NOT NULL "
-                "GROUP BY document_uuid, message_index HAVING COUNT(*) > 1;",
-            ),
-            [],
-            "message_index must be unique within a document",
-        )
         # One document row per rendered document, across every
         # provider: `is_document` is what a Browse opens on and what the
         # store enforces per document, and this is the check that no
