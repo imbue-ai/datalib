@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assembles the landing page into a folder: this directory's page, plus the
-# images it shares with the app and the README. Fails when the page names an
+# Assembles the landing page into a folder: this directory's pages, plus the
+# images they share with the app and the README. Fails when a page names an
 # image or a file in this repo that is not there.
 #
 #   site/build.sh /tmp/datalib-site && open /tmp/datalib-site/index.html
@@ -32,10 +32,10 @@ for page in "${pages[@]}"; do
     [[ -e "$dir/$file" ]] || { echo "error: ${page#"$here"/} shows $file, which the build did not write" >&2; missing=1; }
   done
 done
-# try/ links to the demo, which is not served anywhere yet
-# (docs/dev/plans/read_only_library.md, step 3).
+# try/ is checked, but published only once it links to the demo, which is
+# not served anywhere yet (docs/dev/plans/read_only_library.md, step 3).
 if grep -q 'DEMO_URL' "$here/try/index.html"; then
-  echo "error: try/index.html still links to DEMO_URL: put the demo's address there" >&2
-  missing=1
+  echo "note: try/ is not published: try/index.html still links to DEMO_URL" >&2
+  rm -r "$out/try"
 fi
 exit "$missing"

@@ -38,9 +38,9 @@ fails when the page links to a file in this repo that is gone.
 `try/index.html` is where a person starts the demo: the *Pride and
 Prejudice* library served read-only
 ([`read_only_library.md`](../docs/dev/plans/read_only_library.md)). It
-counts no visits. The build fails while the page still links to
-`DEMO_URL`: put the demo's address there once it is served, since a merge
-to `main` publishes the page.
+counts no visits. While the page still links to `DEMO_URL` the build
+checks it but leaves it out; put the demo's address there once it is
+served, and the next merge to `main` publishes it.
 
 The main page does not link to `try/` until the demo is served. The demo
 itself, the app, runs no tracking.
