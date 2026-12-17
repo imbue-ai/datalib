@@ -201,8 +201,30 @@ mod tests {
             out.push(outcome("lookup", lookup));
         }
         #[cfg(target_os = "linux")]
+        out.push(outcome("read-own-memory", reads_own_memory()));
+        #[cfg(target_os = "linux")]
         out.push(format!("seccomp-filters {}", seccomp_filters()));
         out
+    }
+
+    /// Reads a byte of this process's own memory the way one would read
+    /// another's, with `process_vm_readv`. On itself the kernel always
+    /// allows it, whatever Yama says, so only the hold refuses it.
+    #[cfg(target_os = "linux")]
+    fn reads_own_memory() -> bool {
+        let source = [7u8; 1];
+        let mut target = [0u8; 1];
+        let local = libc::iovec {
+            iov_base: target.as_mut_ptr().cast(),
+            iov_len: 1,
+        };
+        let remote = libc::iovec {
+            iov_base: source.as_ptr() as *mut libc::c_void,
+            iov_len: 1,
+        };
+        // Safety: both buffers outlive the call, and each is one byte.
+        let read = unsafe { libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0) };
+        read == 1 && target[0] == 7
     }
 
     /// How many seccomp filters hold this process, by
@@ -343,6 +365,24 @@ mod tests {
         assert!(!found.program.is_empty(), "{attempts:#?}");
     }
 
+    /// A held process cannot act through another one, which may have the
+    /// network: the calls that read another process's memory are refused
+    /// and reported like a socket.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_step_with_no_network_cannot_read_another_process() {
+        let ran = run_child(Network::None);
+        assert!(
+            ran.out.contains("read-own-memory refused"),
+            "want it refused in:\n{}",
+            ran.out
+        );
+        // Which process is named is `a_refused_attempt_is_reported_with_its_process`'s
+        // to check: this call is the child's last, and the listener reads
+        // `/proc` after answering it, by when the child may be gone.
+        ran.attempts_once(|a| a.what == "process_vm_readv");
+    }
+
     /// The same on a mac, where only a program of Apple's has its first
     /// refusal logged (`macos.rs`), so the held program is `nc`.
     #[cfg(target_os = "macos")]
@@ -370,6 +410,8 @@ mod tests {
             "loopback-bind ok",
             "loopback-connect ok",
             "child ok",
+            #[cfg(target_os = "linux")]
+            "read-own-memory ok",
         ] {
             assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);
         }

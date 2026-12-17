@@ -535,7 +535,29 @@ How the runner holds the process (`datalib/backend/step_sandbox/`):
 - **Linux**: a seccomp filter, installed in the child just before it
   runs the program, refuses creating any socket but a unix one, and
   refuses `io_uring_setup`, since an io_uring can create a socket
-  without calling `socket`.
+  without calling `socket`. It also refuses the calls that act on
+  another process (`ptrace`, `process_vm_readv`, `process_vm_writev`,
+  `pidfd_getfd`), through which a held process could use the network
+  of one that is not held, such as the runner. A held step that runs a
+  debugger on its own children cannot.
+
+**The hold stops a program using the network by mistake, not one set
+on getting out.** A held process can still do whatever else the person
+can, and each of these reaches the network another way:
+
+1. Write any file the person can. The step runs in the data root, so it
+   can add an `[[applets]]` entry to `config.toml`, which the server
+   starts within seconds with the network, or change a program another
+   step or a person runs.
+2. Connect to any unix socket, which the hold must allow. On Linux the
+   session bus is one, and systemd's user manager on it starts a
+   process outside the hold.
+3. On macOS, ask a system service to act for it: `open` and `launchctl`
+   start programs that are not held.
+
+So `"none"` is for a program you trust that should not need the
+network, to show where it tries. It does not make a program you do not
+trust safe to run.
 
 A step with `"any"` gets neither: its command starts as written, with
 no `sandbox-exec` and no seccomp filter, so it runs wherever the
@@ -577,7 +599,7 @@ never clears it: a person mutes the problem once they have seen it. What each
 platform can say:
 
 - **Linux** reports every refused call, as `socket(AF_INET,
-  SOCK_STREAM)`. The filter stops the call and hands it to a thread of
+  SOCK_STREAM)`, or by the call's name, such as `process_vm_readv`. The filter stops the call and hands it to a thread of
   the runner, which records it and answers `EPERM`
   (`SECCOMP_RET_USER_NOTIF`, Linux 5.8). No address is known yet when a
   socket is created.
