@@ -333,10 +333,10 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
         (
             "00000000-0000-85bc-89b7-94cd8230867f|warning|deliberate_loss"
             "|unrendered_tables:all|00000000-0000-8995-aa3b-f611f03c5942"
-            "|A record of unrendered_tables was trimmed: Stored and not searchable, "
-            "3 rows in table(s): ads_information_story_views_in_past_7_days, "
+            "|3 rows in 3 tables are stored, but no page shows them and search "
+            "cannot find them: ads_information_story_views_in_past_7_days, "
             "logged_information_search_your_search_history, "
-            "your_facebook_activity_posts_your_videos (all)"
+            "your_facebook_activity_posts_your_videos"
         ),
         (
             "00000000-0000-85cb-8186-ad3111e24690|warning|uncovered_type"

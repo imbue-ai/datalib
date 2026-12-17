@@ -308,6 +308,6 @@ export folder, so the copy is complete when every file in it read.
    a file the export lacks leaves no trace. Compare `.tables` with the
    list of tables above, and with the files in `export.path`.
 
-Render's own notes (the "Stored and not searchable" count of tables no
-feed reads, a date that would not parse, a skill row with no name) are
+Render's own notes (the warning counting the rows "stored, but no page
+shows them" in tables no feed reads, a date that would not parse, a skill row with no name) are
 in the render step's store, not here.

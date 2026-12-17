@@ -105,12 +105,7 @@ fn place_uuid(c: &Child) -> Option<String> {
     }
 }
 
-fn write_items(
-    out: &mut String,
-    indent: &str,
-    items: &BTreeSet<(String, String)>,
-    contents: Contents,
-) {
+fn write_items(out: &mut String, indent: &str, items: &[(String, String)], contents: Contents) {
     match contents {
         Contents::Named => {
             for (kind, name) in items {
@@ -131,12 +126,13 @@ fn write_items(
 
 /// What `at:<place>` finds, one item per thread, document or photo it
 /// belongs to, as `(kind, name)` in order; the place's own document and
-/// the places in it (`below`) are none.
+/// the places in it (`below`) are none. Two items may share a name: two
+/// reviews of one place are two items.
 async fn items_at(
     s: &Index,
     place: &str,
     below: &BTreeSet<String>,
-) -> Result<BTreeSet<(String, String)>> {
+) -> Result<Vec<(String, String)>> {
     let lookup = |e: RepoError| {
         e.into_anyhow()
             .context(format!("read what at:{place} finds"))
@@ -157,7 +153,7 @@ async fn items_at(
         .collect();
     let items = s.repo.rows_by_uuids(&conversations).await.map_err(lookup)?;
     let named: BTreeSet<String> = items.iter().map(|r| r.uuid.clone()).collect();
-    let mut out: BTreeSet<(String, String)> = items
+    let mut out: Vec<(String, String)> = items
         .into_iter()
         .map(|r| {
             let name = r
@@ -168,7 +164,8 @@ async fn items_at(
         })
         .collect();
     for missing in conversations.iter().filter(|c| !named.contains(*c)) {
-        out.insert(("(no row)".to_string(), missing.clone()));
+        out.push(("(no row)".to_string(), missing.clone()));
     }
+    out.sort();
     Ok(out)
 }

@@ -49,7 +49,7 @@ Facebook Inbox "Messenger"  00000000-0000-848f-b236-937c94be725c [place]
 Facebook Inbox "Messenger · requests"  00000000-0000-85a3-9915-c5e6beb8d809 [place]
   Facebook Conversation "Lwaxana Troi"  00000000-0000-840e-933b-7e3c0a96ee52 [document]
     Facebook Message  0b75aad2-7b40-8083-8869-7d21b7e58885
-Problem "A record of unrendered_tables was trimmed: Stored and not searchable, 3 rows in table(s): ads_information_story_views_in_past_7_days, logged_information_search_your_search_history, your_facebook_activity_posts_your_videos (all)"  00000000-0000-85bc-89b7-94cd8230867f
+Problem "3 rows in 3 tables are stored, but no page shows them and search cannot find them: ads_information_story_views_in_past_7_days, logged_information_search_your_search_history, your_facebook_activity_posts_your_videos"  00000000-0000-85bc-89b7-94cd8230867f
 Facebook Post "Away team to Risa. Bring the horga'hn, Number One."  00000000-0000-8709-9b9f-6daf23a20dfe [document] [place]
   Facebook Post Version  0b758cb8-cb00-8cdb-9093-e1e57b64491b
 People "People"  00000000-0000-8838-b699-727ad66cb76e [place]
