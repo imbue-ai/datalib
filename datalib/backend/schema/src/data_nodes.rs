@@ -61,9 +61,11 @@ pub const DESCENDANTS_BY_NODE: &str = "CREATE INDEX IF NOT EXISTS node_descendan
 /// top). `items` is the `own` of every node it is an ancestor of, itself
 /// included: the rows `under:` the node finds, but for a row inside a
 /// document filed apart from its document, which no source writes. The
-/// Library's tree shows `items` less the node's own row.
+/// Library's tree shows `items` less the node's own row. `own_bytes` and
+/// `bytes` are the same sums of the rows' `size_bytes`.
 pub const COUNTS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_counts (\
-     node_uuid TEXT NOT NULL PRIMARY KEY, own INTEGER NOT NULL, items INTEGER NOT NULL) \
+     node_uuid TEXT NOT NULL PRIMARY KEY, own INTEGER NOT NULL, items INTEGER NOT NULL, \
+     own_bytes INTEGER NOT NULL, bytes INTEGER NOT NULL) \
      WITHOUT ROWID";
 
 /// What `at:<node>` reads a place's rows off, newest first and from the

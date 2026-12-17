@@ -422,6 +422,9 @@ export type LibraryChild = {
   /// `under:` it finds besides itself. Absent for a node the index holds
   /// nothing below.
   items?: number;
+  /// The bytes of the text of its subtree, itself included. Absent where
+  /// `items` is.
+  bytes?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;

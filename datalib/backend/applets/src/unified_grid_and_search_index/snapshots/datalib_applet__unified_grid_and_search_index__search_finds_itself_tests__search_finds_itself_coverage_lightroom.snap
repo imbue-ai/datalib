@@ -29,6 +29,9 @@ pasted: its own uuid
 place: its own cell
   checked: tng_lightroom 1
   never: (none), unified_grid_and_search_index
+size_bytes:
+  checked: tng_lightroom 4
+  never: (none), unified_grid_and_search_index
 source:
   checked: tng_lightroom 38, unified_grid_and_search_index 2
   never: (none)

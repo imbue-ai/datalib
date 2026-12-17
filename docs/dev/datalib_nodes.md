@@ -371,7 +371,8 @@ so a thread filed under three labels is under its account and all three.
 `under:`, `channel:` and the like read it, and go down from a row inside a
 document by its children (`unified_grid_and_search_index/src/under_node.rs`).
 Beside it, `node_counts` holds how many rows are below each node, documents'
-inner rows included. The writer keeps both as it writes rows, walking up
+inner rows included, and the sum of their `size_bytes`, which the Library's
+`/library/children` answers as `bytes`. The writer keeps both as it writes rows, walking up
 again from each row a write touched (`grid_index/descendants.rs`); they are
 a part of the file of their own, so a build that changes them refills them
 alone, from the rows the index holds.
@@ -411,11 +412,16 @@ the writer then files each row under the group whose store holds it.
 
 ### `size_bytes`, `item_count`
 
-Two nullable measurements, whose meaning `kind` decides.
+Two nullable measurements.
 
-**`size_bytes`** is set by `chat-common` alone: a message's is its words'
-UTF-8 length, not its attachments' or its raw payload's, and a
-conversation's is the sum of its messages'.
+**`size_bytes`** is the UTF-8 length of the node's own piece of its
+document, as the render store keeps it, and NULL for a node with no piece.
+The render store sets it whatever the renderer handed over, for every
+source: a message's is its own text, not its attachments' or its raw
+payload's, and a chat's is its own piece's, not its messages' summed.
+What a document holds in all is its nodes' sizes summed.
+
+**`item_count`**'s meaning is `kind`'s to decide.
 
 **Every document row has an `item_count`**, and the render store refuses one
 without. It is what a source's count of items sums, so a new renderer has to

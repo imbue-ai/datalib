@@ -54,7 +54,6 @@ what each column holds:
 | `edges`, `node_filings` | a document's outgoing links, and what it is filed under besides its parent |
 | `sections` | what each piece of a document says, in order, kept apart from how it is drawn (below) |
 | `folds` | where a page draws a `<details>` around a run of its pieces, marked at the piece that opens it and the one that closes it |
-| `document_sizes` | the bytes of text each document's sections hold |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |

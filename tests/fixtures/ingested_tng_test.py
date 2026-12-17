@@ -2097,15 +2097,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 (
                     "Slack Message",
                     "modified",
-                    "body_hash_blake3|people|preview|size_bytes",
+                    "body_hash_blake3|people|preview",
                 ),
                 (
                     "Slack Thread",
                     "modified",
-                    "body_hash_blake3|name|preview|size_bytes|supplied_terms",
+                    "body_hash_blake3|name|preview|supplied_terms",
                 ),
             ],
-            "the edited message names its text (and its length) and the new "
+            "the edited message names its text and the new "
             "reaction's author among its people, and its thread follows, its "
             "participants joined by that author; the thread is named for its "
             "first line, which is the edited message",
@@ -2118,7 +2118,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "Slack Thread",
                     "modified",
                     (
-                        "body_hash_blake3|item_count|modified_at|preview|size_bytes"
+                        "body_hash_blake3|item_count|modified_at|preview"
                         "|supplied_terms|touched_at"
                     ),
                 ),
