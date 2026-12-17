@@ -1,5 +1,5 @@
 // A grouped search, grouped by the server: every group arrives with its
-// true count and its newest row, and its rows are read a page at a time,
+// true count and one of its rows, and its rows are read a page at a time,
 // only as it is opened and scrolled (grid/pagedWindow.ts, one window per
 // group). The grid's own grouping still draws the groups; what it is
 // handed is each group's loaded rows and, while it has more, a
