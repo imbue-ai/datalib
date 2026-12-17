@@ -122,14 +122,14 @@ struct Library {
     repo: DoltRepo,
     linked: ProblemRow,
     stores: Vec<PathBuf>,
+    /// Deleted when the test ends, after the repo that reads it.
+    _dir: tempfile::TempDir,
 }
 
 async fn library() -> Library {
     datalib_sql_work::budget::start_counting();
-    let dir = tempfile::TempDir::with_prefix("datalib-problems-work-")
-        .unwrap()
-        .keep();
-    let root = dir.clone();
+    let dir = tempfile::TempDir::with_prefix("datalib-problems-work-").unwrap();
+    let root = dir.path().to_path_buf();
     let index = writer(&root).await;
     let mut messages = vec![
         message("log-1-row", "log-1", "enterprise"),
@@ -188,6 +188,7 @@ async fn library() -> Library {
         repo,
         linked,
         stores,
+        _dir: dir,
     }
 }
 
