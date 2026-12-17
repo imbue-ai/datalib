@@ -277,7 +277,9 @@ fn bin_dir() -> PathBuf {
 fn persistent_run_root() -> PathBuf {
     /// How many recent runs to keep (this run + the previous KEEP_RUNS-1).
     const KEEP_RUNS: usize = 3;
-    let base = std::env::temp_dir().join("datalib-e2e-runs");
+    // Not TMPDIR: under bazel that is TEST_TMPDIR, emptied before the
+    // next run, and these are kept for a person to open afterwards.
+    let base = PathBuf::from("/tmp/datalib-e2e-runs");
     std::fs::create_dir_all(&base).expect("create e2e runs base");
 
     // Sortable, chronological dir name: zero-padded millis since the epoch,
