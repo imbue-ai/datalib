@@ -25,7 +25,7 @@ expression: source.render()
 00000000-0000-8d01-b90b-53f233eb0076  Source
   title: facebook
 00000000-0000-85bc-89b7-94cd8230867f  Problem
-  title: A record of unrendered_tables was trimmed: Stored and not searchable, 3 rows in table(s): ads_information_story_views_in_past_7_days, logged_information_search_your_search_history, your_facebook_activity_posts_your_videos (all)
+  title: 3 rows in 3 tables are stored, but no page shows them and search cannot find them: ads_information_story_views_in_past_7_days, logged_information_search_your_search_history, your_facebook_activity_posts_your_videos
 00000000-0000-8d82-8d58-d0d660a619e6  Problem
   title: A record of media_blobs is not there upstream: media file not in the export (459de207-00ca-5ade-a05e-095a6835da4d#your_facebook_activity/posts/media/videos/600000000000001.mp4)
 00000000-0000-80d5-a95b-fe11f630248a  Facebook Post

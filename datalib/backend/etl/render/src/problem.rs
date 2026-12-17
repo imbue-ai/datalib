@@ -368,6 +368,9 @@ fn upstream(row: &ProblemRow) -> Option<UpstreamRecord> {
 /// value it could not read, or its explanation), then a raw record's id.
 fn message(row: &ProblemRow) -> String {
     use datalib_etl::download_problems::Subject;
+    if crate::not_read::is_its_row(row) {
+        return row.sample.clone();
+    }
     let subject = match row.scope_kind {
         ScopeKind::Markdown => None,
         ScopeKind::Entity => Subject::parse(&row.scope_key),
@@ -586,6 +589,19 @@ mod tests {
         assert_eq!(
             said("silent:holodeck", Reason::Silent, "since Tuesday"),
             "holodeck has sent nothing new for a while: since Tuesday"
+        );
+    }
+
+    /// The tables no page reads are stored whole: their row says so, and not
+    /// that a record of them was trimmed.
+    #[test]
+    fn tables_no_page_reads_are_named_as_stored() {
+        let tables = [("shares".to_string(), 3), ("skills".to_string(), 1)];
+        let row = crate::not_read::tables_not_read_row("linkedin", &tables).unwrap();
+        assert_eq!(
+            message(&row),
+            "4 rows in 2 tables are stored, but no page shows them and search cannot find \
+             them: shares, skills"
         );
     }
 
