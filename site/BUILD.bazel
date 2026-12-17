@@ -1,0 +1,27 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+# Retakes every picture of the app on the landing page from the Pride and
+# Prejudice sample library, and writes them over site/images/ (README.md):
+#   bazelisk run //site:screenshots
+# Needs the network, for Playwright's Chromium and the map's OpenStreetMap
+# tiles, and `node` and `cwebp` on PATH.
+sh_binary(
+    name = "screenshots",
+    srcs = ["screenshots.sh"],
+    data = [
+        "screenshots.cjs",
+        "//datalib/backend:bin",
+        "//datalib/ui:node_modules/@playwright/test",
+        "//examples/pride_and_prejudice:library",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    env = {
+        "SHOTS_BIN_RLOC": "$(rlocationpath //datalib/backend:bin)",
+        "SHOTS_EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
+        "SHOTS_LIBRARY_RLOC": "$(rlocationpath //examples/pride_and_prejudice:library)",
+        # The package and the packages it needs, each in rules_js's store.
+        "SHOTS_PLAYWRIGHT_RLOCS": "$(rlocationpaths //datalib/ui:node_modules/@playwright/test)",
+        "SHOTS_SCRIPT_RLOC": "$(rlocationpath screenshots.cjs)",
+    },
+    use_bash_launcher = True,
+)

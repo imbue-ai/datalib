@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use datalib_etl_doc_common::outline::Document;
 use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::schema_raw::TreeKind;
 use datalib_etl_render::inputs::{Inputs, Lookup};
@@ -45,20 +46,12 @@ pub(super) struct PageNode<'a> {
     pub title: &'a str,
 }
 
-/// A page's own node, and where its rows sit.
-pub(super) struct Placed {
-    /// The page's own node, which its row is.
-    pub own: DataNodeRow,
-    /// Inside the page.
-    pub inside: Lineage,
-}
-
 /// The page, under every page and database above it.
 pub(super) fn page(
     stanza: &str,
     page: &PageNode<'_>,
     tree: Lookup<'_, HashMap<String, TreeRow>>,
-) -> Placed {
+) -> Document {
     let mut at = Lineage::top();
     for (_, node) in above(stanza, page.id, tree) {
         at = at.below(&node.under(&at));
@@ -69,11 +62,8 @@ pub(super) fn page(
         crate::kinds::NOTION_PAGE,
     )
     .named(Some(page.title.to_string()))
-    .upstream(ids::KIND_PAGE, page.id, None)
-    .place()
-    .under(&at);
-    let inside = at.below(&own);
-    Placed { own, inside }
+    .upstream(ids::KIND_PAGE, page.id, None);
+    Document::new(own, &at)
 }
 
 /// Every database a mirrored page is under, each once, under what is
@@ -102,7 +92,10 @@ fn above_mirrored(
         }
         let mut at = Lineage::top();
         for (kind, node) in above(stanza, id, lookup) {
-            let node = node.under(&at);
+            let node = match kind {
+                TreeKind::Page | TreeKind::UnmirroredPage => Document::new(node, &at).node,
+                _ => node.under(&at),
+            };
             at = at.below(&node);
             if kind == wanted {
                 out.entry(node.uuid.clone()).or_insert(node);
@@ -117,7 +110,7 @@ pub(super) fn thread(
     stanza: &str,
     discussion_id: &str,
     name: &str,
-    in_page: &Placed,
+    in_page: &Document,
 ) -> DataNodeRow {
     DataNodeRow::new(
         ids::discussion(stanza, discussion_id).uuid,
@@ -234,7 +227,7 @@ mod tests {
             ("Notion Database", Some("Logs"), true)
         );
         assert_eq!(db.parent_uuid.as_deref(), Some(top.as_str()));
-        let own = &at.own;
+        let own = &at.node;
         assert_eq!(
             (own.kind.as_str(), own.name.as_deref(), own.is_place),
             ("Notion Page", Some("Stardate 41153"), true)
@@ -242,7 +235,7 @@ mod tests {
         assert_eq!(own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.place_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.uuid, ids::page("notion", "p", None).uuid);
-        assert_eq!(at.own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
+        assert_eq!(at.node.parent_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(at.inside.parent_uuid.as_deref(), Some(own.uuid.as_str()));
 
         let disc = thread("notion", "d1", "Make it so.", &at);

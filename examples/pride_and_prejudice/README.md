@@ -51,10 +51,11 @@ bazelisk test //examples/pride_and_prejudice:library_search_test
 
 The library answers the searches a person would type into it
 (`library_search_test.py`): who is in a photograph, everything with Jane,
-what happened near Brighton. It also checks that each contact reaches
-every source that names them, and that every person in a photograph has a
-box on their face. A search that should work goes in its `SEARCHES`, with
-what the story says it has to find.
+what happened near Brighton, the emotionally intense moments with Mr.
+Darcy. It also checks that each contact reaches every source that names
+them, and that every person in a photograph has a box on their face. A
+search that should work goes in its `SEARCHES`, with what the story says
+it has to find.
 
 The build is two actions:
 
@@ -103,19 +104,19 @@ The picture in the Pemberley guide is not searched by meaning: the
 
 ## The sources
 
-| source | type | what it holds |
-|---|---|---|
-| `letters` | email (Google Takeout mbox) | letters, threaded by subject; Mr. Darcy's letter carries a picture |
-| `whatsapp` | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
-| `texts` | Apple Messages `chat.db` | Elizabeth and Jane |
-| `photos` | Apple Photos library | Elizabeth's photographs, with people tagged on their faces, albums, favorites and where each was taken |
-| `walks` | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
-| `calendar` | `.ics` | the balls, the visits and the weddings |
-| `address_book` | vCards | everyone, with their faces |
-| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
-| `places` | Google Takeout (Maps) | what she reviewed, from the Meryton assembly rooms to the inn at Lambton; the places she starred; and her list for the northern tour |
-| `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
-| `making_of` | Markdown | how every picture was made: each one with its whole prompt |
+| id | name in the app | type | what it holds |
+|---|---|---|---|
+| `letters` | Letters | email (Google Takeout mbox) | letters, threaded by subject; Mr. Darcy's letter carries a picture |
+| `whatsapp` | WhatsApp | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
+| `texts` | Texts | Apple Messages `chat.db` | Elizabeth and Jane |
+| `photos` | Photos | Apple Photos library | Elizabeth's photographs, with people tagged on their faces, albums, favorites and where each was taken |
+| `walks` | Walks | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
+| `calendar` | Calendar | `.ics` | the balls, the visits and the weddings |
+| `address_book` | Address Book | vCards | everyone, with their faces |
+| `drive` | Google Drive | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
+| `places` | Google Maps | Google Takeout (Maps) | what she reviewed, from the Meryton assembly rooms to the inn at Lambton; the places she starred; and her list for the northern tour |
+| `novel` | The Novel | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
+| `making_of` | How It Was Made | Markdown | how every picture was made: each one with its whole prompt |
 
 ## The files
 
@@ -189,7 +190,11 @@ Qwen-Image-2.1, in three stages:
    with no picture given: given the photograph, the model lends the
    family's faces to strangers.
 3. **The scenes**, from `images.toml`, given the faces of the people in
-   them, so a person looks the same everywhere.
+   them, so a person looks the same everywhere. `seed` names the draw
+   chosen when several were tried; without one it comes from the id.
+   Each scene is drawn after `images.toml`'s `style`, or after its own
+   `style`, or after the `[look]` it names: `look = "place"` is for a
+   place with no one in it, whose colours follow the weather and the hour.
 
 `images/made.toml` records what each picture was drawn from and when,
 and a picture whose record still matches is kept. A face is the top middle of
@@ -237,6 +242,9 @@ A heading is a node of its own (`datalib:node/<uuid>`), and the link
 opens the note at that heading. The chapter labels file each chapter's
 heading beside the messages from that part of the story, and a link on
 *Home* goes straight to Chapter 43.
+
+In the app, *The Novel* opens in the sidebar to its volumes, a volume to
+its chapters, and a chapter to its later scenes.
 
 ### Each chapter's day and place
 

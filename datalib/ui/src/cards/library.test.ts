@@ -210,6 +210,19 @@ describe("what a node shows beside the tree", () => {
     expect(leadOf(searchSource("warp"))).toBeNull();
   });
 
+  /** A heading holds no document, so a search of it for documents, which
+   *  picking a place runs, found nothing. */
+  it("opens a heading as its document at that heading", () => {
+    const heading = treeNode(child({ name: node(FOLDER), label: "Chapter 1", doc: PLACE }));
+    const atIt = documentSource(PLACE, FOLDER);
+    expect(opens(heading)).toBe(atIt);
+    const pane = (showing: string) => paneSource(nodeOpts(heading), showing) ?? "";
+    expect(pane(`under:${DATA} is:document`)).toBe(atIt);
+    const words = pane(`under:${DATA} warp`);
+    expect(parseCardSource(words).args[0]).toMatchObject({ q: `under:${FOLDER} warp` });
+    expect(leadOf(words)).toBe(atIt);
+  });
+
   it("opens Manage's entries as the Sources table, its packages and the config", () => {
     const at = (key: keyof typeof LIBRARY_AREAS) => paneSource({ node: LIBRARY_AREAS[key] });
     expect(at("manage")).toBe(SOURCES_CARD);

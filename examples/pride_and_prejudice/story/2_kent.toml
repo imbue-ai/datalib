@@ -180,6 +180,19 @@ lat = 51.2684
 lon = 0.0768
 
 [[beat]]
+kind = "photo"
+at = 1812-04-06T15:40:00+00:00
+image = "rosings_lake_rain"
+title = "The lake at Rosings, in the rain"
+caption = """Lady Catherine says it seldom rains at Rosings, and never so hard as it does
+elsewhere."""
+place = "rosings"
+album = "Kent"
+spot = "The lake, Rosings park"
+lat = 51.2634
+lon = 0.0745
+
+[[beat]]
 kind = "walk"
 at = 1812-04-09T10:05:00+00:00
 name = "Rosings park, with Colonel Fitzwilliam"
@@ -211,6 +224,19 @@ from = "charlotte"
 text = """Stay in, then. Mr. Collins is afraid Lady Catherine will be rather
 displeased by your staying at home. I will tell her it was the headache. Eliza:
 do not do anything rash."""
+
+[[beat]]
+kind = "photo"
+at = 1812-04-09T19:24:00+00:00
+image = "hunsford_proposal"
+title = "The last man in the world"
+caption = """I had propped the telephone on the table to read Jane's letters by, and
+forgot it. Mr. Darcy had just told me how ardently he admired and loved me, and
+how much against his will. He turned pale with anger when I refused him. I have
+never been so angry in my life, nor, I think, has he."""
+place = "hunsford"
+people = ["elizabeth", "darcy"]
+album = "Kent"
 
 [[beat]]
 kind = "whatsapp"
@@ -392,6 +418,33 @@ resting_hr = 69
 max_hr = 133
 stress = 66
 weight = 53.5
+
+[[beat]]
+kind = "photo"
+at = 1812-04-13T11:10:00+00:00
+image = "kent_blossom"
+title = "Lambs in the orchard"
+caption = """The orchard behind the parsonage, all in blossom. Charlotte says Lady
+Catherine has views on how lambs ought to be kept."""
+place = "hunsford"
+album = "Kent"
+favorite = true
+spot = "The orchard behind the parsonage"
+lat = 51.2708
+lon = 0.0806
+
+[[beat]]
+kind = "photo"
+at = 1812-04-16T07:50:00+00:00
+image = "bluebell_wood"
+title = "The grove, the last morning"
+caption = """My last walk in the grove. The bluebells have come out since I read his
+letter here, and I have read it so often that I know it by heart."""
+place = "rosings"
+album = "Kent"
+spot = "The grove, Rosings park"
+lat = 51.2648
+lon = 0.0702
 
 [[beat]]
 kind = "whatsapp"
@@ -582,3 +635,15 @@ at = 1812-06-14T15:42:00+00:00
 chat = "longbourn"
 from = "lydia"
 share = "brighton"
+
+[[beat]]
+kind = "photo"
+at = 1812-06-20T19:40:00+00:00
+image = "summer_storm"
+title = "A storm over the hay"
+caption = "Ran home from Meryton ahead of this, and lost."
+place = "longbourn"
+album = "Hertfordshire"
+spot = "The hay meadows, Longbourn"
+lat = 51.8031
+lon = -0.1318

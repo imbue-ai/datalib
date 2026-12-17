@@ -289,8 +289,9 @@ and no reset or re-download touches it.
 ### Places
 
 A **place** is what you browse or filter by: an account, a label, a
-channel, a folder, a page with pages in it, never a thread or a message.
-Places sit in places: a channel in its workspace, a label in its account.
+channel, a folder, a note or a page, a heading in one, never a thread or a
+message. Places sit in places: a channel in its workspace, a label in its
+account, a heading in its page. A heading's `doc` is the page it is in.
 What else is directly in a place, its threads and its documents, is a
 search: `at:<uuid>` in [the query language](searching.md#keys), with
 `is:document` for one result a document.
