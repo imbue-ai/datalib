@@ -3,7 +3,9 @@
 // (`search/searchCards.ts`). What is typed here is only a draft until Enter
 // runs it, in that card, as an address bar does in its tab. A place of the
 // Library is a term of the query like any other (`under:`), so taking it out
-// searches all your data. With no search card on screen, Enter opens one;
+// searches all your data. With no search card on screen the box holds the
+// term of the node the pane in use shows, so words added search that node
+// and the box cleared searches everything. With neither, Enter opens a search;
 // ⌘Enter (Ctrl+Enter elsewhere) always opens a new tab. ⌘K puts the caret here from anywhere in
 // the app. The pull-down is the advanced panel.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
@@ -13,7 +15,7 @@ import { withToken } from "@/grid/query";
 import SearchField from "@/search/SearchField.vue";
 import { searchSource } from "@/cards/cardSources";
 import { noteHow } from "@/cards/openHow";
-import { activeSearch, boxDraft, draftAfterMove } from "@/search/searchCards";
+import { activeSearch, boxDraft, draftAfterMove, paneNode } from "@/search/searchCards";
 import { showCard, SEARCH_CARD } from "@/surface";
 import SearchPanel from "./SearchPanel.vue";
 
@@ -38,20 +40,24 @@ function run(q: string, newTab = false) {
     return;
   }
   const source = q ? searchSource(q) : SEARCH_CARD;
+  const node = card ? null : paneNode.value;
   if (card) {
     // In the list's own pane, not the one its picks go to.
     noteHow(newTab ? "front" : "self");
     card.open(source);
   } else {
     shown = draft.value;
-    showCard(source);
+    showCard(q && node?.holds(q) ? node.within(q) : source);
   }
 }
 
+/// What the box speaks for: the search card on screen, else the node of
+/// the pane in use.
+const spokenFor = computed(() => activeSearch.value ?? paneNode.value);
 watch(
-  [activeSearch, () => activeSearch.value?.query.value],
-  ([card], [before]) => {
-    const query = card?.query.value ?? "";
+  [spokenFor, () => activeSearch.value?.query.value],
+  ([of], [before]) => {
+    const query = (of && "id" in of ? of.query.value : of?.query) ?? "";
     const inBox = box.value?.contains(document.activeElement) ?? false;
     const next = draftAfterMove({
       draft: draft.value,
@@ -112,7 +118,7 @@ function escape() {
     panelOpen.value = false;
     return;
   }
-  draft.value = activeSearch.value?.query.value ?? "";
+  draft.value = activeSearch.value?.query.value ?? paneNode.value?.query ?? "";
   letGo();
 }
 
