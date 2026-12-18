@@ -7,7 +7,7 @@ import { parseNode } from "@/uri";
 
 /// The uuid of the link in `entries` to `target`, which ★ removes; null
 /// when none names it.
-export function favoriteLink(entries: readonly LibraryChild[], target: string): string | null {
+export function bookmarkLink(entries: readonly LibraryChild[], target: string): string | null {
   const link = entries.find((c) => c.home && c.target === target);
   return link ? parseNode(link.name) : null;
 }

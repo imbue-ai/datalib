@@ -337,7 +337,7 @@ works like a web browser:
   (`router/cardOfName.ts`), or any other text as card source.
 - **Back and Forward** (⌘[ and ⌘]) are the tab's, left of the tabs.
 - **☆ keeps a node, not a view**: it adds a link to the node the pane
-  shows directly under *Bookmarks* in the tree (`views/favorites.ts`),
+  shows directly under *Bookmarks* in the tree (`views/bookmarks.ts`),
   and ★ removes it. The tree shows, renames, moves and removes the
   link as it does any other there, and the header reads *Bookmarks*
   again on a `curated` live frame. A search has no node, so it has no

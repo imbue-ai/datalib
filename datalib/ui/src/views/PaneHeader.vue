@@ -183,33 +183,33 @@ async function goTo(text: string) {
 
 const name = computed(() => (settled.value ? where.value.name : null));
 /// The link in Bookmarks to a name, which ★ removes, as last read.
-const favoriteRead = ref<{ name: string; link: string | null } | null>(null);
+const bookmarkRead = ref<{ name: string; link: string | null } | null>(null);
 /// Null until the read for what is shown now lands, so ☆ never acts on the
 /// link of what was shown before.
-const favorite = computed(() =>
-  favoriteRead.value && favoriteRead.value.name === name.value ? favoriteRead.value : null,
+const bookmark = computed(() =>
+  bookmarkRead.value && bookmarkRead.value.name === name.value ? bookmarkRead.value : null,
 );
 let reads = 0;
 
-async function readFavorite() {
+async function readBookmark() {
   const run = ++reads;
   const of = name.value;
   if (!of) return;
-  const link = favoriteLink(await fetchLibraryChildren(HOME), of);
-  if (run === reads) favoriteRead.value = { name: of, link };
+  const link = bookmarkLink(await fetchLibraryChildren(HOME), of);
+  if (run === reads) bookmarkRead.value = { name: of, link };
 }
-watch(name, () => void readFavorite(), { immediate: true });
+watch(name, () => void readBookmark(), { immediate: true });
 onBeforeUnmount(
   subscribeLive({
     root: (e) => {
-      if (changed(e, "curated")) void readFavorite();
+      if (changed(e, "curated")) void readBookmark();
     },
-    resync: () => void readFavorite(),
+    resync: () => void readBookmark(),
   }),
 );
 
-async function toggleFavorite() {
-  const known = favorite.value;
+async function toggleBookmark() {
+  const known = bookmark.value;
   if (!known) return;
   try {
     if (known.link) {
@@ -220,7 +220,7 @@ async function toggleFavorite() {
   } catch (e) {
     pushToast(`Could not change your bookmarks: ${(e as Error).message}`);
   }
-  await readFavorite();
+  await readBookmark();
 }
 </script>
 
@@ -268,12 +268,12 @@ async function toggleFavorite() {
     <button
       v-if="name"
       class="ph-icon"
-      :disabled="!favorite"
-      :title="favorite?.link ? 'Remove from Bookmarks' : 'Add to Bookmarks'"
-      :aria-label="favorite?.link ? 'Remove from Bookmarks' : 'Add to Bookmarks'"
-      @click="toggleFavorite"
+      :disabled="!bookmark"
+      :title="bookmark?.link ? 'Remove from Bookmarks' : 'Add to Bookmarks'"
+      :aria-label="bookmark?.link ? 'Remove from Bookmarks' : 'Add to Bookmarks'"
+      @click="toggleBookmark"
     >
-      {{ favorite?.link ? "★" : "☆" }}
+      {{ bookmark?.link ? "★" : "☆" }}
     </button>
     <button
       v-if="!alone"
