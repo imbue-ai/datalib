@@ -28,6 +28,7 @@ fn chat(n: usize) -> IndexDoc {
         key: IndexKey::drawn_now(format!("h{n}")),
         title: "Ten Forward".into(),
         head: None,
+        context: String::new(),
         sections,
     }
 }

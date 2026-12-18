@@ -210,6 +210,8 @@ pub struct StoredDocument {
     pub text_hash_blake3: Option<String>,
     pub front: Option<String>,
     pub heading: Option<String>,
+    /// The document row's name: its title where its front matter names none.
+    pub name: Option<String>,
 }
 
 /// The columns of a [`StoredDocument`], for a statement that joins
@@ -218,7 +220,7 @@ macro_rules! stored_document {
     ($select:literal, $from:literal, $where:literal) => {
         concat!(
             "SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, \
-                    r.render_unit_key, r.text_hash_blake3, r.front, r.heading",
+                    r.render_unit_key, r.text_hash_blake3, r.front, r.heading, g.name",
             $select,
             " FROM ",
             $from,
@@ -230,17 +232,17 @@ macro_rules! stored_document {
 }
 
 /// A document as the search index takes it: what the store keeps of it,
-/// and the name and provider its document row shows.
+/// and the provider its document row shows.
 #[derive(sqlx::FromRow)]
 struct DocumentToIndex {
     #[sqlx(flatten)]
     row: StoredDocument,
-    name: Option<String>,
     provider: String,
 }
 
 /// What the search index files a document under: its render's hash, its
-/// front matter, where it sits and the drawing's version, so a change to any draws it again.
+/// front matter, its name, where it sits and the drawing's version, so a
+/// change to any draws it again.
 /// `None` for a document its renderer handed without sections, which has no
 /// text kept.
 fn index_key(
@@ -248,7 +250,12 @@ fn index_key(
     places: &[datalib_search_index::text::Place],
 ) -> Option<datalib_search_index::IndexKey> {
     row.text_hash_blake3.as_deref().map(|hash| {
-        datalib_search_index::IndexKey::drawn_now_of(hash, row.front.as_deref(), places)
+        datalib_search_index::IndexKey::drawn_now_of(
+            hash,
+            row.front.as_deref(),
+            row.name.as_deref(),
+            places,
+        )
     })
 }
 
@@ -2130,7 +2137,7 @@ impl IndexedMarkdownStore {
             sql!(
                 "etl.render.store.list_documents_to_index",
                 stored_document!(
-                    ", g.name, g.provider",
+                    ", g.provider",
                     "json_each(?) CROSS JOIN node_renders r ON r.uuid = json_each.value",
                     "ORDER BY r.uuid"
                 )
@@ -2394,12 +2401,7 @@ impl IndexedMarkdownStore {
             kept.entry(k.document_uuid.clone()).or_default().push(k);
         }
         let mut docs = Vec::with_capacity(rows.len());
-        for DocumentToIndex {
-            row,
-            name,
-            provider,
-        } in rows
-        {
+        for DocumentToIndex { row, provider } in rows {
             let mut facts = index_facts(&row, &provider);
             facts.places = places.remove(&row.document_uuid).unwrap_or_default();
             let Some(key) = index_key(&row, &facts.places) else {
@@ -2411,11 +2413,13 @@ impl IndexedMarkdownStore {
                 .into_iter()
                 .map(KeptSection::piece)
                 .collect::<Result<Vec<_>>>()?;
+            let title = datalib_search_index::text::title(row.name.clone(), &facts);
             docs.push(datalib_search_index::IndexDoc {
                 source_id: source_id.to_string(),
                 document_uuid: row.document_uuid,
                 key,
-                title: datalib_search_index::text::title(name, &facts),
+                context: datalib_search_index::text::context(&title, &facts),
+                title,
                 head: datalib_search_index::text::head(&pieces, &facts),
                 sections: datalib_search_index::text::draw(&pieces, &facts),
             });

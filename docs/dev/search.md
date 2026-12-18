@@ -136,7 +136,10 @@ some twenty rows.
    subject. `-word` drops both kinds.
 2. **Words rank documents** (`word_hits`): BM25 over the pieces holding
    every word, each document at its best piece, a conversation's
-   message holding them itself
+   message holding them itself. A piece holds a word its document's
+   title or a place above it names, as long as it says one of the words
+   itself, so `netherfield darcy` finds the reply saying "Darcy" in the
+   thread titled "Netherfield ball"
    ([`search_index/README.md`](../../datalib/backend/search_index/README.md)
    §"Words").
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:
@@ -196,7 +199,7 @@ is stored twice:
 
 | Fact | Handed to | Where |
 |---|---|---|
-| the title | every row | `text_clause`; for the words ranked by, `kept_on` in `search_index` |
+| the title | every row | `text_clause`; for the words ranked by, each section's `context` column and `kept_on` in `search_index` |
 | the author | a row with none | `Handed::WhereUnsaid` on `from:` |
 | the time | a row with none | `time_clause` |
 | the people in it | every row | `Handed::Always` on `with:` |
@@ -205,16 +208,14 @@ is stored twice:
 **A listing (no words) tests a row's own facts**, which are what it shows:
 `from:picard` would otherwise list every heading he wrote.
 
-Four searches still find too little. Each is a test expected to panic in
+Three searches still find too little. Each is a test expected to panic in
 `applets/src/unified_grid_and_search_index/search_context_tests.rs`, which
 fails once the search works:
 
 1. `from:A with:B` with no words, for what A said in a chat B is in: no one
    row is both.
-2. A word of a subject and a word of a reply, typed together: a
-   conversation's words are looked for in one message.
-3. A channel by a word of its name: the keyword index holds documents.
-4. A problem by a word of what went wrong, for the same reason.
+2. A channel by a word of its name: the keyword index holds documents.
+3. A problem by a word of what went wrong, for the same reason.
 
 ## How the rankings are fused
 
