@@ -109,7 +109,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
         let (clause, bound) = match term.field {
             Field::Terms(key) => terms_clause(set, key, term),
             Field::Names => names_clause(set, term),
-            Field::Text => text_clause(set, pk, term),
+            Field::Text => text_clause(set, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) if by_date && term.negate => {
                 crate::under_node::left_out_of_a_walk(under, &term.value)
@@ -224,15 +224,19 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
 /// for each of a library's documents.
 pub const DOCUMENTS_INDEX: &str = "nodes_by_is_document";
 
-/// What [`matching_sql`] reads of each document: with the rows kept of it
-/// and whether its own row is one, or by itself. A document's rows come as
-/// one, since a date range keeps a million of them and the driver hands
-/// rows over one at a time.
-pub const KEPT_ROWS: &str = "d.uuid AS document_uuid, json_group_array(r.uuid) AS uuids, \
-     max(r.is_document) AS own_row";
-pub const KEPT_DOCUMENTS: &str = "d.uuid AS document_uuid";
+/// What [`matching_sql`] reads of each document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Matched {
+    /// Its uuid.
+    Documents,
+    /// Its uuid, the rows kept of it, which of those only its title says the
+    /// words for ([`by_title_alone`]), and whether its own row is one. The
+    /// rows come as one, since a date range keeps a million of them and the
+    /// driver hands rows over one at a time.
+    Rows,
+}
 
-/// The `columns` of every document `q`'s terms keep a row of, and
+/// `read` of every document `q`'s terms keep a row of, and
 /// the values to bind: what a search narrows by before it ranks. The
 /// filter comes out of `datalib_nodes`' indexes as row ids, which every one
 /// of them ends in, and the row and its document are read from `rows`
@@ -241,10 +245,30 @@ pub const KEPT_DOCUMENTS: &str = "d.uuid AS document_uuid";
 /// cannot drift back to the table.
 pub fn matching_sql(
     datalib_nodes: &str,
-    columns: &str,
+    read: Matched,
     q: &ParsedQuery<DatalibNodeColumn>,
 ) -> (String, Vec<String>) {
-    let (where_sql, params) = build_where(q);
+    let (where_sql, filter_params) = build_where(q);
+    let (columns, mut params) = match read {
+        Matched::Documents => ("d.uuid AS document_uuid".to_string(), Vec::new()),
+        Matched::Rows => {
+            let (by_title, bound) = match by_title_alone(q) {
+                None => ("'[]'".to_string(), Vec::new()),
+                Some((alone, bound)) => (
+                    format!("json_group_array(r.uuid) FILTER (WHERE {alone})"),
+                    bound,
+                ),
+            };
+            (
+                format!(
+                    "d.uuid AS document_uuid, json_group_array(r.uuid) AS uuids, \
+                     {by_title} AS by_title, max(r.is_document) AS own_row"
+                ),
+                bound,
+            )
+        }
+    };
+    params.extend(filter_params);
     let indexed = if documents_and_sources_only(q) {
         format!(" INDEXED BY {DOCUMENTS_INDEX}")
     } else {
@@ -366,34 +390,88 @@ pub fn phrase(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
 
-/// The rows whose text holds `term`'s words in order (a pull request
-/// unquoted, in any spelling), or with `-`, does not: a row a message is
-/// when its message holds them, a document's own row (whose uuid is its
-/// document's) when its title or any piece of it does. The index files the
-/// title with the first message's text, so a message is asked for its body
-/// alone. A row the search index does not hold holds no words.
-fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
-    let not = if term.negate { "NOT " } else { "" };
-    let words = if term.quoted {
+/// `term`'s words in order as an FTS5 query: a pull request unquoted, in
+/// any spelling.
+fn words_of<C>(term: &FilterTerm<C>) -> String {
+    if term.quoted {
         phrase(&term.value)
     } else {
         fts5_word(&term.value)
-    };
+    }
+}
+
+/// The row ids of the rows that say a text term's words themselves: a row a
+/// message is when its message holds them, a document's own row (whose uuid
+/// is its document's) when its title or any piece of it does. The index
+/// files the title with the first message's text, so a message is asked for
+/// its body alone. A row the search index does not hold holds no words.
+const SAYS_IT: &str = "SELECT said.row_id FROM search_fts f \
+     JOIN search_sections s ON s.section_id = f.rowid \
+     JOIN rows said ON said.uuid = s.uuid WHERE search_fts MATCH ? \
+     UNION SELECT said.row_id FROM search_fts f \
+     JOIN search_sections s ON s.section_id = f.rowid \
+     JOIN search_nodes n ON n.node_id = s.node_id \
+     JOIN search_documents d ON d.doc_id = n.doc_id \
+     JOIN rows said ON said.uuid = d.document_uuid WHERE search_fts MATCH ?";
+
+/// The row ids of the documents whose title holds a text term's words.
+const TITLED: &str = "SELECT titled.row_id FROM search_fts f \
+     JOIN search_sections s ON s.section_id = f.rowid \
+     JOIN search_nodes n ON n.node_id = s.node_id \
+     JOIN search_documents d ON d.doc_id = n.doc_id \
+     JOIN rows titled ON titled.uuid = d.document_uuid WHERE search_fts MATCH ?";
+
+fn says_it(words: &str) -> [String; 2] {
+    [
+        format!("{{body}} : ({words})"),
+        format!("{{title body}} : ({words})"),
+    ]
+}
+
+fn titled(words: &str) -> String {
+    format!("{{title}} : ({words})")
+}
+
+/// The rows that say `term`'s words, or that are in a document whose title
+/// does: an email answers for its thread's subject. With `-`, the rows that
+/// do not say them, whatever their document is called. What a search keeps
+/// of a document is narrower ([`by_title_alone`]).
+fn text_clause<C>(set: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
+    let words = words_of(term);
+    let mut bound = says_it(&words).to_vec();
+    if term.negate {
+        return (format!("{set}rowid NOT IN ({SAYS_IT})"), bound);
+    }
+    bound.push(titled(&words));
     (
         format!(
-            "{set}{pk} {not}IN (SELECT s.uuid FROM search_fts f \
-             JOIN search_sections s ON s.section_id = f.rowid \
-             WHERE search_fts MATCH ? AND s.uuid IS NOT NULL \
-             UNION SELECT d.document_uuid FROM search_fts f \
-             JOIN search_sections s ON s.section_id = f.rowid \
-             JOIN search_nodes n ON n.node_id = s.node_id \
-             JOIN search_documents d ON d.doc_id = n.doc_id WHERE search_fts MATCH ?)"
+            "{set}rowid IN ({SAYS_IT} UNION SELECT inside.row_id FROM rows inside \
+             WHERE inside.doc_row_id IN ({TITLED}))"
         ),
-        vec![
-            format!("{{body}} : ({words})"),
-            format!("{{title body}} : ({words})"),
-        ],
+        bound,
     )
+}
+
+/// Of the rows `r` that [`build_where`] keeps, those kept for their
+/// document's title where they do not say the words themselves, as one
+/// condition and the values to bind; `None` with no words asked for.
+/// The title is looked at first: few documents have it, and where none
+/// does SQLite never works out who says the words.
+fn by_title_alone<C: Column>(q: &ParsedQuery<C>) -> Option<(String, Vec<String>)> {
+    let (clauses, bound): (Vec<String>, Vec<Vec<String>>) = q
+        .terms
+        .iter()
+        .filter(|t| t.field == Field::Text && !t.negate)
+        .map(|t| {
+            let words = words_of(t);
+            let [body, anywhere] = says_it(&words);
+            (
+                format!("(r.doc_row_id IN ({TITLED}) AND r.row_id NOT IN ({SAYS_IT}))"),
+                vec![titled(&words), body, anywhere],
+            )
+        })
+        .unzip();
+    (!clauses.is_empty()).then(|| (clauses.join(" OR "), bound.concat()))
 }
 
 /// The rows that name `term`'s id or handle, whole and case-blind, in any

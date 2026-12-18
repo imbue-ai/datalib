@@ -183,10 +183,12 @@ async fn app() -> (PathBuf, axum::Router) {
             Vec::new(),
             (*root).clone(),
             None,
+            Default::default(),
         )),
         api_token: ApiToken::from_value(TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
         allowed_hosts: Default::default(),
+        read_only: Default::default(),
     };
     ((*root).clone(), router(state))
 }

@@ -2,7 +2,7 @@
 
 use clap::Parser;
 use datalib_cli_help::Example;
-use datalib_http::{router, AllowedHosts, ApiToken, FrameAncestors};
+use datalib_http::{router, AllowedHosts, ApiToken, FrameAncestors, ReadOnly};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,10 @@ guides <origin>/agent/config.md and <origin>/agent/cards.md need no token. \
 A request that carries the token is answered whatever name it was sent to; \
 one that does not only when sent to localhost, a name under .localhost, \
 127.0.0.1, [::1] or a name DATALIB_ALLOWED_HOSTS lists \
-(`datalib.lan *.proxy.example`, no port); sent anywhere else, it gets a 421.";
+(`datalib.lan *.proxy.example`, no port); sent anywhere else, it gets a 421. \
+With --read-only it answers only the routes that read, and starts \
+only the applets that say they answer only reads, so a visitor holding \
+the token still cannot change the library or run a program.";
 
 const EXAMPLES: &[Example] = &[
     Example {
@@ -84,6 +87,13 @@ struct Args {
     /// without starting a server.
     #[arg(long)]
     init: bool,
+
+    /// Answer only the routes that read, and start only the applets that
+    /// say they answer only reads: for a library served to visitors who
+    /// hold the token, such as a demo on the web. Each applet is started
+    /// with `--read-only` too.
+    #[arg(long)]
+    read_only: bool,
 }
 
 fn rfc3339(s: &str) -> Result<String, String> {
@@ -172,6 +182,14 @@ async fn main() -> anyhow::Result<()> {
             allowed_hosts.names().join(" ")
         );
     }
+    let read_only = if args.read_only {
+        ReadOnly::On
+    } else {
+        ReadOnly::Off
+    };
+    if read_only.is_on() {
+        tracing::info!("serving the library read-only: every route but its reads is refused");
+    }
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     let base_url = format!("http://{}", listener.local_addr()?);
@@ -227,6 +245,7 @@ async fn main() -> anyhow::Result<()> {
         api_token,
         frame_ancestors,
         allowed_hosts,
+        read_only,
     )
     .await?;
 

@@ -50,7 +50,9 @@ smallest group. No `bbox:`, whose edge nobody but the search knows.
 A search with words to find answers one row a document, so there the
 documents are compared, each must land on a row the filters keep, and the
 rows themselves are checked through the negated step (`-"two words"` lists
-rows). A document's title is its own words, and no message's.
+rows). A document's title is its own words, and no message's: it answers a
+quoted phrase for the messages only where `from:` or another filter drops the
+document's own row, and is never taken out of them by a `-`.
 
 `--random N` adds N ladders built from the library itself: each step is drawn
 from a row the ladder still keeps, so a search is rarely empty. `--seed`
@@ -459,14 +461,17 @@ class Oracle:
 
     def rows(self, terms: list[Term]) -> Ids:
         """The rows every one of `terms` keeps. Words are asked last, of the
-        documents the rest leave, since their text has to be drawn."""
+        documents the rest leave, since their text has to be drawn. A
+        document's title says words for every row in it, where no row that is
+        kept of the document says them all itself."""
         out: Ids | None = None
         terms = [t for t in terms if t.key != "word"]
+        wanted = [t.value for t in terms if t.key == "text" and not t.negate]
+        terms = [t for t in terms if t.key != "text" or t.negate]
         for term in sorted(terms, key=lambda t: t.key == "text"):
             if term.key == "text":
                 within = self.facts.all if out is None else out
-                held = self.holding(term.value, within)
-                out = within - held if term.negate else held
+                out = within - self.holding(term.value, within)
                 continue
             kept = self.keeps(dataclasses.replace(term, negate=False))
             if out is None:
@@ -475,7 +480,25 @@ class Oracle:
                 out -= kept
             else:
                 out &= kept
-        return set(self.facts.all) if out is None else out
+        rows = set(self.facts.all) if out is None else out
+        return self.saying(wanted, rows) if wanted else rows
+
+    def saying(self, phrases: list[str], within: Ids) -> Ids:
+        """The rows of `within` that say every phrase, and of a document with
+        none, those it says them all for by its title or they say."""
+        document = self.facts.document
+        said, for_them = set(within), set(within)
+        for phrase in phrases:
+            held = self.holding(phrase, within)
+            titled = {
+                d
+                for d in {document[i] for i in within if i in document}
+                if words_of(phrase) in dict(self.drawn.get(d, ())[:1]).get(d, "")
+            }
+            said &= held
+            for_them &= held | {i for i in within if document.get(i) in titled}
+        saying_it = {document[i] for i in said if i in document}
+        return said | {i for i in for_them if document.get(i) not in saying_it}
 
     def keeps(self, term: Term) -> Ids:
         term = dataclasses.replace(term, key=ALIASES.get(term.key, term.key))

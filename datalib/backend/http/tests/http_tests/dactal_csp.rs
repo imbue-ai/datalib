@@ -49,10 +49,12 @@ async fn fetch_framed_by(
             Vec::new(),
             (*root).clone(),
             None,
+            Default::default(),
         )),
         api_token: ApiToken::from_value(TOKEN, root.as_path()),
         frame_ancestors,
         allowed_hosts: Default::default(),
+        read_only: Default::default(),
     };
     let req = Request::get(path)
         .header("x-datalib-token", TOKEN)

@@ -36,6 +36,13 @@ So `warp -breach` finds a thread whose other message says "breach", at the
 message that does not; a thread every message of which says "breach" is
 not found at all.
 
+An email's subject is its thread's name. A quoted phrase or a `+word` in
+the name of a thread or a chat finds its own row, and beside a filter
+that drops that row, the messages the filter keeps:
+`from:troi "shore leave"` finds Troi's email in a thread called "Shore
+leave", though the email does not say it. `-"shore leave"` drops only
+the rows that say it themselves.
+
 Every filter is applied before anything is ranked. The words are ranked
 by what a document says and by what it means, and the two lists merged:
 a document near the top of both comes first, and the closest in meaning

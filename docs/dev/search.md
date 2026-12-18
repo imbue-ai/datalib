@@ -79,7 +79,11 @@ some twenty rows.
    that a term would drop. The
    answer is worked out once, and a words statement takes it as two bound
    JSON arrays (`KeptRows`): a person filter can take a second, too long to
-   evaluate in each statement.
+   evaluate in each statement. A quoted phrase or a `+word` is said by a
+   row's own text, or for it by its document's title (`text_clause`); of
+   one document, the rows that say it themselves come first
+   (`said_first`), and the others are kept only where none of those is:
+   `from:` drops a thread's own row, which holds its subject.
 2. **Words rank documents** (`word_hits`): BM25 over the pieces holding
    every word, each document at its best piece, a conversation's
    message holding them itself

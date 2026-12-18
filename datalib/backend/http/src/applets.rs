@@ -38,6 +38,7 @@ use datalib_config::AppletEntry;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+use crate::read_only::ReadOnly;
 use crate::watch::{RootEvent, RootFrame};
 
 /// The applet's own id, as the gateway knows it. The reference applet
@@ -68,6 +69,10 @@ fn secret_file(data_root: &Path) -> PathBuf {
 /// The one line an applet prints to **stdout** once it has written its
 /// components and listens on its socket: the readiness signal.
 pub const APPLET_READY_LINE: &str = "DATALIB_APPLET_READY";
+
+/// The gateway of a read-only library starts no applet whose ready line
+/// does not end in this.
+pub const READ_ONLY_WORD: &str = datalib_env::APPLET_READY_READ_ONLY;
 
 /// What an applet printed when it listened on a TCP port, which the
 /// gateway no longer reads. Seeing it fails the start at once, saying why,
@@ -324,6 +329,7 @@ impl AppletRegistry {
         entries: Vec<AppletEntry>,
         data_root: PathBuf,
         binary_dir: Option<PathBuf>,
+        read_only: ReadOnly,
     ) -> Self {
         Self::new(
             entries,
@@ -331,6 +337,7 @@ impl AppletRegistry {
             binary_dir.clone(),
             binary_dir,
             START_TIMEOUT,
+            read_only,
         )
     }
 
@@ -340,8 +347,10 @@ impl AppletRegistry {
         binary_dir_override: Option<PathBuf>,
         binary_dir: Option<PathBuf>,
         start_timeout: Duration,
+        read_only: ReadOnly,
     ) -> Self {
-        let supervisor = Supervisor::bounded(start_timeout);
+        let mut supervisor = Supervisor::bounded(start_timeout);
+        supervisor.read_only = read_only;
         let secret = mint_secret();
         // Without the file each applet refuses to start, which is what a
         // person sees; this says why.
@@ -383,12 +392,16 @@ impl AppletRegistry {
         let _ = self.after_writes.set(nudge);
     }
 
-    pub fn from_data_root(data_root: &Path, binary_dir: Option<PathBuf>) -> Self {
+    pub fn from_data_root(
+        data_root: &Path,
+        binary_dir: Option<PathBuf>,
+        read_only: ReadOnly,
+    ) -> Self {
         // The *resolved* dir is what the start uses, the same one a
         // later reload will resolve. Handing `build` the bare override
         // instead would make boot resolve commands one way and the
         // first config edit resolve them another.
-        Self::from_data_root_bounded(data_root, binary_dir, START_TIMEOUT)
+        Self::from_data_root_bounded(data_root, binary_dir, START_TIMEOUT, read_only)
     }
 
     /// [`from_data_root`](Self::from_data_root) with the start bound named.
@@ -399,6 +412,7 @@ impl AppletRegistry {
         data_root: &Path,
         binary_dir: Option<PathBuf>,
         start_timeout: Duration,
+        read_only: ReadOnly,
     ) -> Self {
         let (entries, resolved) = load_entries(data_root, binary_dir.clone());
         Self::new(
@@ -407,6 +421,7 @@ impl AppletRegistry {
             binary_dir,
             resolved,
             start_timeout,
+            read_only,
         )
     }
 
@@ -729,6 +744,8 @@ struct Running {
 /// What an applet's stdout said about its start.
 enum Ready {
     Listening,
+    /// It printed [`APPLET_READY_LINE`] and [`READ_ONLY_WORD`].
+    ListeningReadOnly,
     /// It printed [`RETIRED_PORT_LINE`]: it was written for a gateway that
     /// proxied to a TCP port.
     OnATcpPort,
@@ -739,6 +756,9 @@ pub struct Supervisor {
     running: Mutex<BTreeMap<String, Running>>,
     /// [`START_TIMEOUT`], except where a caller narrowed it.
     start_timeout: Duration,
+    /// Whether each applet is started read-only and must say it answers
+    /// only reads ([`READ_ONLY_WORD`]).
+    read_only: ReadOnly,
     memory: crate::applet_memory::AppletMemory,
     /// What each applet's statements did, by applet and name, summed from
     /// the [`datalib_sql_work::SQL_WORK_HEADER`] of every answer since the
@@ -757,6 +777,7 @@ impl Supervisor {
         Self {
             running: Mutex::new(BTreeMap::new()),
             start_timeout,
+            read_only: ReadOnly::Off,
             memory: Default::default(),
             sql_work: Mutex::new(BTreeMap::new()),
         }
@@ -784,6 +805,9 @@ impl Supervisor {
             .tempdir_in(SOCKET_PARENT)
             .map_err(|e| format!("applet {:?}: make its socket's directory: {e}", entry.id))?;
         let socket = socket_dir.path().join("s");
+        if self.read_only.is_on() {
+            cmd.arg(format!("--{}", datalib_env::APPLET_READ_ONLY_FLAG));
+        }
         cmd.arg("--socket")
             .arg(&socket)
             .arg("--frontend-dir")
@@ -864,6 +888,12 @@ impl Supervisor {
                         None
                     } else if said == APPLET_READY_LINE {
                         Some(Ready::Listening)
+                    } else if said
+                        .strip_prefix(APPLET_READY_LINE)
+                        .and_then(|rest| rest.strip_prefix(' '))
+                        == Some(READ_ONLY_WORD)
+                    {
+                        Some(Ready::ListeningReadOnly)
                     } else if said.starts_with(RETIRED_PORT_LINE) {
                         Some(Ready::OnATcpPort)
                     } else {
@@ -885,8 +915,10 @@ impl Supervisor {
             });
         }
 
+        let read_only = self.read_only.is_on();
         match ready.recv_timeout(self.start_timeout) {
-            Ok(Some(Ready::Listening)) => {}
+            Ok(Some(Ready::Listening)) if !read_only => {}
+            Ok(Some(Ready::ListeningReadOnly)) if read_only => {}
             // `None` is EOF with no ready line printed — the applet
             // exited, or closed stdout, before it was ready. Either
             // way it is not something this gateway can proxy to.
@@ -918,6 +950,17 @@ impl Supervisor {
                     format!("; stderr: {}", tail_lines(&collected, 20))
                 };
                 let why = match outcome {
+                    Ok(Some(Ready::Listening)) => format!(
+                        "the library is served read-only, and the applet, started with \
+                         `--{flag}`, printed `{APPLET_READY_LINE}` without `{READ_ONLY_WORD}`: \
+                         it did not say it answers only reads (docs/dev/applets.md)",
+                        flag = datalib_env::APPLET_READ_ONLY_FLAG
+                    ),
+                    Ok(Some(Ready::ListeningReadOnly)) => format!(
+                        "it printed `{APPLET_READY_LINE} {READ_ONLY_WORD}`, but the library is \
+                         not served read-only and it was not started with `--{}`",
+                        datalib_env::APPLET_READ_ONLY_FLAG
+                    ),
                     Ok(Some(Ready::OnATcpPort)) => format!(
                         "printed `{RETIRED_PORT_LINE}…`: it listens on a TCP port, and the \
                          gateway now reaches an applet only on the unix socket `--socket` \
@@ -1672,6 +1715,58 @@ mod tests {
         supervisor.stop_all();
 
         assert_eq!(rss(), None, "a stopped applet keeps no reading");
+    }
+
+    fn shell_applet(id: &str, script: &str) -> AppletEntry {
+        AppletEntry {
+            id: id.into(),
+            group: None,
+            command: format!("/bin/sh -c {}", shlex::try_quote(script).unwrap()),
+            params: None,
+            env: BTreeMap::new(),
+            network: datalib_config::Network::None,
+        }
+    }
+
+    /// A read-only gateway starts each applet with `--read-only`, and keeps
+    /// only one that answers `read_only`; a gateway that is not read-only
+    /// refuses an applet that says it is, rather than proxy to one that
+    /// refuses writes.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_gateway_starts_only_an_applet_that_says_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let says_when_asked = shell_applet(
+            "asked",
+            // `sh -c` puts the first argument after the script in `$0`.
+            &format!(
+                "case \" $0 $* \" in *' --{} '*) echo '{APPLET_READY_LINE} {READ_ONLY_WORD}';; \
+                 *) echo {APPLET_READY_LINE};; esac; sleep 30",
+                datalib_env::APPLET_READ_ONLY_FLAG
+            ),
+        );
+        let never_says = shell_applet("plain", &format!("echo {APPLET_READY_LINE}; sleep 30"));
+        let always_says = shell_applet(
+            "always",
+            &format!("echo '{APPLET_READY_LINE} {READ_ONLY_WORD}'; sleep 30"),
+        );
+        let start = |read_only: ReadOnly, entry: &AppletEntry| {
+            let mut supervisor = Supervisor::bounded(Duration::from_secs(20));
+            supervisor.read_only = read_only;
+            let started = supervisor.start(entry, root.path(), None, root.path());
+            supervisor.stop_all();
+            started
+        };
+
+        start(ReadOnly::On, &says_when_asked).expect("it was asked, and said read_only");
+        start(ReadOnly::Off, &says_when_asked).expect("it was not asked, and did not say it");
+        let refused = start(ReadOnly::On, &never_says).expect_err("it never says read_only");
+        assert!(
+            refused.contains("did not say it answers only reads"),
+            "{refused}"
+        );
+        let refused = start(ReadOnly::Off, &always_says).expect_err("read_only, unasked");
+        assert!(refused.contains("not served read-only"), "{refused}");
     }
 
     /// An applet written for the gateway that proxied to a TCP port is
