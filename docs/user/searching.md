@@ -431,8 +431,8 @@ in Table:
   labels, *New label…* included. A tick is for what all of them have, and
   "mixed" for what only some do.
 - Or press 1 to 5 for stars, and 0 to clear them.
-- Or drag them onto a label under Annotations in the sidebar. Dragged
-  onto a folder of Home, they are kept there as links.
+- Or drag them onto a label under Annotations in the sidebar: onto
+  *Bookmarks* or a label inside it to bookmark them.
 - ⌘Z (Ctrl+Z), or *Undo* on the message at the bottom, takes back the
   last of these.
 

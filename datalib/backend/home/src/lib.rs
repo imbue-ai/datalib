@@ -25,7 +25,7 @@ pub mod schema {
     use datalib_etl_macros::PortableTable;
 
     /// A folder (no `target`) or a link (a `target`), in the folder
-    /// `parent_uuid` names, or directly under *Home* when it is null.
+    /// `parent_uuid` names, or directly under *Bookmarks* when it is null.
     /// A link's `name` is what its target was called when it was made,
     /// shown once the target is gone.
     #[derive(Debug, Clone, PartialEq, Eq, PortableTable)]

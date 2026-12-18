@@ -78,7 +78,7 @@ pub enum Node {
     Group(String),
     Step(String),
     Applet(String),
-    /// A node by its uuid: of a source's tree, of *Home*, or a person's
+    /// A node by its uuid: of a source's tree, or a person's
     /// label. Which one is read where it is kept.
     Uuid(String),
     /// One of your contacts, by its id in the contacts store.

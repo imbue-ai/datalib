@@ -109,7 +109,7 @@ vi.spyOn(entries, "get").mockImplementation((key) =>
 
 describe("treeChip", () => {
   /** A group and a step are their chips, a place its node's; an area, an
-   *  applet, a person's label and a folder of Home are their words. */
+   *  applet and a person's label are their words. */
   it("draws a group, a step and a place as chips, and the rest as text", () => {
     expect(treeChip(source)).toEqual({
       kind: "group",

@@ -59,7 +59,7 @@ pub mod annotations {
         #[col(sql = "TEXT")]
         pub target: String,
         /// What the target was called when this was said, drawn for it
-        /// once it is gone, as a link of *Home* keeps its name.
+        /// once it is gone.
         #[col(sql = "TEXT")]
         pub shown_as: Option<String>,
         #[col(sql = "TEXT")]

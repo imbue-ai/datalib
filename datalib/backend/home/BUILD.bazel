@@ -1,8 +1,8 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# *Home* in the Library tree (`datalib_curated/datalib_home/`): the
-# folders a person made and the links in them. The
-# `unified_grid_and_search_index` applet is its one writer. See README.md.
+# The bookmarks store of release 0.63 and before
+# (`datalib_curated/datalib_home/`), which the Annotations store copies
+# once and nothing writes. See README.md.
 rust_library(
     name = "datalib_home",
     srcs = ["src/lib.rs"],

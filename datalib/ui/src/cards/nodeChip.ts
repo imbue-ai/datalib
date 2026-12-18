@@ -61,7 +61,7 @@ export const nodes = new Resolver<LibraryChild>(
 
 /** Whether a live frame can have moved what a node is called: the index
  *  took a render (a node renamed, or its people), the config changed (a
- *  group renamed), or a person changed *Home* or a label. */
+ *  group renamed), or a person changed a label. */
 export function movesNodes(e: RootEvent): boolean {
   return e.kind === "index_changed" || e.kind === "config_changed" || changed(e, "curated");
 }
@@ -160,8 +160,7 @@ export function nodeLook(uri: string, facts: NodeFacts, said: Said = {}): ChipLo
 /** The card a node opens: a row of a page as the page at that row, a group
  *  or a step as its card, and any other node of a source's tree as the
  *  first of its views (nodeViews.ts). Null for
- *  one the Library shows where it lives instead (a folder of *Home*, a
- *  person's label), and for a group or step `entities` has not answered. */
+ *  one the Library shows where it lives instead (a person's label), and for a group or step `entities` has not answered. */
 export function nodeCardOf(uri: string, facts: NodeFacts, title: string): string | null {
   const id = parseNode(uri);
   if (!id) return null;
