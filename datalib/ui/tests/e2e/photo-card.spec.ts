@@ -5,7 +5,9 @@ import {
   shownCards,
   stubClipboard,
   untilGridLoaded,
-  viewPane,
+  lastPane,
+  firstPane,
+  viewTab,
 } from "./grid-helpers";
 
 // A photo is drawn by the document card like any other document: the
@@ -85,16 +87,16 @@ test("a photo has the document card's title bar and scrolls, from search and fro
   const photo = await worf(page);
   const q = `source:tng_photos is:document`;
 
-  const view = (name: string) => shownCards(page).getByRole("tab", { name, exact: true });
+  const view = (name: string) => viewTab(firstPane(page), name);
 
-  // Picked in the search list, read beside it.
+  // Picked in the search list, read in its place.
   await page.goto(cardAt(`searchView(${JSON.stringify({ q })})`));
   await view("List").click();
   await shownCards(page)
     .getByRole("listbox", { name: "Results" })
     .locator(".sc-result", { hasText: photo.title })
     .click({ timeout: DRAWN });
-  await expectDrawnAsADocument(page, viewPane(page).locator(".chat-preview"), photo);
+  await expectDrawnAsADocument(page, lastPane(page).locator(".chat-preview"), photo);
 
   // A row of the grid, opened as a card of its own.
   await page.goto(cardAt(`searchView(${JSON.stringify({ q })})`));

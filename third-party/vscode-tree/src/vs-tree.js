@@ -55,12 +55,14 @@ const OWN_CSS = `
 /* Upstream draws the twistie with the codicon font, and a font declared
    inside a shadow root is never loaded. */
 .monaco-tl-twistie.collapsible::before { content: ""; display: inline-block;
-  width: 6px; height: 6px; margin: 0 5px; border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0; border-radius: 0; opacity: .7;
-  transform: rotate(45deg) translate(-2px, -2px); }
-.monaco-tl-twistie.collapsible.collapsed::before { transform: rotate(-45deg) translate(-1px, -1px); }
+  width: 10px; height: 10px; margin: 0 3px; background: currentColor; opacity: .7;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask: var(--chevron) center / contain no-repeat;
+  mask: var(--chevron) center / contain no-repeat; }
+.monaco-tl-twistie.collapsible.collapsed::before { transform: rotate(-90deg); }
 .monaco-tl-twistie.codicon-tree-item-loading::before { content: ""; width: 8px; height: 8px;
-  margin: 0 4px; border: 1.5px solid currentColor; border-right-color: transparent;
+  margin: 0 4px; background: none; -webkit-mask: none; mask: none;
+  border: 1.5px solid currentColor; border-right-color: transparent;
   border-radius: 50%; transform: none; animation: vs-tree-spin .8s linear infinite; }
 @keyframes vs-tree-spin { to { transform: rotate(360deg); } }
 .row { display: flex; gap: 6px; align-items: baseline; white-space: nowrap; overflow: hidden; }
@@ -234,7 +236,8 @@ export class VsTree extends HTMLElement {
         identityProvider: { getId: (n) => n.id },
         keyboardNavigationLabelProvider: { getKeyboardNavigationLabel: (n) => n.label },
         typeNavigationEnabled: true,
-        expandOnlyOnTwistieClick: false,
+        expandOnlyOnTwistieClick: true,
+        expandOnDoubleClick: false,
         accessibilityProvider: {
           getAriaLabel: (n) => n.label,
           getWidgetAriaLabel: () => this.getAttribute('aria-label') ?? 'Tree',

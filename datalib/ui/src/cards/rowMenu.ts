@@ -27,6 +27,7 @@ export type RowMenuScope<R extends SearchRow = SearchRow> = {
 
 export type RowMenuHost<R extends SearchRow = SearchRow> = {
   open: (row: R) => void;
+  openBeside: (row: R) => void;
   openInTabs: (rows: R[]) => void;
   /// Labels, stars and thumbs on the rows aimed at; none where the library
   /// runs no Annotations app.
@@ -64,6 +65,7 @@ export function rowMenu<R extends SearchRow>(
   const sometimes = (when: boolean, entry: () => MenuEntry) => (when ? [entry()] : []);
   return [
     { name: anchor.document_uuid ? "Open document" : "Open", action: () => host.open(anchor) },
+    { name: "Open beside", action: () => host.openBeside(anchor) },
     {
       name: n === 1 ? "Open in a new tab" : `Open ${n} in new tabs`,
       disabled: n > MOST_TABS ? `${MOST_TABS} at a time is the most` : null,

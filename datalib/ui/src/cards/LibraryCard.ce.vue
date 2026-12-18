@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // `libraryTreeView()`: the library as VS Code's tree (`<vs-tree>`,
-// third-party/vscode-tree) — Datalib's areas (Sources, Applets, Manage),
-// each source's steps and then its places, and Home, the folders and
-// links a person keeps (made, renamed, moved and removed here, by the menu
-// and by dragging), a level at a time, each level
+// third-party/vscode-tree): Data and each source's places, Contacts,
+// Annotations and a person's labels, Bookmarks, the folders and links a
+// person keeps (made, renamed, moved and removed here, by the menu and by
+// dragging), and Manage, a level at a time, each level
 // one answer of the tree route (`…/library/children`) and each node drawn
 // as its chip. It is the sidebar's: a node picked here opens its card in
 // the tab (`paneSource`: a search of a place and everything under it, a
@@ -18,7 +18,7 @@ import { confirmAction } from "@/desktop";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
 import { boxDraft } from "@/search/searchCards";
-import { parseContact, parseHandle, parseNode } from "@/uri";
+import { parseApplet, parseContact, parseHandle, parseNode } from "@/uri";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type LibraryRevealPayload } from "./types";
 import ChipMenu from "./ChipMenu.ce.vue";
 import NameDialog from "./NameDialog.ce.vue";
@@ -44,7 +44,6 @@ import { treeChipCell } from "./nodeChip";
 import {
   FIRST_OPEN,
   HOME,
-  TREE_PICKS,
   dropNames,
   dropOn,
   labelName,
@@ -190,7 +189,10 @@ async function openDown(steps: string[], name: string): Promise<TreeNode | null 
   for (const step of steps) {
     if (last) await tree?.expand(last);
     id = id === null ? step : `${id}>${step}`;
-    last = loaded.get(id) ?? null;
+    const at = loaded.get(id) ?? null;
+    // An applet whose card is a tab of the node above it has no row.
+    if (!at && last && parseApplet(step) !== null) return last;
+    last = at;
     if (!last) {
       pushToast(`Could not open the tree down to ${name}: ${step} is not where it should be`);
       return undefined;
@@ -427,18 +429,6 @@ function chipAt(ev: Event | undefined): HTMLElement | null {
   return (row as HTMLElement | undefined)?.querySelector<HTMLElement>(CHIP_SELECTOR) ?? null;
 }
 
-/// What picking a node does, as `TREE_PICKS` says.
-function pick(
-  how: keyof typeof TREE_PICKS,
-  node: TreeNode,
-  chip: HTMLElement | null,
-  at?: EventTarget,
-) {
-  const c = chip ? chipOf(chip, at) : null;
-  if (TREE_PICKS[how] === "card" && c) void runChipAction("open", c, chipHost);
-  else openNode(nodeOpts(node));
-}
-
 const stopEntities = entities.subscribe(() => tree?.redraw());
 // A conversation's chip is titled by its people, as the contacts app
 // calls them now.
@@ -452,26 +442,27 @@ function holdLink(ev: Event) {
 onMounted(async () => {
   props.ctx.setTitle("Library");
   props.ctx.setHelp(
-    "<p>Your library as a tree. <b>Sources</b> holds each source: its steps, " +
-      "then the places in it — accounts, labels, workspaces, channels, " +
-      "folders, chats, pages and the headings in them — a level at a time. <b>Applets</b> holds your contacts " +
-      "and the labels you gave them, and the other applets you open. " +
-      "<b>Home</b> is yours: right-click it for a new folder, and drag anything " +
+    "<p>Your library as a tree. <b>Data</b> holds each source and the " +
+      "places in it — accounts, labels, workspaces, channels, folders, " +
+      "chats, pages and the headings in them — a level at a time. " +
+      "<b>Contacts</b> is the people you keep. " +
+      "<b>Bookmarks</b> is yours: right-click it for a new folder, and drag anything " +
       "with a name — a source, a step, a place, a chip from a document — onto " +
       "it or a folder in it to keep a link there. Dragging your own folders " +
       "and links moves them; removing one never touches what a link names. " +
-      "Your <b>labels</b> are under <b>Applets › Annotations</b>: drag results, " +
+      "Your <b>labels</b> are under <b>Annotations</b>: drag results, " +
       "chips or places onto a label to file them under it, several at once too, " +
       "and right-click one to rename it or make another inside it. " +
       "<b>Manage</b> holds the Sources table, the comparisons, the indexes, " +
       "the applets, the packages and config.toml.</p>" +
-      "<p>Pick something to open it in the tab: a place lists what is " +
+      "<p>The arrow beside a row shows what is under it. " +
+      "Pick something to open it in the tab: a place lists what is " +
       "directly in it, newest first, and the search box at the top then " +
       "searches it and everything under it. Under <b>Data</b> a source lists " +
       "its documents the same way; under <b>Manage › Sources</b> it shows how " +
       "it syncs, and a step its part of that. A right-click shows what else " +
       "you can do with it.</p>" +
-      "<p>☆ over a tab adds a link to what it shows to <b>Home › Favorites</b>, " +
+      "<p>☆ in a pane adds a link to what it shows to <b>Bookmarks</b>, " +
       "where you can rename, move or remove it like any other link.</p>",
   );
   try {
@@ -497,16 +488,19 @@ onMounted(async () => {
     const [node] = nodes;
     clearTimeout(selecting);
     if (!node) return;
-    selecting = setTimeout(() => pick("select", node, null), 120);
+    selecting = setTimeout(() => openNode(nodeOpts(node)), 120);
   });
   el.addEventListener("open", (e) => {
     const { node, event } = (e as CustomEvent<{ node: TreeNode; event?: MouseEvent }>).detail;
     // The pick its first click left waiting would replace what this opens.
     clearTimeout(selecting);
-    if (!event) return pick("enter", node, null);
-    const at = event.composedPath()[0];
-    const onChip = chipElAt(at);
-    pick(onChip ? "doubleClickOnChip" : "doubleClickElsewhere", node, onChip ?? chipAt(event), at);
+    // A count in a chip opens what it counts, as on a chip anywhere; the
+    // rest of the row opens the node, as a click does.
+    const at = event?.composedPath()[0];
+    const chip = (at as Element | undefined)?.closest?.(".chip-count") ? chipElAt(at) : null;
+    const counted = chip && chipOf(chip, at);
+    if (counted) void runChipAction("open", counted, chipHost);
+    else openNode(nodeOpts(node));
   });
   el.addEventListener("menu", (e) => {
     const { node, x, y, event } = (
@@ -575,9 +569,11 @@ function rowLabel(node: TreeNode): (Node | string)[] {
   return [c, mark("↪", "lib-link", "A link: what it names lives elsewhere")];
 }
 
-// A chip in a row is never wider than the row's label leaves it.
+// A chip in a row is never wider than the row's label leaves it, and the
+// row's own hover fill stands in for the chip's outline.
 const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .label > .chip { max-width: 100%; }
+.label > .chip:hover { outline: none; }
 .lib-gone { opacity: .5; font-style: italic; }
 .lib-link { opacity: .6; font-size: 11px; }`;
 </script>

@@ -1,9 +1,12 @@
-# Home: a person's folders and links in the Library tree
+# Bookmarks: a person's folders and links in the Library tree
 
-The Library tree's top is *Data*, *Applets*, *Home* and *Manage*.
-Everything but *Home* is Datalib's: what is in it comes from the config,
-the index and the contacts store, and a person cannot put anything there.
-*Home* is the person's, the way a home directory is a user's: it holds
+The Library tree's top is *Data*, *Contacts*, *Annotations*, *Bookmarks*
+and *Manage*. *Bookmarks* is the area this crate keeps, and the code
+calls it `home` (`Area::Home`, the store's file, the routes). Everything
+but *Bookmarks* is Datalib's: what is in it comes from the config,
+the index and the other curated stores, and a person cannot put a
+folder or a link there.
+*Bookmarks* is the person's, the way a home directory is a user's: it holds
 only what they made, and nothing in it appears or goes on its own.
 
 What it holds is kept like a directory:
@@ -14,14 +17,14 @@ What it holds is kept like a directory:
   (`datalib:node/<uuid>`: a source's group or one of its steps, a
   source's data, a place, a document or a message in one, an area of the
   tree, a label a person made in the Annotations app, or a folder of
-  *Home*), a photo, a contact
+  *Bookmarks*), a photo, a contact
   (`datalib:contact/<uuid>`), an annotation (`datalib:annotation/<uuid>`), a
   file in the library (`datalib:file/<path>`) or a handle, by its chip's link
   (`mailto:…`, `tel:…`).
 
-The app's ☆ over a tab is one more way to make a link: it puts one in
-the folder of *Home* called *Favorites*, making that folder the first
-time, and ★ removes it (`datalib/ui/src/views/favorites.ts`).
+The app's ☆ in a pane's header is one more way to make a link: it puts
+one directly under *Bookmarks*, and ★ removes it
+(`datalib/ui/src/views/favorites.ts`).
 
 A source stays in *Data*; putting it in a folder puts a link to it
 there. Removing a folder removes the folders and links in it, never what a
@@ -36,7 +39,7 @@ when the link was made, until the person removes it.
 | `entries` | |
 | --- | --- |
 | `uuid` | the entry's id, a random v4 minted when it is made; its name is `datalib:node/<uuid>` |
-| `parent_uuid` | the folder it is in; null directly under *Home* |
+| `parent_uuid` | the folder it is in; null directly under *Bookmarks* |
 | `name` | a folder's name, or what a link's target was called when it was made |
 | `target` | what a link names; null for a folder |
 
@@ -56,7 +59,7 @@ is a commit, and nothing resets it
 
 Its one writer and reader is the `unified_grid_and_search_index` applet
 (`applets/src/unified_grid_and_search_index/home.rs`), which also answers
-the rest of the tree. Its routes are in `docs/user/applets.md` § "Home". The TNG
+the rest of the tree. Its routes are in `docs/user/applets.md` § "Bookmarks". The TNG
 fixture makes a store through those routes with every build, and keeps
 the one each release left (`tests/fixtures/curated/`), so a change that
 moves its shape must carry a library's folders forward

@@ -268,7 +268,7 @@ def curate(a):
     # index, the applet from the config and the label from the Annotations
     # store.
     a.link("datalib:applet/datalib_contacts", "Contacts")
-    senior_label = a.place("Applets", "Annotations", "Senior staff (Datalib)")
+    senior_label = a.place("Annotations", "Senior staff (Datalib)")
     a.link(senior_label, "Senior staff (Datalib)")
 
 

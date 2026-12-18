@@ -650,7 +650,8 @@ command = "datalib-applet datalib_annotations"
         names(&top),
         [
             area(Area::Data),
-            area(Area::Applets),
+            "datalib:applet/datalib_contacts".to_string(),
+            "datalib:applet/datalib_annotations".to_string(),
             area(Area::Home),
             area(Area::Manage)
         ]
@@ -659,7 +660,7 @@ command = "datalib-applet datalib_annotations"
         top.iter().all(|c| c.get("id").is_none()),
         "a child is its name"
     );
-    assert_eq!(top[2]["has_children"], false, "nothing under Home yet");
+    assert_eq!(top[3]["has_children"], false, "nothing under Home yet");
     let data = |id: &str| {
         format!(
             "datalib:node/{}",
@@ -701,24 +702,16 @@ command = "datalib-applet datalib_annotations"
     );
     assert!(children(&area(Area::Config)).is_empty());
 
-    let applets = children(&area(Area::Applets));
-    assert_eq!(
-        names(&applets),
-        [
-            "datalib:applet/datalib_contacts",
-            "datalib:applet/datalib_annotations"
-        ],
-        "the index serves no screen"
+    assert!(
+        children(&area(Area::Applets)).is_empty(),
+        "no longer a level of the tree"
     );
-    assert_eq!(applets[0]["label"], "Contacts");
+    assert_eq!(top[1]["label"], "Contacts");
     assert_eq!(
-        applets[0]["has_children"], false,
+        top[1]["has_children"], false,
         "labels are not the contacts app's"
     );
-    assert_eq!(
-        applets[1]["has_children"], false,
-        "no Annotations store yet"
-    );
+    assert_eq!(top[2]["has_children"], false, "no Annotations store yet");
     let (away_uuid, clients_uuid) = tokio::runtime::Runtime::new().unwrap().block_on(async {
         let store = datalib_contacts::Store::open(&datalib_contacts::store_path(root.path()))
             .await
@@ -748,7 +741,7 @@ command = "datalib-applet datalib_annotations"
         annotations.close().await;
         (away, clients)
     });
-    assert_eq!(children(&area(Area::Applets))[1]["has_children"], true);
+    assert_eq!(children("")[2]["has_children"], true);
     let labels = children("datalib:applet/datalib_annotations");
     let away = format!("datalib:node/{away_uuid}");
     let clients = format!("datalib:node/{clients_uuid}");
@@ -791,7 +784,6 @@ command = "datalib-applet datalib_annotations"
     assert_eq!(
         path(&clients),
         [
-            area(Area::Applets),
             "datalib:applet/datalib_annotations".to_string(),
             away.clone(),
             clients.clone()
@@ -937,10 +929,7 @@ command = "datalib-applet datalib_contacts"
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         body["path"],
-        serde_json::json!([
-            Area::Applets.name().write(),
-            "datalib:applet/datalib_contacts"
-        ])
+        serde_json::json!(["datalib:applet/datalib_contacts"])
     );
     assert_eq!(body["open"], contact(&riker));
     let (status, body) = ask("children", &contact(&riker));
@@ -1256,6 +1245,8 @@ type = "email"
 /// message with its author and its document, a conversation with the
 /// people it is named after, a group of the config. A name of nothing
 /// here is absent, and so is a handle, which lives nowhere.
+/// `POST /library/above` answers what each is under: a message, its
+/// document and what that is under.
 #[test]
 fn nodes_are_answered_by_name_as_the_tree_answers_one() {
     use sqlx::{ConnectOptions, Connection};
@@ -1350,6 +1341,39 @@ fn nodes_are_answered_by_name_as_the_tree_answers_one() {
         batch.as_object_mut().unwrap().remove("has_children");
         assert_eq!(batch, one, "{name}");
     }
+
+    let (status, body) = post(
+        &socket,
+        "/library/above",
+        &serde_json::json!({
+            "uuids": [message, conversation, "00000000-0000-8000-8000-00000000dead"]
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let above = |uuid: &str| -> Vec<String> {
+        serde_json::from_value(body["above"][uuid].clone()).unwrap_or_default()
+    };
+    let data_of = |id: &str| datalib_uri::library::source_data_uuid(id).to_string();
+    let of_message = above(&message);
+    assert!(of_message.contains(&document), "{body}");
+    assert!(of_message.contains(&data_of("chatgpt-api")), "{body}");
+    assert!(
+        !of_message.contains(&message),
+        "a message is no place: {body}"
+    );
+    let of_conversation = above(&conversation);
+    assert!(of_conversation.contains(&conversation), "{body}");
+    assert!(
+        of_conversation.contains(&data_of("google-takeout")),
+        "{body}"
+    );
+    assert!(!of_conversation.contains(&document), "{body}");
+    assert_eq!(
+        body["above"].as_object().map(|o| o.len()),
+        Some(2),
+        "{body}"
+    );
 
     let too_many: Vec<String> = (0..501).map(|_| nowhere.clone()).collect();
     let (status, body) = post(

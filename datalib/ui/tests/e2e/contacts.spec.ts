@@ -9,7 +9,8 @@ import {
   openRowByUuid,
   untilGridLoaded,
   inDocFrame,
-  listColumn,
+  firstPane,
+  setTreeOpen,
   shownCards,
   MENU_DISABLED,
   menuEntry,
@@ -65,8 +66,8 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
 /// beside the document and the person's page.
 async function widenTheList(page: Page) {
   await page.setViewportSize({ width: 1920, height: 1000 });
-  const width = async () => (await listColumn(page).boundingBox())!.width;
-  const handle = page.getByRole("separator", { name: "Resize the list" });
+  const width = async () => (await firstPane(page).boundingBox())!.width;
+  const handle = page.getByRole("separator", { name: "Resize the panes" }).first();
   const box = (await handle.boundingBox())!;
   const dx = 720 - (await width());
   const x = box.x + box.width / 2;
@@ -472,7 +473,7 @@ test("an agent's suggestion is no one's until the person says Yes", async ({ pag
 });
 
 /// A label you give a contact is the Annotations app's: a
-/// node of the Library tree under Applets › Annotations, drawn with ✊ as
+/// node of the Library tree under Annotations, drawn with ✊ as
 /// yours, and picking it lists what is filed under it beside the tree.
 test("a contact's label shows on its page, and is a node of the Library tree listing who has it", async ({
   page,
@@ -500,11 +501,8 @@ test("a contact's label shows on its page, and is a node of the Library tree lis
   const level = (n: number, name: string) =>
     page.locator(`vs-tree .monaco-list-row[aria-level="${n}"][aria-label="${name}"]`);
   const data = level(1, "Data");
-  await expect(data).toHaveAttribute("aria-expanded", "true");
-  await data.click();
-  await expect(data).toHaveAttribute("aria-expanded", "false");
-  await level(1, "Applets").click();
-  await level(2, "Annotations").click();
+  await setTreeOpen(data, false);
+  await setTreeOpen(level(1, "Annotations"), true);
   const row = (text: string | RegExp) =>
     page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
   await expect(row(label)).toBeVisible({ timeout: 15_000 });

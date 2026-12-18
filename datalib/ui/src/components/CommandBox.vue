@@ -39,7 +39,8 @@ function run(q: string, newTab = false) {
   }
   const source = q ? searchSource(q) : SEARCH_CARD;
   if (card) {
-    noteHow(newTab ? "front" : "here");
+    // In the list's own pane, not the one its picks go to.
+    noteHow(newTab ? "front" : "self");
     card.open(source);
   } else {
     shown = draft.value;

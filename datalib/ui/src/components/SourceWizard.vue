@@ -105,7 +105,8 @@ import IssueNote from "@/components/IssueNote.vue";
 import ProbeItemPicker from "@/components/ProbeItemPicker.vue";
 import { PATH_GLYPHS, STATUS_GLYPHS } from "@/config/glyphs";
 import { copyToClipboard } from "@/clipboard";
-import PackageReview from "@/components/PackageReview.vue";
+import PackageReview from "@/components/PackageReview.ce.vue";
+import { adoptStyles } from "@/cards/documentStyles";
 import { refreshPackages } from "@/config/packages";
 import type { PackageLookup } from "@/api";
 
@@ -120,6 +121,7 @@ const {
   latchkeyConnectStatus,
 } = useApi();
 
+adoptStyles(PackageReview);
 const props = defineProps<{
   /// Group ids already in the config, plus the id of every step outside
   /// a group, so a new source can't land on a tree that exists.

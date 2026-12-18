@@ -300,6 +300,7 @@ fn routes() -> Router<Index> {
         .route("/library/node", get(library::node_handler))
         .route("/library/nodes", post(library::nodes_handler))
         .route("/library/path", get(library::path_handler))
+        .route("/library/above", post(nodes_above))
         .route("/library/folder", post(home::folder))
         .route("/library/link", post(home::link))
         .route("/library/rename", post(home::rename))
@@ -1616,6 +1617,28 @@ async fn people(
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct AboveBody {
+    uuids: Vec<String>,
+}
+
+/// `{above: {<uuid>: [<uuid>, …]}}`: each asked-for node with every node
+/// it is at or under.
+async fn nodes_above(
+    State(s): State<Index>,
+    Json(body): Json<AboveBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let pairs = s.repo.nodes_above(&body.uuids).await.map_err(|e| {
+        tracing::error!(error = %e, "could not list the nodes above");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    let mut above: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (node, ancestor) in pairs {
+        above.entry(node).or_default().push(ancestor);
+    }
+    Ok(Json(serde_json::json!({ "above": above })))
 }
 
 #[derive(serde::Deserialize)]

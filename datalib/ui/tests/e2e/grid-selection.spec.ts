@@ -11,11 +11,13 @@ import {
   selectRowByUuid,
   shownCards,
   type GridApi,
+  firstPane,
+  viewTab as paneTab,
 } from "./grid-helpers";
 
 const SEARCH_PATH = "/applet/unified_grid_and_search_index/search";
-const viewTab = (page: Page, name: string) =>
-  shownCards(page).getByRole("tab", { name, exact: true });
+// A view tab of the leftmost pane, which is the search's in this spec.
+const viewTab = (page: Page, name: string) => paneTab(firstPane(page), name);
 const sortPick = (page: Page) => shownCards(page).getByTestId("search-sort");
 const results = (page: Page) =>
   shownCards(page).getByRole("listbox", { name: "Results" }).locator(".sc-result");
@@ -49,7 +51,6 @@ const focusIs = (page: Page) =>
 
 async function openTable(page: Page) {
   await page.goto(GRID);
-  await viewTab(page, "Table").click();
   await firstRowUuid(page);
 }
 
@@ -310,7 +311,10 @@ test("the arrows move the list's pick, and Tab leaves the list", async ({ page }
   await page.goto(GRID);
   await viewTab(page, "List").click();
   await expect(results(page).nth(2)).toBeVisible({ timeout: 10_000 });
-  await results(page).first().click();
+  // Beside the list, which a plain click would put the result in place of.
+  await results(page)
+    .first()
+    .click({ modifiers: ["Alt"] });
   await expect(results(page).first()).toHaveClass(/is-picked/);
 
   await page.keyboard.press("ArrowDown");

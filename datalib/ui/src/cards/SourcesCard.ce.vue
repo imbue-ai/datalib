@@ -12,7 +12,6 @@ import { quantityText, renderQuantity } from "./cellRenderers";
 import TableGrid from "./TableGrid.ce.vue";
 import SourceWizard from "@/components/SourceWizard.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
-import PackagesDialog from "@/components/PackagesDialog.vue";
 import { SOURCES_HELP, useSourcesCard, type Row } from "./sourcesCardModel";
 import { formatRelative, formatStamp } from "@/config/timeFormat";
 import { density } from "@/density";
@@ -21,7 +20,7 @@ import { entities } from "./entities";
 import type { TableGridApi } from "./tableGridApi";
 
 // `add`: open on the add-source form, as the Dashboard's "Add source" does.
-const props = defineProps<{ ctx: CardCtx; add?: boolean; packages?: boolean }>();
+const props = defineProps<{ ctx: CardCtx; add?: boolean }>();
 
 props.ctx.setTitle("Sources");
 props.ctx.setHelp(SOURCES_HELP);
@@ -61,10 +60,7 @@ const {
   onWizardApp,
   appletIds,
   asking,
-  packagesOpen,
   addPackageEntry,
-  updatePackageEntry,
-  removePackageEntry,
   retryPackage,
   failedPackages,
 } = useSourcesCard(props.ctx);
@@ -154,7 +150,6 @@ const columnOverrides: Record<string, Partial<Column<Row>>> = {
 
 onMounted(() => {
   if (props.add) openAdd();
-  if (props.packages) packagesOpen.value = true;
 });
 
 // A group's or step's Name is its chip (sourcesCardModel's `decorate`),
@@ -201,7 +196,11 @@ const rowHeight = computed(() => Math.round(28 + 8 * density.value));
       >
         {{ syncAll.label }}
       </button>
-      <button class="sx-btn" :disabled="configBlocked" @click="packagesOpen = true">
+      <button
+        class="sx-btn"
+        :disabled="configBlocked"
+        @click="props.ctx.host.open('packagesView()')"
+      >
         Packages
       </button>
       <button class="sx-btn sx-btn-primary" :disabled="configBlocked" @click="openAdd">
@@ -303,14 +302,6 @@ const rowHeight = computed(() => Math.round(28 + 8 * density.value));
         @close="closeWizard"
         @submit="onWizardSubmit"
         @app="onWizardApp"
-      />
-      <PackagesDialog
-        v-if="packagesOpen"
-        :add-package="addPackageEntry"
-        :update-package="updatePackageEntry"
-        :remove-package="removePackageEntry"
-        :retry="retryPackage"
-        @close="packagesOpen = false"
       />
       <ConfirmDialog
         v-if="asking"

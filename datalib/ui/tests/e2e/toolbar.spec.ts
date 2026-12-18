@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import {
   cardOf,
   expandGroup,
-  sidebarEntry,
+  GRID,
   shownCards,
   shownTabName,
   stubClipboard,
@@ -12,6 +12,8 @@ import {
   SEARCH_TIMEOUT,
   entryChip,
   entryIdOf,
+  shownQueryOf,
+  openSourcesInTree,
 } from "./grid-helpers";
 
 // The chrome around the cards: the toolbar's search box opens a search
@@ -29,8 +31,8 @@ const sourceChips = (page: Page) =>
 test.describe("toolbar", () => {
   test("a new window opens on the Dashboard", async ({ page }) => {
     await page.goto("/");
-    await expect(tabLabels(page)).toHaveText(["Dashboard"]);
-    await expect(shownTabName(page)).toHaveText("Dashboard");
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard"]);
+    await expect(shownTabName(page)).toHaveText("Data · Dashboard");
     await expect(shownCards(page)).toHaveCount(1);
   });
 
@@ -114,7 +116,7 @@ test.describe("toolbar", () => {
     const group = await entryIdOf(page, chip);
     const dash = cardOf(page, `sourceView({"group":"${group}"`);
 
-    await sidebarEntry(page, "Manage").click();
+    await openSourcesInTree(page);
     await expandGroup(page, group);
     const stepChip = page
       .locator(`.tg-grid .slick-row[data-key^="${group}/"] [col-id="name"] a.chip`)
@@ -133,13 +135,13 @@ test.describe("toolbar", () => {
 
   test("a search opens a tab from elsewhere, and changes the one it is on", async ({ page }) => {
     await page.goto("/");
-    await expect(tabLabels(page)).toHaveText(["Dashboard"]);
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard"]);
 
     // Off the search cards there is nothing to change, so it opens a tab.
     await typeInto(searchBox(page), "warp");
     await searchBox(page).press("Enter");
     const warp = cardOf(page, 'searchView({"q":"warp"})');
-    await expect(warp.locator(".grid-wrap")).toHaveAttribute("data-shown-query", "warp", {
+    await expect(shownQueryOf(warp)).toHaveAttribute("data-shown-query", "warp", {
       timeout: SEARCH_TIMEOUT,
     });
     await expect(shownTabName(page)).toHaveText("Search: warp");
@@ -148,7 +150,7 @@ test.describe("toolbar", () => {
 
     // On one, what is typed waits for Enter, and then changes that tab.
     await typeInto(searchBox(page), "warp core");
-    await expect(warp.locator(".grid-wrap")).toHaveAttribute("data-shown-query", "warp", {
+    await expect(shownQueryOf(warp)).toHaveAttribute("data-shown-query", "warp", {
       timeout: SEARCH_TIMEOUT,
     });
     // The first closes any suggestions; the next puts back what is shown.
@@ -158,7 +160,7 @@ test.describe("toolbar", () => {
 
     await typeInto(searchBox(page), "warp core");
     await searchBox(page).press("Enter");
-    await expect(warp.locator(".grid-wrap")).toHaveAttribute("data-shown-query", "warp core", {
+    await expect(shownQueryOf(warp)).toHaveAttribute("data-shown-query", "warp core", {
       timeout: SEARCH_TIMEOUT,
     });
     await expect(tabLabels(page), "changing a search adds no tab").toHaveCount(2);
@@ -184,8 +186,8 @@ test.describe("toolbar", () => {
     await page.goto("/");
     await searchBox(page).click();
     await searchBox(page).press("Enter");
-    await expect(cardOf(page, "searchView()")).toBeVisible();
-    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search"]);
+    await expect(cardOf(page, "searchView(")).toBeVisible();
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Search"]);
   });
 
   /// The toolbar works before the card view has loaded. Enter then used to put
@@ -207,8 +209,8 @@ test.describe("toolbar", () => {
     await searchBox(page).press("Enter");
     release();
 
-    await expect(cardOf(page, "searchView()")).toBeVisible();
-    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search"]);
+    await expect(cardOf(page, "searchView(")).toBeVisible();
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Search"]);
     expect(asked, "the card view's code was held back").toBe(true);
   });
 
@@ -218,8 +220,8 @@ test.describe("toolbar", () => {
     const hint = page.getByTestId("search-new-tab-hint");
     await expect(hint).toHaveText("Enter opens the search in a new tab.");
     await page.getByTestId("search-advanced").click();
-    await sidebarEntry(page, "Search").click();
-    await expect(cardOf(page, "searchView()")).toBeVisible();
+    await page.goto(GRID);
+    await expect(cardOf(page, "searchView(")).toBeVisible();
     await page.getByTestId("search-advanced").click();
     await expect(hint).toContainText("Enter searches in this tab.");
     await expect(hint).toContainText(/(⌘|Ctrl\+)Enter opens a new one/);

@@ -9,6 +9,8 @@ import {
   shownCards,
   untilGridLoaded,
   type GridApi,
+  firstPane,
+  viewTab as paneTab,
 } from "./grid-helpers";
 
 const SEARCH = "/applet/unified_grid_and_search_index/search";
@@ -16,8 +18,8 @@ const LABELS = "/applet/datalib_annotations/labels";
 /// Few enough to be all on the first page of either view.
 const QUERY = "source:tng_calendar is:document";
 
-const viewTab = (page: Page, name: string) =>
-  shownCards(page).getByRole("tab", { name, exact: true });
+// A view tab of the leftmost pane, which is the search's in this spec.
+const viewTab = (page: Page, name: string) => paneTab(firstPane(page), name);
 const results = (page: Page) =>
   shownCards(page).getByRole("listbox", { name: "Results" }).getByRole("option");
 const toast = (page: Page, text: string | RegExp) =>
@@ -78,8 +80,7 @@ async function labelInTree(page: Page, name: string) {
   const arrow = (row: Locator) => row.locator(".monaco-tl-twistie");
   await arrow(data).click();
   await expect(data).toHaveAttribute("aria-expanded", "false");
-  await arrow(level(1, "Applets")).click();
-  await arrow(level(2, "Annotations")).click();
+  await arrow(level(1, "Annotations")).click();
   const row = page.locator("vs-tree .monaco-list-row", { hasText: name }).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
   return row;

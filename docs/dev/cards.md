@@ -142,8 +142,8 @@ own, with the "build a component with an agent" entry last in it.
 Nothing else reads the field: a developer tool opens and is kept like
 any card.
 
-The bar over the view carries the card's controls
-(`components/CardControls.vue`): its help (?), and the 🤖 agent
+A pane's header carries the card's controls
+(`components/CardControls.vue`): its help (?), ✕, and the 🤖 agent
 hand-off button, only on cards backed by a user-defined component. It
 walks the person through handing the component to a coding agent
 (`datalib/ui/src/handoff.ts` and `components/AgentHandoffModal.vue`).
@@ -193,7 +193,9 @@ the title on every (re)compile, so a card that never calls `setTitle` —
 and the blank / error states — gets a best-effort fallback
 (`displayTitle`, `datalib/ui/src/cards/title.ts`): the bare factory/alias
 name for `name(...)`-shaped source, `new card` for a blank card, or a
-generic label for anything else.
+generic label for anything else. A card that is one view of a node with
+several is titled by the browser instead, as the node's name and the
+view's (§ "The browser").
 
 ## CardCtx: what a card receives
 
@@ -220,8 +222,8 @@ log records. The scope ends at the first `await`, so a function in
 ### Help
 
 Every card should offer help: what it shows and how to work it, as HTML,
-through `ctx.setHelp` — usually right after `setTitle`. The bar over the
-view grows a "?" that opens it in a popup over the page
+through `ctx.setHelp` — usually right after `setTitle`. The pane's
+header grows a "?" that opens it in a popup over the page
 (`CardControls.vue`; the text is kept per card id in `cards/help.ts`). The
 host clears the offer when the card is torn down, as it does the title.
 
@@ -255,8 +257,8 @@ type HostCommands = {
   (§ "Where an open lands").
 - `setSource(source)` replaces this card's own source and clears its
   state; the agent hand-off uses it.
-- `close()` closes this card: the pane beside the view, or the tab it is
-  in.
+- `close()` closes this card's pane, or the tab when it is the only
+  pane.
 - `setState(state)` replaces this card's persisted state string (see
   below).
 
@@ -316,63 +318,94 @@ works like a web browser:
   gallery; × or ⌘W closes one, and a middle click on it does too;
   ⇧⌘T reopens the last one closed; ⌘1 … ⌘9 show a tab. Closing the last
   tab leaves a tab on the Dashboard.
-- **The sidebar** down the left holds four fixed entries, the Dashboard
-  (`dashboardView()`), Search (`searchView()`), Manage (`sourcesView()`)
-  and Contacts (`contactsView()`), above the **Library tree**
+- **The sidebar** down the left is the **Library tree**
   (`libraryTreeView()`). ⌘B or the button left of the tabs hides and
-  shows it, and its edge drags to resize it.
-- **Favorites are links in Home**, in a folder of Home called
-  *Favorites* (`views/favorites.ts`). ☆ in the bar, shown when what the
-  tab shows has a place in the Library (`treeNameOf`), adds a link to it
-  there, making the folder the first time; ★ removes the link. The tree
-  shows, renames, moves and removes them as it does any link of Home,
-  and the bar reads the folder again on a `curated` live frame, so a
-  change in the tree turns ★ back to ☆. A search has no place, so it is
-  no favorite.
-- **A tab** shows two cards side by side: the **list column**, a list of
-  things, each of which opens beside it (a place and what is under it,
-  `nodeView`; a search, `searchView`; a log,
-  `logView`), and the **view**, any other card. Its edge drags to resize
-  the list, and the list button in the bar hides it. A card opened with ⌥
-  goes in a **pane beside the view**, with its own ✕; what it opens stays
-  there.
-- **The bar over the view** has Back and Forward (⌘[ and ⌘]), the
-  **breadcrumbs**, ☆, and the card's controls. The breadcrumbs are
-  where the view lives in the Library, drawn as the tree draws it
+  shows it, and its edge drags to resize it. A click or a double-click
+  on a row opens it; only the chevron opens and closes what is under it.
+- **A tab is a row of panes**, each showing one card under a header of
+  its own (`views/PaneHeader.vue`). Any number stand side by side; the
+  edge between two drags to resize them. The pane in use has a line
+  along its top, and names the tab.
+- **A pane's header** has the **breadcrumbs**, the **view tabs**, ☆,
+  a button that shows the pane alone, the card's help, and ✕ (hidden
+  when the pane is the only one). The breadcrumbs are where the card
+  lives in the Library, drawn as the tree draws it
   ([`chips.md`](chips.md#in-the-library-tree-and-the-breadcrumbs)).
-  A click beside them, or ⌘L,
-  turns them into an **address bar**: it shows the view's `datalib:`
-  name, or its card source when it has none, and Enter opens a
-  `datalib:` name the way its link does (`router/cardOfName.ts`), or
-  any other text as card source.
+  A click beside them, or ⌘L, turns them into an **address bar**: it
+  shows the card's `datalib:` name, or its card source when it has
+  none, and Enter opens a `datalib:` name the way its link does
+  (`router/cardOfName.ts`), or any other text as card source.
+- **Back and Forward** (⌘[ and ⌘]) are the tab's, left of the tabs.
+- **☆ keeps a node, not a view**: it adds a link to the node the pane
+  shows directly under *Bookmarks* in the tree (`views/favorites.ts`),
+  and ★ removes it. The tree shows, renames, moves and removes the
+  link as it does any other there, and the header reads *Bookmarks*
+  again on a `curated` live frame. A search has no node, so it has no
+  ☆.
 
-**A tab is a history of steps.** Each step is the list and the view it
+**The views of a node.** A node of the tree can be looked at in several
+ways, and the view tabs in a pane's header are all of them
+(`cards/nodeViews.ts::viewsOf`; their names and glyphs are
+`cards/viewOrder.ts::VIEW_LOOKS`):
+
+| what the pane shows | views, in the built-in order |
+|---|---|
+| *Data* | Dashboard, List, Table, Map, Time series |
+| a source's data | List, Table, Map, Time series, Sync |
+| a document | Page, then List, Table, Map when it holds others, Time series |
+| any other place | List, Table, Map, Time series |
+| a search of no one place | List, Table, Map |
+
+Time series is there only for a source that has one, and for a node a
+time series is about or that is above such a node
+(`cards/seriesNodes.ts`, which asks `POST /library/above`). Each view is
+a card: List and Table are `nodeView` (`view: "table"`), Map
+`placesView({ node })`, Page `documentView`, Sync `sourceView`, the
+Dashboard `dashboardView()`, Time series `timeSeriesView`. Opening a
+node opens the first of its views. Dragging a tab changes the order,
+for every node of that row of the table, and the order is kept in the
+library (`/api/ui/state/view-order`). A tab's title is the node's name
+and the view's, "slack · Sync", when the node has more than one.
+
+**A tab is a history of steps.** Each step is the row of panes it
 showed. Back and Forward walk them, a tab keeps its last 50, and an open
 after a Back drops the steps ahead, as a browser does.
 
 **Where an open lands.** A card asks with `host.open(source)` and says
-nothing of where; the host decides from which part of the tab asked and
-how the click that asked was made:
+nothing of where; the host decides from which pane asked and how the
+click that asked was made (`views/browser.ts::open`). The browser never
+adds a pane unless asked to:
 
-- A **list card** (a place, a search, a table, a log) goes in the list column, with
-  nothing in the view; a place that is a document opens with that
-  document in the view (`nodeView`'s `doc`, `library.ts::leadOf`).
-- **Any other card** goes in the view. Picked from the list, it keeps
-  the list. Opened from anywhere else (a link in the view, a crumb, a
-  sidebar entry, the tree), it keeps the list until the tree says where
-  the card lives, and then the list column shows that place
-  (`BrowserView.vue::findPlace`), or nothing for a card with no place.
-- **A pick replaces a pick.** An open from the list or the tree is a
-  new step, unless the step showing was itself picked from the same
-  list or the tree; then it replaces it. So arrowing down a list of
-  fifty results leaves one step, and Back leaves the list.
+- **A plain click replaces.** The card goes in the pane that asked,
+  unless that pane **feeds** another, and then it goes there. What the
+  replaced pane fed is closed with what it showed.
+- **Open beside** adds a pane right of the one that asked: ⌥-click, the
+  strip at the right edge of a row in a list, or the entry on a row's
+  menu. Asked from a **collection** (a place, a search, a table, a log,
+  the contacts, the annotations, the Sources table, the map:
+  `COLLECTIONS`), the new pane is fed by it from then on, so the next
+  pick in the list goes there too. Asked from any other card, the new
+  pane stands alone.
+- **The mark between two panes** says whether the left one feeds the
+  right one. A click on it turns that off or on (`toggleFeed`).
+- **Another view of the same node** takes the pane's place
+  (`switchView`). Between List, Table and Map the pane it feeds stays;
+  any other view closes it.
+- **The tree replaces the whole chain in use**: the pane in use, what
+  feeds it and what it feeds. Panes outside that chain stay.
+- **✕ closes one pane**; what fed it and what it fed stay, on their
+  own. ⌘W closes the tab.
+- **A pick replaces a pick.** An open from a list or the tree is a new
+  step, unless the step showing was itself picked from the same list or
+  the tree; then it replaces it. So arrowing down a list of fifty
+  results leaves one step, and Back leaves the list.
 - **A modifier asks for elsewhere** (`cards/openHow.ts`): ⌘ (Ctrl
   elsewhere) for a new tab behind this one, ⌘⇧ for one in front, ⌥ for
-  the pane beside the view. A card calls `open` with no event in hand,
-  so the host notes every click, double-click and Enter as it passes
-  the window, and `open` reads the last if it came within a second. A
-  link in a document's frame, which the window does not see, notes its
-  own (`chatLink.ts::linkFromClick`).
+  a pane beside. A card calls `open` with no event in hand, so the host
+  notes every click, double-click and Enter as it passes the window,
+  and `open` reads the last if it came within a second. A link in a
+  document's frame, which the window does not see, notes its own
+  (`chatLink.ts::linkFromClick`).
 
 The chrome asks the browser for a card through `surface.ts`
 (`showCard`): the Logs button, a sync pill, a chip in the toolbar. It
@@ -380,7 +413,9 @@ shows the tab whose view is exactly that card, else opens one in front.
 
 **Keeping it.** The main window — the first open (`mainWindow.ts`) —
 keeps its tabs and widths in the library through
-`/api/ui/state/browser` (`docs/dev/app_stores.md`), not the browser:
+`/api/ui/state/browser` (`docs/dev/app_stores.md`), not the browser, and
+a tab kept before tabs had panes is read as its panes
+(`browser.ts::withPanesOf`):
 the desktop app's server takes a new port, and so a new origin, each
 launch. Any other window keeps its own in its session storage, so a
 reload finds its tabs. A browser with `datalib-layout-unsaved` set in
@@ -412,9 +447,9 @@ never reaches for the browser directly. The division of labour:
 
 - **The card** owns its shadow root, renders into it, persists its own
   opaque state, and asks for new cards / closure through host commands.
-- **The browser** owns placement and chrome: the tabs, the bar over
-  the view, the columns and their widths. It decides where `open`
-  lands and what `close` closes.
+- **The browser** owns placement and chrome: the tabs, each pane's
+  header, the panes and their widths. It decides where `open` lands
+  and what `close` closes.
 
 **A card, not a modal**, for anything a person reads, keeps open or
 clicks through from — a log, a commit history, a table. It opens in the
@@ -434,17 +469,18 @@ the file named below says how it decides. Paths are under
 | factory | draws through | what it is |
 |---|---|---|
 | `dashboardView()` | `Dashboard*.ce.vue`, `libs/dashboardSections.ts` | what a new window opens on: five sections, each also a card of its own (`syncStatusView()`, `needsYouView()`, `libraryView()`, `sourcesOverviewView()`, `latestActivityView()`), reading only `GET /api/manage/rows` and the search (`useDashboard.ts`) |
-| `searchView({ q, columns, name, view })` | `GridCard.ce.vue`, `SearchList.ce.vue` | the Search card: one query as a **List** and as a **Table** |
-| `nodeView({ node, name, doc, section, q })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), led by the document it opens as, at the heading `section` when the node is one in `doc` |
+| `searchView({ q, columns, name, view })` | `GridCard.ce.vue`, `SearchList.ce.vue` | the Search card: one query as a List, or with `view: "table"` as a Table; the pane's view tabs switch between them and the map |
+| `nodeView({ node, name, doc, section, q, view })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), as a List or with `view: "table"` a Table |
 | `libraryTreeView()` | `LibraryCard.ce.vue`, `library.ts` | the Library tree down the sidebar, one per window |
 | `documentView(documentUuid, sectionUuid)` | `DocCard.ce.vue` | one document, scrolled to a section, read a page at a time (`pieceWindow.ts`); its title bar's menu is `documentMenu.ts`, its edges [`edges.md`](edges.md) |
 | `documentPickerView()` | | the gallery's stand-in for `documentView`: every document, replaced by the one picked |
 | `umapView({ q, by })` | `UmapCard.ce.vue`, `embeddingMap.ts` | the embedding map, over the applet's `/embedding_map` |
-| `placesView({ q, at, name })` | `PlacesCard.ce.vue`, `placesMap.ts` | the places map: a search's results counted in H3 hexagons from the applet's tiles (`datalib/backend/h3_tiles/README.md`), over Natural Earth's outlines and, while the library's switch is on, OpenStreetMap's tiles (`/api/map_tiles`). A click on a hexagon or its count shows the cards of what is there over the map, swiped through sideways (`PlacesPopup.ce.vue`); a double-click searches it |
-| `timeSeriesView()` | `TimeSeriesCard.ce.vue`, `timeSeries.ts`, `timeWindow.ts` | time series on one chart, over the `unified_time_series_index` applet ([`time_series.md`](time_series.md)) |
+| `placesView({ q, node, at, name })` | `PlacesCard.ce.vue`, `placesMap.ts` | the places map: a search's results, or with `node` what is under one node of the Library, counted in H3 hexagons from the applet's tiles (`datalib/backend/h3_tiles/README.md`), over Natural Earth's outlines and, while the library's switch is on, OpenStreetMap's tiles (`/api/map_tiles`). A click on a hexagon or its count shows the cards of what is there over the map, swiped through sideways (`PlacesPopup.ce.vue`); a double-click searches it |
+| `timeSeriesView({ node, name, source })` | `TimeSeriesCard.ce.vue`, `timeSeries.ts`, `timeWindow.ts` | time series on one chart: every one, or with `node` those of the source `source` names, else those about the node or a node under it; over the `unified_time_series_index` applet ([`time_series.md`](time_series.md)) |
 | `personView(subject, { seenIn })`, `contactsView()` | `PersonCard.ce.vue`, `ContactsCard.ce.vue` | a person, and every contact: [`contacts.md`](contacts.md) §"In the UI" |
 | `annotationsView({ label, target, name })` | `AnnotationsCard.ce.vue` | the Annotations app: its labels, one label's things, or everything said about one thing |
-| `sourcesView({ add, packages })` | `SourcesCard.ce.vue`, `sourcesCardModel.ts` | the Manage screen, over `GET /api/manage/rows`; what it makes of a config is [`config_model.md`](config_model.md) §"What the Manage screen and the wizard make of it" |
+| `sourcesView({ add })` | `SourcesCard.ce.vue`, `sourcesCardModel.ts` | the Manage screen, over `GET /api/manage/rows`; what it makes of a config is [`config_model.md`](config_model.md) §"What the Manage screen and the wizard make of it" |
+| `packagesView()` | `PackagesCard.ce.vue` | the packages the config lists, what *Manage › Packages* opens: add, update, remove ([`packages.md`](packages.md)) |
 | `sourceView({ group, step })` | `SourceCard.ce.vue`, `dashboardCharts.ts` | how one source syncs, what its chip opens |
 | `logView({ run, step, launch, q, jumpToEnd })` | `LogCard.ce.vue`, `components/RunLogPanel.ce.vue` | the run log, over `/api/log` |
 | `logLineView(seq)` | `LogLineCard.ce.vue` | one log line in full; its *keep* / *exclude* narrow the log beside it (`log.query`) |
@@ -479,9 +515,11 @@ What to keep when changing one:
   own chunk. What a level holds and its order are the route's
   ([`docs/user/applets.md`](../user/applets.md#the-library-tree)). A
   node's id in the tree is the names from the top down to it, so a node
-  shown twice is two rows (`library.ts::treeNode`). What each way of
-  picking does is `TREE_PICKS`; its menu and drops change *Home* only
-  (`treeMenu`, `dropOn`). It reads *Home* again on a `curated` live
+  shown twice is two rows (`library.ts::treeNode`). A click, a
+  double-click and Enter on a row all open its node; a double-click on
+  a count in its chip opens what that counts instead
+  (`LibraryCard.ce.vue`). Its menu and drops change *Bookmarks* only
+  (`treeMenu`, `dropOn`). It reads *Bookmarks* again on a `curated` live
   frame and every open level on `index_changed` and `config_changed`,
   one read at a time, keeping what is open.
 - **A different section is a different card**: the grid opens a fresh

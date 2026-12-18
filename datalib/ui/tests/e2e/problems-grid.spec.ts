@@ -9,6 +9,7 @@ import {
   cardOf,
   entryChip,
   expandGroup,
+  GRID,
   heldProblems,
   nameCell,
   problems,
@@ -87,7 +88,7 @@ test("a step's count sits beside its chip, and opens what it found", async ({ pa
 test("a count inside a source's chip opens the same table", async ({ page, request }) => {
   const source = await busiest(request);
   const theirs = await problems(request, problemsOf(source));
-  await page.goto(`/searchView()::q%3D${encodeURIComponent(`source:${source}`)}`);
+  await page.goto(`${GRID}::q%3D${encodeURIComponent(`source:${source}`)}`);
   // A row wholly in view: the grid scrolls one that is not between the
   // two clicks, and the second lands elsewhere.
   await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 15_000 });

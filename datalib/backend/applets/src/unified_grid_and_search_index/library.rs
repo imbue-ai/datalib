@@ -69,7 +69,7 @@ fn area_label(area: Area) -> &'static str {
         Area::Data => "Data",
         Area::SourcesTable => "Sources",
         Area::Applets | Area::AllApplets => "Applets",
-        Area::Home => "Home",
+        Area::Home => "Bookmarks",
         Area::Manage => "Manage",
         Area::Comparisons => "Comparisons",
         Area::Indexes => "Indexes",
@@ -257,16 +257,21 @@ pub struct GroupEntry {
     pub holds_places: bool,
 }
 
-/// The top: the areas, in the one order they always have. *Home* is the
-/// person's own; everything else is Datalib's.
-pub fn top(sources: bool, applets: bool, home: bool) -> Vec<Child> {
-    vec![
-        area_child(Area::Data, sources),
-        area_child(Area::Applets, applets),
-        area_child(Area::Home, home),
-        area_child(Area::Manage, true),
+/// The top, in the one order it always has: *Data*, then what the person
+/// keeps about it (the Contacts and Annotations applets, where the config
+/// runs them, and *Bookmarks*), then *Manage*.
+pub fn top(sources: bool, kept: Vec<Child>, home: bool) -> Vec<Child> {
+    [
+        vec![area_child(Area::Data, sources)],
+        kept,
+        vec![area_child(Area::Home, home), area_child(Area::Manage, true)],
     ]
+    .concat()
 }
+
+/// The applets listed at the top: what a person keeps there, not a view
+/// of *Data*.
+const AT_TOP: [&str; 2] = [CONTACTS_APPLET, ANNOTATIONS_APPLET];
 
 /// What the library has of a link's target now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,12 +412,13 @@ fn is_screen(id: &str) -> bool {
     SCREENS.iter().any(|(s, _)| *s == id)
 }
 
-/// *Applets*: those of `SCREENS` the config runs, in that order.
-pub fn screens(running: &HashSet<&str>, labels: usize) -> Vec<Child> {
-    SCREENS
+/// The applets listed at the top: those of `AT_TOP` the config runs, in
+/// that order.
+pub fn kept_applets(running: &HashSet<&str>, labels: usize) -> Vec<Child> {
+    AT_TOP
         .iter()
-        .filter(|(id, _)| running.contains(id))
-        .map(|(id, _)| applet_child(id, labels))
+        .filter(|id| running.contains(*id))
+        .map(|id| applet_child(id, labels))
         .collect()
 }
 
@@ -536,11 +542,14 @@ pub fn places_root_path(config: &Sources, id: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Where an applet lives: under *Applets* when a person opens it, else
-/// under *Manage › Applets*.
+/// Where an applet lives: Contacts and Annotations at the top, one whose
+/// card is a view of *Data* under *Data*, any other under *Manage ›
+/// Applets*.
 pub fn applet_path(id: &str) -> Vec<String> {
-    let under = if is_screen(id) {
-        area_path(Area::Applets)
+    let under = if AT_TOP.contains(&id) {
+        vec![]
+    } else if is_screen(id) {
+        area_path(Area::Data)
     } else {
         area_path(Area::AllApplets)
     };
@@ -986,11 +995,12 @@ pub(super) async fn level_of(
     Ok(match node {
         Node::Top => top(
             config.source_ids().next().is_some(),
-            !screens(&running, 0).is_empty(),
+            kept_applets(&running, label_count().await?),
             !s.home.children(None).await?.is_empty(),
         ),
         Node::Area(Area::Data) => data_nodes(&entries(s, config, config.source_ids()).await?),
-        Node::Area(Area::Applets) => screens(&running, label_count().await?),
+        // The tree lists it nowhere, and a link a person keeps may name it.
+        Node::Area(Area::Applets) => Vec::new(),
         Node::Area(Area::Home) => home_children(s, config, None).await?,
         Node::Area(Area::Manage) => manage(
             config.source_ids().next().is_some(),
@@ -1292,18 +1302,19 @@ mod tests {
     /// opening only on something; Manage always opens.
     #[test]
     fn the_top_is_the_areas_in_one_order() {
-        let got = top(true, false, false);
+        let got = top(true, vec![applet_child(ANNOTATIONS_APPLET, 0)], false);
         assert_eq!(
             names(&got),
             [
                 area(Area::Data),
-                area(Area::Applets),
+                applet_name(ANNOTATIONS_APPLET),
                 area(Area::Home),
                 area(Area::Manage)
             ]
         );
         let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Data", "Applets", "Home", "Manage"]);
+        assert_eq!(labels, ["Data", "Annotations", "Bookmarks", "Manage"]);
+        assert_eq!(top(true, Vec::new(), false).len(), 3);
         let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
         assert_eq!(opens, [true, false, false, true]);
         let held = manage(true, false, true, true);
@@ -1339,17 +1350,18 @@ mod tests {
         assert!(got.iter().all(|c| !c.has_children));
     }
 
-    /// Applets lists only the applets a person opens that the config runs,
-    /// Contacts opening on its labels; Manage › Applets lists every one.
+    /// The top lists Contacts and Annotations where the config runs them,
+    /// Annotations opening on its labels; Manage › Applets lists every
+    /// applet; Time series is a view of Data.
     #[test]
-    fn applets_are_the_screens_the_config_runs() {
+    fn the_applets_at_the_top_are_those_the_config_runs() {
         let running: HashSet<&str> = [
             "unified_grid_and_search_index",
             "datalib_contacts",
             "datalib_annotations",
         ]
         .into();
-        let got = screens(&running, 2);
+        let got = kept_applets(&running, 2);
         assert_eq!(
             names(&got),
             [
@@ -1361,11 +1373,13 @@ mod tests {
         assert!(!got[0].has_children);
         assert_eq!(got[1].label, "Annotations");
         assert!(got[1].has_children);
-        assert!(!screens(&running, 0)[1].has_children);
+        assert!(!kept_applets(&running, 0)[1].has_children);
         let running: HashSet<&str> = ["unified_time_series_index", "datalib_contacts"].into();
-        let got = screens(&running, 0);
-        assert_eq!(got[1].label, "Time series");
-        assert!(screens(&HashSet::new(), 3).is_empty());
+        assert_eq!(
+            names(&kept_applets(&running, 0)),
+            ["datalib:applet/datalib_contacts"]
+        );
+        assert!(kept_applets(&HashSet::new(), 3).is_empty());
         let all = all_applets(["unified_grid_and_search_index"].into_iter(), 0);
         assert_eq!(
             names(&all),
@@ -1373,8 +1387,15 @@ mod tests {
         );
         assert_eq!(all[0].label, "unified_grid_and_search_index");
         assert_eq!(
-            applet_path("datalib_contacts").last().unwrap(),
-            "datalib:applet/datalib_contacts"
+            applet_path("datalib_contacts"),
+            ["datalib:applet/datalib_contacts"]
+        );
+        assert_eq!(
+            applet_path("unified_time_series_index"),
+            [
+                area(Area::Data),
+                "datalib:applet/unified_time_series_index".to_string()
+            ]
         );
         assert_eq!(
             applet_path("unified_grid_and_search_index")[1],
