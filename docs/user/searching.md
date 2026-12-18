@@ -5,7 +5,10 @@ search box at the top of the app (Enter runs it in the search you are on,
 or a new tab from anywhere else; ⌘Enter always opens a new tab; and its arrow
 opens Advanced search, whose every setting writes the same
 words into the box; picking a place in the Library puts it at the start of
-the box as `under:` and keeps the rest of your search), `datalib-applet search <data_root> '<query>'`
+the box as `under:` and keeps the rest of your search; on a document's page,
+a source's Sync or the Dashboard the box holds the `under:` of what you are
+looking at, so words you add search it and taking the term out searches
+everything), `datalib-applet search <data_root> '<query>'`
 from a shell (no app or server needed; it prints JSON), and
 `GET /applet/unified_grid_and_search_index/search?q=…` on a running
 `datalib-http`. This page is that language.
