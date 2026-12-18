@@ -95,14 +95,10 @@ impl SourceRender for BeeperRender {
             &datalib_etl_render::processor::ReadScope::Whole(vec![
                 crate::render::parse::UNLISTED_BRIDGES,
             ]),
-            &crate::render::parse::unlisted_chat_rows(
-                &parsed.unlisted_chats,
-                ctx.name,
-                self.render_version(),
-            ),
+            &crate::render::parse::unlisted_chat_rows(&parsed.unlisted_chats, ctx.name),
         )?;
         for u in &summary.unrendered {
-            ctx.report_document_failed(&u.document_uuid, &u.why, Some(self.render_version()))?;
+            ctx.report_document_failed(&u.document_uuid, &u.why)?;
         }
         // A room this run looked at that has no event left builds no
         // chat, so chat-common never sees it: it is declared with no

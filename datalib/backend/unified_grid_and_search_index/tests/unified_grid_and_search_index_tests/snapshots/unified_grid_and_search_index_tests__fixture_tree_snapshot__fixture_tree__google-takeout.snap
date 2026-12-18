@@ -42,6 +42,8 @@ Google Product "Google Chat"  00000000-0000-88d5-a111-c25fbb2476b5 [place]
       Problem "A record of chat_attachments is not there upstream: <name> could be any of 2 files in the export (TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan)"  00000000-0000-8a64-906c-7d988cc2606b
   Google Chat Space "Ten Forward regulars"  00000000-0000-8e5f-8eb1-967f63ffb4eb [document] [place]
     Google Chat Message  019573e8-ee00-8ccc-bca0-7b369a4046d2
+      Problem "starred_group_id was trimmed by the rule not_shown: 1 conversation(s) the account starred, which no page says"  00000000-0000-834e-9bf5-2eadd73182c9
+      Problem "membership_state was trimmed by the rule not_shown: 1 conversation(s) the account is not joined to, which no page says"  00000000-0000-8975-a3d0-ab81ff50c011
     Google Chat Message  019573ed-81e0-850e-823e-0bd667fb26ce
     Google Chat Message Version  019573ed-81e0-85f8-aa56-75303382a980
     Google Chat Message  01957946-3880-80c5-9801-8f9e41ad216c

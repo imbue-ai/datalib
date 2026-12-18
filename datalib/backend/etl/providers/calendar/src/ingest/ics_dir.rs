@@ -12,7 +12,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use tracing::warn;
 
 use super::db::RawDb;
@@ -152,10 +152,10 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
 
 /// The `file:` row of a file whose events have no `UID`: nothing tells
 /// one apart from the next run's, so they are not stored.
-fn no_uid_problem(without_uid: usize) -> Option<(Outcome, Problem)> {
+fn no_uid_problem(without_uid: usize) -> Option<(Severity, Problem)> {
     (without_uid > 0).then(|| {
         (
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(
                 Reason::NoIdentity,
                 &format!("{without_uid} events have no UID, so they cannot be stored"),

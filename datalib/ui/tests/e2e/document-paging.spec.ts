@@ -12,7 +12,7 @@ type BodyNode = {
   fold?: string;
   pieces?: BodyNode[];
 };
-type DocumentResponse = { pieces: BodyNode[]; before?: number | null; after?: number | null };
+type DocumentResponse = { pieces: BodyNode[]; before?: string | null; after?: string | null };
 
 const docRoute = (uuid: string) => `/applet/unified_grid_and_search_index/doc/${uuid}`;
 

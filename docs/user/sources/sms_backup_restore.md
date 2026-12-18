@@ -145,13 +145,13 @@ otherwise.
 1. Anything the download could not do:
 
    ```sql
-   SELECT severity, outcome, scope_key, sample FROM problems
-    WHERE stage = 'fetch' ORDER BY severity, scope_key;
+   SELECT severity, reason, scope_key, sample FROM problems
+    ORDER BY severity, scope_key;
    ```
 
    What the `scope_key` prefixes mean:
 
-   - `ingested_files:sms_backup_restore/xml:<path>` with `outcome = 'dropped'`: that backup file did not parse, or is XML but not a backup, so none of its records are in the copy. With `outcome = 'nulled'` (a warning): the file is read, but some MMS parts in it held no media.
+   - `ingested_files:sms_backup_restore/xml:<path>` with reason `undeserializable`: that backup file did not parse, or is XML but not a backup, so none of its records are in the copy. With reason `deliberate_loss`: the file is read, but some MMS parts in it held no media.
    - `listing:file <path>`: the file could not be opened; it is read again on the next run.
    - `listing:files`: the folder walk hit an entry it could not read, or a link, which it does not follow. Nothing was deleted that run.
    - `files:<path>`: a file the scan found and could not open.

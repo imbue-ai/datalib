@@ -1,22 +1,21 @@
 <script setup lang="ts">
-// A person: your contact, when they are one (edited in `ContactEditor`),
-// else the handles adding them would take, ticked; and what each source
-// says about them, each source in a section of its own. Opened by
+// A person: the name and the handles you put together as your contact, or,
+// for someone in none of them, what adding them would take; and a line for
+// each source that knows them, which opens on what it says. Opened by
 // double-clicking a person's chip. What it shows is `person.ts`; who a
 // handle is comes from `people`, the resolver every chip shares. Every
 // handle on the card is a chip, pale blue where it is on a contact and
 // grey where not, with the double-click and right-click of a chip in a
 // document (docs/dev/chips.md § Clicks); its menu also puts the handle on
-// your contact or takes it off.
+// this contact or takes it off. docs/dev/contacts.md § "In the UI".
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { formatStamp } from "@/config/timeFormat";
 import { writeContact } from "@/uri";
 import { confirmAction } from "@/desktop";
+import { filterToken } from "@/grid/query";
 import { contactSubject, personSource, searchSource } from "./cardSources";
 import { isBrowserClick } from "./chatLink";
 import ChipMenu from "./ChipMenu.ce.vue";
-import ContactEditor from "./ContactEditor.ce.vue";
-import { handleValueOf, holds, valueText, type SourceValue } from "./contactFields";
 import EntityChip from "./EntityChip.ce.vue";
 import { contactPageCell, contactPages } from "./contactPages";
 import {
@@ -26,26 +25,33 @@ import {
   addPeople,
   contactsById,
   createContact,
+  deleteContact,
   handleValue,
   hasContactsApp,
   identifierCell,
+  identifierText,
   isMinted,
+  mintedBy,
   linkHandle,
   mergeContacts,
   nameOf,
   NOBODY,
   notTheirs,
   people,
+  personName,
+  publishedEdit,
+  renameContact,
   searchContacts,
   setMe,
   setStoppedWorking,
   todayPartialDate,
+  unfiledPeople,
   unlinkHandle,
-  type ContactSummary,
   type HandleFrom,
   type NormalizedContact,
   type WhenHeld,
 } from "./contacts";
+import { filterUnfiled, type UnfiledRow } from "./contactsTable";
 import {
   chipElAt,
   chipMenuOf,
@@ -56,13 +62,14 @@ import {
   type Chip,
   type ChipEntryId,
   type ChipHost,
-  type MenuItem,
 } from "./chipActions";
+import type { MenuItem } from "@/grid/menu";
 import { entries, entryKey } from "./entities";
+import PickBox, { type PickOption } from "./PickBox.ce.vue";
 import {
+  alsoTheirs,
   handleMenu,
   isHandleAction,
-  linkableHandles,
   linkState,
   nameToOffer,
   offerNote,
@@ -70,11 +77,15 @@ import {
   othersWith,
   parseSubject,
   personModel,
+  savedLines,
   sectionLines,
   shownHandles,
+  wroteText,
+  type AlsoTheirs,
   type Answers,
   type Offer,
   type PersonSection,
+  type SaidLine,
 } from "./person";
 import SuggestionItem from "./SuggestionItem.ce.vue";
 import {
@@ -83,7 +94,7 @@ import {
   suggestionsAbout,
   type Suggestion,
 } from "./suggestions";
-import { file, labelsOn, labelText, type Annotation } from "./annotations";
+import { labelsOn, labelText, type Annotation } from "./annotations";
 import type { CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx; subject: string; seenIn: string | null }>();
@@ -115,8 +126,8 @@ const model = computed(() => {
 /// The answers about who the page is about are in, so one with nothing to
 /// show can say so.
 const asked = ref(false);
-/// The handles you took off your contact as not theirs.
-const turnedDown = ref<ReadonlySet<string>>(new Set());
+/// The handles you took off this contact, so not offered again.
+const takenOff = ref<ReadonlySet<string>>(new Set());
 
 /// What agents suggested that waits for the person; the page shows those
 /// about whoever it is about.
@@ -148,10 +159,10 @@ async function ask() {
     const now = modelNow();
     await people.ask(shownHandles(now));
     await entries.ask(now.sections.map((x) => sourceKey(x.sourceId)));
-    turnedDown.value = now.mine ? await notTheirs(now.mine.key) : new Set();
+    takenOff.value = now.mine ? await notTheirs(now.mine.key) : new Set();
     const labelled = now.mine ? await labelsOn(writeContact(now.mine.key)) : null;
-    myLabels.value = labelled?.on ?? [];
-    knownLabels.value = (labelled?.known ?? []).map((l) => l.path.join(" \u203a "));
+    labels.value = labelled?.on ?? [];
+    saved.value = now.mine ? savedLines(await publishedEdit(now.mine.key), now.mine) : [];
     waiting.value = await suggested;
   } catch (e) {
     error.value = (e as Error).message;
@@ -184,6 +195,8 @@ watch([written, () => props.seenIn], () => {
   asked.value = false;
   ticks.value = {};
   heldAs.value = {};
+  box.value = null;
+  renaming.value = false;
   void ask();
 });
 
@@ -193,45 +206,37 @@ watch(
   { immediate: true },
 );
 props.ctx.setHelp(`
-<p>Everything this library knows about one person. <em>Your contact</em>,
-when they are in your contacts, is what you wrote; every other section is
-one source's record of them, as that source has it, shown because it
-holds one of your contact's handles (its "via" line says which). Sources
-are never merged: one phone number can carry a WhatsApp account, a name
-in a text-message backup and a Signal profile, and they need not agree.
-The source of the chip you opened this from comes first.</p>
-<p>When they are not in your contacts, <em>Add to contacts</em> adds them
-with every handle ticked: the one you opened, and every other a source
-says is theirs. Untick what is wrong. One that is on another contact is not
-ticked: tick it and say whether <em>both</em> have it, as two people who
-share an address do, or it <em>moves here</em> and comes off the other. A
-number a card writes without its country code is offered as the full
-number with the same digits, where a source knows one. Opening this page
+<p>Everything this library knows about one person. A contact is a name and
+the handles you put on it: the addresses, numbers and accounts that are
+theirs. Nobody becomes a contact until you say so, and opening this page
 adds nobody.</p>
+<p><em>Add to a contact…</em>, for someone who is not on one, asks which:
+type a name, and pick one of your contacts or a new one. Any other handle
+a source says is theirs comes too, unless you untick it. One that is on
+another contact is not ticked: tick it and say whether <em>both</em> have
+it, as two people who share an address do, or it <em>moves here</em>.</p>
+<p>On a contact's page:</p>
+<ul>
+<li><em>Remove</em>, beside a handle, takes it off this contact, so it can
+go on someone else. No agent suggests it for them again.</li>
+<li><em>Add to …</em> finds a handle that is on nobody, or another of your
+contacts. Picking a contact brings all of its handles here, and it stops
+being a contact of its own.</li>
+<li><em>Rename</em> changes the name you gave them.</li>
+<li>The <em>⋯</em> menu has <em>This is me</em>, which makes
+<code>from:me</code>, <code>to:me</code> and <code>with:me</code> find
+every handle on it, and <em>Delete contact</em>.</li>
+</ul>
+<p>Under <em>In your sources</em>, each line is one source's record of them,
+as that source has it. Open the line for what it says, or <em>Show
+all</em> for everything with them there. Sources are never merged: one
+phone number can carry a WhatsApp account, a name in a text-message
+backup and a Signal profile, and they need not agree. The source of the
+chip you opened this from comes first.</p>
 <p>An address several of your contacts share has a page of its own, with
 each of them on it. Their own pages say it is shared.</p>
-<p>Under <em>Your contact</em>, <em>Edit</em> changes its name, note and
-details. Each address and number on it is one line: its label and ×
-change it at once. Anything else you type is kept as a draft that only
-you see, even after a reload, until <em>Save</em> publishes it or
-<em>Discard</em> drops it. An address or number you type is theirs from
-the Save on, and when another contact has it, you say whether both have
-it or it moves here. If the contact was changed somewhere else
-meanwhile, Save says so and marks what changed rather than overwriting
-it. A photo is set or removed at once.</p>
-<p><em>This is me</em> says your contact is you: <code>from:me</code>,
-<code>to:me</code> and <code>with:me</code> then find every handle
-on it, an old address or a second number included. More than one
-contact can be you, such as a duplicate not merged yet.</p>
-<p>Beside what each source says (a number, a title, an address),
-<em>Use</em> puts it in your contact's draft; you pick where sources
-disagree. A value you use does not follow its source afterwards: the
-card says when the source now says something else.</p>
 <p>Every handle is a chip: pale blue when it is on a contact, grey when
-not. Right-click one to add it to your contact (beside whoever else has
-it, or moved off them), to say it is <em>not theirs</em>, or that it no
-longer works for them. <em>Not theirs</em> is remembered, so no agent
-suggests it again.</p>
+not. Right-click one for the same actions.</p>
 `);
 
 function sourceKey(sourceId: string): string {
@@ -251,22 +256,30 @@ const everythingQuery = computed(() => {
   if (s.kind === "handle") return everythingWith(s.handle, people.get(s.handle)?.mine ?? []);
   return mine ? everythingWith("", [mine]) : null;
 });
-function everything() {
-  if (everythingQuery.value) props.ctx.host.open(searchSource(everythingQuery.value));
+function everything(sourceId?: string) {
+  const all = everythingQuery.value;
+  if (!all) return;
+  const there = sourceId ? `${all} ${filterToken("source", sourceId, false)}` : all;
+  props.ctx.host.open(searchSource(there));
 }
 
 // ── Chips ─────────────────────────────────────────────────────────────
 
-/** What a handle line shows: the identifier as the source wrote it, or,
- *  for a kind with no address of its own (a Slack id), the handle. */
 /** The handles that put a record on this page, as a person reads them;
  *  an id a service minted is left to the record's own chip below. */
 function readableVia(s: { via: string[] }): string[] {
   return s.via.filter((h) => !isMinted(h)).map(handleValue);
 }
 
+/** What a handle line shows: the identifier as the source wrote it, or,
+ *  for a kind with no address of its own (a Slack id), the handle. */
 function shownValue(h: NormalizedContact["handles"][number]): string {
   return h.handle && h.medium === "other" ? handleValue(h.handle) : h.value;
+}
+
+/// A handle as its chip reads, for a sentence or a button about it.
+function named(handle: string, shown: string): string {
+  return identifierText(handle, shown, people.get(handle) ?? NOBODY);
 }
 
 /// The heading: whoever the page is about, as their chip.
@@ -351,47 +364,30 @@ async function onMenuPick(id: string) {
     await runChipAction(id as ChipEntryId, m.chip, chipHost);
     return;
   }
-  await act(() => {
-    switch (id) {
-      case "handle-add":
-        return linkHandle(handle, mine.key);
-      case "handle-share":
-        return linkHandle(handle, mine.key, "share");
-      case "handle-move":
-        return linkHandle(handle, mine.key, "move");
-      case "handle-remove":
-        return unlinkHandle(handle, mine.key);
-      case "handle-stopped":
-        return setStoppedWorking(handle, mine.key, todayPartialDate());
-      case "handle-works":
-        return setStoppedWorking(handle, mine.key, null);
-    }
-  });
-}
-
-function stoppedBy(handle: string, ev: Event) {
-  const mine = model.value.mine;
-  const by = (ev.target as HTMLInputElement).value.trim();
-  if (mine) void act(() => setStoppedWorking(handle, mine.key, by || null));
+  if (id === "handle-remove") {
+    await removeHandle(handle);
+    return;
+  }
+  if (id === "handle-stopped" || id === "handle-works") {
+    await setStopped(handle, id === "handle-stopped" ? todayPartialDate() : null);
+    return;
+  }
+  const held = { "handle-add": undefined, "handle-share": "share", "handle-move": "move" } as const;
+  await act(() => linkHandle(handle, mine.key, held[id]));
 }
 
 const busy = ref(false);
 
 async function answerSuggestion(s: Suggestion, yes: boolean) {
-  busy.value = true;
-  error.value = null;
-  try {
+  await act(async () => {
     await answerSuggestions([s], yes);
     await ask();
-  } catch (e) {
-    error.value = (e as Error).message;
-  } finally {
-    busy.value = false;
-  }
+  });
 }
 async function act(f: () => Promise<void>) {
   busy.value = true;
   error.value = null;
+  removed.value = null;
   try {
     await f();
   } catch (e) {
@@ -401,15 +397,11 @@ async function act(f: () => Promise<void>) {
   }
 }
 
-// ── A source's handles, against your contact ──────────────────────────
+// ── The handles on this contact ───────────────────────────────────────
 
 function whoOf(h: string) {
   void version.value;
   return people.get(h);
-}
-
-function linkable(s: PersonSection): string[] {
-  return linkableHandles(s, model.value, whoOf, turnedDown.value);
 }
 
 /// The full numbers a number with no country code may be.
@@ -426,57 +418,87 @@ function othersNamed(h: string | null): string {
   return h ? othersWith(h, model.value.mine, whoOf).map(nameOf).join(" and ") : "";
 }
 
-async function addAll(s: PersonSection) {
+/// What the sources say is theirs too, and is on nobody.
+const also = computed(() => alsoTheirs(model.value, whoOf, takenOff.value));
+const addAlso = (h: AlsoTheirs) =>
+  act(async () => {
+    const mine = model.value.mine;
+    const said = { label: h.label, copied_from: h.card };
+    if (mine) await linkHandle(h.handle, mine.key, undefined, said);
+  });
+
+/// `by` is the date the handle had stopped working by; `null`, it works.
+async function setStopped(handle: string, by: string | null) {
   const mine = model.value.mine;
-  if (!mine) return;
+  if (mine) await act(() => setStoppedWorking(handle, mine.key, by));
+}
+
+/// The handle just taken off this contact, for Undo.
+type Removed = { handle: string; shown: string; label: string | null; stopped: string | null };
+const removed = ref<Removed | null>(null);
+
+async function removeHandle(handle: string) {
+  const mine = model.value.mine;
+  const was = mine?.handles.find((h) => h.handle === handle);
+  if (!mine || !was) return;
+  const shown = named(handle, shownValue(was));
+  // A page opened by the handle would turn into the handle's own.
+  written.value = contactSubject(mine.key);
   await act(async () => {
-    for (const h of linkable(s)) await linkHandle(h, mine.key, undefined, saidBy(s, h));
+    await unlinkHandle(handle, mine.key);
+    removed.value = { handle, shown, label: was.label, stopped: was.stopped_working_by };
   });
 }
 
-/// Your contact's labels, in the Annotations app, and every label you
-/// made, which the box offers.
-const myLabels = ref<Annotation[]>([]);
-const knownLabels = ref<string[]>([]);
-const newLabel = ref("");
-const offeredLabels = computed(() => {
-  const on = new Set(myLabels.value.map((a) => (a.label_path ?? []).join(" \u203a ")));
-  return knownLabels.value.filter((l) => !on.has(l));
-});
-
-async function giveLabel() {
+async function undoRemove() {
   const mine = model.value.mine;
-  const label = newLabel.value.trim();
-  if (!mine || !label) return;
+  const back = removed.value;
+  if (!mine || !back) return;
   await act(async () => {
-    await file([writeContact(mine.key)], { label }, true, nameOf(mine));
-    newLabel.value = "";
-    await ask();
+    await linkHandle(back.handle, mine.key, "share", { label: back.label });
+    if (back.stopped) await setStoppedWorking(back.handle, mine.key, back.stopped);
   });
 }
 
-async function takeLabel(a: Annotation) {
-  const mine = model.value.mine;
-  if (!mine || !a.label_uuid) return;
-  const uuid = a.label_uuid;
-  await act(() => file([writeContact(mine.key)], { label_uuid: uuid }, null).then(ask));
+/// Your contact's labels, in the Annotations app, and what else it holds.
+const labels = ref<Annotation[]>([]);
+const saved = ref<SaidLine[]>([]);
+
+// ── The contact's name, and its menu ──────────────────────────────────
+
+const renaming = ref(false);
+const typedName = ref("");
+const nameInput = ref<HTMLInputElement | null>(null);
+
+async function startRename() {
+  typedName.value = model.value.mine ? nameOf(model.value.mine) : "";
+  renaming.value = true;
+  await nextTick();
+  nameInput.value?.focus();
+  nameInput.value?.select();
 }
 
-// ── The page's menu, for your contact ─────────────────────────────────
-// *This is me*, and *Merge into…*, which asks for the contact to keep.
+/// Enter, or leaving the box, saves; Escape has closed it first.
+async function rename() {
+  const mine = model.value.mine;
+  if (!renaming.value || !mine) return;
+  renaming.value = false;
+  const name = typedName.value.trim();
+  if (name && name !== nameOf(mine)) await act(() => renameContact(mine.key, name));
+}
 
 const pageMenu = ref<{ entries: MenuItem[]; x: number; y: number } | null>(null);
 
 function openPageMenu(ev: MouseEvent) {
   const mine = model.value.mine;
   if (!mine) return;
-  const box = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+  const at = (ev.currentTarget as HTMLElement).getBoundingClientRect();
   pageMenu.value = {
-    x: box.left,
-    y: box.bottom,
+    x: at.left,
+    y: at.bottom,
     entries: [
       { id: "me", label: mine.account ? "This is not me" : "This is me" },
-      { id: "merge", label: "Merge into…", separator: true },
+      { id: "delete", label: "Delete contact…", separator: true, danger: true },
     ],
   };
 }
@@ -486,52 +508,107 @@ async function onPageMenuPick(id: string) {
   const mine = model.value.mine;
   if (!mine) return;
   if (id === "me") await act(() => setMe(mine.key, !mine.account));
-  if (id === "merge") {
-    merging.value = true;
-    mergeQuery.value = "";
-    void findMergeTargets();
-    await nextTick();
-    mergeInput.value?.focus();
-  }
+  if (id !== "delete") return;
+  if (!(await confirmAction(`Delete “${nameOf(mine)}”? Their handles will be nobody’s.`))) return;
+  await act(() => deleteContact(mine.key));
 }
 
-const merging = ref(false);
-const mergeQuery = ref("");
-const mergeTargets = ref<ContactSummary[]>([]);
-const mergeInput = ref<HTMLInputElement | null>(null);
+// ── The search box: "Add to a contact…" and "Add to Riker…" ───────────
 
-/// The contacts whose name holds what was typed, but this one.
-async function findMergeTargets() {
-  const mine = model.value.mine;
-  const q = mergeQuery.value.trim();
-  const hits = await searchContacts(q).catch(() => []);
-  if (q === mergeQuery.value.trim()) {
-    mergeTargets.value = hits.filter((c) => c.contact_id !== mine?.key).slice(0, 8);
-  }
+/// Which of the two is open: this person goes on a contact, or something
+/// goes on this contact.
+const box = ref<"onto-a-contact" | "onto-this-one" | null>(null);
+const query = ref("");
+const answered = ref<{ query: string; options: PickOption[] }>({ query: "", options: [] });
+const boxReady = computed(() => answered.value.query === query.value);
+/// Everyone on no contact, read when the box opens.
+let onNobody: Promise<UnfiledRow[]> = Promise.resolve([]);
+
+const MAX_CONTACTS = 6;
+const MAX_HANDLES = 8;
+
+function openBox(which: "onto-a-contact" | "onto-this-one") {
+  // A source rarely has their whole name as you wrote it, so the last word
+  // of it finds more of what could go on this contact.
+  query.value =
+    which === "onto-a-contact"
+      ? nameToOffer(subject.value, model.value)
+      : (model.value.title.trim().split(/\s+/).at(-1) ?? "");
+  answered.value = { query: "", options: [] };
+  if (which === "onto-this-one") onNobody = unfiledPeople(false).then((t) => t.rows);
+  box.value = which;
+  void findOptions();
 }
 
-async function mergeInto(target: ContactSummary) {
+async function findOptions() {
+  const asking = query.value;
+  const q = asking.trim();
+  try {
+    const exact = (name: string) => name.toLowerCase() === q.toLowerCase();
+    const hits = (await searchContacts(q)).filter((c) => c.contact_id !== model.value.mine?.key);
+    const contacts = [...hits.filter((c) => exact(c.name)), ...hits.filter((c) => !exact(c.name))]
+      .slice(0, MAX_CONTACTS)
+      .map((c) => ({ id: `contact:${c.contact_id}`, label: c.name, note: "in your contacts" }));
+    const rest = box.value === "onto-this-one" ? await handlesFor(q) : newContactFor(q);
+    if (asking === query.value) answered.value = { query: asking, options: [...contacts, ...rest] };
+  } catch (e) {
+    error.value = (e as Error).message;
+  }
+}
+watch(query, () => box.value && void findOptions());
+
+const newContactFor = (q: string): PickOption[] =>
+  q ? [{ id: "new", label: `New contact “${q}”` }] : [];
+
+async function handlesFor(q: string): Promise<PickOption[]> {
+  return filterUnfiled(await onNobody, q)
+    .slice(0, MAX_HANDLES)
+    .map((r) => ({
+      id: `handle:${r.handle}`,
+      label: personName(r.handle, r.person.label, people.get(r.handle) ?? NOBODY),
+      note: [
+        mintedBy(r.handle) ?? handleValue(r.handle),
+        ...(r.items ? [`wrote ${r.items} ${r.items === 1 ? "item" : "items"}`] : []),
+      ].join(" · "),
+    }));
+}
+
+async function onPick(id: string) {
+  const which = box.value;
+  const name = answered.value.options.find((o) => o.id === id)?.label ?? "";
+  const contact = id.startsWith("contact:") ? id.slice("contact:".length) : null;
+  if (which === "onto-a-contact") {
+    if (contact) await addTo(contact);
+    else await addNew(query.value.trim());
+  } else if (contact) {
+    if (!(await mergeHere(contact, name))) return;
+  } else {
+    const mine = model.value.mine;
+    const handle = id.slice("handle:".length);
+    if (mine) await act(() => linkHandle(handle, mine.key));
+  }
+  if (!error.value) box.value = null;
+}
+
+/// Every handle of `other` comes here, and `other` is this contact after.
+/// False where the person changed their mind.
+async function mergeHere(other: string, name: string): Promise<boolean> {
   const mine = model.value.mine;
-  if (!mine) return;
-  const name = nameOf(mine);
+  if (!mine) return false;
+  const here = nameOf(mine);
   const ok = await confirmAction(
-    `Merge ${name} into ${target.name}? ${target.name} keeps everything of ${name}: ` +
-      "handles, details, labels and its photo where it has none.",
+    `Add everything of ${name} to ${here}? Its handles, labels and details come to ${here}, ` +
+      `and ${name} stops being a contact of its own.`,
   );
-  if (!ok) return;
+  if (!ok) return false;
   await act(async () => {
-    await mergeContacts(mine.key, target.contact_id);
-    merging.value = false;
+    await mergeContacts(other, mine.key);
     await ask();
   });
+  return true;
 }
 
-function addLabel(s: PersonSection): string {
-  const n = linkable(s).length;
-  return `Add ${n === 1 ? "its other handle" : `its ${n} other handles`} to ${model.value.title}`;
-}
-
-// ── Adding them, when they are not in your contacts ───────────────────
+// ── Adding them, when they are on no contact ──────────────────────────
 
 const canAdd = computed(() => {
   void version.value;
@@ -565,46 +642,21 @@ const whenHeld = (o: Offer): WhenHeld | undefined =>
 function holdAs(o: Offer, held: WhenHeld) {
   heldAs.value = { ...heldAs.value, [o.handle]: held };
 }
-const newName = ref("");
-watch(
-  () => nameToOffer(subject.value, model.value),
-  (name) => {
-    newName.value ||= name;
-  },
-  { immediate: true },
-);
-
-/// Your contacts the name finds, the one of exactly that name first: the
-/// handle may belong on one of them.
-const found = ref<ContactSummary[]>([]);
-let searched = 0;
-async function findContacts() {
-  const mine = ++searched;
-  const name = newName.value.trim();
-  let hits: ContactSummary[] = [];
-  try {
-    if (canAdd.value && name) hits = await searchContacts(name);
-  } catch (e) {
-    error.value = (e as Error).message;
-  }
-  if (mine !== searched) return;
-  found.value = [...hits.filter(named), ...hits.filter((c) => !named(c))].slice(0, 5);
-}
-const named = (c: ContactSummary) => c.name.toLowerCase() === newName.value.trim().toLowerCase();
-watch([canAdd, newName], findContacts);
-
 /// What the card an offered handle came from said of it.
 const offerSaid = (o: Offer): HandleFrom => ({ label: o.label, copied_from: o.card });
 
-const addTo = (c: ContactSummary) =>
+const addTo = (contactId: string) =>
   act(async () => {
     for (const o of ticked.value) {
-      await linkHandle(o.handle, c.contact_id, whenHeld(o), offerSaid(o));
+      await linkHandle(o.handle, contactId, whenHeld(o), offerSaid(o));
+    }
+    // A card with no handle has nothing to put on the contact.
+    if (ticked.value.length === 0) {
+      props.ctx.host.open(personSource(contactSubject(contactId), { seenIn: null }));
     }
   });
-const add = () =>
+const addNew = (name: string) =>
   act(async () => {
-    const name = newName.value.trim();
     if (ticked.value.length === 0) {
       // Nothing but the contact names someone added with no handle.
       written.value = contactSubject(await createContact(name, []));
@@ -625,50 +677,49 @@ const add = () =>
     ]);
     if (added.skipped.length) error.value = addedSummary(added);
   });
-function openContact(c: ContactSummary) {
-  props.ctx.host.open(personSource(contactSubject(c.contact_id), { seenIn: null }));
-}
 
-const addForm = ref<HTMLElement | null>(null);
-/// Opened from a chip, the page takes the keyboard, so that Enter adds.
+const addButton = ref<HTMLButtonElement | null>(null);
+/// Opened from a chip, the page takes the keyboard, so that Enter adds;
+/// opened by the chip's "Add to a contact…", the box is open already.
 async function takeKeyboard() {
-  if (justOpened.value?.subject !== written.value) return;
-  await findContacts();
-  await nextTick();
-  if (justOpened.value?.subject !== written.value) return;
+  const opened = justOpened.value;
+  if (opened?.subject !== written.value) return;
   justOpened.value = null;
-  const first = found.value[0];
-  const button = first && named(first) ? ".person-found button" : "button[type=submit]";
-  addForm.value?.querySelector<HTMLButtonElement>(button)?.focus();
+  if (!canAdd.value) return;
+  if (opened.adding) openBox("onto-a-contact");
+  await nextTick();
+  addButton.value?.focus();
 }
 watch(justOpened, () => {
   if (asked.value) void takeKeyboard();
 });
 
-// ── Copying what a source says into your contact ─────────────────────
+// ── The sources ───────────────────────────────────────────────────────
 
-const editor = ref<InstanceType<typeof ContactEditor> | null>(null);
+const sectionKey = (s: PersonSection) => `${s.sourceId}\u0000${s.contact.key}`;
 
-/// What *Use* beside a value copies, while your contact does not hold it.
-function usable(v: SourceValue | null): SourceValue | null {
-  if (!v || !model.value.mine) return null;
-  const current = editor.value?.current;
-  return current && holds(current, v) ? null : v;
+/// Whether a source says more than its line does: more about them, or a
+/// handle other than those the page found it by.
+function saysMore(s: PersonSection): boolean {
+  return (
+    sectionLines(s.contact).length > 0 ||
+    s.contact.handles.some((h) => !h.handle || !s.via.includes(h.handle))
+  );
 }
 
-const nameValue = (c: NormalizedContact): SourceValue | null => {
-  const name = c.names[0]?.trim();
-  return name ? { part: "name", value: name } : null;
-};
-
-async function copyFrom(s: PersonSection, v: SourceValue) {
-  await editor.value?.copy(v, { source_id: s.sourceId, key: s.contact.key });
+/// The lines opened or closed by hand; the source the chip was seen in,
+/// or an only one, starts open.
+const opened = ref<Record<string, boolean>>({});
+const isOpen = (s: PersonSection) =>
+  saysMore(s) && (opened.value[sectionKey(s)] ?? (s.seenHere || model.value.sections.length === 1));
+function toggle(s: PersonSection) {
+  opened.value = { ...opened.value, [sectionKey(s)]: !isOpen(s) };
 }
-
-/// What a source's card says of one of its handles, which linking it keeps.
-function saidBy(s: PersonSection, handle: string): HandleFrom {
-  const h = s.contact.handles.find((x) => x.handle === handle);
-  return { label: h?.label ?? null, copied_from: { source_id: s.sourceId, key: s.contact.key } };
+const openable = computed(() => model.value.sections.filter(saysMore));
+const allOpen = computed(() => openable.value.every(isOpen));
+function toggleAll() {
+  const to = !allOpen.value;
+  opened.value = Object.fromEntries(openable.value.map((s) => [sectionKey(s), to]));
 }
 
 /// What the page says where it has nobody to show.
@@ -718,62 +769,35 @@ const headPhoto = computed(() => {
         @error="photoFailed"
       />
       <div class="person-head-text">
-        <h1 class="person-name" :ref="(el) => drawHeading(el, version)"></h1>
+        <div class="person-title">
+          <form v-if="renaming" @submit.prevent="rename">
+            <input
+              ref="nameInput"
+              v-model="typedName"
+              class="person-input person-rename"
+              aria-label="Name"
+              @keydown.esc="renaming = false"
+              @blur="rename"
+            />
+          </form>
+          <h1 v-else class="person-name" :ref="(el) => drawHeading(el, version)"></h1>
+          <button
+            v-if="model.mine && !renaming"
+            type="button"
+            class="person-link"
+            :disabled="busy"
+            @click.stop="startRename"
+          >
+            Rename
+          </button>
+        </div>
         <p v-if="model.mine || model.sharedBy.length || canAdd" class="person-about">
           <template v-if="model.sharedBy.length">
             Shared by {{ model.sharedBy.length }} of your contacts
           </template>
-          <template v-else-if="model.mine">
-            In your contacts · known to {{ model.sections.length }}
-            {{ model.sections.length === 1 ? "source" : "sources" }}
-          </template>
+          <template v-else-if="model.mine">In your contacts</template>
           <template v-else>Not in your contacts</template>
         </p>
-        <div class="person-actions">
-          <button
-            v-if="everythingQuery"
-            type="button"
-            class="person-button"
-            @click.stop="everything"
-          >
-            Everything with them
-          </button>
-          <button
-            v-if="model.mine"
-            type="button"
-            class="person-button"
-            title="This is me, Merge into…"
-            aria-label="More for this contact"
-            :disabled="busy"
-            @click.stop="openPageMenu"
-          >
-            ⋯
-          </button>
-        </div>
-        <div v-if="merging && model.mine" class="person-merge">
-          <input
-            ref="mergeInput"
-            v-model="mergeQuery"
-            class="person-input"
-            :placeholder="`Merge ${model.title} into…`"
-            aria-label="Contact to merge into"
-            @input="findMergeTargets"
-            @keydown.esc="merging = false"
-          />
-          <ul class="person-found">
-            <li v-for="c in mergeTargets" :key="c.contact_id">
-              <button
-                type="button"
-                class="person-button"
-                :disabled="busy"
-                @click.stop="mergeInto(c)"
-              >
-                Merge into <b>{{ c.name }}</b>
-              </button>
-            </li>
-          </ul>
-          <button type="button" class="person-button" @click.stop="merging = false">Cancel</button>
-        </div>
         <ul v-if="model.sharedBy.length" class="person-shared" aria-label="Who has it">
           <li
             v-for="c in model.sharedBy"
@@ -781,8 +805,52 @@ const headPhoto = computed(() => {
             :ref="(el) => drawContact(el, c, version)"
           ></li>
         </ul>
-        <div v-if="canAdd" ref="addForm" class="person-add">
-          <ul v-if="offered.length" class="person-offers" aria-label="Handles to add">
+        <div class="person-actions">
+          <button
+            v-if="canAdd"
+            ref="addButton"
+            type="button"
+            class="person-button"
+            :disabled="busy || box !== null"
+            @click.stop="openBox('onto-a-contact')"
+          >
+            Add to a contact…
+          </button>
+          <button
+            v-if="model.mine"
+            type="button"
+            class="person-button"
+            :disabled="busy || box !== null"
+            @click.stop="openBox('onto-this-one')"
+          >
+            Add to {{ nameOf(model.mine) }}…
+          </button>
+          <button
+            v-if="everythingQuery"
+            type="button"
+            class="person-button"
+            @click.stop="everything()"
+          >
+            Everything with them
+          </button>
+          <button
+            v-if="model.mine"
+            type="button"
+            class="person-button"
+            title="This is me, Delete contact…"
+            aria-label="More for this contact"
+            :disabled="busy"
+            @click.stop="openPageMenu"
+          >
+            ⋯
+          </button>
+        </div>
+        <div v-if="box" class="person-box">
+          <ul
+            v-if="box === 'onto-a-contact' && offered.length"
+            class="person-offers"
+            aria-label="Handles to add"
+          >
             <li v-for="o in offered" :key="o.handle">
               <input
                 type="checkbox"
@@ -811,7 +879,7 @@ const headPhoto = computed(() => {
                     :disabled="busy"
                     @change="holdAs(o, 'share')"
                   />
-                  Both
+                  Keep it on both
                 </label>
                 <label>
                   <input
@@ -826,40 +894,33 @@ const headPhoto = computed(() => {
               </span>
             </li>
           </ul>
-          <ul v-if="found.length" class="person-found">
-            <li v-for="c in found" :key="c.contact_id">
-              <button
-                v-if="ticked.length"
-                type="button"
-                class="person-button"
-                :disabled="busy"
-                @click="addTo(c)"
-              >
-                Add to <b>{{ c.name }}</b>
-              </button>
-              <button v-else type="button" class="person-button" @click="openContact(c)">
-                Open <b>{{ c.name }}</b>
-              </button>
-            </li>
-          </ul>
-          <form class="person-create" @submit.prevent="add">
-            <input
-              v-model="newName"
-              class="person-input"
-              aria-label="Name for a new contact"
-              placeholder="Name"
-            />
-            <button type="submit" class="person-button" :disabled="busy || !newName.trim()">
-              Add to contacts
-            </button>
-          </form>
+          <p
+            v-if="box === 'onto-a-contact' && offered.length && !ticked.length"
+            class="person-muted"
+          >
+            Tick at least one handle to add.
+          </p>
+          <PickBox
+            :key="box"
+            v-model:query="query"
+            :label="
+              box === 'onto-a-contact' ? 'Which contact?' : 'A handle, or another of your contacts'
+            "
+            :options="answered.options"
+            :ready="boxReady"
+            :disabled="
+              busy || (box === 'onto-a-contact' && offered.length > 0 && ticked.length === 0)
+            "
+            @pick="onPick"
+            @close="box = null"
+          />
         </div>
         <p v-if="error" class="person-error">{{ error }}</p>
       </div>
     </header>
 
-    <section v-if="aboutHere.length" class="person-section" aria-label="Suggested">
-      <h2 class="person-source">Suggested</h2>
+    <section v-if="aboutHere.length" class="person-part" aria-label="Suggested">
+      <h2 class="person-part-name">Suggested</h2>
       <SuggestionItem
         v-for="x in aboutHere"
         :key="x.subject"
@@ -870,36 +931,9 @@ const headPhoto = computed(() => {
       />
     </section>
 
-    <section v-if="model.mine" class="person-section person-mine" aria-label="Your contact">
-      <h2 class="person-source">Your contact</h2>
-      <div class="person-labels" role="group" aria-label="Labels">
-        <span v-for="l in myLabels" :key="l.annotation_uuid" class="person-label">
-          {{ labelText(l.label_path ?? []) }}
-          <button
-            type="button"
-            class="person-label-off"
-            :aria-label="`Take the label ${(l.label_path ?? []).join(' \u203a ')} off`"
-            :disabled="busy"
-            @click.stop="takeLabel(l)"
-          >
-            ×
-          </button>
-        </span>
-        <form class="person-label-add" @submit.prevent="giveLabel">
-          <input
-            v-model="newLabel"
-            class="person-input"
-            list="person-known-labels"
-            placeholder="Add a label"
-            aria-label="Add a label"
-            :disabled="busy"
-          />
-          <datalist id="person-known-labels">
-            <option v-for="l in offeredLabels" :key="l" :value="l"></option>
-          </datalist>
-        </form>
-      </div>
-      <ul v-if="!editor?.editing" class="person-handles">
+    <section v-if="model.mine" class="person-part person-mine" aria-label="Handles">
+      <h2 class="person-part-name">Handles</h2>
+      <ul class="person-handles">
         <li v-for="h in model.mine.handles" :key="h.value">
           <span
             v-if="h.handle"
@@ -908,130 +942,187 @@ const headPhoto = computed(() => {
           ></span>
           <span v-else>{{ h.value }}</span>
           <span v-if="h.label" class="person-muted">{{ h.label }}</span>
-          <span v-if="othersNamed(h.handle)" class="person-muted">
-            shared with {{ othersNamed(h.handle) }}
-          </span>
           <label v-if="h.handle && h.stopped_working_by" class="person-muted">
             stopped working by
             <input
               class="person-input person-date"
-              :value="h.stopped_working_by"
               :disabled="busy"
+              :value="h.stopped_working_by"
+              size="10"
               title="2019, 2019-06 or 2019-06-14; empty when it works again"
-              @change="stoppedBy(h.handle, $event)"
+              @change="
+                setStopped(h.handle, ($event.target as HTMLInputElement).value.trim() || null)
+              "
             />
           </label>
+          <span v-if="othersNamed(h.handle)" class="person-muted">
+            shared with {{ othersNamed(h.handle) }}
+          </span>
+          <button
+            v-if="h.handle"
+            type="button"
+            class="person-link"
+            :aria-label="`Remove ${named(h.handle, shownValue(h))} from ${nameOf(model.mine)}`"
+            :title="`Remove from ${nameOf(model.mine)}`"
+            :disabled="busy"
+            @click.stop="removeHandle(h.handle)"
+          >
+            Remove
+          </button>
+          <button
+            v-if="h.handle"
+            type="button"
+            class="person-link"
+            :class="{ 'person-on-point': !h.stopped_working_by }"
+            :aria-label="`${named(h.handle, shownValue(h))} ${h.stopped_working_by ? 'works again' : 'no longer works'}`"
+            :title="
+              h.stopped_working_by
+                ? 'Take the date off'
+                : 'An old address or number: still theirs in what it wrote, and marked as old'
+            "
+            :disabled="busy"
+            @click.stop="setStopped(h.handle, h.stopped_working_by ? null : todayPartialDate())"
+          >
+            {{ h.stopped_working_by ? "Works again" : "No longer works" }}
+          </button>
         </li>
       </ul>
-      <ContactEditor
-        ref="editor"
-        :contact-id="model.mine.key"
-        :photo-url="model.mine.photo_url ?? null"
-        :linked="model.mine.handles"
-        :sources="model.sections.map((s) => s.contact)"
-        :source-name="sourceLabel"
-      />
-    </section>
-
-    <section
-      v-for="s in model.sections"
-      :key="s.sourceId + '\u0000' + s.contact.key"
-      class="person-section"
-      :class="{ 'person-seen-here': s.seenHere }"
-      :aria-label="sourceLabel(s.sourceId)"
-    >
-      <h2 class="person-source">
-        <EntityChip
-          :entry="{ kind: 'group', id: s.sourceId }"
-          :shown="s.sourceId"
-          quiet
-          :open-card="(source) => props.ctx.host.open(source)"
-        />
-        <span v-if="s.seenHere" class="person-badge">seen here</span>
-        <span v-if="s.sameDigits.length" class="person-badge">same digits</span>
-        <span v-if="readableVia(s).length" class="person-via">
-          via {{ readableVia(s).join(", ") }}
-        </span>
-      </h2>
-      <div class="person-record">
-        <img
-          v-if="photoOf(s.contact)"
-          class="person-photo"
-          :src="photoOf(s.contact)!"
-          alt=""
-          @error="photoFailed"
-          :title="model.mine ? 'Drag onto your contact’s photo to use it' : undefined"
-        />
-        <div>
-          <p class="person-record-name">
-            {{ nameOf(s.contact) }}
+      <p v-if="model.mine.handles.length === 0" class="person-muted">
+        None yet, so no search finds what they wrote.
+      </p>
+      <p v-if="removed" class="person-muted" role="status">
+        Removed {{ removed.shown }} from {{ nameOf(model.mine) }}.
+        <button type="button" class="person-link" :disabled="busy" @click.stop="undoRemove">
+          Undo
+        </button>
+      </p>
+      <div v-if="also.length" class="person-also" role="group" aria-label="Also theirs">
+        <p class="person-muted">Your sources say these are theirs too:</p>
+        <ul class="person-handles">
+          <li v-for="h in also" :key="h.handle">
+            <span
+              class="person-chip"
+              :ref="(el) => drawInto(el, h.handle, h.shown, version)"
+            ></span>
+            <span v-if="h.label" class="person-muted">{{ h.label }}</span>
+            <span class="person-muted">{{ h.sources.map(sourceLabel).join(", ") }}</span>
             <button
-              v-if="usable(nameValue(s.contact))"
               type="button"
-              class="person-button person-use"
-              :aria-label="`Use ${valueText(nameValue(s.contact)!)}`"
-              @click.stop="copyFrom(s, nameValue(s.contact)!)"
+              class="person-link"
+              :aria-label="`Add ${named(h.handle, h.shown)} to ${nameOf(model.mine)}`"
+              :title="`Add to ${nameOf(model.mine)}`"
+              :disabled="busy"
+              @click.stop="addAlso(h)"
             >
-              Use
+              Add
             </button>
-          </p>
-          <ul class="person-handles">
-            <li v-for="h in s.contact.handles" :key="h.value">
-              <span
-                v-if="h.handle"
-                class="person-chip"
-                :ref="(el) => drawInto(el, h.handle!, shownValue(h), version)"
-              ></span>
-              <span v-else>{{ h.value }}</span>
-              <span v-if="h.label" class="person-muted">{{ h.label }}</span>
-              <span v-if="!h.handle && numbersLike(h.value)" class="person-muted">
-                same digits as {{ numbersLike(h.value) }}
-              </span>
-              <span v-if="stateOf(h.handle) === 'other'" class="person-muted">
-                on {{ othersNamed(h.handle) }}
-              </span>
-              <button
-                v-if="stateOf(h.handle) !== 'this' && usable(handleValueOf(h))"
-                type="button"
-                class="person-button person-use"
-                :aria-label="`Use ${valueText(handleValueOf(h)!)}`"
-                @click.stop="copyFrom(s, handleValueOf(h)!)"
-              >
-                Use
-              </button>
-            </li>
-          </ul>
-          <button
-            v-if="linkable(s).length"
-            type="button"
-            class="person-button person-link"
-            :disabled="busy"
-            @click.stop="addAll(s)"
-          >
-            {{ addLabel(s) }}
-          </button>
-        </div>
+          </li>
+        </ul>
       </div>
-      <dl v-if="sectionLines(s.contact, formatStamp).length" class="person-lines">
-        <template
-          v-for="line in sectionLines(s.contact, formatStamp)"
-          :key="line.label + line.value"
-        >
+      <div v-if="labels.length" class="person-labels" role="group" aria-label="Labels">
+        <span v-for="l in labels" :key="l.annotation_uuid" class="person-label">
+          {{ labelText(l.label_path ?? []) }}
+        </span>
+      </div>
+      <dl v-if="saved.length" class="person-lines">
+        <template v-for="line in saved" :key="line.label + line.value">
           <dt>{{ line.label }}</dt>
-          <dd>
-            {{ line.value }}
-            <button
-              v-if="usable(line.use)"
-              type="button"
-              class="person-button person-use"
-              :aria-label="`Use ${valueText(line.use!)}`"
-              @click.stop="copyFrom(s, line.use!)"
-            >
-              Use
-            </button>
-          </dd>
+          <dd>{{ line.value }}</dd>
         </template>
       </dl>
+    </section>
+
+    <section v-if="model.sections.length" class="person-part" aria-label="In your sources">
+      <h2 class="person-part-name">
+        In your sources
+        <button
+          v-if="openable.length > 1"
+          type="button"
+          class="person-link"
+          @click.stop="toggleAll"
+        >
+          {{ allOpen ? "Close all" : "Open all" }}
+        </button>
+      </h2>
+      <section
+        v-for="s in model.sections"
+        :key="sectionKey(s)"
+        class="person-section"
+        :class="{ 'person-seen-here': s.seenHere }"
+        :aria-label="sourceLabel(s.sourceId)"
+      >
+        <div class="person-source">
+          <button
+            type="button"
+            class="person-toggle"
+            :class="{ 'person-toggle-none': !saysMore(s) }"
+            :disabled="!saysMore(s)"
+            :aria-expanded="isOpen(s)"
+            :aria-label="`What ${sourceLabel(s.sourceId)} says`"
+            @click.stop="toggle(s)"
+          >
+            {{ isOpen(s) ? "▾" : "▸" }}
+          </button>
+          <EntityChip
+            :entry="{ kind: 'group', id: s.sourceId }"
+            :shown="s.sourceId"
+            quiet
+            :open-card="(source) => props.ctx.host.open(source)"
+          />
+          <span class="person-record-name">{{ nameOf(s.contact) }}</span>
+          <span v-if="s.seenHere" class="person-badge">seen here</span>
+          <span v-if="s.sameDigits.length" class="person-badge">same digits</span>
+          <span v-if="readableVia(s).length" class="person-via">
+            via {{ readableVia(s).join(", ") }}
+          </span>
+          <span v-if="wroteText(s.contact, formatStamp)" class="person-via">
+            {{ wroteText(s.contact, formatStamp) }}
+          </span>
+          <button
+            v-if="everythingQuery"
+            type="button"
+            class="person-link"
+            :aria-label="`Show all with them in ${sourceLabel(s.sourceId)}`"
+            @click.stop="everything(s.sourceId)"
+          >
+            Show all
+          </button>
+        </div>
+        <div v-if="isOpen(s)" class="person-record">
+          <img
+            v-if="photoOf(s.contact)"
+            class="person-photo"
+            :src="photoOf(s.contact)!"
+            alt=""
+            @error="photoFailed"
+          />
+          <div>
+            <ul class="person-handles">
+              <li v-for="h in s.contact.handles" :key="h.value">
+                <span
+                  v-if="h.handle"
+                  class="person-chip"
+                  :ref="(el) => drawInto(el, h.handle!, shownValue(h), version)"
+                ></span>
+                <span v-else>{{ h.value }}</span>
+                <span v-if="h.label" class="person-muted">{{ h.label }}</span>
+                <span v-if="!h.handle && numbersLike(h.value)" class="person-muted">
+                  same digits as {{ numbersLike(h.value) }}
+                </span>
+                <span v-if="stateOf(h.handle) === 'other'" class="person-muted">
+                  on {{ othersNamed(h.handle) }}
+                </span>
+              </li>
+            </ul>
+            <dl v-if="sectionLines(s.contact).length" class="person-lines">
+              <template v-for="line in sectionLines(s.contact)" :key="line.label + line.value">
+                <dt>{{ line.label }}</dt>
+                <dd>{{ line.value }}</dd>
+              </template>
+            </dl>
+          </div>
+        </div>
+      </section>
     </section>
 
     <p v-if="nothing" class="person-muted person-empty">{{ nothing }}</p>
@@ -1095,8 +1186,28 @@ const headPhoto = computed(() => {
   margin: 0.1rem 0 0;
   color: var(--datalib-muted);
 }
-.person-actions,
-.person-create {
+.person-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.person-rename {
+  font-size: 1.3em;
+}
+.person-link {
+  font: inherit;
+  font-size: var(--datalib-font-size-small);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--datalib-accent);
+  cursor: pointer;
+}
+.person-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.person-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
@@ -1133,17 +1244,6 @@ const headPhoto = computed(() => {
   padding: 0;
   list-style: none;
 }
-.person-found {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.5rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-.person-date {
-  width: 7.5em;
-}
 .person-button {
   font: inherit;
   padding: 0.2rem 0.6rem;
@@ -1172,55 +1272,60 @@ const headPhoto = computed(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
-  margin-bottom: 0.45rem;
+  margin-top: 0.45rem;
 }
 .person-label {
   display: inline-flex;
   align-items: center;
   gap: 0.15rem;
-  padding: 0 0.15rem 0 0.5rem;
+  padding: 0 0.5rem;
   border: 1px solid var(--datalib-border);
   border-radius: 999px;
   background: var(--datalib-surface);
 }
-.person-label-off {
-  font: inherit;
-  padding: 0 0.3rem;
+.person-part {
+  border-top: 1px solid var(--datalib-border-soft);
+  padding: 0.6rem 0;
+}
+.person-part-name {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin: 0 0 0.35rem;
+  font-size: 1em;
+  font-weight: 600;
+}
+.person-also {
+  margin-top: 0.5rem;
+}
+.person-section {
+  padding: 0.15rem 0;
+}
+.person-seen-here {
+  border-left: 3px solid var(--datalib-accent);
+  padding-left: 0.4rem;
+}
+.person-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+}
+.person-toggle {
+  width: 1.2rem;
+  padding: 0;
   border: none;
   background: none;
   color: var(--datalib-muted);
   cursor: pointer;
 }
-.person-merge {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  margin-top: 0.4rem;
-}
-.person-section {
-  border-top: 1px solid var(--datalib-border-soft);
-  padding: 0.6rem 0;
-}
-.person-seen-here {
-  border-left: 3px solid var(--datalib-accent);
-  padding-left: 0.6rem;
-}
-.person-source {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin: 0 0 0.35rem;
-  font-size: 1em;
-  font-weight: 600;
+.person-toggle-none {
+  visibility: hidden;
 }
 .person-via {
   font-weight: normal;
   font-size: var(--datalib-font-size-small);
   color: var(--datalib-muted);
-}
-.person-link {
-  margin-top: 0.4rem;
 }
 .person-handles li + li {
   margin-top: 0.15rem;
@@ -1234,15 +1339,13 @@ const headPhoto = computed(() => {
   display: flex;
   gap: 0.6rem;
   align-items: flex-start;
+  margin: 0.2rem 0 0.5rem 1.7rem;
 }
 .person-photo {
   width: 48px;
   height: 48px;
   border-radius: 50%;
   object-fit: cover;
-}
-.person-record-name {
-  margin: 0;
 }
 .person-handles {
   list-style: none;
@@ -1254,8 +1357,15 @@ const headPhoto = computed(() => {
   align-items: center;
   gap: 0.35rem;
 }
-.person-stopped {
-  text-decoration: line-through;
+/* A rare thing to say, once per handle: shown on the row you point at. */
+@media (hover: hover) {
+  .person-handles li:not(:hover, :focus-within) .person-on-point {
+    opacity: 0;
+  }
+}
+.person-date {
+  width: 6.5rem;
+  padding: 0 0.3rem;
 }
 .person-lines {
   display: grid;
@@ -1268,11 +1378,6 @@ const headPhoto = computed(() => {
 }
 .person-lines dd {
   margin: 0;
-}
-.person-use {
-  margin-left: 0.4rem;
-  padding: 0 0.4rem;
-  font-size: var(--datalib-font-size-small);
 }
 .person-empty {
   margin-top: 0.75rem;

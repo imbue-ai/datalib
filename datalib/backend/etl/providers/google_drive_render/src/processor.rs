@@ -171,10 +171,7 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
         ctx.declare_render_units(&render_units)?;
         rendered += render_units.len();
     }
-    let unrendered: Vec<_> = listing
-        .unrendered_row(ctx.name, RENDER_VERSION)
-        .into_iter()
-        .collect();
+    let unrendered: Vec<_> = listing.unrendered_row(ctx.name).into_iter().collect();
     ctx.report_entity_problems(
         &ReadScope::Whole(vec![crate::store::UNRENDERED]),
         &unrendered,

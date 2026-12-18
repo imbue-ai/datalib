@@ -49,7 +49,7 @@ the label of each role that has none, under its first free name. There
 are two:
 
 - `real`: a person or a sender filed in is not spam, filed out is; the
-  contacts card's *Unfiled* hides the senders filed out.
+  contacts card's *Not in contacts* hides the senders filed out.
 - `muted`: a problem filed in counts toward nothing (§"Muting a
   problem"). It is first called *Muted problems*.
 

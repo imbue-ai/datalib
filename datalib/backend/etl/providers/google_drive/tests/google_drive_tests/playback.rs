@@ -220,7 +220,7 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         .await
         .try_into()
         .unwrap();
-    assert_eq!(lost.what(), "over_size_limit nulled warning - -");
+    assert_eq!(lost.what(), "over_size_limit warning - -");
     assert!(lost.sample.contains("odp"), "{lost:?}");
 
     let held: Vec<(String, Option<String>)> =
@@ -663,7 +663,7 @@ async fn a_download_past_the_size_cap_is_left_out_with_a_warning() {
         .unwrap();
     assert_eq!(
         lost.what(),
-        "over_size_limit nulled warning - /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+        "over_size_limit warning - /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
     );
     assert!(lost.sample.contains("image"), "{lost:?}");
 
@@ -671,7 +671,7 @@ async fn a_download_past_the_size_cap_is_left_out_with_a_warning() {
         .await
         .try_into()
         .unwrap();
-    assert_eq!(lost.what(), "over_size_limit dropped warning - -");
+    assert_eq!(lost.what(), "over_size_limit warning - -");
     assert!(lost.sample.contains("MiB"), "{lost:?}");
     db.close().await;
 }
@@ -716,7 +716,7 @@ async fn an_image_link_off_googles_hosts_is_not_fetched() {
         .unwrap();
     assert_eq!(
         lost.what(),
-        "deliberate_loss nulled warning google_hosts_only /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+        "deliberate_loss warning google_hosts_only /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
     );
     assert!(lost.sample.ends_with(elsewhere), "{lost:?}");
     db.close().await;
@@ -777,7 +777,7 @@ async fn a_doc_the_account_may_not_download_is_kept_without_its_export() {
         .await
         .try_into()
         .unwrap();
-    assert_eq!(lost.what(), "forbidden nulled warning - -");
+    assert_eq!(lost.what(), "forbidden warning - -");
     assert!(
         lost.sample.contains("odt") && lost.sample.contains("download"),
         "{lost:?}"
@@ -1227,7 +1227,6 @@ async fn each_parts_key_answers_its_own_files_bytes() {
 #[derive(Debug)]
 struct LeftOut {
     reason: String,
-    outcome: String,
     severity: String,
     rule: Option<String>,
     path: Option<String>,
@@ -1237,9 +1236,8 @@ struct LeftOut {
 impl LeftOut {
     fn what(&self) -> String {
         format!(
-            "{} {} {} {} {}",
+            "{} {} {} {}",
             self.reason,
-            self.outcome,
             self.severity,
             self.rule.as_deref().unwrap_or("-"),
             self.path.as_deref().unwrap_or("-")
@@ -1250,25 +1248,17 @@ impl LeftOut {
 /// Every problem row keyed `key`.
 async fn left_out(db: &RawDb, key: &str) -> Vec<LeftOut> {
     test_sql!(
-        "SELECT reason, outcome, severity, rule, path, sample FROM problems \
+        "SELECT reason, severity, rule, path, sample FROM problems \
          WHERE scope_key = ? ORDER BY reason"
     )
-    .query_as::<(
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        String,
-    )>()
+    .query_as::<(String, String, Option<String>, Option<String>, String)>()
     .bind(key)
     .fetch_all(db.pool())
     .await
     .unwrap()
     .into_iter()
-    .map(|(reason, outcome, severity, rule, path, sample)| LeftOut {
+    .map(|(reason, severity, rule, path, sample)| LeftOut {
         reason,
-        outcome,
         severity,
         rule,
         path,

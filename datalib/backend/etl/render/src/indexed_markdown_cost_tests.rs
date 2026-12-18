@@ -1,6 +1,7 @@
 //! What the render store does to keep one message appended to a chat
 //! follows the message, not the chat: a chat of 1,000 messages writes what
-//! one of 10 does. Counted by `datalib_sql_work`, each statement by its
+//! one of 10 does, and one put mid-chat writes one piece where the chat's
+//! pieces are keyed. Counted by `datalib_sql_work`, each statement by its
 //! name. And what it writes in place is what a store written from nothing
 //! holds.
 
@@ -16,6 +17,7 @@ use super::{IndexedMarkdownStore, Input};
 use crate::blocks::Block;
 use crate::grid_index::RenderedDocument;
 use crate::item::Item;
+use crate::order_key::OrderKey;
 use crate::section::{ChatFacts, Section};
 
 const CHAT: &str = "c1";
@@ -148,6 +150,64 @@ fn an_appended_message_writes_the_same_in_a_long_chat() {
     ] {
         assert_eq!(long[name].rows, written, "{name}");
     }
+}
+
+/// `md` with each piece keyed by ten times its place, as a renderer whose
+/// messages have an order of their own keys them.
+fn keyed(mut md: RenderedDocument) -> RenderedDocument {
+    md.sections = md
+        .sections
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| s.at(OrderKey::default().number(10 * i as i64)))
+        .collect();
+    md
+}
+
+/// `md` with a message sent between its 50th and 51st.
+fn with_one_put_before_the_51st(mut md: RenderedDocument) -> RenderedDocument {
+    let late = "m00050b";
+    let piece = Section::item(
+        late,
+        "msg".into(),
+        Item::new(ItemForm::Message, vec![Block::Plain("late".into())]),
+    );
+    let piece = match &md.sections[50].order_key {
+        Some(_) => piece.at(OrderKey::default().number(10 * 50 + 5)),
+        None => piece,
+    };
+    md.sections.insert(51, piece);
+    md.rows.push(node(late, false, 101));
+    md
+}
+
+/// The rows the store's pieces changed by to keep `after` in place of
+/// `before`.
+fn pieces_written(before: RenderedDocument, after: RenderedDocument) -> u64 {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
+    store.put_document(&before).unwrap();
+    store.commit("the chat").unwrap();
+    let ((), counted) = datalib_sql_work::counted_blocking(|| {
+        store.put_document(&after).unwrap();
+    });
+    store.close();
+    counted.expect("this test counts").statements["etl.render.store.upsert_sections"].rows
+}
+
+/// A message sent between two others moves every piece after it where
+/// pieces are kept at their places; where they are keyed, it writes its
+/// own and no other.
+#[test]
+fn a_message_put_mid_chat_writes_one_piece_where_pieces_are_keyed() {
+    let keyed_written = pieces_written(
+        keyed(chat(100)),
+        with_one_put_before_the_51st(keyed(chat(100))),
+    );
+    assert_eq!(keyed_written, 1);
+    let placed_written = pieces_written(chat(100), with_one_put_before_the_51st(chat(100)));
+    assert_eq!(placed_written, 50);
 }
 
 /// `chat(20)` after a sync that edited message 3, deleted messages 7 and

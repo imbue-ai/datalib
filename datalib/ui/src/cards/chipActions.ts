@@ -12,7 +12,7 @@ import { rowMenu, type MenuAction } from "@/config/rowMenu";
 import { setT0 } from "@/config/timeView";
 import { isDesktopApp, revealActionLabel } from "@/desktop";
 import { openExternal } from "@/externalLinks";
-import type { MenuEntry } from "@/grid/menu";
+import type { MenuEntry, MenuItem } from "@/grid/menu";
 import { filterToken } from "@/grid/query";
 import { pushToast } from "@/toasts";
 import { menuTarget, rowActions, withBrowse } from "./rowActions";
@@ -101,35 +101,7 @@ export type ChipAction = (typeof CHIP_ACTIONS)[number];
 /** An entry of a group's or step's Sources row, offered on its chip. */
 export type RowEntryId = `row:${MenuAction}`;
 export type ChipEntryId = ChipAction | RowEntryId;
-export type ChipEntry = {
-  id: ChipEntryId;
-  label: string;
-  separator?: boolean;
-  /** Why the entry cannot be taken now, shown on hover; null when it can. */
-  disabled?: string | null;
-  /** It stops or empties something. */
-  danger?: boolean;
-};
-
-/** An entry of a chip's menu as `ChipMenu` draws it: a chip's own, or one
- *  the surface adds, as the search field and the log-line card do. */
-export type MenuItem = Omit<ChipEntry, "id"> & { id: string };
-
-type Size = { width: number; height: number };
-
-/** Where a menu of `size` opens for a press at `at`: there, or moved
- *  left and up just enough to stay on screen. */
-export function menuPlacement(
-  at: { x: number; y: number },
-  size: Size,
-  viewport: Size,
-): { left: number; top: number } {
-  const MARGIN = 8;
-  return {
-    left: Math.max(0, Math.min(at.x, viewport.width - size.width - MARGIN)),
-    top: Math.max(0, Math.min(at.y, viewport.height - size.height - MARGIN)),
-  };
-}
+export type ChipEntry = Omit<MenuItem, "id"> & { id: ChipEntryId };
 
 /** The row's entries a chip leaves out, since the chip's own entries
  *  already are them: its id is the chip's Copy, and a step's sync
@@ -315,7 +287,7 @@ function ownMenuOf(chip: Chip): ChipEntry[] {
     }
     case "page": {
       const add: ChipEntry[] = hasContactsApp()
-        ? [{ id: "add", label: "Add to contacts…", separator: true }]
+        ? [{ id: "add", label: "Add to a contact…", separator: true }]
         : [];
       return withLocate(ref, [
         { id: "open", label: "Open" },
@@ -424,10 +396,10 @@ function subjectOf(ref: PersonRef): string {
   }
 }
 
-/** The person a chip just opened, as their page's source names them. Their
- *  page takes the keyboard from it, so Enter adds them; a page opened any
- *  other way leaves it alone. */
-export const justOpened = shallowRef<{ subject: string } | null>(null);
+/** The person a chip just opened, as their page's source names them, and
+ *  whether to add them. Their page takes the keyboard from it, so Enter
+ *  adds them; a page opened any other way leaves it alone. */
+export const justOpened = shallowRef<{ subject: string; adding: boolean } | null>(null);
 
 /** Open what a chip names, or the problems behind the count in it that
  *  was pressed; false for one that names nothing to open. A node chip's
@@ -436,6 +408,7 @@ export function openChip(
   { ref, onCount }: Chip,
   seenIn: string | null,
   openCard: (source: string) => void,
+  adding = false,
 ): boolean {
   if (ref.kind === "node") {
     const id = parseNode(ref.uri);
@@ -457,7 +430,7 @@ export function openChip(
   const source = chipCardSource(ref, seenIn);
   if (!source) return false;
   const person = ref.kind === "person" || ref.kind === "contact" || ref.kind === "page";
-  justOpened.value = person ? { subject: subjectOf(ref) } : null;
+  justOpened.value = person ? { subject: subjectOf(ref), adding } : null;
   openCard(source);
   return true;
 }
@@ -531,7 +504,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
   switch (id) {
     case "open":
     case "add":
-      openChip(chip, host.seenIn ?? null, host.openCard);
+      openChip(chip, host.seenIn ?? null, host.openCard, id === "add");
       return;
     case "annotate": {
       const target = annotationTarget(ref);

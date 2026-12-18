@@ -262,11 +262,7 @@ impl RenderProcessor for SynthRender {
         let model = blocking(load_model(&pool))?;
         blocking(pool.close());
         let unparsed = self.unparsed.lock().unwrap().clone();
-        ctx.report_unparsed(
-            &ReadScope::Whole(vec!["parents"]),
-            &unparsed,
-            self.render_version(),
-        )?;
+        ctx.report_unparsed(&ReadScope::Whole(vec!["parents"]), &unparsed)?;
 
         // What to render: everything when either side says so, else the
         // union of the driver's stale set and the forward projection.
@@ -413,7 +409,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         render_version: version,
         rows,
         sections: vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(id),
             datalib_etl_render::blocks::markdown(&doc.content),
         )],
         front: Default::default(),
@@ -1111,7 +1107,7 @@ async fn a_changed_input_re_renders_only_the_render_units_that_declared_it() {
 /// entity sweep, not the document one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreadable_raw_row_is_a_problem_until_it_reads() {
-    use datalib_schema::problems::Severity;
+    use datalib_etl_render::problem::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
     let synth = SynthRender::new(world.raw_db.clone());
@@ -1268,7 +1264,7 @@ fn held(world: &World) -> BTreeMap<String, Doc> {
 /// until the render unit renders again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_render_unit_declared_with_nothing_whose_rows_did_not_leave_keeps_its_document() {
-    use datalib_schema::problems::Severity;
+    use datalib_etl_render::problem::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
     let synth = SynthRender::new(world.raw_db.clone());
@@ -1337,7 +1333,7 @@ async fn a_render_unit_declared_with_nothing_whose_rows_left_loses_its_document(
 /// kept document carries, nor make every later run a full walk.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_render_unit_survives_a_full_walk() {
-    use datalib_schema::problems::Severity;
+    use datalib_etl_render::problem::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
     let synth = SynthRender::new(world.raw_db.clone());
@@ -1364,7 +1360,7 @@ async fn a_failed_render_unit_survives_a_full_walk() {
 /// narrowed run, or every silent build failure deletes at the next bump.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_render_unit_declared_with_nothing_keeps_its_document_through_a_full_walk() {
-    use datalib_schema::problems::Severity;
+    use datalib_etl_render::problem::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
     let synth = SynthRender::new(world.raw_db.clone());
@@ -1414,7 +1410,7 @@ async fn a_render_unit_declared_with_nothing_whose_rows_left_goes_on_a_full_walk
 /// not delete it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rows_another_render_unit_already_read_are_no_evidence() {
-    use datalib_schema::problems::Severity;
+    use datalib_etl_render::problem::Severity;
     let td = tempfile::tempdir().unwrap();
     let mut world = World::new(td.path()).await;
     let synth = SynthRender::new(world.raw_db.clone());

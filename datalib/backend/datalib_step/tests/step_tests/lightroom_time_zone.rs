@@ -27,8 +27,9 @@ fn step(root: &Path, function: &str, params: serde_json::Value) {
     );
 }
 
-/// The render's `capture_time_assumed_utc` rows, as `(scope_kind, sample)`.
-async fn assumed_utc(root: &Path) -> Vec<(String, String)> {
+/// The render's `capture_time_assumed_utc` problems: whether each is in a
+/// photo's document, and what it says.
+async fn assumed_utc(root: &Path) -> Vec<(bool, String)> {
     let store = root
         .join(GROUP)
         .join("render_markdown/indexed_markdown.doltlite_db");
@@ -36,9 +37,10 @@ async fn assumed_utc(root: &Path) -> Vec<(String, String)> {
         .await
         .unwrap()
         .expect("a render store with a main");
-    let rows: Vec<(String, String)> = test_sql!(
-        "SELECT scope_kind, sample FROM problems \
-         WHERE rule = 'capture_time_assumed_utc' ORDER BY scope_key"
+    let rows: Vec<(bool, String)> = test_sql!(
+        "SELECT n.document_uuid IS NOT NULL, n.name \
+           FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid \
+          WHERE p.code = 'capture_time_assumed_utc' ORDER BY p.scope_key"
     )
     .query_as()
     .fetch_all(reader.pool())
@@ -138,11 +140,11 @@ async fn a_photo_read_as_utc_carries_a_warning() {
     step(root, "render_markdown", serde_json::json!({}));
     let rows = assumed_utc(root).await;
     assert_eq!(rows.len(), 1, "Troi's alone: {rows:#?}");
-    let (scope_kind, sample) = &rows[0];
-    assert_eq!(scope_kind, "markdown");
+    let (in_a_document, says) = &rows[0];
+    assert!(in_a_document);
     assert_eq!(
-        sample,
-        "the photo records no time zone and the source names none \
+        says,
+        "created_at was trimmed by the rule capture_time_assumed_utc: the photo records no time zone and the source names none \
          (`capture_time_zone`), so its time is read as UTC"
     );
 

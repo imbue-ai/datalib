@@ -659,11 +659,11 @@ warning or an error after every sync, though nothing else was missing.
 So a refusal is remembered: a `refused:<method>` sweep marker
 (`slack:sweep:refused:client.counts` in `sync_scope_state`), stamped
 with the run's `now`. While it is younger than `REFUSAL_REMEMBERED_FOR`
-(a week) the call is not made, and the run writes one `info` row,
-`listing:<method>`, saying when it was refused, when it will be asked
-again, and what goes without it. Once the marker is a week old the
-next run asks again: a call that succeeds deletes the marker and the
-row goes, a refusal stamps it anew. A failure that may pass (an HTTP
+(a week) the call is not made. That is no problem, since no sync and no
+setting of ours mends it: the run logs `slack_refused_call_skipped`,
+saying what the mirror goes without and when the call is asked again.
+Once the marker is a week old the next run asks again: a call that
+succeeds deletes the marker, a refusal stamps it anew. A failure that may pass (an HTTP
 5xx, curl failing, Slack's `internal_error` or `fatal_error`) is not a
 refusal. The ones the shared `latchkey_curl` retries ([Rate limits and
 transient errors](#rate-limits-and-transient-errors)) are asked again
@@ -749,7 +749,7 @@ messages. They are fetched after the conversation listing and before
 the message walk. A listing that fails becomes a `problems` row (a
 warning when Slack refused the token, an error otherwise), leaves that table as it was, and does not stop the sync.
 A refused `client.counts` or `saved.list` is not asked again for a week
-and is an `info` row instead
+and is only logged
 ([A call this token may not make](#a-call-this-token-may-not-make)).
 
 - **`channel_read_states`**, from one `client.counts` call: each

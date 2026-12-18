@@ -6,62 +6,15 @@
 use serde::{Deserialize, Serialize};
 
 crate::closed_set! {
-    /// How loudly the app shows a problem. The count on the Manage row is
-    /// errors and warnings; `info` is a grid filter and never a count.
+    /// Whether something was lost. A finding that says nothing was is a
+    /// log line, not a problem.
+    #[derive(Default)]
     pub enum Severity {
+        /// The record, or the part of it, is not in the library.
+        #[default]
         Error = "error",
+        /// It is, but not all of it, or not as upstream had it.
         Warning = "warning",
-        Info = "info",
-    }
-}
-
-impl Severity {
-    /// The severity of a problem that names none: a record that was lost
-    /// is an error, one that was degraded a warning, one that survived
-    /// intact a finding.
-    pub fn default_for(outcome: Outcome) -> Severity {
-        match outcome {
-            Outcome::Dropped => Severity::Error,
-            Outcome::Nulled => Severity::Warning,
-            Outcome::Ok => Severity::Info,
-        }
-    }
-}
-
-crate::closed_set! {
-    /// Which stage noticed the problem. The fix is in a different place
-    /// for each.
-    pub enum Stage {
-        /// Fetching the record from upstream.
-        Fetch = "fetch",
-        /// Deserializing the stored payload.
-        Parse = "parse",
-        /// Projecting it to markdown.
-        Render = "render",
-        /// Building the record's row in the grid.
-        DatalibNode = "datalib_node",
-        /// Reading a source's time series.
-        TimeSeries = "time_series",
-        /// Listing a calendar's occurrences.
-        Occurrences = "occurrences",
-        /// Embedding a record for search by meaning.
-        Embed = "embed",
-        /// The step's process as a whole, outside any one record: what the
-        /// runner saw it do.
-        Run = "run",
-    }
-}
-
-crate::closed_set! {
-    /// What happened to the record the problem is about. Kept apart from
-    /// [`Severity`], which is how it is shown.
-    pub enum Outcome {
-        /// The record did not reach the index at all.
-        Dropped = "dropped",
-        /// It did, with at least one field discarded.
-        Nulled = "nulled",
-        /// It did, intact: a finding that claims nothing was lost.
-        Ok = "ok",
     }
 }
 
@@ -116,8 +69,6 @@ crate::closed_set! {
         /// A configured entry upstream has sent nothing new for a while,
         /// such as a sensor out of battery.
         Silent = "silent",
-        /// Nothing was lost; a finding worth publishing.
-        Noted = "noted",
         /// The record has no picture this could read, such as a photo its
         /// app has drawn no preview of; it is not in search by meaning.
         NoPicture = "no_picture",
@@ -137,7 +88,7 @@ crate::closed_set! {
         Markdown = "markdown",
         /// The step's own key for the record, file or part of its run:
         /// `<table>:<id>`, `file:<path>`, `listing:<name>`,
-        /// `phase:<name>`, or `process:<program>` for a run-stage row.
+        /// `phase:<name>`, or `process:<program>` for one the runner found.
         /// What a [`Covered`] line matches.
         Entity = "entity",
     }
@@ -147,14 +98,12 @@ crate::closed_set! {
 /// fills the rest of the row (its id, the step's group, the times).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
-    pub stage: Stage,
     pub scope_kind: ScopeKind,
     pub scope_key: String,
-    pub outcome: Outcome,
     pub reason: Reason,
-    /// [`Severity::default_for`] the outcome when `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub severity: Option<Severity>,
+    /// An error where the line says none.
+    #[serde(default)]
+    pub severity: Severity,
     /// What happened, in a few words: `HTTP 404`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sample: String,
@@ -180,20 +129,12 @@ pub struct Problem {
 
 impl Problem {
     /// A problem with only the fields every one has.
-    pub fn new(
-        stage: Stage,
-        scope_kind: ScopeKind,
-        scope_key: impl Into<String>,
-        outcome: Outcome,
-        reason: Reason,
-    ) -> Problem {
+    pub fn new(scope_kind: ScopeKind, scope_key: impl Into<String>, reason: Reason) -> Problem {
         Problem {
-            stage,
             scope_kind,
             scope_key: scope_key.into(),
-            outcome,
             reason,
-            severity: None,
+            severity: Severity::default(),
             sample: String::new(),
             item_uuid: None,
             field: None,

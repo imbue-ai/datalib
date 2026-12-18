@@ -50,9 +50,11 @@ smallest group. No `bbox:`, whose edge nobody but the search knows.
 A search with words to find answers one row a document, so there the
 documents are compared, each must land on a row the filters keep, and the
 rows themselves are checked through the negated step (`-"two words"` lists
-rows). A document's title is its own words, and no message's. The search ranks
-at most 1,000 documents: where more hold the words, the report says how many,
-and only that each one found holds them is checked.
+rows). A document's title is its own words, and no message's: it answers a
+quoted phrase for the messages only where `from:` or another filter drops the
+document's own row, and a `-` takes them out with it. With words to find, a
+row is also tested by what its document hands it: an author or a time where
+it has none, and the people in it.
 
 `--random N` adds N ladders built from the library itself: each step is drawn
 from a row the ladder still keeps, so a search is rarely empty. `--seed`
@@ -119,8 +121,6 @@ GRID_INDEX = "unified_grid_and_search_index/unified_grid_and_search_index/db.sql
 RENDER_STORE = "render_markdown/indexed_markdown.doltlite_db"
 CONTACTS = "datalib_curated/datalib_contacts/contacts.doltlite_db"
 ANNOTATIONS = "datalib_curated/datalib_annotations/annotations.doltlite_db"
-# datalib/backend/applets/src/unified_grid_and_search_index/mod.rs `RANK_DEPTH`.
-RANK_DEPTH = 1000
 PAGE = 20_000
 SAMPLE = 1000
 # Seconds. datalib/backend/http/src/applets.rs `APPLET_READ_TIMEOUT`.
@@ -282,6 +282,8 @@ class Box:
 # ---- What the library says about each node ----
 
 PEOPLE_ROLES = {"to": "to", "cc": "cc", "bcc": "bcc", "mentioned": "mention"}
+# Who is found by name where the source gives no handle for them.
+NAMED_ROLES = {"subject": "subject", "guest": "participant", "pictured": "pictured"}
 PERSON_KEYS = {
     "from": ["from", "author"],
     "to": ["to"],
@@ -289,6 +291,7 @@ PERSON_KEYS = {
     "bcc": ["bcc"],
     "recipient": ["to", "cc", "bcc"],
     "mention": ["mention"],
+    "pictured": ["pictured"],
     "with": [
         *["from", "author", "to", "cc", "bcc", "mention"],
         *["about", "participant", "subject", "pictured"],
@@ -414,8 +417,8 @@ class Facts:
         role, handle, name = person["role"], person.get("handle"), person.get("name")
         if role == "account" and handle:
             self.mine.add(handle)
-        elif role == "subject" and (handle or name):
-            self.say(i, "subject", handle or name or "")
+        elif role in NAMED_ROLES and (handle or name):
+            self.say(i, NAMED_ROLES[role], handle or name or "")
         elif role in PEOPLE_ROLES and handle:
             self.say(i, PEOPLE_ROLES[role], handle)
         if handle:
@@ -447,7 +450,9 @@ class Oracle:
     def __init__(self, root: Path, bin_dir: Path, tz: datetime.tzinfo, facts: Facts):
         self.root, self.bin, self.tz, self.facts = root, bin_dir, tz, facts
         self.grid = sqlite3.connect(f"file:{root / GRID_INDEX}?mode=ro", uri=True)
-        self.kept: collections.OrderedDict[Term, Ids] = collections.OrderedDict()
+        self.kept: collections.OrderedDict[tuple[Term, bool], Ids] = (
+            collections.OrderedDict()
+        )
         # The words of each piece of a document, by the row it is.
         self.drawn: dict[int, list[tuple[int, str]]] = {}
         self.drawn_whole: set[str] = set()
@@ -458,33 +463,78 @@ class Oracle:
             s for step in steps for s in step.get("params", {}).get("not_searched", [])
         }
 
-    def rows(self, terms: list[Term]) -> Ids:
-        """The rows every one of `terms` keeps. Words are asked last, of the
-        documents the rest leave, since their text has to be drawn."""
+    def rows(self, terms: list[Term], handed: bool = False) -> Ids:
+        """The rows every one of `terms` keeps, by their own facts and, when
+        `handed`, by their document's too. Words are asked last, of the
+        documents the rest leave, since their text has to be drawn. A
+        document's title says words for every row in it, where no row that is
+        kept of the document says them all itself."""
         out: Ids | None = None
         terms = [t for t in terms if t.key != "word"]
+        wanted = [t.value for t in terms if t.key == "text" and not t.negate]
+        terms = [t for t in terms if t.key != "text" or t.negate]
         for term in sorted(terms, key=lambda t: t.key == "text"):
             if term.key == "text":
                 within = self.facts.all if out is None else out
-                held = self.holding(term.value, within)
-                out = within - held if term.negate else held
+                out = within - self.holding(term.value, within)
+                out -= self.titled(term.value, within)
                 continue
-            kept = self.keeps(dataclasses.replace(term, negate=False))
+            kept = self.keeps(dataclasses.replace(term, negate=False), handed)
             if out is None:
                 out = self.facts.all - kept if term.negate else set(kept)
             elif term.negate:
                 out -= kept
             else:
                 out &= kept
-        return set(self.facts.all) if out is None else out
+        rows = set(self.facts.all) if out is None else out
+        return self.saying(wanted, rows) if wanted else rows
 
-    def keeps(self, term: Term) -> Ids:
+    def saying(self, phrases: list[str], within: Ids) -> Ids:
+        """The rows of `within` that say every phrase, and of a document with
+        none, those it says them all for by its title or they say."""
+        document = self.facts.document
+        said, for_them = set(within), set(within)
+        for phrase in phrases:
+            held = self.holding(phrase, within)
+            said &= held
+            for_them &= held | self.titled(phrase, within)
+        saying_it = {document[i] for i in said if i in document}
+        return said | {i for i in for_them if document.get(i) not in saying_it}
+
+    def titled(self, phrase: str, within: Ids) -> Ids:
+        """The rows of `within` in a document whose title holds `phrase`."""
+        document = self.facts.document
+        documents = {document[i] for i in within if i in document}
+        self.draw(documents)
+        titled = {
+            d
+            for d in documents
+            if words_of(phrase) in dict(self.drawn.get(d, ())[:1]).get(d, "")
+        }
+        return {i for i in within if document.get(i) in titled}
+
+    def keeps(self, term: Term, handed: bool = False) -> Ids:
         term = dataclasses.replace(term, key=ALIASES.get(term.key, term.key))
-        if term not in self.kept:
-            self.kept[term] = self.read(term)
+        if (term, handed) not in self.kept:
+            own = self.read(term)
+            self.kept[term, handed] = self.hand_down(term.key, own) if handed else own
             if len(self.kept) > 40:  # A set of a million rows is 60 MB.
                 self.kept.popitem(last=False)
-        return self.kept[term]
+        return self.kept[term, handed]
+
+    def hand_down(self, key: str, own: Ids) -> Ids:
+        """`own`, and the rows whose document, one of them, answers `key` for
+        them."""
+        f = self.facts
+        if key == "with":
+            has: Ids = set()
+        elif key == "from":
+            has = self.naming(PERSON_KEYS[key], lambda _: True, by_name=False)
+        elif key in ("after", "before"):
+            has = {i for i, t in f.touched.items() if t}
+        else:
+            return own
+        return own | {i for i, d in f.document.items() if d in own and i not in has}
 
     def read(self, term: Term) -> Ids:
         f, key, value = self.facts, term.key, term.value
@@ -657,10 +707,10 @@ class Oracle:
 
     def found(self, terms: list[Term]) -> Ids:
         """The documents a search with words answers: a conversation when one
-        message the filters keep holds every word, or its title does and its
-        own row is kept; a page when they are anywhere in what is kept of it.
-        Filters that keep no message of a document keep all of it."""
-        f, kept = self.facts, self.rows(terms)
+        message the filters keep holds every word, or its title does; a page
+        when they are anywhere in what is kept of it or in its title. Filters
+        that keep no message of a document keep all of it."""
+        f, kept = self.facts, self.rows(terms, handed=True)
         words = [
             f" {word} "
             for t in terms
@@ -675,8 +725,7 @@ class Oracle:
         for d in documents:
             title, *pieces = self.drawn.get(d) or [(d, "")]
             seen = [w for row, w in pieces if d not in in_part or row in kept]
-            if d in kept:
-                seen.append(title[1])
+            seen.append(title[1])
             if pieces and (d not in in_part or pieces[0][0] in kept):
                 seen.append(title[1] + pieces[0][1])
             if d not in conversations:
@@ -892,7 +941,7 @@ class Checker:
         self, q: str, terms: list[Term], near: Ids | None
     ) -> tuple[Answer, dict[str, Any]]:
         ms, groups_ms = self.asker.timed(q)
-        want = self.oracle.rows(terms)
+        want = self.oracle.rows(terms, handed=finds_words(terms))
         self.either = self.oracle.either_way(terms)
         got = self.asker.everything(q)
         out: dict[str, Any] = {"q": q, "ms": ms, "groups_ms": groups_ms}
@@ -925,13 +974,7 @@ class Checker:
             if at := self.out_of_order(got):
                 wrong.append(at)
         else:
-            missing = self.sample(want)
-            missing -= {
-                f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in missing])
-            }
-            outside = self.sample(near - want)
-            extra = {f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in outside])}
-            out["sampled"] = True
+            missing, extra = self.sampled(q, want, near, out)
         self.report(out, missing, extra)
 
     def compare_documents(
@@ -940,6 +983,18 @@ class Checker:
         f, wrong = self.facts, out["wrong"]
         documents = self.oracle.found(terms)
         out["expected_documents"] = len(documents)
+        if (
+            not len(documents - self.either)
+            <= got.total
+            <= len(documents | self.either)
+        ):
+            wrong.append(f"total {got.total}, expected {len(documents)} documents")
+        if not self.either:
+            self.compare_groups(q, "source_ref", f.source, documents, out)
+        if not got.listed:
+            near = set(f.document.values())
+            self.report(out, *self.sampled(q, documents, near, out))
+            return
         landed = [f.id[u] for u in got.uuids]
         if stray := set(landed) - want - self.either:
             wrong.append(
@@ -949,12 +1004,19 @@ class Checker:
         found = {f.document[i] for i in landed}
         if len(found) != len(landed):
             wrong.append(f"{len(landed) - len(found)} documents given twice")
-        missing = documents - found
-        if len(documents) > RANK_DEPTH and len(found) == RANK_DEPTH:
-            out["cut"], missing = len(documents), set()
-        elif not self.either:
-            self.compare_groups(q, "source_ref", f.source, documents, out)
-        self.report(out, missing, found - documents)
+        self.report(out, documents - found, found - documents)
+
+    def sampled(
+        self, q: str, want: Ids, near: Ids, out: dict[str, Any]
+    ) -> tuple[Ids, Ids]:
+        """Of a list too long to read: some of the rows that should be there
+        and are not, and some that should not be and are."""
+        out["sampled"] = True
+        inside, outside = self.sample(want), self.sample(near - want)
+        f = self.facts
+        held = {f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in inside])}
+        extra = {f.id[u] for u in self.asker.among(q, [f.uuid[i] for i in outside])}
+        return inside - held, extra
 
     def report(self, out: dict[str, Any], missing: Ids, extra: Ids) -> None:
         for what, rows in [
@@ -1885,8 +1947,6 @@ def ladder_lines(out: dict[str, Any]) -> str:
         rows = q.get("expected_documents", q["expected"])
         mark = "WRONG" if q["wrong"] else ("ok ~ " if q.get("sampled") else "ok   ")
         shown = q["step"] if q["step"] is not None else f"    ({q['q']})"
-        if cut := q.get("cut"):
-            shown += f"  (found {RANK_DEPTH} of {cut})"
         lines.append(
             f"  {mark} {rows:>8} rows {q['ms']:>6} ms {q['groups_ms']:>6} ms  {shown[:170]}"
         )

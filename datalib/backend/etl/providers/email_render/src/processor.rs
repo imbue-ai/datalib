@@ -98,16 +98,10 @@ impl SourceRender for EmailRender {
         ctx.report_unparsed(
             &ReadScope::Whole(vec!["accounts", "mailboxes", "threads"]),
             &store.unparsed,
-            Some(self.render_version()),
         )?;
         ctx.report_entity_problems(
             &ReadScope::Whole(vec!["config"]),
-            &unmatched_label_rows(
-                &store.shared,
-                ctx.name,
-                &self.only_render_labels,
-                self.render_version(),
-            ),
+            &unmatched_label_rows(&store.shared, ctx.name, &self.only_render_labels),
         )?;
         ctx.emit_containers(
             &Containers {

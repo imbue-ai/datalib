@@ -12,7 +12,10 @@ the numbers (Ofcom's drama range, +44 7700 900xxx) are made up.
 Read in time order, the messages tell the novel from Elizabeth's side.
 In the app, search with no words and sort by date, oldest first. In
 the library, Elizabeth has curated it the way a person would. Her contacts
-app holds every person with their face. Each message is filed under a
+app holds every person with their face, under every address, number and
+name a source knows them by, the person Photos has their face tagged as
+included, so `with:contact:<id>` finds someone wherever they are. Some are
+labelled *Family*, and two *Not to be believed*. Each message is filed under a
 label for its chapter of the novel (*Pride and Prejudice ▸ Volume II ▸
 Chapter 35: …*), which also files that chapter's heading in the novel.
 She has starred, rated and commented on things. An agent has made
@@ -41,6 +44,18 @@ bazelisk test //examples/pride_and_prejudice:library_test
 The library opens with that record, and syncs as a person's would,
 redoing nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
 TNG libraries run.
+
+```bash
+bazelisk test //examples/pride_and_prejudice:library_search_test
+```
+
+The library answers the searches a person would type into it
+(`library_search_test.py`): who is in a photograph, everything with Jane,
+what happened near Brighton, the emotionally intense moments with Mr.
+Darcy. It also checks that each contact reaches every source that names
+them, and that every person in a photograph has a box on their face. A
+search that should work goes in its `SEARCHES`, with what the story says
+it has to find.
 
 The build is two actions:
 
@@ -89,19 +104,19 @@ The picture in the Pemberley guide is not searched by meaning: the
 
 ## The sources
 
-| source | type | what it holds |
-|---|---|---|
-| `letters` | email (Google Takeout mbox) | letters, threaded by subject; Mr. Darcy's letter carries a picture |
-| `whatsapp` | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
-| `texts` | Apple Messages `chat.db` | Elizabeth and Jane |
-| `photos` | Apple Photos library | Elizabeth's photographs, with people, albums, favorites and where each was taken |
-| `walks` | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
-| `calendar` | `.ics` | the balls, the visits and the weddings |
-| `address_book` | vCards | everyone, with their faces |
-| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
-| `places` | Google Takeout (Maps) | what she reviewed, from the Meryton assembly rooms to the inn at Lambton; the places she starred; and her list for the northern tour |
-| `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
-| `making_of` | Markdown | how every picture was made: each one with its whole prompt |
+| id | name in the app | type | what it holds |
+|---|---|---|---|
+| `letters` | Letters | email (Google Takeout mbox) | letters, threaded by subject; Mr. Darcy's letter carries a picture |
+| `whatsapp` | WhatsApp | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
+| `texts` | Texts | Apple Messages `chat.db` | Elizabeth and Jane |
+| `photos` | Photos | Apple Photos library | Elizabeth's photographs, with people tagged on their faces, albums, favorites and where each was taken |
+| `walks` | Walks | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
+| `calendar` | Calendar | `.ics` | the balls, the visits and the weddings |
+| `address_book` | Address Book | vCards | everyone, with their faces |
+| `drive` | Google Drive | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
+| `places` | Google Maps | Google Takeout (Maps) | what she reviewed, from the Meryton assembly rooms to the inn at Lambton; the places she starred; and her list for the northern tour |
+| `novel` | The Novel | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
+| `making_of` | How It Was Made | Markdown | how every picture was made: each one with its whole prompt |
 
 ## The files
 
@@ -113,6 +128,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
 | `drive.toml` | the Docs and Sheets in Elizabeth's Google Drive, in a little Markdown and plain rows; `drive.py` turns them into what Google's APIs answer, which the build serves to the `google_drive` source as `datalib-step synthesize google_drive` does for the TNG account |
 | `images/` | the pictures `make_images.py` has drawn, `portrait_<seed>.jpg`, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
+| `images/faces.toml` | where each person's face is in each photograph, as the share of its width, its height and its longer side; `drawn` is the `made.toml` time of the picture it was measured on |
 | `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
 | `scenes.toml` | when and where each chapter of the novel happens, and the scenes within a chapter that move to another day or place |
 | `story.py` | reads and checks all of the above; every other script reads the story through it |
@@ -174,7 +190,11 @@ Qwen-Image-2.1, in three stages:
    with no picture given: given the photograph, the model lends the
    family's faces to strangers.
 3. **The scenes**, from `images.toml`, given the faces of the people in
-   them, so a person looks the same everywhere.
+   them, so a person looks the same everywhere. `seed` names the draw
+   chosen when several were tried; without one it comes from the id.
+   Each scene is drawn after `images.toml`'s `style`, or after its own
+   `style`, or after the `[look]` it names: `look = "place"` is for a
+   place with no one in it, whose colours follow the weather and the hour.
 
 `images/made.toml` records what each picture was drawn from and when,
 and a picture whose record still matches is kept. A face is the top middle of
@@ -190,6 +210,10 @@ Qwen-Image-2.1 is under the Qwen Research License, which allows using
 the model for research and evaluation only and puts no terms on what it
 draws. `notes/pictures.md` records how the look and the model were
 chosen, with the candidates that were not.
+
+**A photograph drawn again needs its faces measured again.** The build
+refuses a box measured on another drawing, and a `photo` beat that names
+someone `images/faces.toml` has no face for.
 
 **Until it has run, every picture is a placeholder:** every face is
 `images/placeholder_face.jpg` and every scene `images/placeholder_scene.jpg`,
@@ -207,7 +231,10 @@ turns its plain text into Markdown. It leaves out Project Gutenberg's
 header and license, the illustration captions and the printer's
 colophon. The first edition's three volumes (chapters 1–23, 24–42 and
 43–61) become three notes, one heading per chapter, and the letters
-quoted in the text become blockquotes. Rerunning the script on the same
+quoted in the text become blockquotes. Each volume's properties say it
+was `published: 1813-01-28`, the day the first edition came out, which
+is the note's creation date in the library; it was last modified when
+the build wrote its file. Rerunning the script on the same
 text gives the same files:
 
 ```bash
@@ -218,6 +245,9 @@ A heading is a node of its own (`datalib:node/<uuid>`), and the link
 opens the note at that heading. The chapter labels file each chapter's
 heading beside the messages from that part of the story, and a link on
 *Home* goes straight to Chapter 43.
+
+In the app, *The Novel* opens in the sidebar to its volumes, a volume to
+its chapters, and a chapter to its later scenes.
 
 ### Each chapter's day and place
 

@@ -140,6 +140,7 @@ fn to_contact(source_id: &str, p: &Value) -> ContactDoc {
     person.created_at = connected_on_to_stamp(field(p, "Connected On"));
     person.source_url = (!url.is_empty()).then(|| url.to_string());
     ContactDoc {
+        differs_in: Vec::new(),
         contact: person,
         doc_uuid: id.uuid,
         group_label: GROUP_LABEL.to_string(),

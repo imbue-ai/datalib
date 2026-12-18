@@ -315,10 +315,11 @@ fn people_by_handle_gives_each_sources_account() {
     child.kill().ok();
 }
 
-/// The contacts list's counts and its Unfiled tab, from the grid's rows: a
-/// contact's count is what `from:contact:` finds, and Unfiled is everyone
-/// who wrote and is on no contact, not the library's owner or `me`, most
-/// first, with a sender marked not real only when asked for, and marked.
+/// The contacts list's counts and its *Not in contacts* tab: a contact's
+/// count is what `from:contact:` finds, and the tab is everyone on no
+/// contact, not the library's owner or `me`, whoever wrote the most first
+/// and who wrote nothing last, with a sender marked not real only when
+/// asked for, and marked.
 #[test]
 fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
     let root = tempfile::tempdir().unwrap();
@@ -399,6 +400,11 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
         .map(|r| r["items"].as_u64().unwrap())
         .collect();
     assert!(counts.windows(2).all(|w| w[0] >= w[1]), "{counts:?}");
+    assert_eq!(
+        counts.last(),
+        Some(&0),
+        "who a source only names is listed too: {counts:?}"
+    );
 
     let (_, body) = get(&socket, "/people/unfiled?not_real=true", Some(SECRET));
     let quarks = body["rows"]
@@ -1623,7 +1629,7 @@ fn places_list_a_library_a_level_at_a_time() {
 /// one or under the folder a shortcut to it is in. A Doc shared with the
 /// account in no folder it can see sits in its shortcut's folder. Before,
 /// a Doc sat in a nameless folder of one level, and a shortcut put it
-/// nowhere.
+/// nowhere. A Doc opens onto its headings, down to the last.
 #[test]
 fn a_drive_opens_onto_its_folders() {
     let root = tempfile::tempdir().unwrap();
@@ -1699,6 +1705,7 @@ fn a_drive_opens_onto_its_folders() {
             "children",
         )
         .iter()
+        .filter(|p| p["kind"] == "Folder")
         .map(|p| {
             (
                 "Folder".to_string(),
@@ -1777,6 +1784,29 @@ fn a_drive_opens_onto_its_folders() {
     assert_eq!(
         holds(&place("Folder", "Geordi's notes")),
         vec![a_doc("Engineering notes")]
+    );
+    let names = |uuid: &str| -> Vec<String> {
+        let children = rows(
+            &format!("/library/children?node=datalib:node/{uuid}"),
+            "children",
+        );
+        let label = |c: &serde_json::Value| c["label"].as_str().unwrap().to_string();
+        children.iter().map(label).collect()
+    };
+    assert_eq!(
+        names(&senior_staff),
+        ["Away team briefing", "Duty roster", "Ten Forward stores"],
+        "a folder lists its files by name"
+    );
+    assert_eq!(
+        names(&doc("Engineering notes")),
+        ["Warp core", "Holodeck"],
+        "and a Doc its headings as they are written"
+    );
+    assert_eq!(
+        names(&doc("Captain's log, stardate 41153.7")),
+        ["Away team"],
+        "less one that says the Doc's title again"
     );
     child.kill().ok();
 }
@@ -1933,12 +1963,12 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
             .unwrap()
             .unwrap();
         store
-            .rate(&[format!("datalib:node/{other}")], Some(5), None)
+            .rate(&[format!("datalib:node/{other}")], Some(5), &[])
             .await
             .unwrap()
             .unwrap();
         store
-            .pick(std::slice::from_ref(&doc), Some(1), None)
+            .pick(std::slice::from_ref(&doc), Some(1), &[])
             .await
             .unwrap()
             .unwrap();

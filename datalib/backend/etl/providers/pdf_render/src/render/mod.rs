@@ -17,7 +17,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::words::of_markdown;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 
 pub use convert::RENDER_VERSION;
 use datalib_etl_pdf::ingest::{RawDb, RenderTarget};
@@ -266,7 +266,7 @@ fn render_one(
     let mut sections = Vec::new();
     let (page_rows, problems) = match content {
         Content::Pages(converted) => {
-            let (pages, page_rows) = pages_markdown(&title, &converted.pages, page_uuid);
+            let (pages, page_rows) = pages_markdown(&title, &converted.pages, page_uuid, doc_uuid);
             sections.extend(pages);
             // A warning: the document is here, and short of what the file holds.
             let problems = converted.absent.map(|said| {
@@ -275,31 +275,29 @@ fn render_one(
                     Stage::Render,
                     Scope::Markdown(doc_uuid),
                     Some(doc_uuid),
-                    Outcome::Nulled,
+                    Severity::Warning,
                     Problem::explained(
                         Reason::DeliberateLoss,
                         None,
                         &format!("{}: {said}", t.rel_path),
                     ),
-                    Some(RENDER_VERSION),
                 )
             });
             (page_rows, problems.into_iter().collect())
         }
         Content::FileChanged => {
             let note = Block::Para(vec![em(FILE_CHANGED)]);
-            sections.push(Section::says(None, vec![heading(&title), note]));
+            sections.push(Section::says(Some(doc_uuid), vec![heading(&title), note]));
             let problem = ProblemRow::new(
                 source_id,
                 Stage::Render,
                 Scope::Markdown(doc_uuid),
                 Some(doc_uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 Problem::record(
                     Reason::RenderFailed,
                     &format!("{}: {FILE_CHANGED}", t.rel_path),
                 ),
-                Some(RENDER_VERSION),
             );
             (Vec::new(), vec![problem])
         }
@@ -345,46 +343,34 @@ fn heading(title: &str) -> Block {
     Block::Heading(1, vec![name(title)])
 }
 
-/// The document under its title: one section per readable page, and the
-/// note for a page that could not be read. Returns the sections and each
-/// readable page's number and text, for its node.
+/// The document under its title, which is the document's own body: one
+/// section per page, a page that could not be read saying so. Returns
+/// the sections and each page's number and text, for its node.
 fn pages_markdown(
     title: &str,
     pages: &[convert::Page],
     page_uuid: impl Fn(u32) -> String,
+    document_uuid: &str,
 ) -> (Vec<Section>, Vec<(u32, String)>) {
-    let mut sections = Vec::new();
-    let mut frame = vec![heading(title)];
+    let mut sections = vec![Section::says(Some(document_uuid), vec![heading(title)])];
     let mut page_rows: Vec<(u32, String)> = Vec::with_capacity(pages.len());
     for p in pages {
+        // Each page in a box of its own, so it renders alone.
+        let class = msg_class(datalib_nodes::PROVIDER, &[PAGE_PART]);
+        let uuid = page_uuid(p.number);
         if p.non_textual {
-            // A page we could not read. It goes in the markdown so the
-            // gap is visible to whoever opens the document, but carries
-            // no section wrapper and no node: there is no content to
-            // navigate to, and the note is the same sentence on every
-            // such page in every document. See `convert::note_for_page`.
-            frame.push(Block::Para(vec![em(&p.text)]));
+            // A page we could not read: the note says so to whoever opens
+            // the document, and no search finds it, being the same
+            // sentence on every such page (`convert::note_for_page`).
+            let note = Block::Para(vec![em(&p.text)]);
+            sections.push(Section::in_box(&uuid, class, vec![note]));
+            page_rows.push((p.number, String::new()));
             continue;
         }
-        // Per-page section wrapper, and a section of its own, so the page
-        // renders each page alone. The `data-section-uuid` must be
-        // byte-equal to the page node's `uuid` or row→preview
-        // navigation silently fails (see `etl::section` docs).
-        if !frame.is_empty() {
-            sections.push(Section::says(None, std::mem::take(&mut frame)));
-        }
-        let uuid = page_uuid(p.number);
         // pdf-inspector writes the page as markdown, the words in it as
         // the PDF had them.
-        sections.push(Section::in_box(
-            &uuid,
-            msg_class(datalib_nodes::PROVIDER, &[PAGE_PART]),
-            markdown(&p.text),
-        ));
+        sections.push(Section::in_box(&uuid, class, markdown(&p.text)));
         page_rows.push((p.number, of_markdown(&p.text).text));
-    }
-    if !frame.is_empty() {
-        sections.push(Section::says(None, frame));
     }
     (sections, page_rows)
 }
@@ -413,9 +399,9 @@ mod tests {
             },
         ];
         let (sections, rows) =
-            pages_markdown("<script>x</script> & co", &pages, |n| format!("p{n}"));
+            pages_markdown("<script>x</script> & co", &pages, |n| format!("p{n}"), "o");
         let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
-        assert_eq!(keys, [None, Some("p1"), Some("p2")], "{sections:#?}");
+        assert_eq!(keys, [Some("o"), Some("p1"), Some("p2")], "{sections:#?}");
         assert_eq!(
             sections[0].md(),
             "# &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
@@ -437,6 +423,58 @@ mod tests {
             ],
             "the grid keeps the words"
         );
+    }
+
+    /// A page that could not be read is a page node all the same, its
+    /// piece the note saying so, and no search finds it by the note.
+    #[test]
+    fn an_unread_page_is_its_own_nodes_body() {
+        let pages = [
+            convert::Page {
+                number: 1,
+                text: "Page 1 — no extractable text".to_string(),
+                non_textual: true,
+            },
+            convert::Page {
+                number: 2,
+                text: "Make it so.".to_string(),
+                non_textual: false,
+            },
+        ];
+        let (sections, rows) = pages_markdown("Log", &pages, |n| format!("p{n}"), "o");
+        let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
+        assert_eq!(keys, [Some("o"), Some("p1"), Some("p2")], "{sections:#?}");
+        assert!(sections[1].md().contains("no extractable text"));
+        assert_eq!(rows[0], (1, String::new()));
+    }
+
+    /// A file whose conversion gave no page is its title alone, the
+    /// document's own body.
+    #[test]
+    fn a_file_with_no_page_is_its_title_alone() {
+        let t = RenderTarget {
+            blake3: "b3".into(),
+            title: Some("Blank".into()),
+            author: None,
+            page_count: 1,
+            pdf_type: "text".into(),
+            doc_created_at: None,
+            doc_modified_at: None,
+            abs_path: "/corpus/blank.pdf".into(),
+            rel_path: "blank.pdf".into(),
+            copy_count: 1,
+            path_ids: vec!["p1".into()],
+        };
+        let converted = convert::Converted {
+            pages: Vec::new(),
+            absent: None,
+        };
+        let doc_uuid = datalib_nodes::document("pdfs", &t.blake3, None).uuid;
+        let md = render_one(&t, Content::Pages(converted), "pdfs", &doc_uuid);
+        let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays =
+            datalib_etl_render::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
+        assert!(strays.is_empty(), "{strays:?}");
     }
 
     /// A file that changed since the sync read it is drawn as a note, and

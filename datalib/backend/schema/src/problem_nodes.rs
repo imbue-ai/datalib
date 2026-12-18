@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
     table = "problem_nodes",
     primary_key = "uuid",
     // Only the grid index has them: what a source's copy is replaced by,
-    // and what each search key reads.
-    index = "problem_nodes_by_source:source_id,uuid",
+    // and what each search key reads. The first holds every column a
+    // count of problems groups by, so the count reads it alone.
+    index = "problem_nodes_by_source:source_id,step_id,severity,code,uuid",
     index = "problem_nodes_by_severity:severity,uuid",
     index = "problem_nodes_by_code:code,uuid",
     index = "problem_nodes_by_step:step_id,uuid"

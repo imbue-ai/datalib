@@ -117,7 +117,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     }
     let doc = &emitted[0];
     assert_eq!(doc.document_uuid, document_uuid(SOURCE));
-    assert_eq!(doc.rows.len(), 2, "1 page row + 1 device row");
+    assert_eq!(doc.rows.len(), 4, "the page, Devices, 1 device and Store");
     let page_row = doc.rows.iter().find(|r| r.kind == "Garmin Weight").unwrap();
     assert_eq!(page_row.author.as_deref(), Some("Jean-Luc Picard"));
     assert!(page_row.preview.contains("77.6 kg"), "{}", page_row.preview);
@@ -255,10 +255,24 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
             "Garmin Record",
             "Garmin Badge",
             "Garmin Gear",
-            "Garmin Workout"
+            "Garmin Workout",
+            "Part",
+            "Part",
+            "Part",
+            "Part"
         ]
     );
     let pr = &records.rows[1];
+    let group = records
+        .rows
+        .iter()
+        .find(|r| r.name.as_deref() == Some("Personal records"))
+        .expect("the Personal records group");
+    assert_eq!(pr.parent_uuid.as_deref(), Some(group.uuid.as_str()));
+    assert_eq!(
+        group.parent_uuid.as_deref(),
+        Some(records.document_uuid.as_str())
+    );
     assert!(
         pr.preview
             .contains("Fastest 5 km 21:30 · Running · in Holodeck run: Dixon Hill"),

@@ -142,12 +142,13 @@ words, which decides whether a chunk that is only the head is dropped
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
-`node_renders.text_hash_blake3` hashed with its front matter, its row's
-name and the names of the places the document sits in
-(`IndexKey::drawn_now_of`), since its title and facts come from the
-first two and its text's `In:` line and its context from the last: a
-pull request closed, a document renamed, or one whose folder is renamed,
-is drawn again though its pieces did not change. They record different things: `search_documents`
+`node_renders.text_hash_blake3` (each piece's text and the node it is
+the body of) hashed with its front matter, its row's name and the names
+of the places the document sits in (`IndexKey::drawn_now_of`), since its
+title and facts come from the first two and its text's `In:` line and
+its context (§"Words") from the last: a pull request closed, a document
+renamed, or one whose folder is renamed, is drawn again though its
+pieces did not change. They record different things: `search_documents`
 is the rendering the keyword index holds, and `search_chunked` is the
 rendering an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:
@@ -180,20 +181,23 @@ read the second from the first:
 postings and no stored copy of the text. `bm25()` works on it;
 `snippet()` and `highlight()` do not, and nothing uses them.
 `tests/fts_facts.rs` holds each fact on the SQLite we link. One FTS row is
-one section (a message, or a piece of a page), in three columns:
+one section (a message, or a piece of a page). A section is filed under
+its node (`search_nodes`), as its `part`, so a node's rows are dropped
+and written without touching another's. Its three columns:
 
 1. `title`, on a document's first section only: the `title` its
    renderer put in `node_renders.front` where it wrote one (a name it
    cut, whole), else its row's name (`text::title`). It is the
-   document's own all the same: where a filter drops that first message
-   and keeps the document's row, the title still finds it.
+   document's own all the same: where a filter drops that first message,
+   the title still finds the document, on no message, and one that says
+   the words itself comes before it.
 2. `body`: the section's text.
 3. `context`, on every section: the document's title, then the names of
    the places above it, where it sits and each place it is filed under
    (`text::context`): a Slack message's thread title, workspace and
    channel; a page's title and folders; an email's subject, account and
-   the path of each label it is filed under. Names only, never a place's text. It is in no chunk's prompt,
-   so it moves no vector.
+   the path of each label it is filed under. Names only, never a place's
+   text. It is in no chunk's prompt, so it moves no vector.
 
 `bm25` weighs them 2, 1 and 0.3: a word the section says itself counts
 over three times one it is only filed under, so a message that says

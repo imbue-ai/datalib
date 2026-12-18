@@ -141,6 +141,7 @@ fn to_chat(
         .iter()
         .filter(|(target, _)| !known.contains(target.as_str()))
         .map(|(target, rs)| OrphanReactions {
+            target_uuid: ids::absent_event(source_id, target).uuid,
             target_native_id: target.clone(),
             reactions: rs.iter().map(|r| to_reaction(source_id, r)).collect(),
         })

@@ -46,9 +46,12 @@ every source's raw stores, in two kinds:
   does in a person's library.
 
 The library has no record of having run anything, so the first sync
-runs every step, and each finds nothing new. The Docker image's demo is
-the same library, synced at image build
-([`docs/dev/docker.md`](../../docs/dev/docker.md) §"The demo library").
+runs every step, and each finds nothing new. The TNG sample library a
+release publishes (`:sample_library`) is the same library with Picard's
+curated stores, synced once
+([`docs/user/sample_library.md`](../../docs/user/sample_library.md)).
+The Docker image's demo is Elizabeth Bennet's library instead
+([`examples/pride_and_prejudice/`](../../examples/pride_and_prejudice/README.md)).
 
 ## Conventions
 

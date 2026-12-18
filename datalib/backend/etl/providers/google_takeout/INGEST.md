@@ -115,21 +115,19 @@ gives it:
 
 `src/ingest/coverage.rs`. Every run that reads the export compares its
 files with what the feeds read (`feed_of`), and files a
-`skipped:unread_files:<hash>` row for each kind of file no feed that is
-on reads. A kind is the file's path with every name that might be the
+`skipped:unread_files:<hash>` warning for each kind of file no feed reads
+at all: what a run over a new export says is still missing. A kind is the file's path with every name that might be the
 account's replaced (`shape_rel`): `Keep/<name>.json`,
 `Google Chat/Groups/DM <id>/<name>.png`,
 `Voice/Calls/<name> - Text - <stamp>-N-N.jpg`. Product folders and
-Google's own file names stay. The row counts the files and their bytes,
-and says why:
+Google's own file names stay. The row counts the files and their bytes.
 
-- **a warning** where no feed reads that kind of file at all: what a run
-  over a new export says is still missing;
-- **a note** where the feed that reads it is off;
-- **a note** where the source leaves it out on purpose (`left_out`):
-  mail, calendars and contacts, which their own sources read; Chrome,
-  payments, health, location, home devices and account settings, which
-  are not something a person wrote.
+What a feed that is off would read, and what the source leaves out on
+purpose (`left_out`), is no problem. The run logs it once, as
+`google_takeout_files_left_out`, with the same counts and why. Left out
+are mail, calendars and contacts, which their own sources read, and
+Chrome, payments, health, location, home devices and account settings,
+which are not something a person wrote.
 
 The rows are replaced whole by every run that reads the export, the
 zipped one included (the unpacker lists every entry it passes over); a

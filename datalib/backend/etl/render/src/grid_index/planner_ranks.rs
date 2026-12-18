@@ -182,7 +182,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
         let writer = crate::grid_index::open_index(&db).await.unwrap();
-        let reader = datalib_etl::pin::open_reader(&db).await.unwrap();
+        let reader = datalib_etl::pin::open_reader_on_main(&db).await.unwrap();
         // Which, with no ranks, starts at the source.
         let plan = || async {
             // An EXPLAIN reads no page, so it would not see the schema move.

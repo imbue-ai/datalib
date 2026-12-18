@@ -25,7 +25,10 @@ pub use chunked::{ChunkedDoc, FiledChunk, OwedChunk};
 pub use holdings::{holdings, Holding};
 pub use images::{FiledImage, PictureKey, OWN_PICTURE};
 pub use owed::{owed, Owed};
-pub use read::{Held, HeldChunk, HeldDoc, Kept, KeptDocuments, MessageHit, Reader, WordsQuery};
+pub use read::{
+    Held, HeldChunk, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Passage, Reader,
+    WordsQuery,
+};
 pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
 
 /// What every table of the index starts with. The index shares the grid

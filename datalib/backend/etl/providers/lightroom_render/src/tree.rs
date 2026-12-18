@@ -357,6 +357,7 @@ mod tests {
             name: name.map(String::from),
             parent,
             person,
+            handle: None,
         };
         let collection = |name: &str, parent: Option<i64>| Collection {
             name: Some(name.to_string()),

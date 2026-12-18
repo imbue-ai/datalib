@@ -124,8 +124,11 @@ class Image:
     people: list[str]
     width: int
     height: int
-    # Put before the prompt in place of images.toml's `style`.
+    # Put before the prompt in place of images.toml's `style`: the image's
+    # own, or the `[look]` it names.
     style: str | None = None
+    # The draw chosen of several; with none, a seed made from the id.
+    seed: int | None = None
 
     @property
     def drawn(self) -> Path:
@@ -247,6 +250,18 @@ def _aware(at: datetime, where: str) -> datetime:
     return at.astimezone(UTC)
 
 
+def _look(images_toml: dict, image: dict) -> str | None:
+    if "look" not in image:
+        return None
+    looks = images_toml.get("look", {})
+    if image["look"] not in looks:
+        raise SystemExit(
+            f"images.toml: `{image['id']}` names the look `{image['look']}`; "
+            f"there are {', '.join(sorted(looks)) or 'none'}"
+        )
+    return looks[image["look"]]
+
+
 def load(root: Path = HERE) -> Story:
     cast = tomllib.loads((root / "cast.toml").read_text())
     people = {
@@ -297,10 +312,15 @@ def load(root: Path = HERE) -> Story:
             i.get("people", []),
             i.get("width", 1536),
             i.get("height", 1024),
-            i.get("style"),
+            i.get("style") or _look(images_toml, i),
+            i.get("seed"),
         )
         for i in images_toml["image"]
     }
+    if len(images) != len(images_toml["image"]):
+        ids = [i["id"] for i in images_toml["image"]]
+        twice = sorted({i for i in ids if ids.count(i) > 1})
+        raise SystemExit(f"images.toml: more than one picture is {', '.join(twice)}")
     portrait = cast["portrait"]
     for seed in portrait["seeds"]:
         images[f"portrait_{seed}"] = Image(

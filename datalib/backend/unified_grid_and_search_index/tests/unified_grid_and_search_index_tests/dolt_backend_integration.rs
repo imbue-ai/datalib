@@ -9,11 +9,12 @@ use datalib_sql::{test_sql, test_sql_id, Sql};
 use datalib_table::BulkUpsertable;
 use datalib_unified_grid_and_search_index::at_node::Arms;
 use datalib_unified_grid_and_search_index::db::{
-    matching_sql, DOCUMENTS_INDEX, KEPT_DOCUMENTS, KEPT_ROWS,
+    among_rows, matching_sql, Matched, DOCUMENTS_INDEX,
 };
-use datalib_unified_grid_and_search_index::dolt_repo::{landing_rows_sql, listing_sql, DoltRepo};
+use datalib_unified_grid_and_search_index::dolt_repo::{groups_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
+use datalib_unified_grid_and_search_index::group::Within;
+use datalib_unified_grid_and_search_index::keys::{self, Key, Reads, Values};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
@@ -49,7 +50,7 @@ pub(crate) async fn file_problems(writer: &sqlx::SqlitePool, root: &Path) -> usi
     datalib_etl_render::grid_index::step_problems::copy(&lock, root)
         .await
         .expect("copy the steps' problems into the index");
-    datalib_etl_render::grid_index::problem_filing::file(writer, None)
+    datalib_etl_render::grid_index::problem_filing::file(writer, None, Vec::new(), None)
         .await
         .expect("file the steps' problems")
         .written
@@ -142,11 +143,6 @@ async fn an_index_reads_as_empty_until_filled_and_is_refused_in_another_shape() 
         .await
         .unwrap()
         .is_empty());
-    assert!(repo
-        .datalib_node_refs_for_documents(&["c-1".into()])
-        .await
-        .unwrap()
-        .is_empty());
     assert!(repo.chat_meta("c-1").await.unwrap().is_none());
     assert!(repo
         .document_stores(&["c-1".to_string()])
@@ -175,29 +171,18 @@ async fn an_index_reads_as_empty_until_filled_and_is_refused_in_another_shape() 
     let _ = std::fs::remove_file(&db_path);
 }
 
-/// A hit's rows are its document's, and no other document's.
 #[tokio::test]
-async fn a_hit_finds_the_rows_of_its_document_and_no_others() {
+async fn a_row_the_index_lacks_is_missing() {
     let db_path = unique_db_path();
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
-    insert_rows(
-        &writer,
-        &[
-            chat_row("week-12", "calendar"),
-            chat_row("week-13", "calendar"),
-        ],
-    )
-    .await;
+    insert_rows(&writer, &[chat_row("week-12", "calendar")]).await;
     commit(&writer, "rows").await;
 
-    let refs = repo
-        .datalib_node_refs_for_documents(&["week-12".to_string()])
-        .await
-        .unwrap();
-    let uuids: Vec<&str> = refs.iter().map(|r| r.uuid.as_str()).collect();
-    assert_eq!(uuids, ["week-12"]);
+    let asked = ["week-12", "week-13"].map(String::from);
+    let missing = repo.missing_rows(&asked).await.unwrap();
+    assert_eq!(missing, ["week-13".to_string()].into());
 }
 
 #[tokio::test]
@@ -217,7 +202,6 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .source_label("Claude")
         .created_at(Some("2026-04-01T10:01:00+00:00".to_string()))
         .author(Some("acct-a".to_string()))
-        .message_index(Some(0))
         .words("hello there")
         .document_uuid(Some("c-1".to_string()))
         .build()
@@ -391,6 +375,58 @@ async fn a_listing_orders_filters_and_reads_back_by_uuid() {
     let _ = std::fs::remove_file(&db_path);
 }
 
+/// Where now falls in a listing newest first by a date is found by looking
+/// at a few of its rows: the same place wherever it lies, with rows that
+/// have no date last, and with rows a sync removed since the listing.
+#[tokio::test]
+async fn what_is_still_to_come_is_counted_off_the_listing() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let writer = writer(&root).await;
+    let dated = |day: usize| {
+        chat_row_at(
+            &format!("day-{day}"),
+            "enterprise",
+            &format!("2026-01-{day:02}T09:00:00+00:00"),
+        )
+    };
+    let undated = ["undated-1", "undated-2"].map(|uuid| DatalibNode {
+        created_at: None,
+        ..chat_row(uuid, "enterprise")
+    });
+    let rows: Vec<DatalibNode> = (1..=9).map(dated).chain(undated).collect();
+    insert_rows(&writer, &rows).await;
+    commit(&writer, "rows").await;
+    let repo = DoltRepo::open(root.clone()).await.unwrap();
+    let listing = repo
+        .ordered_uuids(&parse_query(""), &order("created_at:desc"), &[])
+        .await
+        .unwrap();
+    let listed: Vec<&str> = listing.uuids.iter().map(String::as_str).collect();
+    assert_eq!((listed[0], listed[8], listed.len()), ("day-9", "day-1", 11));
+
+    async fn after(repo: &DoltRepo, listed: &[&str], day: usize) -> usize {
+        let noon = format!("2026-01-{day:02}T12:00:00.000000+00:00");
+        repo.count_after(listed, DatalibNodeColumn::CreatedAtUtc, &noon)
+            .await
+            .unwrap()
+    }
+    for day in 0..=10 {
+        let still_to_come = 9 - day.min(9);
+        assert_eq!(after(&repo, &listed, day).await, still_to_come, "day {day}");
+    }
+    assert_eq!(after(&repo, &[], 5).await, 0);
+    // Two rows gone wherever the search looks first: those are passed over.
+    let with_gone = ["day-9", "day-8", "gone-1", "gone-2", "day-2", "day-1"];
+    assert_eq!(after(&repo, &with_gone, 1).await, 5);
+    assert_eq!(after(&repo, &with_gone, 8).await, 1);
+    assert_eq!(after(&repo, &with_gone, 9).await, 0);
+    assert_eq!(after(&repo, &["gone-1", "gone-2"], 1).await, 0);
+
+    drop(repo);
+    let _ = std::fs::remove_file(&db_path);
+}
+
 /// What the search bar suggests for a key's value: the values holding
 /// what was typed, among the rows the rest of the query keeps, most rows
 /// first.
@@ -418,16 +454,33 @@ async fn a_key_suggests_its_values_most_rows_first() {
     .await;
     commit(&writer, "rows").await;
     let repo = DoltRepo::open(root.clone()).await.unwrap();
+    // A key on the author column, which the grid's search reads through
+    // `from:` instead, so its values are the column's alone.
+    static AUTHOR: datalib_query::table::SearchKey<DatalibNodeColumn> =
+        datalib_query::table::SearchKey {
+            key: "author",
+            aliases: &[],
+            column: DatalibNodeColumn::Author,
+            vocabulary: None,
+            case: datalib_query::table::Case::Folded,
+        };
+    let author = Key {
+        key: "author",
+        aliases: &[],
+        reads: Reads::Column(&AUTHOR),
+        case: datalib_query::table::Case::Folded,
+        closed: None,
+    };
     let values = |q: &'static str, typed: &'static str| {
-        let repo = &repo;
+        let (repo, author) = (&repo, &author);
         async move {
-            repo.value_counts(&parse_query(q), DatalibNodeColumn::Author, typed)
+            repo.key_values(&parse_query(q), author, typed)
                 .await
                 .unwrap()
         }
     };
-    let pairs = |v: &[(&str, u64)]| -> Vec<(String, u64)> {
-        v.iter().map(|(s, n)| (s.to_string(), *n)).collect()
+    let pairs = |v: &[(&str, u64)]| -> Vec<(String, Option<u64>)> {
+        v.iter().map(|(s, n)| (s.to_string(), Some(*n))).collect()
     };
 
     assert_eq!(
@@ -549,22 +602,21 @@ async fn every_wire_field_survives_the_round_trip() {
         .email(Some("picard@enterprise.org".to_string()))
         .phone(Some("+1 202 555 0101".to_string()))
         .name(Some("Captain's Log".to_string()))
-        .message_index(Some(0))
         .words("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
         .upstream_id(Some("row-1".to_string()))
         .upstream_entity_kind(Some("conversation".to_string()))
         .upstream_account(Some("org-1701".to_string()))
         .document_uuid(Some("row-1".to_string()))
-        .size_bytes(Some(4096))
         .item_count(Some(7))
         .image(Some("datalib:photo/row-1".to_string()))
         .build()
         .unwrap();
     // The builder has no setters for these: the writer files a row under
-    // its source, and a diff marks a finished row.
+    // its source, the render store sizes it, and a diff marks a finished row.
     let row = DatalibNode {
         source_id: Some("claude-api".to_string()),
+        size_bytes: Some(4096),
         diff_status: Some("modified".to_string()),
         diff_changed_columns: Some("text".to_string()),
         ..row
@@ -743,7 +795,7 @@ async fn every_filter_key_is_served_by_an_index() {
     let key_queries: Vec<(String, bool)> = DatalibNode::KEYS
         .iter()
         .filter(|k| !FEW.contains(&k.key))
-        .map(|k| (format!("{}:x", k.key), SCANS.contains(&k.key)))
+        .map(|k| (format!("{}:{}", k.key, x(k.key)), SCANS.contains(&k.key)))
         .collect();
     let queries = key_queries
         .iter()
@@ -753,7 +805,10 @@ async fn every_filter_key_is_served_by_an_index() {
     let mut unserved: Vec<String> = Vec::new();
     let mut used: std::collections::BTreeSet<String> = Default::default();
     for key in FEW {
-        for q in [format!("{key}:x"), format!("{key}:x is:document")] {
+        for q in [
+            format!("{key}:{}", x(key)),
+            format!("{key}:{} is:document", x(key)),
+        ] {
             let plan = plan_of(&writer, &q).await;
             if plan.iter().any(|d| d.starts_with("SCAN datalib_nodes")) {
                 unserved.push(format!("{q:?} (reads every row): {plan:?}"));
@@ -946,23 +1001,14 @@ fn statements_of(
     parsed: &ParsedQuery,
     within: &[Within],
 ) -> Vec<(&'static str, (String, Vec<String>))> {
-    let (where_sql, params) = where_within(parsed, within);
-    let mut statements = vec![
-        ("listing", listing_sql(parsed, &[], within)),
-        (
-            "groups",
-            (
-                group_sql(
-                    "datalib_nodes",
-                    &where_sql,
-                    &[RowValue::Column(DatalibNodeColumn::Author)],
-                ),
-                params,
-            ),
-        ),
-    ];
+    let mut statements = vec![("listing", listing_sql(parsed, &[], within))];
     if within.is_empty() {
-        statements.push(("matching", matching_sql("datalib_nodes", KEPT_ROWS, parsed)));
+        let by = [RowValue::Column(DatalibNodeColumn::Author)];
+        statements.push(("groups", groups_sql(parsed, &by, None)));
+        statements.push((
+            "matching",
+            matching_sql("datalib_nodes", Matched::Rows, parsed),
+        ));
     }
     statements
 }
@@ -1010,7 +1056,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             if key.column == DatalibNodeColumn::SourceId || SCANS.contains(&key.key) {
                 continue;
             }
-            let alone = plan_of(&writer, &format!("{}:x", key.key)).await;
+            let alone = plan_of(&writer, &format!("{}:{}", key.key, x(key.key))).await;
             let index = searched_index(&alone).expect("served alone").to_string();
             let covered = !NAMES_ONE_THING.contains(&key.key);
             let held = |column| Within {
@@ -1021,9 +1067,12 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                 // The source and the key as typed, and as the groups of a
                 // grouped grid that have been opened.
                 for (q, within) in [
-                    (format!("source:x {}:x{beside}", key.key), vec![]),
                     (
-                        format!("{}:x{beside}", key.key),
+                        format!("source:x {}:{}{beside}", key.key, x(key.key)),
+                        vec![],
+                    ),
+                    (
+                        format!("{}:{}{beside}", key.key, x(key.key)),
                         vec![held(DatalibNodeColumn::SourceId)],
                     ),
                     (format!("source:x{beside}"), vec![held(key.column)]),
@@ -1122,6 +1171,14 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
     }
 }
 
+/// A value `key` takes: its first word where its words are closed.
+fn x(key: &str) -> &'static str {
+    match keys::grid().find(key).map(|k| k.values()) {
+        Some(Values::Words(words)) => words[0],
+        _ => "x",
+    }
+}
+
 async fn plan_of(db: &sqlx::SqlitePool, q: &str) -> Vec<String> {
     let (sql, params) = listing_sql(&parse_query(q), &[], &[]);
     explain(db, &sql, &params).await
@@ -1197,19 +1254,19 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
         "source:x is:document",
         "-source:x source:y is:document",
     ] {
-        for columns in [KEPT_ROWS, KEPT_DOCUMENTS] {
-            let (sql, params) = matching_sql("datalib_nodes", columns, &parse_query(q));
+        for read in [Matched::Rows, Matched::Documents] {
+            let (sql, params) = matching_sql("datalib_nodes", read, &parse_query(q));
             let plan = plan_of(sql, params).await;
             assert!(
                 plan.iter().any(|d| d.starts_with(&covered)),
-                "{q:?} reading {columns:?}: {plan:?}"
+                "{q:?} reading {read:?}: {plan:?}"
             );
         }
     }
     // `id:` also reads the few rows an email's `Message-ID` names by
     // their row id ([`FEW`]).
     for q in ["source:x", "kind:x", "from:riker source:x"] {
-        let (sql, params) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
+        let (sql, params) = matching_sql("datalib_nodes", Matched::Rows, &parse_query(q));
         let plan = plan_of(sql, params).await;
         let reads_the_table = plan
             .iter()
@@ -1222,26 +1279,103 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
         "kind:x is:document",
         "after:2025-01-01 is:document",
     ] {
-        let (sql, _) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
+        let (sql, _) = matching_sql("datalib_nodes", Matched::Rows, &parse_query(q));
         assert!(!sql.contains("INDEXED BY"), "{q:?}: {sql}");
     }
 }
 
-/// A date range grouped by source or by kind, and the rows a page's hits
-/// may land on, come off an index alone. Read from the table, a row at a
-/// time, the groups of 1.2M rows took 17 s and a page of long chats 3.
+/// A listing sorted, or a search grouped, by what its index does not hold
+/// reads the rows themselves, and by row id, in the table's order: read in
+/// the order of the index that found them, 1.4M rows took 10 to 55 s on a
+/// cold disk. What the index holds reads no row.
 #[tokio::test]
-async fn groups_of_a_date_range_and_landings_read_no_row_of_the_table() {
+async fn a_sort_and_a_grouping_read_their_rows_in_the_tables_order() {
     let db_path = unique_db_path();
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let writer = writer(&root).await;
     commit(&writer, "schema").await;
-    let (wide, _) = where_within(&parse_query("after:2024-01-01"), &[]);
-    let grouped = |by| group_sql("datalib_nodes", &wide, &[RowValue::Column(by)]);
+    const BY_ROW_ID: &str = "SEARCH datalib_nodes USING INTEGER PRIMARY KEY (rowid=?)";
+    // What is read of the table, but for the few rows `under:` looks up by
+    // their uuid.
+    let read = |(sql, params): (String, Vec<String>)| {
+        let writer = writer.clone();
+        async move {
+            let mut plan = explain(&writer, &sql, &params).await;
+            plan.retain(|d| {
+                d.contains(" datalib_nodes")
+                    && !d.contains("COVERING INDEX")
+                    && !d.ends_with("sqlite_autoindex_datalib_nodes_1 (uuid=?)")
+            });
+            plan
+        }
+    };
+    let sorted = |q: &str, sort: &str| read(listing_sql(&parse_query(q), &order(sort), &[]));
+    let grouped = |q: &str, by: DatalibNodeColumn| {
+        read(groups_sql(&parse_query(q), &[RowValue::Column(by)], None))
+    };
+    let none: [&str; 0] = [];
+    let under = "under:00000000-0000-8000-a000-000000000002";
+    // What a search leaves out is tested in the index too.
+    for q in [
+        under,
+        "source:x",
+        "source:x -kind:y",
+        "is:document",
+        "is:document -kind:y -source:x",
+        "channel:x -kind:y",
+        "after:2024-01-01",
+        "after:2024-01-01 -kind:y",
+        "kind:x",
+        "kind:x -source:y",
+    ] {
+        for sort in [
+            "created_at:desc",
+            "name_ref",
+            "size_bytes:desc",
+            "author_ref:desc",
+            "source_ref,created_at",
+        ] {
+            assert_eq!(sorted(q, sort).await, [BY_ROW_ID], "{q} by {sort}");
+        }
+        for by in [DatalibNodeColumn::Author, DatalibNodeColumn::Name] {
+            assert_eq!(grouped(q, by).await, [BY_ROW_ID], "{q} grouped by {by:?}");
+        }
+        for by in [DatalibNodeColumn::SourceId, DatalibNodeColumn::Kind] {
+            assert_eq!(grouped(q, by).await, none, "{q} grouped by {by:?}");
+        }
+        for sort in ["touched_at", "source_ref", "kind:desc,touched_at:desc"] {
+            assert_eq!(sorted(q, sort).await, none, "{q} by {sort}");
+        }
+    }
+    // A ranking's rows are found by their uuids, in the uuids' order.
+    let ranked = ["x".to_string()];
+    let by = [RowValue::Column(DatalibNodeColumn::SourceId)];
+    assert_eq!(
+        read(groups_sql(&parse_query(""), &by, Some(&ranked))).await,
+        [BY_ROW_ID]
+    );
+}
+
+/// A date range grouped by source or by kind comes off an index alone: read
+/// from the table, in date order, the groups of 1.2M rows took 17 s. The
+/// rows a ranking found are found by an index alone too, then read in the
+/// table's order.
+#[tokio::test]
+async fn groups_of_a_date_range_read_no_row_of_the_table() {
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let writer = writer(&root).await;
+    commit(&writer, "schema").await;
+    let wide = parse_query("after:2024-01-01");
+    let grouped = |by| groups_sql(&wide, &[RowValue::Column(by)], None).0;
+    let ranked = format!(
+        "SELECT uuid FROM datalib_nodes WHERE {} ORDER BY touched_at_utc",
+        among_rows("datalib_nodes")
+    );
     for (sql, index) in [
         (grouped(DatalibNodeColumn::SourceId), "nodes_by_touched"),
         (grouped(DatalibNodeColumn::Kind), "nodes_by_touched"),
-        (landing_rows_sql("datalib_nodes"), "nodes_in_document"),
+        (ranked, "sqlite_autoindex_datalib_nodes_1"),
     ] {
         let plan: Vec<(i64, i64, i64, String)> =
             Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))

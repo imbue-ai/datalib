@@ -291,22 +291,6 @@ impl RunProblem {
         )
     }
 
-    /// A listing the run did not ask for, because the service refused
-    /// this credential recently and a refusal does not pass by
-    /// itself. Only `info`: nothing failed this run, and a warning every
-    /// sync about a call the token was never going to be allowed reads
-    /// as something broken.
-    pub fn not_asked(name: &str, detail: impl Into<String>) -> Self {
-        use datalib_problems::{Reason, Severity};
-        Self::new(
-            RunProblemKind::Listing,
-            name,
-            detail,
-            Reason::Forbidden,
-            Severity::Info,
-        )
-    }
-
     pub fn key(&self) -> ProblemKey {
         ProblemKey(format!("{}{}", self.kind.key_prefix(), self.name))
     }
@@ -369,16 +353,15 @@ pub async fn take_fetch_problems(
     key: &ProblemKey,
 ) -> anyhow::Result<Vec<datalib_problems::ProblemRow>> {
     use anyhow::Context as _;
-    use datalib_problems::{ProblemRow, ScopeKind, Stage};
+    use datalib_problems::{ProblemRow, ScopeKind};
     let earlier = sql!(
         "etl.download_problems.find_fetch_problems",
         "SELECT * FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
+         WHERE scope_kind = ? AND scope_key = ?"
     )
     .query()
     .bind(ScopeKind::Entity.as_str())
     .bind(key.as_str())
-    .bind(Stage::Fetch.as_str())
     .fetch_all(&mut **tx)
     .await
     .with_context(|| format!("read the fetch problems of {key}"))?
@@ -388,12 +371,11 @@ pub async fn take_fetch_problems(
     sql!(
         "etl.download_problems.delete_fetch_problems",
         "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
+         WHERE scope_kind = ? AND scope_key = ?"
     )
     .query()
     .bind(ScopeKind::Entity.as_str())
     .bind(key.as_str())
-    .bind(Stage::Fetch.as_str())
     .execute(&mut **tx)
     .await
     .with_context(|| format!("clear the fetch problems of {key}"))?;
@@ -406,7 +388,7 @@ pub async fn take_fetch_problems(
 pub async fn write_fetch_problems(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key: &ProblemKey,
-    outcome: datalib_problems::Outcome,
+    severity: datalib_problems::Severity,
     problems: impl IntoIterator<Item = datalib_problems::Problem>,
     earlier: &[datalib_problems::ProblemRow],
     now: &datalib_time::IsoOffsetTimestamp,
@@ -421,9 +403,8 @@ pub async fn write_fetch_problems(
             Stage::Fetch,
             Scope::Entity(key.as_str()),
             None,
-            outcome,
+            severity,
             problem,
-            None,
         )
     }));
     let sql = Sql::dynamic(
@@ -452,19 +433,18 @@ pub async fn ids_with_fetch_problems(
     table: &str,
 ) -> anyhow::Result<Vec<String>> {
     use anyhow::Context as _;
-    use datalib_problems::{ScopeKind, Stage};
+    use datalib_problems::ScopeKind;
     let prefix = ProblemKey::records_of(table);
     let end = crate::key_range::prefix_end(&prefix).context("a prefix with an end")?;
     let keys: Vec<String> = sql!(
         "etl.download_problems.list_fetch_problems_of_table",
         "SELECT scope_key FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ? AND stage = ?"
+         WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ?"
     )
     .query_scalar()
     .bind(ScopeKind::Entity.as_str())
     .bind(&prefix)
     .bind(&end)
-    .bind(Stage::Fetch.as_str())
     .fetch_all(conn)
     .await
     .with_context(|| format!("list the fetch problems of {table}"))?;
@@ -504,16 +484,6 @@ pub async fn delete_record_problems(
     Ok(done.rows_affected())
 }
 
-/// What became of a record a download did not get: still in the mirror
-/// as an earlier fetch left it, or not in the mirror at all.
-pub fn not_fetched_outcome(held_before: bool) -> datalib_problems::Outcome {
-    if held_before {
-        datalib_problems::Outcome::Ok
-    } else {
-        datalib_problems::Outcome::Dropped
-    }
-}
-
 impl RecordProblem {
     pub fn new(table: &str, id: &str, detail: impl Into<String>) -> Self {
         Self {
@@ -547,6 +517,7 @@ impl RecordProblem {
 #[derive(Debug, Clone)]
 pub struct SkippedRecord {
     pub entry: String,
+    pub severity: datalib_problems::Severity,
     pub problem: datalib_problems::Problem,
 }
 
@@ -565,40 +536,39 @@ pub struct SilentEntry {
 /// The sweep key's prefix of a [`report_silent`] row.
 const SILENT_PREFIX: &str = "silent:";
 
-/// One row to write: its sweep key, what became of the thing, and why.
+/// One row to write: its sweep key, how bad it is, and what happened.
 pub(crate) type Row = (
     ProblemKey,
-    datalib_problems::Outcome,
+    datalib_problems::Severity,
     datalib_problems::Problem,
 );
 
 pub(crate) fn config_rows(problems: &[DownloadProblem]) -> Vec<Row> {
-    use datalib_problems::{Outcome, Problem, Reason, Severity};
+    use datalib_problems::{Problem, Reason, Severity};
     problems
         .iter()
         .map(|p| {
-            let (reason, outcome) = match p.reason {
-                ProblemReason::NotFound => (Reason::NotFound, Outcome::Dropped),
-                ProblemReason::Forbidden => (Reason::Forbidden, Outcome::Dropped),
-                ProblemReason::Ignored => (Reason::Ignored, Outcome::Ok),
+            let reason = match p.reason {
+                ProblemReason::NotFound => Reason::NotFound,
+                ProblemReason::Forbidden => Reason::Forbidden,
+                ProblemReason::Ignored => Reason::Ignored,
             };
             (
                 ProblemKey(format!("{CONFIG_PREFIX}{}:{}", p.setting, p.value)),
-                outcome,
-                Problem::explained(reason, Some(p.setting.clone()), &p.detail)
-                    .severity(Severity::Warning),
+                Severity::Warning,
+                Problem::explained(reason, Some(p.setting.clone()), &p.detail),
             )
         })
         .collect()
 }
 
 pub(crate) fn run_rows(problems: &[RunProblem]) -> Vec<Row> {
-    use datalib_problems::{Outcome, Problem};
+    use datalib_problems::Problem;
     problems
         .iter()
         .map(|p| {
-            let problem = Problem::explained(p.reason, None, &p.detail).severity(p.severity);
-            (p.key(), Outcome::Dropped, problem)
+            let problem = Problem::explained(p.reason, None, &p.detail);
+            (p.key(), p.severity, problem)
         })
         .collect()
 }
@@ -617,8 +587,8 @@ pub(crate) fn record_rows(problems: &[RecordProblem]) -> Vec<Row> {
         .map(|p| {
             (
                 p.key(),
-                not_fetched_outcome(false),
-                Problem::explained(p.reason, None, &p.detail).severity(p.severity),
+                p.severity,
+                Problem::explained(p.reason, None, &p.detail),
             )
         })
         .collect()
@@ -631,7 +601,7 @@ pub(crate) fn skipped_rows(part: &str, skipped: &[SkippedRecord]) -> Vec<Row> {
             let hash = blake3::hash(s.entry.as_bytes()).to_hex();
             (
                 ProblemKey(format!("{}{}", skipped_prefix(part), &hash[..16])),
-                datalib_problems::Outcome::Dropped,
+                s.severity,
                 s.problem.clone(),
             )
         })
@@ -643,14 +613,14 @@ pub(crate) fn skipped_prefix(part: &str) -> String {
 }
 
 pub(crate) fn silent_rows(silent: &[SilentEntry]) -> Vec<Row> {
-    use datalib_problems::{Outcome, Problem, Reason, Severity};
+    use datalib_problems::{Problem, Reason, Severity};
     silent
         .iter()
         .map(|s| {
             (
                 ProblemKey(format!("{SILENT_PREFIX}{}", s.name)),
-                Outcome::Ok,
-                Problem::explained(Reason::Silent, None, &s.detail).severity(Severity::Warning),
+                Severity::Warning,
+                Problem::explained(Reason::Silent, None, &s.detail),
             )
         })
         .collect()
@@ -818,15 +788,14 @@ pub(crate) async fn apply(
     .context("clear the rows this run has a verdict on")?;
     let (now, tz_offset) = now.to_utc_and_offset();
     let mut news = Vec::new();
-    for (key, outcome, problem) in &rows {
+    for (key, severity, problem) in &rows {
         let row = ProblemRow::new(
             datalib_problems::step_source(),
             Stage::Fetch,
             Scope::Entity(key.as_str()),
             None,
-            *outcome,
+            *severity,
             problem.clone(),
-            None,
         )
         .stamped(earlier.get(key.as_str()), &now, Some(&tz_offset));
         let sql = Sql::dynamic(
@@ -868,10 +837,9 @@ mod tests {
                  nothing; remove one of the two"
             )]
         );
-        let (_, outcome, problem) = &config_rows(&rows)[0];
-        assert_eq!(*outcome, datalib_problems::Outcome::Ok);
+        let (_, severity, problem) = &config_rows(&rows)[0];
+        assert_eq!(*severity, datalib_problems::Severity::Warning);
         assert_eq!(problem.reason, datalib_problems::Reason::Ignored);
-        assert_eq!(problem.severity, Some(datalib_problems::Severity::Warning));
         assert!(ignored_beside("conv_uuids", &[("since", None)]).is_empty());
     }
 
@@ -939,39 +907,23 @@ mod tests {
         assert_eq!(about("render_store"), None, "not a download's key");
     }
 
-    /// A refusal a run remembered and did not ask again is `info`,
-    /// which the Manage row does not count; one it was refused is a
-    /// warning, and one that failed an error.
+    /// A refused call is a warning, and one that failed an error.
     #[test]
     fn a_run_rows_severity_says_how_it_went() {
         use datalib_problems::{Reason, Severity};
         let rows = run_rows(&[
             RunProblem::listing("users.list", "HTTP 500"),
             RunProblem::forbidden("saved.list", "missing_scope"),
-            RunProblem::not_asked("client.counts", "refused on 2369-01-01"),
         ]);
         let got: Vec<_> = rows
             .iter()
-            .map(|(key, _, p)| (key.as_str(), p.reason, p.severity))
+            .map(|(key, severity, p)| (key.as_str(), p.reason, *severity))
             .collect();
         assert_eq!(
             got,
             [
-                (
-                    "listing:users.list",
-                    Reason::FetchFailed,
-                    Some(Severity::Error)
-                ),
-                (
-                    "listing:saved.list",
-                    Reason::Forbidden,
-                    Some(Severity::Warning)
-                ),
-                (
-                    "listing:client.counts",
-                    Reason::Forbidden,
-                    Some(Severity::Info)
-                ),
+                ("listing:users.list", Reason::FetchFailed, Severity::Error),
+                ("listing:saved.list", Reason::Forbidden, Severity::Warning),
             ]
         );
     }

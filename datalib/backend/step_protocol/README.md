@@ -155,8 +155,8 @@ verbs = ["reset"]
   `--compact`, `warnings` for `--check`. `CANCELLED_EXIT_CODE` is the
   exit code of a step that stopped because it was asked to.
 - **`problems`**: the `problem` line (`Problem`), the `covered` line
-  (`Covered`), and the closed sets a problem is described in (`Stage`,
-  `ScopeKind`, `Outcome`, `Reason`, `Severity`).
+  (`Covered`), and the closed sets a problem is described in
+  (`ScopeKind`, `Reason`, `Severity`).
 - **`tree_version(dir)`**: a content version for an output that is a
   plain tree of files, for a step with no better one. It reads every
   file, so a store's own commit hash is the better version where there

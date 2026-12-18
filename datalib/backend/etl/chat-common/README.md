@@ -224,9 +224,14 @@ worth knowing about before you invent a third:
   "Google Chat Message"), so it groups its chats by network and calls
   `render_all` once per group.
 - **`NormalizedDoc::orphan_reactions`** carries reactions to a message
-  the mirror does not have: the target was never downloaded. Only beeper produces these, and the TNG fixture
-  has none; the one test that renders one is
-  `every_timestamp_carries_the_full_instant` in `src/render.rs`.
+  the mirror does not have: the target was never downloaded. Each
+  target is drawn at the end as one piece, the body of a `Part` named
+  "A message not in this mirror" whose uuid the provider mints
+  (`target_uuid`), and its reactions sit under that node. Only beeper
+  produces these, and the TNG fixture has none; the tests that render
+  one are `every_timestamp_carries_the_full_instant` and
+  `reactions_to_an_absent_message_sit_under_its_node` in
+  `src/render.rs`.
 
 A chat is one document whose id is the chat's own. A document that is
 part of a chat rather than all of it, as a sub-agent's transcript is of

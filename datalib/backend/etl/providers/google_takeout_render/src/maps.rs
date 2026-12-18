@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
+use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_doc_common::{drawn, Block, Inline, Marks};
 use datalib_etl_google_takeout::ingest::schema_raw::{
     MapsReviewRow, MapsSavedListRow, MapsSavedPlaceRow,
@@ -21,7 +21,7 @@ use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_from_unix_millis_at;
 use serde_json::Value;
@@ -134,7 +134,7 @@ fn review(source_id: &str, row: &Row, inputs: &Inputs) -> Node {
     let props = &row.payload["properties"];
     let mut problems = feature_findings(&row.payload, REVIEW_KEYS);
     let (id, reviewed) = dated(source_id, ids::KIND_MAPS_REVIEW, row, &mut problems);
-    let comment = comment(props, &mut problems);
+    let comment = comment(props);
 
     let mut line: Vec<Inline> = rating(props)
         .map(|s| Inline::plain(&s))
@@ -198,7 +198,7 @@ fn starred_place(source_id: &str, row: &Row, inputs: &Inputs) -> Node {
     let place = Place::of(&row.payload);
     let mut problems = feature_findings(&row.payload, SAVED_KEYS);
     let (id, starred) = dated(source_id, ids::KIND_MAPS_SAVED_PLACE, row, &mut problems);
-    let comment = comment(&row.payload["properties"], &mut problems);
+    let comment = comment(&row.payload["properties"]);
     let mut says = place.location();
     says.extend(starred.as_deref().map(starred_line));
     says.extend(comment);
@@ -278,12 +278,6 @@ fn list_entry(source_id: &str, nth: usize, row: &Row, known: &Known<'_>, inputs:
     }
     if let Some(tags) = str_at(cells, "/Tags") {
         says.push(para(format!("Tags: {tags}")));
-    }
-    if place.name.is_none() && says.is_empty() {
-        problems.push(noted(
-            "row",
-            &format!("a list entry with nothing to show: {}", shape_of(cells)),
-        ));
     }
     says.extend(same_place.iter().filter_map(|p| p.line(source_id)));
     Node {
@@ -515,10 +509,10 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         document_uuid: Some(&uuid),
         source_url: itself.url.as_deref(),
     };
-    let mut sections = vec![
-        Section::says(None, vec![title.block()]),
-        Section::says(None, says.clone()),
-    ];
+    let head: Vec<blocks::Block> = std::iter::once(title.block())
+        .chain(says.iter().cloned())
+        .collect();
+    let mut sections = vec![Section::says(Some(&uuid), head)];
     let mut problems: Vec<ProblemRow> = Vec::new();
     let row = |n: &Node, node: &DataNodeRow, words: String| {
         DatalibNode::builder()
@@ -543,9 +537,9 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
         )
         .is_document(true)
         .item_count(Some(places.len().max(1) as i64))
-        .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
+        .build_or_record(source_id, &uuid, &mut problems),
     );
-    for (nth, place) in places.iter().enumerate() {
+    for place in places.iter() {
         let says = place.drawn_in_list();
         rows.extend(
             row(
@@ -554,8 +548,7 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
                 blocks::row_words(&says),
             )
             .item_count(Some(1))
-            .message_index(Some(nth as i64))
-            .build_or_record(source_id, &uuid, RENDER_VERSION, &mut problems),
+            .build_or_record(source_id, &uuid, &mut problems),
         );
         sections.push(Section::in_box(
             &place.id.uuid,
@@ -570,9 +563,8 @@ fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument 
                 Stage::Parse,
                 Scope::Markdown(&uuid),
                 Some(&n.id.uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 p.clone(),
-                Some(RENDER_VERSION),
             )
         }));
     }
@@ -646,19 +638,8 @@ fn feature_findings(feature: &Value, read: &[&str]) -> Vec<Problem> {
 /// `Comment` is the sentence Google writes where it has no location for
 /// the place: a note on the record, not text. Anything else there would
 /// be something written about the place, and is drawn.
-fn comment(props: &Value, problems: &mut Vec<Problem>) -> Vec<Block> {
-    let Some(c) = str_at(props, "/Comment") else {
-        return Vec::new();
-    };
-    if NO_LOCATION.contains(&c) {
-        problems.push(noted("Comment", "Google has no location for this place"));
-        return Vec::new();
-    }
-    problems.push(noted(
-        "Comment",
-        "a Comment that is not Google's no-location sentence",
-    ));
-    words(Some(c))
+fn comment(props: &Value) -> Vec<Block> {
+    words(str_at(props, "/Comment").filter(|c| !NO_LOCATION.contains(c)))
 }
 
 /// The questions Maps asked after the review, each with what was
@@ -755,8 +736,12 @@ mod tests {
     }
 
     /// The document's body, less its title.
+    /// What the document says under its title.
     fn body(document: &RenderedDocument) -> String {
-        join(&document.sections[1..]).trim().to_string()
+        let all = join(&document.sections);
+        let (title, said) = all.split_once("\n\n").expect("a title");
+        assert!(title.starts_with("<h1"), "{title}");
+        said.trim().to_string()
     }
 
     fn unread(document: &RenderedDocument) -> Vec<(Option<&str>, &str)> {
@@ -855,7 +840,7 @@ mod tests {
         let said = body(document);
         assert!(said.starts_with("★★☆☆☆ · Reviewed"), "{said}");
         assert!(!said.contains("No location"), "{said}");
-        assert_eq!(document.problems.len(), 1, "{:?}", document.problems);
+        assert!(document.problems.is_empty(), "{:?}", document.problems);
     }
 
     #[test]
@@ -965,6 +950,16 @@ mod tests {
             panic!("{:?}", document.rows)
         };
         assert_eq!(list.name.as_deref(), Some("Shore leave"));
+        let nodes: Vec<&str> = document.rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays = datalib_etl_render::section::not_node_bodies(
+            &document.document_uuid,
+            &document.sections,
+            &nodes,
+        );
+        assert!(
+            strays.is_empty(),
+            "every piece is one node's body: {strays:?}"
+        );
         assert_eq!(ten_forward.name.as_deref(), Some("Ten Forward"));
         assert!(ten_forward.sort_key < risa.sort_key);
         assert_eq!(

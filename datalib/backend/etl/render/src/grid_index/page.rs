@@ -22,7 +22,7 @@ use crate::problem::ProblemRows;
 
 use super::{
     contact_records, delete_document_rows, document_row, first_repeated, misfiled, NodeRows,
-    RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
+    PieceSizes, RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
 /// Write `page`, replacing what the store held for each of its documents.
@@ -31,6 +31,7 @@ use super::{
 pub(super) async fn apply_page<D: Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
+    sizes: &PieceSizes,
 ) -> Result<usize> {
     let cleaned: Vec<_> = page
         .iter()
@@ -39,7 +40,7 @@ pub(super) async fn apply_page<D: Borrow<RenderedDocument>>(
     let mut rows = 0;
     for run in super::runs_named_once(&cleaned, |md| md.document_uuid.as_str()) {
         let run: Vec<&RenderedDocument> = run.iter().map(|md| &**md).collect();
-        rows += apply_run(write_lock, &run).await?;
+        rows += apply_run(write_lock, &run, sizes).await?;
     }
     Ok(rows)
 }
@@ -146,7 +147,11 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
     Ok(checked)
 }
 
-async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<usize> {
+async fn apply_run(
+    write_lock: &WriteLock,
+    run: &[&RenderedDocument],
+    sizes: &PieceSizes,
+) -> Result<usize> {
     if run.is_empty() {
         return Ok(0);
     }
@@ -177,7 +182,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
             .collect::<Vec<_>>(),
     )?;
 
-    put_datalib_nodes(conn, write_lock, kept, &documents).await?;
+    put_datalib_nodes(conn, write_lock, kept, &documents, sizes).await?;
     put_edges(conn, kept, &documents).await?;
     put_filings(conn, kept, &documents).await?;
     write_lock.note_documents(kept.iter().map(|md| md.document_uuid.clone()));
@@ -192,14 +197,15 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
 }
 
 /// What a store writes for each document: its rows, filed under its
-/// source.
-fn rows_written(md: &RenderedDocument, store: Store) -> Vec<DatalibNode> {
+/// source, each of the size `sizes` gives it.
+fn rows_written(md: &RenderedDocument, store: Store, sizes: &PieceSizes) -> Vec<DatalibNode> {
     md.rows
         .iter()
         .map(|row| {
             super::nodes::under_its_source(
                 DatalibNode {
                     source_id: Some(md.source_id.clone()),
+                    size_bytes: sizes.of(&md.document_uuid, row),
                     ..row.clone()
                 },
                 store,
@@ -208,12 +214,15 @@ fn rows_written(md: &RenderedDocument, store: Store) -> Vec<DatalibNode> {
         .collect()
 }
 
+/// A render store's documents keep the problems filed in them: those are
+/// replaced after the rows, against what was held.
 const DELETE_DROPPED_ROWS: Sql = sql!(
-    "etl.render.grid.delete_rows_documents_dropped",
+    "etl.render.store.delete_rows_documents_dropped",
     "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
       WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
         AND (document_uuid, uuid) NOT IN \
             (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
+        AND uuid NOT IN (SELECT uuid FROM problem_nodes) \
      RETURNING uuid"
 );
 
@@ -240,10 +249,11 @@ async fn put_datalib_nodes(
     write_lock: &WriteLock,
     kept: &[&RenderedDocument],
     documents: &str,
+    sizes: &PieceSizes,
 ) -> Result<()> {
     let mut rows: Vec<DatalibNode> = Vec::new();
     for md in kept {
-        rows.extend(rows_written(md, write_lock.store()));
+        rows.extend(rows_written(md, write_lock.store(), sizes));
     }
     let held: Vec<(&str, &str)> = rows
         .iter()

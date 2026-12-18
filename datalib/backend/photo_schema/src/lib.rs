@@ -6,6 +6,7 @@
 
 pub mod shown;
 
+use datalib_handle::Handle;
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
@@ -151,6 +152,9 @@ pub struct Exposure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Person {
     pub name: String,
+    /// Who the source says they are: its own id for them, as a handle.
+    /// `None` where it keeps none.
+    pub handle: Option<Handle>,
     /// Where their face is, when it was tagged on a face rather than
     /// only as a keyword.
     pub face: Option<Rect>,

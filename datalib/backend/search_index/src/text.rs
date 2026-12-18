@@ -8,6 +8,9 @@
 //! nothing for show goes in, and [`INDEX_TEXT_VERSION`] moves with every
 //! change to what is drawn.
 
+use std::ops::Range;
+
+use crate::chunk::{floor_boundary, Chunk};
 use crate::IndexSection;
 
 /// Raised with every change to what [`draw`] makes of any piece, to
@@ -28,6 +31,9 @@ pub struct Piece {
     pub words: String,
     /// Where in `words` each heading of the top two levels starts.
     pub parts: Vec<usize>,
+    /// Where `words` holds a mark rather than a word, in order, such as a
+    /// heading's `#` (`datalib_etl_render::words::Words::marks`).
+    pub marks: Vec<Range<usize>>,
     /// `words` are the piece whole, header and all.
     pub framed: bool,
     pub author: Option<String>,
@@ -145,6 +151,48 @@ pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
         opening.text.insert_str(0, &prefix);
     }
     drawn
+}
+
+/// What `pieces`, one node's from its first, say where `chunk` of the node
+/// falls: their words alone, without what [`draw`] put around them (the
+/// facts line, an envelope, the labels) or the marks in them. `drawn` is
+/// what [`draw`] made of the same pieces.
+pub fn passage(pieces: &[Piece], drawn: &[IndexSection], chunk: &Chunk) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for (piece, section) in pieces.iter().zip(drawn) {
+        // Every drawing ends in the piece's words and a line break or two.
+        let body = piece.words.trim_end();
+        let from = at + section.text.trim_end().len().saturating_sub(body.len());
+        at += section.text.len();
+        let within = |byte: usize| floor_boundary(body, byte.saturating_sub(from));
+        let (start, end) = (next_word(body, within(chunk.start)), within(chunk.end));
+        if start >= end {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        let mut next = start;
+        for mark in &piece.marks {
+            if mark.start >= end {
+                break;
+            }
+            out.push_str(body.get(next..mark.start).unwrap_or_default());
+            next = next.max(mark.end);
+        }
+        out.push_str(body.get(next..end).unwrap_or_default());
+    }
+    out
+}
+
+/// `at`, or the end of the word it falls inside: a long text is cut between
+/// the model's tokens, and a token can be part of a word.
+fn next_word(text: &str, at: usize) -> usize {
+    let inside = text[..at].ends_with(char::is_alphanumeric);
+    let rest = &text[at..];
+    let word = rest.find(|c: char| !c.is_alphanumeric());
+    at + word.filter(|_| inside).unwrap_or(0)
 }
 
 /// `In: Enterprise-D Engineering › Warp core (Folder)`; a kind the

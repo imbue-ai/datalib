@@ -69,6 +69,11 @@ struct Cli {
     /// may be at that path yet.
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
+    /// Answer only the routes this applet lists as reads and refuse the
+    /// rest. The gateway passes it when the library is served read-only
+    /// (`datalib-http --read-only`).
+    #[arg(long = datalib_env::APPLET_READ_ONLY_FLAG, global = true)]
+    read_only: bool,
 }
 
 #[derive(Subcommand)]
@@ -147,13 +152,20 @@ pub fn listen(socket: &std::path::Path) -> Result<tokio::net::UnixListener> {
 }
 
 /// Tells the gateway this applet has written its components and listens.
-pub fn print_ready() {
+pub fn print_ready(gate: &gate::Gate) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
+    // Said only by a gate that holds the applet's reads, so the gateway of
+    // a read-only library is never told so by an applet that does not.
+    let read_only = if gate.read_only() {
+        format!(" {}", datalib_env::APPLET_READY_READ_ONLY)
+    } else {
+        String::new()
+    };
     // Best effort on both counts: a gateway that has already given up
     // leaves us writing to a closed pipe, and there is nothing useful
     // to do about it that killing the process would not do worse.
-    let _ = writeln!(out, "DATALIB_APPLET_READY");
+    let _ = writeln!(out, "DATALIB_APPLET_READY{read_only}");
     let _ = out.flush();
 }
 
@@ -215,36 +227,41 @@ fn run(cli: Cli) -> Result<()> {
                 slack::write_frontend(dir, &params)?;
             }
             let socket = cli.socket.context("--socket <path> is required")?;
-            slack::serve(socket, &params)
+            slack::serve(socket, &params, cli.read_only)
         }
         // Contributes no components, so there is nothing to write
         // first: the app's grid and document views are builtins, and
         // this applet only serves the endpoints behind them.
         Which::UnifiedGridAndSearchIndex => {
             let socket = cli.socket.context("--socket <path> is required")?;
-            unified_grid_and_search_index::serve(socket, &params)
+            unified_grid_and_search_index::serve(socket, &params, cli.read_only)
         }
         // The app's chart is a builtin; nothing to write first.
         Which::UnifiedTimeSeriesIndex => {
             let socket = cli.socket.context("--socket <path> is required")?;
-            unified_time_series_index::serve(socket)
+            unified_time_series_index::serve(socket, cli.read_only)
         }
         // Builtins draw its chips and cards; nothing to write first.
         Which::DatalibContacts => {
             let socket = cli.socket.context("--socket <path> is required")?;
-            datalib_contacts::serve(socket)
+            datalib_contacts::serve(socket, cli.read_only)
         }
         // Builtins draw its chips and cards; nothing to write first.
         Which::DatalibAnnotations => {
             let socket = cli.socket.context("--socket <path> is required")?;
-            datalib_annotations::serve(socket)
+            datalib_annotations::serve(socket, cli.read_only)
         }
         Which::Photos => {
             if let Some(dir) = &cli.frontend_dir {
                 photos::write_frontend(dir)?;
             }
             let socket = cli.socket.context("--socket <path> is required")?;
-            photos::serve(socket)
+            photos::serve(socket, cli.read_only)
+        }
+        Which::Search(_) | Which::Tree(_) if cli.read_only => {
+            anyhow::bail!(
+                "--read-only is for an applet the gateway starts; search and tree serve nothing"
+            )
         }
         Which::Search(args) => search(args),
         Which::Tree(args) => tree(args),

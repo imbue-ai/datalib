@@ -18,21 +18,21 @@ expression: source.render()
   participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_RIKER
   participant: slack:T_NCC1701D/U_WORF
+0b7698f2-dea0-80a4-9df7-8e06bc0e78b6  Slack Message
+  from: slack:T_NCC1701D/U_PICARD
+  author: Jean-Luc Picard
 0b7698f4-6540-81cc-82d8-f2e8d9ecdbf1  Slack Reaction
   from: slack:T_NCC1701D/U_RIKER
   author: William T. Riker
 0b7698f4-6540-82e1-b8cb-ab9692be4027  Slack Reaction
   from: slack:T_NCC1701D/U_DATA
   author: Lt. Cmdr. Data
-0b7698f4-6540-8e01-8a06-1d3acbd13530  Slack Reaction
-  from: slack:T_NCC1701D/U_PICARD
-  author: Jean-Luc Picard
-0b7698f2-dea0-80a4-9df7-8e06bc0e78b6  Slack Message
-  from: slack:T_NCC1701D/U_PICARD
-  author: Jean-Luc Picard
 0b7698f4-6540-876f-bf97-b10f5b2e219b  Slack Message
   from: slack:T_NCC1701D/U_DATA
   author: Lt. Cmdr. Data
+0b7698f4-6540-8e01-8a06-1d3acbd13530  Slack Reaction
+  from: slack:T_NCC1701D/U_PICARD
+  author: Jean-Luc Picard
 0b7698f5-ebe0-8854-9dea-f0305886ccd8  Slack Message
   from: slack:T_NCC1701D/U_RIKER
   author: William T. Riker
@@ -43,12 +43,12 @@ expression: source.render()
   title: I recommend raising shields now, Captain.
   participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_WORF
-0b7698f7-7280-8aef-a980-fc3c5f4bf06a  Slack Reaction
-  from: slack:T_NCC1701D/U_PICARD
-  author: Jean-Luc Picard
 0b7698f7-7280-8270-9f6a-d2006be91a93  Slack Message
   from: slack:T_NCC1701D/U_WORF
   author: Worf
+0b7698f7-7280-8aef-a980-fc3c5f4bf06a  Slack Reaction
+  from: slack:T_NCC1701D/U_PICARD
+  author: Jean-Luc Picard
 00000000-0000-8c02-a5c8-c13c049e1e6d  Slack Thread
   title: Shields up. Red alert.
   participant: slack:T_NCC1701D/U_RIKER

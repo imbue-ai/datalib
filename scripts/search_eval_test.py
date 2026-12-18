@@ -5,15 +5,22 @@ query, or its work added up wrong, would send someone to read the wrong plan."""
 
 import datetime
 import json
+import tempfile
 import unittest
 from typing import ClassVar
 
 from search_eval import (
+    NotInLibrary,
+    Pages,
     add_work,
     attribute,
+    landing,
     left_out,
+    load,
+    missing,
     out_of_order,
-    rank_of,
+    place,
+    region_table,
     sql_work_of,
     sql_work_table,
     statement_from_log_line,
@@ -100,27 +107,137 @@ class LeftOut(unittest.TestCase):
         self.assertEqual(left_out("lunch", {"source_id": "gmail"}, []), "lunch")
 
 
-class RankOf(unittest.TestCase):
-    """A target that is one message of a long chat counts only where the
-    search lands on that message, not on its neighbour."""
+class Place(unittest.TestCase):
+    """A target that is one message of a long chat is found only by a hit
+    that opens the chat at it or beside it."""
 
-    TARGET: ClassVar[dict[str, str]] = {"uuid": "m2", "document_uuid": "chat"}
-    ANSWER: ClassVar[list[dict[str, str]]] = [
-        {"uuid": "elsewhere", "document_uuid": "other"},
-        {"uuid": "m1", "document_uuid": "chat"},
-        {"uuid": "m2", "document_uuid": "chat"},
-    ]
+    TARGET: ClassVar[dict[str, object]] = {
+        "id": "T",
+        "uuid": "m5",
+        "document_uuid": "chat",
+        "source_id": "slack",
+    }
 
-    def test_any_row_of_the_page_counts_for_a_target_that_is_not_exact(self):
-        self.assertEqual(rank_of(self.TARGET, self.ANSWER), 2)
+    def pages(self):
+        pieces = [{"uuid": f"m{i}", "md": f"Message {i}"} for i in range(9)]
+        return Pages(lambda _path: {"pieces": pieces})
+
+    def place(self, *landed, target=None):
+        rows = [
+            {"uuid": uuid, "document_uuid": document, "snippet": ""}
+            for document, uuid in landed
+        ]
+        return place(target or self.TARGET, rows, self.pages())
+
+    def test_a_hit_within_two_items_finds_it_and_one_further_off_does_not(self):
+        for uuid, rank in (("m5", 1), ("m3", 1), ("m7", 1), ("m2", None), ("m8", None)):
+            found = self.place(("chat", uuid))
+            self.assertEqual((found["rank"], found["page_rank"]), (rank, 1), uuid)
+
+    def test_a_later_row_that_lands_on_it_is_its_rank(self):
+        found = self.place(("other", "x"), ("chat", "m0"), ("chat", "m5"))
+        self.assertEqual((found["rank"], found["page_rank"]), (3, 2))
+        self.assertEqual(found["landing"]["off"], 5)
+
+    def test_the_documents_own_row_opens_it_at_the_top(self):
+        self.assertIsNone(self.place(("chat", "chat"))["rank"])
+        first = {**self.TARGET, "uuid": "m1"}
+        self.assertEqual(self.place(("chat", "chat"), target=first)["rank"], 1)
+
+    def test_any_hit_in_a_target_that_is_a_document_finds_it(self):
+        whole = {**self.TARGET, "uuid": "chat"}
+        self.assertEqual(self.place(("chat", "m8"), target=whole)["rank"], 1)
 
     def test_only_the_target_itself_counts_for_an_exact_one(self):
-        self.assertEqual(rank_of({**self.TARGET, "exact": True}, self.ANSWER), 3)
-        self.assertIsNone(rank_of({**self.TARGET, "exact": True}, self.ANSWER[:2]))
+        exact = {**self.TARGET, "exact": True}
+        self.assertIsNone(self.place(("chat", "m4"), target=exact)["rank"])
+        self.assertEqual(self.place(("chat", "m5"), target=exact)["rank"], 1)
+
+    def test_a_copy_counts_as_the_target(self):
+        twice = {
+            **self.TARGET,
+            "also": [{"uuid": "m1", "document_uuid": "copy", "source_id": "slack-2"}],
+        }
+        rows = (("copy", "m1"), ("chat", "m5"))
+        self.assertEqual(self.place(*rows, target=twice)["rank"], 1)
+        self.assertEqual(self.place(*rows)["rank"], 2)
+        self.assertEqual(
+            left_out("lunch", twice, ["slack-2", "codex"]), "lunch -source:codex"
+        )
 
 
-if __name__ == "__main__":
-    unittest.main()
+class Missing(unittest.TestCase):
+    """A target the library no longer holds is refused, not scored as a
+    search that missed it."""
+
+    TARGET: ClassVar[dict[str, object]] = {
+        "id": "T",
+        "uuid": "m1",
+        "document_uuid": "chat",
+        "source_id": "slack",
+        "region": "venting plasma",
+    }
+
+    def get(self, path):
+        pieces = [
+            {"uuid": "m1", "md": "Contained by venting plasma."},
+            {"uuid": "m2", "md": "Good work."},
+        ]
+        answers = {
+            "/node/m1": {"document_uuid": "chat"},
+            "/node/m2": {"document_uuid": "chat"},
+            "/node/fold": {"document_uuid": "chat"},
+            "/node/chat": {"document_uuid": "chat"},
+            "/chat/chat?pieces=true": {"pieces": pieces},
+        }
+        if path not in answers:
+            raise NotInLibrary(path)
+        return answers[path]
+
+    def wrong(self, **changed):
+        return missing([{**self.TARGET, **changed}], self.get, Pages(self.get))
+
+    def test_a_target_where_the_set_says_is_fine(self):
+        self.assertEqual(self.wrong(), [])
+        self.assertEqual(self.wrong(uuid="chat"), [])
+
+    def test_each_way_to_be_gone_is_named(self):
+        for changed, why in (
+            ({"uuid": "gone"}, "T: gone is not in this library"),
+            ({"document_uuid": "old"}, "T: m1 is in document chat, not old"),
+            ({"uuid": "fold"}, "T: fold is no item of its document's page"),
+            ({"uuid": "m2"}, "T: m2 does not hold its passage"),
+            ({"region": "ejected the core"}, "T: m1 does not hold its passage"),
+        ):
+            self.assertEqual(self.wrong(**changed), [why])
+
+    def test_a_copy_is_checked_too(self):
+        gone = {"uuid": "gone", "document_uuid": "chat", "source_id": "slack-2"}
+        self.assertEqual(self.wrong(also=[gone]), ["T: gone is not in this library"])
+
+    def test_a_page_that_cannot_be_read_is_not_an_empty_one(self):
+        def refuse(_path):
+            raise OSError("500")
+
+        with self.assertRaises(OSError):
+            Pages(refuse).of("chat")
+
+
+class Load(unittest.TestCase):
+    def test_a_run_scored_by_page_is_rescored_by_where_it_landed(self):
+        def answer(off):
+            landed = {"section": off == 0, "off": off, "snippet": None}
+            return {"rank": 2, "ms": 1, "landing": landed}
+
+        modes = {"on": answer(0), "off": answer(40), "0.3": {"rank": 2, "ms": 1}}
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({"results": [{"modes": modes}]}, f)
+            f.flush()
+            read = load(f.name)["results"][0]["modes"]
+        self.assertEqual(
+            {m: (a["rank"], a["page_rank"]) for m, a in read.items()},
+            {"on": (2, 2), "off": (None, 2), "0.3": (2, 2)},
+        )
 
 
 # One instant, which both lines below spell: one in +01:00, one in UTC.
@@ -238,3 +355,126 @@ class SqlWork(unittest.TestCase):
         self.assertTrue(rows[1].startswith("| b.costly | 4 | 80 |"), rows)
         self.assertIn("USING INDEX terms_by_value", rows[1])
         self.assertTrue(rows[2].startswith("| a.cheap |"), rows)
+
+
+def filler(start, n):
+    return " ".join(f"word{i:04d}" for i in range(start, start + n))
+
+
+class Region(unittest.TestCase):
+    """A passage in the middle of one long message: the quote counts as on
+    it only where it overlaps the passage itself, though anything within a
+    screen of it counts as near."""
+
+    BEFORE = filler(0, 300)
+    REGION = "the warp core breach was contained by venting plasma into the nacelles"
+    AFTER = filler(300, 300)
+    TARGET: ClassVar[dict[str, str]] = {
+        "id": "R",
+        "uuid": "m2",
+        "document_uuid": "chat",
+        "region": REGION,
+    }
+
+    def land(self, snippet, uuid="m2", target=None):
+        pieces = [
+            {"uuid": "m1", "class": "msg", "md": "Engineering log\n\n"},
+            {
+                "uuid": "m2",
+                "class": "msg",
+                "md": f"{self.BEFORE}\n\n{self.REGION}\n\n{self.AFTER}\n\n",
+            },
+        ]
+        pages = Pages(lambda _path: {"pieces": pieces})
+        found = landing(
+            target or self.TARGET, {"uuid": uuid, "snippet": snippet}, pages
+        )
+        assert found is not None
+        return found
+
+    def test_a_node_drawn_in_no_box_holds_its_own_text(self):
+        """A Google Doc's text after a comment thread is a `Part` the page
+        draws in no box; the passage in it is the Part's, not the thread's."""
+        pieces = [
+            {"uuid": "doc", "md": "# Away team report\n\n"},
+            {"uuid": "h1", "class": "msg", "md": "## Away team\n\nPhaser on stun.\n\n"},
+            {
+                "fold": "comment-thread",
+                "summary": "1 comment",
+                "pieces": [
+                    {"uuid": "c1", "class": "msg", "md": "Set phasers to kill."}
+                ],
+            },
+            {"uuid": "p1", "md": f"{self.REGION}\n\n{self.AFTER}\n\n"},
+        ]
+        pages = Pages(lambda _path: {"pieces": pieces})
+        target = {**self.TARGET, "uuid": "p1", "document_uuid": "doc"}
+        found = landing(target, {"uuid": "p1", "snippet": self.REGION[:60]}, pages)
+        assert found is not None
+        self.assertEqual((found["section"], found["off"]), (True, 0))
+        self.assertEqual((found["on_region"], found["region_chars"]), (True, 0))
+        beside = landing(target, {"uuid": "c1", "snippet": "Set phasers"}, pages)
+        assert beside is not None
+        self.assertEqual((beside["section"], beside["off"]), (False, 1))
+
+    def test_a_quote_of_the_passage_is_on_it(self):
+        found = self.land("…" + self.REGION[4:60] + "…")
+        self.assertEqual((found["on_region"], found["region_chars"]), (True, 0))
+        self.assertTrue(found["snippet"])
+
+    def test_a_quote_in_other_marks_is_placed_by_its_words(self):
+        found = self.land("The **warp core** breach was [contained](x) by venting")
+        self.assertEqual((found["on_region"], found["region_chars"]), (True, 0))
+
+    def test_a_quote_from_the_same_message_away_from_the_passage_is_not_on_it(self):
+        found = self.land(filler(150, 20))
+        self.assertTrue(found["section"])
+        self.assertTrue(found["snippet"], "within a screen counts as near")
+        self.assertFalse(found["on_region"])
+        self.assertEqual(found["region_chars"], len(f" {filler(170, 130)} "))
+
+    def test_a_quote_not_on_the_page_is_not_placed(self):
+        found = self.land("nothing here matches anything at all")
+        self.assertIsNone(found["on_region"])
+        self.assertIsNone(found["region_chars"])
+
+    def report(self, results, modes):
+        return {
+            line.split(" | ")[0][2:]: line
+            for line in region_table(results, modes)
+            if line.startswith("| o")
+        }
+
+    def test_the_report_shows_a_dash_for_a_run_from_before_the_quote_was_placed(self):
+        old = {"section": True, "off": 0, "snippet": True, "region_at": 0.5}
+        new = self.land(filler(150, 20))
+        rows = self.report(
+            [{"modes": {"on": {"landing": old}}}, {"modes": {"off": {"landing": new}}}],
+            ["on", "off"],
+        )
+        self.assertTrue(rows["on"].endswith("| - | - |"), rows["on"])
+        self.assertTrue(
+            rows["off"].endswith(f"| 0% of 1 | {new['region_chars']} |"), rows["off"]
+        )
+
+    def test_the_report_splits_hits_by_the_item_they_landed_on(self):
+        on_it = self.land("…" + self.REGION[4:60] + "…")
+        beside = self.land("Engineering log", uuid="m1")
+        self.assertFalse(beside["section"])
+        rows = self.report(
+            [{"modes": {"on": {"landing": x}}} for x in (on_it, beside)], ["on"]
+        )
+        self.assertEqual(
+            sorted(rows), ["on", "on, elsewhere on its page", "on, on its item"]
+        )
+        self.assertTrue(rows["on"].startswith("| on | 2 |"), rows["on"])
+        self.assertIn("| 100% of 1 | 0 |", rows["on, on its item"])
+        self.assertTrue(
+            rows["on, elsewhere on its page"].startswith(
+                "| on, elsewhere on its page | 1 |"
+            )
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

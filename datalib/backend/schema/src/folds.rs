@@ -13,13 +13,13 @@ use serde::{Deserialize, Serialize};
 /// row with a `class` opens a fold, drawn `<details class="{class}">` with
 /// `summary` as its `<summary>`; one without closes the fold it is in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "folds", primary_key = "document_uuid, seq")]
+#[portable_table(table = "folds", primary_key = "document_uuid, order_key")]
 pub struct FoldRow {
     #[col(sql = "TEXT")]
     pub document_uuid: String,
-    /// Its place in the document, as in `sections`.
-    #[col(sql = "INTEGER")]
-    pub seq: i64,
+    /// The piece it marks, by its `sections.order_key`.
+    #[col(sql = "TEXT")]
+    pub order_key: String,
     #[col(sql = "TEXT")]
     pub class: Option<String>,
     /// The summary as drawn, HTML the renderer escaped.

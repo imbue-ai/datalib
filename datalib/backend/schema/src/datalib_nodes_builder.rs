@@ -5,7 +5,7 @@
 
 use datalib_time::validate_iso_offset;
 
-use crate::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use crate::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use crate::providers::Provider;
 use crate::search_terms::SearchTerm;
 
@@ -31,10 +31,6 @@ pub fn preview(words: &str) -> String {
         out.push('…');
     }
     out
-}
-
-pub fn body_hash_blake3(words: &str) -> String {
-    blake3::hash(words.as_bytes()).to_hex().to_string()
 }
 
 /// Why a [`DatalibNodeBuilder::build`] call was rejected.
@@ -182,7 +178,6 @@ pub struct DatalibNodeBuilder {
     email: Option<String>,
     phone: Option<String>,
     name: Option<String>,
-    message_index: Option<i64>,
     words: String,
     source_url: Option<String>,
     upstream_id: Option<String>,
@@ -192,7 +187,6 @@ pub struct DatalibNodeBuilder {
     parent_uuid: Option<String>,
     sort_key: Option<String>,
     place_uuid: Option<String>,
-    size_bytes: Option<i64>,
     item_count: Option<i64>,
     image: Option<String>,
     geo: Option<(f64, f64)>,
@@ -322,16 +316,6 @@ impl DatalibNodeBuilder {
         self
     }
 
-    pub fn message_index(mut self, v: impl Into<Option<i64>>) -> Self {
-        self.message_index = v.into();
-        self
-    }
-
-    pub fn size_bytes(mut self, v: impl Into<Option<i64>>) -> Self {
-        self.size_bytes = v.into();
-        self
-    }
-
     pub fn item_count(mut self, v: impl Into<Option<i64>>) -> Self {
         self.item_count = v.into();
         self
@@ -346,7 +330,6 @@ impl DatalibNodeBuilder {
         mut self,
         source_id: &str,
         scope_key: &str,
-        render_version: u32,
         problems: &mut Vec<ProblemRow>,
     ) -> Option<DatalibNode> {
         // Keep the identity before `build` consumes the builder, so a
@@ -372,9 +355,8 @@ impl DatalibNodeBuilder {
                     Stage::DatalibNode,
                     scope,
                     item_uuid,
-                    Outcome::Nulled,
+                    Severity::Warning,
                     Problem::field(field, Reason::CoercionFailed, &ts),
-                    Some(render_version),
                 ));
             }
         }
@@ -391,9 +373,8 @@ impl DatalibNodeBuilder {
                     Stage::DatalibNode,
                     scope,
                     item_uuid,
-                    Outcome::Dropped,
+                    Severity::Error,
                     Problem::field(field, Reason::NoIdentity, ""),
-                    Some(render_version),
                 ));
                 // Deliberately no `warn!` here: the problem row above is
                 // what a person sees, and a log line alone reaches nobody
@@ -452,16 +433,15 @@ impl DatalibNodeBuilder {
             parent_uuid: self.parent_uuid,
             sort_key,
             place_uuid: self.place_uuid,
-            message_index: self.message_index,
             preview: preview(&self.words),
-            body_hash_blake3: body_hash_blake3(&self.words),
             source_id: None,
             source_url: self.source_url,
             upstream_id: self.upstream_id,
             upstream_entity_kind: self.upstream_entity_kind,
             upstream_account: self.upstream_account,
             document_uuid: self.document_uuid,
-            size_bytes: self.size_bytes,
+            // The render store's to set: a node's size is its piece's.
+            size_bytes: None,
             item_count: self.item_count,
             // A renderer never sets these: a diff marks a finished row.
             diff_status: None,
@@ -528,7 +508,7 @@ mod builder_tests {
         let row = ok_builder()
             .created_at("2024-01-01T09:00:00+00:00".to_string())
             .touched_at("yesterday".to_string())
-            .build_or_record("s", "k", 1, &mut problems)
+            .build_or_record("s", "k", &mut problems)
             .unwrap();
         assert_eq!(row.touched_at.as_deref(), Some("2024-01-01T09:00:00+00:00"));
         assert_eq!(problems.len(), 1);
@@ -549,17 +529,6 @@ mod builder_tests {
             preview(&"é".repeat(PREVIEW_CHARS + 1)),
             "é".repeat(PREVIEW_CHARS) + "…"
         );
-    }
-
-    /// A body that differs only past the preview must still change the
-    /// row, or a diff calls an edited email unchanged.
-    #[test]
-    fn a_change_past_the_preview_changes_the_hash() {
-        let head = "a".repeat(PREVIEW_CHARS);
-        let a = ok_builder().words(format!("{head} one")).build().unwrap();
-        let b = ok_builder().words(format!("{head} two")).build().unwrap();
-        assert_eq!(a.preview, b.preview);
-        assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }
 
     #[test]
@@ -624,13 +593,13 @@ mod builder_tests {
         let mut problems = Vec::new();
         let row = ok_builder()
             .created_at(Some("16 Jun 2026".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut problems)
+            .build_or_record("src", "doc-1", &mut problems)
             .expect("the row survives");
         assert!(row.created_at.is_none());
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].item_uuid.as_deref(), Some("u-1"));
         assert_eq!(problems[0].scope_key, "doc-1");
-        assert_eq!(problems[0].outcome, Outcome::Nulled);
+        assert_eq!(problems[0].severity, Severity::Warning);
         assert_eq!(problems[0].field.as_deref(), Some("created_at"));
         assert_eq!(problems[0].sample, "16 Jun 2026");
     }
@@ -645,7 +614,7 @@ mod builder_tests {
         let row = ok_builder()
             .created_at(Some("16 Jun 2026".to_string()))
             .modified_at(Some("yesterday".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut problems)
+            .build_or_record("src", "doc-1", &mut problems)
             .expect("the row survives");
         assert!(row.created_at.is_none() && row.modified_at.is_none());
         assert_eq!(problems.len(), 2);
@@ -654,7 +623,7 @@ mod builder_tests {
         ok_builder()
             .created_at(Some("16 Jun 2026".to_string()))
             .modified_at(Some("yesterday".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut again);
+            .build_or_record("src", "doc-1", &mut again);
         assert_eq!(
             problems.iter().map(|p| &p.problem_uuid).collect::<Vec<_>>(),
             again.iter().map(|p| &p.problem_uuid).collect::<Vec<_>>(),
@@ -670,7 +639,7 @@ mod builder_tests {
         let row = ok_builder()
             .created_at(Some("2026-06-16T00:00:00+00:00".to_string()))
             .modified_at(Some("yesterday".to_string()))
-            .build_or_record("src", "doc-1", 3, &mut problems)
+            .build_or_record("src", "doc-1", &mut problems)
             .expect("the row survives");
         assert_eq!(row.created_at.as_deref(), Some("2026-06-16T00:00:00+00:00"));
         assert!(row.modified_at.is_none());
@@ -703,11 +672,11 @@ mod builder_tests {
         let mut problems = Vec::new();
         let row = ok_builder()
             .uuid("")
-            .build_or_record("src", "doc-1", 3, &mut problems);
+            .build_or_record("src", "doc-1", &mut problems);
         assert!(row.is_none());
         assert_eq!(problems.len(), 1);
         assert!(problems[0].item_uuid.is_none());
-        assert_eq!(problems[0].outcome, Outcome::Dropped);
+        assert_eq!(problems[0].severity, Severity::Error);
         assert_eq!(problems[0].reason, Reason::NoIdentity);
         assert_eq!(problems[0].field.as_deref(), Some("uuid"));
     }

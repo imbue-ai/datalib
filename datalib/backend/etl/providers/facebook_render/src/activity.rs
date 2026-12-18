@@ -23,8 +23,8 @@ use datalib_handle::Handle;
 use serde_json::Value;
 
 use crate::common::{
-    attachment_entries, chat_item, data_values, label_value, media_attachment, noted, profile,
-    str_field, strip_mentions, ts_ms, unread_attachment_keys, unread_keys,
+    attachment_entries, chat_item, data_values, label_value, media_attachment, profile, str_field,
+    strip_mentions, ts_ms, unread_attachment_keys, unread_keys,
 };
 use crate::processor::Owner;
 
@@ -152,10 +152,6 @@ pub fn build_comments(
                 );
                 for item in &mut last {
                     item.branch.clear();
-                    item.problems.push(noted(
-                        "Text",
-                        "an edit of a comment the export no longer has; rendered at its own time",
-                    ));
                     let gone = "The last saved version of a comment the export no longer has.";
                     item.text.push(Block::Para(vec![blocks::em(gone)]));
                 }

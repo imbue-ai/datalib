@@ -26,15 +26,31 @@ rest of its free text is **words to rank by**.
 | `key:value`, `-key:value` (below) | a filter on a row's fields |
 | `"two words"` | a filter: the row's text holds those words, in that order. Also ranked by |
 | `+word` | a filter: the row's text holds the word. Also ranked by |
-| `-word`, `-"two words"` | a filter: the row's text does not hold it |
+| `-word`, `-"two words"` | a filter: neither the row's text nor the name of the thread or page it is in holds it |
 | an id, a link ending in one, an address or a number (below) | a filter: the row names it |
 | any other word | ranked by |
 
 A row's text is its message, for a row inside a conversation (a thread, a
 chat, an agent session), and the whole document for a document's own row.
 So `warp -breach` finds a thread whose other message says "breach", at the
-message that does not; a thread every message of which says "breach" is
-not found at all.
+message that does not; a thread every message of which says "breach", or
+whose name does, is not found at all.
+
+An email's subject is its thread's name. A quoted phrase or a `+word` in
+the name of a thread or a chat finds its own row, and beside a filter
+that drops that row, the messages the filter keeps:
+`from:troi "shore leave"` finds Troi's email in a thread called "Shore
+leave", though the email does not say it. `-"shore leave"` drops the
+thread and every email in it.
+
+In a search with words to rank by, a filter also takes what a page or a
+chat says for the rows in it:
+
+- **Its author and its time**, for a row with none of its own: a page's
+  headings are by the page's author and of the page's time, so
+  `from:picard warp` finds his page by its text. A comment keeps its own.
+- **Who is in it**, for every row: `from:riker with:picard warp` finds
+  what Riker said in a chat Picard is in.
 
 Every filter is applied before anything is ranked. The words are ranked
 by what a document says and by what it means, and the two lists merged:
@@ -42,7 +58,8 @@ a document near the top of both comes first, and the closest in meaning
 comes before one that only holds your words:
 
 - **By their words:** a conversation matches when one of its messages holds
-  every word, and opens at that message, or when its name does. A page (a document, a calendar, a
+  every word, and opens at that message, or when its name does (also
+  beside a filter that keeps only a reply). A page (a document, a calendar, a
   device's readings) also matches when its parts hold the words between
   them, ranked below every document that says them in one place. Words
   typed together in that order rank first.
@@ -78,6 +95,9 @@ every search would find every document:
 | `semantic:off` | leave meaning out. Faster from a shell, which then loads no model |
 
 A document whose words match counts however far off its meaning is.
+
+A result found by meaning shows the passage that matched, which may hold
+none of your words. The words of yours it does hold are marked.
 
 A search can be in another language than the document. Meaning crosses
 languages: a question in German or Italian finds an English document,
@@ -171,10 +191,13 @@ directly in a place, below), `org:` (an organization: a Claude org, a
 Slack workspace, a Discord server), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
 and phone: `with:` finds a card by any of those (below). These match the
-whole value as stored, case and all: `kind:Email`, not `kind:email`. A
-uuid is the one exception: 32 hex digits, with or without the four
-dashes, match the same uuid however it is written and however its
-source stored it, dashed or not, in capitals or not.
+whole value. `source:`, `kind:`, `subject:` and the keys that find a
+thing by its name (`channel:`, `project:`, `org:`, `account:`,
+`calendar:`) match it in any case: `kind:email` is `kind:Email`. `id:`,
+`under:` and a column's id match it as stored, case and all. A uuid
+matches however it is written: 32 hex digits, with or without the four
+dashes, match the same uuid however its source stored it, dashed or not,
+in capitals or not.
 
 A problem, something Datalib could not fully fetch or show, is a node
 under what it is about, and four keys are its alone: `severity:`
@@ -256,10 +279,10 @@ keyword. A message and a reaction are in the Library too: a message's own id
 keeps that message and the reactions to it, and a Google Doc comment's id
 keeps the comment and its replies.
 
-`at:` takes a **place** (a channel, a label, a folder, a page with pages
-in it) by its id, or the link its chip copies, and keeps what is
+`at:` takes a **place** (a channel, a label, a folder, a page or a
+heading in one) by its id, or the link its chip copies, and keeps what is
 directly in it: a channel's threads and their messages, the threads
-filed under a label, a page and the pages in it. It also takes a thread
+filed under a label, a page and the headings and pages in it. It also takes a thread
 or a chat, for what is in that. What is in a place below it is not
 directly in it, so a Slack workspace, which holds only channels, finds
 no thread: `under:` finds those. A place picked in the Library is
@@ -312,7 +335,18 @@ window alone, and it opens at one of them.
 `GET …/search/keys` lists every key a root has, and
 `…/search/values?key=…&typed=…` the values one takes, most rows first.
 A key the search does not have is refused by name rather than ignored,
-so a typo never quietly matches everything.
+so a typo never quietly matches everything. A value no row in the
+library matches is refused too, naming the values the key has (the
+ones `…/search/values` lists first), so a typo never quietly matches
+nothing: `kind:Emial`, `channel:` a name no channel has, `place:` in a
+library whose photos name no place. A value Datalib or your config
+defines finds nothing instead while no row has it: `kind:Problem` with
+no problems, `source:` a source that has not synced yet, `step:` a
+configured step, `code:` any problem reason. A person (`from:`, `to:`,
+`with:`, …) and what you said in the Annotations app (`label:`,
+`rating:`, `pick:`, `comment:`) are never refused: a name nobody has
+there finds nothing. A value can still find nothing beside the rest of
+a search; that is an answer, not a refusal.
 
 ## People
 
@@ -324,8 +358,8 @@ A person is found by the part they played:
 | `to:`, `cc:`, `bcc:` | was in that header |
 | `recipient:` | was in any of them |
 | `mention:` | was mentioned, where the source marks mentions up |
-| `with:` (also `involves:`) | played any of those parts, or took part in the conversation the row is or is named after (a direct message's other party, even where only you wrote), or is who an address-book card is about, or is tagged in a photo |
-| `pictured:` | is tagged in a photo, on a face or by a person keyword. A tag is a name and no address, so the value matches the name |
+| `with:` (also `involves:`) | played any of those parts, or took part in the conversation the row is or is named after (a direct message's other party, even where only you wrote), or was invited to the event, or is who an address-book card is about, or is tagged in a photo |
+| `pictured:` | is tagged in a photo, on a face or by a person keyword. Photos and Lightroom each have an id of their own for whoever they tag, so `pictured:contact:<id>` finds a contact's photos once their tag is on the contact: right-click their chip on a photo and choose *Add to contacts…*, as you would an address |
 
 The value can be:
 
@@ -398,6 +432,21 @@ suggestion finds nothing until you say Yes to it. The app draws what you
 said with ✊, so it is told from a source's own
 ([the Annotations app](annotations_app.md)).
 
+**To say something about many results at once**, select them, in List or
+in Table:
+
+- ⌘-click (Ctrl-click) adds or takes one away, Shift-click extends the
+  selection, and ⌘A takes every result loaded. Both views show the same
+  selection.
+- Right-click any of them, or press *Annotate*, for stars, thumbs and
+  labels, *New label…* included. A tick is for what all of them have, and
+  "mixed" for what only some do.
+- Or press 1 to 5 for stars, and 0 to clear them.
+- Or drag them onto a label under Annotations in the sidebar. Dragged
+  onto a folder of Home, they are kept there as links.
+- ⌘Z (Ctrl+Z), or *Undo* on the message at the bottom, takes back the
+  last of these.
+
 ## `me`
 
 `from:me`, `to:me`, `with:me` and the rest find you, in every source
@@ -407,10 +456,10 @@ that can say which person is you. `me` matches:
   phone's message backup, an AI chat), and, in a phone's backup, the
   recipient of every message someone else sent you;
 - every handle a source says belongs to the account it mirrors;
-- every handle linked to a contact you marked as you: tick *This is
-  me* under *Your contact* on its person card. Link an old address, a
-  second number or your Notion user to that contact and `me` finds
-  them too, from the next search on.
+- every handle on a contact you marked as you: choose *This is me* from
+  the ⋯ menu on its page. Add an old address, a second number or your
+  Notion user to that contact and `me` finds them too, from the next
+  search on.
 
 A handle counts in every source once one source has said it is yours.
 If your mailbox is `picard@enterprise.org`, a calendar event organized
@@ -463,7 +512,13 @@ you marked as you.
 
 ## Sorting and grouping
 
-A search with words comes best match first, and one without newest first.
+A search with words comes best match first, and one without newest first,
+with the newest at the top in the List and the Table alike. Where some of it
+is still to come, a calendar's meetings ahead, the Table opens at now: scroll
+up for those, and **Now** brings you back. What arrives while a sync runs
+shows at the top if you are there, until it would push the row you picked out
+of sight; if you have scrolled on, the Table stays where you are reading.
+
 The app's **Sort** control and the table's column headers ask for another
 order; so do `--sort` and `sort=`:
 
@@ -495,7 +550,8 @@ meaning downloads it), you still get what your words match, with a line above th
 `query_echo.partial`.
 
 The answer's `refused` says why a query was not run: a key the search
-does not have, `is:` with a word it does not know, a `contact:` on a
+does not have, `is:` with a word it does not know, a value no row in the
+library matches, a `contact:` on a
 root without the contacts app, `me` on a root whose index has not
 synced since it learned which handles are yours, or `tab=` / `--tab`
 (a search has one answer, every way of matching merged).

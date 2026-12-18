@@ -102,7 +102,79 @@ pub struct HeldChunk {
     pub last_section: i64,
 }
 
+/// A chunk a search found and where its text is: what the render store
+/// draws again to quote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passage {
+    /// The rendering and drawing it was cut from: its bytes are no place in
+    /// any other.
+    pub key: IndexKey,
+    /// The node its bytes are counted from ([`crate::IndexNode`]).
+    pub node: String,
+    pub chunk: crate::chunk::Chunk,
+}
+
+/// A chunk a search found, as the document that holds it was read: a
+/// pointer and a number, kept for every hit a search finds, and made a
+/// [`Passage`] only for the rows a page quotes. It keeps that reading of
+/// the document alive, which is the same one the next reading shares
+/// unless the document changed.
+#[derive(Clone)]
+pub struct HeldPassage {
+    doc: Arc<HeldDoc>,
+    chunk: u32,
+}
+
+impl HeldPassage {
+    /// Chunk `chunk` of `doc`, `None` for a picture, which covers no text.
+    pub fn of(doc: &Arc<HeldDoc>, chunk: usize) -> Option<Self> {
+        doc.chunks.get(chunk).filter(|c| c.start < c.end)?;
+        Some(HeldPassage {
+            doc: doc.clone(),
+            chunk: u32::try_from(chunk).ok()?,
+        })
+    }
+
+    pub fn passage(&self) -> Option<Passage> {
+        self.doc.passage(self.chunk as usize)
+    }
+}
+
+impl PartialEq for HeldPassage {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.doc, &other.doc) && self.chunk == other.chunk
+    }
+}
+
+impl Eq for HeldPassage {}
+
+impl std::fmt::Debug for HeldPassage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldPassage")
+            .field("document_uuid", &self.doc.document_uuid)
+            .field("chunk", &self.chunk)
+            .finish()
+    }
+}
+
 impl HeldDoc {
+    /// Chunk `chunk` as a passage, `None` for a picture, which covers no
+    /// text.
+    pub fn passage(&self, chunk: usize) -> Option<Passage> {
+        let c = self.chunks.get(chunk).filter(|c| c.start < c.end)?;
+        let (node, _) = self.nodes.get(c.node as usize)?;
+        Some(Passage {
+            key: self.key.clone(),
+            node: node.clone(),
+            chunk: crate::chunk::Chunk {
+                start: usize::try_from(c.start).ok()?,
+                end: usize::try_from(c.end).ok()?,
+                first_section: usize::try_from(c.first_section).ok()?,
+                last_section: usize::try_from(c.last_section).ok()?,
+            },
+        })
+    }
+
     /// The message uuids chunk `chunk` covers.
     pub fn covered(&self, chunk: usize) -> impl Iterator<Item = &str> {
         self.sections_of(chunk).iter().filter_map(Option::as_deref)
@@ -207,7 +279,7 @@ impl Held {
         &'a self,
         query: &[f32],
         keep: impl Fn(&'a HeldDoc) -> Option<F>,
-    ) -> Vec<(&'a HeldDoc, f32, usize)> {
+    ) -> Vec<(&'a Arc<HeldDoc>, f32, usize)> {
         let kept: Vec<Option<F>> = self.embedded.iter().map(|d| keep(d)).collect();
         let mut best: Vec<Option<(f32, u32)>> = vec![None; self.embedded.len()];
         let values = self.values();
@@ -240,7 +312,7 @@ impl Held {
         self.embedded
             .iter()
             .zip(best)
-            .filter_map(|(d, b)| b.map(|(score, c)| (d.as_ref(), score, c as usize)))
+            .filter_map(|(d, b)| b.map(|(score, c)| (d, score, c as usize)))
             .collect()
     }
 
@@ -1085,13 +1157,23 @@ struct Piece {
     section_id: i64,
     /// The row it is found on: its message, or `None` for the document's own.
     uuid: Option<String>,
+    /// The document's title says it, for the rows kept of it.
+    titled: bool,
     score: f64,
+}
+
+impl Piece {
+    /// A document opens on a message that says the words, and only where
+    /// none does on what its title says them for.
+    fn opens_before(&self, other: &Piece) -> bool {
+        (!self.titled, self.score) > (!other.titled, other.score)
+    }
 }
 
 /// The row a match is kept on, `None` when the filters drop it. The index
 /// files a title with its document's first message, so a match by the title
-/// alone (`titled`) is the document's own row's where that message is
-/// dropped.
+/// alone (`titled`) is the document's where that message is dropped: a
+/// subject is every email's in the thread.
 fn kept_on(
     kept: Option<&KeptDocuments>,
     document: &str,
@@ -1106,7 +1188,7 @@ fn kept_on(
     let here = rows.contains(uuid.as_deref().unwrap_or(document));
     match titled {
         false => here.then_some(uuid),
-        true => (!here && rows.contains(document)).then_some(None),
+        true => (!here).then_some(None),
     }
 }
 
@@ -1123,34 +1205,36 @@ enum Among<'a> {
 impl Reader {
     /// The documents whose best message `kept` keeps holds `query`,
     /// of `sources` (all when `None`), best first by that message's
-    /// BM25, at most `limit`, each with that message. Each document's best
-    /// is taken before the cut, so one long chat cannot fill it.
+    /// BM25, each with that message. Every one of them: a list cut to its
+    /// best would lose the newest, once sorted by date.
     pub async fn words(
         &self,
         query: &WordsQuery,
         sources: Option<&[String]>,
         kept: Option<&KeptDocuments>,
-        limit: usize,
     ) -> Result<Vec<MessageHit>> {
-        let mut best: HashMap<i64, MessageHit> = HashMap::new();
+        let mut best: HashMap<i64, Piece> = HashMap::new();
         self.each_piece(query, sources, kept, Among::Every, |piece| {
             match best.entry(piece.doc_id) {
-                Entry::Occupied(held) if held.get().score >= piece.score => {}
                 Entry::Occupied(mut held) => {
-                    held.get_mut().score = piece.score;
-                    held.get_mut().uuid = piece.uuid;
+                    let score = held.get().score.max(piece.score);
+                    if piece.opens_before(held.get()) {
+                        held.insert(piece);
+                    }
+                    held.get_mut().score = score;
                 }
                 Entry::Vacant(free) => {
-                    free.insert(MessageHit {
-                        document_uuid: piece.document_uuid,
-                        score: piece.score,
-                        uuid: piece.uuid,
-                    });
+                    free.insert(piece);
                 }
             }
         })
         .await?;
-        Ok(best_first(best.into_values().collect(), limit))
+        let hits = best.into_values().map(|p| MessageHit {
+            document_uuid: p.document_uuid,
+            score: p.score,
+            uuid: p.uuid,
+        });
+        Ok(best_first(hits.collect()))
     }
 
     /// Pages (documents that are no conversation) holding every one of
@@ -1159,15 +1243,14 @@ impl Reader {
     /// are parts of one thing, where a conversation's messages are each
     /// said on their own. A term may be in the pieces' context, as long as
     /// one of them is in the page's own words ([`WordsQuery::every`]).
-    /// Best first by the sum of each term's best piece's BM25, at most
-    /// `limit`, each landing on the piece holding the most of the terms, an
-    /// item before the text above them.
+    /// Best first by the sum of each term's best piece's BM25, each landing
+    /// on the piece holding the most of the terms, an item before the text
+    /// above them.
     pub async fn page_words(
         &self,
         terms: &[String],
         sources: Option<&[String]>,
         kept: Option<&KeptDocuments>,
-        limit: usize,
     ) -> Result<Vec<MessageHit>> {
         let mut pages: HashMap<i64, Page> = HashMap::new();
         for (i, term) in terms.iter().enumerate() {
@@ -1233,7 +1316,7 @@ impl Reader {
                 }
             })
             .collect();
-        Ok(best_first(hits, limit))
+        Ok(best_first(hits))
     }
 
     /// Hands `each` every piece holding `query` that `kept` keeps. What is
@@ -1296,6 +1379,7 @@ impl Reader {
                         document_uuid: document_uuid.clone(),
                         section_id,
                         uuid,
+                        titled: titled == 1,
                         score,
                     });
                 }
@@ -1305,13 +1389,12 @@ impl Reader {
     }
 }
 
-fn best_first(mut hits: Vec<MessageHit>, limit: usize) -> Vec<MessageHit> {
+fn best_first(mut hits: Vec<MessageHit>) -> Vec<MessageHit> {
     hits.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)
             .then_with(|| a.document_uuid.cmp(&b.document_uuid))
     });
-    hits.truncate(limit);
     hits
 }
 

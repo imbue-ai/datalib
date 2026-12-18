@@ -309,23 +309,6 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             "three messages and a reaction from accounts that cannot be told apart: {md}"
         );
         assert!(!md.contains("facebook/deleted/"), "{md}");
-        let noted: Vec<(&str, &str)> = ten_forward
-            .problems
-            .iter()
-            .filter_map(|p| Some((p.field.as_deref()?, p.sample.as_str())))
-            .collect();
-        assert!(
-            noted.contains(&(
-                "participants",
-                "3 deleted accounts among 7 participants; their messages cannot be told apart"
-            )),
-            "{noted:?}"
-        );
-        assert_eq!(
-            noted.iter().filter(|(f, _)| *f == "sender_name").count(),
-            1,
-            "Wesley, who left, is noted once: {noted:?}"
-        );
         assert!(
             md.contains("(datalib:handle/facebook/name/Wesley%20Crusher"),
             "one who left is still named: {md}"
@@ -362,16 +345,11 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert_eq!(
             found,
             [
-                "info Text - = an edit of a post the export no longer has; rendered as a \
-                 post of its own",
-                "info participants - = 3 deleted accounts among 7 participants; \
-                 their messages cannot be told apart",
-                "info sender_name - = a sender the conversation's participants do not \
-                 list (left the conversation?)",
-                "info title - = a group post whose group the membership file does not name",
                 "warning backup_uri /message/photos/0/backup_uri = string(44 chars)",
                 "warning backup_uri /message/photos/1/backup_uri = string(44 chars)",
                 "warning call_duration /message/call_duration = int",
+                "warning group - = the post names a group the export's list of groups lacks, \
+                 so it is in no group here",
             ]
         );
         // A post on another page edited after it was posted says so.

@@ -27,6 +27,12 @@ impl Shape {
             versions: Versions::default(),
         }
     }
+
+    /// Whether the two differ at most in their indexes, which an owner's
+    /// open makes and drops in place.
+    pub fn differs_only_in_indexes(&self, other: &Self) -> bool {
+        self.tables == other.tables && self.versions == other.versions
+    }
 }
 
 impl Meta {

@@ -32,7 +32,6 @@ pub struct SearchRow {
     /// opens it by this when the row is clicked
     /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`).
     pub document_uuid: Option<String>,
-    pub message_index: Option<usize>,
     /// The Contents cell: the row's `preview`, or for a free-text hit the
     /// words the search matched.
     pub snippet: String,

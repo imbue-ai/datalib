@@ -101,9 +101,10 @@ is also the way to notice what Google has deleted since the last one.
   and answers, followed places, vehicle settings), Voice's
   `Phones.vcf`, and the books themselves (the PDF or EPUB) beside Play
   Books' notes. Mail, Calendar and Contacts are left to the `email`,
-  `calendar` and `contacts` sources. Each kind of file no feed reads is a
-  `skipped:unread_files:…` row in `problems`, a warning where no feed of
-  this source can read it. Cause: Datalib's implementation (no reader
+  `calendar` and `contacts` sources. Each kind of file no feed of this
+  source can read is a `skipped:unread_files:…` warning in `problems`;
+  what a feed that is off would read, or the source leaves out on
+  purpose, is in the download's log (`google_takeout_files_left_out`). Cause: Datalib's implementation (no reader
   exists for those products). Nothing in the config changes it.
 - **There is no `since`.** Everything in the export is read, as far
   back as Google put it in the export; nothing older is held back and
@@ -368,13 +369,11 @@ so "complete" means "this sync read every product it was told to, and
 every file of it". The newest `sync_runs` row says how the last read
 ended. Check three things.
 
-1. **Problems that mean something is missing.** Errors and warnings,
-   leaving out the notes about files left out on purpose:
+1. **Problems that mean something is missing.**
 
    ```sql
    SELECT scope_key, severity, reason, sample
      FROM problems
-    WHERE severity IN ('error', 'warning')
     ORDER BY scope_key;
    ```
 
@@ -387,7 +386,7 @@ ended. Check three things.
    | `listing:removed_records` | Voice files were removed or rewritten but one would not read; no Voice record was deleted |
    | `files:<path>` | a file of the export would not open |
    | `skipped:<feed>:<hash>` | an entry read and not stored, or a file that would not read or parse; `sample` says which |
-   | `skipped:unread_files:<hash>` (warning) | a kind of file no feed of this source reads |
+   | `skipped:unread_files:<hash>` | a kind of file no feed of this source reads |
    | `chat_attachments:…`, `gemini_attachments:…` | an attachment the export does not hold (`not_found`; for Chat, also one whose name matches several numbered files, `x.jpg` and `x(1).jpg`, with nothing saying which is its) or that would not read |
    | `maps_photos:<file>` | a Maps photo whose media is missing or would not read |
 

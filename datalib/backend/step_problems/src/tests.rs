@@ -1,5 +1,5 @@
 use super::*;
-use datalib_problems::{Outcome, Reason, Severity};
+use datalib_problems::{Reason, Severity};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 use datalib_step_protocol::Problem as WireProblem;
 
@@ -7,12 +7,10 @@ const STEP: &str = "enterprise/render_markdown";
 
 fn found(scope_key: &str, sample: &str) -> WireProblem {
     WireProblem {
-        stage: Stage::Render,
         scope_kind: ScopeKind::Entity,
         scope_key: scope_key.to_string(),
-        outcome: Outcome::Dropped,
         reason: Reason::RenderFailed,
-        severity: Some(Severity::Warning),
+        severity: Severity::Warning,
         sample: sample.to_string(),
         item_uuid: None,
         field: None,
@@ -25,7 +23,7 @@ fn found(scope_key: &str, sample: &str) -> WireProblem {
 }
 
 fn row(scope_key: &str) -> ProblemRow {
-    row_of(found(scope_key, "x"), "enterprise")
+    row_of(found(scope_key, "x"), STEP)
 }
 
 fn at(day: u32) -> StoredStamp {
@@ -40,7 +38,7 @@ async fn run(
     ended: Ended,
 ) -> Vec<ProblemRow> {
     let mut file = StepFile::open(root, STEP, at(day)).await.unwrap();
-    file.record(found.into_iter().map(|f| row_of(f, "enterprise")).collect())
+    file.record(found.into_iter().map(|f| row_of(f, STEP)).collect())
         .await
         .unwrap();
     file.finish(covered, ended).await.unwrap();
@@ -49,6 +47,14 @@ async fn run(
 
 fn keys(rows: &[ProblemRow]) -> Vec<&str> {
     rows.iter().map(|r| r.scope_key.as_str()).collect()
+}
+
+/// The index keeps a group's problems by id, so two steps saying the same
+/// of one record must not share one.
+#[test]
+fn two_steps_of_a_group_have_a_problem_each() {
+    let of = |step| row_of(found("messages:1", "x"), step).problem_uuid;
+    assert_ne!(of("enterprise/ingest"), of("enterprise/render_markdown"));
 }
 
 /// A run that ended short vouches only for the records it named;
@@ -166,10 +172,10 @@ async fn no_file_is_no_problems() {
 #[test]
 fn the_lines_read_as_the_protocol_spells_them() {
     let f: WireProblem = serde_json::from_str(
-        r#"{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"messages:C01/1","outcome":"dropped","reason":"fetch_failed","severity":"error","upstream_entity_kind":"message","upstream_id":"C01/1"}"#,
+        r#"{"event":"problem","scope_kind":"entity","scope_key":"messages:C01/1","reason":"fetch_failed","severity":"error","upstream_entity_kind":"message","upstream_id":"C01/1"}"#,
     )
     .unwrap();
-    let row = row_of(f, "enterprise");
+    let row = row_of(f, STEP);
     assert_eq!(row.severity, Severity::Error);
     assert_eq!(row.upstream_id.as_deref(), Some("C01/1"));
     let c: Covered = serde_json::from_str(
@@ -206,11 +212,11 @@ async fn a_steps_problems_are_its_stores_rows_as_last_sealed() {
     let store = dir.path().join(step).join("entities.doltlite_db");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
-    insert(&pool, &row_of(found("messages:1", "404"), "riker")).await;
+    insert(&pool, &row_of(found("messages:1", "404"), "riker/ingest")).await;
     datalib_etl::doltlite_raw::commit_run(&pool, "seal")
         .await
         .unwrap();
-    insert(&pool, &row_of(found("messages:2", "404"), "riker")).await;
+    insert(&pool, &row_of(found("messages:2", "404"), "riker/ingest")).await;
 
     let mut file = StepFile::open(dir.path(), step, at(1)).await.unwrap();
     file.record(vec![row("listing:channels")]).await.unwrap();
@@ -243,7 +249,7 @@ async fn replace_keeps_the_stamps_of_the_unchanged_and_joins_two_reasons() {
     replace(&pool, vec![row("a:1"), row("b:1")], &at(1))
         .await
         .unwrap();
-    let mut twice = row_of(found("c:1", "x"), "enterprise");
+    let mut twice = row_of(found("c:1", "x"), STEP);
     let again = ProblemRow {
         sample: "y".into(),
         ..twice.clone()
@@ -302,8 +308,6 @@ async fn a_problems_table_in_another_shape_is_reported_by_its_recorded_shape() {
     assert!(read.unread.is_empty(), "{:?}", read.unread);
     assert!(read.rows.is_empty());
     assert_eq!(read.other_shape, [file_of(dir.path(), STEP)]);
-    let steps = of_steps(dir.path()).await;
-    assert_eq!(steps.len(), 1, "the step is listed for what it holds");
 
     let file = StepFile::open(dir.path(), STEP, at(2)).await.unwrap();
     file.finish(&[], Ended::Succeeded).await.unwrap();
@@ -313,85 +317,6 @@ async fn a_problems_table_in_another_shape_is_reported_by_its_recorded_shape() {
         "its next run writes this shape"
     );
     assert!(read.unread.is_empty(), "{:?}", read.unread);
-}
-
-/// A render store whose step an older build ran last, and nothing has run
-/// since: the folder of a source taken out of the config keeps one for
-/// good. It lacks a table this build reads, and was logged as an error at
-/// every start.
-#[tokio::test]
-async fn a_render_store_without_the_table_this_build_reads_is_in_another_shape() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir
-        .path()
-        .join("slack/render_markdown/indexed_markdown.sqlite");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(&path).create_if_missing(true))
-        .await
-        .unwrap();
-    Sql::dynamic(test_sql_id!(), datalib_problems::DDL[0].1)
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-    let shape = datalib_store_meta::Shape {
-        versions: StepFile::shape().versions,
-        ..datalib_store_meta::Shape::of_tables("an older build's".into())
-    };
-    datalib_store_meta::write(&pool, datalib_store_meta::StoreKind::Render, &shape)
-        .await
-        .unwrap();
-    let read = of_step(dir.path(), "slack/render_markdown").await;
-    assert!(read.unread.is_empty(), "{:?}", read.unread);
-    assert_eq!(read.other_shape, std::slice::from_ref(&path));
-
-    // The same file once its step has run again.
-    test_sql!("CREATE TABLE entity_items (entity_key TEXT PRIMARY KEY, item_uuid TEXT)")
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-    insert(&pool, &row("messages:1")).await;
-    pool.close().await;
-    let read = of_step(dir.path(), "slack/render_markdown").await;
-    assert!(read.unread.is_empty() && read.other_shape.is_empty());
-    assert_eq!(read.rows[0].row.scope_key, "messages:1");
-    assert_eq!(read.rows.len(), 1);
-}
-
-/// The grid index an older build left, as an upgrade finds it before the
-/// index step builds it again: its meta says it holds problems and it has
-/// no `problems` table. The Manage counts logged that as an error on the
-/// first refresh of every upgrade.
-#[tokio::test]
-async fn a_store_without_a_problems_table_is_in_another_shape() {
-    let dir = tempfile::tempdir().unwrap();
-    let step = "unified_grid_and_search_index/unified_grid_and_search_index";
-    let path = dir.path().join(step).join("db.sqlite");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(&path).create_if_missing(true))
-        .await
-        .unwrap();
-    let shape = datalib_store_meta::Shape {
-        versions: StepFile::shape().versions,
-        ..datalib_store_meta::Shape::of_tables("an older build's".into())
-    };
-    datalib_store_meta::write(&pool, datalib_store_meta::StoreKind::GridIndex, &shape)
-        .await
-        .unwrap();
-    pool.close().await;
-
-    let read = of_step(dir.path(), step).await;
-    assert!(read.unread.is_empty(), "{:?}", read.unread);
-    assert_eq!(read.other_shape, [path]);
 }
 
 /// A step's own file from before it recorded its shape is in another

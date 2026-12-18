@@ -25,11 +25,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // `datalib/ui/..` — the workspace root, for the `bazel-bin/...`
 // fallbacks used when this config is loaded outside bazel.
 const workspaceDir = path.resolve(here, "..", "..");
-// run_e2e.sh hands us one scratch dir per run and prunes old ones, so
-// the roots below land somewhere bounded. Bare `tmpdir()` is the
-// `pnpm exec playwright test` path, where nobody reclaims them at all:
-// bazel exports TEST_TMPDIR but never TMPDIR.
-const scratchParent = process.env.DATALIB_TEST_E2E_RUN_DIR || process.env.TEST_TMPDIR || tmpdir();
+// run_e2e.sh hands us one scratch dir per run and prunes old ones, and
+// under bazel `tmpdir()` is the test's TEST_TMPDIR, so the roots below
+// land somewhere bounded. Under `pnpm exec playwright test` nobody
+// reclaims them.
+const scratchParent = process.env.DATALIB_TEST_E2E_RUN_DIR || tmpdir();
 function mintRoot(prefix: string): string {
   return mkdtempSync(path.join(scratchParent, prefix));
 }
@@ -223,6 +223,7 @@ const ROOT_OF: Record<string, (prefix: string) => string> = {
   "data-sources-control": bareRoot,
   contacts: peopleAppsRoot,
   "problem-mutes": peopleAppsRoot,
+  "bulk-select": peopleAppsRoot,
 };
 
 // What a sandbox's backend gets in its environment beyond the common
@@ -563,6 +564,15 @@ const SANDBOX_PROJECTS: Project[] = SANDBOXES.map((s) => ({
   timeout: 60_000,
   use: { browserName: "chromium", baseURL: s.url },
 }));
+// Dragging is where the engines differ most, and the desktop app is
+// WebKit. After Chromium's run, since both annotate the one root.
+const SANDBOX_WEBKIT: Project[] = SANDBOXES.filter((s) => s.spec === "bulk-select").map((s) => ({
+  name: `webkit-${s.spec}`,
+  testMatch: new RegExp(`${s.spec}\\.spec\\.ts`),
+  timeout: 60_000,
+  use: { browserName: "webkit", baseURL: s.url },
+  dependencies: [`chromium-${s.spec}`],
+}));
 const WEBKIT: Project = {
   // The desktop app runs in a WKWebView, and WebKit's layout has twice
   // shipped an invisible AG Grid: it resolves a child's percentage
@@ -666,7 +676,7 @@ export default defineConfig({
   projects: [
     ...(runs("chromium") || runs("webkit") ? [WARMUP] : []),
     ...(runs("chromium") ? [CHROMIUM] : []),
-    ...(runs("sandboxes") ? SANDBOX_PROJECTS : []),
+    ...(runs("sandboxes") ? [...SANDBOX_PROJECTS, ...SANDBOX_WEBKIT] : []),
     ...(runs("webkit") ? [WEBKIT] : []),
   ],
 });

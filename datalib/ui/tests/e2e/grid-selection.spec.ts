@@ -18,7 +18,7 @@ const viewTab = (page: Page, name: string) =>
   shownCards(page).getByRole("tab", { name, exact: true });
 const sortPick = (page: Page) => shownCards(page).getByTestId("search-sort");
 const results = (page: Page) =>
-  shownCards(page).getByRole("list", { name: "Results" }).locator(".sc-result");
+  shownCards(page).getByRole("listbox", { name: "Results" }).locator(".sc-result");
 
 const isSelected = (page: Page, uuid: string) =>
   page.evaluate(

@@ -276,6 +276,25 @@ py_test(
     deps = ["//tests/fixtures:library_builder"],
 )
 
+# The finished library answers the searches its README invites.
+py_test(
+    name = "library_search_test",
+    size = "medium",
+    srcs = ["library_search_test.py"],
+    args = [
+        "$(rootpath :library)",
+        "$(rootpath //datalib/backend:bin)",
+    ],
+    data = [
+        ":library",
+        "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    # A search by meaning embeds what was typed.
+    env = {"INGESTED_TNG_EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)"},
+    deps = ["//tests/fixtures:library_builder"],
+)
+
 # This package's contribution to `//:python_sources`.
 filegroup(
     name = "python_sources",

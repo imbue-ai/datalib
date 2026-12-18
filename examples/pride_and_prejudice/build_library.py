@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).absolute().parent
@@ -31,7 +30,6 @@ sys.path.insert(0, str(HERE.parents[1] / "tests" / "fixtures"))
 import curate
 import make_inputs
 from library_builder import (
-    ZIP_EPOCH,
     Source,
     config_texts,
     curated_applets,
@@ -48,6 +46,21 @@ from sync_drivers import PROGRAM_AND_LOCKS, CliDriver
 # The fixture key `whatsapp-make-fixture` encrypts with: 64 zeros, a
 # public constant, as the TNG corpus's.
 WHATSAPP_KEY = "0" * 64
+
+# What the app calls each source, by its id.
+NAMES = {
+    "letters": "Letters",
+    "texts": "Texts",
+    "whatsapp": "WhatsApp",
+    "photos": "Photos",
+    "calendar": "Calendar",
+    "address_book": "Address Book",
+    "novel": "The Novel",
+    "making_of": "How It Was Made",
+    "places": "Google Maps",
+    "walks": "Walks",
+    "drive": "Google Drive",
+}
 
 HEADER = """\
 # Pride and Prejudice, as Elizabeth Bennet's library: her letters, texts,
@@ -117,17 +130,16 @@ def sources(
     novel = stage(workspace, "novel", paths["novel"])
     making_of = stage(workspace, "making_of", paths["pictures"])
     places = stage(workspace, "places", paths["places"])
-    # A note's date is its file's. The novel's carry the oldest a zip can
-    # hold; the note on the pictures, when the last of them was drawn. The
-    # zip gives every file ZIP_EPOCH in the unzipping machine's zone, and a
-    # sync that finds a note's bytes unchanged keeps the date it stored.
-    epoch = datetime(*ZIP_EPOCH, tzinfo=UTC).timestamp()
+    # A note is modified when its file is. The note on the pictures last
+    # changed when the last of them was drawn, which its copy's file would
+    # otherwise put at this build. The novel's volumes are dated by the
+    # `published:` in their properties. The zip gives every file ZIP_EPOCH
+    # in the unzipping machine's zone, and a sync that finds a note's
+    # bytes unchanged keeps the date it stored.
     pictures_drawn = max(read_drawn().values(), default=None)
-    for folder, at in (
-        (novel, epoch),
-        (making_of, pictures_drawn.timestamp() if pictures_drawn else epoch),
-    ):
-        for note in (workspace / folder).rglob("*.md"):
+    if pictures_drawn:
+        at = pictures_drawn.timestamp()
+        for note in (workspace / making_of).rglob("*.md"):
             os.utime(note, (at, at))
     kept = {"common": {"download": False}}
 
@@ -219,7 +231,7 @@ def sources(
             None,
         ),
     ]:
-        out.append(Source(sid, type_str, params, library, render))
+        out.append(Source(sid, type_str, params, library, render, NAMES[sid]))
     return out
 
 

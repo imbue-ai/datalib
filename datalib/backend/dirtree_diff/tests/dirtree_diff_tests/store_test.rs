@@ -19,7 +19,7 @@ async fn make_scan(path: &Path, rows: &[(&str, &str, i64, &str)]) -> Commit {
     }
     dr::commit_run(db.pool(), "scan").await.unwrap();
     db.close().await;
-    let pool = store::open_reader(path).await.unwrap();
+    let pool = store::open_reader_on_main(path).await.unwrap();
     let commit = store::resolve_ref(&pool, "main").await.unwrap();
     pool.close().await;
     commit
@@ -366,7 +366,7 @@ async fn a_scan_from_before_size_bytes_reads_its_sizes() {
         .await
         .unwrap();
     old.close().await;
-    let reader = store::open_reader(&path).await.unwrap();
+    let reader = store::open_reader_on_main(&path).await.unwrap();
     let before = store::resolve_ref(&reader, "main").await.unwrap();
     reader.close().await;
 
@@ -381,7 +381,7 @@ async fn a_scan_from_before_size_bytes_reads_its_sizes() {
     dr::commit_run(db.pool(), "this build scans").await.unwrap();
     db.close().await;
 
-    let pool = store::open_reader(&path).await.unwrap();
+    let pool = store::open_reader_on_main(&path).await.unwrap();
     let after = store::resolve_ref(&pool, "main").await.unwrap();
     assert_eq!(store::size_column(&pool, &before).await.unwrap(), "size");
     assert_eq!(

@@ -16,11 +16,12 @@ use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
+use datalib_schema::row_people::{PersonRole, RowPerson};
 
 use crate::rrule;
-use crate::types::{EventShape, NormalizedEvent};
+use crate::types::{Attendee, EventShape, NormalizedEvent};
 use crate::when::{EventTime, Unresolved};
 
 /// What a provider parameterizes.
@@ -77,9 +78,9 @@ fn render_one(
     let mut problems: Vec<ProblemRow> = event
         .problems
         .iter()
-        .map(|p| problem_row(source_id, uuid, profile, Outcome::Nulled, p.clone()))
+        .map(|p| problem_row(source_id, uuid, p.clone()))
         .collect();
-    let start = resolve_start(event, source_id, profile, &mut problems);
+    let start = resolve_start(event, source_id, &mut problems);
 
     let front = front(profile, event, start.as_deref());
     let sections = render_markdown(event);
@@ -116,21 +117,14 @@ fn render_one(
     })
 }
 
-fn problem_row(
-    source_id: &str,
-    uuid: &str,
-    profile: &CalendarRenderProfile,
-    outcome: Outcome,
-    problem: Problem,
-) -> ProblemRow {
+fn problem_row(source_id: &str, uuid: &str, problem: Problem) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Parse,
         Scope::Markdown(uuid),
         None,
-        outcome,
+        Severity::Warning,
         problem,
-        Some(profile.render_version),
     )
 }
 
@@ -141,7 +135,6 @@ fn problem_row(
 fn resolve_start(
     event: &NormalizedEvent,
     source_id: &str,
-    profile: &CalendarRenderProfile,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<String> {
     let start = event.start.as_ref()?;
@@ -151,8 +144,6 @@ fn resolve_start(
                 problems.push(problem_row(
                     source_id,
                     &event.event_uuid,
-                    profile,
-                    Outcome::Ok,
                     Problem::lossy(
                         "floating_time_read_as_utc",
                         Some("start".into()),
@@ -171,8 +162,6 @@ fn resolve_start(
             problems.push(problem_row(
                 source_id,
                 &event.event_uuid,
-                profile,
-                Outcome::Nulled,
                 Problem::field("start", Reason::CoercionFailed, &sample),
             ));
             None
@@ -387,6 +376,12 @@ fn facts(event: &NormalizedEvent) -> Block {
     }
     facts.extend(event.location.as_ref().map(|l| ("Where", vec![name(l)])));
     facts.push(("Calendar", vec![name(&event.calendar_label)]));
+    facts.extend(
+        event
+            .differs_on
+            .iter()
+            .map(|c| ("Also on", vec![name(c), text(", whose copy differs")])),
+    );
     if let Some(s) = event.status.as_deref().filter(|s| *s != "confirmed") {
         facts.push(("Status", vec![text(capitalize(s))]));
     }
@@ -440,7 +435,7 @@ fn build_datalib_node(
             .filter_map(|a| person_line(a.person.name.as_deref(), a.person.email.as_deref())),
     );
 
-    DatalibNode::builder()
+    let mut row = DatalibNode::builder()
         .node(own)
         .provider(profile.provider)
         .source_label(profile.source_label.clone())
@@ -471,12 +466,25 @@ fn build_datalib_node(
         .words(said.join("\n"))
         .source_url(event.source_url.clone())
         .document_uuid(Some(event.event_uuid.clone()))
-        .build_or_record(
-            source_id,
-            &event.event_uuid,
-            profile.render_version,
-            problems,
-        )
+        .build_or_record(source_id, &event.event_uuid, problems)?;
+    row.set_people(event.attendees.iter().filter_map(guest));
+    Some(row)
+}
+
+/// An attendee as the row names them; a room is no guest.
+fn guest(a: &Attendee) -> Option<RowPerson> {
+    if a.resource {
+        return None;
+    }
+    let handle = a.person.email.as_deref().and_then(Handle::email);
+    // An invite often gives the address again as the name.
+    let name = a.person.label();
+    let name = name.filter(|n| handle.is_none() || Handle::email(n) != handle);
+    RowPerson::new(
+        PersonRole::Guest,
+        handle.map(|h| h.as_str().to_string()),
+        name.map(one_line).as_deref(),
+    )
 }
 
 /// A calendar, a place keyed by upstream's id for it. A source emits each
@@ -637,9 +645,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::types::{
-        Attendee, EventLink, GuestAnswers, OccurrenceRef, Person, QuestionAnswer, SeriesRef,
-    };
+    use crate::types::{EventLink, GuestAnswers, OccurrenceRef, Person, QuestionAnswer, SeriesRef};
     use datalib_etl_render::section::join;
 
     const SERIES: &str = "11111111-1111-8111-8111-111111111111";
@@ -659,6 +665,7 @@ mod tests {
             calendar_upstream_id: "bridge".into(),
             calendar_time_zone: Some("America/Los_Angeles".into()),
             also_on: Vec::new(),
+            differs_on: Vec::new(),
             upstream_id: "bridge#staff".into(),
             upstream_entity_kind: "event",
             title: Some("Senior staff briefing".into()),
@@ -900,7 +907,7 @@ mod tests {
     #[test]
     fn the_datalib_node_sorts_by_when_the_event_happens() {
         let mut problems = Vec::new();
-        let start = resolve_start(&series(), "tng_calendar", &profile(), &mut problems);
+        let start = resolve_start(&series(), "tng_calendar", &mut problems);
         assert_eq!(start.as_deref(), Some("2026-01-05T09:00:00-08:00"));
         let row = build_datalib_node(
             &profile(),
@@ -927,6 +934,66 @@ mod tests {
         assert!(row.preview.contains("Weekly on Monday and Thursday"));
         // What the event says comes before the guest list.
         assert!(row.preview.contains("Ship's status."));
+    }
+
+    /// Whoever was invited is found by `with:`, by their address, or by
+    /// name where the invite has none; the room it is in is nobody.
+    #[test]
+    fn the_row_names_its_guests() {
+        let mut event = series();
+        let guest = |name: Option<&str>, email: Option<&str>, resource| Attendee {
+            person: Person {
+                name: name.map(String::from),
+                email: email.map(String::from),
+            },
+            response: Some("declined".into()),
+            optional: false,
+            resource,
+        };
+        event.attendees.extend([
+            guest(
+                Some("data@enterprise.test"),
+                Some("Data@enterprise.test"),
+                false,
+            ),
+            guest(Some("Guinan"), None, false),
+            guest(
+                Some("Ten Forward"),
+                Some("ten-forward@enterprise.test"),
+                true,
+            ),
+        ]);
+        let row = build_datalib_node(
+            &profile(),
+            &event,
+            "tng_calendar",
+            None,
+            &own_node(&event, "tng_calendar"),
+            &mut Vec::new(),
+        )
+        .expect("valid row");
+        let people = row.people().unwrap();
+        let named: Vec<_> = people
+            .iter()
+            .map(|p| (p.role, p.handle.as_deref(), p.name.as_deref()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (PersonRole::Guest, None, Some("Guinan")),
+                (PersonRole::Guest, Some("email:data@enterprise.test"), None),
+                (
+                    PersonRole::Guest,
+                    Some("email:troi@enterprise.test"),
+                    Some("Deanna Troi")
+                ),
+            ]
+        );
+        let terms: Vec<_> = people.iter().filter_map(RowPerson::term).collect();
+        assert_eq!(terms.len(), 3);
+        assert!(terms
+            .iter()
+            .all(|t| t.kind == datalib_schema::search_terms::SearchTermKind::Participant));
     }
 
     /// A booking form's answers are on the page under who gave them, and
@@ -1022,10 +1089,7 @@ mod tests {
         let mut e = series();
         e.start = EventTime::from_ical("20260105T090000", Some("Customized Time Zone"));
         let mut problems = Vec::new();
-        assert_eq!(
-            resolve_start(&e, "tng_calendar", &profile(), &mut problems),
-            None
-        );
+        assert_eq!(resolve_start(&e, "tng_calendar", &mut problems), None);
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].reason, Reason::CoercionFailed);
     }

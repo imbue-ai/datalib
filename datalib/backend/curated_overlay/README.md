@@ -21,7 +21,7 @@ cannot:
    folders and links, and in the Annotations app bookmarks, a label
    inside a label, stars, a thumb up and down, comments with a reply and
    an agent's suggestions waiting for him. Every build's routes make
-   them, so they check the routes and are what the demo image,
+   them, so they check the routes and are what the TNG sample library,
    `dev_tng` and the copy-restore test take
    (`datalib_curated.tar`). They are always in this build's shape, so
    they cannot show an upgrade.

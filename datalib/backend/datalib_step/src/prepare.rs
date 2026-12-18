@@ -39,8 +39,8 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         return prepare_embedding_map(env, data_root, emitter);
     }
     // A derived store is a function of another; one in another shape is
-    // rebuilt by running the step, never migrated in place. Only its
-    // indexes moving is made good here, by its owner's open.
+    // rebuilt by running the step. Only its indexes moving, and the rungs
+    // it has yet to climb, are made good here, by its owner's open.
     if env.function == Function::UnifiedGridAndSearchIndex {
         rewrite_inference_cache(env, data_root, emitter).await?;
     }
@@ -826,7 +826,8 @@ enum Standing {
     /// open makes them, which costs creating them rather than a rebuild.
     IndexesOnly,
     /// It records the shape this build writes at a lower rung of the
-    /// store's ladder: its owner's open climbs the rest, in place.
+    /// store's own ladder or of the shared one: its owner's open climbs the
+    /// rest, in place.
     Climbs,
     /// Its tables are another shape, or it records none: its step
     /// rebuilds it.
@@ -840,17 +841,26 @@ fn standing(
 ) -> Standing {
     match have {
         Some(have) if have == want => Standing::Current,
-        Some(have) if have.tables == want.tables && have.versions == want.versions => {
-            Standing::IndexesOnly
-        }
-        Some(have)
-            if have.versions.schema < want.versions.schema
-                && at_rung.is_some_and(|at| at(have.versions.schema) == *have) =>
-        {
-            Standing::Climbs
-        }
+        Some(have) if have.differs_only_in_indexes(want) => Standing::IndexesOnly,
+        Some(have) if climbs_to(have, want, at_rung) => Standing::Climbs,
         _ => Standing::Other,
     }
+}
+
+/// Whether the rungs above `have` lead to `want`: the open climbs both
+/// ladders from any store whose tables are what they start from.
+fn climbs_to(
+    have: &datalib_store_meta::Shape,
+    want: &datalib_store_meta::Shape,
+    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
+) -> bool {
+    let (from, to) = (have.versions, want.versions);
+    let tables = if from.schema == to.schema {
+        Some(want.tables.clone())
+    } else {
+        at_rung.map(|at| at(from.schema).tables)
+    };
+    from.schema <= to.schema && from.shared <= to.shared && tables.as_ref() == Some(&have.tables)
 }
 
 /// How `store` stands against `want`, reporting `needs_rerun` when only
@@ -1809,9 +1819,9 @@ mod tests {
         assert_eq!(made, 1);
     }
 
-    /// A render store from before `document_sizes` climbs to it in
-    /// prepare, which fills it from the sections the store holds, rather
-    /// than rendering every document of the source again. It asks for one
+    /// A render store below its ladder's top climbs in prepare, which
+    /// fills what it lacks from what the store holds, rather than
+    /// rendering every document of the source again. It asks for one
     /// run all the same, which files the download's problems: a source
     /// with nothing new to download would get no other.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1836,11 +1846,6 @@ mod tests {
         let db = indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
         let below = indexed_markdown::shape_at(0);
-        test_sql!("DROP TABLE document_sizes")
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
         for (key, value) in [
             ("schema_hash", below.tables.clone()),
             ("schema_version", "0".to_string()),
@@ -1853,7 +1858,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        test_sql!("SELECT dolt_commit('-Am', 'a build before the sizes')")
+        test_sql!("SELECT dolt_commit('-Am', 'a build below the top')")
             .query()
             .execute(&pool)
             .await
@@ -1958,8 +1963,9 @@ mod tests {
         assert!(run_prepare().await, "it read the store in another shape");
     }
 
-    /// Only the indexes moving is made good in place; tables or ladders
-    /// moving, or no recorded shape, is a rebuild.
+    /// Its indexes moving, or rungs of the shared ladder it has yet to
+    /// climb, are made good in place; tables moving, a newer ladder, or no
+    /// recorded shape, is a rebuild.
     #[test]
     fn a_store_stands_by_its_whole_shape() {
         let want = datalib_store_meta::Shape {
@@ -1986,6 +1992,10 @@ mod tests {
         );
         assert_eq!(
             standing(Some(&with(&|s| s.versions.shared = 0)), &want, None),
+            Standing::Climbs
+        );
+        assert_eq!(
+            standing(Some(&with(&|s| s.versions.shared = 9)), &want, None),
             Standing::Other
         );
         assert_eq!(standing(None, &want, None), Standing::Other);
@@ -2015,6 +2025,31 @@ mod tests {
         };
         assert_eq!(standing(Some(&other), &want, Some(at)), Standing::Other);
         assert_eq!(standing(Some(&at(1)), &want, None), Standing::Other);
+    }
+
+    /// What 0.62.0 and 0.63.0 recorded, copied from a library each wrote:
+    /// a build that changes only what a rung brings over must not have
+    /// every source of those libraries rendered again.
+    #[test]
+    fn a_render_store_of_the_last_releases_climbs() {
+        let released = datalib_store_meta::Shape {
+            tables: "f1324eab59272557d3f768592379becb1e56b2f1fa8be398c54308914ac8a816".into(),
+            indexes: Some(
+                "315496f88a4ca6f37e85d79404ddcf95c7975553b4394730c1d2210d8cfaadcb".into(),
+            ),
+            versions: Versions {
+                schema: 3,
+                shared: 6,
+            },
+        };
+        assert_eq!(
+            standing(
+                Some(&released),
+                &datalib_etl_render::indexed_markdown::shape(),
+                Some(datalib_etl_render::indexed_markdown::shape_at)
+            ),
+            Standing::Climbs
+        );
     }
 
     /// The same for the grid index, whose store sits at its own fixed path.

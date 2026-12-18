@@ -160,13 +160,13 @@ async fn a_hit_is_a_message_holding_every_word() {
     let f = fixture(&[t, both], &[]).await;
     let spread = f
         .reader
-        .words(&all_of(&["warp", "coolant"]), None, None, 10)
+        .words(&all_of(&["warp", "coolant"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&spread), ["both"]);
     let one = f
         .reader
-        .words(&all_of(&["coolant"]), None, None, 10)
+        .words(&all_of(&["coolant"]), None, None)
         .await
         .unwrap();
     let thread_hit = one.iter().find(|h| h.document_uuid == "thread").unwrap();
@@ -195,7 +195,7 @@ async fn a_document_answers_once_at_its_best_message() {
     let f = fixture(&[many.clone(), other], &[]).await;
     let hits = f
         .reader
-        .words(&all_of(&["warp"]), None, None, 10)
+        .words(&all_of(&["warp"]), None, None)
         .await
         .unwrap();
     let mut found = ids(&hits);
@@ -203,18 +203,10 @@ async fn a_document_answers_once_at_its_best_message() {
     assert_eq!(found, ["many", "other"]);
     let best = hits.iter().find(|h| h.document_uuid == "many").unwrap();
     assert_eq!(best.uuid.as_deref(), Some("m2"), "warp warp warp");
-    assert_eq!(
-        f.reader
-            .words(&all_of(&["warp"]), None, None, 1)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
     let kept = only_document("other");
     let narrowed = f
         .reader
-        .words(&all_of(&["warp"]), None, Some(&kept), 10)
+        .words(&all_of(&["warp"]), None, Some(&kept))
         .await
         .unwrap();
     assert_eq!(ids(&narrowed), ["other"]);
@@ -227,7 +219,6 @@ async fn a_document_answers_once_at_its_best_message() {
             },
             None,
             None,
-            10,
         )
         .await
         .unwrap();
@@ -242,7 +233,7 @@ async fn a_source_left_out_is_not_matched() {
     let only_slack = ["slack".to_string()];
     let found = f
         .reader
-        .words(&all_of(&["warp"]), Some(&only_slack), None, 10)
+        .words(&all_of(&["warp"]), Some(&only_slack), None)
         .await
         .unwrap();
     assert_eq!(ids(&found), ["chat"]);
@@ -702,14 +693,14 @@ async fn a_page_holds_the_words_between_its_pieces() {
     let f = fixture(&[page("page"), conversation()], &[]).await;
     let hits = f
         .reader
-        .page_words(&page_terms(&["bedroom", "air", "quality"]), None, None, 10)
+        .page_words(&page_terms(&["bedroom", "air", "quality"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&hits), ["page"]);
     assert_eq!(hits[0].uuid.as_deref(), Some("bedroom"));
     let missing = f
         .reader
-        .page_words(&page_terms(&["bedroom", "tribble"]), None, None, 10)
+        .page_words(&page_terms(&["bedroom", "tribble"]), None, None)
         .await
         .unwrap();
     assert!(missing.is_empty(), "a page lacking a word: {missing:?}");
@@ -724,13 +715,13 @@ async fn the_kept_rows_and_the_sources_narrow_the_pages() {
     let kept = only_document("other");
     let narrowed = f
         .reader
-        .page_words(&terms, None, Some(&kept), 10)
+        .page_words(&terms, None, Some(&kept))
         .await
         .unwrap();
     assert_eq!(ids(&narrowed), ["other"]);
     let elsewhere = f
         .reader
-        .page_words(&terms, Some(&["slack".to_string()]), None, 10)
+        .page_words(&terms, Some(&["slack".to_string()]), None)
         .await
         .unwrap();
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
@@ -752,13 +743,13 @@ async fn a_piece_that_is_no_rows_is_its_documents_row() {
         let kept = only_rows("page", &rows);
         let heading = f
             .reader
-            .words(&all_of(&["quality"]), None, Some(&kept), 10)
+            .words(&all_of(&["quality"]), None, Some(&kept))
             .await
             .unwrap();
         assert_eq!(ids(&heading), found, "words, keeping {rows:?}");
         let across = f
             .reader
-            .page_words(&page_terms(&["bedroom", "quality"]), None, Some(&kept), 10)
+            .page_words(&page_terms(&["bedroom", "quality"]), None, Some(&kept))
             .await
             .unwrap();
         assert_eq!(ids(&across), found, "page words, keeping {rows:?}");
@@ -1002,16 +993,23 @@ async fn held_images_are_each_picture_at_its_document() {
     f.reader.close().await;
 }
 
-/// A title is filed with its document's first message and is the
-/// document's own: a filter that keeps the document's row and drops that
-/// message finds it by its title, on its own row; one that drops the row
-/// too does not.
+/// A title is filed with its document's first message and says its words
+/// for every row of the document: a filter that drops that message still
+/// finds the document by its title, on no message, and on the one that says
+/// the words itself where one does.
 #[tokio::test]
-async fn a_title_is_its_documents_own_whatever_message_is_dropped() {
+async fn a_title_is_its_documents_whatever_message_is_dropped() {
     let mut chat = doc(
         "slack",
         "chat",
-        &[(Some("first"), "Risa?\n"), (Some("last"), "Aye.\n")],
+        &[
+            (Some("first"), "Risa?\n"),
+            (
+                Some("says"),
+                "Two days of shore leave, and Commander Riker has them booked.\n",
+            ),
+            (Some("last"), "Aye.\n"),
+        ],
     );
     chat.title = "Shore leave".into();
     for s in &mut chat.sections {
@@ -1021,12 +1019,13 @@ async fn a_title_is_its_documents_own_whatever_message_is_dropped() {
     for (rows, found) in [
         (vec!["chat", "last"], vec![None]),
         (vec!["chat", "first", "last"], vec![Some("first")]),
-        (vec!["last"], vec![]),
+        (vec!["last"], vec![None]),
+        (vec!["last", "says"], vec![Some("says")]),
     ] {
         let kept = only_rows("chat", &rows);
         let hits = f
             .reader
-            .words(&all_of(&["shore", "leave"]), None, Some(&kept), 10)
+            .words(&all_of(&["shore", "leave"]), None, Some(&kept))
             .await
             .unwrap();
         let at: Vec<Option<&str>> = hits.iter().map(|h| h.uuid.as_deref()).collect();
@@ -1073,14 +1072,14 @@ async fn a_title_word_and_a_message_word_find_the_message() {
     let f = fixture(&[holodeck_thread()], &[]).await;
     let hits = f
         .reader
-        .words(&all_of(&["holodeck", "moriarty"]), None, None, 10)
+        .words(&all_of(&["holodeck", "moriarty"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&hits), ["holodeck"]);
     assert_eq!(hits[0].uuid.as_deref(), Some("h3"));
     let channel = f
         .reader
-        .words(&all_of(&["forward", "detective"]), None, None, 10)
+        .words(&all_of(&["forward", "detective"]), None, None)
         .await
         .unwrap();
     assert_eq!(
@@ -1098,19 +1097,14 @@ async fn a_folder_word_and_a_section_word_find_the_section() {
     let f = fixture(&[engineering_report()], &[]).await;
     let hits = f
         .reader
-        .words(&all_of(&["warp", "plasma"]), None, None, 10)
+        .words(&all_of(&["warp", "plasma"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&hits), ["report"]);
     assert_eq!(hits[0].uuid.as_deref(), Some("r3"));
     let across = f
         .reader
-        .page_words(
-            &page_terms(&["warp", "dilithium", "plasma"]),
-            None,
-            None,
-            10,
-        )
+        .page_words(&page_terms(&["warp", "dilithium", "plasma"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&across), ["report"], "a page's pieces and its folder");
@@ -1118,15 +1112,15 @@ async fn a_folder_word_and_a_section_word_find_the_section() {
 }
 
 /// The title's words alone find the thread by its first message, which
-/// holds the title, not every message by its context; and words only the
-/// names above a document say find none of it: the place is what they
-/// name.
+/// holds the title, or by the title itself where that message is left
+/// out, never a later message by its context; and words only the names
+/// above a document say find none of it: the place is what they name.
 #[tokio::test]
 async fn words_only_above_a_piece_do_not_find_it() {
     let f = fixture(&[holodeck_thread(), engineering_report()], &[]).await;
     let title = f
         .reader
-        .words(&all_of(&["holodeck"]), None, None, 10)
+        .words(&all_of(&["holodeck"]), None, None)
         .await
         .unwrap();
     assert_eq!(ids(&title), ["holodeck"]);
@@ -1138,24 +1132,23 @@ async fn words_only_above_a_piece_do_not_find_it() {
                 &all_of(words),
                 None,
                 Some(&only_rows("holodeck", &["h2", "h3"])),
-                10,
             )
             .await
             .unwrap();
         assert!(
-            later.is_empty(),
+            later.iter().all(|h| h.uuid.is_none()),
             "{words:?} found a later message: {later:?}"
         );
     }
     let folder = f
         .reader
-        .words(&all_of(&["warp", "core"]), None, None, 10)
+        .words(&all_of(&["warp", "core"]), None, None)
         .await
         .unwrap();
     assert!(folder.is_empty(), "the folder's name alone: {folder:?}");
     let folder_across = f
         .reader
-        .page_words(&page_terms(&["warp", "core"]), None, None, 10)
+        .page_words(&page_terms(&["warp", "core"]), None, None)
         .await
         .unwrap();
     assert!(folder_across.is_empty(), "{folder_across:?}");

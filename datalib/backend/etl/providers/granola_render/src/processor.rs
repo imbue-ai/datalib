@@ -74,11 +74,7 @@ impl SourceRender for GranolaRender {
         if !narrowed {
             whole.extend([MEETINGS.table, TRANSCRIPTS.table]);
         }
-        ctx.report_unparsed(
-            &ReadScope::Whole(whole),
-            &unparsed,
-            Some(self.render_version()),
-        )?;
+        ctx.report_unparsed(&ReadScope::Whole(whole), &unparsed)?;
         if let Some(head) = head {
             ctx.consumed(&head);
         }

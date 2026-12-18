@@ -1,7 +1,8 @@
 //! Everyone the grid's rows were written by, and how much each wrote: the
 //! one count of what someone wrote, which `from:` finds too
 //! (docs/dev/contacts.md §"How much someone wrote"). The contacts list
-//! sorts by it, and its Unfiled tab is everyone here who is on no contact.
+//! sorts by it, and its *Not in contacts* tab is everyone here, and
+//! everyone the sources only name, who is on no contact.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,6 +65,24 @@ pub fn authors(rows: Vec<AuthorRow>) -> Vec<Author> {
         .collect()
 }
 
+/// `authors`, and everyone in `named` (a handle and a name for it) who
+/// wrote nothing.
+pub fn with_named(mut authors: Vec<Author>, named: Vec<(String, String)>) -> Vec<Author> {
+    let wrote: BTreeSet<String> = authors.iter().map(|a| a.handle.clone()).collect();
+    authors.extend(
+        named
+            .into_iter()
+            .filter(|(handle, _)| !wrote.contains(handle))
+            .map(|(handle, name)| Author {
+                handle,
+                name: Some(name),
+                items: 0,
+                last_at: None,
+            }),
+    );
+    authors
+}
+
 fn bare_name<'a>(shown: &'a str, handle: &str) -> &'a str {
     let shown = shown.trim();
     let value = handle.split_once(':').map_or(handle, |(_, v)| v);
@@ -106,14 +125,14 @@ pub struct Filed {
     pub not_real: BTreeSet<String>,
 }
 
-/// One author on no contact, and whether they were marked not real.
+/// One person on no contact, and whether they were marked not real.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unfiled<'a> {
     pub author: &'a Author,
     pub not_real: bool,
 }
 
-/// The authors on no contact: not the library's owner, nor a model or
+/// Those of `authors` on no contact: not the library's owner, nor a model or
 /// the stand-in `me`, and, unless `with_not_real`, nobody marked not
 /// real. Most rows first, then the newest, then by handle.
 pub fn unfiled<'a>(authors: &'a [Author], filed: &Filed, with_not_real: bool) -> Vec<Unfiled<'a>> {
@@ -174,7 +193,32 @@ mod tests {
         );
     }
 
-    /// Unfiled is who wrote and is nobody's yet: not anyone on a contact,
+    /// Seven is in the address book and wrote nothing, so nothing listed
+    /// her.
+    #[test]
+    fn who_is_only_named_is_there_with_nothing_written() {
+        let seven = "email:seven.of.nine@unimatrix01.borg";
+        let all = with_named(
+            authors(vec![row(RIKER, "Will Riker", 3, "2369-01-01")]),
+            vec![
+                (RIKER.into(), "Number One".into()),
+                (seven.into(), "Seven of Nine".into()),
+            ],
+        );
+        let got: Vec<(&str, Option<&str>, u64)> = all
+            .iter()
+            .map(|a| (a.handle.as_str(), a.name.as_deref(), a.items))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (RIKER, Some("Will Riker"), 3),
+                (seven, Some("Seven of Nine"), 0)
+            ]
+        );
+    }
+
+    /// Unfiled is who is nobody's yet: not anyone on a contact,
     /// not the library's owner or a model, and a sender marked not real
     /// only when asked for.
     #[test]

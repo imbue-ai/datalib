@@ -217,7 +217,8 @@ pub(crate) async fn run_with_config(
     // After the config's rows, which a problem about a run is under.
     if !stop.requested() {
         let started = Instant::now();
-        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries)
+        let own = datalib_etl_render::grid_index::unread_stores(&summary);
+        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries, own, now)
             .await
             .context("file the steps' problems under what they are about")?;
         tracing::info!(
@@ -344,7 +345,7 @@ pub async fn version(data_root: &Path) -> Result<Option<String>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(&path).await?;
+    let pool = datalib_pin::open_reader_on_main(&path).await?;
     let grid = datalib_pin::generation(&pool).await;
     pool.close().await;
     let Some(grid) = grid? else {

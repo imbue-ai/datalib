@@ -10,7 +10,7 @@ use datalib_etl_apple_messages_config::AppleMessagesRenderConfig;
 use datalib_etl_render::processor::{
     plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
-use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
+use datalib_schema::problems::{ProblemRow, Scope, Severity, Stage};
 
 pub fn plan_render(
     ctx: PlanContext,
@@ -57,9 +57,8 @@ impl SourceRender for AppleMessagesRender {
                     Stage::Parse,
                     Scope::Entity(&d.entity_id()),
                     None,
-                    Outcome::Dropped,
+                    Severity::Error,
                     d.problem(),
-                    Some(self.render_version()),
                 )
             })
             .collect();

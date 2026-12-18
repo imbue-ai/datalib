@@ -36,16 +36,17 @@ expression: source.render()
   author: William Riker
 00000000-0000-8574-995b-7d3c35c51bf7  Slide
 00000000-0000-88fd-b596-80c647a4bac4  Slide
-00000000-0000-89f0-a9ee-66a84efb17c0  Problem
-00000000-0000-8ada-8fdf-996f56a41955  Problem
+00000000-0000-89db-88c1-74d66569e01e  Part
 00000000-0000-8b5e-abcb-793010d19762  Slide
-00000000-0000-8fb7-805a-dd6015698010  Problem
 0b759b1c-43c0-8828-ba1d-b980d2955a3c  Google Slides Comment
   from: google:name/Data
   author: Data
 0b759b25-6b80-8790-9a08-05e67e0d6c17  Google Slides Comment
   from: google:name/William Riker
   author: William Riker
+00000000-0000-89f0-a9ee-66a84efb17c0  Problem
+00000000-0000-8ada-8fdf-996f56a41955  Problem
+00000000-0000-8fb7-805a-dd6015698010  Problem
 00000000-0000-8555-8237-96f7d7563dd9  Contact
   title: Jean-Luc Picard
   about: Jean-Luc Picard
@@ -56,8 +57,9 @@ expression: source.render()
   from: email:picard@enterprise.starfleet
   title: Captain's log, stardate 41153.7
   author: Jean-Luc Picard
-00000000-0000-8825-a2ec-2e03acc38399  Heading
 00000000-0000-8b97-9b85-64fe34e15219  Heading
+00000000-0000-8825-a2ec-2e03acc38399  Heading
+00000000-0000-8c9b-bad6-2965379734b0  Part
 0b75a070-6680-8cc2-9ce1-272f21bcee82  Google Doc Comment
   from: google:name/Geordi La Forge
   author: Geordi La Forge
@@ -73,16 +75,18 @@ expression: source.render()
 0b75ab2a-fb80-8310-993b-c47a37ec481d  Google Doc Comment
   from: google:name/Deanna Troi
   author: Deanna Troi
+00000000-0000-8650-8e0a-24cdd8e69f94  Part
 00000000-0000-868f-8a6f-73021b82d3b0  Google Doc
   from: email:laforge@enterprise.starfleet
   title: Engineering notes
   author: Geordi La Forge
-00000000-0000-8b94-af79-f99e802efa97  Heading
 00000000-0000-8f6a-8896-df95e0919716  Heading
+00000000-0000-8b94-af79-f99e802efa97  Heading
 00000000-0000-8947-9ca8-1a7d7d56b53b  Google Sheet
   from: email:guinan@enterprise.starfleet
   title: Ten Forward stores
   author: Guinan
+00000000-0000-8835-827b-5f9f2ed522d3  Part
 0b75b509-d680-83a4-ab30-fa8e2a327ca5  Google Sheet Comment
   from: google:name/Guinan
   author: Guinan

@@ -24,7 +24,7 @@ use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
@@ -35,7 +35,7 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 5;
+pub const RENDER_VERSION: u32 = 6;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -297,14 +297,11 @@ impl Building<'_> {
             System::Said => None,
             System::Note(note) => Some(format!("{author_display} {note}")),
             System::Unknown => {
-                problems.push(
-                    Problem::explained(
-                        Reason::UncoveredType,
-                        Some("type".to_string()),
-                        &format!("a message of type {kind}, shown as its text alone"),
-                    )
-                    .severity(Severity::Info),
-                );
+                problems.push(Problem::explained(
+                    Reason::UncoveredType,
+                    Some("type".to_string()),
+                    &format!("a message of type {kind}, shown as its text alone"),
+                ));
                 None
             }
         };
@@ -496,6 +493,7 @@ pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<Con
                     .extend(my_address.clone().map(ContactHandle::of));
             }
             Some(ContactDoc {
+                differs_in: Vec::new(),
                 doc_uuid: ids::user(source_id, &contact.key).uuid,
                 contact,
                 group_label: "People".to_string(),

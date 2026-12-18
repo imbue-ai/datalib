@@ -105,7 +105,9 @@ pub fn record_general(api: &Path) {
 
 /// `coverage_checked`, by conversation.
 pub async fn checked_at(out: &Path) -> BTreeMap<String, jiff::Timestamp> {
-    let reader = datalib_pin::open_reader(&db_path_for(out)).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(out))
+        .await
+        .unwrap();
     let rows: Vec<(String, String)> =
         test_sql!("SELECT scope, checked_at_utc FROM coverage_checked")
             .query_as()

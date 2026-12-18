@@ -21,7 +21,7 @@ import {
 } from "./grid-helpers";
 
 /// The menu's entries by their text — separators carry none.
-const menuEntries = (page: Page) => page.locator(".slick-context-menu .slick-menu-content");
+const menuEntries = (page: Page) => page.locator(".chip-menu .chip-menu-label");
 
 async function openManager(page: Page) {
   await gotoManageWithConfig(page);
@@ -122,7 +122,7 @@ test("right-clicking inside a selection targets all of it; outside it, the one r
   await expect(menuEntry(page, "Show step log")).toHaveCount(0);
   const history = menuEntry(page, "Show commit history");
   await expect(history).toHaveClass(MENU_DISABLED);
-  await expect(history.locator(".slick-menu-content")).toHaveAttribute(
+  await expect(history).toHaveAttribute(
     "title",
     /Grid and search index: The grid index is plain SQLite, with no commit history/,
   );

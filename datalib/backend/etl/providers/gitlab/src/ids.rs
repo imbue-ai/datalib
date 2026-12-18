@@ -3,7 +3,7 @@
 //! `iid`, so a renamed or moved project keeps every id in it. No account:
 //! the login that fetched an MR is not on the MR.
 
-use datalib_id::{IdNamespace, Identity};
+use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_time::record_stamp_ms;
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Gitlab;
@@ -13,6 +13,9 @@ pub const KIND_NOTE: &str = "note";
 pub const KIND_PROJECT: &str = "project";
 pub const KIND_USER: &str = "user";
 pub const KIND_PEOPLE: &str = "people";
+/// A part of a MR's document Datalib composes: its opening, its
+/// description, a list's heading, a thread of inline comments.
+pub const KIND_MR_PART: &str = "merge_request_part";
 
 /// `created_at` is the stamp GitLab wrote on the record, as the row
 /// stores it, so the id carries it.
@@ -75,6 +78,23 @@ pub fn people(source_id: &str) -> Identity {
         None,
         KIND_PEOPLE,
         KIND_PEOPLE.to_string(),
+        None,
+    )
+}
+
+/// A part of the MR whose own `id` is `id`, named by `part`
+/// (`["reviews"]`, `["inline", path, line]`). The MR has no record of
+/// it, so it is keyed on the MR's `id`, and has no stamp.
+pub fn part(source_id: &str, id: i64, part: &[&str]) -> Identity {
+    let id = id.to_string();
+    let mut key = vec![id.as_str()];
+    key.extend_from_slice(part);
+    Identity::mint(
+        ID_NAMESPACE,
+        source_id,
+        None,
+        KIND_MR_PART,
+        composite_key(&key),
         None,
     )
 }

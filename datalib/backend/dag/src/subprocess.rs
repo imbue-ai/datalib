@@ -821,10 +821,8 @@ mod tests {
         let problem = wire::Problem {
             sample: "HTTP 404".into(),
             ..wire::Problem::new(
-                wire::problems::Stage::Fetch,
                 wire::problems::ScopeKind::Entity,
                 "messages:1",
-                wire::problems::Outcome::Dropped,
                 wire::problems::Reason::FetchFailed,
             )
         };
@@ -1019,7 +1017,7 @@ mod tests {
                 other => panic!("{line}: {other:?}"),
             }
         }
-        match read_stdout_line("g/out", r#"{"event":"problem","stage":"fetch"}"#) {
+        match read_stdout_line("g/out", r#"{"event":"problem","scope_kind":"entity"}"#) {
             StdoutLine::Event(Event::Log {
                 level: LogLevel::Error,
                 msg,
@@ -1130,7 +1128,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let p = |key: &str| {
             format!(
-                r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"{key}","severity":"warning","outcome":"dropped","reason":"fetch_failed","sample":"404"}}'"#
+                r#"echo '{{"event":"problem","scope_kind":"entity","scope_key":"{key}","severity":"warning","reason":"fetch_failed","sample":"404"}}'"#
             )
         };
         let all = r#"echo '{"event":"covered","kind":"all"}'"#;
@@ -1155,7 +1153,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let seen = root.path().join("seen");
         let script = format!(
-            r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"t:1","severity":"error","outcome":"dropped","reason":"fetch_failed"}}'
+            r#"echo '{{"event":"problem","scope_kind":"entity","scope_key":"t:1","severity":"error","reason":"fetch_failed"}}'
                i=0; while [ ! -e '{}' ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done"#,
             seen.display()
         );
@@ -2185,7 +2183,6 @@ mod tests {
         assert_eq!(
             (
                 row.source_id.as_str(),
-                row.stage,
                 row.reason,
                 row.severity,
                 row.scope_key.as_str(),
@@ -2193,7 +2190,6 @@ mod tests {
             ),
             (
                 "held",
-                datalib_problems::Stage::Run,
                 datalib_problems::Reason::NetworkRefused,
                 datalib_problems::Severity::Error,
                 "process:bash",
