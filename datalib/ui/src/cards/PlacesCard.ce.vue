@@ -14,6 +14,7 @@ import { track } from "@/telemetry";
 import { basemapOn, loadBasemap, loadOutlinesGeoJson, setBasemap } from "./basemap";
 import { useApi } from "./cardApi";
 import { searchSource } from "./cardSources";
+import { holdsPlace, type Place } from "./library";
 import { noteClick } from "./openHow";
 import PlacesPopup from "./PlacesPopup.ce.vue";
 import {
@@ -37,7 +38,11 @@ import {
 } from "./placesMap";
 import type { CardCtx } from "./types";
 
-const props = defineProps<{ ctx: CardCtx; opts: { q?: string; pin?: Pin | null } }>();
+const props = defineProps<{
+  ctx: CardCtx;
+  opts: { q?: string; pin?: Pin | null };
+  place?: Place;
+}>();
 const pin = props.opts.pin ?? null;
 const api = useApi();
 
@@ -69,6 +74,9 @@ const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
 // --- the title, the help, the state -----------------------------------
 function retitle() {
+  if (props.place && holdsPlace(applied.value, props.place)) {
+    return props.ctx.setTitle(props.place.name || "Places");
+  }
   const named = pin ? pin.name || `${pin.lat}, ${pin.lng}` : "";
   props.ctx.setTitle(
     applied.value ? `Places: ${applied.value}` : named ? `Places: ${named}` : "Places",
@@ -200,7 +208,7 @@ function fitToData() {
 /// the map's own events never reach the window, so the click is noted here.
 function openSearch(q: string, ev: MouseEvent) {
   noteClick(ev);
-  props.ctx.host.open(searchSource(q));
+  props.ctx.host.open(searchSource(q, "list"));
 }
 
 function searchThisArea(ev: MouseEvent) {

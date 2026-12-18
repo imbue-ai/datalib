@@ -187,7 +187,7 @@ There are six instances: three in this table, three below it.
 | keyed by | handle (`email:…`) | the group's or step's node name | `datalib:node/<uuid>` |
 | asks | the unified grid and search index's `POST /people` and the contacts app's `POST /resolve`, each through a `Resolver` of its own: a handle has an answer once both have one | datalib-http's `POST /api/entities` (`manage::post_entities`, from the rows the Manage table reads) | the unified grid and search index's `POST /library/nodes`, at most 500 names a request |
 | answer | each source's record of the person, and the contact a person made | label, icon token, detail, status, and its row of the Sources table (`row`), whose actions are its menu | what the Library tree draws a node as: its name, kind, source's mark, document, author, who it is named after, and whether it is a group or a step ([`docs/user/applets.md`](../user/applets.md#the-library-tree)) |
-| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`dropAnswers`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`). Both ask the contacts app alone: the index knows no contacts. The index is asked again when a sync moves it, at most every 30 s (`ASK_INDEX_EVERY_MS`), since that asks about everyone drawn so far, and on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync | a render moves the index, the config changes, or a person changes *Home* or a label: `nodes` revalidates on the frames `movesNodes` names, and on a resync |
+| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`dropAnswers`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`). Both ask the contacts app alone: the index knows no contacts. The index is asked again when a sync moves it, at most every 30 s (`ASK_INDEX_EVERY_MS`), since that asks about everyone drawn so far, and on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync | a render moves the index, the config changes, or a person changes *Bookmarks* or a label: `nodes` revalidates on the frames `movesNodes` names, and on a resync |
 
 `entries` (`entities.ts`) asks the same route for a group or a step
 by its config id (`{"groups": […], "steps": […]}`) and gets the same
@@ -305,7 +305,7 @@ Library: the nodes `GET /library/path` answers for the view's
 
 **The Library card and the breadcrumbs** draw each node through
 `nodeChip.ts::treeChipCell`: a group or a step as its own chip, any other
-node as a node's, a link under *Home* as the chip of what it names with ↪
+node as a node's, a link under *Bookmarks* as the chip of what it names with ↪
 after it, or greyed words once that is gone. A chip there takes a
 chip's double-click and right-click. What only the Library makes (an
 area, an applet, a folder, a label) is words, and in the breadcrumbs a
@@ -387,7 +387,7 @@ people's chips (`nodeChip.ts::decoratePageTitle`).
   its node card led by the page, any other node of a source's tree as its
   node card (`nodeView`, a search of it and everything under it), and
   a group or a step as its card. A node only the Library makes (a
-  folder of *Home*, a person's label) is shown where it lives, and a
+  folder of *Bookmarks*, a person's label) is shown where it lives, and a
   name this library has no node for opens nothing and says so. The
   router opens a `datalib:` name's address the same way. In a
   search's table the chip of the row's own document opens beside the

@@ -27,6 +27,7 @@ async function mount(applet: string, answers: Record<string, unknown>, args: str
   const host: HostCommands = {
     open: (source) => void opened.push(source),
     hrefFor: (source) => source,
+    feeds: () => false,
     setSource: () => {},
     close: () => {},
     setState: () => {},

@@ -21,7 +21,6 @@ import {
   dropNames,
   dropOn,
   labelName,
-  leadOf,
   nodeCardName,
   isTreeName,
   nameOf,
@@ -70,7 +69,7 @@ const data = treeNode(
   }),
 );
 const manage = treeNode(child({ name: LIBRARY_AREAS.manage, label: "Manage", has_children: true }));
-const home = treeNode(child({ name: HOME, label: "Home", has_children: true }));
+const home = treeNode(child({ name: HOME, label: "Bookmarks", has_children: true }));
 const folder = treeNode(child({ name: node(FOLDER), label: "Away missions", home: true }), home);
 const link = treeNode(
   child({ name: node(LINK), label: "#bridge", home: true, target: node(PLACE) }),
@@ -180,10 +179,10 @@ describe("what a node shows beside the tree", () => {
   it("opens a place as its node card, by its uuid and its name", () => {
     expect(parseCardSource(opens(place) ?? "")).toEqual({
       name: "nodeView",
-      args: [{ node: node(PLACE), name: "#bridge", doc: null, q: `under:${PLACE} is:document` }],
+      args: [{ node: node(PLACE), name: "#bridge", q: `under:${PLACE} is:document` }],
     });
     const page = treeNode(child({ name: node(PLACE), label: "Roster", doc: PLACE }));
-    expect(parseCardSource(opens(page) ?? "").args[0]).toMatchObject({ doc: PLACE });
+    expect(opens(page)).toBe(documentSource(PLACE));
   });
 
   /** A source's data and its group opened the same pair, its documents
@@ -194,20 +193,12 @@ describe("what a node shows beside the tree", () => {
     const slack = nodeSource({
       node: node(DATA),
       name: "Slack",
-      doc: null,
       q: `under:${DATA} is:document`,
     });
     expect(opens(data)).toBe(slack);
     expect(opens({ ...link, target: node(DATA), source: "slack", label: "Slack" })).toBe(slack);
-    expect(leadOf(slack)).toBeNull();
     expect(opens(source)).toBe(sourceSource({ group: "slack" }));
     expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest" }));
-  });
-
-  it("leads a place with the document it is", () => {
-    expect(leadOf(nodeSource({ node: node(PLACE), doc: PLACE }))).toBe(documentSource(PLACE));
-    expect(leadOf(nodeSource({ node: node(PLACE) }))).toBeNull();
-    expect(leadOf(searchSource("warp"))).toBeNull();
   });
 
   /** A heading holds no document, so a search of it for documents, which
@@ -220,7 +211,6 @@ describe("what a node shows beside the tree", () => {
     expect(pane(`under:${DATA} is:document`)).toBe(atIt);
     const words = pane(`under:${DATA} warp`);
     expect(parseCardSource(words).args[0]).toMatchObject({ q: `under:${FOLDER} warp` });
-    expect(leadOf(words)).toBe(atIt);
   });
 
   it("opens Manage's entries as the Sources table, its packages and the config", () => {
@@ -229,9 +219,17 @@ describe("what a node shows beside the tree", () => {
     expect(at("manage/sources")).toBe(SOURCES_CARD);
     expect(at("manage/packages")).toBe("packagesView()");
     expect(at("manage/config")).toBe("configView()");
-    for (const key of ["sources", "applets", "home", "manage/comparisons"] as const) {
+    for (const key of ["applets", "home", "manage/comparisons"] as const) {
       expect(at(key), key).toBeNull();
     }
+  });
+
+  it("opens Data as its dashboard, and as a search for words being looked for", () => {
+    const data = { node: LIBRARY_AREAS.sources, name: "Data" };
+    expect(paneSource(data)).toBe("dashboardView()");
+    const searching = parseCardSource(paneSource(data, "warp core") ?? "");
+    expect(searching.name).toBe("nodeView");
+    expect((searching.args[0] as { q: string }).q).toMatch(/ warp core$/);
   });
 
   it("opens an applet as its screen, a person's label as what is filed under it", () => {

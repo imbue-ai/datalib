@@ -8,6 +8,7 @@ const row = (uuid: string, over: Partial<SearchRow> = {}) =>
 function host(over: Partial<RowMenuHost> = {}): RowMenuHost {
   return {
     open: vi.fn(),
+    openBeside: vi.fn(),
     openInTabs: vi.fn(),
     annotate: [{ name: "Label ✊" }],
     mute: vi.fn(),
@@ -47,6 +48,7 @@ describe("rowMenu", () => {
   it("offers one row what can be done to it, and nothing that would do nothing", () => {
     expect(names(scope([row("log")]))).toEqual([
       "Open document",
+      "Open beside",
       "Open in a new tab",
       "Label ✊",
       "Copy UUID",
@@ -63,6 +65,7 @@ describe("rowMenu", () => {
     const m = scope(rows, { files: ["/bridge.pdf"] });
     expect(names(m, h)).toEqual([
       "Open document",
+      "Open beside",
       "Open 3 in new tabs",
       "Label ✊",
       "Mute (2)",
@@ -84,7 +87,7 @@ describe("rowMenu", () => {
 
   it("opens twenty tabs at most", () => {
     const entry = (n: number) =>
-      rowMenu(scope(Array.from({ length: n }, (_, i) => row(`${i}`))), host())[1]!;
+      rowMenu(scope(Array.from({ length: n }, (_, i) => row(`${i}`))), host())[2]!;
     expect(entry(20).disabled).toBeNull();
     expect(entry(21).disabled).toContain("20");
   });

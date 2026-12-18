@@ -107,7 +107,9 @@
                                                   Only the desktop shell writes these
 <data_root>/system/ui-state/<name>.json            JSON the UI keeps in the library: the
                                                   browser's tabs and widths
-                                                  (`browser`); opaque to the server
+                                                  (`browser`), the order a kind of node's
+                                                  views are in (`view-order`); opaque to
+                                                  the server
                                                   (`http/src/ui_state.rs`)
 <data_root>/system/bin/                           the library's own programs: a step's or
                                                   applet's bare `command` is looked up here

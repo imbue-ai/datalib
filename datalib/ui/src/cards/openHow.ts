@@ -1,5 +1,5 @@
 // Where the click or key that asked for an open wants it: this tab, a new
-// tab (⌘ or Ctrl, ⇧ to bring it to the front), or beside the view (⌥). A
+// tab (⌘ or Ctrl, ⇧ to bring it to the front), or a pane beside (⌥). A
 // card asks for an open with no event in hand, so the host reads the last
 // click instead: the window notes every click as it passes, and a link in
 // a document's frame, which the window does not see, notes its own.
