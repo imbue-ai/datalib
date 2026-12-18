@@ -501,13 +501,14 @@ What to keep when changing one:
   (`tableUrls.ts`); any other is refused before anything is fetched.
 - **The Search card has no box of its own.** The toolbar's
   (`components/CommandBox.vue`) is the box of the search card last used
-  among those on screen (`search/searchCards.ts`); it and the run log's
+  among those on screen (`search/searchCards.ts`), and with none on
+  screen it holds the `under:` term of the node the pane in use shows
+  (`paneNode`, set by `views/PaneHeader.vue`); it and the run log's
   are one field (`search/SearchField.vue`, on CodeMirror 6). The query string is the card's only record of a search
   (`search.ts`), and its one order is its `sort` state, which the Sort
   control and the table's headers both write (`grid/searchSort.ts`).
-- **`nodeView` refuses any other shape of `node` or `doc`**
-  (`nodeCardProps`), since `node` goes into a search and `doc` names a
-  document to read. It runs only a query that still searches its place
+- **`nodeView` refuses any other shape of `node`**
+  (`nodeCardProps`), since `node` goes into a search. It runs only a query that still searches its place
   (`library.ts::holdsPlace`); any other opens as a search of its own.
 - **The Library tree** is `<vs-tree>`, VS Code's tree as a custom
   element (`third-party/vscode-tree/README.md`), which Bazel copies

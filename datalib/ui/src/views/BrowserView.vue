@@ -657,6 +657,7 @@ const canForward = computed(() => tab.value.at < tab.value.steps.length - 1);
               :title="titleOf(p.card)"
               :ctx="ctxFor(p.card)"
               :alone="panes.length === 1"
+              :in-use="p.id === inUse"
               :brief="p.sent && panes.some((o) => o.feeds === p.id)"
               @open="openFromHeader(p, $event)"
               @view="(source, state) => viewFromHeader(p, source, state)"

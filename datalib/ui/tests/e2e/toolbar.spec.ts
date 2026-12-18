@@ -173,21 +173,29 @@ test.describe("toolbar", () => {
     await expect(shownTabName(page)).toHaveText("Search: tea");
     await expect(tabLabels(page)).toHaveCount(3);
 
-    // The box is the box of the tab on screen, and empty on any other.
+    // The box is the box of the tab on screen: on the Dashboard it holds
+    // the term of Data, whose view the Dashboard is.
     await tabLabels(page).first().click();
-    await expect(searchBox(page)).toHaveAttribute("data-query", "");
+    await expect(searchBox(page)).toHaveAttribute("data-query", /^under:[0-9a-f-]+$/);
     await tabLabels(page).nth(1).click();
     await expect(searchBox(page)).toHaveAttribute("data-query", "warp core");
   });
 
-  test("Enter with nothing typed, off the search cards, shows the Search card", async ({
+  test("Enter on the Dashboard lists Data, and with the box cleared shows the Search card", async ({
     page,
   }) => {
     await page.goto("/");
+    await expect(searchBox(page)).toHaveAttribute("data-query", /^under:/);
     await searchBox(page).click();
     await searchBox(page).press("Enter");
+    await expect(cardOf(page, "nodeView(")).toBeVisible();
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Data · List"]);
+
+    await tabLabels(page).first().click();
+    await typeInto(searchBox(page), "");
+    await searchBox(page).press("Enter");
     await expect(cardOf(page, "searchView(")).toBeVisible();
-    await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Search"]);
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Search", "Data · List"]);
   });
 
   /// The toolbar works before the card view has loaded. Enter then used to put

@@ -3,7 +3,15 @@
 // over the query it still is.
 
 import { test, expect, type Page } from "@playwright/test";
-import { cardOf, GRID, SEARCH_TIMEOUT, typeInto, entryChip, shownQueryOf } from "./grid-helpers";
+import {
+  tabLabels,
+  cardOf,
+  GRID,
+  SEARCH_TIMEOUT,
+  typeInto,
+  entryChip,
+  shownQueryOf,
+} from "./grid-helpers";
 
 const field = (page: Page) => page.getByTestId("search-input");
 const menu = (page: Page) => page.locator(".cm-tooltip-autocomplete");
@@ -281,4 +289,49 @@ test("a date typed for a date key is drawn as a date chip", async ({ page }) => 
   await field(page).pressSequentially("after:2026-01-05 ");
   await expect(field(page)).toHaveAttribute("data-query", "after:2026-01-05 ");
   await expect(field(page).locator("time.date-chip")).toHaveText("Mon, Jan 5, 2026");
+});
+
+/// On a document's page the box was empty, so words typed there searched
+/// everything and there was no way to search the document from the box.
+test("on a document the box holds its term: words added search it, the box cleared searches all", async ({
+  page,
+  request,
+}) => {
+  const r = await request.get(
+    "/applet/unified_grid_and_search_index/search?q=" +
+      encodeURIComponent('kind:"Slack Thread"') +
+      "&limit=1",
+  );
+  const [doc] = ((await r.json()) as { rows: { uuid: string }[] }).rows;
+  await page.goto("/" + encodeURIComponent(`documentView("${doc!.uuid}")`));
+  await expect(field(page)).toHaveAttribute("data-query", `under:${doc!.uuid}`, {
+    timeout: SEARCH_TIMEOUT,
+  });
+
+  // Words after the term search the document, in a tab of their own.
+  await field(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" shields");
+  await field(page).press("Enter");
+  const within = cardOf(page, `nodeView({"node":"datalib:node/${doc!.uuid}"`);
+  await expect(shownQueryOf(within)).toHaveAttribute(
+    "data-shown-query",
+    `under:${doc!.uuid} shields`,
+    { timeout: SEARCH_TIMEOUT },
+  );
+
+  // Back on the document's tab, the box holds its term again; with the
+  // term taken out the same words search everything.
+  // The second tab: the address opened the document in front of the Dashboard.
+  await tabLabels(page).nth(1).click();
+  await expect(field(page)).toHaveAttribute("data-query", `under:${doc!.uuid}`);
+  await field(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("shields");
+  await field(page).press("Enter");
+  await expect(shownQueryOf(cardOf(page, 'searchView({"q":"shields"})'))).toHaveAttribute(
+    "data-shown-query",
+    "shields",
+    { timeout: SEARCH_TIMEOUT },
+  );
 });

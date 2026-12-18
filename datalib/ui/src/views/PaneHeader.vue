@@ -16,7 +16,10 @@ import {
   type ChipEntryId,
 } from "@/cards/chipActions";
 import { onNodeChipsMoved, titleOfNode, treeChipCell } from "@/cards/nodeChip";
-import { placeQuery } from "@/cards/library";
+import { holdsPlace, placeQuery, placeTerm } from "@/cards/library";
+import { nodeSource } from "@/cards/cardSources";
+import { paneNode, type PaneNode } from "@/search/searchCards";
+import { parseNode } from "@/uri";
 import { kindOf, queryNow, searchOf, searchViews, viewIdOf, viewsOf } from "@/cards/nodeViews";
 import { keepViewOrder, type ViewId } from "@/cards/viewOrder";
 import ViewTabs from "@/views/ViewTabs.vue";
@@ -37,6 +40,8 @@ const props = defineProps<{
   ctx: CardCtx;
   /// The only pane of its tab, which is closed with the tab.
   alone: boolean;
+  /// The pane the keyboard and the toolbar's search box act on.
+  inUse: boolean;
   /// Showing what the list beside it sent, whose path says where this is.
   brief: boolean;
 }>();
@@ -83,6 +88,27 @@ onBeforeUnmount(
     resync: findAgain,
   }),
 );
+
+// ---- what the toolbar's box searches from here ----
+
+const boxNode = computed<PaneNode | null>(() => {
+  const node = props.inUse && settled.value ? where.value.name : null;
+  if (!node || parseNode(node) === null) return null;
+  const own = where.value.crumbs.find((c) => c.name === node);
+  const place = { node, name: own?.label ?? props.title };
+  return {
+    query: placeTerm(place),
+    holds: (q) => holdsPlace(q, place),
+    within: (q) => nodeSource({ ...place, q }),
+  };
+});
+watch(boxNode, (now, was) => {
+  if (now) paneNode.value = now;
+  else if (paneNode.value === was) paneNode.value = null;
+});
+onBeforeUnmount(() => {
+  if (paneNode.value === boxNode.value) paneNode.value = null;
+});
 
 const nodesMoved = ref(0);
 onBeforeUnmount(onNodeChipsMoved(() => nodesMoved.value++));

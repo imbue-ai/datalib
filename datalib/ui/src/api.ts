@@ -441,7 +441,7 @@ export type LibraryChild = {
   target?: string;
   /// A link whose target the library no longer has.
   gone?: boolean;
-  /// A label a person made, in the Annotations app: drawn with ✊.
+  /// A label a person made, in the Annotations app: its row is drawn with a tag.
   annotation_label?: boolean;
   /// The group of the config this node is, or a link names, by its id.
   group?: string;

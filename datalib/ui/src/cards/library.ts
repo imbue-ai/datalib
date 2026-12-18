@@ -27,7 +27,7 @@ import {
   type NodeViewOpts,
 } from "./cardSources";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
-import { annotationsSource, MARK } from "./annotations";
+import { annotationsSource } from "./annotations";
 import type { MenuItem } from "@/grid/menu";
 import { SOURCES_CARD } from "./sourcesAsk";
 import { parseCardSource } from "./cardCall";
@@ -106,7 +106,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
   return {
     id: parent ? `${parent.id}>${c.name}` : c.name,
     name: c.name,
-    label: c.annotation_label ? `${MARK} ${c.label}` : c.label,
+    label: c.label,
     hasChildren: c.has_children,
     ...(c.kind ? { nodeKind: c.kind } : {}),
     ...(c.description ? { description: c.description } : {}),
@@ -181,11 +181,6 @@ export function homeUuid(n: TreeNode): string | null {
 /// of it carries: its own, and for a link of Home what it names.
 export function nameOf(n: TreeNode): string {
   return (n.home ? n.target : undefined) ?? n.name;
-}
-
-/// What a label is called, without the mark its row is drawn with.
-export function labelName(n: TreeNode): string {
-  return n.label.slice(MARK.length + 1);
 }
 
 /// Whether names may be dropped on `n`: Home and its folders keep links to
