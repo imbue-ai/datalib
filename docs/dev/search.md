@@ -75,15 +75,16 @@ some twenty rows.
 **With words:**
 
 1. **The terms become the rows they keep** (`keyed`), and per document
-   either all of it or certain messages (`kept_of`). Nothing is ranked
-   that a term would drop. The
-   answer is worked out once, and a words statement takes it as two bound
-   JSON arrays (`KeptRows`): a person filter can take a second, too long to
-   evaluate in each statement. A quoted phrase or a `+word` is said by a
-   row's own text, or for it by its document's title (`text_clause`); of
-   one document, the rows that say it themselves come first
-   (`said_first`), and the others are kept only where none of those is:
-   `from:` drops a thread's own row, which holds its subject.
+   either all of it or certain messages (`kept_of`). Nothing is ranked that
+   a term would drop. The answer is worked out once, and a words statement
+   takes it as two bound JSON arrays (`KeptRows`): a person filter can take
+   a second, too long to evaluate in each statement. Here a term also takes
+   what a document hands the rows in it (§"What a node is handed"). A
+   quoted phrase or a `+word` is said by a row's own text, or for it by its
+   document's title (`text_clause`); of one document, the rows that say it
+   themselves come first (`said_first`), and the others are kept only where
+   none of those is: `from:` drops a thread's own row, which holds its
+   subject. `-word` drops both kinds.
 2. **Words rank documents** (`word_hits`): BM25 over the pieces holding
    every word, each document at its best piece, a conversation's
    message holding them itself
@@ -135,6 +136,36 @@ person asks. It runs them again when the index or the inference cache
 moves, at most once every `warm_every_minutes` of the applet's `params`
 (5 by default): an `embed` moves them every few seconds, and each run
 scores every vector twice.
+
+## What a node is handed
+
+A fact is written on one node and is true of more: a page's author wrote its
+headings, a subject is every email's in the thread. A search with words
+tests each row by its own facts and by what its document hands it
+(`Facts::OwnAndHanded` in `db.rs`), looked up as the search runs, so nothing
+is stored twice:
+
+| Fact | Handed to | Where |
+|---|---|---|
+| the title | every row | `text_clause`; for the words ranked by, `kept_on` in `search_index` |
+| the author | a row with none | `Handed::WhereUnsaid` on `from:` |
+| the time | a row with none | `time_clause` |
+| the people in it | every row | `Handed::Always` on `with:` |
+| its place | every row | `under:` and `at:`, in a listing too |
+
+**A listing (no words) tests a row's own facts**, which are what it shows:
+`from:picard` would otherwise list every heading he wrote.
+
+Four searches still find too little. Each is a test expected to panic in
+`applets/src/unified_grid_and_search_index/search_context_tests.rs`, which
+fails once the search works:
+
+1. `from:A with:B` with no words, for what A said in a chat B is in: no one
+   row is both.
+2. A word of a subject and a word of a reply, typed together: a
+   conversation's words are looked for in one message.
+3. A channel by a word of its name: the keyword index holds documents.
+4. A problem by a word of what went wrong, for the same reason.
 
 ## How the rankings are fused
 

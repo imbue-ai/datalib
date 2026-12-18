@@ -52,7 +52,9 @@ documents are compared, each must land on a row the filters keep, and the
 rows themselves are checked through the negated step (`-"two words"` lists
 rows). A document's title is its own words, and no message's: it answers a
 quoted phrase for the messages only where `from:` or another filter drops the
-document's own row, and is never taken out of them by a `-`.
+document's own row, and a `-` takes them out with it. With words to find, a
+row is also tested by what its document hands it: an author or a time where
+it has none, and the people in it.
 
 `--random N` adds N ladders built from the library itself: each step is drawn
 from a row the ladder still keeps, so a search is rarely empty. `--seed`
@@ -448,7 +450,9 @@ class Oracle:
     def __init__(self, root: Path, bin_dir: Path, tz: datetime.tzinfo, facts: Facts):
         self.root, self.bin, self.tz, self.facts = root, bin_dir, tz, facts
         self.grid = sqlite3.connect(f"file:{root / GRID_INDEX}?mode=ro", uri=True)
-        self.kept: collections.OrderedDict[Term, Ids] = collections.OrderedDict()
+        self.kept: collections.OrderedDict[tuple[Term, bool], Ids] = (
+            collections.OrderedDict()
+        )
         # The words of each piece of a document, by the row it is.
         self.drawn: dict[int, list[tuple[int, str]]] = {}
         self.drawn_whole: set[str] = set()
@@ -459,8 +463,9 @@ class Oracle:
             s for step in steps for s in step.get("params", {}).get("not_searched", [])
         }
 
-    def rows(self, terms: list[Term]) -> Ids:
-        """The rows every one of `terms` keeps. Words are asked last, of the
+    def rows(self, terms: list[Term], handed: bool = False) -> Ids:
+        """The rows every one of `terms` keeps, by their own facts and, when
+        `handed`, by their document's too. Words are asked last, of the
         documents the rest leave, since their text has to be drawn. A
         document's title says words for every row in it, where no row that is
         kept of the document says them all itself."""
@@ -472,8 +477,9 @@ class Oracle:
             if term.key == "text":
                 within = self.facts.all if out is None else out
                 out = within - self.holding(term.value, within)
+                out -= self.titled(term.value, within)
                 continue
-            kept = self.keeps(dataclasses.replace(term, negate=False))
+            kept = self.keeps(dataclasses.replace(term, negate=False), handed)
             if out is None:
                 out = self.facts.all - kept if term.negate else set(kept)
             elif term.negate:
@@ -490,23 +496,45 @@ class Oracle:
         said, for_them = set(within), set(within)
         for phrase in phrases:
             held = self.holding(phrase, within)
-            titled = {
-                d
-                for d in {document[i] for i in within if i in document}
-                if words_of(phrase) in dict(self.drawn.get(d, ())[:1]).get(d, "")
-            }
             said &= held
-            for_them &= held | {i for i in within if document.get(i) in titled}
+            for_them &= held | self.titled(phrase, within)
         saying_it = {document[i] for i in said if i in document}
         return said | {i for i in for_them if document.get(i) not in saying_it}
 
-    def keeps(self, term: Term) -> Ids:
+    def titled(self, phrase: str, within: Ids) -> Ids:
+        """The rows of `within` in a document whose title holds `phrase`."""
+        document = self.facts.document
+        documents = {document[i] for i in within if i in document}
+        self.draw(documents)
+        titled = {
+            d
+            for d in documents
+            if words_of(phrase) in dict(self.drawn.get(d, ())[:1]).get(d, "")
+        }
+        return {i for i in within if document.get(i) in titled}
+
+    def keeps(self, term: Term, handed: bool = False) -> Ids:
         term = dataclasses.replace(term, key=ALIASES.get(term.key, term.key))
-        if term not in self.kept:
-            self.kept[term] = self.read(term)
+        if (term, handed) not in self.kept:
+            own = self.read(term)
+            self.kept[term, handed] = self.hand_down(term.key, own) if handed else own
             if len(self.kept) > 40:  # A set of a million rows is 60 MB.
                 self.kept.popitem(last=False)
-        return self.kept[term]
+        return self.kept[term, handed]
+
+    def hand_down(self, key: str, own: Ids) -> Ids:
+        """`own`, and the rows whose document, one of them, answers `key` for
+        them."""
+        f = self.facts
+        if key == "with":
+            has: Ids = set()
+        elif key == "from":
+            has = self.naming(PERSON_KEYS[key], lambda _: True, by_name=False)
+        elif key in ("after", "before"):
+            has = {i for i, t in f.touched.items() if t}
+        else:
+            return own
+        return own | {i for i, d in f.document.items() if d in own and i not in has}
 
     def read(self, term: Term) -> Ids:
         f, key, value = self.facts, term.key, term.value
@@ -679,10 +707,10 @@ class Oracle:
 
     def found(self, terms: list[Term]) -> Ids:
         """The documents a search with words answers: a conversation when one
-        message the filters keep holds every word, or its title does and its
-        own row is kept; a page when they are anywhere in what is kept of it.
-        Filters that keep no message of a document keep all of it."""
-        f, kept = self.facts, self.rows(terms)
+        message the filters keep holds every word, or its title does; a page
+        when they are anywhere in what is kept of it or in its title. Filters
+        that keep no message of a document keep all of it."""
+        f, kept = self.facts, self.rows(terms, handed=True)
         words = [
             f" {word} "
             for t in terms
@@ -697,8 +725,7 @@ class Oracle:
         for d in documents:
             title, *pieces = self.drawn.get(d) or [(d, "")]
             seen = [w for row, w in pieces if d not in in_part or row in kept]
-            if d in kept:
-                seen.append(title[1])
+            seen.append(title[1])
             if pieces and (d not in in_part or pieces[0][0] in kept):
                 seen.append(title[1] + pieces[0][1])
             if d not in conversations:
@@ -914,7 +941,7 @@ class Checker:
         self, q: str, terms: list[Term], near: Ids | None
     ) -> tuple[Answer, dict[str, Any]]:
         ms, groups_ms = self.asker.timed(q)
-        want = self.oracle.rows(terms)
+        want = self.oracle.rows(terms, handed=finds_words(terms))
         self.either = self.oracle.either_way(terms)
         got = self.asker.everything(q)
         out: dict[str, Any] = {"q": q, "ms": ms, "groups_ms": groups_ms}

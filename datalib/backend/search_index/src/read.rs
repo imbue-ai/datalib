@@ -1113,13 +1113,23 @@ struct Piece {
     section_id: i64,
     /// The row it is found on: its message, or `None` for the document's own.
     uuid: Option<String>,
+    /// The document's title says it, for the rows kept of it.
+    titled: bool,
     score: f64,
+}
+
+impl Piece {
+    /// A document opens on a message that says the words, and only where
+    /// none does on what its title says them for.
+    fn opens_before(&self, other: &Piece) -> bool {
+        (!self.titled, self.score) > (!other.titled, other.score)
+    }
 }
 
 /// The row a match is kept on, `None` when the filters drop it. The index
 /// files a title with its document's first message, so a match by the title
-/// alone (`titled`) is the document's own row's where that message is
-/// dropped.
+/// alone (`titled`) is the document's where that message is dropped: a
+/// subject is every email's in the thread.
 fn kept_on(
     kept: Option<&KeptDocuments>,
     document: &str,
@@ -1134,7 +1144,7 @@ fn kept_on(
     let here = rows.contains(uuid.as_deref().unwrap_or(document));
     match titled {
         false => here.then_some(uuid),
-        true => (!here && rows.contains(document)).then_some(None),
+        true => (!here).then_some(None),
     }
 }
 
@@ -1159,25 +1169,28 @@ impl Reader {
         sources: Option<&[String]>,
         kept: Option<&KeptDocuments>,
     ) -> Result<Vec<MessageHit>> {
-        let mut best: HashMap<i64, MessageHit> = HashMap::new();
+        let mut best: HashMap<i64, Piece> = HashMap::new();
         self.each_piece(query, sources, kept, Among::Every, |piece| {
             match best.entry(piece.doc_id) {
-                Entry::Occupied(held) if held.get().score >= piece.score => {}
                 Entry::Occupied(mut held) => {
-                    held.get_mut().score = piece.score;
-                    held.get_mut().uuid = piece.uuid;
+                    let score = held.get().score.max(piece.score);
+                    if piece.opens_before(held.get()) {
+                        held.insert(piece);
+                    }
+                    held.get_mut().score = score;
                 }
                 Entry::Vacant(free) => {
-                    free.insert(MessageHit {
-                        document_uuid: piece.document_uuid,
-                        score: piece.score,
-                        uuid: piece.uuid,
-                    });
+                    free.insert(piece);
                 }
             }
         })
         .await?;
-        Ok(best_first(best.into_values().collect()))
+        let hits = best.into_values().map(|p| MessageHit {
+            document_uuid: p.document_uuid,
+            score: p.score,
+            uuid: p.uuid,
+        });
+        Ok(best_first(hits.collect()))
     }
 
     /// Pages (documents that are no conversation) holding every one of
@@ -1311,6 +1324,7 @@ impl Reader {
                         document_uuid: document_uuid.clone(),
                         section_id,
                         uuid,
+                        titled: titled == 1,
                         score,
                     });
                 }

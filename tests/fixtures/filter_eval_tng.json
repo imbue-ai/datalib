@@ -481,6 +481,45 @@
    ]
   },
   {
+   "id": "W8b",
+   "family": "words",
+   "note": "a thread's subject, which its emails do not say, taken out",
+   "steps": [
+    "source:tng_email",
+    "-\"Mission Briefing\""
+   ]
+  },
+  {
+   "id": "W8c",
+   "family": "words",
+   "note": "a page's text, which names no author and no time, beside its author and its day",
+   "steps": [
+    "source:google-drive",
+    "from:picard@enterprise.starfleet",
+    "after:2369-04-12 before:2369-04-13",
+    "away team protocols"
+   ]
+  },
+  {
+   "id": "W8d",
+   "family": "words",
+   "note": "what others say in a thread someone only reacted in",
+   "steps": [
+    "source:slack",
+    "with:slack:T_NCC1701D/U_DATA",
+    "appeal earth"
+   ]
+  },
+  {
+   "id": "W8e",
+   "family": "words",
+   "note": "a subject's words beside someone who only replied",
+   "steps": [
+    "from:laforge@enterprise.starfleet",
+    "mission briefing"
+   ]
+  },
+  {
    "id": "W9",
    "family": "words",
    "note": "an address typed bare names rows, and is no word",
