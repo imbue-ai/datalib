@@ -28,6 +28,8 @@ async function mount(applet: string, answers: Record<string, unknown>, args: str
     open: (source) => void opened.push(source),
     hrefFor: (source) => source,
     feeds: () => false,
+    keepSelection: () => {},
+    selectionKept: () => null,
     setSource: () => {},
     close: () => {},
     setState: () => {},

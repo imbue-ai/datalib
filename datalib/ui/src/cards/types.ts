@@ -28,6 +28,12 @@ export type HostCommands = {
   // Whether a plain open goes to another pane, so this card stays. A list
   // opens what the arrows stop on only then.
   feeds(): boolean;
+  // The records selected in this card, told to the host on every change,
+  // and those selected in the card this one took the place of as another
+  // view of the same node. A selection can be every result of a search,
+  // which is too much for the card's state.
+  keepSelection(ids: ReadonlySet<string>): void;
+  selectionKept(): ReadonlySet<string> | null;
   // The URL `open(source)` lands on, so a card can draw a real link
   // (chainHref.ts): a plain click goes through open, and the context
   // menu and a drag are the browser's — a copied link, a bookmark.

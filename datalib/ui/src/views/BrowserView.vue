@@ -241,8 +241,11 @@ void start();
 // ---- the cards ----
 
 const ctxCache = new Map<string, CardCtx>();
+// By card id (`HostCommands.keepSelection`).
+const selections = new Map<string, ReadonlySet<string>>();
 watch(cards, (live) => {
   for (const id of [...ctxCache.keys()]) if (!live.has(id)) ctxCache.delete(id);
+  for (const id of [...selections.keys()]) if (!live.has(id)) selections.delete(id);
 });
 
 function ctxFor(card: Card): CardCtx {
@@ -255,6 +258,8 @@ function ctxFor(card: Card): CardCtx {
       const at = tabOf(b.value, cardId);
       return at !== undefined && paneOf(at, cardId)?.feeds != null;
     },
+    keepSelection: (ids) => void selections.set(cardId, ids),
+    selectionKept: () => selections.get(cardId) ?? null,
     hrefFor: (source) => chainHref([source]),
     setSource: (source) => set(updateCard(b.value, cardId, (c) => ({ ...c, source, state: "" }))),
     close: () => closeCard(cardId),
@@ -355,7 +360,10 @@ function openFromHeader(pane: Pane, source: string) {
 function viewFromHeader(pane: Pane, source: string, state: string) {
   const how = takeHow();
   if (how !== "here") return openIn(tab.value.id, "elsewhere", source, how, state);
-  set(switchView(b.value, tab.value.id, pane.id, makeCard(newCardId(), source, state)));
+  const card = makeCard(newCardId(), source, state);
+  const selected = selections.get(pane.card.id);
+  if (selected) selections.set(card.id, selected);
+  set(switchView(b.value, tab.value.id, pane.id, card));
 }
 
 function closeCard(cardId: string) {

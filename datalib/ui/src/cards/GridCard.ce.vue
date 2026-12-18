@@ -934,10 +934,13 @@ async function runSearch(q: string, refresh = false) {
       showNew();
       answered(q, "rows", { rows: win.rows.length, total: r.total });
       const search = shown;
+      // Asked of the answer, not of the grid: a card that opens with a
+      // selection gets its first answer before its grid is made.
+      const answeredWith = new Set(win.rows.map(rowKey));
       void keepWhatTheSearchHolds({
         q,
         sort,
-        holds: (id) => vueGrid?.dataView.getRowById(id) != null,
+        holds: (id) => answeredWith.has(id),
         whole: win.next === null,
         current: () => search === shown,
       });
@@ -2074,7 +2077,10 @@ let selectedIds = new Set<string>();
 /// search or a refresh, and selected again wherever they turn up
 /// (`keptSelection`). Starts as the selection the card's state carries.
 /// Both views show it and both change it.
-const kept = shallowRef<ReadonlySet<string>>(new Set(sel.value ? [sel.value] : []));
+const kept = shallowRef<ReadonlySet<string>>(
+  props.ctx.host.selectionKept() ?? new Set(sel.value ? [sel.value] : []),
+);
+watch(kept, (ids) => props.ctx.host.keepSelection(ids));
 /// The last press in the grid held ⌘, Ctrl or Shift: it adds to the
 /// selection rather than replacing it.
 let adds = false;
