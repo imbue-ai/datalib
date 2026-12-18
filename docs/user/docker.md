@@ -200,6 +200,12 @@ group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
 network = "any"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 EOF
 if [ "$(uname)" = Linux ] && [ "$(id -u)" != 1000 ]; then
   docker run --rm --user 0 --entrypoint chown -v "$DATA_ROOT:/data" "$IMG" -R 1000:1000 /data

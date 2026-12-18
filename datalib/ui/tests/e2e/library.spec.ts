@@ -483,11 +483,18 @@ test("each area counts the rows below it", async ({ page }) => {
 test("Show in canonical location opens the tree down to where a thing lives", async ({ page }) => {
   const located = (level: number, name: string) =>
     rowAt(page, level, name).and(page.locator(".monaco-list-row.selected"));
+  const entry = chipMenu(page).locator(".chip-menu-item", {
+    hasText: "Show in canonical location",
+  });
+  // A menu opened before the server has said what the chip names holds
+  // the chip's own entries only, so it is opened again until it has this.
   const locate = async (chip: ReturnType<Page["locator"]>) => {
-    await chip.click({ button: "right" });
-    await chipMenu(page)
-      .locator(".chip-menu-item", { hasText: "Show in canonical location" })
-      .click();
+    await expect(async () => {
+      await page.keyboard.press("Escape");
+      await chip.click({ button: "right" });
+      await expect(entry).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await entry.click();
   };
   await openLibrary(page);
 

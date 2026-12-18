@@ -230,17 +230,6 @@ test("a result opened beside a list is where the list's next picks go", async ({
   await expect(results(page).filter({ hasText: "Shields up." })).toHaveCount(1);
 });
 
-/// Bookmarks are filings in the Annotations app's store, which this
-/// library does not run: ☆ is off and says why. On a library that runs it,
-/// bulk-select.spec.ts.
-test("☆ is off, saying why, on a library without the Annotations app", async ({ page }) => {
-  await page.goto("/");
-  await openBridge(page);
-  const star = page.getByRole("button", { name: /does not run the Annotations app/ });
-  await expect(star).toBeVisible();
-  await expect(star).toBeDisabled();
-});
-
 test("the tabs are kept in the library across a reload", async ({ page }) => {
   await page.addInitScript(() => localStorage.removeItem("datalib-layout-unsaved"));
   await page.goto("/");

@@ -272,7 +272,9 @@ of their own, changed by `POST /library/folder`, `/link`, `/rename`, `/move` and
 build opens a library, each folder becomes a label inside *Bookmarks*
 with the folder's uuid, and each link a filing of what it named under
 its folder's label. A link's own name is kept only as what the filing
-shows once its target is gone.
+shows once its target is gone. A config that ran the grid applet and no
+Annotations app gets the app added at the next start, so the bookmarks
+have somewhere to go (`docs/dev/config_model.md` §"The retired shapes").
 
 ### Places
 
