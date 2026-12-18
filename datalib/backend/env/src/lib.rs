@@ -118,8 +118,8 @@ pub enum Child {
     Applet,
     /// latchkey itself, run by the server's sign-in wizard.
     Latchkey,
-    /// The `embed` step's driver of Modal's SDK, run on the bundled Node
-    /// (`datalib_step::modal`).
+    /// The driver of Modal's SDK that the `embed` and `embed_images` steps
+    /// run on the bundled Node (`datalib_step::modal`).
     Modal,
 }
 

@@ -1444,7 +1444,7 @@ pub struct DagSnapshot {
     /// counted, and the series behind that. Only render steps report it.
     pub items: std::collections::HashMap<String, datalib_columns::Timeseries>,
     /// step id → the Modal spend cell: what its Sandboxes cost over the
-    /// runs the store keeps. Only an `embed` that used Modal reports it.
+    /// runs the store keeps. Only a step that used Modal reports it.
     pub spend: std::collections::HashMap<String, datalib_columns::Timeseries>,
     /// step id → what its own queue still held when its last run ended.
     pub owed: std::collections::HashMap<String, manage::Owed>,

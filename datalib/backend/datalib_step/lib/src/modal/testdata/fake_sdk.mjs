@@ -1,5 +1,5 @@
-// A stand-in for Modal's JavaScript SDK (npm `modal`), for the `embed`
-// step's tests: the part the driver uses (`src/modal/embed_on_modal.mjs`),
+// A stand-in for Modal's JavaScript SDK (npm `modal`), for the `embed` and
+// `embed_images` steps' tests: the part the driver uses (`src/modal/embed_on_modal.mjs`),
 // with each Sandbox a local process running the command it was given, and
 // a folder of its own standing in for its filesystem: a path the driver
 // names under `/tmp/datalib-embed` lands in that folder, in file calls and
@@ -8,11 +8,15 @@
 //   FAKE_MODAL_LOG        a file that gets one JSON line per Sandbox made:
 //                         its image, gpu, cpu, memory, whether its
 //                         network is blocked, command, the lines it was
-//                         sent and the byte length of each prompt in them
+//                         sent, the byte length of each prompt in them
+//                         and how many Sandboxes were still to be sent
+//                         theirs, this one included
 //   FAKE_MODAL_SIGNED_OUT `apps.fromName` throws as the SDK does with no
 //                         credentials
 //   FAKE_MODAL_FAIL       how many Sandboxes, the first ones made, fail:
 //                         their command exits 1
+//   FAKE_MODAL_REFUSE     every command a Sandbox is given but `true` exits
+//                         2, as a `datalib-step` that lacks it does
 //   FAKE_MODAL_SHORT      how many Sandboxes, the first ones made, hand
 //                         back only the first half of their output (rounded
 //                         up), however it is read: what a GPU Sandbox's
@@ -76,6 +80,8 @@ function unavailable(why) {
 
 const offlineFrom = Number(process.env.FAKE_MODAL_OFFLINE_FROM ?? 0);
 const offline = Number(process.env.FAKE_MODAL_OFFLINE ?? 0);
+/// Sandboxes made and not yet sent their slice.
+let unsent = 0;
 let calls = 0;
 function network() {
   const n = calls++;
@@ -152,11 +158,13 @@ class Sandbox {
     this.stdout = readable(child.stdout, this.short);
     this.stderr = readable(child.stderr, false);
     this.filesystem = {
-      writeText: async (text, path) => {
+      writeBytes: async (bytes, path) => {
         answerFile();
+        const text = Buffer.from(bytes).toString();
         const lines = text.split("\n").filter((l) => l);
         this.lines += lines.length;
-        for (const l of lines) this.promptBytes.push(Buffer.byteLength(JSON.parse(l).prompt));
+        for (const l of lines) this.promptBytes.push(Buffer.byteLength(JSON.parse(l).prompt ?? ""));
+        unsent -= 1;
         mkdirSync(dirname(local(path)), { recursive: true });
         writeFileSync(local(path), text);
       },
@@ -168,9 +176,12 @@ class Sandbox {
     };
     this.execs = [];
     this.handles = 0;
+    this.unsent = ++unsent;
   }
   async exec(command) {
     this.answer();
+    const refused = process.env.FAKE_MODAL_REFUSE && command[0] !== "true";
+    if (refused) command = ["sh", "-c", "exit 2"];
     const argv = this.fail
       ? [process.execPath, "-e", "process.exit(1)"]
       : command.map((a) => a.replaceAll(REMOTE, this.dir));
@@ -229,7 +240,7 @@ class Sandbox {
       sandboxId: this.sandboxId,
       exec: async (command) => (reaches(), this.exec(command)),
       filesystem: {
-        writeText: async (text, path) => (reachesFile(), this.filesystem.writeText(text, path)),
+        writeBytes: async (bytes, path) => (reachesFile(), this.filesystem.writeBytes(bytes, path)),
         readText: async (path) => (reachesFile(), this.filesystem.readText(path)),
       },
       wait: async () => (usable(), this.wait()),
@@ -304,6 +315,7 @@ export class ModalClient {
               execs: sb.execs,
               lines: sb.lines,
               promptBytes: sb.promptBytes,
+              unsent: sb.unsent,
             }) + "\n",
           );
         });

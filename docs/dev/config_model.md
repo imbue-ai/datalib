@@ -85,7 +85,7 @@ it needs, since the runner infers nothing from the program's name:
   held to no internet socket changes it to `"none"` (§"What a step may
   reach: `network`"). An ingest needs `"any"` to reach its service, an
   embed or `embed_images` to fetch its model the first time (and an
-  embed to run on Modal), and perseus's render to fetch its model; the
+  either to run on Modal), and perseus's render to fetch its model; the
   other steps only read the stores and work under `"none"`.
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
@@ -202,9 +202,11 @@ package's programs by its path under the data root, in its `command`;
   [`embed_on_modal.md`](embed_on_modal.md) is the rest.
 - A source whose documents have pictures may have an `embed_images`
   step, reading `unified_grid_and_search_index`, so a search by meaning
-  finds a node by what its pictures show. It takes no parameters and
-  runs on this machine only, at about 10 s a picture on four CPU cores
-  (`datalib_step/lib/src/embed_images.rs`). A `lightroom` or
+  finds a node by what its pictures show
+  (`datalib_step/lib/src/embed_images.rs`). It takes one parameter,
+  `embed_on_modal_from_n_pictures`, which is to pictures what `embed`'s
+  is to chunks. Absent, the pictures are embedded on this machine, at
+  about 10 s each on four CPU cores, and never leave it. A `lightroom` or
   `apple_photos` source gives it one picture a photo; a `markdown`,
   `email` or chat source, each image a note or a message carries that is
   longer than 128 pixels on its long side, which leaves out icons and
@@ -551,8 +553,9 @@ read pinned model files and never download them. Each one's
 `--prepare` prints a `needs_file` line per file, and the runner
 downloads what is missing before each run
 ([`step_protocol.md`](step_protocol.md) §"Files your runs read"). Two
-cases still reach the network and keep `"any"`: an `embed` that sends
-chunks to Modal (`embed_on_modal_from_n_chunks`), and an `embed` on a
+cases still reach the network and keep `"any"`: an `embed` or
+`embed_images` that sends its work to Modal
+(`embed_on_modal_from_n_chunks`, `embed_on_modal_from_n_pictures`), and one on a
 Linux machine with an NVIDIA GPU, which downloads the CUDA module the
 first time.
 

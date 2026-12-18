@@ -131,7 +131,7 @@ pub fn columns() -> Vec<ColumnSpec> {
             .describe("How many things this source holds \u{2014} messages, readings, events \u{2014} whole store, as of its last render, with the last few days of syncs behind it. Hover for how many documents they sit in. Blank means it has never counted."),
         ColumnSpec::new("spend", "Modal spend", ColumnType::Timeseries)
             .hide_when_uniform()
-            .describe("What this step's Modal Sandboxes cost, at Modal's list price, over the runs the run store keeps, with the total climbing run by run behind it. Only an `embed` step that sent chunks to Modal spends; a group shows its step's. Hover for the latest run's Sandboxes and Sandbox time. An estimate, set high on purpose; your Modal bill is the real figure."),
+            .describe("What this step's Modal Sandboxes cost, at Modal's list price, over the runs the run store keeps, with the total climbing run by run behind it. Only an `embed` step that sent chunks to Modal, or an `embed_images` step that sent pictures, spends; a group shows what its steps came to together. Hover for the latest run's Sandboxes and Sandbox time. An estimate, set high on purpose; your Modal bill is the real figure."),
         ColumnSpec::new("last_synced", "Last synced", ColumnType::Timestamp)
             .hidden()
             .describe("When it last ran, whatever came of it. A source's is its ingest step's."),
@@ -206,8 +206,8 @@ pub struct ManageRow {
     /// every row but a render step and the group above it.
     pub items: Timeseries,
     /// What its Modal Sandboxes cost over the runs the store keeps — see
-    /// `manage::spend`. Blank for every row but an `embed` step that sent
-    /// chunks to Modal and the group above it.
+    /// `manage::spend`. Blank for every row but an `embed` or `embed_images`
+    /// step that sent work to Modal and the group above it.
     pub spend: Timeseries,
     pub last_synced: Option<String>,
     /// When it last succeeded; see `Status::last_success_at`.
@@ -1710,13 +1710,13 @@ impl RowCtx<'_> {
             .find(|t| t.value.is_some())
             .cloned()
             .unwrap_or_default();
-        // Likewise only the embed step spends.
-        let spend = ordered
-            .iter()
-            .map(|c| &row_of(c.id()).spend)
-            .find(|t| t.value.is_some())
-            .cloned()
-            .unwrap_or_default();
+        let spend = spend::of_group(
+            &ordered
+                .iter()
+                .map(|c| row_of(c.id()))
+                .map(|r| (r.name.label.as_str(), &r.spend))
+                .collect::<Vec<_>>(),
+        );
         let stamp_of = |at: fn(&StatusView) -> Option<String>| {
             if dropped.is_some() {
                 return None;

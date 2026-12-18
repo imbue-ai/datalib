@@ -8,6 +8,10 @@ send what it owes to the person's own [Modal](https://modal.com)
 account, to be embedded on rented GPUs. It is per source, and off unless
 the person turns it on.
 
+An `embed_images` step, which does the same for a source's pictures, can
+send them too. Most of this page is about both; § "Pictures" is what
+differs.
+
 Words used here:
 
 - **Chunk** and **prompt**: a piece of a document, and the text the
@@ -16,7 +20,7 @@ Words used here:
 - **Owed**: the prompts the inference cache has no vector for.
 - **Sandbox**: a container Modal runs from a registry image, with a GPU,
   that our code talks to while it lives.
-- **Slice**: the prompts one Sandbox is handed.
+- **Slice**: the prompts, or pictures, one Sandbox is handed.
 
 ## What a person writes
 
@@ -57,10 +61,35 @@ once, 100 when it is not set
 
 Why the example says 5,000: § "Measured on Modal".
 
+On a source's `embed_images` step the parameter is
+`embed_on_modal_from_n_pictures`, with the same meaning. The two are
+separate, so a person may send a source's text and keep its pictures, or
+the other way round:
+
+```toml
+[[steps]]
+id = "slack/embed_images"
+command = "datalib-step run embed_images slack"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+[steps.params]
+embed_on_modal_from_n_pictures = 500
+```
+
+The 500 is a guess at the same trade, at about 0.6 s a picture on an
+M-series Mac's Metal: nobody has timed pictures on Modal, and on a slow
+uplink a Mac is the faster of the two (§ "Pictures").
+
 ## What leaves the machine
 
 The text of every owed prompt and its hash, for a source that sets the
 parameter and on a run that owes at least that many, and nothing else.
+For pictures: the pixels the model reads of every owed picture, decoded,
+turned upright and scaled here, and their hash. Nothing else of the file
+goes: not its name, and not its EXIF, where a phone's photo names the place
+it was taken.
 What comes back is one vector per prompt, which goes into the inference
 cache under the prompt's hash, the entry a local embed would have made,
 so the next local `embed` finds it and skips the chunk. It goes to the
@@ -96,7 +125,12 @@ first vector from another model, or from an `embed-prompts` that names
 none, ends its Sandboxes and caches nothing from them. Its error names
 the model that came, the one wanted, and the two ways on: set
 `DATALIB_MODAL_IMAGE` to a `-cuda` image built from this tree, or take
-`embed_on_modal_from_n_chunks` out and embed here (`modal::check_model`).
+the parameter out and embed here (`modal::check_model`).
+
+**An image older than a command refuses it.** Its `datalib-step` exits
+with 2, as for any command line that does not parse. The driver then ends
+every Sandbox rather than trying each slice twice, and the run fails
+naming the image and the same two ways on (`modal::command_refused`).
 
 **The CUDA module** is llama.cpp's CUDA backend, `libggml-cuda.so`. A
 gnu Linux `datalib-step` loads it at start where it finds one that
@@ -117,8 +151,9 @@ ship, can. So the step's Modal half is a small driver on that Node,
 `datalib-step` and run with `node --eval`. It imports the SDK pinned in
 `third-party/modal/runtime/` and staged into the runtime as
 `modal/<version>/` ([`runtime_fetch.md`](runtime_fetch.md)). The step's
-side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
-`datalib_step/lib/src/search_index.rs`. Why the driver works around
+side is `datalib_step/lib/src/modal.rs`, the run itself in
+`modal_run.rs`, and an `embed_on_modal` in each of `search_index.rs` and
+`embed_images.rs`, which feeds it and keeps what comes back. Why the driver works around
 the SDK where it does is in its comments.
 
 - **The step reads what is owed from the inference cache**, as it does
@@ -199,13 +234,59 @@ the SDK where it does is in its comments.
   config's.
 
 Durable work, where a laptop that sleeps mid-backfill loses nothing,
-would need a deployed Modal Function and its `spawn_map`, which the
-JavaScript SDK cannot reach (#1815).
+would need a deployed Modal Function and its `spawn_map`. Modal's
+JavaScript SDK (0.12.0, the newest release) has neither: its docs say
+[batched invocation is not supported yet](https://modal.com/docs/sdk/js),
+and a Function can only be written in Python (#1815).
+
+### Pictures
+
+What an `embed_images` step does on Modal that an `embed` does not
+(`datalib_step/lib/src/embed_images.rs`):
+
+- **What is sent is what the model reads**
+  (`datalib_embedder::ModelPicture`): the picture's pixels, decoded, turned
+  as it is shown and scaled to the model's 280 tokens, as a lossless WebP
+  that holds nothing but them. The vector is kept under the BLAKE3 of those
+  pixels, as a local embed keeps it. So a Sandbox decodes no file, scales
+  nothing, and gives the vector this machine would give up to the last
+  digits, and a HEIC a Mac decodes goes like any other picture.
+- **It runs `datalib-step embed-pictures`**
+  (`datalib_step/lib/src/embed_pictures.rs`): one `{"hash", "webp"}` a line
+  in, the WebP in base64, and one `{"hash", "vector", "model"}` a line out.
+  It refuses pixels that do not have the hash they were sent under. The
+  `-cuda` image holds the image projector beside the model.
+- **A picture that does not decode is never sent.** It is filed with why
+  before anything starts on Modal.
+- **It reads every picture before it decides.** The cache knows how long
+  a chunk is but not which pictures are owed: an icon is never filed, so
+  every run lists it again, and a picture may be held already under
+  another message. So where enough are listed to reach the threshold,
+  the step reads them all once, files what needs no model, and counts the
+  rest. It reads each again to send it, since the pictures a run owes may
+  be more than memory holds.
+- **A slice holds at most 80 MB**, at least thirty pictures, and one to
+  five minutes of expected work at a second each
+  (`modal::Slicing::PICTURES`). The driver holds every slice it has out in
+  memory, so a run has at most 8 Sandboxes at once, whatever
+  `DATALIB_STEP_MODAL_MAX_SANDBOXES` allows.
+- **At most 4 slices are sent at a time**, and a Sandbox is asked for only
+  once its slice may be sent: they share the machine's uplink, and a
+  Sandbox is billed while it waits.
+
+A photo is 0.7 to 1.3 MB on the wire, in base64, whatever its file's size
+was, since every picture is scaled to the same size. So the uplink sets a
+run's speed: 10 Mbit/s sends about one photo a second, slower than an
+M-series Mac's Metal embeds them, and 100 Mbit/s about ten. The run's
+estimate of its cost counts the time a Sandbox waits for its slice. The
+decoding is not what holds a run up: a 12-megapixel JPEG takes such a Mac
+70 ms to decode and scale and 4 ms to encode, the first of them twice,
+since a picture is read once to be counted and again to be sent.
 
 ### What a run reports it spent
 
 - **As it goes**, running totals the sync dashboard draws and `/metrics`
-  exports: `modal_chunks_total`, and by GPU `modal_sandboxes_total`,
+  exports: `modal_chunks_total` or `modal_pictures_total`, and by GPU `modal_sandboxes_total`,
   `modal_sandboxes_failed_total`, `modal_sandbox_seconds_total` and
   `modal_cost_estimate_micro_usd_total` (`datalib_metrics`). A Sandbox is
   counted as it ends, failed attempts too, for its life from when Modal
@@ -218,7 +299,7 @@ JavaScript SDK cannot reach (#1815).
   price table in `modal.rs` is read from modal.com/pricing and has to
   follow it. Modal's own bill is the one to trust.
 - **The estimate is summed over the runs the run store keeps**, per
-  `embed` step and for its group (`http/src/manage/spend.rs`).
+  step and for its group (`http/src/manage/spend.rs`).
 - **The run ends with one line** on its Manage row's Status and in its
   log: "embedded 8192 chunks on Modal: 3 T4 Sandbox(es), 6 min 0 s of
   Sandbox time, about $0.08 at list price" (`modal::summary`). A failed

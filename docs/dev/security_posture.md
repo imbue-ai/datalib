@@ -393,8 +393,9 @@ These all put something from a protected library outside its folder:
 ## What leaves the machine for Modal
 
 An `embed` step whose params set `embed_on_modal_from_n_chunks` sends
-the text of a source's chunks to the person's own [Modal](https://modal.com)
-account to be embedded on rented GPUs
+the text of a source's chunks, and an `embed_images` step whose params
+set `embed_on_modal_from_n_pictures` sends its pictures, to the person's
+own [Modal](https://modal.com) account to be embedded on rented GPUs
 ([`embed_on_modal.md`](embed_on_modal.md)). This is the one
 place Datalib hands a person's content to a service other than the one
 it came from, so it gets its own section.
@@ -408,15 +409,26 @@ it came from, so it gets its own section.
   cache as a local embed's would. Read from source:
   `embed_on_modal` in `datalib_step/lib/src/search_index.rs` writes
   `modal::request_line(hash, prompt)` and nothing else to the driver.
+- **The pixels of every picture the run owes, and their hash.** The step
+  decodes the picture here, turns it upright and scales it to what the
+  model reads, about 800 by 800 pixels, and sends those pixels as a WebP
+  made from them. Nothing else of the file goes, so not its EXIF, which in
+  a phone's photo may name when and where it was taken, nor its name, nor
+  the message or the album it came from. Read from source:
+  `embed_on_modal` in `datalib_step/lib/src/embed_images.rs` writes
+  `embed_pictures::request_line(hash, picture)` and nothing else, whose
+  `ModelPicture` holds pixels alone; its test
+  `nothing_of_a_file_but_its_pixels_is_sent` checks the line.
 - **Only for a source that names a threshold, and only on a run that owes
-  at least that many chunks.** Absent, nothing of the source leaves; a
+  at least that many chunks or pictures.** Each step has its own, so
+  sending a source's text does not send its pictures. Absent, nothing of the source leaves; a
   run under the threshold embeds here. The parameter is per source
   because that is where a person decides what may leave: a work Slack,
   maybe; their health data, never.
 - **To Modal, as the person's processor**, under the person's own
   account and sign-in (`~/.modal.toml`, or `MODAL_TOKEN_ID` and
   `MODAL_TOKEN_SECRET`). Datalib never reads the token's value, copies
-  it or stores it. The text crosses Modal's TLS connection into a
+  it or stores it. The text or picture crosses Modal's TLS connection into a
   Sandbox that runs our own published `-cuda` image and lives for one
   slice of the run.
 
@@ -436,15 +448,15 @@ it came from, so it gets its own section.
   token's variables in `DATALIB_CHILD_ENV` instead would hand them to
   every child of the sync, applets and latchkey included.
 - **The Sandbox has no network.** The driver creates each one with
-  `blockNetwork`, so the code that reads the text can send it nowhere: the
-  model is in the image, and the text arrives and leaves through the SDK's
+  `blockNetwork`, so the code that reads the text or pictures can send them
+  nowhere: the model is in the image, and they arrive and leave through the SDK's
   calls to Modal. Read from source and asserted against the fake SDK; not
   yet run on Modal.
-- **The driver prints no prompt.** Its stderr, which goes to the step's
+- **The driver prints no prompt and no picture.** Its stderr, which goes to the step's
   log, says which slice ran where and how long it took. Read from
   source; no test greps the log for prompt text.
 - **What is stored of the remote work is how much of it there was**: the
-  vectors, the step's log, and the run's counts as metrics (chunks sent,
+  vectors, the step's log, and the run's counts as metrics (chunks or pictures sent,
   Sandboxes and their seconds by GPU, an estimated cost). The log names
   each Sandbox by its id, so a run can be held against Modal's own list;
   no prompt and no job to resume are kept.
@@ -492,7 +504,7 @@ code before repeating it as current.
 | A secret reaches a log, an error or a child process | any of the above, or an accident | A child process gets a named environment, and an error carries only a safe form of a URL. The one exception is the server's runner, `datalib-pipeline serve`, which gets the server's environment but its token, its address and the protected-library flag, as it would from a terminal: it is the runner that hands each step only its named environment and the variables the step's params name, and a source added later may name any variable | `datalib/backend/env/src/lib.rs` (`inherit_for_runner`) |
 | A link makes a card run code | a website, or a stranger who sent the link | A card's source is data, and names only a view or a component already in the library's store (below); opening a card never writes, and nothing a query says runs as code: the DACTAL frame has no `eval` and no `'unsafe-eval'` | [`cards.md`](cards.md) § "Card source", [`dactal.md`](dactal.md) caveat 5 |
 | Datalib reports on you without saying so | us, or a dependency | Nothing we ship sends telemetry: every `latchkey` we start, or that a person runs from our launcher, has its usage count off. A check of the real package, not a scan for others | `latchkey_counting_test`, `README.md` §"Read this before you point an agent at it" |
-| A source's text goes to Modal without the person choosing it | us, by a bug | Only an `embed` step with `embed_on_modal_from_n_chunks` set sends anything, and only what it owes | § "What leaves the machine for Modal" above |
+| A source's text or pictures go to Modal without the person choosing it | us, by a bug | Only an `embed` step with `embed_on_modal_from_n_chunks` set, or an `embed_images` step with `embed_on_modal_from_n_pictures` set, sends anything, and only what it owes | § "What leaves the machine for Modal" above |
 | A downloaded runtime or model is swapped | whoever controls the host | Every Bazel download, the runtime and CUDA module fetches and the embedding models are pinned by sha256; the docker image fetches nothing at run time (`DATALIB_NO_FETCH`) | [`runtime_fetch.md`](runtime_fetch.md) |
 | A copy of a library is read: a backup, a cloud folder, a lost drive | whoever holds the copy | Nothing, for an ordinary library. An encrypted one (macOS, experimental) is an AES-256 disk image whose passphrase this Mac's Secure Enclave unseals only after Touch ID or the login password, or the recovery key the person kept. It guards nothing while the library is open | [`datalib/tauri/README.md`](../../datalib/tauri/README.md) §"An encrypted library" |
 | A workflow lets an outsider's text or code run with a token or secret in reach: a PR title or branch name expanded into a `run:` line, a `pull_request_target` or `workflow_run` trigger that checks out a PR, a cache a release reads, a token left in a checkout | a stranger who opens a PR or an issue, through a mistake a writer made | `//tools:zizmor_test`, in `//:lint`, runs zizmor offline in its auditor mode, its strictest, over every workflow, local action and `dependabot.yml` and fails on any finding, so no `${{ }}` is written into a `run:` line, whatever its value; a planted `${{ github.event.issue.title }}` in a `run:` line failed it (measured). It stops no writer who means harm, who can add `# zizmor: ignore[...]` or turn an audit off in the same PR, and `--offline` skips the audits that need GitHub's API (a pinned hash not on the action's repository, an action version with a known advisory) | `tools/lint_workflows.py` |
