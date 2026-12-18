@@ -136,7 +136,7 @@ async fn a_sync_with_nothing_new_changes_no_content() {
         "client.counts said nothing is newer, so no walk was needed to know"
     );
 
-    let reader = datalib_pin::open_reader(&store).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&store).await.unwrap();
     let changed = datalib_etl::doltlite_raw::content_tables_changed(&reader, &first, &second)
         .await
         .unwrap();

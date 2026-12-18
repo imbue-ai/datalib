@@ -996,7 +996,7 @@ pub async fn keywords_readable(db_path: &Path) -> Result<bool> {
     if !db_path.exists() {
         return Ok(false);
     }
-    let pool = datalib_etl::pin::open_reader(db_path)
+    let pool = datalib_etl::pin::open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open the grid index {}", db_path.display()))?;
     let checked = async {
@@ -1020,7 +1020,7 @@ pub async fn open_for_reading(db_path: &Path) -> Result<Option<SqlitePool>> {
     if !db_path.exists() {
         return Ok(None);
     }
-    let pool = datalib_etl::pin::open_reader(db_path)
+    let pool = datalib_etl::pin::open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open the grid index {}", db_path.display()))?;
     let checked = async {
@@ -1091,7 +1091,7 @@ async fn refill_of(db_path: &Path) -> Result<Refill> {
     if !db_path.exists() {
         return Ok(Refill::Nothing);
     }
-    let pool = datalib_etl::pin::open_reader(db_path)
+    let pool = datalib_etl::pin::open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open the grid index {}", db_path.display()))?;
     let meta = datalib_store_meta::read(&pool).await;
@@ -1145,7 +1145,7 @@ async fn empty_and_compact(db_path: &Path, parts: &[Part]) -> Result<()> {
 }
 
 async fn holds_any_table_of(db_path: &Path, parts: &[Part]) -> Result<bool> {
-    let pool = datalib_etl::pin::open_reader(db_path)
+    let pool = datalib_etl::pin::open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open the grid index {}", db_path.display()))?;
     let names: Result<Vec<String>, _> = sql!(

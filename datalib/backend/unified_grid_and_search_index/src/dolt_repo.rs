@@ -28,7 +28,7 @@ use crate::sort::{default_order, order_by, Sort, SortBy};
 use datalib_contact_schema::{ContactKind, NormalizedContact, Seen};
 use datalib_core::repo::RepoError;
 use datalib_handle::Handle;
-use datalib_pin::open_reader;
+use datalib_pin::open_reader_on_main;
 use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_schema::edges::EdgeRow;
@@ -676,7 +676,7 @@ impl DoltRepo {
             stale.pool.close().await;
         }
         if slot.is_none() {
-            let pool = open_reader(&self.db_path)
+            let pool = open_reader_on_main(&self.db_path)
                 .await
                 .map_err(|e| internal("open the grid index read-only", e))?;
             *slot = Some(Reader { pool, grid });

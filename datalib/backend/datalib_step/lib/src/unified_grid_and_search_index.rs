@@ -345,7 +345,7 @@ pub async fn version(data_root: &Path) -> Result<Option<String>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(&path).await?;
+    let pool = datalib_pin::open_reader_on_main(&path).await?;
     let grid = datalib_pin::generation(&pool).await;
     pool.close().await;
     let Some(grid) = grid? else {

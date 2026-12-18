@@ -340,7 +340,7 @@ seconds and logs a warning; a second *live* writer in the same process
 is refused after the wait.
 
 `datalib-file-inventory` takes the lock through `RawDb::open`;
-`datalib-dirtree-diff` only reads, through `datalib_pin::open_reader`.
+`datalib-dirtree-diff` only reads, through `datalib_pin::open_reader_on_main`.
 The `datalib-doltlite` shell takes no lock of ours, so run it
 `-readonly` against a store a sync may be writing. Doltlite's own
 `.<name>.doltlite_db-lock` is another file.

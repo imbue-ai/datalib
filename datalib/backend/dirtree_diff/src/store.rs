@@ -15,7 +15,7 @@ use datalib_sql::{sql, sql_id, Sql};
 /// A scan somebody else wrote: read-only, never created, one connection.
 /// The only way this tool touches a store it did not make.
 pub async fn open_reader(path: &Path) -> Result<SqlitePool> {
-    datalib_pin::open_reader(path)
+    datalib_pin::open_reader_on_main(path)
         .await
         .with_context(|| format!("open {} read-only", path.display()))
 }

@@ -2951,7 +2951,7 @@ async fn read_at_path(
     if !db_path.exists() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(db_path)
+    let pool = datalib_pin::open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open read-only {}", db_path.display()))?;
     let read = read(&pool).await;
