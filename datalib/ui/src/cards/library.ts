@@ -61,31 +61,23 @@ export type TreeNode = {
   /// besides itself. Drawn at the row's right edge.
   count?: number;
   hasChildren: boolean;
-  /// The document the place, or what a link of Home names, is, when it is
-  /// one: a Notion page, a contact group's card.
+  /// The document the place is, when it is one: a Notion page, a contact
+  /// group's card.
   doc?: string;
   /// A source's mark, by its icon name: what its chip leads with until the
   /// server says what the source is now.
   mark?: string;
-  /// The source whose data this node is, or a link names, by its group id:
-  /// the node is drawn as that group's chip.
+  /// The source whose data this node is, by its group id: the node is
+  /// drawn as that group's chip.
   source?: string;
   /// That group's node, as its chip names it.
   sourceNode?: string;
-  /// A folder or a link a person keeps under Home.
-  home?: boolean;
-  /// What a link names.
-  target?: string;
-  /// A link whose target the library no longer has.
-  gone?: boolean;
-  /// Seen through a link of Home, not where it lives.
-  viaLink?: true;
   /// A label a person made, which the Annotations applet places under its
   /// node: the label's uuid.
   annotationLabel?: string;
-  /// The group of the config this node is, or a link names, by its id.
+  /// The group of the config this node is, by its id.
   group?: string;
-  /// The step of the config this node is, or a link names, by its id.
+  /// The step of the config this node is, by its id.
   step?: string;
   /// Who a conversation with no name of its own is named after: its chip
   /// is titled by what each is called now.
@@ -102,7 +94,6 @@ export const ANNOTATIONS_NODE = writeApplet("datalib_annotations");
 /// draws it. What each level holds and its order are the route's
 /// (`library.rs` in the `unified_grid_and_search_index` applet).
 export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeNode {
-  const viaLink = parent !== null && (parent.target !== undefined || parent.viaLink === true);
   return {
     id: parent ? `${parent.id}>${c.name}` : c.name,
     name: c.name,
@@ -115,10 +106,6 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     ...(c.mark ? { mark: c.mark } : {}),
     ...(c.source ? { source: c.source } : {}),
     ...(c.source_node ? { sourceNode: c.source_node } : {}),
-    ...(c.home ? { home: true } : {}),
-    ...(c.target ? { target: c.target } : {}),
-    ...(c.gone ? { gone: true } : {}),
-    ...(viaLink ? { viaLink: true as const } : {}),
     ...(c.annotation_label ? { annotationLabel: parseNode(c.name) ?? "" } : {}),
     ...(c.group ? { group: c.group } : {}),
     ...(c.step ? { step: c.step } : {}),
@@ -150,57 +137,25 @@ export function isTreeName(name: string): boolean {
   return parseApplet(name) !== null || parseNode(name) !== null || parseContact(name) !== null;
 }
 
-/// Whether a link of Home may name `name`: a node of the tree, or a
+/// Whether `name` may be filed under a label: a node of the tree, or a
 /// handle, which lives nowhere in it.
 export function isLinkName(name: string): boolean {
   return isTreeName(name) || parseHandle(name) !== null;
 }
 
-/// Home, the person's own part of the tree: the folders they made and the
-/// links in them (datalib/backend/home/README.md).
-export const HOME = areaName("home");
-
-/// A folder or a link of Home where it lives, not as seen through a link
-/// to the folder it is in: what a person can rename, move and remove.
-export function isHomeEntry(n: TreeNode): boolean {
-  return n.home === true && n.viaLink !== true;
-}
-
-/// Home itself or one of its folders, where it lives: what takes new
-/// folders and links.
-export function isHomeFolder(n: TreeNode): boolean {
-  return n.name === HOME || (isHomeEntry(n) && n.target === undefined);
-}
-
-/// The uuid a folder or link of Home is kept by in its store.
-export function homeUuid(n: TreeNode): string | null {
-  return n.home ? parseNode(n.name) : null;
-}
-
-/// The `datalib:` name a link to `n` carries and a drag
-/// of it carries: its own, and for a link of Home what it names.
-export function nameOf(n: TreeNode): string {
-  return (n.home ? n.target : undefined) ?? n.name;
-}
-
-/// Whether names may be dropped on `n`: Home and its folders keep links to
-/// them, a label files them.
+/// Whether names may be dropped on `n`: a label files them.
 export function takesNames(n: TreeNode): boolean {
-  return isHomeFolder(n) || n.annotationLabel !== undefined;
+  return n.annotationLabel !== undefined;
 }
 
-/// What dropping things on a node does. On Home or a folder of it, its own
-/// folders and links move in and anything else gets a link there, called
-/// what it is called now. On a label, a label goes inside it, to the top on
-/// the app's own node, and anything else is filed under it.
+/// What dropping things on a label does: a label goes inside it, to the
+/// top on the app's own node, and anything else is filed under it.
 export type Drop =
-  | { op: "move"; uuid: string; parent: string | null }
-  | { op: "link"; target: string; name: string; parent: string | null }
   | { op: "nest"; label: string; parent: string | null }
   | { op: "file"; target: string; name: string; label: string };
 
-/// Null when they cannot land on `target`, and for a folder or a label
-/// dropped on itself.
+/// Null when they cannot land on `target`, and for a label dropped on
+/// itself.
 export function dropOn(target: TreeNode | null, dragged: TreeNode[]): Drop[] | null {
   if (!target || dragged.length === 0) return null;
   const label = target.annotationLabel;
@@ -212,19 +167,10 @@ export function dropOn(target: TreeNode | null, dragged: TreeNode[]): Drop[] | n
     }
     if (labels.length > 0) return null;
   }
-  if (!takesNames(target)) return null;
-  const parent = target.name === HOME ? null : homeUuid(target);
-  const drops: Drop[] = [];
-  for (const n of dragged) {
-    const uuid = label === undefined && isHomeEntry(n) ? homeUuid(n) : null;
-    if (uuid) {
-      if (uuid === parent) return null;
-      drops.push({ op: "move", uuid, parent });
-      continue;
-    }
-    drops.push(...dropNames(target, [{ target: nameOf(n), name: n.label }])!);
-  }
-  return drops;
+  return dropNames(
+    target,
+    dragged.map((n) => ({ target: n.name, name: n.label })),
+  );
 }
 
 /// The same for names from outside the tree.
@@ -233,10 +179,8 @@ export function dropNames(
   names: { target: string; name: string }[],
 ): Drop[] | null {
   const label = target.annotationLabel;
-  if (label !== undefined) return names.map((n) => ({ op: "file", ...n, label }));
-  if (!isHomeFolder(target)) return null;
-  const parent = target.name === HOME ? null : homeUuid(target);
-  return names.map((n) => ({ op: "link", ...n, parent }));
+  if (label === undefined) return null;
+  return names.map((n) => ({ op: "file", ...n, label }));
 }
 
 /// The cards the Manage entries show, by their name. Manage itself shows
@@ -253,9 +197,8 @@ const MANAGE_PANES: Record<string, string> = {
 
 /// The chip a node of the tree is drawn as: a group as its own and a step
 /// as its own (docs/dev/chips.md), a source's data as
-/// its group's, a place as its node's (§ "A node"), a link of Home as what
-/// it names'. Null for the rest, which draw as text: an area, an applet, a
-/// contact label, a folder of Home, a link to what is gone.
+/// its group's, a place as its node's (§ "A node"). Null for the rest,
+/// which draw as text: an area, an applet, a person's label.
 export type TreeChip =
   | { kind: "group" | "step"; uri: string; shown: string; mark: string | null }
   | {
@@ -268,15 +211,9 @@ export type TreeChip =
     };
 
 export function treeChip(node: TreeNode): TreeChip | null {
-  if (node.gone) return null;
   if (node.source !== undefined) {
     return node.sourceNode
       ? { kind: "group", uri: node.sourceNode, shown: node.label, mark: node.mark ?? null }
-      : null;
-  }
-  if (node.home) {
-    return node.target
-      ? chipOfName(node.target, node, node.label, null, "", node.doc ?? null)
       : null;
   }
   if (node.annotationLabel !== undefined) return null;
@@ -291,8 +228,8 @@ export function treeChip(node: TreeNode): TreeChip | null {
   );
 }
 
-/// The chip a name is drawn as, for a node or a link to one: a group's or
-/// a step's when the tree says the name is one.
+/// The chip a name is drawn as: a group's or a step's when the tree says
+/// the name is one.
 function chipOfName(
   name: string,
   entry: { group?: string; step?: string },
@@ -316,10 +253,8 @@ function chipOfName(
 /// (how it syncs), a step that card at its section, an applet its screen,
 /// a person's label what is filed under it, a Manage entry its table or
 /// file, a contact or a handle the person's page. Null for a node that
-/// only holds others: Bookmarks, Comparisons, Indexes, an applet with no
-/// screen, a folder of Bookmarks.
+/// only holds others: Comparisons, Indexes, an applet with no screen.
 export function paneSource(opts: Shown, showing: string | null = null): string | null {
-  if (opts.folder) return null;
   if (opts.annotationLabel !== undefined) return annotationsSource({ label: opts.annotationLabel });
   const name = opts.node;
   const placeName = opts.name ?? null;
@@ -420,15 +355,13 @@ export function withinOf(source: string): string | null {
 }
 
 /// What the pane beside the tree shows, by the node's name: what a node
-/// card takes, a folder of Home (which only holds what is under it), or a
-/// person's label (what is filed under it).
+/// card takes, or a person's label (what is filed under it).
 export type Shown = {
   node: string;
   name?: string | null;
   doc?: string | null;
   /// Where in `doc` the node is, when it is a part of it: a heading.
   section?: string;
-  folder?: true;
   annotationLabel?: string;
   /// The group or step of the config the node is, as the tree says.
   group?: string;
@@ -445,26 +378,14 @@ export function docOf(name: string, doc: string | undefined): Pick<Shown, "doc" 
   return own !== null && own !== doc ? { doc, section: own } : { doc };
 }
 
-/// What the pane shows for a node of the tree: a link shows what it
-/// names, a folder of Home nothing of its own.
+/// What the pane shows for a node of the tree.
 export function nodeOpts(node: TreeNode): Shown {
-  if (node.home && node.target === undefined) {
-    return { node: node.name, name: node.label, folder: true };
-  }
   const entry = {
     ...(node.group !== undefined ? { group: node.group } : {}),
     ...(node.step !== undefined ? { step: node.step } : {}),
     ...(node.source !== undefined ? { source: node.source } : {}),
     ...(node.hasChildren ? { hasChildren: true } : {}),
   };
-  if (node.home && node.target) {
-    return {
-      node: node.target,
-      name: node.label,
-      ...entry,
-      ...docOf(node.target, node.doc),
-    };
-  }
   if (node.annotationLabel !== undefined) {
     return { node: node.name, name: node.label, annotationLabel: node.annotationLabel };
   }
@@ -504,39 +425,24 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   return { node, name: typeof opts?.name === "string" ? opts.name : null, q };
 }
 
-/// What the tree's menu adds after a chip's own entries: a new folder in
-/// Home or one of its folders; renaming and removing a folder or a link
-/// where it lives; making, renaming and removing a label; and a link in
-/// Home to anything with a name.
+/// What the tree's menu adds after a chip's own entries: making, renaming
+/// and removing a label, and filing anything with a name under the
+/// bookmarks label.
 const TREE_ACTION = "tree:";
-const TREE_ACTIONS = [
-  "new-folder",
-  "rename",
-  "remove",
-  "add-to-home",
-  "new-label",
-  "rename-label",
-  "remove-label",
-] as const;
+const TREE_ACTIONS = ["bookmark", "new-label", "rename-label", "remove-label"] as const;
 export type TreeAction = (typeof TREE_ACTIONS)[number];
 
 export function treeMenu(node: TreeNode): MenuItem[] {
   const out: MenuItem[] = [];
   const item = (action: TreeAction, label: string, danger = false) =>
     out.push({ id: `${TREE_ACTION}${action}`, label, ...(danger ? { danger } : {}) });
-  if (isHomeFolder(node)) item("new-folder", "New folder…");
   if (node.name === ANNOTATIONS_NODE) item("new-label", "New label…");
   if (node.annotationLabel !== undefined) {
     item("new-label", "New label inside…");
     item("rename-label", "Rename…");
     item("remove-label", "Remove label…", true);
   }
-  if (isHomeEntry(node)) {
-    item("rename", "Rename…");
-    item("remove", node.target === undefined ? "Remove folder" : "Remove link", true);
-  } else if (node.name !== HOME) {
-    item("add-to-home", "Add to Bookmarks");
-  }
+  item("bookmark", "Add to Bookmarks");
   if (out.length) out[0] = { ...out[0], separator: true };
   return out;
 }

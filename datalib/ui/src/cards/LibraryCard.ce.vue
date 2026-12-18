@@ -1,9 +1,8 @@
 <script setup lang="ts">
 // `libraryTreeView()`: the library as VS Code's tree (`<vs-tree>`,
 // third-party/vscode-tree): Data and each source's places, Contacts,
-// Annotations and a person's labels, Bookmarks, the folders and links a
-// person keeps (made, renamed, moved and removed here, by the menu and by
-// dragging), and Manage, a level at a time, each level
+// Annotations and a person's labels (made, renamed, moved and removed
+// here, by the menu and by dragging), and Manage, a level at a time, each level
 // one answer of the tree route (`…/library/children`) and each node drawn
 // as its chip. It is the sidebar's: a node picked here opens its card in
 // the tab (`paneSource`: a search of a place and everything under it, a
@@ -37,21 +36,18 @@ import {
 } from "./chipActions";
 import type { MenuItem } from "@/grid/menu";
 import { fileUnder } from "./annotating";
-import { makeLabel, moveLabel, removeLabel, renameLabel } from "./annotations";
+import { file, makeLabel, moveLabel, removeLabel, renameLabel } from "./annotations";
 import { carriesNames, droppedNames } from "./nodeDrag";
 import { people } from "./contacts";
 import { entities, entryOf } from "./entities";
 import { treeChipCell } from "./nodeChip";
 import {
   FIRST_OPEN,
-  HOME,
   dropNames,
   dropOn,
   takesNames,
   treeActionOf,
   treeMenu,
-  nameOf,
-  homeUuid,
   isTreeName,
   nodeOpts,
   shownAt,
@@ -131,8 +127,8 @@ function save() {
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
 /// Opens what `opts` shows in the tab, a place searched for the words in the
-/// toolbar's box, run or not (`placeQuery`). A node that only holds others (a folder of
-/// Home, an area) opens nothing: what it holds is under it here.
+/// toolbar's box, run or not (`placeQuery`). A node that only holds others (an
+/// area) opens nothing: what it holds is under it here.
 function openNode(opts: Shown) {
   clearTimeout(selecting);
   const source = paneSource(opts, boxDraft.value);
@@ -154,7 +150,7 @@ type MenuAt = {
 };
 const menuAt = ref<MenuAt | null>(null);
 
-/// A chip's own menu, then what Home adds for the row's node.
+/// A chip's own menu, then what the tree adds for the row's node.
 function openMenu(el: HTMLElement | null, x: number, y: number, node: TreeNode | null = null) {
   const chip = el ? chipOf(el) : null;
   const home = node ? treeMenu(node) : [];
@@ -231,13 +227,12 @@ const stopReveal = props.ctx.bus.subscribe(TOPIC_LIBRARY_REVEAL, (payload) => {
   void locate((payload as LibraryRevealPayload).name);
 });
 
-// ---- Home ----
+// ---- Labels ----
 
-/// Reads Home again, and every open level under it, then opens `folder`
-/// if it holds anything. While Home is empty it does not open, so the top
-/// is read again instead. One read at a time: a change here and the live
-/// frame it causes each ask for one, and the tree takes one update of a
-/// level at a time.
+/// Reads the labels again, and every open level under them, then opens
+/// `label` if it holds any. One read at a time: a change here and the
+/// live frame it causes each ask for one, and the tree takes one update of
+/// a level at a time.
 let reading: Promise<void> = Promise.resolve();
 
 /// The row the tree holds for `name`, the first if it shows it twice.
@@ -245,71 +240,38 @@ function loadedNamed(name: string): TreeNode | undefined {
   for (const n of loaded.values()) if (n.name === name) return n;
   return undefined;
 }
-function refreshHome(folder: TreeNode | null = null): Promise<void> {
+function refreshLabels(label: TreeNode | null = null): Promise<void> {
   reading = reading.then(async () => {
-    const home = loadedNamed(HOME);
-    if (home?.hasChildren) await tree?.refresh(home);
-    else await tree?.refresh();
-    const open = folder && loaded.get(folder.id);
-    if (open?.hasChildren) await tree?.expand(open);
-    // The labels a person makes are curated too, in the Annotations app.
     const labels = loadedNamed(ANNOTATIONS_NODE);
     if (labels) await tree?.refresh(labels);
+    const open = label && loaded.get(label.id);
+    if (open?.hasChildren) await tree?.expand(open);
   });
-  return reading.catch((e) => console.warn("could not read Home again", e));
+  return reading.catch((e) => console.warn("could not read the labels again", e));
 }
 
-/// One change to Home, then Home read again, with the folder it changed
-/// open; a refusal says why.
-async function changeHome(what: string, run: () => Promise<unknown>, folder: TreeNode | null) {
+/// One change to the labels, then the labels read again, with the one it
+/// changed open; a refusal says why.
+async function changeLabels(what: string, run: () => Promise<unknown>, label: TreeNode | null) {
   try {
     await run();
   } catch (e) {
     pushToast(`Could not ${what}: ${(e as Error).message}`);
   }
-  await refreshHome(folder);
+  await refreshLabels(label);
 }
-
-const folderOf = (folder: TreeNode) => (folder.name === HOME ? null : homeUuid(folder));
 
 async function runAction(action: TreeAction, node: TreeNode) {
   switch (action) {
-    case "new-folder": {
-      const name = await askName("New folder");
-      if (name) {
-        await changeHome("make the folder", () => api.makeHomeFolder(folderOf(node), name), node);
-      }
-      return;
-    }
-    case "rename": {
-      const name = await askName("Rename", node.label);
-      if (name && name !== node.label) {
-        const uuid = homeUuid(node);
-        if (uuid) await changeHome("rename it", () => api.renameHomeEntry(uuid, name), null);
-      }
-      return;
-    }
-    case "remove": {
-      const holds = node.target === undefined && node.hasChildren;
-      const asked = `Remove the folder “${node.label}” and everything in it? What its links name stays where it is.`;
-      if (holds && !(await confirmAction(asked))) return;
-      const uuid = homeUuid(node);
-      if (!uuid) return;
-      await changeHome("remove it", () => api.removeHomeEntry(uuid), null);
-      return;
-    }
-    case "add-to-home": {
-      const target = nameOf(node);
-      if (target) {
-        const home = loadedNamed(HOME) ?? null;
-        await changeHome("add the link", () => api.makeHomeLink(null, target, node.label), home);
-      }
+    case "bookmark": {
+      const add = () => file([node.name], { role: "bookmarks" }, true, node.label);
+      await changeLabels("add the bookmark", add, null);
       return;
     }
     case "new-label": {
       const name = await askName("New label");
       const parent = node.annotationLabel ?? null;
-      if (name) await changeHome("make the label", () => makeLabel(name, parent), node);
+      if (name) await changeLabels("make the label", () => makeLabel(name, parent), node);
       return;
     }
     case "rename-label": {
@@ -317,7 +279,7 @@ async function runAction(action: TreeAction, node: TreeNode) {
       const name = await askName("Rename the label", was);
       const uuid = node.annotationLabel;
       if (uuid && name && name !== was) {
-        await changeHome("rename the label", () => renameLabel(uuid, name), null);
+        await changeLabels("rename the label", () => renameLabel(uuid, name), null);
       }
       return;
     }
@@ -325,13 +287,13 @@ async function runAction(action: TreeAction, node: TreeNode) {
       const uuid = node.annotationLabel;
       const asked = `Remove the label “${node.label}”? What is filed under it stays in your library.`;
       if (!uuid || !(await confirmAction(asked))) return;
-      await changeHome("remove the label", () => removeLabel(uuid), null);
+      await changeLabels("remove the label", () => removeLabel(uuid), null);
       return;
     }
   }
 }
 
-const onlyMoves = (drops: Drop[]) => drops.every((d) => d.op === "move" || d.op === "nest");
+const onlyMoves = (drops: Drop[]) => drops.every((d) => d.op === "nest");
 
 async function applyDrops(target: TreeNode, drops: Drop[]) {
   const files = drops.flatMap((d) => (d.op === "file" ? [d] : []));
@@ -343,14 +305,9 @@ async function applyDrops(target: TreeNode, drops: Drop[]) {
     );
   }
   const run = async () => {
-    for (const d of drops) {
-      if (d.op === "move") await api.moveHomeEntry(d.uuid, d.parent);
-      else if (d.op === "nest") await moveLabel(d.label, d.parent);
-      else if (d.op === "link") await api.makeHomeLink(d.parent, d.target, d.name);
-    }
+    for (const d of drops) if (d.op === "nest") await moveLabel(d.label, d.parent);
   };
-  const what = onlyMoves(drops) ? "move it" : drops.length === 1 ? "add the link" : "add the links";
-  await changeHome(what, run, target);
+  await changeLabels("move it", run, target);
 }
 
 /// What a name dropped from elsewhere is called now: a group's or a
@@ -380,12 +337,10 @@ async function calledNow(target: string): Promise<string> {
   }
 }
 
-/// Dragging a row of the tree, or rows and chips from elsewhere: onto Home
-/// or a folder of it, its own folders and links move in and anything else
-/// gets a link; onto a label, a label goes inside it and anything else is
-/// filed under it.
+/// Dragging a row of the tree, or rows and chips from elsewhere, onto a
+/// label: a label goes inside it and anything else is filed under it.
 const dragAndDrop = {
-  uri: (n: VsTreeNode) => nameOf(n as TreeNode),
+  uri: (n: VsTreeNode) => (n as TreeNode).name,
   over(target: VsTreeNode | null, nodes: VsTreeNode[] | null, event: DragEvent) {
     if (!target) return null;
     const onto = target as TreeNode;
@@ -446,13 +401,11 @@ onMounted(async () => {
       "places in it — accounts, labels, workspaces, channels, folders, " +
       "chats, pages and the headings in them — a level at a time. " +
       "<b>Contacts</b> is the people you keep. " +
-      "<b>Bookmarks</b> is yours: right-click it for a new folder, and drag anything " +
-      "with a name — a source, a step, a place, a chip from a document — onto " +
-      "it or a folder in it to keep a link there. Dragging your own folders " +
-      "and links moves them; removing one never touches what a link names. " +
-      "Your <b>labels</b> are under <b>Annotations</b>: drag results, " +
-      "chips or places onto a label to file them under it, several at once too, " +
-      "and right-click one to rename it or make another inside it. " +
+      "Your <b>labels</b> are under <b>Annotations</b>: drag anything with a " +
+      "name — results, a source, a step, a place, a chip from a document — onto " +
+      "a label to file it there, several at once too, and right-click a label " +
+      "to rename it or make another inside it. Dragging a label onto another " +
+      "puts it inside; removing one never touches what was filed under it. " +
       "<b>Manage</b> holds the Sources table, the comparisons, the indexes, " +
       "the applets, the packages and config.toml.</p>" +
       "<p>The arrow beside a row shows what is under it. " +
@@ -462,8 +415,9 @@ onMounted(async () => {
       "its documents the same way; under <b>Manage › Sources</b> it shows how " +
       "it syncs, and a step its part of that. A right-click shows what else " +
       "you can do with it.</p>" +
-      "<p>☆ in a pane adds a link to what it shows to <b>Bookmarks</b>, " +
-      "where you can rename, move or remove it like any other link.</p>",
+      "<p>☆ in a pane files what it shows under the label <b>Bookmarks</b>, " +
+      "and ★ takes it out again. Labels you make inside <b>Bookmarks</b> " +
+      "sort what you keep there.</p>",
   );
   try {
     await import("vs-tree");
@@ -534,7 +488,7 @@ onMounted(() => {
     {
       root: (e) => {
         if (e.kind === "index_changed" || e.kind === "config_changed") refreshOnFrame();
-        else if (changed(e, "curated")) void refreshHome();
+        else if (changed(e, "curated")) void refreshLabels();
       },
       resync: refreshOnFrame,
     },
@@ -550,8 +504,6 @@ onBeforeUnmount(() => {
   stopLive?.();
 });
 
-/// What a row draws: its chip, a link's with a mark saying it is one; a
-/// link to what is gone as its last name, greyed; the rest as text.
 const SVG = "http://www.w3.org/2000/svg";
 function labelIcon(): Node {
   const svg = document.createElementNS(SVG, "svg");
@@ -564,22 +516,12 @@ function labelIcon(): Node {
   return svg;
 }
 
+/// What a row draws: a label with a tag, anything else as its chip, or as
+/// text when it has none.
 function rowLabel(node: TreeNode): (Node | string)[] {
-  const c = treeChipCell(treeChip(node));
-  const mark = (text: string, cls: string, title: string) => {
-    const span = document.createElement("span");
-    span.className = cls;
-    span.textContent = text;
-    span.title = title;
-    return span;
-  };
-  if (node.gone) {
-    return [mark(node.label, "lib-gone", `Gone: this library no longer has ${node.target}`)];
-  }
   if (node.annotationLabel !== undefined) return [labelIcon(), node.label];
-  if (!c) return [node.label];
-  if (node.target === undefined) return [c];
-  return [c, mark("↪", "lib-link", "A link: what it names lives elsewhere")];
+  const c = treeChipCell(treeChip(node));
+  return [c ?? node.label];
 }
 
 // A chip in a row is never wider than the row's label leaves it, and the
@@ -588,8 +530,7 @@ const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; mi
 .label > .chip { max-width: 100%; }
 .label > .chip:hover { outline: none; }
 .lib-label-icon { flex: none; width: 14px; height: 14px; fill: currentColor; opacity: .7; }
-.lib-gone { opacity: .5; font-style: italic; }
-.lib-link { opacity: .6; font-size: 11px; }`;
+`;
 </script>
 
 <template>

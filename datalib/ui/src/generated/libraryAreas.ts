@@ -6,7 +6,6 @@
 export const LIBRARY_AREAS = {
   "sources": "datalib:node/00000000-0000-81db-a20e-8812f4f04165",
   "applets": "datalib:node/00000000-0000-844b-afde-172c1da73113",
-  "home": "datalib:node/00000000-0000-8d10-8fad-bc83b65724c2",
   "manage": "datalib:node/00000000-0000-8046-8ab0-c5a53bf5c7e2",
   "manage/sources": "datalib:node/00000000-0000-8c04-acc1-f902c45270fc",
   "manage/comparisons": "datalib:node/00000000-0000-8ee8-9712-b65de489b6ba",

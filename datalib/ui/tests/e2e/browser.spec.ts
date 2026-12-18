@@ -58,7 +58,6 @@ test("a new window is one tab on the Dashboard, beside the Library tree", async 
   const top = page.locator("vs-tree .monaco-list-row[aria-level='1'] .label");
   await expect(top.first()).toHaveText("Data");
   await expect(top.last()).toHaveText("Manage");
-  await expect(treeRow(page, 1, "Bookmarks")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open Sources" })).toBeVisible();
   await expect(backButton(page)).toBeDisabled();
 });
@@ -231,27 +230,15 @@ test("a result opened beside a list is where the list's next picks go", async ({
   await expect(results(page).filter({ hasText: "Shields up." })).toHaveCount(1);
 });
 
-/// ☆ links the node a pane shows directly under Bookmarks; the link opens
-/// the place, and ★ there takes the link away.
-test("☆ links what a pane shows under Bookmarks, and ★ takes it away", async ({ page }) => {
+/// Bookmarks are filings in the Annotations app's store, which this
+/// library does not run: ☆ is off and says why. On a library that runs it,
+/// bulk-select.spec.ts.
+test("☆ is off, saying why, on a library without the Annotations app", async ({ page }) => {
   await page.goto("/");
   await openBridge(page);
-  await page.getByRole("button", { name: "Add to Bookmarks" }).click();
-  await expect(page.getByRole("button", { name: "Remove from Bookmarks" })).toBeVisible();
-
-  // Data closed, so Bookmarks is in the tree's view.
-  await setTreeOpen(treeRow(page, 1, "Data"), false);
-  await setTreeOpen(treeRow(page, 1, "Bookmarks"), true);
-  const link = treeRow(page, 2, "bridge");
-  await expect(link).toBeVisible();
-
-  await treeRow(page, 1, "Data").click();
-  await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
-  await link.click();
-  await expect(shownName(page)).toHaveText("bridge");
-  await page.getByRole("button", { name: "Remove from Bookmarks" }).click();
-  await expect(page.getByRole("button", { name: "Add to Bookmarks" })).toBeVisible();
-  await expect(link).toHaveCount(0);
+  const star = page.getByRole("button", { name: /does not run the Annotations app/ });
+  await expect(star).toBeVisible();
+  await expect(star).toBeDisabled();
 });
 
 test("the tabs are kept in the library across a reload", async ({ page }) => {

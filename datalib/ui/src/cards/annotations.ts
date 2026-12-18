@@ -15,7 +15,7 @@ export const ANNOTATIONS_ID = "datalib_annotations";
 export const MARK = "✊";
 
 export type AnnotationKind = "filing" | "rating" | "pick" | "comment";
-export type Role = "real" | "muted";
+export type Role = "real" | "muted" | "bookmarks";
 
 export type Label = {
   label_uuid: string;

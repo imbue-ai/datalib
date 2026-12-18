@@ -146,7 +146,6 @@ describe("which rows of the tree have views", () => {
   it("is none with one card of its own", () => {
     expect(viewedOf(row({ group: "slack" }))).toBeNull();
     expect(viewedOf(row({ step: "slack/ingest" }))).toBeNull();
-    expect(viewedOf(row({ home: true }))).toBeNull();
     expect(viewedOf(row({ annotation_label: true }))).toBeNull();
     expect(viewedOf(row({ name: "datalib:applet/datalib_contacts" }))).toBeNull();
     expect(viewedOf(row({ name: LIBRARY_AREAS["manage/packages"] }))).toBeNull();

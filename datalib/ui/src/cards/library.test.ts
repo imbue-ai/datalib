@@ -17,12 +17,10 @@ import {
 import { SOURCES_CARD } from "./sourcesAsk";
 import {
   CONTACTS_APPLET,
-  HOME,
   dropNames,
   dropOn,
   nodeCardName,
   isTreeName,
-  nameOf,
   nodeCardProps,
   nodeOpts,
   paneSource,
@@ -68,12 +66,6 @@ const data = treeNode(
   }),
 );
 const manage = treeNode(child({ name: LIBRARY_AREAS.manage, label: "Manage", has_children: true }));
-const home = treeNode(child({ name: HOME, label: "Bookmarks", has_children: true }));
-const folder = treeNode(child({ name: node(FOLDER), label: "Away missions", home: true }), home);
-const link = treeNode(
-  child({ name: node(LINK), label: "#bridge", home: true, target: node(PLACE) }),
-  folder,
-);
 const contacts = treeNode(child({ name: CONTACTS_APPLET, label: "Contacts", has_children: true }));
 const CONTACT = "4b1d0000-0000-4000-8000-000000000005";
 const contact = `datalib:contact/${CONTACT}`;
@@ -91,13 +83,9 @@ describe("treeNode", () => {
    *  path is, so one node shown in two places is two rows. */
   it("ids a row by the names down to it", () => {
     expect(place.id).toBe(node(PLACE));
-    expect(folder.id).toBe(`${HOME}>${node(FOLDER)}`);
-    expect(link.id).toBe(`${HOME}>${node(FOLDER)}>${node(LINK)}`);
-    const under = treeNode(child({ name: node(PLACE), label: "#bridge" }), link);
-    expect(under.id).toBe(`${link.id}>${node(PLACE)}`);
-    expect(under.viaLink).toBe(true);
-    expect(treeNode(child({ name: "x", label: "x" }), under).viaLink).toBe(true);
-    expect(folder.viaLink).toBeUndefined();
+    expect(label.id).toBe(`${ANNOTATIONS}>${node(FOLDER)}`);
+    const inside = treeNode(child({ name: node(LINK), label: "Alpha shift" }), label);
+    expect(inside.id).toBe(`${ANNOTATIONS}>${node(FOLDER)}>${node(LINK)}`);
   });
 
   it("carries what the route gave, and nothing it left out", () => {
@@ -138,37 +126,15 @@ describe("treeChip", () => {
       doc: null,
       people: [],
     });
-    for (const text of [manage, home, contacts, label, folder]) {
+    for (const text of [manage, contacts, label]) {
       expect(treeChip(text), text.label).toBeNull();
     }
   });
 
   /** A source's data is its group's chip, so it shows the group's status
-   *  and menu; a link to it is too. */
+   *  and menu. */
   it("draws a source's data as its group", () => {
-    const group = { kind: "group", uri: GROUP, shown: "Slack" };
-    expect(treeChip(data)).toEqual({ ...group, mark: "slack" });
-    const toData = {
-      ...link,
-      target: node(DATA),
-      label: "Slack",
-      source: "slack",
-      sourceNode: GROUP,
-    };
-    expect(treeChip(toData)).toEqual({ ...group, mark: null });
-    expect(treeChip({ ...toData, gone: true })).toBeNull();
-  });
-
-  /** A link draws the chip of what it names; a gone one draws as text. */
-  it("draws a link as what it names", () => {
-    expect(treeChip(link)).toMatchObject({ kind: "node", id: PLACE, name: "#bridge", doc: null });
-    expect(treeChip({ ...link, doc: PLACE })).toMatchObject({ kind: "node", doc: PLACE });
-    expect(treeChip({ ...link, target: GROUP, group: "slack" })).toMatchObject({
-      kind: "group",
-      uri: GROUP,
-    });
-    expect(treeChip({ ...link, target: LIBRARY_AREAS.manage })).toBeNull();
-    expect(treeChip({ ...link, gone: true })).toBeNull();
+    expect(treeChip(data)).toEqual({ kind: "group", uri: GROUP, shown: "Slack", mark: "slack" });
   });
 });
 
@@ -195,7 +161,6 @@ describe("what a node shows beside the tree", () => {
       q: `under:${DATA} is:document`,
     });
     expect(opens(data)).toBe(slack);
-    expect(opens({ ...link, target: node(DATA), source: "slack", label: "Slack" })).toBe(slack);
     expect(opens(source)).toBe(sourceSource({ group: "slack" }));
     expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest" }));
   });
@@ -218,7 +183,7 @@ describe("what a node shows beside the tree", () => {
     expect(at("manage/sources")).toBe(SOURCES_CARD);
     expect(at("manage/packages")).toBe("packagesView()");
     expect(at("manage/config")).toBe("configView()");
-    for (const key of ["applets", "home", "manage/comparisons"] as const) {
+    for (const key of ["applets", "manage/comparisons"] as const) {
       expect(at(key), key).toBeNull();
     }
   });
@@ -241,25 +206,13 @@ describe("what a node shows beside the tree", () => {
     expect(opens(label)).toBe(annotationsSource({ label: FOLDER }));
   });
 
-  it("shows a link as what it names, a folder as nothing", () => {
-    expect(nodeOpts(link)).toEqual({ node: node(PLACE), name: "#bridge" });
-    expect(nodeOpts({ ...link, doc: PLACE })).toEqual({
-      node: node(PLACE),
-      name: "#bridge",
-      doc: PLACE,
-    });
-    expect(nodeOpts(folder)).toMatchObject({ folder: true });
-    expect(opens(folder)).toBeNull();
-  });
-
-  /** A contact and a handle are no rows of the tree: a link of Home names
-   *  one, or the path route names a contact to show in the contacts app. */
+  /** A contact and a handle are no rows of the tree: a filing names one,
+   *  or the path route names a contact to show in the contacts app. */
   it("shows a contact or a handle as the person's page", () => {
     expect(paneSource({ node: contact })).toBe(personSource(contactSubject(CONTACT)));
     expect(paneSource({ node: "mailto:riker@enterprise.org" })).toBe(
       personSource("email:riker@enterprise.org"),
     );
-    expect(opens({ ...link, target: contact })).toBe(personSource(contactSubject(CONTACT)));
   });
 
   /** What the path route says to show where the tree stops: a thread as
@@ -331,46 +284,6 @@ describe("a node card's arguments", () => {
   });
 });
 
-describe("Home", () => {
-  /** A drop on Home or a folder of it moves Home's own entries in and
-   *  links anything else; nothing else takes a drop. */
-  it("moves Home's own and links the rest", () => {
-    expect(dropOn(home, [folder, link])).toEqual([
-      { op: "move", uuid: FOLDER, parent: null },
-      { op: "move", uuid: LINK, parent: null },
-    ]);
-    expect(dropOn(folder, [source, step])).toEqual([
-      { op: "link", target: GROUP, name: "Slack", parent: FOLDER },
-      { op: "link", target: STEP, name: "ingest", parent: FOLDER },
-    ]);
-    expect(dropOn(folder, [folder])).toBeNull();
-    expect(dropOn(link, [source])).toBeNull();
-    expect(dropOn(source, [folder])).toBeNull();
-    expect(dropOn(home, [manage])).toEqual([
-      { op: "link", target: LIBRARY_AREAS.manage, name: "Manage", parent: null },
-    ]);
-    const seen = treeNode(child({ name: node(FOLDER), label: "x", home: true }), link);
-    expect(dropOn(seen, [source]), "a folder seen through a link").toBeNull();
-  });
-
-  it("names what a link points at, and reads one a drag carried", () => {
-    expect(nameOf(source)).toBe(GROUP);
-    expect(nameOf(link)).toBe(node(PLACE));
-    expect(nameOf(folder)).toBe(node(FOLDER));
-  });
-
-  it("adds Home's entries to a row's menu", () => {
-    const ids = (n: typeof home) => treeMenu(n).map((e) => treeActionOf(e.id));
-    expect(ids(home), "a folder opens nothing").toEqual(["new-folder"]);
-    expect(ids(folder)).toEqual(["new-folder", "rename", "remove"]);
-    expect(ids(link)).toEqual(["rename", "remove"]);
-    expect(ids(source)).toEqual(["add-to-home"]);
-    expect(ids(step)).toEqual(["add-to-home"]);
-    expect(ids(manage)).toEqual(["add-to-home"]);
-    expect(treeActionOf("open")).toBeNull();
-  });
-});
-
 describe("a label", () => {
   const labelAt = (uuid: string, name: string) =>
     treeNode(child({ name: node(uuid), label: name, annotation_label: true }), annotations);
@@ -380,10 +293,11 @@ describe("a label", () => {
 
   /** A label took no drop at all. */
   it("files what is dropped on it, by its name", () => {
-    expect(dropOn(crew, [page, link])).toEqual([
+    expect(dropOn(crew, [page, source])).toEqual([
       { op: "file", target: node(PLACE), name: "Warp core log", label: FOLDER },
-      { op: "file", target: node(PLACE), name: link.label, label: FOLDER },
+      { op: "file", target: GROUP, name: "Slack", label: FOLDER },
     ]);
+    expect(dropOn(source, [page]), "only a label takes a drop").toBeNull();
     const names = [{ target: "mailto:riker@enterprise.org", name: "Riker" }];
     expect(dropNames(crew, names)).toEqual([{ op: "file", ...names[0], label: FOLDER }]);
     expect(dropNames(annotations, names), "the app itself files nothing").toBeNull();
@@ -398,8 +312,11 @@ describe("a label", () => {
 
   it("is made, renamed and removed from the tree", () => {
     const ids = (n: typeof crew) => treeMenu(n).map((e) => treeActionOf(e.id));
-    expect(ids(crew)).toEqual(["new-label", "rename-label", "remove-label", "add-to-home"]);
-    expect(ids(annotations)).toEqual(["new-label", "add-to-home"]);
+    expect(ids(crew)).toEqual(["new-label", "rename-label", "remove-label", "bookmark"]);
+    expect(ids(annotations)).toEqual(["new-label", "bookmark"]);
+    expect(ids(source)).toEqual(["bookmark"]);
+    expect(ids(manage)).toEqual(["bookmark"]);
+    expect(treeActionOf("open")).toBeNull();
     expect(crew.label, "its name alone: the row draws a tag beside it").toBe("Bridge crew");
   });
 });

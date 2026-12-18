@@ -15,12 +15,11 @@ import {
 } from "./grid-helpers";
 
 // The Library tree down the sidebar on the TNG root (cards/LibraryCard.ce.vue):
-// Datalib's areas and Home, each source's places under Data and its
+// Datalib's areas, each source's places under Data and its
 // steps under Manage › Sources, a level at a time, each drawn as its chip,
 // and the node picked there opened in the tab: a place as a node card (the
 // search list held to it) in the list column, a source as its card, a
-// Manage entry as its table or file. Home takes the folders and links a
-// person makes. What is open survives a reload.
+// Manage entry as its table or file. What is open survives a reload.
 
 const treeRow = (page: Page, text: string) =>
   page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
@@ -389,13 +388,11 @@ test("a place's chip opens its own card", async ({ page }) => {
   await expect(tabLabels(page)).toHaveCount(1);
 });
 
-/// The top is Datalib's areas and Bookmarks, Data open the first time; a
+/// The top is Datalib's areas, Data open the first time; a
 /// source's data holds its places alone, and its group under Manage ›
 /// Sources its steps; Manage holds the Sources table and config.toml, each
 /// opened in the tab when picked.
-test("the top ends in Bookmarks and Manage, and Manage shows the Sources table", async ({
-  page,
-}) => {
+test("the top ends in Manage, and Manage shows the Sources table", async ({ page }) => {
   await openLibrary(page);
   // Data opens with every source under it, which can push the rows below
   // it out of the tree's view, and a row out of view is not drawn: close
@@ -408,8 +405,9 @@ test("the top ends in Bookmarks and Manage, and Manage shows the Sources table",
   // is the applet's own test (`serve_tests.rs`).
   const labels = await top.locator(".label").allTextContents();
   expect(labels[0]).toBe("Data");
-  expect(labels.slice(-2)).toEqual(["Bookmarks", "Manage"]);
+  expect(labels.at(-1)).toBe("Manage");
   expect(labels).not.toContain("Applets");
+  expect(labels).not.toContain("Bookmarks");
   await expect(data.locator(".count")).toHaveText(/^[\d,]+$/);
   await setTreeOpen(data, true);
 
@@ -480,63 +478,8 @@ test("each area counts the rows below it", async ({ page }) => {
   }
 });
 
-/// A folder made in Bookmarks holds links: a source's data linked from its
-/// menu, then dragged into the folder, draws as the source's chip and opens
-/// onto the source's places; renaming and removing the folder leave the
-/// source where it was (docs/dev/plans/library_tree.md §3).
-test("Bookmarks keeps the folders and links a person makes", async ({ page }) => {
-  // Other tests share the library: this one's folder is its own.
-  const name = `Away team ${test.info().parallelIndex}-${Date.now()}`;
-  page.on("dialog", (d) => void d.accept());
-  const menuEntry = (label: string) =>
-    chipMenu(page).locator(".chip-menu-item", { hasText: label });
-  await openLibrary(page);
-  await setTreeOpen(rowAt(page, 1, "Data"), false);
-
-  await rowAt(page, 1, "Bookmarks").click({ button: "right" });
-  await menuEntry("New folder…").click();
-  await page.locator(".name-ask input").fill(name);
-  await page.keyboard.press("Enter");
-  const folder = rowAt(page, 2, name);
-  await expect(folder, "the folder it was made in opens").toBeVisible();
-
-  await setTreeOpen(rowAt(page, 1, "Data"), true);
-  await rowAt(page, 2, "slack").click({ button: "right" });
-  await menuEntry("Add to Bookmarks").click();
-  await setTreeOpen(rowAt(page, 1, "Data"), false);
-  const link = rowAt(page, 2, "slack");
-  await expect(link.locator(entryChip("slack"))).toBeVisible();
-  await expect(link.locator(".lib-link")).toBeVisible();
-
-  await link.dragTo(folder);
-  // The folder a drop lands in opens.
-  await expect(rowAt(page, 2, "slack")).toHaveCount(0);
-  const moved = rowAt(page, 3, "slack");
-  await expect(moved.locator(entryChip("slack"))).toBeVisible();
-  await moved.click();
-  await setTreeOpen(moved, true);
-  await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(cardOf(page, '"name":"slack","q":"under:')).toBeVisible();
-
-  await page.reload();
-  await expect(rowAt(page, 3, "slack")).toBeVisible();
-
-  await folder.click({ button: "right" });
-  await menuEntry("Rename…").click();
-  await page.locator(".name-ask input").fill(`${name} (renamed)`);
-  await page.keyboard.press("Enter");
-  const renamed = rowAt(page, 2, `${name} (renamed)`);
-  await expect(renamed).toBeVisible();
-  await renamed.click({ button: "right" });
-  await menuEntry("Remove folder").click();
-  await expect(renamed).toHaveCount(0);
-  await setTreeOpen(rowAt(page, 1, "Data"), true);
-  await expect(rowAt(page, 2, "slack")).toBeVisible();
-});
-
-/// "Show in canonical location" shows a thing where it lives: from a link
-/// under Bookmarks, the place it names, opened down to and selected; from a
-/// chip anywhere else, the same, in the sidebar's tree.
+/// "Show in canonical location" shows a thing where it lives, opened down
+/// to and selected in the sidebar's tree.
 test("Show in canonical location opens the tree down to where a thing lives", async ({ page }) => {
   const located = (level: number, name: string) =>
     rowAt(page, level, name).and(page.locator(".monaco-list-row.selected"));
@@ -546,28 +489,9 @@ test("Show in canonical location opens the tree down to where a thing lives", as
       .locator(".chip-menu-item", { hasText: "Show in canonical location" })
       .click();
   };
-  const setOpen = setTreeOpen;
-  const entry = (label: string) => chipMenu(page).locator(".chip-menu-item", { hasText: label });
   await openLibrary(page);
-  await setOpen(rowAt(page, 1, "Data"), true);
-  await setOpen(rowAt(page, 2, "slack"), true);
-  await setOpen(rowAt(page, 3, "USS Enterprise NCC-1701-D"), true);
-  await rowAt(page, 4, "ten-forward").locator("a.chip[data-node]").click({ button: "right" });
-  await entry("Add to Bookmarks").click();
-  await setOpen(rowAt(page, 1, "Data"), false);
-  // Bookmarks opens by itself on what was added to it.
-  const link = rowAt(page, 2, "ten-forward");
-  await expect(rowAt(page, 1, "Bookmarks")).toHaveAttribute("aria-expanded", "true");
-  await expect(link).toBeVisible();
-  await locate(link.locator("a.chip[data-node]"));
-  await expect(located(4, "ten-forward")).toBeVisible();
-  await expect(shownName(page)).toHaveText("ten-forward");
-  await setOpen(rowAt(page, 1, "Data"), false);
-  await link.click({ button: "right" });
-  await entry("Remove link").click();
-  await expect(link).toHaveCount(0);
 
-  // From a chip elsewhere: the Dashboard's. No tab is added.
+  // From the Dashboard's chip. No tab is added.
   await rowAt(page, 1, "Data").click();
   await locate(page.locator(`section[aria-label="Sources"] ${entryChip("slack")}`));
   // A source's chip names its group, which lives under Manage › Sources.

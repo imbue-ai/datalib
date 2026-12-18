@@ -98,7 +98,7 @@ const OTHER_AREAS: ReadonlySet<string> = new Set(
 /// The node as its views need it, or null for one with the one card it
 /// opens as: a contact, a label, an applet, a step, an area but Data.
 export function viewedOf(n: LibraryChild): ViewedNode | null {
-  if (parseNode(n.name) === null || n.group || n.step || n.home || n.annotation_label) return null;
+  if (parseNode(n.name) === null || n.group || n.step || n.annotation_label) return null;
   if (OTHER_AREAS.has(n.name)) return null;
   return {
     node: n.name,
