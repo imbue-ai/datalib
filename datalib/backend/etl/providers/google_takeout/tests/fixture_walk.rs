@@ -699,9 +699,8 @@ async fn a_walk_error_deletes_nothing() {
     assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 }
 
-/// Every kind of file no feed reads is one row, named by its shape: a
-/// warning where nothing reads it, a note where it is left out on
-/// purpose or its feed is off. A file a feed reads makes none.
+/// Every kind of file nothing reads is one warning, named by its shape.
+/// One left out on purpose, as the book's PDF is, makes none.
 #[tokio::test(flavor = "multi_thread")]
 async fn unread_files_are_rows_by_shape() {
     let e = Export::new();
@@ -721,23 +720,20 @@ async fn unread_files_are_rows_by_shape() {
         rows,
         [
             (
-                "info",
-                "Chrome/History.json: 1 file (27 bytes) left out on purpose: browser history, bookmarks, settings and autofill"
+                "warning",
+                "Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"
             ),
-            ("warning", "Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"),
             (
                 "warning",
                 "Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"
             ),
             (
-                "info",
-                "Google Play Books/<name>/<name>.pdf: 1 file (18 bytes) left out on purpose: the books themselves"
+                "warning",
+                "Keep/<name>.json: 1 file (419 bytes) that no feed reads"
             ),
-            ("warning", "Keep/<name>.json: 1 file (419 bytes) that no feed reads"),
-            ("warning", "Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"),
             (
-                "info",
-                "archive_browser.html: 1 file (757 bytes) left out on purpose: Takeout's own index of the export"
+                "warning",
+                "Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"
             ),
         ]
     );
@@ -2390,9 +2386,9 @@ async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
             ),
             (
                 test_sql!(
-                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                    "INSERT INTO problems (problem_uuid, source_id, severity, \
                      reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
-                     VALUES ('p1', 'gt', 'ingest', 'warning', 'skipped', 'not_found', 'record', \
+                     VALUES ('p1', 'gt', 'warning', 'not_found', 'entity', \
                      'chat_attachments:G/M1#bridge.png', 'bridge.png', '2026', '2026')"
                 ),
                 vec![],

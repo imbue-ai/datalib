@@ -35,6 +35,19 @@ pub struct TermsKey {
     /// What a person said in the Annotations app that it finds too, beside
     /// what the sources said.
     pub said: Option<Said>,
+    pub handed: Handed,
+}
+
+/// When a document's term answers for the nodes in it, in a search with
+/// words (`docs/dev/search.md` §"What a node is handed").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handed {
+    Never,
+    /// For those with no term of the key's own: a heading is by its page's
+    /// author, and a comment by whoever made it.
+    WhereUnsaid,
+    /// For every one: who is in a chat is there for each message.
+    Always,
 }
 
 /// A kind of annotation a person makes, as a key finds it: the label a
@@ -95,6 +108,7 @@ const fn person(kinds: Kinds) -> TermsKey {
         cells: Cells::AsTerm,
         counts: None,
         said: None,
+        handed: Handed::Never,
     }
 }
 
@@ -105,17 +119,24 @@ const fn plain(kind: &'static [Kind]) -> TermsKey {
         cells: Cells::AsTerm,
         counts: None,
         said: None,
+        handed: Handed::Never,
     }
 }
 
 /// `from:` reads both the name an author was shown under and the handle.
-pub static FROM: TermsKey = person(Kinds::These(&[Kind::From, Kind::Author]));
+pub static FROM: TermsKey = TermsKey {
+    handed: Handed::WhereUnsaid,
+    ..person(Kinds::These(&[Kind::From, Kind::Author]))
+};
 pub static TO: TermsKey = person(Kinds::These(&[Kind::To]));
 pub static CC: TermsKey = person(Kinds::These(&[Kind::Cc]));
 pub static BCC: TermsKey = person(Kinds::These(&[Kind::Bcc]));
 pub static RECIPIENT: TermsKey = person(Kinds::These(&[Kind::To, Kind::Cc, Kind::Bcc]));
 pub static MENTION: TermsKey = person(Kinds::These(&[Kind::Mention]));
-pub static WITH: TermsKey = person(Kinds::AnyPerson);
+pub static WITH: TermsKey = TermsKey {
+    handed: Handed::Always,
+    ..person(Kinds::AnyPerson)
+};
 pub static LABEL: TermsKey = TermsKey {
     said: Some(Said::Label),
     ..plain(&[Kind::Label])
@@ -134,9 +155,7 @@ pub static BBOX: TermsKey = TermsKey {
     ..plain(&[])
 };
 pub static KEYWORD: TermsKey = plain(&[Kind::Keyword]);
-/// A face is not a handle: `pictured:` matches it by name, and so does
-/// `with:`, which reads every person kind.
-pub static PICTURED: TermsKey = plain(&[Kind::Pictured]);
+pub static PICTURED: TermsKey = person(Kinds::These(&[Kind::Pictured]));
 pub static RATING: TermsKey = TermsKey {
     counts: Some((1, 5)),
     said: Some(Said::Rating),

@@ -6,7 +6,7 @@
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_changes_scan;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
@@ -52,6 +52,7 @@ pub async fn ingest(
                 if cells.len() < 3 {
                     skipped.push(SkippedRecord {
                         entry: line.to_string(),
+                        severity: Severity::Error,
                         problem: Problem::record(
                             Reason::Undeserializable,
                             &format!("a row of {} characters", line.chars().count()),
@@ -65,6 +66,7 @@ pub async fn ingest(
                 if channel_id.is_empty() {
                     skipped.push(SkippedRecord {
                         entry: line.to_string(),
+                        severity: Severity::Error,
                         problem: Problem::field(
                             "Channel Id",
                             Reason::NoIdentity,

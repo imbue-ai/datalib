@@ -2,7 +2,7 @@
 //! refused them was asked both every sync, and each refusal was a
 //! warning (an error, through a latchkey gateway) on the Manage row of a
 //! mirror missing nothing else. A refusal is remembered for a week:
-//! the call is not asked meanwhile, and stands as one `info` row.
+//! the call is not asked meanwhile, and is no problem.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -187,38 +187,23 @@ async fn remembered(out: &Path, call: &Call) -> bool {
     n > 0
 }
 
-/// The one row a remembered refusal is: `info`, keyed as the listing,
-/// saying when it is asked again.
-fn assert_one_info_row(rows: &[(String, String, String)], call: &Call, again: &str) {
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    let (key, severity, sample) = &rows[0];
-    assert_eq!(key, &format!("listing:{}", call.method));
-    assert_eq!(severity, "info", "{sample}");
-    assert!(
-        sample.contains(&format!("not asked again until {again}")),
-        "{sample}"
-    );
-}
-
-/// Refused on the first sync: asked once, one `info` row and nothing
-/// louder. Not asked the next day, the row unchanged and the rest of
-/// the mirror synced as before. Asked again once the refusal is a week
-/// old, and an answer clears the row and the marker.
+/// Refused on the first sync: asked once, and no problem. Not asked the
+/// next day, the rest of the mirror synced as before. Asked again once the
+/// refusal is a week old, and an answer clears the marker.
 async fn a_refusal_is_remembered_for_a_week(call: &Call, refusal: Answer) {
     let d = tempfile::tempdir().unwrap();
     let out = d.path().join("out_raw");
 
     let asked = sync(&out, 0, call, refusal).await;
     assert_eq!(asked.count(call.method), 1);
-    let first = problems(&out).await;
-    assert_one_info_row(&first, call, "2025-01-09");
+    assert_eq!(problems(&out).await, []);
     assert!(remembered(&out, call).await);
     assert_eq!(stored_ts(&out), [A]);
 
     let asked = sync(&out, 1, call, Answer::Unrecorded).await;
     assert_eq!(asked.count(call.method), 0, "asked while refused");
     assert!(asked.count("conversations.history") > 0, "the walk went on");
-    assert_eq!(problems(&out).await, first, "the same row, word for word");
+    assert_eq!(problems(&out).await, []);
 
     let past = REFUSAL_REMEMBERED_FOR.as_hours() / 24 + 1;
     let asked = sync(&out, past, call, Answer::Ok).await;
@@ -257,7 +242,7 @@ async fn every_kind_of_refusal_is_remembered() {
             let out = d.path().join("out_raw");
             sync(&out, 0, call, Answer::Slack(code)).await;
             assert!(remembered(&out, call).await, "{} {code}", call.method);
-            assert_one_info_row(&problems(&out).await, call, "2025-01-09");
+            assert_eq!(problems(&out).await, []);
         }
     }
 }

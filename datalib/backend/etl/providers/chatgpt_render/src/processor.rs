@@ -58,11 +58,7 @@ impl SourceRender for ChatgptRender {
         use crate::render::{parse::parse, render::render_all};
         let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("chatgpt parse {}", raw_path.display()))?;
-        ctx.report_unparsed(
-            &ReadScope::Whole(vec!["conversations"]),
-            &parsed.unparsed,
-            Some(self.render_version()),
-        )?;
+        ctx.report_unparsed(&ReadScope::Whole(vec!["conversations"]), &parsed.unparsed)?;
         ctx.emit_containers(
             &Containers {
                 render_unit_key: crate::render::render::CONTAINERS_RENDER_UNIT,

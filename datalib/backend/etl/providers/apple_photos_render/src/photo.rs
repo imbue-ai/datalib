@@ -2,6 +2,7 @@
 //! from. Pure; the processor reads the rows and emits what this returns.
 
 use datalib_etl_photo_common::{geo, time, PhotoDoc, PhotoSource};
+use datalib_handle::Handle;
 use datalib_id::{IdNamespace, Identity};
 use datalib_photo_schema::{
     Exposure, MediaKind, NormalizedPhoto, OffsetFrom, Original, Person, Pictures, Place,
@@ -14,7 +15,7 @@ pub use datalib_etl_photo_common::Built;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 4;
+pub const RENDER_VERSION: u32 = 5;
 
 pub const ENTITY_KIND: &str = "asset";
 
@@ -105,10 +106,11 @@ pub fn doc(asset: &AssetRow, library: &Library, ctx: &Context<'_>) -> PhotoDoc {
         people: asset
             .people
             .iter()
-            .filter_map(|p| library.people.get(p))
-            .map(|p| Person {
+            .filter_map(|(p, at)| Some((library.people.get(p)?, at)))
+            .map(|(p, at)| Person {
                 name: p.name.clone(),
-                face: None,
+                handle: Handle::apple_photos_person(&p.uuid),
+                face: at.face,
             })
             .collect(),
         albums: Vec::new(),
@@ -151,7 +153,7 @@ pub fn doc(asset: &AssetRow, library: &Library, ctx: &Context<'_>) -> PhotoDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read::{album_kind, Album, Keyword, Person as PersonRow};
+    use crate::read::{album_kind, Album, InPhoto, Keyword, Person as PersonRow};
     use datalib_schema::search_terms::SearchTermKind;
 
     const CTX: Context<'static> = Context {
@@ -209,7 +211,7 @@ mod tests {
             title: Some("Picard, ready room".into()),
             keywords: vec![401],
             albums: vec![51, 52],
-            people: vec![81],
+            people: [(81, InPhoto::default())].into(),
             ..AssetRow::default()
         }
     }

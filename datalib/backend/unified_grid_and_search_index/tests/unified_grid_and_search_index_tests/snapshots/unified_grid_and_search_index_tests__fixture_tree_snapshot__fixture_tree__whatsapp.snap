@@ -53,3 +53,4 @@ WhatsApp Chat "William Riker"  00000000-0000-8d08-85b0-d2533cc3a460 [document] [
   WhatsApp Message  0b50e81d-8d20-8c91-b06a-7adfe82b9e19
   WhatsApp Message  0b50e81e-7780-8720-992d-8c9f93c304fa
   WhatsApp Message  0b50e823-f5c0-8119-b3eb-67d479565d03
+Problem "A record of message was trimmed by the rule system_notice_without_chat: a system notice in chat_row_id 999, which the backup no longer has (27)"  00000000-0000-8df6-84b8-0a920186c705

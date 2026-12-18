@@ -9,7 +9,7 @@ use datalib_etl_render::processor::{
     plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_etl_whatsapp_config::WhatsappRenderConfig;
-use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
+use datalib_schema::problems::{ProblemRow, Scope, Stage};
 use datalib_schema::providers::Provider;
 use std::path::Path;
 
@@ -66,9 +66,8 @@ impl SourceRender for WhatsappRender {
                     Stage::Parse,
                     Scope::Entity(&d.entity_id()),
                     None,
-                    Outcome::Dropped,
+                    d.severity,
                     d.problem.clone(),
-                    Some(self.render_version()),
                 )
             })
             .collect();

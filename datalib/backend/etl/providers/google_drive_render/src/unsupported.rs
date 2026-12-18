@@ -4,7 +4,7 @@
 //! Manage row rather than vanishing.
 
 use datalib_etl_render::blocks::{code, element, line, text, Block, Inline};
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,10 +42,6 @@ pub fn problems(found: &[Unsupported]) -> Vec<Problem> {
     found
         .iter()
         .filter(|u| seen.insert(u.key.as_str()))
-        .map(|u| {
-            Problem::field(&u.key, Reason::UnsupportedJson, &u.json)
-                .at(&u.pointer)
-                .severity(Severity::Warning)
-        })
+        .map(|u| Problem::field(&u.key, Reason::UnsupportedJson, &u.json).at(&u.pointer))
         .collect()
 }

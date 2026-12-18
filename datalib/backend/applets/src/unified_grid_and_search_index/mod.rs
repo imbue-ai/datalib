@@ -29,6 +29,8 @@ mod results;
 #[cfg(test)]
 mod search_by_example_tests;
 #[cfg(test)]
+mod search_context_tests;
+#[cfg(test)]
 mod search_finds_itself_tests;
 mod search_terms;
 #[cfg(test)]
@@ -43,12 +45,15 @@ pub(crate) mod warm;
 use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::layout::Node;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
-use datalib_unified_grid_and_search_index::hits::{GridIndex, IndexSummary};
+use datalib_unified_grid_and_search_index::hits::{
+    land, IndexSummary, Landed, Quote, Quoter, SearchHit,
+};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
@@ -201,7 +206,7 @@ fn embeds(parsed: &ParsedQuery) -> bool {
     !parsed.free_text.is_empty() && parsed.semantic != Semantic::Off
 }
 
-pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
+pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Result<()> {
     let params = warm::Params::from_json(params)?;
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
@@ -223,7 +228,35 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        // Everything here but `/sql`, which runs any statement a caller
+        // writes. The rest change nothing.
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, {
+            use crate::route_list::Verb::{Get, Post};
+            vec![
+                (Get, "/health"),
+                (Get, "/search"),
+                (Get, "/search/groups"),
+                (Get, "/search/keys"),
+                (Get, "/search/values"),
+                (Post, "/index_state"),
+                (Get, "/docs"),
+                (Post, "/people"),
+                (Post, "/said_by_sources"),
+                (Get, "/people/contacts"),
+                (Get, "/people/unfiled"),
+                (Get, "/cells/{z}/{x}/{y}"),
+                (Get, "/embedding_map"),
+                (Get, "/embedding_map/matches"),
+                (Get, "/doc/{document_uuid}"),
+                (Get, "/chat/{document_uuid}"),
+                (Get, "/node/{uuid}"),
+                (Get, "/library/children"),
+                (Get, "/library/node"),
+                (Post, "/library/nodes"),
+                (Get, "/library/path"),
+                (Get, "/sql/stores"),
+            ]
+        })?);
         let app = routes()
             .route(
                 "/health",
@@ -231,13 +264,13 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
             )
             .with_state(state)
             .layer(middleware::from_fn_with_state(
-                gate,
+                gate.clone(),
                 crate::gate::require_gateway,
             ));
         tracing::info!(socket = %socket.display(), "listening");
         // There was nothing to write first, so binding is all this one
         // owes before the gateway may look.
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, app).await.context("serve")
     })
 }
@@ -388,7 +421,7 @@ fn ranked_of(ranking: Ranking, n: usize) -> Vec<InRanking> {
         .map(|(i, (document_uuid, hit))| InRanking {
             rank: i + 1,
             score: hit.score,
-            words: hit.document.as_ref().and_then(|d| d.words),
+            words: hit.words,
             document_uuid,
         })
         .collect()
@@ -460,11 +493,11 @@ pub struct DocumentResponse {
     /// Asked for a page: the cursor to ask `before=` for the page above
     /// it, or null when it starts the document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<i64>,
+    pub before: Option<String>,
     /// Asked for a page: the cursor to ask `after=` for the page below it,
     /// or null when it ends the document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<i64>,
+    pub after: Option<String>,
     /// The commit of the render store the document was read at. A cursor
     /// is good for this version; a page read at another may not line up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -582,11 +615,8 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
     };
     let now_at = match newest_first_by_date(&sort) {
         Some(column) if read && offset == 0 && parsed.free_text.is_empty() => {
-            match s
-                .repo
-                .count_after(&parsed, &within, column, &now_utc())
-                .await
-            {
+            let listed: Vec<&str> = page.list.iter().map(|e| e.uuid.as_str()).collect();
+            match s.repo.count_after(&listed, column, &now_utc()).await {
                 Ok(n) => Some(n),
                 Err(e) => {
                     errors.push(format!("find where now falls: {e}"));
@@ -628,7 +658,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
             "partial": page.partial,
         }),
         rows,
-        total: page.total as u64,
+        total: page.list.len() as u64,
         next_offset: page.next_offset,
         now_at,
         at: page.at,
@@ -722,7 +752,8 @@ pub struct GroupOut {
     /// back.
     pub values: Vec<Option<String>>,
     pub count: u64,
-    /// The group's newest row, which its labels are read from.
+    /// One of the group's rows, which its labels are read from: its
+    /// newest, but in a count of problems by what only a problem has.
     pub sample: SearchRow,
 }
 
@@ -801,8 +832,7 @@ async fn group_list(
     let ranked = ranked(s, q, parsed, head, vectors_stamp(s, parsed))
         .await?
         .list;
-    land(s, parsed, &ranked).await?;
-    let rows: Vec<String> = ranked.iter().map(|e| e.row().to_string()).collect();
+    let rows: Vec<String> = ranked.iter().map(|e| e.uuid.clone()).collect();
     s.repo
         .group_counts(&parse_query(""), by, Some(&rows))
         .await
@@ -844,7 +874,8 @@ fn index(e: datalib_core::repo::RepoError) -> SearchFailure {
 #[derive(Default)]
 struct Page {
     rows: Vec<SearchRow>,
-    total: usize,
+    /// Every row of the search in order, which the page is a slice of.
+    list: Arc<Vec<results::Entry>>,
     next_offset: Option<usize>,
     at: Option<String>,
     /// What part of the search could not answer, when the rest did.
@@ -866,7 +897,7 @@ async fn search_page(
     let among = (!spec.among.is_empty()).then(|| results::among(&list, spec.among));
     Ok(Page {
         rows,
-        total: list.len(),
+        list,
         next_offset,
         at,
         partial,
@@ -874,8 +905,8 @@ async fn search_page(
     })
 }
 
-/// The `limit` rows of `list` from `offset`, each landed and showing what
-/// matched, and where the next page starts.
+/// The `limit` rows of `list` from `offset`, each showing what matched, and
+/// where the next page starts.
 async fn page_rows(
     s: &Index,
     parsed: &ParsedQuery,
@@ -884,20 +915,17 @@ async fn page_rows(
     limit: usize,
 ) -> Result<(Vec<SearchRow>, Option<usize>), SearchFailure> {
     let (entries, next_offset) = results::page(list, offset, limit);
-    land(s, parsed, entries).await?;
-    let uuids: Vec<String> = entries.iter().map(|e| e.row().to_string()).collect();
+    quote(s, parsed, entries).await?;
+    let uuids: Vec<String> = entries.iter().map(|e| e.uuid.clone()).collect();
     let mut rows = s.repo.rows_by_uuids(&uuids).await.map_err(index)?;
-    let hits: std::collections::HashMap<&str, (f64, &str)> = entries
+    let hits: std::collections::HashMap<&str, &results::Hit> = entries
         .iter()
-        .filter_map(|e| {
-            let hit = e.hit.as_ref()?;
-            let quoted = e.landed.get().map_or(hit.snippet.as_str(), |(_, q)| q);
-            Some((e.row(), (hit.score, quoted)))
-        })
+        .filter_map(|e| Some((e.uuid.as_str(), e.hit.as_deref()?)))
         .collect();
     for row in &mut rows {
         if let Some(hit) = hits.get(row.uuid.as_str()) {
-            show_hit(row, *hit);
+            let quoted = hit.quoted.get().map_or("", String::as_str);
+            show_hit(row, (hit.score, quoted));
         }
     }
     Ok((rows, next_offset))
@@ -912,100 +940,55 @@ fn show_hit(row: &mut SearchRow, (score, context): (f64, &str)) {
     }
 }
 
-/// Lands each of `entries` a ranking left on its whole document on the
-/// message its words or chunk fall in, of the rows the search's other
-/// terms keep, and quotes the lines it matched. One file read each, for
-/// the rows a page shows: a ranking reads no document, since a long agent
-/// session is megabytes and a search ranks a thousand.
-async fn land(
+/// Reads what each of `entries`' hits quotes, of those no page has shown
+/// yet: the one thing a search reads of its documents, and only for a page.
+/// A long agent session is megabytes, and a common word is in a hundred
+/// thousand documents.
+async fn quote(
     s: &Index,
     parsed: &ParsedQuery,
     entries: &[results::Entry],
 ) -> Result<(), SearchFailure> {
-    let todo: Vec<(
-        &results::Entry,
-        &datalib_unified_grid_and_search_index::hits::SearchHit,
-    )> = entries
+    let todo: Vec<Arc<results::Hit>> = entries
         .iter()
-        .filter_map(|e| Some((e, e.unlanded()?)))
+        .filter_map(|e| e.hit.clone())
+        .filter(|hit| hit.quoted.get().is_none())
         .collect();
     if todo.is_empty() {
         return Ok(());
     }
     let started = std::time::Instant::now();
-    let documents: Vec<String> = todo.iter().map(|(e, _)| e.uuid.clone()).collect();
-    let refs = s
-        .repo
-        .datalib_node_refs_for_documents(&documents)
-        .await
-        .map_err(index)?;
-    let where_kept = s.repo.document_stores(&documents).await.map_err(index)?;
-    let fetched = started.elapsed();
-    let kept: Option<std::collections::HashSet<String>> = keyed(s, parsed).await?.map(|keyed| {
-        refs.iter()
-            .filter(|r| match keyed.get(&r.document_uuid) {
-                None => false,
-                Some(Kept::Whole) => r.is_document,
-                Some(Kept::Sections(rows)) => rows.contains(&r.uuid),
-            })
-            .map(|r| r.uuid.clone())
-            .collect()
-    });
-    let filtered = started.elapsed();
-    let n_refs = refs.len();
-    let idx = GridIndex::new(refs).with_terms(&parsed.free_text);
-    let idx = match kept {
-        Some(kept) => idx.within(kept),
-        None => idx,
-    };
-    let documents_only = parsed.documents() == Some(true);
-    let work: Vec<_> = todo
-        .iter()
-        .map(|(e, hit)| (e.uuid.clone(), (*hit).clone(), e.landed.clone()))
-        .collect();
-    let n = work.len();
+    let documents: Vec<String> = todo.iter().map(|hit| hit.document.clone()).collect();
+    let kept_in = s.repo.document_stores(&documents).await.map_err(index)?;
+    let quoter = Quoter::new(&parsed.free_text);
+    let quoting = todo.len();
     let root = (*s.root).clone();
     tokio::task::spawn_blocking(datalib_sql_work::with_count(move || {
-        // Each hit lands by the item the search index named, and reads
-        // only what the item it quotes says.
-        let landed: Vec<_> = work
-            .into_iter()
-            .map(|(document, hit, cell)| {
-                let at = idx.land(&document, &hit, documents_only);
-                (document, hit, cell, at)
-            })
-            .collect();
-        let wanted: Vec<(String, String)> = landed
+        let wanted: Vec<(String, Quote)> = todo
             .iter()
-            .filter_map(|(document, _, _, at)| {
-                Some((document.clone(), at.as_ref()?.quote.clone()?))
-            })
+            .map(|hit| (hit.document.clone(), hit.quote.clone()))
             .collect();
-        // A store that will not read leaves the hits unquoted, not lost:
-        // each still lands on the row it names.
-        let texts = stored_text::item_texts(&root, &where_kept, &wanted).unwrap_or_else(|e| {
-            tracing::warn!(error = %format!("{e:#}"), "could not read a page's items; quoting none");
+        // A store that will not read leaves the hits unquoted, not lost.
+        let texts = stored_text::quoted_texts(&root, &kept_in, &wanted).unwrap_or_else(|e| {
+            tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });
-        for (document, hit, cell, at) in landed {
-            let found = at.map_or((document, String::new()), |at| {
-                let said = at.quote.as_ref().and_then(|uuid| texts.get(uuid));
-                let quoted = said.map_or_else(|| hit.snippet.clone(), |t| idx.quote(t));
-                (at.row.uuid, datalib_schema::datalib_nodes::preview(&quoted))
+        for hit in todo {
+            let quoted = texts.get(&hit.document).map(|says| match &hit.quote {
+                Quote::Passage(_) => quoter.quote_passage(says).to_string(),
+                Quote::Item(_) => quoter.quote(says),
             });
-            // Another page may have landed it first, on the same row.
-            let _ = cell.set(found);
+            let quoted = datalib_schema::datalib_nodes::preview(&quoted.unwrap_or_default());
+            // Another page may have read it first, from the same item.
+            let _ = hit.quoted.set(quoted);
         }
     }))
     .await
-    .map_err(|e| SearchFailure::Ranking(format!("landing a page's hits: {e}")))?;
+    .map_err(|e| SearchFailure::Ranking(format!("quoting a page's hits: {e}")))?;
     tracing::info!(
-        landed = n,
-        rows = n_refs,
-        fetch_ms = fetched.as_millis() as u64,
-        filter_ms = (filtered - fetched).as_millis() as u64,
-        read_ms = (started.elapsed() - filtered).as_millis() as u64,
-        "landed a page's hits"
+        quoting,
+        read_ms = started.elapsed().as_millis() as u64,
+        "quoted a page's hits"
     );
     Ok(())
 }
@@ -1039,7 +1022,7 @@ async fn search_results(
         let list: Vec<results::Entry> = listing
             .uuids
             .into_iter()
-            .map(|uuid| results::Entry::new(uuid, None))
+            .map(results::Entry::listed)
             .collect();
         (list, listing.at, true)
     } else {
@@ -1050,29 +1033,19 @@ async fn search_results(
         if sort.is_empty() && within.is_empty() {
             return Ok((ranked, answer.at, partial));
         }
-        // Sorting or grouping by a column reads every row's column, so
-        // every hit is landed first: the slow way, and the rare one. The
-        // rows it lands on are the filters' already: they are only ordered.
-        land(s, parsed, &ranked).await?;
-        let uuids: Vec<String> = ranked.iter().map(|e| e.row().to_string()).collect();
+        // The rows are the filters' already: they are only ordered.
+        let uuids: Vec<String> = ranked.iter().map(|e| e.uuid.clone()).collect();
         let listing = s
             .repo
             .filter_uuids(&parse_query(""), &uuids, sort, within)
             .await
             .map_err(index)?;
-        let hit_of: std::collections::HashMap<&str, &results::Entry> =
-            ranked.iter().map(|e| (e.row(), e)).collect();
+        let found: std::collections::HashMap<&str, &results::Entry> =
+            ranked.iter().map(|e| (e.uuid.as_str(), e)).collect();
         let list: Vec<results::Entry> = listing
             .uuids
-            .into_iter()
-            .map(|uuid| match hit_of.get(uuid.as_str()) {
-                Some(e) => results::Entry {
-                    uuid,
-                    hit: e.hit.clone(),
-                    landed: e.landed.clone(),
-                },
-                None => results::Entry::new(uuid, None),
-            })
+            .iter()
+            .filter_map(|uuid| found.get(uuid.as_str()).map(|e| (*e).clone()))
             .collect();
         (list, listing.at, keep)
     };
@@ -1145,13 +1118,7 @@ async fn ranked(
     // A part that failed may answer next time: answer without it, and ask
     // again.
     let keep = answer.partial.is_none();
-    let list: Arc<Vec<results::Entry>> = Arc::new(
-        answer
-            .ranking
-            .into_iter()
-            .map(|(uuid, hit)| results::Entry::new(uuid, Some(hit)))
-            .collect(),
-    );
+    let list = Arc::new(landed(s, parsed, answer.ranking).await?);
     if keep {
         s.results.put(
             results::Key {
@@ -1169,14 +1136,58 @@ async fn ranked(
     })
 }
 
-/// One ranking of a search's documents, best first, each with its score
-/// and the hit still to land on a message.
-type Ranking = Vec<(String, results::Hit)>;
+/// `ranking` as a search's list: each document at the row its hit lands on.
+async fn landed(
+    s: &Index,
+    parsed: &ParsedQuery,
+    ranking: Ranking,
+) -> Result<Vec<results::Entry>, SearchFailure> {
+    let keyed = keyed(s, parsed).await?;
+    let documents_only = parsed.documents() == Some(true);
+    if let Some(keyed) = keyed {
+        return Ok(ranking
+            .into_iter()
+            .filter_map(|(document, hit)| {
+                let at = land(&document, &hit, Some(keyed.get(&document)?), documents_only);
+                Some(results::Entry::found(document, hit.score, at))
+            })
+            .collect());
+    }
+    // What filters keep was read from the grid. With none, a hit may name a
+    // row the grid lacks: a message gone from it leaves its document.
+    let mut at: Vec<Landed> = ranking
+        .iter()
+        .map(|(document, hit)| land(document, hit, None, documents_only))
+        .collect();
+    let rows: Vec<String> = at.iter().map(|at| at.row.clone()).collect();
+    let missing = s.repo.missing_rows(&rows).await.map_err(index)?;
+    let mut reopened = Vec::new();
+    for (at, (document, hit)) in at.iter_mut().zip(&ranking) {
+        if missing.contains(&at.row) {
+            *at = land(document, hit, Some(&Kept::Whole), documents_only);
+            reopened.push(document.clone());
+        }
+    }
+    let gone = s.repo.missing_rows(&reopened).await.map_err(index)?;
+    if !gone.is_empty() {
+        tracing::error!(hits = gone.len(), "hits resolved to no node");
+    }
+    Ok(ranking
+        .into_iter()
+        .zip(at)
+        .filter(|(_, at)| !gone.contains(&at.row))
+        .map(|((document, hit), at)| results::Entry::found(document, hit.score, at))
+        .collect())
+}
+
+/// One ranking of a search's documents, best first, each with its hit.
+type Ranking = Vec<datalib_unified_grid_and_search_index::search_index::DocumentHit>;
 
 /// A search's one ranking: its words and, unless `semantic:off`, its
 /// meaning, of the text and of the pictures, each within the rows the
-/// search's filters keep, fused by reciprocal rank, one entry a document,
-/// cut once.
+/// search's filters keep, fused by reciprocal rank, one entry a document.
+/// Every document found is in it: one cut to its best has lost the newest
+/// by the time it is sorted by date.
 ///
 /// A part that fails costs that part and says so, since the rest are still
 /// true matches and search by meaning has a model to wait for: the first
@@ -1255,8 +1266,7 @@ const FUSED_WEIGHT: FusedWeight = FusedWeight {
 /// sum, over the rankings it is in, of `weight / (K + rank)`, so one near
 /// the top of two beats one at the top of one. It is shown with the hit of
 /// the first ranking that found it, so put the most precise first, and a
-/// tie keeps that order. Cut once, here: every filter was applied before
-/// any ranking was.
+/// tie keeps that order.
 fn fuse(rankings: &[(f64, Ranking)]) -> Ranking {
     let mut fused: Ranking = Vec::new();
     let mut at: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -1267,7 +1277,7 @@ fn fuse(rankings: &[(f64, Ranking)]) -> Ranking {
                 Some(&i) => fused[i].1.score += score,
                 None => {
                     at.insert(doc, fused.len());
-                    let hit = results::Hit {
+                    let hit = SearchHit {
                         score,
                         ..hit.clone()
                     };
@@ -1277,23 +1287,12 @@ fn fuse(rankings: &[(f64, Ranking)]) -> Ranking {
         }
     }
     fused.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
-    fused.truncate(RANK_DEPTH);
     fused
 }
 
 /// The words of every document, ranked by BM25 over the search index's
 /// messages.
 async fn words_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Ranking, SearchFailure> {
-    let hits = word_hits(s, parsed).await?;
-    documents_of_hits(s, parsed, hits).await
-}
-
-/// A ranked document, by its id, and its hit.
-type DocumentHit = datalib_unified_grid_and_search_index::search_index::DocumentHit;
-
-async fn word_hits(s: &Index, parsed: &ParsedQuery) -> Result<Vec<DocumentHit>, SearchFailure> {
-    // Narrowed before the cut, as Meaning is: a common word's best
-    // thousand documents rarely include the one the other terms ask for.
     let keyed = keyed(s, parsed).await?;
     let scope = search_scope(s).await?;
     datalib_unified_grid_and_search_index::search_index::word_hits(
@@ -1301,7 +1300,6 @@ async fn word_hits(s: &Index, parsed: &ParsedQuery) -> Result<Vec<DocumentHit>, 
         &parsed.free_text,
         Some(scope.as_slice()),
         keyed.as_deref(),
-        RANK_DEPTH,
     )
     .await
     .map_err(|e| SearchFailure::Ranking(format!("the search index's words: {e:#}")))?
@@ -1311,8 +1309,7 @@ async fn word_hits(s: &Index, parsed: &ParsedQuery) -> Result<Vec<DocumentHit>, 
 /// The documents nearest the free text by cosine, scored here over the
 /// stored vectors, down to the search's cutoff, and none with
 /// `semantic:off`. Structured terms narrow the documents before any is
-/// scored, so a filter never empties a ranking cut too shallow to hold its
-/// rows. The search index's vectors, with the query embedded here.
+/// scored. The search index's vectors, with the query embedded here.
 async fn meaning_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Meaning, SearchFailure> {
     let Some(cutoff) = parsed.semantic.cutoff() else {
         return Ok(Meaning::default());
@@ -1321,25 +1318,7 @@ async fn meaning_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Meaning, Sea
     if text.trim().is_empty() {
         return Ok(Meaning::default());
     }
-    let Nearest {
-        mut text,
-        mut pictures,
-    } = search_index_nearest(s, parsed, text).await?;
-    let found = (text.len(), pictures.len());
-    text.retain(|(_, h)| h.score >= cutoff);
-    pictures.retain(|(_, h)| h.score >= cutoff);
-    tracing::info!(
-        found = found.0,
-        hits = text.len(),
-        pictures_found = found.1,
-        pictures = pictures.len(),
-        cutoff,
-        "ranked a search by meaning"
-    );
-    Ok(Meaning {
-        text: documents_of_hits(s, parsed, text).await?,
-        pictures: documents_of_hits(s, parsed, pictures).await?,
-    })
+    search_index_nearest(s, parsed, text, cutoff).await
 }
 
 /// A search's rankings by meaning: of the documents' text, and of their
@@ -1352,13 +1331,6 @@ pub(super) struct Meaning {
     pub(super) pictures: Ranking,
 }
 
-/// The documents nearest a query: at their text's chunks, and at their
-/// pictures.
-struct Nearest {
-    text: Vec<DocumentHit>,
-    pictures: Vec<DocumentHit>,
-}
-
 fn embedding_failed(e: anyhow::Error) -> SearchFailure {
     SearchFailure::Ranking(format!("{e:#}"))
 }
@@ -1367,7 +1339,8 @@ async fn search_index_nearest(
     s: &Index,
     parsed: &ParsedQuery,
     text: String,
-) -> Result<Nearest, SearchFailure> {
+    cutoff: f64,
+) -> Result<Meaning, SearchFailure> {
     let started = std::time::Instant::now();
     let embedder = s.local_embedder.clone();
     let query = tokio::task::spawn_blocking(move || embedder.embed(&text))
@@ -1382,12 +1355,12 @@ async fn search_index_nearest(
     let held = &s.held_vectors;
     let scope = Some(scope.as_slice());
     let hits = held
-        .nearest(&s.root, &query, scope, among, RANK_DEPTH)
+        .nearest(&s.root, &query, scope, among, cutoff)
         .await
         .map_err(embedding_failed)?
         .ok_or(SearchFailure::NoIndex)?;
     let pictures = held
-        .nearest_images(&s.root, &query, scope, among, RANK_DEPTH)
+        .nearest_images(&s.root, &query, scope, among, cutoff)
         .await
         .map_err(embedding_failed)?
         .unwrap_or_default();
@@ -1396,10 +1369,12 @@ async fn search_index_nearest(
         narrow_ms = (narrowed - embedded).as_millis() as u64,
         score_ms = (started.elapsed() - narrowed).as_millis() as u64,
         among = among.map(|a| a.len()),
+        cutoff,
+        text = hits.len(),
         pictures = pictures.len(),
         "scored the search index's vectors"
     );
-    Ok(Nearest {
+    Ok(Meaning {
         text: hits,
         pictures,
     })
@@ -1446,65 +1421,18 @@ async fn keyed(
     Ok(Some(keyed))
 }
 
-/// How many hits the search ranks for one free-text search: every page of it is
-/// cut from these.
-const RANK_DEPTH: usize = 1_000;
-
-/// A ranking's hits as one entry per document, best first, each landed on a
-/// message only when a page shows it, of the documents holding a row the
-/// search's terms keep.
-async fn documents_of_hits(
-    s: &Index,
-    parsed: &ParsedQuery,
-    hits: Vec<DocumentHit>,
-) -> Result<Ranking, SearchFailure> {
-    let documents: Vec<String> = hits.iter().map(|(d, _)| d.clone()).collect();
-    let present = match keyed(s, parsed).await? {
-        Some(keyed) => documents
-            .into_iter()
-            .filter(|d| keyed.contains_key(d))
-            .collect(),
-        None => s
-            .repo
-            .documents_kept(parsed, &documents)
-            .await
-            .map_err(index)?,
-    };
-    let mut ranking: Ranking = Vec::new();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (document, hit) in hits {
-        if !present.contains(&document) {
-            if parsed.terms.is_empty() {
-                tracing::error!(document = %document, score = hit.score, "a hit resolved to no nodes");
-            }
-            continue;
-        }
-        if seen.insert(document.clone()) {
-            let hit = results::Hit {
-                score: hit.score,
-                snippet: String::new(),
-                document: Some(Arc::new(hit)),
-            };
-            ranking.push((document, hit));
-        }
-    }
-    Ok(ranking)
-}
-
-/// The rows a free-text search ranks, best first, at most `depth`: what
-/// the embedding map lights up, the same list the grid shows.
-async fn ranked_rows(
+/// The documents a free-text search finds, best first: what the embedding
+/// map lights up and the places map counts, the same list the grid shows.
+async fn ranked_documents(
     s: &Index,
     q: &str,
     parsed: &ParsedQuery,
-    depth: usize,
-) -> Result<Vec<SearchRow>, SearchFailure> {
+) -> Result<Vec<String>, SearchFailure> {
     let head = s.repo.head().await.map_err(index)?;
     let list = ranked(s, q, parsed, head, vectors_stamp(s, parsed))
         .await?
         .list;
-    let uuids: Vec<String> = list.iter().take(depth).map(|e| e.uuid.clone()).collect();
-    s.repo.rows_by_uuids(&uuids).await.map_err(index)
+    Ok(list.iter().map(|e| e.document().to_string()).collect())
 }
 
 /// The sources the grid holds at its current commit.
@@ -2046,10 +1974,10 @@ pub struct DocumentParams {
     limit: Option<usize>,
     /// The page around this item's piece.
     at: Option<String>,
-    /// The page ending just before this cursor.
-    before: Option<i64>,
-    /// The page from this cursor on.
-    after: Option<i64>,
+    /// The page ending just before this cursor, one a page gave.
+    before: Option<String>,
+    /// The page from this cursor on, one a page gave.
+    after: Option<String>,
 }
 
 const MAX_PAGE: usize = 1000;
@@ -2059,7 +1987,7 @@ impl DocumentParams {
     /// answered.
     fn page(&self) -> Result<Option<(PageAsk, usize)>, &'static str> {
         let Some(limit) = self.limit else {
-            return match (&self.at, self.before, self.after) {
+            return match (&self.at, &self.before, &self.after) {
                 (None, None, None) => Ok(None),
                 _ => Err("at, before and after page a document: give limit too"),
             };
@@ -2070,11 +1998,13 @@ impl DocumentParams {
         if !(1..=MAX_PAGE).contains(&limit) {
             return Err("limit takes 1 to 1000");
         }
-        let ask = match (&self.at, self.before, self.after) {
+        let cursor =
+            |c: &str| OrderKey::parse(c).ok_or("before and after take a cursor a page gave");
+        let ask = match (&self.at, &self.before, &self.after) {
             (None, None, None) => PageAsk::Start,
             (Some(uuid), None, None) => PageAsk::At(uuid.clone()),
-            (None, Some(cursor), None) => PageAsk::Before(cursor),
-            (None, None, Some(cursor)) => PageAsk::After(cursor),
+            (None, Some(c), None) => PageAsk::Before(cursor(c)?),
+            (None, None, Some(c)) => PageAsk::After(cursor(c)?),
             _ => return Err("give one of at, before and after"),
         };
         Ok(Some((ask, limit)))
@@ -2366,6 +2296,25 @@ mod tests {
         set.into_iter().collect()
     }
 
+    /// `sections` as `doc`'s pieces, with a row under it for each node a
+    /// piece names that it does not hold yet, as a renderer hands them over.
+    fn with_pieces(
+        doc: &mut datalib_etl_render::grid_index::RenderedDocument,
+        sections: Vec<datalib_etl_render::section::Section>,
+    ) {
+        for uuid in sections.iter().filter_map(|s| s.uuid.clone()) {
+            if doc.rows.iter().all(|r| r.uuid != uuid) {
+                let mut piece = document_row(&uuid, "2026-01-01T00:00:00Z", "Message")
+                    .document_uuid(Some(doc.document_uuid.clone()))
+                    .build()
+                    .unwrap();
+                piece.is_document = false;
+                doc.rows.push(piece);
+            }
+        }
+        doc.sections = sections;
+    }
+
     /// Commits each row as a document of its own.
     async fn index_rows(
         root: &std::path::Path,
@@ -2399,9 +2348,10 @@ mod tests {
         let root = tmp.path();
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
+        let opening = "00000000-0000-4000-8000-0000000000a1";
         let sections = vec![
             Section::says(
-                None,
+                Some(opening),
                 datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
             ),
             Section::fold_open("tool-group", "🛠 1 tool step"),
@@ -2425,7 +2375,7 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = sections.clone();
+        with_pieces(&mut doc, sections.clone());
         doc.front = datalib_etl_render::front_matter::Front::new().name("name", "Ten Forward");
         render_and_index(root, vec![doc.clone()]).await;
 
@@ -2440,7 +2390,7 @@ mod tests {
             got,
             vec![
                 Node::Piece {
-                    uuid: None,
+                    uuid: Some(opening.into()),
                     class: None,
                     md: "# Ten Forward\n\n".into()
                 },
@@ -2469,7 +2419,7 @@ mod tests {
 
         let mut since = doc.clone();
         since.sections = vec![Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("rewritten since\n"),
         )];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
@@ -2515,17 +2465,20 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = vec![
-            datalib_etl_render::section::Section::says(
-                None,
-                datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
-            ),
-            datalib_etl_render::section::Section::in_box(
-                "m1",
-                "msg".into(),
-                datalib_etl_render::blocks::markdown("m1 said\n\n"),
-            ),
-        ];
+        with_pieces(
+            &mut doc,
+            vec![
+                datalib_etl_render::section::Section::says(
+                    Some("00000000-0000-4000-8000-0000000000a3"),
+                    datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
+                ),
+                datalib_etl_render::section::Section::in_box(
+                    "m1",
+                    "msg".into(),
+                    datalib_etl_render::blocks::markdown("m1 said\n\n"),
+                ),
+            ],
+        );
         render_and_index(root, vec![doc]).await;
         let app = routes().with_state(index_over(root).await);
         let mut bodies = Vec::new();
@@ -2561,12 +2514,12 @@ mod tests {
                 .unwrap(),
         );
         doc.sections = vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("# Ten Forward\n\nfirst render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
         doc.sections = vec![datalib_etl_render::section::Section::says(
-            None,
+            Some(uuid),
             datalib_etl_render::blocks::markdown("# Ten Forward\n\nsecond render\n"),
         )];
         render_and_index(root, vec![doc.clone()]).await;
@@ -2619,27 +2572,30 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        doc.sections = vec![
-            Section::says(
-                None,
-                datalib_etl_render::blocks::markdown(
-                    "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
+        with_pieces(
+            &mut doc,
+            vec![
+                Section::says(
+                    Some("00000000-0000-4000-8000-0000000000a2"),
+                    datalib_etl_render::blocks::markdown(
+                        "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
+                    ),
                 ),
-            ),
-            boxed("m1"),
-            Section::fold_open("tool-group", "🛠 2 tool steps"),
-            boxed("m2"),
-            boxed("m3"),
-            Section::fold_close(),
-            boxed("m4"),
-        ];
+                boxed("m1"),
+                Section::fold_open("tool-group", "🛠 2 tool steps"),
+                boxed("m2"),
+                boxed("m3"),
+                Section::fold_close(),
+                boxed("m4"),
+            ],
+        );
         render_and_index(root, vec![doc]).await;
         let s = index_over(root).await;
         let ask = |params: DocumentParams| {
             let s = s.clone();
             async move { document(State(s), Path(uuid.to_string()), Query(params)).await }
         };
-        let page = |at: Option<&str>, after: Option<i64>| DocumentParams {
+        let page = |at: Option<&str>, after: Option<String>| DocumentParams {
             pieces: true,
             limit: Some(1),
             at: at.map(str::to_string),
@@ -2649,7 +2605,7 @@ mod tests {
 
         let Json(whole) = ask(DocumentParams::default()).await.unwrap();
         let mut pages = vec![ask(page(None, None)).await.unwrap().0];
-        while let Some(after) = pages.last().unwrap().after {
+        while let Some(after) = pages.last().unwrap().after.clone() {
             pages.push(ask(page(None, Some(after))).await.unwrap().0);
         }
         assert_eq!(pages.len(), 4, "the title, m1, the fold whole, m4");
@@ -2669,10 +2625,15 @@ mod tests {
         assert!(matches!(&around.pieces.unwrap()[..], [Node::Fold { .. }]));
 
         let both = DocumentParams {
-            before: Some(1),
-            ..page(None, Some(2))
+            before: pages[2].before.clone(),
+            ..page(None, pages[1].after.clone())
         };
         assert_eq!(ask(both).await.unwrap_err(), StatusCode::BAD_REQUEST);
+        let not_a_cursor = page(None, Some("2".into()));
+        assert_eq!(
+            ask(not_a_cursor).await.unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
         let no_limit = DocumentParams {
             at: Some("m1".into()),
             pieces: true,
@@ -2717,7 +2678,7 @@ mod tests {
         );
         let sections = vec![
             Section::says(
-                None,
+                Some("00000000-0000-4000-8000-0000000000a4"),
                 datalib_etl_render::blocks::markdown(
                     "---\nname: \"Engineering\"\n---\n\n# Engineering\n\n",
                 ),
@@ -2748,7 +2709,7 @@ mod tests {
             message.is_document = false;
             doc.rows.push(message);
         }
-        doc.sections = sections.clone();
+        with_pieces(&mut doc, sections.clone());
         render_and_index(root, vec![doc.clone()]).await;
 
         let index =
@@ -2791,6 +2752,91 @@ mod tests {
         let without = search(&s, "warp -coolant semantic:off", None, 10, None).await;
         assert_eq!(without.rows.len(), 1, "{:?}", without.query_echo);
         assert_eq!(without.rows[0].uuid, m1, "the message without the word");
+    }
+
+    /// A document found by its meaning is quoted from the chunk that
+    /// matched, as plain words. It was quoted from the first line of the
+    /// whole page holding any word typed, so a page whose second half was
+    /// what matched showed its opening for saying "with".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hit_by_meaning_is_quoted_from_the_chunk_that_matched() {
+        use datalib_etl_render::section::Section;
+        use datalib_search_index::{ChunkedDoc, Index as Keywords, InferenceCache};
+        const ASKED: &str = "quarrels with Romulans";
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let uuid = "00000000-0000-4000-8000-0000000000e1";
+        let opening = "Riker took the turbolift with Data to Ten Forward. ".repeat(40);
+        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(40);
+        let said = format!(
+            "## Ten Forward\n\n{opening}\n\n## The Neutral Zone\n\n{filler}\n\n\
+             The **Romulans** decloaked off the bow, and the two captains *raged* at each other.\n"
+        );
+        let mut doc = own_document(
+            document_row(uuid, "2026-01-01T00:00:00Z", "Page")
+                .build()
+                .unwrap(),
+        );
+        with_pieces(
+            &mut doc,
+            vec![Section::says(
+                Some(uuid),
+                datalib_etl_render::blocks::markdown(&said),
+            )],
+        );
+        let source = doc.source_id.clone();
+        render_and_index(root, vec![doc]).await;
+
+        let drawn = {
+            let rendered = datalib_etl::layout::render_markdown_root(root, &source);
+            tokio::task::spawn_blocking(move || {
+                let store =
+                    datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open_for_reading(
+                        &rendered, None,
+                    )
+                    .unwrap()
+                    .unwrap();
+                let docs = store.index_docs(&source, &[uuid.to_string()]).unwrap();
+                store.close();
+                docs
+            })
+            .await
+            .unwrap()
+        };
+        let keywords = Keywords::open(&datalib_runtime::layout::grid_index_db(root))
+            .await
+            .unwrap();
+        keywords.put(&drawn).await.unwrap();
+        keywords.close().await;
+
+        // The page's last chunk is the one that means what is asked.
+        let s = index_over(root).await;
+        let asked = s.local_embedder.embed(ASKED).unwrap();
+        let away: Vec<f32> = asked.iter().map(|x| -x).collect();
+        let cut =
+            ChunkedDoc::cut(&drawn[0], &datalib_search_index::chunk::four_bytes_a_token).unwrap();
+        let (last, rest) = cut.chunks.split_last().unwrap();
+        assert!(!rest.is_empty(), "the page is cut in several");
+        let mut vectors: Vec<(String, Vec<f32>)> = rest
+            .iter()
+            .map(|c| (c.hash.clone(), away.clone()))
+            .collect();
+        vectors.push((last.hash.clone(), asked));
+        let model = datalib_search_index::model_key();
+        let cache = InferenceCache::open(&datalib_runtime::layout::inference_cache_db(root))
+            .await
+            .unwrap();
+        cache.file_chunks(&model, &[cut]).await.unwrap();
+        cache.put(&model, &vectors).await.unwrap();
+        cache.close().await;
+
+        let found = search(&s, ASKED, None, 10, None).await;
+        assert_eq!(uuids(&found), [uuid], "{:?}", found.query_echo);
+        assert_eq!(
+            found.rows[0].snippet,
+            "The Romulans decloaked off the bow, and the two captains raged at each other."
+        );
     }
 
     /// A row titled `Holodeck safety review`, of `source`.
@@ -2870,10 +2916,8 @@ mod tests {
         index.close().await;
     }
 
-    /// Repro (#1887): a filter was applied after a ranking's cut. A thousand
-    /// newer chats say "holodeck" as often as an older email does, so the
-    /// email ranks past the depth, and `source:` must keep it before the
-    /// cut. The names ranker, which lost it, is gone; this guards the words.
+    /// Repro (#1887): a filter was applied to a ranking cut to its best
+    /// thousand, and lost an older email a thousand newer chats outranked.
     #[tokio::test]
     async fn a_source_keeps_a_match_ranked_past_the_depth() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2884,7 +2928,7 @@ mod tests {
             "Email",
             "tng_email",
         ))];
-        docs.extend((0..RANK_DEPTH).map(|i| {
+        docs.extend((0..1_000).map(|i| {
             own_document(holodeck_row(
                 &format!("00000000-0000-4000-8000-{i:012}"),
                 "2026-02-01T09:00:00+00:00",
@@ -2895,9 +2939,51 @@ mod tests {
         index_with_text(tmp.path(), &docs, "Safety review", "holodeck drill").await;
         let s = index_over(tmp.path()).await;
         let every = search(&s, "holodeck semantic:off", None, 10, None).await;
-        assert_eq!(every.total, RANK_DEPTH as u64, "{:?}", every.query_echo);
+        assert_eq!(every.total, 1_001, "{:?}", every.query_echo);
         let kept = search(&s, "holodeck source:tng_email semantic:off", None, 10, None).await;
         assert_eq!(uuids(&kept), [email], "{:?}", kept.query_echo);
+    }
+
+    /// A search by words was cut to its best thousand documents before it
+    /// was sorted, so the newest to say a common word was missing from
+    /// "newest first", and from its group, with nothing to say so.
+    #[tokio::test]
+    async fn every_match_is_there_to_sort_and_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Equal scores fall back to the id: this one ranks last.
+        let newest = "ffffffff-0000-4000-8000-00000000e0e0";
+        let older = 1_200;
+        let mut docs = vec![own_document(holodeck_row(
+            newest,
+            "2026-03-01T09:00:00+00:00",
+            "Email",
+            "tng_email",
+        ))];
+        docs.extend((0..older).map(|i| {
+            own_document(holodeck_row(
+                &format!("00000000-0000-4000-8000-{i:012}"),
+                "2026-02-01T09:00:00+00:00",
+                "Chat",
+                "holodeck_logs",
+            ))
+        }));
+        index_with_text(tmp.path(), &docs, "Safety review", "holodeck drill").await;
+        let s = index_over(tmp.path()).await;
+        let by_date = search(
+            &s,
+            "holodeck semantic:off",
+            None,
+            1,
+            Some("touched_at:desc"),
+        )
+        .await;
+        assert_eq!(uuids(&by_date), [newest], "{:?}", by_date.query_echo);
+        assert_eq!(by_date.total, older + 1);
+        let best_first = search(&s, "holodeck semantic:off", None, 1, None).await;
+        assert_eq!(best_first.total, older + 1);
+        let by_source = groups(&s, "holodeck semantic:off", "source_ref").await;
+        let counts: Vec<u64> = by_source.groups.iter().map(|g| g.count).collect();
+        assert_eq!(counts, [older, 1]);
     }
 
     /// A word matches as written, `+` and `-` ones too, case and accents
@@ -2954,7 +3040,7 @@ mod tests {
             "Chat",
             "holodeck_logs",
         ));
-        for i in 0..RANK_DEPTH * 8 + 1 {
+        for i in 0..8_001 {
             let mut message = holodeck_row(
                 &format!("00000000-0000-4000-8000-{i:012}"),
                 "2026-02-01T09:00:00+00:00",
@@ -3749,10 +3835,7 @@ mod tests {
             Part::Pictures => meaning_ranking(s, &parsed).await.map(|m| m.pictures),
         };
         let answered = async {
-            let list: Vec<results::Entry> = ranking?
-                .into_iter()
-                .map(|(uuid, hit)| results::Entry::new(uuid, Some(hit)))
-                .collect();
+            let list = landed(s, &parsed, ranking?).await?;
             let (mut rows, next_offset) = page_rows(s, &parsed, &list, offset, limit).await?;
             let sources = columns::Sources::read(&s.root);
             for row in &mut rows {
@@ -3919,11 +4002,12 @@ mod tests {
     fn ranking(documents: &[(&str, f64, &str)]) -> Ranking {
         documents
             .iter()
-            .map(|(uuid, score, words)| {
-                let hit = results::Hit {
+            .map(|(uuid, score, matched)| {
+                let hit = SearchHit {
                     score: *score,
-                    snippet: words.to_string(),
-                    document: None,
+                    item: Some(matched.to_string()),
+                    words: None,
+                    passage: None,
                 };
                 (uuid.to_string(), hit)
             })
@@ -3957,7 +4041,7 @@ mod tests {
             ),
         ]);
         assert_eq!(order(&fused), ["away-team-chat", "email", "lone-top"]);
-        assert_eq!(fused[0].1.snippet, "warp core breach");
+        assert_eq!(fused[0].1.item.as_deref(), Some("warp core breach"));
         let k = FUSED_WEIGHT.k;
         assert_eq!(fused[0].1.score, 0.75 / (k + 1.0) + 1.0 / (k + 2.0));
         assert_eq!(fused[2].1.score, 1.0 / (k + 1.0));
@@ -3997,8 +4081,8 @@ mod tests {
         ]);
         let meaning = nearest_first(text, pictures);
         assert_eq!(order(&meaning), ["photo-album", "memo", "snapshot", "tie"]);
-        assert_eq!(meaning[0].1.snippet, "a picture");
-        assert_eq!(meaning[3].1.snippet, "the text");
+        assert_eq!(meaning[0].1.item.as_deref(), Some("a picture"));
+        assert_eq!(meaning[3].1.item.as_deref(), Some("the text"));
     }
 
     /// A hit shows the words it matched; one that matched nothing readable
@@ -4232,11 +4316,12 @@ mod tests {
     async fn a_sort_puts_rows_with_no_value_last_either_way_and_ignores_case() {
         let tmp = tempfile::tempdir().unwrap();
         let row = |uuid: &str, created: &str, author: Option<&str>, size: Option<i64>| {
-            document_row(uuid, created, "Chat")
+            let mut row = document_row(uuid, created, "Chat")
                 .author(author.map(String::from))
-                .size_bytes(size)
                 .build()
-                .unwrap()
+                .unwrap();
+            row.size_bytes = size;
+            row
         };
         let mut undated = row("no-date", "2026-01-02T09:00:00+00:00", None, None);
         undated.created_at = None;

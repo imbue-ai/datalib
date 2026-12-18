@@ -362,7 +362,7 @@ ${list
 <h3 class="preview-name">${escapeHtml(c.id)}</h3>
 <p class="preview-edge">${escapeHtml(c.edge)}</p>
 ${failing}<pre class="preview-typed">${escapeHtml(c.text.trim())}</pre>
-<div class="chat-body markdown-body">${renderDocument(r.sections ?? r.body).html}</div>
+<div class="chat-body markdown-body">${renderDocument(r.sections ?? r.body, { document: r.document_uuid }).html}</div>
 </div>`;
   })
   .join("\n")}

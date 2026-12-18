@@ -272,18 +272,19 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
         })
         .expect("the mixed document must render");
 
-    // Page 1 converted and carries a node.
+    // Each page is a node; only page 1 has text.
     let page_rows: Vec<_> = survey
         .rows
         .iter()
         .filter(|x| x.kind == "PDF Page")
         .collect();
-    assert_eq!(page_rows.len(), 1, "only page 1 has text");
-    assert_eq!(page_rows[0].message_index, Some(1));
+    assert_eq!(page_rows.len(), 2, "both pages are nodes");
+    assert_eq!(page_rows[0].sort_key, "0000000001");
     assert!(page_rows[0].preview.contains("Ablative plating"));
+    assert_eq!(page_rows[1].preview, "", "no search finds the note");
 
-    // Page 2 is in the markdown as a note, not as a hole. The note gets
-    // no section anchor, because there is nothing to navigate to.
+    // Page 2 is in the markdown as a note, not as a hole, the body of
+    // its page's node.
     let body = join(&survey.sections);
     assert!(body.contains("Ablative plating"), "page 1 body missing");
     assert!(
@@ -291,7 +292,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
         "page 2 must leave a note; got:\n{body}"
     );
     assert!(
-        !body.contains(&format!(
+        body.contains(&format!(
             r#"data-section-uuid="{}""#,
             datalib_etl_pdf_render::render::datalib_nodes::page(
                 STANZA,
@@ -301,7 +302,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
             )
             .uuid
         )),
-        "an unreadable page must not get a section anchor"
+        "an unreadable page is its node's body"
     );
     Ok(())
 }
@@ -535,11 +536,12 @@ async fn render_emits_markdown_with_page_anchors_matching_datalib_nodes() -> Res
     // edit rather than silent drift.
     assert_eq!(s.converted, 4, "four renderable documents");
     assert_eq!(s.failed, 0);
-    let total_pages: usize = emitted
+    let read_pages: usize = emitted
         .iter()
-        .map(|m| m.rows.iter().filter(|r| r.kind == "PDF Page").count())
-        .sum();
-    assert_eq!(total_pages, 5, "the corpus is budgeted at 5 rendered pages");
+        .flat_map(|m| &m.rows)
+        .filter(|r| r.kind == "PDF Page" && !r.preview.is_empty())
+        .count();
+    assert_eq!(read_pages, 5, "the corpus is budgeted at 5 rendered pages");
 
     // The load-bearing invariant, checked across every document: each
     // page row's uuid must appear as a section anchor in its markdown,
@@ -567,7 +569,12 @@ async fn render_emits_markdown_with_page_anchors_matching_datalib_nodes() -> Res
     // two revisions share a title.
     let v2 = emitted
         .iter()
-        .find(|m| m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 2)
+        .find(|m| {
+            m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 2
+                && m.rows
+                    .iter()
+                    .any(|r| r.name.as_deref() == Some("Captain's Log"))
+        })
         .expect("the two-page captains log revision should have rendered");
     let body = join(&v2.sections);
     assert!(body.contains("Deneb IV"), "body text missing");
@@ -668,15 +675,14 @@ async fn problem_keys(h: &Harness) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The severity, reason, outcome and sample of the row on this key.
-async fn problem_row(h: &Harness, key: &str) -> Result<Option<(String, String, String, String)>> {
+/// The severity, reason and sample of the row on this key.
+async fn problem_row(h: &Harness, key: &str) -> Result<Option<(String, String, String)>> {
     let db = h.db().await;
-    let row =
-        test_sql!("SELECT severity, reason, outcome, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(key)
-            .fetch_optional(db.pool())
-            .await?;
+    let row = test_sql!("SELECT severity, reason, sample FROM problems WHERE scope_key = ?")
+        .query_as()
+        .bind(key)
+        .fetch_optional(db.pool())
+        .await?;
     db.close().await;
     Ok(row)
 }
@@ -824,7 +830,7 @@ async fn a_file_over_max_bytes_says_so_until_it_is_read() -> Result<()> {
         (row.0.as_str(), row.1.as_str()),
         ("warning", "over_size_limit")
     );
-    assert!(row.3.contains("max_bytes"), "{}", row.3);
+    assert!(row.2.contains("max_bytes"), "{}", row.2);
 
     let before = h.head().await?;
     h.scan_with(NOW, Some(1900)).await?;

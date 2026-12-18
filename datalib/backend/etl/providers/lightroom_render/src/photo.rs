@@ -20,7 +20,7 @@ pub use datalib_etl_photo_common::Built;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 19;
+pub const RENDER_VERSION: u32 = 20;
 
 pub const ENTITY_KIND: &str = "image";
 
@@ -170,6 +170,7 @@ fn people_as_shown(image: &ImageRow) -> Vec<Person> {
         .iter()
         .map(|person| Person {
             name: person.name.clone(),
+            handle: person.handle.clone(),
             face: person
                 .face
                 .and_then(|face| face_as_shown(stored?, &shown, face).ok().flatten()),
@@ -373,6 +374,7 @@ mod tests {
     fn faces_are_placed_on_the_cropped_picture() {
         let person = |left, right| Person {
             name: "Deanna Troi".into(),
+            handle: None,
             face: Some(datalib_photo_schema::Rect {
                 left,
                 top: 0.2,
@@ -408,7 +410,7 @@ mod tests {
     }
 
     /// An image's keywords, people, rating and collections reach the
-    /// terms `photo-common` makes: `keyword:`, `with:`/`pictured:`,
+    /// terms `photo-common` makes: `keyword:`,
     /// `rating:` and `collection:` each read a kind of their own, and
     /// `label:` still finds all but the rating.
     #[test]
@@ -420,6 +422,7 @@ mod tests {
             keywords: vec![vec!["Places".into(), "Risa".into()]],
             people: vec![datalib_photo_schema::Person {
                 name: "Deanna Troi".into(),
+                handle: None,
                 face: None,
             }],
             albums: vec![
@@ -450,7 +453,6 @@ mod tests {
             v
         };
         assert_eq!(of(SearchTermKind::Keyword), ["Places", "Risa"]);
-        assert_eq!(of(SearchTermKind::Pictured), ["Deanna Troi"]);
         assert_eq!(of(SearchTermKind::Rating), ["4"]);
         assert_eq!(
             of(SearchTermKind::Collection),

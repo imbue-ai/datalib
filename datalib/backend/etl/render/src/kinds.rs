@@ -25,6 +25,10 @@ pub const INDEX: Kind = Kind::new("Index");
 pub const STEP: Kind = Kind::new("Step");
 pub const SOURCE_DATA: Kind = Kind::new("Source Data");
 
+/// A named part of a document that is no record of the source's own
+/// (`crate::parts`).
+pub const PART: Kind = Kind::new("Part");
+
 /// The kinds of a group's node: what the config's groups are.
 pub const GROUPS: &[Kind] = &[SOURCE, COMPARISON, INDEX];
 
@@ -39,4 +43,5 @@ pub const ALL: &[Kind] = &[
     INDEX,
     STEP,
     SOURCE_DATA,
+    PART,
 ];

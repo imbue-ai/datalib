@@ -77,6 +77,7 @@ pub fn account_directory(
     contact.account = true;
     let place = people_node(source_id, ids.people);
     let card = ContactDoc {
+        differs_in: Vec::new(),
         doc_uuid: ids.card,
         contact,
         group_label: "People".to_string(),

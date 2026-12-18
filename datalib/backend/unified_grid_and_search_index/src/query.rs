@@ -3,7 +3,7 @@
 //! `datalib_query::table`), what `is:` and `before:`/`after:` mean, and,
 //! for a table search indexes, `semantic:`, which says how free text is searched.
 
-use datalib_query::table::{Column, FreeText, SearchKey, SearchTable};
+use datalib_query::table::{Column, SearchKey};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
@@ -158,7 +158,6 @@ impl<C: Column> ParsedQuery<C> {
 
     /// `parse`, reading the keys `keys` names.
     pub fn parse_with(s: &str, keys: &Keys<C>) -> Self {
-        let ranked = matches!(<C::Table as SearchTable>::FREE_TEXT, FreeText::Ranked);
         let mut terms: Vec<FilterTerm<C>> = Vec::new();
         let mut free_terms: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
@@ -169,7 +168,7 @@ impl<C: Column> ParsedQuery<C> {
                 // `caption:` read a photo's caption from the terms; it is
                 // now in the photo's document, so a saved `caption:` search
                 // is that phrase in the text. It is no key.
-                datalib_query::Token::Term(t) if ranked && t.key == "caption" => {
+                datalib_query::Token::Term(t) if t.key == "caption" => {
                     let not = if t.negate { "-" } else { "" };
                     let typed = format!("{not}{}", datalib_query::quote(&t.value));
                     free_token(&typed, &mut terms, &mut free_terms);
@@ -210,10 +209,7 @@ impl<C: Column> ParsedQuery<C> {
                         said: None,
                     });
                 }
-                datalib_query::Token::Free(raw) if ranked => {
-                    free_token(&raw, &mut terms, &mut free_terms)
-                }
-                datalib_query::Token::Free(raw) => free_terms.push(raw),
+                datalib_query::Token::Free(raw) => free_token(&raw, &mut terms, &mut free_terms),
             }
         }
         // A pull request's name means nothing but that pull request: by

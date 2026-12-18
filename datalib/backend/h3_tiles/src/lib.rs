@@ -33,8 +33,9 @@ const EQUATOR_KM: f64 = 40_075.016_686;
 /// enough that covering a tile is quick.
 const COVER_PX2: f64 = 3000.0;
 /// How many resolutions finer than the cover a zoom draws: each is a
-/// seventh of the area, so cells about 60 pixels in area at the equator.
-const DRAWN_FINER: i16 = 2;
+/// seventh of the area, so cells about 430 pixels in area at the equator,
+/// some 20 across.
+const DRAWN_FINER: i16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TileId {
@@ -333,9 +334,9 @@ mod tests {
     #[test]
     fn the_resolution_grows_with_the_zoom_from_the_coarsest_to_the_finest() {
         assert_eq!(resolution_for_zoom(0, -2), Resolution::Zero);
-        assert_eq!(resolution_for_zoom(0, 0), Resolution::Two);
+        assert_eq!(resolution_for_zoom(0, 0), Resolution::One);
         assert_eq!(resolution_for_zoom(MAX_ZOOM, 0), Resolution::Fifteen);
-        let mut last = Resolution::Two;
+        let mut last = Resolution::One;
         for z in 0..=MAX_ZOOM {
             let r = resolution_for_zoom(z, 0);
             assert!(r >= last, "zoom {z}");

@@ -15,7 +15,7 @@ pub mod store;
 use std::collections::BTreeSet;
 
 use anyhow::{bail, Context, Result};
-use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_time_series_schema::{TimeSeries, TimeSeriesRow, Unit, Unreadable};
 use sqlx::SqlitePool;
 
@@ -34,9 +34,8 @@ pub fn unreadable_problems(source_id: &str, unreadable: &[Unreadable]) -> Vec<Pr
                 Stage::TimeSeries,
                 Scope::Entity(&u.record),
                 None,
-                Outcome::Dropped,
-                Problem::explained(Reason::RenderFailed, None, &u.why).severity(Severity::Warning),
-                None,
+                Severity::Warning,
+                Problem::explained(Reason::RenderFailed, None, &u.why),
             )
         })
         .collect()

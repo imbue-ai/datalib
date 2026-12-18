@@ -50,12 +50,12 @@ pub async fn ingest(
                     // page: entries the history lists that are not videos.
                     skipped.push(SkippedRecord {
                         entry: cell.to_string(),
+                        severity: Severity::Warning,
                         problem: Problem::lossy(
                             "youtube_watch_not_a_video",
                             Some("videoUrl".to_string()),
                             &super::shape::url_kind(&video_url),
-                        )
-                        .severity(Severity::Warning),
+                        ),
                     });
                     continue;
                 }
@@ -98,12 +98,12 @@ pub async fn ingest(
             if no_link > 0 {
                 skipped.push(SkippedRecord {
                     entry: "no_link".to_string(),
+                    severity: Severity::Warning,
                     problem: Problem::lossy(
                         "youtube_watch_no_link",
                         None,
                         &format!("{no_link} entries name no video, as for one since removed"),
-                    )
-                    .severity(Severity::Warning),
+                    ),
                 });
             }
             super::require_some_read(FILE_REL, cells.len(), rows.len())?;

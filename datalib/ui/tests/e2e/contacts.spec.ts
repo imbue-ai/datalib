@@ -1,9 +1,10 @@
-import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import {
   actOnRowByUuid,
   backButton,
   contextMenuRowByUuid,
   EVERY_ROW,
+  firstBoxedRow,
   GRID,
   openRowByUuid,
   untilGridLoaded,
@@ -37,7 +38,7 @@ const CONTACT = "Number One";
 type Row = {
   uuid: string;
   document_uuid: string | null;
-  message_index: number | null;
+  is_document: boolean;
 };
 
 /// A message Riker wrote under `handle`, its document opened from a grid
@@ -51,7 +52,7 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
-  const message = rows.find((r) => r.document_uuid && r.message_index != null);
+  const message = await firstBoxedRow(request, rows);
   expect(message, `the fixture must have a message by ${handle}`).toBeTruthy();
   await page.goto(EVERY_ROW);
   await searchAndAwaitResults(page, `under:${message!.document_uuid}`);
@@ -82,6 +83,12 @@ async function widenTheList(page: Page) {
 const gridChip = (page: Page, handle: string) =>
   page.locator(`.grid-box .slick-cell a.chip[data-handle="${handle}"]`).first();
 
+/// The box "Add to a contact…" opens on a person's page, and one of the
+/// contacts, or handles, it lists.
+const whichContact = (card: Locator) => card.getByRole("combobox", { name: "Which contact?" });
+const option = (card: Locator, name: string) =>
+  card.getByRole("option", { name: new RegExp(`^${name}`) });
+
 /// The chip for `handle` in the open document, once the document has
 /// asked the contacts app about it: unresolved when no contact holds it.
 async function chipIn(page: Page, handle: string) {
@@ -102,8 +109,8 @@ test("two handles from two sources on one contact show it in documents and the g
   };
 
   // 1. Riker's Slack message: a click on his chip does nothing, and a
-  //    double-click opens his page, where Enter adds him under the name
-  //    typed. Opening adds nobody. The grid in the list column, open the
+  //    double-click opens his page, where Enter opens the search box and
+  //    a second one adds him under the name typed. Opening adds nobody. The grid in the list column, open the
   //    whole time, draws the change without being reloaded; Back shows the
   //    document with it.
   await openMessageBy(page, request, SLACK);
@@ -111,10 +118,12 @@ test("two handles from two sources on one contact show it in documents and the g
   const slackChip = await chipIn(page, SLACK);
   await expect(slackChip).toHaveClass(/handle-unresolved/, { timeout: 15_000 });
   await slackChip.dblclick();
-  const add = card.getByRole("button", { name: "Add to contacts" });
+  const add = card.getByRole("button", { name: "Add to a contact…" });
   await expect(add).toBeFocused({ timeout: 15_000 });
+  await page.keyboard.press("Enter");
+  await expect(whichContact(card)).toBeFocused();
   expect((await noContact(SLACK)).resolved, "opening the page adds nobody").toEqual({});
-  await card.getByLabel("Name for a new contact").fill(CONTACT);
+  await whichContact(card).fill(CONTACT);
   await page.keyboard.press("Enter");
   await expect(card.locator(".person-about")).toContainText("In your contacts");
   await expect(gridChip(page, SLACK)).toHaveClass(/handle-resolved/);
@@ -131,9 +140,10 @@ test("two handles from two sources on one contact show it in documents and the g
   const emailChip = await chipIn(page, EMAIL);
   await expect(emailChip).toHaveClass(/handle-unresolved/, { timeout: 15_000 });
   await emailChip.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Add to contacts…" }).click();
-  await card.getByLabel("Name for a new contact").fill("Number");
-  await card.getByRole("button", { name: `Add to ${CONTACT}` }).click();
+  await page.getByRole("menuitem", { name: "Add to a contact…" }).click();
+  await expect(whichContact(card)).toBeFocused({ timeout: 15_000 });
+  await whichContact(card).fill("Number");
+  await option(card, CONTACT).click();
   await expect(card.locator(".person-about")).toContainText("In your contacts");
   await expect(gridChip(page, EMAIL)).toHaveClass(/handle-resolved/);
   await expect(gridChip(page, EMAIL)).toHaveText(new RegExp(`${CONTACT}$`));
@@ -173,53 +183,48 @@ test("two handles from two sources on one contact show it in documents and the g
   await expect(await chipIn(page, EMAIL)).toHaveText(/Will Riker$/);
 });
 
-/// A handle taken off a contact from its menu, and one marked as no longer
-/// working, whose date is then typed over. A click on the chip does
-/// neither. Made-up handles, which no other test touches.
-test("a handle's menu on its contact's page takes it off and marks it as old", async ({
+/// A handle taken off a contact on its page, put back, and taken off again
+/// from its chip's menu. The page was opened by that handle and stays the
+/// contact's. A click on the chip does nothing. Made-up handles, which no
+/// other test touches.
+test("a handle is removed from a contact on its page, and Undo puts it back", async ({
   page,
   request,
 }) => {
   const n = Date.now();
   const home = `email:wesley.${n}@earth.test`;
   const school = `email:crusher.${n}@academy.test`;
+  const name = `Wesley ${n}`;
   const made = await request.post("/applet/datalib_contacts/contacts", {
-    data: { name: "Wesley", handles: [home, school] },
+    data: { name, handles: [home, school] },
   });
   expect(made.ok(), await made.text()).toBeTruthy();
-  const holders = async () => {
-    const r = await request.post("/applet/datalib_contacts/resolve", {
-      data: { handles: [home, school] },
-    });
-    type Who = { handles: { handle: string; stopped_working_by: string | null }[] };
-    const { resolved } = (await r.json()) as { resolved: Record<string, Who[]> };
-    return Object.fromEntries(Object.entries(resolved).map(([h, [c]]) => [h, c!]));
-  };
+  const held = async () => Object.keys(await heldWith(request, [home, school])).sort();
 
-  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(home)}, {})`)}`);
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(school)}, {})`)}`);
   const card = page.locator(".person");
   const chip = (h: string) => card.locator(`.person-mine a.chip[data-handle="${h}"]`);
   await expect(chip(school)).toHaveClass(/handle-resolved/, { timeout: 15_000 });
 
+  await card.getByRole("button", { name: `Remove crusher.${n}@academy.test from ${name}` }).click();
+  await expect(chip(school)).toHaveCount(0);
+  await expect(card.locator(".person-name")).toHaveText(new RegExp(`${name}$`));
+  await expect.poll(held).toEqual([home]);
+
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect(chip(school)).toHaveCount(1);
+  await expect.poll(held).toEqual([school, home]);
+
   await chip(school).click();
   await chip(school).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "No longer works" }).click();
-  const by = card.getByTitle("2019, 2019-06 or 2019-06-14; empty when it works again");
-  await expect(by).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
-  await by.fill("2364");
-  await by.press("Enter");
-  await expect
-    .poll(async () => (await holders())[home]?.handles.find((h) => h.handle === school))
-    .toMatchObject({ stopped_working_by: "2364" });
-
-  await chip(school).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Not theirs" }).click();
+  await page.getByRole("menuitem", { name: `Remove from ${name}` }).click();
   await expect(chip(school)).toHaveCount(0);
-  await expect.poll(async () => Object.keys(await holders())).toEqual([home]);
+  await expect.poll(held).toEqual([home]);
   const down = (await (await request.get("/applet/datalib_contacts/not_linked")).json()) as {
     not_linked: { handle: string; agent: string | null }[];
   };
   expect(down.not_linked).toContainEqual(expect.objectContaining({ handle: school, agent: null }));
+  await deleteContacts(request, [(await heldWith(request, [home]))[home]!.id]);
 });
 
 /// One of your contacts in the search bar: `@` and a few letters of its
@@ -355,37 +360,53 @@ test("the contacts table draws a contact with no handle as a chip, merges and de
   expect(gone.status()).toBe(404);
 });
 
-/// Merging from a contact's page: its menu's Merge into… asks for the
-/// contact to keep, and the page then shows that one, holding both
-/// contacts' handles.
-test("a contact is merged into another from its page", async ({ page, request }) => {
+/// "Add to …" on a contact's page finds another contact, whose handles all
+/// come here and who is this contact from then on, and a handle that is on
+/// nobody, which goes on alone.
+test("another contact, and a loose handle, are added to a contact on its page", async ({
+  page,
+  request,
+}) => {
   const stamp = Date.now();
   const make = async (name: string, handles: string[]) => {
     const r = await request.post("/applet/datalib_contacts/contacts", { data: { name, handles } });
     expect(r.ok(), await r.text()).toBeTruthy();
     return ((await r.json()) as { contact_id: string }).contact_id;
   };
-  const keep = await make(`Keiko Ishikawa ${stamp}`, [`email:keiko.${stamp}@enterprise.test`]);
-  const dup = await make(`K. O'Brien ${stamp}`, [`email:kob.${stamp}@enterprise.test`]);
+  const name = `Keiko Ishikawa ${stamp}`;
+  const hers = `email:kob.${stamp}@enterprise.test`;
+  const boothby = "discord:170100000000000016";
+  const keep = await make(name, [`email:keiko.${stamp}@enterprise.test`]);
+  const dup = await make(`K. O'Brien ${stamp}`, [hers]);
 
-  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(`contact:${dup}`)}, {})`)}`);
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(`contact:${keep}`)}, {})`)}`);
   const card = page.locator(".person");
-  await card.getByRole("button", { name: "More for this contact" }).click({ timeout: 15_000 });
-  await page.getByRole("menuitem", { name: "Merge into…" }).click();
-  await card.getByLabel("Contact to merge into").fill(`Keiko Ishikawa ${stamp}`);
+  const addTo = card.getByRole("button", { name: `Add to ${name}…` });
+  const box = card.getByRole("combobox");
+  await addTo.click({ timeout: 15_000 });
+  await box.fill(`O'Brien ${stamp}`);
   page.once("dialog", (d) => void d.accept());
-  await card.getByRole("button", { name: `Merge into Keiko Ishikawa ${stamp}` }).click();
-  await expect(card.locator(".person-name")).toContainText(`Keiko Ishikawa ${stamp}`);
-  const held = await heldWith(request, [`email:kob.${stamp}@enterprise.test`]);
-  expect(held[`email:kob.${stamp}@enterprise.test`]?.id).toBe(keep);
+  await option(card, "K. O'Brien").click();
+  await expect(card.locator(`.person-mine a.chip[data-handle="${hers}"]`)).toHaveCount(1);
+  await expect(card.locator(".person-name")).toContainText(name);
+  expect((await heldWith(request, [hers]))[hers]?.id).toBe(keep);
+  const merged = await request.get(`/applet/datalib_contacts/contact/${dup}`);
+  expect(((await merged.json()) as { key: string }).key, "the old id answers as this one").toBe(
+    keep,
+  );
+
+  await addTo.click();
+  await box.fill("boothby");
+  await option(card, "Boothby").click();
+  await expect.poll(async () => (await heldWith(request, [boothby]))[boothby]?.id).toBe(keep);
   await deleteContacts(request, [keep]);
 });
 
 /// The contacts list says how much each contact wrote, which is what
-/// `from:` finds, and sorts by it; Unfiled lists who wrote and is on no
-/// contact, and adding one from it makes them a contact and takes them
-/// off the list.
-test("the contacts list sorts by what each wrote, and Unfiled adds whom it lists", async ({
+/// `from:` finds, and sorts by it. *Not in contacts* lists everyone else,
+/// whoever only an address book names among them, and adding one from it
+/// makes them a contact and takes them off the list.
+test("the contacts list sorts by what each wrote, and Not in contacts adds whom it lists", async ({
   page,
   request,
 }) => {
@@ -402,7 +423,13 @@ test("the contacts list sorts by what each wrote, and Unfiled adds whom it lists
   expect(items.length, "contacts to sort").toBeGreaterThan(1);
   expect(items).toEqual([...items].sort((a, b) => b - a));
 
-  await card.getByRole("tab", { name: "Unfiled" }).click();
+  await card.getByRole("tab", { name: "Not in contacts" }).click();
+  await card.getByLabel("Filter people not in contacts").fill("hugh");
+  const hugh = card.locator('.slick-row[data-key="email:third.of.five@unimatrix01.borg"]');
+  await expect(hugh.locator('[col-id="items"]'), "he wrote nothing").toHaveText("0", {
+    timeout: 15_000,
+  });
+  await card.getByLabel("Filter people not in contacts").fill("boothby");
   const row = card.locator(`.slick-row[data-key="${boothby}"]`);
   await expect(row).toHaveCount(1, { timeout: 15_000 });
   await row.locator('[col-id="items"]').click({ button: "right" });
@@ -438,16 +465,16 @@ test("an agent's suggestion is no one's until the person says Yes", async ({ pag
   await suggestion.getByRole("button", { name: "Yes" }).click();
   await expect(suggestion).toHaveCount(0);
   await expect.poll(async () => (await heldWith(request, [handle]))[handle]?.name).toBe(name);
-  await card.getByRole("tab", { name: "Contacts" }).click();
+  await card.getByRole("tab", { name: "Contacts", exact: true }).click();
   await card.getByLabel("Filter contacts").fill(name);
   await expect(card.locator(".slick-row")).toHaveCount(1);
   await deleteContacts(request, [(await heldWith(request, [handle]))[handle]!.id]);
 });
 
-/// A label you give a contact on their page is the Annotations app's: a
+/// A label you give a contact is the Annotations app's: a
 /// node of the Library tree under Applets › Annotations, drawn with ✊ as
 /// yours, and picking it lists what is filed under it beside the tree.
-test("a label given on a contact's page is a node of the Library tree listing who has it", async ({
+test("a contact's label shows on its page, and is a node of the Library tree listing who has it", async ({
   page,
   request,
 }) => {
@@ -458,11 +485,14 @@ test("a label given on a contact's page is a node of the Library tree listing wh
   expect(made.ok(), await made.text()).toBeTruthy();
   const { contact_id: id } = (await made.json()) as { contact_id: string };
 
+  const filed = await request.post("/applet/datalib_annotations/file", {
+    data: { targets: [`datalib:contact/${id}`], label, in: true },
+  });
+  expect(filed.ok(), await filed.text()).toBeTruthy();
   await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(`contact:${id}`)}, {})`)}`);
-  const box = page.getByLabel("Add a label");
-  await box.fill(label);
-  await box.press("Enter");
-  await expect(page.locator(".person-label", { hasText: label })).toContainText("\u270a");
+  await expect(page.locator(".person-label", { hasText: label })).toContainText("\u270a", {
+    timeout: 15_000,
+  });
 
   // The sidebar's tree, Data closed so the sources' rows do not push the
   // labels out of its view. Where a label lives is the applet's own test
@@ -547,15 +577,9 @@ test("what you say about a document is found by search at once", async ({ page, 
   await request.delete(`/applet/datalib_annotations/label/${mine.label_uuid}`);
 });
 
-/// Editing your contact on its person card: the edit is a draft nobody
-/// else sees, which a reload resumes; a rename made elsewhere just
-/// before Save makes the save refuse rather than overwrite it, and
-/// saving again keeps the card's name. The photo changes at once.
-test("the person card edits a contact through a draft and refuses a stale save", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(90_000);
+/// A contact is renamed on its page at once. What it already held, which
+/// the page has no way to change, still shows.
+test("a contact is renamed on its page, which shows what it holds", async ({ page, request }) => {
   const handle = `email:counselor.${Date.now()}@betazed.test`;
   const made = await request.post("/applet/datalib_contacts/contacts", {
     data: { name: "Deanna", handles: [handle] },
@@ -563,185 +587,141 @@ test("the person card edits a contact through a draft and refuses a stale save",
   expect(made.ok(), await made.text()).toBeTruthy();
   const { contact_id: id } = (await made.json()) as { contact_id: string };
   const api = `/applet/datalib_contacts/contact/${id}`;
-  type Edit = { name: string; note: string | null; fields: { kind: string; value: string }[] };
-  const published = async () => (await (await request.get(`${api}/edit`)).json()) as Edit;
+  const fields = [
+    { field_id: "f-1", kind: "title", label: null, value: "Ship's counselor", copied_from: null },
+  ];
+  const opened = await request.post(`${api}/draft`);
+  const { published_commit: seen } = (await opened.json()) as { published_commit: string };
+  const edited = await request.put(`${api}/draft`, {
+    data: { name: "Deanna", note: "Chocolate.", fields },
+  });
+  expect(edited.ok(), await edited.text()).toBeTruthy();
+  const published = await request.post(`${api}/draft/save`, { data: { seen, held: {} } });
+  expect(await published.json()).toMatchObject({ outcome: "saved" });
 
   await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(handle)}, {})`)}`);
   const card = page.locator(".person");
-  await expect(card.locator(".person-name")).toHaveText(/Deanna$/, { timeout: 15_000 });
-
-  // 1. The edit autosaves to the draft, and nothing is published.
-  await card.getByRole("button", { name: "Edit", exact: true }).click();
-  await card.getByLabel("Name", { exact: true }).fill("Counselor Troi");
-  await card.getByLabel("Add a detail").selectOption("title");
-  await card.getByLabel("Title", { exact: true }).fill("Ship's counselor");
-  await card.getByLabel("Note", { exact: true }).fill("Chocolate.");
-  await expect
-    .poll(async () => {
-      const r = await request.get(`${api}/draft`);
-      return r.ok() ? ((await r.json()) as { mine: Edit }).mine : null;
-    })
-    .toMatchObject({
-      name: "Counselor Troi",
-      note: "Chocolate.",
-      fields: [{ kind: "title", value: "Ship's counselor" }],
-    });
-  expect((await published()).name).toBe("Deanna");
-
-  // 2. A reload resumes the draft.
-  await page.reload();
-  await expect(card.getByLabel("Name", { exact: true })).toHaveValue("Counselor Troi", {
-    timeout: 15_000,
-  });
-
-  // 3. Renamed elsewhere after the card last looked: the save sees it
-  //    first, so it is refused, and the card marks the name.
-  await page.route(
-    "**/draft/save",
-    async (route) => {
-      const renamed = await request.post("/applet/datalib_contacts/rename", {
-        data: { contact_id: id, name: "Deanna Troi-Riker" },
-      });
-      expect(renamed.ok()).toBeTruthy();
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  await card.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(card.getByRole("alert")).toContainText("changed elsewhere");
-  await expect(card.locator(".contact-edit-conflict")).toContainText(
-    "The name was changed elsewhere to “Deanna Troi-Riker”.",
-  );
-  expect((await published()).name).toBe("Deanna Troi-Riker");
-
-  // 4. Keeping mine and saving again publishes the card's edit.
-  await card.getByRole("button", { name: "Keep mine" }).click();
-  await card.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(card.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
-  await expect(card.locator(".person-name")).toHaveText(/Counselor Troi$/);
-  await expect(card.locator(".person-lines")).toContainText("Ship's counselor");
-  expect(await published()).toMatchObject({
-    name: "Counselor Troi",
-    note: "Chocolate.",
-    fields: [{ kind: "title", value: "Ship's counselor" }],
-  });
-  expect((await request.get(`${api}/draft`)).status(), "the save drops the draft").toBe(404);
-
-  // 5. A photo is set from a file and removed, each at once.
-  await card.getByLabel("Photo file").setInputFiles({
-    name: "troi.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(PNG_1PX, "base64"),
-  });
-  await expect(card.locator(".person-head-photo")).toHaveAttribute(
-    "src",
-    new RegExp(`/applet/datalib_contacts/photo/${id}\\?v=\\d+$`),
-  );
-  const first = await card.locator(".person-head-photo").getAttribute("src");
-
-  // An image file dropped on the photo replaces it.
-  const drop = await page.evaluateHandle((b64) => {
-    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-    const dt = new DataTransfer();
-    dt.items.add(new File([bytes], "deanna.png", { type: "image/png" }));
-    return dt;
-  }, PNG_1PX);
-  await card.locator(".contact-edit-drop").dispatchEvent("drop", { dataTransfer: drop });
-  await expect(card.locator(".person-head-photo")).not.toHaveAttribute("src", first!);
-  await expect(card.locator(".person-head-photo")).toHaveAttribute(
-    "src",
-    new RegExp(`/applet/datalib_contacts/photo/${id}\\?v=\\d+$`),
+  const name = card.locator(".person-name");
+  await expect(name).toHaveText(/Deanna$/, { timeout: 15_000 });
+  await expect(card.locator(".person-mine .person-lines")).toHaveText(
+    /Title\s*Ship's counselor\s*Note\s*Chocolate\./,
   );
 
-  await card.getByRole("button", { name: "Remove photo" }).click();
-  await expect(card.locator(".person-head-photo")).toHaveCount(0);
+  // Escape leaves the name; Enter saves it.
+  const rename = card.getByRole("button", { name: "Rename" });
+  const box = card.getByLabel("Name", { exact: true });
+  await rename.click();
+  await box.fill("Counselor");
+  await box.press("Escape");
+  await expect(name).toHaveText(/Deanna$/);
+  await rename.click();
+  await box.fill("Counselor Troi");
+  await box.press("Enter");
+  await expect(name).toHaveText(/Counselor Troi$/);
+  expect((await heldWith(request, [handle]))[handle]?.name).toBe("Counselor Troi");
+  await deleteContacts(request, [id]);
 });
 
-// Declared locally rather than pulling in @types/node — same reason as
-// api-token.spec.ts: tsconfig's `types` is deliberately narrow.
-declare const Buffer: { from(data: string, encoding: "base64"): Uint8Array };
-
-/// A one-pixel PNG, the smallest photo the contacts app takes.
-const PNG_1PX =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-
-/// Copying what a source says into your contact: the address book's
-/// record of Geordi offers *Use* beside each value, an address copied in
-/// is his from the save on, keeping the card's label and the card, and a
-/// handle's line in the form takes a label at once.
-test("a source's values copy into the contact, and a copied address is his from the save", async ({
+/// Each source that knows a person has a line on their page: it opens on
+/// what that source says, and *Show all* searches for them there.
+test("a contact's page opens on what each source says, and searches it", async ({
   page,
   request,
 }) => {
-  test.setTimeout(90_000);
-  const handle = "email:glaforge@enterprise.starfleet";
-  const other = "email:laforge@enterprise.starfleet";
   const made = await request.post("/applet/datalib_contacts/contacts", {
-    data: { name: "Geordi", handles: [handle] },
+    data: {
+      // Two people's, so that two sources know the contact.
+      name: "Worf and Troi",
+      handles: ["email:worf@enterprise.starfleet", "discord:170100000000000004"],
+    },
   });
   expect(made.ok(), await made.text()).toBeTruthy();
   const { contact_id: id } = (await made.json()) as { contact_id: string };
-  type Contact = { handles: { handle: string | null; label: string | null }[] };
-  const contact = async () =>
-    (await (await request.get(`/applet/datalib_contacts/contact/${id}`)).json()) as Contact;
-
-  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(handle)}, {})`)}`);
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(`contact:${id}`)}, {})`)}`);
   const card = page.locator(".person");
-  await expect(card.locator(".person-name")).toHaveText(/Geordi$/, { timeout: 15_000 });
+  const book = card.getByRole("region", { name: "tng_contacts" });
+  const more = book.getByRole("button", { name: "What tng_contacts says" });
+  await expect(more).toHaveAttribute("aria-expanded", "false", { timeout: 15_000 });
+  await expect(book).not.toContainText("Chief of Security");
+  await more.click();
+  await expect(book).toContainText("Chief of Security");
 
-  // Opening the draft takes a moment, and the next click can come first:
-  // that second copy must not start the form over and lose the first.
-  let letDraftOpen!: () => void;
-  const draftMayOpen = new Promise<void>((open) => (letDraftOpen = open));
-  await page.route("**/applet/datalib_contacts/contact/*/draft", async (r) => {
-    if (r.request().method() === "POST") await draftMayOpen;
-    await r.fallback();
+  await book.getByRole("button", { name: "Show all with them in tng_contacts" }).click();
+  await expect(page.getByTestId("search-input")).toHaveAttribute(
+    "data-query",
+    new RegExp(`^with:contact:${id} source:tng_contacts`),
+  );
+  await deleteContacts(request, [id]);
+});
+
+/// Geordi's address-book card lists two addresses. With the second on
+/// another contact, moving it takes it off that one.
+test("a handle on another contact is moved to the one being made", async ({ page, request }) => {
+  const first = "email:glaforge@enterprise.starfleet";
+  const second = "email:laforge@enterprise.starfleet";
+  const made = await request.post("/applet/datalib_contacts/contacts", {
+    data: { name: "Engineering", handles: [second] },
   });
+  expect(made.ok(), await made.text()).toBeTruthy();
 
-  // The address book's record holds his second address too.
-  const book = card.locator(".person-section", { hasText: "laforge@enterprise.starfleet" }).last();
-  const useTitle = book.getByRole("button", { name: "Use Title “Chief Engineer”" });
-  await useTitle.click();
-  await book
-    .getByRole("button", { name: "Use Email (work) “laforge@enterprise.starfleet”" })
-    .click();
-  letDraftOpen();
-  await expect(card.getByLabel("Title", { exact: true })).toHaveValue("Chief Engineer");
-  await expect(useTitle, "a value the contact holds offers no Use").toHaveCount(0);
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(first)}, {})`)}`);
+  const card = page.locator(".person");
+  await card.getByRole("button", { name: "Add to a contact…" }).click({ timeout: 15_000 });
+  const offers = card.getByRole("list", { name: "Handles to add" });
+  await offers.getByRole("checkbox", { name: "laforge@enterprise.starfleet", exact: true }).check();
+  await offers.getByRole("radio", { name: "Move it here" }).check();
+  await whichContact(card).fill("Geordi");
+  await option(card, "New contact").click();
+  await expect(card.locator(".person-about")).toContainText("In your contacts");
 
-  // The copied address is his only once the draft is saved.
-  expect((await contact()).handles.map((h) => h.handle)).toEqual([handle]);
-  await card.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(card.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
-  const published = (await (
-    await request.get(`/applet/datalib_contacts/contact/${id}/edit`)
-  ).json()) as { fields: { kind: string; value: string; copied_from: unknown }[] };
-  expect(published.fields).toEqual([
-    expect.objectContaining({
-      kind: "title",
-      value: "Chief Engineer",
-      copied_from: expect.objectContaining({ source_id: expect.any(String) }),
-    }),
-  ]);
-  await expect
-    .poll(async () => (await contact()).handles)
-    .toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ handle: other, label: "work" }),
-        expect.objectContaining({ handle, label: null }),
-      ]),
-    );
-  await expect(card.locator(".person-mine .person-handles")).toContainText("work");
+  const holders = await holdersOf(request, [first, second]);
+  expect(holders[first]?.map((c) => c.name)).toEqual(["Geordi"]);
+  expect(holders[second]?.map((c) => c.name)).toEqual(["Geordi"]);
+  const { contact_id: emptied } = (await made.json()) as { contact_id: string };
+  await deleteContacts(request, [holders[first]![0]!.id, emptied]);
+});
 
-  // In the form, a handle is a line, and its label changes at once.
-  await card.getByRole("button", { name: "Edit", exact: true }).click();
-  const label = card.getByLabel("Label for glaforge@enterprise.starfleet", { exact: true });
-  await label.fill("old");
-  await label.press("Tab");
-  await expect
-    .poll(async () => (await contact()).handles.find((h) => h.handle === handle)?.label)
-    .toBe("old");
-  await card.getByRole("button", { name: "Discard", exact: true }).click();
+/// An old address stays on its contact, marked with the date it had
+/// stopped working by: today until the person types another. Undoing a
+/// removal brings the date back too.
+test("a handle is marked as no longer working, dated, and as working again", async ({
+  page,
+  request,
+}) => {
+  const n = Date.now();
+  const old = `email:ro.${n}@bajor.test`;
+  const made = await request.post("/applet/datalib_contacts/contacts", {
+    data: { name: "Ro Laren", handles: [old] },
+  });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const { contact_id: id } = (await made.json()) as { contact_id: string };
+  const stoppedBy = async () => {
+    const r = await request.get(`/applet/datalib_contacts/contact/${id}`);
+    const { handles } = (await r.json()) as { handles: { stopped_working_by: string | null }[] };
+    return handles.map((h) => h.stopped_working_by);
+  };
+
+  await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(old)}, {})`)}`);
+  const card = page.locator(".person");
+  const address = `ro.${n}@bajor.test`;
+  await card.getByRole("button", { name: `${address} no longer works` }).click({ timeout: 15_000 });
+  const by = card.getByLabel("stopped working by");
+  await expect(by).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await by.fill("2364");
+  await by.press("Enter");
+  await expect.poll(stoppedBy).toEqual(["2364"]);
+  const chip = card.locator(`.person-mine a.chip[data-handle="${old}"]`);
+  await expect(chip).toHaveClass(/handle-stale/);
+
+  await card.getByRole("button", { name: `Remove ${address} from Ro Laren` }).click();
+  await expect.poll(stoppedBy).toEqual([]);
+  await card.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(stoppedBy).toEqual(["2364"]);
+
+  await card.getByRole("button", { name: `${address} works again` }).click();
+  await expect(by).toHaveCount(0);
+  await expect.poll(stoppedBy).toEqual([null]);
+  await deleteContacts(request, [id]);
 });
 
 type Held = { id: string; name: string; handles: (string | null)[] };
@@ -792,11 +772,12 @@ test("adding someone takes every ticked handle a source says is theirs", async (
   const card = page.locator(".person");
   const offers = card.getByRole("list", { name: "Handles to add" });
   const box = (shown: string) => offers.getByRole("checkbox", { name: shown });
-  await expect(box("+12025550102")).toBeChecked({ timeout: 15_000 });
+  await card.getByRole("button", { name: "Add to a contact…" }).click({ timeout: 15_000 });
+  await expect(box("+12025550102")).toBeChecked();
   await expect(box("worf@enterprise.starfleet")).toBeChecked();
 
   await box("worf@enterprise.starfleet").uncheck();
-  await card.getByRole("button", { name: "Add to contacts" }).click();
+  await option(card, "New contact").click();
   await expect(card.locator(".person-about")).toContainText("In your contacts");
   await expect(offers).toHaveCount(0);
   let held = await heldWith(request, [tel, address]);
@@ -804,8 +785,8 @@ test("adding someone takes every ticked handle a source says is theirs", async (
   expect(held[address]).toBeUndefined();
 
   await card
-    .getByRole("button", { name: /^Add its other handle/ })
-    .first()
+    .getByRole("group", { name: "Also theirs" })
+    .getByRole("button", { name: /^Add worf@enterprise\.starfleet to / })
     .click();
   await expect
     .poll(async () => (await heldWith(request, [address]))[address]?.handles)
@@ -834,9 +815,13 @@ test("a card with no handle opens its person, by the number with the same digits
 
   const card = page.locator(".person");
   const offered = card.getByRole("checkbox", { name: "+12025550147" });
-  await expect(offered).toBeChecked({ timeout: 15_000 });
+  await expect(card.getByRole("button", { name: "Add to a contact…" })).toBeFocused({
+    timeout: 15_000,
+  });
+  await page.keyboard.press("Enter");
+  await expect(offered).toBeChecked();
   await expect(card.locator(".person-offers")).toContainText("written (202) 555-0147");
-  await expect(card.getByRole("button", { name: "Add to contacts" })).toBeFocused();
+  await expect(whichContact(card)).toHaveValue("Sonya Gomez");
   await page.keyboard.press("Enter");
   await expect(card.locator(".person-about")).toContainText("In your contacts");
   const held = await heldWith(request, [full]);
@@ -850,7 +835,8 @@ test("a card with no handle opens its person, by the number with the same digits
   await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(full)}, {})`)}`);
   const book = card.locator(".person-section", { hasText: "same digits" }).last();
   await expect(book).toContainText("Sonya Gomez", { timeout: 15_000 });
-  await expect(card.getByLabel("Name for a new contact")).toHaveValue("Sonya Gomez");
+  await card.getByRole("button", { name: "Add to a contact…" }).click();
+  await expect(whichContact(card)).toHaveValue("Sonya Gomez");
 });
 
 /// Several rows of an address book become contacts in one go, a group among
@@ -906,8 +892,8 @@ test("the selected cards of an address book are added to contacts", async ({ pag
 });
 
 /// A contact with no handle has a page like any other: its row opens it, and
-/// so does its chip.
-test("a contact with no handle has a page", async ({ page, request }) => {
+/// so does its chip. Deleted there, the page says so.
+test("a contact with no handle has a page, where it is deleted", async ({ page, request }) => {
   const name = `Mot ${Date.now()}`;
   const made = await request.post("/applet/datalib_contacts/contacts", { data: { name } });
   expect(made.ok(), await made.text()).toBeTruthy();
@@ -921,12 +907,12 @@ test("a contact with no handle has a page", async ({ page, request }) => {
     timeout: 15_000,
   });
   await expect(card.locator(".person-about")).toContainText("In your contacts");
-  await card.getByRole("button", { name: "Edit", exact: true }).click();
-  await card.getByLabel("Name", { exact: true }).fill(`${name} the barber`);
-  await card.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(card.locator(".person-name")).toHaveText(/the barber$/);
-
-  await deleteContacts(request, [id]);
+  page.once("dialog", (d) => void d.accept());
+  await card.getByRole("button", { name: "More for this contact" }).click();
+  await page.getByRole("menuitem", { name: "Delete contact…" }).click();
+  await expect
+    .poll(async () => (await request.get(`/applet/datalib_contacts/contact/${id}`)).status())
+    .toBe(404);
   await expect(card).toContainText("This contact is no longer in your contacts.");
 });
 
@@ -949,15 +935,14 @@ test("an address two people share is on both, and its chip names them", async ({
   const card = page.locator(".person");
   const offers = card.getByRole("list", { name: "Handles to add" });
   const shared = offers.getByRole("checkbox", { name: "vineyard@labarre.earth" });
-  await expect(offers.getByRole("checkbox", { name: "marie@labarre.earth" })).toBeChecked({
-    timeout: 15_000,
-  });
+  await card.getByRole("button", { name: "Add to a contact…" }).click({ timeout: 15_000 });
+  await expect(offers.getByRole("checkbox", { name: "marie@labarre.earth" })).toBeChecked();
   await expect(shared).not.toBeChecked();
   await expect(offers).toContainText("on Robert Picard");
   await shared.check();
-  await expect(offers.getByRole("radio", { name: "Both" })).toBeChecked();
-  await expect(card.getByLabel("Name for a new contact")).toHaveValue("Marie Picard");
-  await card.getByRole("button", { name: "Add to contacts" }).click();
+  await expect(offers.getByRole("radio", { name: "Keep it on both" })).toBeChecked();
+  await expect(whichContact(card)).toHaveValue("Marie Picard");
+  await option(card, "New contact").click();
   await expect(card.locator(".person-about")).toContainText("In your contacts");
   await expect(card.locator(".person-mine")).toContainText("shared with Robert Picard");
 
@@ -973,7 +958,7 @@ test("an address two people share is on both, and its chip names them", async ({
   await expect(card.locator(".person-about")).toContainText("Shared by 2 of your contacts");
   const who = card.getByRole("list", { name: "Who has it" });
   await expect(who.locator("a.chip[data-contact]")).toHaveText([/Marie Picard$/, /Robert Picard$/]);
-  await expect(card.getByRole("button", { name: "Add to contacts" })).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Add to a contact…" })).toHaveCount(0);
 
   await deleteContacts(
     request,

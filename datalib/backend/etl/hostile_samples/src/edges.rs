@@ -112,6 +112,8 @@ struct Rendered {
     /// The words the render store's pieces say, which the grid's text,
     /// search and a hit's quote are cut from.
     grid_text: String,
+    /// The document the pieces are of, which the page draws as they come.
+    document_uuid: String,
     next_uuid: &'static str,
     next_text: &'static str,
 }
@@ -156,7 +158,7 @@ pub fn edges() -> Result<Edges> {
 }
 
 fn render(enters: Enters, text: &str) -> Result<Rendered> {
-    let (file, sections, grid_text) = match enters {
+    let (file, sections, grid_text, document_uuid) = match enters {
         Enters::Markdown => chat(Provider::Claude, blocks::markdown(text))?,
         Enters::Slack => {
             let inputs = Inputs::default();
@@ -181,6 +183,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
     let body = file[front_matter_len(&file)..].to_string();
     Ok(Rendered {
         grid_text,
+        document_uuid,
         body,
         sections,
         next_uuid: NEXT,
@@ -197,8 +200,8 @@ fn front_matter_len(file: &str) -> usize {
 }
 
 /// A document whole, its pieces as its reader lays them out, and its
-/// words.
-type Read = (String, Option<Vec<Node>>, String);
+/// words, and its uuid.
+type Read = (String, Option<Vec<Node>>, String, String);
 
 fn chat(provider: Provider, text: Vec<Block>) -> Result<Read> {
     let profile = RenderProfile {
@@ -298,6 +301,7 @@ fn forge(text: &str) -> Result<Read> {
         reviews: true,
         hosts: GITHUB.hosts,
         attachments: GITHUB.attachments,
+        part_id: GITHUB.part_id,
         remote_media: GITHUB.remote_media,
         render_version: 1,
     };
@@ -367,7 +371,8 @@ fn one_doc(docs: Vec<RenderedDocument>) -> Result<Read> {
         .map_err(|d| anyhow::anyhow!("expected one document, got {}", d.len()))?;
     let nodes = doc.drawn();
     let mut words = Vec::new();
-    for piece in section::stored(&doc.document_uuid, &doc.sections) {
+    let keys = section::order_keys(&doc.document_uuid, &doc.sections)?;
+    for piece in section::stored(&doc.document_uuid, &doc.sections, &keys) {
         let says = blocks::read(&piece.text_form, &piece.text)?;
         words.push(blocks::words(&says).text);
     }
@@ -376,5 +381,6 @@ fn one_doc(docs: Vec<RenderedDocument>) -> Result<Read> {
         whole,
         (!nodes.is_empty()).then_some(nodes),
         words.join("\n"),
+        doc.document_uuid,
     ))
 }

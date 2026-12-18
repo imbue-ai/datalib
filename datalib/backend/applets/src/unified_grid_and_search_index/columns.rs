@@ -121,6 +121,8 @@ pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
         HandleKind::Gitlab => "gitlab",
         HandleKind::Notion => "notion",
         HandleKind::Whatsapp => "whatsapp",
+        HandleKind::ApplePhotos => "apple_photos",
+        HandleKind::Lightroom => "lightroom",
         HandleKind::Me => "contacts",
         HandleKind::AiModel => "system",
     }
@@ -831,7 +833,6 @@ mod tests {
         let mut row = SearchRow {
             uuid: "u".into(),
             document_uuid: Some("m".into()),
-            message_index: Some(0),
             snippet: "s".into(),
             sender: "who".into(),
             created_at: Some("2026-06-02T13:00:00-07:00".into()),
@@ -896,7 +897,6 @@ mod tests {
             "name",
             "above",
             "above_uuid",
-            "message_index",
             "sender",
             "author",
             "author_handle",

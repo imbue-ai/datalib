@@ -707,7 +707,9 @@ command = "my-step"
         let root = td.path();
         std::fs::create_dir_all(root.join("a")).unwrap();
         std::fs::write(root.join("a/big"), vec![7u8; 1000]).unwrap();
-        std::os::unix::fs::symlink(root.join("a"), root.join("loop")).unwrap();
+        // Relative, so the link's own size does not depend on where the
+        // temp folder is.
+        std::os::unix::fs::symlink("a", root.join("loop")).unwrap();
         let m = measure(root, &BTreeSet::new());
         assert!(m.root_bytes < 1100, "followed the link: {}", m.root_bytes);
     }

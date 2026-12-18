@@ -267,6 +267,26 @@ lived-in. Every costume, hairstyle and object exact to the Regency period. No te
 A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, the high street of a small market town. An original character with a face of their own, not any actor or real person. George Wickham: A strikingly handsome, charming young officer of about twenty-seven with a fine countenance, curly chestnut hair, a confiding, ingratiating smile and very easy manners; the scarlet coat and gold facings of a militia lieutenant."""
 
 [[image]]
+id = "bluebell_wood"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-17T09:26:35+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+A beech wood in a great Kentish park in late April, early morning: the
+ground a haze of bluebells as far as can be seen, smooth grey beech trunks,
+the new leaves an almost luminous pale green, sunlight slanting in long
+shafts through a little mist, a cock pheasant stepping across the path.
+Cool blues and fresh greens."""
+
+[[image]]
 id = "brighton_camp"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1799006862
@@ -306,6 +326,27 @@ Hertfordshire: the plain sensible bride in a pelisse and bonnet comes out of
 the door on the arm of the tall heavy clergyman groom, who is beaming and
 talking; her friend, the dark-haired young woman, stands on the path
 watching with a brave smile."""
+
+[[image]]
+id = "christmas_snow"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-17T09:25:52+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+The walled garden of a Hertfordshire manor house on Christmas morning
+under fresh deep snow, more still falling softly: a holly bush heavy with red
+berries, a robin perched on the handle of a garden spade left in the snow,
+an old red-brick wall with a wooden door, the house's windows lit yellow
+behind. Blue-grey winter light, the snow untouched but for a cat's
+footprints."""
 
 [[image]]
 id = "collins_bow"
@@ -410,6 +451,31 @@ stands at the gate in a shawl, waving; the great house of Rosings Park
 visible over the trees beyond."""
 
 [[image]]
+id = "hunsford_proposal"
+model = "Qwen/Qwen-Image-2.1"
+seed = 34
+drawn = 2026-12-16T19:31:57+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The small parlour of a Kent parsonage on an April evening, lit by one
+candle and the last blue daylight at the window: the height of a furious
+quarrel, seen from the side, two people in profile glaring into each other's
+eyes across an arm's length. On the left, facing right, the dark-haired young
+woman is in a rage, shouting at him, her brows drawn hard together, her cheeks
+flushed, tears of anger on them, one hand flung up between them to refuse him.
+On the right, facing left, the tall dark-haired gentleman has gone white, his
+brow furrowed in pain and anger, his lips parted, as if she had struck him.
+Neither looks toward the camera. Only these two people."""
+
+[[image]]
 id = "jane_engaged"
 model = "Qwen/Qwen-Image-2.1"
 seed = 553896937
@@ -450,6 +516,46 @@ streaming cold, a shawl round her, smiling weakly; the dark-haired sister
 sits on the bed holding her hand. Rain on the window."""
 
 [[image]]
+id = "kenilworth_dusk"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:27:51+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+The red sandstone ruins of Kenilworth Castle in Warwickshire at dusk
+in July, seen across a meadow: the roofless great hall with its tall empty
+traceried windows and the broken keep against a lavender and apricot sky,
+ivy on the walls, rooks wheeling over the towers, red cattle grazing in the
+long grass of the meadow below. Soft fading light."""
+
+[[image]]
+id = "kent_blossom"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-17T09:26:13+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+An old Kentish cherry orchard in full white blossom in mid-April:
+gnarled trees in long rows, petals drifting onto the grass, ewes and newborn
+lambs grazing beneath the trees, one lamb leaping. A wooden hurdle fence in
+front, the North Downs a soft blue line beyond. Bright fresh spring sunshine
+with a few small white clouds, clean greens and whites."""
+
+[[image]]
 id = "lady_catherine_visit"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2974668405
@@ -468,6 +574,94 @@ A small wild garden of shrubs and paths beside a Hertfordshire
 house in October: the tall imperious lady in a plumed bonnet and travelling
 cloak points her finger and lectures; the dark-haired young woman faces her,
 quite composed, chin up, refusing."""
+
+[[image]]
+id = "lambton_letter"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1813
+drawn = 2026-12-16T19:17:01+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The plain upstairs parlour of a Derbyshire country inn on a grey
+August morning: the dark-haired young woman has collapsed into a chair,
+crying bitterly, her face crumpled and wet with tears, one hand pressed to
+her mouth, an opened letter crushed in the other. The tall dark-haired
+gentleman kneels on one knee beside her chair, leaning toward her with an
+anguished, tender face, his hand held out but not daring to touch her. They
+look at each other or at the letter; neither looks toward the camera. Only
+these two people."""
+
+[[image]]
+id = "lambton_moonlight"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:29:41+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+A small Derbyshire stone village late at night by the light of a full
+moon: a steep street of grey stone cottages with one or two windows still lit
+by candles, the inn's painted sign hanging over its door, a church spire
+against a deep blue sky with stars, a cat sitting on a dry-stone wall in
+the foreground. Cool blue and silver moonlight and small warm points of
+candlelight, as a phone sees at night."""
+
+[[image]]
+id = "lane_engaged"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-16T19:19:08+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A Hertfordshire lane between golden October hedges in low warm
+sunlight: the dark-haired young woman and the tall dark-haired gentleman
+have stopped walking and stand face to face, very close, holding both of
+each other's hands between them, foreheads almost touching. She is laughing
+with tears of joy in her eyes; he is smiling openly, his whole face lit with
+heartfelt happiness and relief. Both are seen in profile, gazing at each
+other; neither looks toward the camera. Only these two people."""
+
+[[image]]
+id = "longbourn_mist"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-17T09:25:09+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+The meadow below an old Hertfordshire manor house at sunrise in early
+October: a low white mist lying over the grass, an old hawthorn hedge whose
+cobwebs are beaded with dew, a few sheep half-lost in the mist, a line of
+elms, and the sun a pale disc just clearing them. Cold blue shadows and the
+first thin gold light."""
 
 [[image]]
 id = "lydia_bonnet"
@@ -509,6 +703,26 @@ bold laughing girl, now married, untamed, unabashed, wild, noisy and
 fearless, takes off her glove to show her wedding ring to everyone; the
 handsome officer smiles easily beside her; her mother embraces her in
 raptures; the rest of the family stand stiffly."""
+
+[[image]]
+id = "matlock_heron"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:28:13+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+The gorge at Matlock Bath in Derbyshire on a July morning: the River
+Derwent running clear and quick over brown stones, mist lifting off the
+water, the sheer grey limestone cliff of High Tor rising above steep hanging
+woods, and a grey heron standing quite still in the shallows in the
+foreground. Cool morning light, greens, greys and silver."""
 
 [[image]]
 id = "meryton_assembly"
@@ -593,6 +807,91 @@ chaise and four and a loaded baggage cart arriving at the door, servants
 unloading trunks, autumn trees turning gold."""
 
 [[image]]
+id = "oakham_sunset"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:30:03+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+The view from the top of a low wooded hill in Hertfordshire at sunset
+in October: stubble fields and hedgerows falling away below, a square church
+tower and the roofs of a village among trees, smoke rising from chimneys,
+and a sky of flaming orange and rose with long violet clouds; rooks flying
+home in a loose line across it. Rich deep sunset colour."""
+
+[[image]]
+id = "peak_heather"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:28:35+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+Stanage Edge in the Peak of Derbyshire at sunset in August: a long
+dark gritstone crag running away along the top of the hill, great rounded
+boulders below it, the moor all purple with flowering heather, a few
+blackface sheep among the rocks, and the whole valley beyond in gold haze
+under a sky of apricot, rose and pale blue."""
+
+[[image]]
+id = "pemberley_deer"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:28:57+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+Fallow deer grazing in a great Derbyshire deer park on an August
+evening: a buck with broad palmate antlers in the foreground lifting his
+head, does and dappled fawns beyond, an old stone bridge of three arches over
+a river, and far off a great golden-stone house with many windows catching
+the last sun, wooded hills behind. Long shadows, warm low light and a little
+evening mist on the river."""
+
+[[image]]
+id = "pemberley_frost"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1813
+drawn = 2026-12-16T19:25:28+01:00
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The edge of a frozen lake in the park of a great Derbyshire house
+on a bright hard frosty January morning, breath smoking in the cold: the
+dark-haired young woman, in a red wool cloak, has just said something
+teasing and clings to the arm of the tall dark-haired gentleman, her
+husband; he has thrown back his head in a great helpless laugh, eyes shut,
+and she is laughing up at him in delight. Their hats are off and their hair
+blown about. Neither looks toward the camera. White trees and the stone
+house far off across the ice. Only these two people."""
+
+[[image]]
 id = "pemberley_house"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2163941970
@@ -609,6 +908,28 @@ ground and backed by a ridge of high woody hills, a stream swelled into a
 natural-looking lake before it, a stone bridge, the deer park beyond. Nobody
 is in the picture at all: no person, no figure, no animal but a few distant
 deer. A picture for a guide to the house."""
+
+[[image]]
+id = "pemberley_library"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:29:19+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+Indoors, the library of a great Derbyshire country house in the late
+afternoon: tall mahogany shelves of leather-bound books with gilt spines, a
+gallery with a brass rail running round the room, sunlight from tall windows
+falling in long bright bars across a faded Turkey carpet, a big shaggy grey
+deerhound asleep in front of the cold marble fireplace, a library globe and
+a reading stand with a book left open. Dust motes in the light; deep browns,
+reds and gold."""
 
 [[image]]
 id = "pemberley_meeting"
@@ -762,6 +1083,27 @@ open-mouthed, dark curls under a newly trimmed bonnet; a white dress with a
 scarlet ribbon."""
 
 [[image]]
+id = "rainy_window"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-17T09:25:31+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+Indoors, a Regency morning room on a dark November afternoon of heavy
+rain: rain running down the small panes of a tall sash window, the garden a
+grey blur beyond. On the cushioned window seat a tabby cat asleep, curled
+nose to tail; beside it a work basket spilling ribbons and two half-made
+pink shoe-roses. One candle lit early on the sill. Grey daylight and a
+little candlelight."""
+
+[[image]]
 id = "rosings_dinner"
 model = "Qwen/Qwen-Image-2.1"
 seed = 3010239718
@@ -804,6 +1146,26 @@ the dark-haired young woman, who hesitates before taking it. Mist on the
 grass, new leaves."""
 
 [[image]]
+id = "rosings_lake_rain"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1812
+drawn = 2026-12-17T09:27:08+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+A Palladian landscape park in heavy April rain: across a dark lake
+dimpled all over by rain stands a classical domed temple with white columns,
+a stone bridge of five arches in the middle distance, wet beeches and dark
+rhododendrons along the shore, low grey cloud on the hills. A pair of swans
+on the water. Everything grey-green, dripping and soft."""
+
+[[image]]
 id = "second_proposal_walk"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2148066939
@@ -822,6 +1184,26 @@ A country lane in Hertfordshire in October, hedges turning gold:
 the dark-haired young woman and the tall dark-haired gentleman walk slowly
 side by side, a little behind a laughing couple far ahead; she looks up at
 him, he looks down at her, both smiling and shy."""
+
+[[image]]
+id = "summer_storm"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+drawn = 2026-12-17T09:27:19+01:00
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, gentle grain, like a still from a naturalistic period film. Its
+colours are the true colours of that hour, season and weather (cold blue at
+dawn, grey in rain, white in snow, gold at sunset), not one warm grade for
+every picture. No people anywhere in frame. Whatever people have made is
+exact to the Regency period. No modern object, no power line, no tarmac
+road, no text, no watermark.
+
+A summer thunderstorm coming over Hertfordshire hay meadows on a June
+evening: towering dark slate-grey clouds filling the sky, a shaft of low sun
+lighting the haycocks and a line of elms a brilliant gold against the storm,
+swallows flying low over the grass, a farm cart left by a field gate, the
+first big raindrops. Dramatic contrast of gold light and blue-black sky."""
 
 [[image]]
 id = "the_letter"

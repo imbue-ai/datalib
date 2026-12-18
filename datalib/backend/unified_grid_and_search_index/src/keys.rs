@@ -7,7 +7,7 @@
 use std::sync::LazyLock;
 
 use datalib_h3::parse_box;
-use datalib_query::table::{Case, Column, FreeText, SearchKey, SearchTable};
+use datalib_query::table::{Case, Column, SearchKey, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::kinds::NodeKey;
@@ -210,8 +210,8 @@ fn flags<C: Column>() -> impl Iterator<Item = &'static (&'static str, C)> {
 pub struct Keys<C: 'static>(Vec<Key<C>>);
 
 impl<C: Column> Keys<C> {
-    /// A table's own keys: its columns', and the stamps, the flags and
-    /// how free text is searched, where it has them.
+    /// A table's own keys: its columns', the stamps and the flags where
+    /// it has them, and how free text is searched.
     pub fn of_table() -> Self {
         let table = |reads, key, aliases| Key {
             key,
@@ -238,9 +238,7 @@ impl<C: Column> Keys<C> {
         if !<C::Table as SearchTable>::FLAGS.is_empty() {
             keys.push(table(Reads::Is, "is", &[]));
         }
-        if matches!(<C::Table as SearchTable>::FREE_TEXT, FreeText::Ranked) {
-            keys.push(table(Reads::Semantic, "semantic", &[]));
-        }
+        keys.push(table(Reads::Semantic, "semantic", &[]));
         Keys(keys)
     }
 

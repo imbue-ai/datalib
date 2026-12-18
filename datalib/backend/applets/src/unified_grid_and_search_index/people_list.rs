@@ -1,6 +1,6 @@
-//! The contacts list's counts and its Unfiled tab: how much each contact
-//! and each author on no contact wrote, from the grid's rows, which is
-//! what `from:` finds (docs/dev/contacts.md §"How much someone wrote").
+//! The contacts list's counts and its *Not in contacts* tab: how much
+//! each contact and everyone on no contact wrote, which is what `from:`
+//! finds (docs/dev/contacts.md §"How much someone wrote").
 //! Who is filed is read from the contacts store, and who is spam from
 //! the Annotations store, each a detached read; each applet stays its
 //! store's one writer.
@@ -88,19 +88,25 @@ pub(super) struct UnfiledAsk {
     not_real: bool,
 }
 
-/// Everyone the grid's rows were written by who is on no contact, as a
-/// typed table (docs/dev/cards.md § "Typed tables"), most written first:
-/// not the library's owner, a model or `me`, and no sender marked not
+/// Everyone the sources name or who wrote something, and who is on no
+/// contact, as a typed table (docs/dev/cards.md § "Typed tables"), most
+/// written first: not the library's owner, a model or `me`, and no sender marked not
 /// real unless `?not_real=true`, which marks them.
 pub(super) async fn unfiled(
     State(s): State<Index>,
     Query(ask): Query<UnfiledAsk>,
 ) -> Result<Json<Value>, StatusCode> {
-    let all = s
+    let wrote = s
         .repo
         .authors()
         .await
         .map_err(|e| failed("could not count what everyone wrote", e))?;
+    let named = s
+        .repo
+        .named()
+        .await
+        .map_err(|e| failed("could not list everyone the sources name", e))?;
+    let all = authors::with_named(wrote, named);
     let filing = filing(&s.root)
         .await
         .map_err(|e| failed("could not read the contacts", format!("{e:#}")))?;
@@ -153,7 +159,7 @@ pub(super) async fn unfiled(
     }
     columns.extend([
         ColumnSpec::new("items", "Items", ColumnType::Count)
-            .describe("How many rows they wrote: what `from:` finds."),
+            .describe("How many items they wrote: what `from:` finds."),
         ColumnSpec::new("last_at", "Last", ColumnType::Timestamp).describe("When they last wrote."),
     ]);
     Ok(Json(

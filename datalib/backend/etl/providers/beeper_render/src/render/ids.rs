@@ -12,6 +12,7 @@ pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Millis;
 pub const KIND_ROOM: &str = "room";
 pub const KIND_USER: &str = "user";
 pub const KIND_EVENT: &str = "event";
+pub const KIND_ABSENT_EVENT: &str = "absent_event";
 pub const KIND_PEOPLE: &str = "people";
 pub const KIND_ACCOUNT: &str = "account";
 
@@ -45,6 +46,18 @@ pub fn event(source_id: &str, native_event_id: &str, timestamp_ms: i64) -> Ident
         KIND_EVENT,
         native_event_id.to_string(),
         Some(timestamp_ms),
+    )
+}
+
+/// What stands for an event the store does not hold that reactions
+/// name, by its id. No stamp: nothing says when it was sent, and a kind
+/// of its own keeps it apart from the event's own id once it is held.
+pub fn absent_event(source_id: &str, native_event_id: &str) -> Identity {
+    IDS.mint(
+        source_id,
+        KIND_ABSENT_EVENT,
+        native_event_id.to_string(),
+        None,
     )
 }
 

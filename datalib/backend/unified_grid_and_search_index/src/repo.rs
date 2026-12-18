@@ -7,7 +7,6 @@ use async_trait::async_trait;
 
 use crate::db::ChatMeta;
 use crate::group::{Grouping, Within};
-use crate::hits::DatalibNodeRef;
 use crate::keys::Key;
 use crate::kind_columns::RowValue;
 use crate::query::ParsedQuery;
@@ -87,12 +86,12 @@ pub trait IndexRepo: Send + Sync {
     /// Which of `nodes` have a place directly under them.
     async fn holding_places(&self, nodes: &[String]) -> Result<Vec<String>, RepoError>;
 
-    /// How many rows are below each of `nodes` ([`crate::places::ITEMS_BELOW_SQL`]),
-    /// keyed by uuid; a node the index holds nothing below is absent.
-    async fn items_below(
+    /// What is below each of `nodes` ([`crate::places::BELOW_SQL`]), keyed
+    /// by uuid; a node the index holds nothing below is absent.
+    async fn below(
         &self,
         nodes: &[String],
-    ) -> Result<std::collections::HashMap<String, i64>, RepoError>;
+    ) -> Result<std::collections::HashMap<String, crate::places::Below>, RepoError>;
 
     /// The node `uuid` names, `None` when the index holds none.
     async fn node(&self, uuid: &str) -> Result<Option<crate::places::Node>, RepoError>;
@@ -112,13 +111,11 @@ pub trait IndexRepo: Send + Sync {
         within: &[Within],
     ) -> Result<Listing, RepoError>;
 
-    /// How many of the rows [`ordered_uuids`](Self::ordered_uuids) lists
-    /// for `query` and `within` are stamped after `utc` in `column`: the
-    /// head of an order newest first by it that is still to come.
+    /// How many of `listed`, rows in an order newest first by `column`, are
+    /// stamped after `utc`: the head of it that is still to come.
     async fn count_after(
         &self,
-        query: &ParsedQuery,
-        within: &[Within],
+        listed: &[&str],
         column: DatalibNodeColumn,
         utc: &str,
     ) -> Result<usize, RepoError>;
@@ -200,12 +197,6 @@ pub trait IndexRepo: Send + Sync {
         document_uuids: &[String],
     ) -> Result<std::collections::HashMap<String, DocumentStore>, RepoError>;
 
-    /// The rows of the documents the search's hits name, by `document_uuid`.
-    async fn datalib_node_refs_for_documents(
-        &self,
-        document_uuids: &[String],
-    ) -> Result<Vec<DatalibNodeRef>, RepoError>;
-
     /// Every row that is a whole document, with just what the embedding
     /// map shows of it. Empty for a root with no index yet.
     async fn document_rows(&self) -> Result<Vec<MapDocRow>, RepoError>;
@@ -222,11 +213,10 @@ pub trait IndexRepo: Send + Sync {
     /// left out.
     async fn matching_rows(&self, q: &ParsedQuery) -> Result<Vec<MatchingRows>, RepoError>;
 
-    /// Which of `document_uuids` hold a row `q`'s structured terms match.
-    async fn documents_kept(
+    /// Which of `uuids` are no row of the index.
+    async fn missing_rows(
         &self,
-        q: &ParsedQuery,
-        document_uuids: &[String],
+        uuids: &[String],
     ) -> Result<std::collections::HashSet<String>, RepoError>;
 
     /// List outgoing edges originating from `document_uuid`. Each
@@ -250,10 +240,13 @@ pub trait IndexRepo: Send + Sync {
     /// wrote and the name it wrote the most under.
     async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError>;
 
+    /// Every handle a source gave a name, whether it wrote anything or
+    /// not, with one of its names.
+    async fn named(&self) -> Result<Vec<(String, String)>, RepoError>;
+
     /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
-    /// or missing store — like [`datalib_node_refs_for_documents`](Self::datalib_node_refs_for_documents),
-    /// a bare data root just means there's nothing to pick yet.
+    /// or missing store: a bare data root has nothing to pick yet.
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError>;
 
     /// The problems filed in one document, errors first.

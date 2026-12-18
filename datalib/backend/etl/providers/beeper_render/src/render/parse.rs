@@ -17,7 +17,7 @@ use datalib_etl::doltlite_raw;
 use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_render::inputs::{changed_rows, Inputs, RawRange};
 use datalib_handle::Handle;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::sql;
 use serde_json::Value;
 use sqlx::sqlite::SqlitePool;
@@ -750,35 +750,25 @@ fn bridge_of(account_id: &str) -> &str {
     account_id.split(['.', '_']).next().unwrap_or(account_id)
 }
 
-/// A `problems` row per kind of account whose chats no document shows. On
-/// Beeper's own `hungryserv` and in its `$space`s nothing is wrong, so that
-/// row is at `info`; a bridge this list does not know is a warning.
-pub fn unlisted_chat_rows(
-    unlisted: &BTreeMap<String, usize>,
-    source_id: &str,
-    render_version: u32,
-) -> Vec<ProblemRow> {
+/// A warning per kind of account whose chats no document shows: a bridge
+/// this list does not know, or Beeper's own `hungryserv` and `$space`s.
+pub fn unlisted_chat_rows(unlisted: &BTreeMap<String, usize>, source_id: &str) -> Vec<ProblemRow> {
     unlisted
         .iter()
         .map(|(bridge, chats)| {
-            let (severity, why) = if bridge == "hungryserv" || bridge.starts_with('$') {
-                (Severity::Info, "Beeper's own, not a bridge")
-            } else {
-                (Severity::Warning, "a bridge this render does not know")
-            };
             ProblemRow::new(
                 source_id,
                 Stage::Parse,
                 Scope::Entity(&format!("{UNLISTED_BRIDGES}:{bridge}")),
                 None,
-                Outcome::Dropped,
+                Severity::Warning,
                 Problem::explained(
                     Reason::UncoveredType,
                     None,
-                    &format!("{chats} chat(s) on {bridge} ({why}) not shown"),
-                )
-                .severity(severity),
-                Some(render_version),
+                    &format!(
+                        "{chats} chat(s) on {bridge}, which this render does not know, not shown"
+                    ),
+                ),
             )
         })
         .collect()

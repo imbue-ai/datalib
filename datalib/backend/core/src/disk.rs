@@ -133,7 +133,9 @@ mod tests {
     #[test]
     fn symlinks_are_not_followed() {
         let td = fixture();
-        std::os::unix::fs::symlink(td.path().join("a"), td.path().join("c/loop")).unwrap();
+        // Relative, so the link's own size does not depend on where the
+        // temp folder is.
+        std::os::unix::fs::symlink("../a", td.path().join("c/loop")).unwrap();
         let m = measure(td.path());
         assert_eq!(m.files, 5, "the link itself counts as one entry");
         assert!(

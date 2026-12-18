@@ -1001,19 +1001,31 @@ mod tests {
         rendered_doc_of(GROUP, uuid, sections)
     }
 
+    /// A row for the document and one under it for each other node a
+    /// piece names, as a renderer hands them over.
     fn rendered_doc_of(group: &str, uuid: &str, sections: Vec<Section>) -> RenderedDocument {
-        let row = DatalibNode::builder()
-            .uuid(uuid)
-            .provider(Provider::Test)
-            .kind(datalib_schema::kinds::Kind::new("Test"))
-            .source_label("Test")
-            .name(Some("Ten Forward".to_string()))
-            .words("body")
-            .document_uuid(Some(uuid.to_string()))
-            .is_document(true)
-            .item_count(Some(1))
-            .build()
-            .unwrap();
+        let row = |node: &str| {
+            DatalibNode::builder()
+                .uuid(node)
+                .provider(Provider::Test)
+                .kind(datalib_schema::kinds::Kind::new("Test"))
+                .source_label("Test")
+                .name(Some("Ten Forward".to_string()))
+                .words("body")
+                .document_uuid(Some(uuid.to_string()))
+                .is_document(node == uuid)
+                .item_count(Some(1))
+                .build()
+                .unwrap()
+        };
+        let mut rows = vec![row(uuid)];
+        rows.extend(
+            sections
+                .iter()
+                .filter_map(|s| s.uuid.as_deref())
+                .filter(|&u| u != uuid)
+                .map(row),
+        );
         RenderedDocument {
             heading: None,
             text_hash_blake3: None,
@@ -1021,7 +1033,7 @@ mod tests {
             source_id: group.to_string(),
             render_unit_key: None,
             render_version: 1,
-            rows: vec![row],
+            rows,
             sections,
             front: Default::default(),
             edges: Vec::new(),
@@ -1033,10 +1045,14 @@ mod tests {
         }
     }
 
-    fn thread(text: &str) -> Vec<Section> {
+    /// A chat's title and one message, each its own node's body.
+    fn thread(uuid: &str, text: &str) -> Vec<Section> {
         vec![
-            Section::says(None, blocks::markdown("# Ten Forward")),
-            Section::in_box("m1", "msg".into(), blocks::markdown(text)),
+            Section::says(
+                Some(&format!("{uuid}-opening")),
+                blocks::markdown("# Ten Forward"),
+            ),
+            Section::in_box(&format!("{uuid}-m1"), "msg".into(), blocks::markdown(text)),
         ]
     }
 
@@ -1091,7 +1107,7 @@ mod tests {
 
     /// One document, `uuid`, saying `text`, committed under `group`.
     fn one_doc(root: &Path, group: &str, uuid: &str, text: &str) {
-        let doc = rendered_doc_of(group, uuid, thread(text));
+        let doc = rendered_doc_of(group, uuid, thread(uuid, text));
         commit_of(root, group, &[doc], &[]);
     }
 
@@ -1216,7 +1232,7 @@ mod tests {
         let root = td.path();
         let docs: Vec<RenderedDocument> = ["d-tea", "d-hush"]
             .into_iter()
-            .map(|u| rendered_doc(u, thread(u)))
+            .map(|u| rendered_doc(u, thread(u, u)))
             .collect();
         commit(root, &docs, &[]);
         let bar = Recorder::default();
@@ -1517,8 +1533,8 @@ mod tests {
     async fn the_keyword_pass_follows_the_render_store() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
-        let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
-        let hush = rendered_doc("d-hush", thread("Shields up"));
+        let tea = rendered_doc("d-tea", thread("d-tea", "Tea, Earl Grey"));
+        let hush = rendered_doc("d-hush", thread("d-hush", "Shields up"));
         commit(root, &[tea.clone(), hush.clone()], &[]);
 
         assert_eq!(
@@ -1529,15 +1545,18 @@ mod tests {
             }
         );
         let held = indexed(root).await;
-        let text = join(&tea.sections);
         assert_eq!(
             held["d-tea"],
-            IndexKey::drawn_now_of(&blake3::hash(text.as_bytes()).to_hex(), None, &[],)
+            IndexKey::drawn_now_of(
+                &datalib_etl_render::section::text_hash_blake3(None, &tea.sections),
+                None,
+                &[],
+            )
         );
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
 
-        let tea2 = rendered_doc("d-tea", thread("Tea, hot"));
+        let tea2 = rendered_doc("d-tea", thread("d-tea", "Tea, hot"));
         commit(root, &[tea2], &["d-hush".to_string()]);
         assert_eq!(
             update(root).await,
@@ -1558,7 +1577,12 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         let docs: Vec<RenderedDocument> = (0..20)
-            .map(|i| rendered_doc(&format!("d{i}"), thread(&format!("Log entry {i}"))))
+            .map(|i| {
+                rendered_doc(
+                    &format!("d{i}"),
+                    thread(&format!("d{i}"), &format!("Log entry {i}")),
+                )
+            })
             .collect();
         commit(root, &docs, &[]);
         update(root).await;
@@ -1572,7 +1596,7 @@ mod tests {
 
         commit(
             root,
-            &[rendered_doc("d7", thread("Log entry 7, amended"))],
+            &[rendered_doc("d7", thread("d7", "Log entry 7, amended"))],
             &["d3".to_string()],
         );
         let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
@@ -1596,6 +1620,35 @@ mod tests {
             }
         );
         assert_eq!(indexed(root).await.len(), 19);
+    }
+
+    /// The index files each piece's text under the node it is the body
+    /// of, so a re-render that hands the same text to another node is put
+    /// again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_piece_handed_to_another_node_is_put_again() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let tea = rendered_doc("d-tea", thread("d-tea", "Tea, Earl Grey"));
+        commit(root, std::slice::from_ref(&tea), &[]);
+        update(root).await;
+
+        let mut sections = tea.sections.clone();
+        sections[0].uuid = Some("d-tea-title".into());
+        let retitled = rendered_doc("d-tea", sections);
+        assert_eq!(
+            join(&retitled.sections),
+            join(&tea.sections),
+            "the same text"
+        );
+        commit(root, std::slice::from_ref(&retitled), &[]);
+        assert_eq!(
+            update(root).await,
+            Done {
+                put: 1,
+                ..Done::default()
+            }
+        );
     }
 
     /// A document's indexed text names the places it sits in, so a
@@ -1630,7 +1683,7 @@ mod tests {
             store.commit("test").unwrap();
             store.close();
         };
-        let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
+        let tea = rendered_doc("d-tea", thread("d-tea", "Tea, Earl Grey"));
         commit(root, std::slice::from_ref(&tea), &[]);
         put_place("Bridge");
         update(root).await;
@@ -1694,7 +1747,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         let rr = render_root(root);
-        let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
+        let tea = rendered_doc("d-tea", thread("d-tea", "Tea, Earl Grey"));
         commit(root, &[tea], &[]);
         assert_eq!(update(root).await.put, 1);
 
@@ -1733,14 +1786,14 @@ mod tests {
         let mut out = Vec::new();
         for word in words {
             let hits = datalib_unified_grid_and_search_index::search_index::word_hits(
-                root, word, None, None, 1_000,
+                root, word, None, None,
             )
             .await
             .unwrap()
             .expect("an index");
             out.push(
                 hits.into_iter()
-                    .map(|(document, hit)| (document, format!("{:?}", hit.place), hit.score))
+                    .map(|(document, hit)| (document, format!("{:?}", hit.item), hit.score))
                     .collect(),
             );
         }
@@ -1761,7 +1814,7 @@ mod tests {
         let root = dir.path();
         let titled = |title: &str| RenderedDocument {
             front: datalib_etl_render::front_matter::Front::new().name("title", title),
-            ..rendered_doc("d1", thread("Engage."))
+            ..rendered_doc("d1", thread("d1", "Engage."))
         };
         commit(root, &[titled("Ten Forward")], &[]);
         update(root).await;
@@ -1818,7 +1871,12 @@ mod tests {
         let root = td.path();
         let many = DOCUMENT_BATCH + 1;
         let docs: Vec<RenderedDocument> = (0..many)
-            .map(|i| rendered_doc(&format!("d{i}"), thread(&format!("Log entry {i}"))))
+            .map(|i| {
+                rendered_doc(
+                    &format!("d{i}"),
+                    thread(&format!("d{i}"), &format!("Log entry {i}")),
+                )
+            })
             .collect();
         commit(root, &docs, &[]);
         one_doc(root, OTHER, "d-hypo", "a hypospray log");
@@ -1928,14 +1986,20 @@ mod tests {
                     )
                 },
             ),
-            Section::says(None, blocks::markdown("Page 2: the replicator manual")),
+            Section::says(
+                Some("p2"),
+                blocks::markdown("Page 2: the replicator manual"),
+            ),
         ];
         let mut message = tea.rows[0].clone();
         message.uuid = "m1".into();
         message.is_document = false;
         message.author = Some("Will Riker".into());
         message.created_at = Some("2026-03-03T14:05:00-08:00".into());
+        let mut page = message.clone();
+        page.uuid = "p2".into();
         tea.rows.push(message);
+        tea.rows.push(page);
         commit(root, &[tea], &[]);
 
         let docs = draw_batch(root, GROUP, vec!["d-tea".into()]).await.unwrap();

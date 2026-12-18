@@ -106,7 +106,7 @@ has the parameters.
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
-| `GET /people/unfiled` | everyone who wrote and is on no contact, most first, as a typed table; `?not_real=true` adds the senders marked not real |
+| `GET /people/unfiled` | everyone the sources know who is on no contact, whoever wrote the most first, as a typed table; `?not_real=true` adds the senders marked not real |
 | `GET /cells/{z}/{x}/{y}?q=&detail=` | one web map tile of where a search's nodes are, as a Mapbox Vector Tile: each H3 cell and how many it holds |
 | `POST /index_state` | `{"document_uuids": […]}`, at most 2,000: whether the search index holds each document and has embedded it |
 | `GET /embedding_map` | the documents' embeddings laid out on a plane; `/embedding_map/matches` the ones a search finds |
@@ -289,8 +289,9 @@ and no reset or re-download touches it.
 ### Places
 
 A **place** is what you browse or filter by: an account, a label, a
-channel, a folder, a page with pages in it, never a thread or a message.
-Places sit in places: a channel in its workspace, a label in its account.
+channel, a folder, a note or a page, a heading in one, never a thread or a
+message. Places sit in places: a channel in its workspace, a label in its
+account, a heading in its page. A heading's `doc` is the page it is in.
 What else is directly in a place, its threads and its documents, is a
 search: `at:<uuid>` in [the query language](searching.md#keys), with
 `is:document` for one result a document.

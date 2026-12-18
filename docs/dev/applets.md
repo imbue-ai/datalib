@@ -97,7 +97,7 @@ grid.
 One invocation, one process:
 
 ```
-<command> --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
+<command> [--read-only] --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
 ```
 
 **Write the directory, listen on the unix socket `--socket` names, then
@@ -174,8 +174,26 @@ fixing, one line from the exit that fixes it. Write best-effort
 (`let _ = writeln!(…)`), the way `print_ready` and
 `datalib_parent_watch::report` do.
 
-That is the whole contract. There is no protocol version, no handshake,
-and no registration call.
+### A library served read-only
+
+When the server runs as `datalib-http --read-only`, it adds
+`--read-only` to each applet's command line, beside `--socket` and
+`--frontend-dir`. The applet must then refuse every route that changes
+anything, with a `403`, and print `DATALIB_APPLET_READY read_only`
+instead of the bare line. The gateway starts no applet that prints the
+bare line, and refuses one that prints `read_only` when it was not
+asked to, so an applet that has never heard of the mode is not proxied
+to at all; one whose argument parser refuses an unknown flag stops
+before it is ready, which comes to the same. A read that is sent as a `POST`,
+because its question is long, is still a read.
+
+In `datalib-applet` the gate does this (`applets/src/gate.rs`): each
+applet hands it the routes it answers read-only, by method and by the
+path its router spells. The contacts and Annotations applets hand it
+their routes of kind `read`.
+
+That is the whole contract. There is no protocol version and no
+registration call; the `read_only` word is the one reply an applet owes.
 
 ## Applets are started eagerly and kept running
 

@@ -145,6 +145,31 @@ fn drawn_golden() -> String {
         .collect()
 }
 
+/// A chunk cut from inside a message reads back from a whole word, with the
+/// marks in it left out and nothing of the envelope, whose bytes its own
+/// are counted after.
+#[test]
+fn a_passage_is_its_chunks_words_alone() {
+    let mut said = item("Worf", "", "Set **phasers** to naïve stun");
+    said.marks = vec![4..6, 13..15];
+    let pieces = [said, item("Data", "", "Aye.")];
+    let drawn = draw(&pieces, &Facts::default());
+    let node = format!("{}{}", drawn[0].text, drawn[1].text);
+    let of = |from: &str, to: &str| {
+        let chunk = Chunk {
+            start: node.find(from).unwrap(),
+            end: node.find(to).unwrap() + to.len(),
+            first_section: 0,
+            last_section: 1,
+        };
+        passage(&pieces, &drawn, &chunk)
+    };
+    assert_eq!(of("Worf", "Aye."), "Set phasers to naïve stun\n\nAye.");
+    assert_eq!(of("asers", "stun"), " to naïve stun");
+    assert_eq!(of("naïve", "naïve"), "naïve");
+    assert_eq!(of("Worf", "Worf"), "", "the envelope alone");
+}
+
 /// A page is drawn after a line of the facts worth searching for, each
 /// piece whole, its words as they come: `<draft>` is text.
 #[test]

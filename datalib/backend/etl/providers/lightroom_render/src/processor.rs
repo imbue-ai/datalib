@@ -15,7 +15,7 @@ use datalib_etl_render::pages::block_on;
 use datalib_etl_render::processor::{
     plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::NamedZone;
 use sqlx::SqlitePool;
@@ -177,14 +177,13 @@ fn xmp_problems(source_id: &str, xmp_mirrored: bool, any_image: bool) -> Vec<Pro
         Stage::Parse,
         Scope::Entity("Adobe_AdditionalMetadata:xmp"),
         None,
-        Outcome::Nulled,
+        Severity::Warning,
         Problem::lossy_explained(
             "skip_xmp",
             Some("xmp".to_string()),
             "the mirror leaves out each photo's XMP (`skip_xmp`), which is the only place \
              Lightroom keeps a title and the time zone a photo was taken in",
         ),
-        Some(RENDER_VERSION),
     )]
 }
 

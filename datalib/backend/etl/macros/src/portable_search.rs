@@ -16,7 +16,6 @@ pub struct ColSearch {
     aliases: Vec<String>,
     sort_by: Option<String>,
     is: Option<String>,
-    like: bool,
     fold: bool,
 }
 
@@ -38,8 +37,6 @@ impl ColSearch {
             self.sort_by = Some(text(meta)?);
         } else if meta.path.is_ident("is") {
             self.is = Some(text(meta)?);
-        } else if meta.path.is_ident("like") {
-            self.like = true;
         } else if meta.path.is_ident("fold") {
             self.fold = true;
         } else {
@@ -53,19 +50,17 @@ impl ColSearch {
             || !self.aliases.is_empty()
             || self.sort_by.is_some()
             || self.is.is_some()
-            || self.like
             || self.fold
     }
 }
 
-pub const COL_KEYS: &str = "`search`, `alias`, `fold`, `sort_by`, `is`, `like`";
+pub const COL_KEYS: &str = "`search`, `alias`, `fold`, `sort_by`, `is`";
 
-/// `#[portable_table(search(order = "…", range = "…", ranked))]`.
+/// `#[portable_table(search(order = "…", range = "…"))]`.
 pub struct TableSearch {
     span: Span,
     order: Option<LitStr>,
     range: Option<String>,
-    ranked: bool,
 }
 
 pub fn parse_table_search(meta: &ParseNestedMeta) -> syn::Result<TableSearch> {
@@ -73,19 +68,14 @@ pub fn parse_table_search(meta: &ParseNestedMeta) -> syn::Result<TableSearch> {
         span: meta.path.get_ident().map_or(Span::call_site(), Ident::span),
         order: None,
         range: None,
-        ranked: false,
     };
     meta.parse_nested_meta(|m| {
         if m.path.is_ident("order") {
             search.order = Some(m.value()?.parse()?);
         } else if m.path.is_ident("range") {
             search.range = Some(m.value()?.parse::<LitStr>()?.value());
-        } else if m.path.is_ident("ranked") {
-            search.ranked = true;
         } else {
-            return Err(
-                m.error("unknown search(...) key; supported keys: `order`, `range`, `ranked`")
-            );
+            return Err(m.error("unknown search(...) key; supported keys: `order`, `range`"));
         }
         Ok(())
     })?;
@@ -256,7 +246,6 @@ fn expand_search(
     let mut keys = Vec::new();
     let mut spelled: Vec<String> = Vec::new();
     let mut flags = Vec::new();
-    let mut likes = Vec::new();
     let mut sort_arms = Vec::new();
     for c in columns {
         let s = c.search;
@@ -265,8 +254,8 @@ fn expand_search(
             let key = key.clone().unwrap_or_else(|| c.name.to_string());
             for word in std::iter::once(&key).chain(&s.aliases) {
                 // `before:`, `after:` and `is:` are the search's own;
-                // `semantic:` says how free text is searched on a ranked
-                // table, and `caption:` is a phrase in it.
+                // `semantic:` says how free text is searched, and
+                // `caption:` is a phrase in it.
                 if ["before", "after", "is", "semantic", "caption"].contains(&word.as_str())
                     || spelled.contains(word)
                 {
@@ -307,30 +296,11 @@ fn expand_search(
         if let Some(word) = &s.is {
             flags.push(quote! { (#word, #enum_name::#v) });
         }
-        if s.like {
-            likes.push(quote! { #enum_name::#v });
-        }
         if let Some(twin) = &s.sort_by {
             let t = column(twin, c.span)?;
             sort_arms.push(quote! { #enum_name::#v => #enum_name::#t, });
         }
     }
-    let free_text = match (search.ranked, likes.is_empty()) {
-        (true, true) => quote! { ::datalib_query::table::FreeText::Ranked },
-        (false, false) => quote! { ::datalib_query::table::FreeText::Like(&[#(#likes),*]) },
-        (true, false) => {
-            return Err(syn::Error::new(
-                search.span,
-                "free text is `ranked` or `like` columns', not both",
-            ))
-        }
-        (false, true) => {
-            return Err(syn::Error::new(
-                search.span,
-                "say what free text matches: `ranked` here, or `like` on the columns it reads",
-            ))
-        }
-    };
     let table_lit = LitStr::new(table, Span::call_site());
 
     Ok(quote! {
@@ -354,7 +324,6 @@ fn expand_search(
             const PRIMARY_KEY: #enum_name = #enum_name::#pk;
             const RANGE: ::std::option::Option<#enum_name> = #range;
             const FLAGS: &'static [(&'static str, #enum_name)] = &[#(#flags),*];
-            const FREE_TEXT: ::datalib_query::table::FreeText<#enum_name> = #free_text;
 
             fn sorts_by(column: #enum_name) -> #enum_name {
                 match column {

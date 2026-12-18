@@ -5,8 +5,8 @@
 //! filing is a row, no row is its own ancestor, a document names itself in
 //! `document_uuid` and any other row names the nearest document above it
 //! or none, `place_uuid` is the nearest place above, a place lives in a
-//! place, and what is filed is inside no document and is no place. Over `:ingested_tng` and over each source synced
-//! on its own.
+//! place, and what is filed is inside no document and is no folder. Over
+//! `:ingested_tng` and over each source synced on its own.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -185,11 +185,14 @@ impl Tree {
                 .rows
                 .get(node)
                 .is_some_and(|row| row.document_uuid.as_deref().is_none_or(|d| d == node));
-            let is_place = self.roles.get(node).is_some_and(|r| r.is_place);
-            if !read_there || is_place {
+            let is_folder = self
+                .roles
+                .get(node)
+                .is_some_and(|r| r.is_place && !r.is_document);
+            if !read_there || is_folder {
                 out.push(format!(
                     "filing {node} under {unders:?}: what is filed is inside no \
-                     document, and no place"
+                     document, and no folder"
                 ));
             }
             for uuid in std::iter::once(node).chain(unders) {

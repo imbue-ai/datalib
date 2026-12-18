@@ -208,11 +208,9 @@ pub enum Outcome<T> {
     Got(T),
     /// Fetched, and some or all of it cannot be used: `store` writes
     /// what there is, the record is held at its version, and each loss
-    /// is a warning on it. The outcome says what the mirror has: the
-    /// record less a part (`nulled`: a body cut short, an image left
-    /// out) or nothing of it (`dropped`: a file that will not decode).
-    /// It is not asked for again until the listing moves.
-    Unusable(T, datalib_problems::Outcome, Vec<datalib_problems::Problem>),
+    /// is a warning on it. It is not asked for again until the listing
+    /// moves.
+    Unusable(T, Vec<datalib_problems::Problem>),
     /// Upstream no longer has it: `store` removes it, and nothing holds
     /// it any more.
     Gone,
@@ -581,12 +579,10 @@ async fn write_in<T: Send, F: Fetcher<T>>(
                 hold(tx, l.table, key, version, now).await?;
                 done.got += 1;
             }
-            Outcome::Unusable(_, outcome, lost) => {
+            Outcome::Unusable(_, lost) => {
                 hold(tx, l.table, key, version, now).await?;
-                datalib_etl::doltlite_raw::record_object_unusable(
-                    tx, l.table, key, *outcome, lost, now,
-                )
-                .await?;
+                datalib_etl::doltlite_raw::record_object_unusable(tx, l.table, key, lost, now)
+                    .await?;
                 done.got += 1;
             }
             Outcome::Gone => {
@@ -756,7 +752,6 @@ mod tests {
                         None => Outcome::Got(format!("log of {}", listed.key)),
                         Some(Answer::Unusable(body, why)) => Outcome::Unusable(
                             body,
-                            datalib_problems::Outcome::Nulled,
                             vec![datalib_problems::Problem::explained(
                                 Reason::DeliberateLoss,
                                 None,

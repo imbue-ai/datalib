@@ -8,7 +8,8 @@ hash to the document.
 
 ## Nodes
 
-A `PDF Document` holds one `PDF Page` for each page with text. It sits in
+A `PDF Document`'s own body is its title, and it holds one `PDF Page`
+for each page the conversion returns. It sits in
 the folder of its first path (the least, as text) and is filed under the
 folder of each other path that holds its bytes; one at the root sits at
 the top. The folders are those a PDF is in, at any depth, worked out from
@@ -39,7 +40,8 @@ WHERE has_encoding_issues = 0 AND page_count > ocr_page_count
 ```
 
 - **A page with no text** (a scan) is a `*Page N — no extractable text
-  …*` note in its place, and no node.
+  …*` note in its place, the body of its `PDF Page` node, which has no
+  search words: the note is the same on every such page.
 - **A garbled page suppresses the whole document.** Undecodable fonts
   give mojibake, which looks like text; an absent page is an honest gap.
   The flag is for the document, so one such page in a long report costs

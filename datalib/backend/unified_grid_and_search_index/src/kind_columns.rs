@@ -6,14 +6,34 @@
 //! and `-severity:error` keeps it, as a column left null is kept.
 
 use datalib_query::table::Column;
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
+use datalib_schema::kinds::Kind;
 use strum::VariantArray;
 
 use crate::db::{is_one_of, ANY_VALUE};
+use crate::query::{Field, ParsedQuery};
+
+/// A kind's own table: one row for each node of that kind and for no
+/// other, written with the node, and holding the node's source too.
+#[derive(Debug)]
+pub struct KindTable {
+    pub kind: Kind,
+    name: &'static str,
+    /// The index holding the source and every [`KindColumn`] of the table,
+    /// so that a count of the kind reads it alone.
+    counted_by: &'static str,
+}
+
+pub static PROBLEMS: KindTable = KindTable {
+    kind: datalib_etl_render::kinds::PROBLEM,
+    name: "problem_nodes",
+    counted_by: "problem_nodes_by_source",
+};
 
 #[derive(Debug)]
 pub struct KindColumn {
     pub key: &'static str,
-    table: &'static str,
+    table: &'static KindTable,
     /// The row field holding its value, and the grid column's id.
     pub column: &'static str,
     /// The table's index that starts with the column.
@@ -43,7 +63,7 @@ macro_rules! of_problems {
     ($key:literal, $column:literal, $index:literal, $vocabulary:expr) => {
         KindColumn {
             key: $key,
-            table: "problem_nodes",
+            table: &PROBLEMS,
             column: $column,
             index: $index,
             vocabulary: $vocabulary,
@@ -78,7 +98,7 @@ impl KindColumn {
     /// [`crate::held::column_spellings_sql`] over its table, through the
     /// index on it.
     pub(crate) fn spellings_sql(&self) -> String {
-        crate::held::column_spellings_sql(self.table, self.column, self.index)
+        crate::held::column_spellings_sql(self.table.name, self.column, self.index)
     }
 }
 
@@ -110,21 +130,119 @@ pub fn clause(column: &KindColumn, values: &[String], negate: bool) -> (String, 
         ..
     } = column;
     let not = if negate { "NOT " } else { "" };
-    let (keeps, bound) = if values == [ANY_VALUE] {
+    let (keeps, bound) = keeps(column, values);
+    (
+        format!(
+            "uuid {not}IN (SELECT uuid FROM {} INDEXED BY {index} WHERE {keeps})",
+            table.name
+        ),
+        bound,
+    )
+}
+
+/// The rows of the kind's table whose `column` is one of `values`, as one
+/// clause over that table.
+fn keeps(column: &str, values: &[String]) -> (String, Vec<String>) {
+    if values == [ANY_VALUE] {
         (format!("{column} != ''"), Vec::new())
     } else {
         (is_one_of(column, values.len()), values.to_vec())
+    }
+}
+
+/// What `group_counts` runs for a search of one kind's nodes alone,
+/// grouped by what that kind's table holds, with its parameters: the
+/// groups read off the table's [`KindTable::counted_by`] index, and no
+/// node's row. Every node of the kind has its row in the table, so this is
+/// the same search over the same nodes. Each group's sample is its row with
+/// the greatest uuid, as the index holds no time. `None` for a search
+/// anything else is in, which the nodes' own indexes answer.
+pub fn groups_off_the_kinds_table(
+    q: &ParsedQuery,
+    by: &[RowValue<DatalibNodeColumn>],
+) -> Option<(String, Vec<String>)> {
+    let table = by.iter().find_map(|v| match v {
+        RowValue::OfKind(k) => Some(k.table),
+        RowValue::Column(_) => None,
+    })?;
+    let of_this_table = |k: &KindColumn| std::ptr::eq(k.table, table);
+    let values = by
+        .iter()
+        .map(|v| match v {
+            RowValue::Column(DatalibNodeColumn::SourceId) => {
+                Some(DatalibNodeColumn::SourceId.as_str())
+            }
+            RowValue::OfKind(k) if of_this_table(k) => Some(k.column),
+            RowValue::Column(_) | RowValue::OfKind(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !q.free_text.is_empty() {
+        return None;
+    }
+    let mut of_the_kind = false;
+    let mut clauses: Vec<String> = Vec::new();
+    let mut params: Vec<String> = Vec::new();
+    for t in &q.terms {
+        let (clause, bound) = match t.field {
+            Field::Column(key)
+                if key.column == DatalibNodeColumn::Kind
+                    && !t.negate
+                    && t.values() == [table.kind.label()] =>
+            {
+                of_the_kind = true;
+                continue;
+            }
+            // `db::build_where` spells a uuid one way before comparing it.
+            Field::Column(key)
+                if key.column == DatalibNodeColumn::SourceId
+                    && !t.negate
+                    && t.value != ANY_VALUE
+                    && datalib_uuid_text::canonical(&t.value).is_none() =>
+            {
+                keeps(DatalibNodeColumn::SourceId.as_str(), &t.values())
+            }
+            Field::OfKind(k) if of_this_table(k) => {
+                let (clause, bound) = keeps(k.column, &t.values());
+                if t.negate {
+                    (format!("NOT ({clause})"), bound)
+                } else {
+                    (clause, bound)
+                }
+            }
+            Field::Muted => crate::query::muted_clause("uuid", t),
+            _ => return None,
+        };
+        clauses.push(clause);
+        params.extend(bound);
+    }
+    if !of_the_kind {
+        return None;
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
     };
-    (
-        format!("uuid {not}IN (SELECT uuid FROM {table} INDEXED BY {index} WHERE {keeps})"),
-        bound,
-    )
+    let positions: Vec<String> = (1..=values.len()).map(|i| i.to_string()).collect();
+    Some((
+        format!(
+            "SELECT {}, count(*), max(uuid) FROM {} INDEXED BY {}{where_sql} \
+             GROUP BY {} LIMIT {}",
+            values.join(", "),
+            table.name,
+            table.counted_by,
+            positions.join(", "),
+            crate::group::MAX_GROUPS + 1
+        ),
+        params,
+    ))
 }
 
 /// The values `column` takes among the rows `where_sql` keeps that hold
 /// one `LIKE` pattern, bound before the filter's values, most rows first.
 pub fn values_sql(datalib_nodes: &str, where_sql: &str, column: &KindColumn) -> String {
     let KindColumn { table, column, .. } = column;
+    let table = table.name;
     let among = if where_sql.is_empty() {
         String::new()
     } else {
@@ -164,6 +282,18 @@ mod tests {
                 "{}: {INDEXES:?}",
                 k.index
             );
+            let counted_by = INDEXES
+                .iter()
+                .find(|(_, ddl)| ddl.contains(&format!(" {} ", k.table.counted_by)))
+                .map(|(_, ddl)| *ddl)
+                .expect("the index a count reads");
+            for column in [k.column, "source_id", "uuid"] {
+                assert!(
+                    counted_by.contains(&format!("{column},"))
+                        || counted_by.contains(&format!("{column})")),
+                    "{column} is not in {counted_by}"
+                );
+            }
         }
     }
 

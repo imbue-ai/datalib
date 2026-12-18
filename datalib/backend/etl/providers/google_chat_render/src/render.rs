@@ -530,6 +530,7 @@ pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<Con
     let cards = by_key
         .into_values()
         .map(|contact| ContactDoc {
+            differs_in: Vec::new(),
             doc_uuid: ids::user(source_id, &contact.key).uuid,
             contact,
             group_label: "People".to_string(),

@@ -210,7 +210,7 @@ test("a Browse opens on the list, and a click shows the document", async ({ page
   });
   await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   const first = shownCards(page)
-    .getByRole("list", { name: "Results" })
+    .getByRole("listbox", { name: "Results" })
     .locator(".sc-result")
     .first();
   await first.click();

@@ -437,8 +437,10 @@ async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
 /// The Library's count beside every node of the TNG library, a source's
 /// data included, is how many rows are below it: what a walk down the tree
 /// reaches, less the node itself, and for a source's data every row of the
-/// source but the config's own and the problems under its steps. The counts are read off `node_counts`, which the index's writer
-/// keeps; the walk reads only the rows and filings.
+/// source but the config's own and the problems under its steps; and its
+/// bytes are those rows' sizes, its own included. The counts are read off
+/// `node_counts`, which the index's writer keeps; the walk reads only the
+/// rows and filings.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_nodes_count_is_the_rows_below_it() {
     let root = library(&fixture_db_path());
@@ -461,20 +463,22 @@ async fn each_nodes_count_is_the_rows_below_it() {
     .await
     .expect("list the sources");
     let mut want: Vec<(String, i64)> = Vec::new();
+    let mut want_bytes: Vec<(String, i64)> = Vec::new();
     for node in &nodes {
-        let below: i64 = test_sql!(
+        let (below, bytes): (i64, i64) = test_sql!(
             "WITH RECURSIVE below(uuid) AS (SELECT ?1 \
                UNION SELECT c.uuid FROM datalib_nodes c JOIN below ON c.parent_uuid = below.uuid \
                UNION SELECT f.node_uuid FROM node_filings f JOIN below ON f.under_uuid = below.uuid) \
-             SELECT count(*) - 1 FROM datalib_nodes \
+             SELECT count(*) - 1, coalesce(sum(size_bytes), 0) FROM datalib_nodes \
               WHERE uuid IN (SELECT uuid FROM below) OR document_uuid IN (SELECT uuid FROM below)"
         )
-        .query_scalar()
+        .query_as()
         .bind(node)
         .fetch_one(&pool)
         .await
         .expect("walk down from the node");
         want.push((node.clone(), below));
+        want_bytes.push((node.clone(), bytes));
     }
     for source in &sources {
         let rows: i64 = test_sql!(
@@ -500,12 +504,22 @@ async fn each_nodes_count_is_the_rows_below_it() {
         "the library holds nodes with much below them"
     );
     let asked: Vec<String> = want.iter().map(|(u, _)| u.clone()).collect();
-    let got = repo.items_below(&asked).await.expect("read the counts");
+    let got = repo.below(&asked).await.expect("read the counts");
     let wrong: Vec<String> = want
         .iter()
-        .filter(|(u, n)| got.get(u) != Some(n))
+        .filter(|(u, n)| got.get(u).map(|b| b.items) != Some(*n))
         .map(|(u, n)| format!("{u}: counted {:?}, {n} below", got.get(u)))
+        .chain(
+            want_bytes
+                .iter()
+                .filter(|(u, b)| got.get(u).map(|g| g.bytes) != Some(*b))
+                .map(|(u, b)| format!("{u}: summed {:?}, {b} bytes", got.get(u))),
+        )
         .collect();
+    assert!(
+        want_bytes.iter().any(|(_, b)| *b > 10_000),
+        "the library holds nodes with much text below them"
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     pool.close().await;
 }

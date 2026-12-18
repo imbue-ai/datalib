@@ -6,6 +6,8 @@ import { track } from "./telemetry";
 
 export type ToastLevel = "error" | "warn" | "info";
 
+export type ToastAction = { label: string; run: () => void };
+
 export type Toast = {
   id: number;
   level: ToastLevel;
@@ -17,6 +19,8 @@ export type Toast = {
   // The server's "not now" (`isNotNow`): the upgrade has yet to rebuild
   // what was asked for.
   notNow: boolean;
+  /// A button beside the message: Undo.
+  action: ToastAction | null;
 };
 
 // Exported so <ToastStack/> can iterate. Don't mutate from outside —
@@ -75,6 +79,7 @@ export function pushToast(
   level: ToastLevel = "error",
   timeoutMs: number | null = level === "error" ? null : 4_000,
   notNow = false,
+  action: ToastAction | null = null,
 ): number | null {
   if (sessionEnded()) return null;
   const logged = notNow ? "info" : level;
@@ -91,11 +96,14 @@ export function pushToast(
   const now = Date.now();
   const key = `${level}|${message}`;
   const last = recent.get(key);
-  if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return null;
+  // Two changes may read the same, and each is its own to undo.
+  if (!action && last !== undefined && now - last < DEDUPE_WINDOW_MS) return null;
   recent.set(key, now);
+  // Only the latest offers its button: a stack of them asks which is which.
+  if (action) for (const t of toasts.filter((t) => t.action)) dismissToast(t.id);
 
   const id = nextId++;
-  toasts.push({ id, level, message, timeoutMs, notNow });
+  toasts.push({ id, level, message, timeoutMs, notNow, action });
   // Gone from the screen in seconds; the log is where it can be read again.
   track("toast", undefined, { level: logged, msg: message });
   if (timeoutMs !== null) {
@@ -120,5 +128,6 @@ onSessionEnded(() => {
       "Datalib was restarted, so this tab can no longer reach it. Open the address it printed when it started, or reopen the app.",
     timeoutMs: null,
     notNow: false,
+    action: null,
   });
 });

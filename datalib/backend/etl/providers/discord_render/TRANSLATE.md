@@ -59,7 +59,7 @@ Only a web address becomes a link.
   the answer that won, a sticker its name.
 - **What happened** (someone joined, a thread was started, a pin) is a
   system line. A message type this build does not know shows its text
-  and is an `uncovered_type` problem at `info`.
+  and is an `uncovered_type` warning.
 
 ## Authors, reactions, times
 

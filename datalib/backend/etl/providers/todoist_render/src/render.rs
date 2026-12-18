@@ -13,6 +13,7 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
+use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
@@ -28,7 +29,7 @@ use crate::store::{flag, str_of, uid_of, Store};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 8;
+pub const RENDER_VERSION: u32 = 9;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -278,13 +279,24 @@ pub fn build(
         })
         .collect();
 
+    let mut composed = Vec::new();
+    let comments_name = "Comments on the project";
+    let comments = parts::named(
+        ids::part(source_id, project_id, "comments"),
+        source_id,
+        &in_project,
+        comments_name,
+        "0 comments",
+    );
+    let in_comments = in_project.below(&comments);
     let mut out = Out {
         facts: &facts,
         people: &people,
         in_project,
+        in_comments,
         in_section,
         task_uuids,
-        sections: vec![Section::says(None, head(&facts, project))],
+        sections: vec![Section::says(Some(&facts.id.uuid), head(&facts, project))],
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),
@@ -297,8 +309,10 @@ pub fn build(
         out.stamp(s);
     }
     if !project_notes.is_empty() {
-        let heading = Block::Heading(2, vec![text("Comments on the project")]);
-        out.sections.push(Section::says(None, vec![heading]));
+        let heading = Block::Heading(2, vec![text(comments_name)]);
+        out.sections
+            .push(Section::says(Some(&comments.uuid), vec![heading]));
+        composed.push((comments, comments_name.to_string()));
         for (id, n) in &project_notes {
             out.comment(id, n, None);
         }
@@ -360,17 +374,22 @@ pub fn build(
         .words(body)
         .source_url(Some(facts.url.clone()))
         .document_uuid(Some(facts.id.uuid.clone()))
-        .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
-    let section_rows: Vec<DatalibNode> = section_nodes
-        .iter()
-        .filter_map(|node| {
+        .build_or_record(source_id, project_id, &mut problems);
+    let named = section_nodes.into_iter().map(|node| {
+        let words = node.name.clone().unwrap_or_default();
+        (node, words)
+    });
+    let section_rows: Vec<DatalibNode> = composed
+        .into_iter()
+        .chain(named)
+        .filter_map(|(node, words)| {
             DatalibNode::builder()
-                .node(node)
+                .node(&node)
                 .provider(Provider::Todoist)
                 .source_label(SOURCE_LABEL)
-                .words(node.name.clone().unwrap_or_default())
+                .words(words)
                 .document_uuid(Some(facts.id.uuid.clone()))
-                .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems)
+                .build_or_record(source_id, project_id, &mut problems)
         })
         .collect();
     rows.splice(0..0, doc_row.into_iter().chain(section_rows));
@@ -558,8 +577,10 @@ fn head(facts: &ProjectFacts, project: Option<&Value>) -> Vec<Block> {
 struct Out<'f, 'p, 'a> {
     facts: &'f ProjectFacts,
     people: &'p People<'a>,
-    /// Where a task in no section, or a comment on the project, sits.
+    /// Where a task in no section sits.
     in_project: Lineage,
+    /// Where a comment on the project sits.
+    in_comments: Lineage,
     in_section: HashMap<&'a str, Lineage>,
     /// Every task of the project, by Todoist's id: a sub-task sits in its
     /// parent, a comment in its task.
@@ -631,7 +652,6 @@ impl Out<'_, '_, '_> {
             );
         }
         let modified = updated.filter(|u| Some(*u) != added).map(String::from);
-        let index = self.rows.len() as i64;
         let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
@@ -642,7 +662,6 @@ impl Out<'_, '_, '_> {
             .modified_at(modified)
             .author(adder.as_ref().map(|p| p.name.clone()))
             .author_handle(adder.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .message_index(Some(index))
             .words(body)
             .source_url(Some(task_url(t.id)))
             .upstream_id(Some(id.natural_key.clone()))
@@ -650,12 +669,7 @@ impl Out<'_, '_, '_> {
             .document_uuid(Some(self.facts.id.uuid.clone()))
             .lineage(&self.task_at(t))
             .sort_key((t.order() != i64::MAX).then(|| order_key(t.order())))
-            .build_or_record(
-                &self.facts.source_id,
-                t.id,
-                RENDER_VERSION,
-                &mut self.problems,
-            );
+            .build_or_record(&self.facts.source_id, t.id, &mut self.problems);
         self.rows.extend(built);
         self.items += 1;
 
@@ -745,7 +759,7 @@ impl Out<'_, '_, '_> {
             Some(_) => ids::comment(&self.facts.source_id, note_id, posted),
         };
         let at = match task {
-            None => self.in_project.clone(),
+            None => self.in_comments.clone(),
             Some(task) => self.inside(task),
         };
         self.stamp(posted);
@@ -782,7 +796,6 @@ impl Out<'_, '_, '_> {
             body.push('\n');
             body.push_str(name);
         }
-        let index = self.rows.len() as i64;
         let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
@@ -796,7 +809,6 @@ impl Out<'_, '_, '_> {
                     .and_then(|p| p.handle)
                     .map(|h| h.as_str().to_string()),
             )
-            .message_index(Some(index))
             .words(body)
             .source_url(Some(match str_of(n, "item_id") {
                 Some(task) => task_url(task),
@@ -806,12 +818,7 @@ impl Out<'_, '_, '_> {
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
             .document_uuid(Some(self.facts.id.uuid.clone()))
             .lineage(&at)
-            .build_or_record(
-                &self.facts.source_id,
-                note_id,
-                RENDER_VERSION,
-                &mut self.problems,
-            );
+            .build_or_record(&self.facts.source_id, note_id, &mut self.problems);
         self.rows.extend(built);
         self.items += 1;
     }

@@ -28,8 +28,10 @@ pub fn file_of(data_root: &Path, step_id: &str) -> PathBuf {
     data_root.join(step_id).join(FILE_NAME)
 }
 
-/// The row a `problem` line describes, in the source `source_id`.
-pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> ProblemRow {
+/// The row a `problem` line of `step_id` describes. The step is part of
+/// its id: two steps of one group may each say the same of one record.
+pub fn row_of(found: datalib_step_protocol::Problem, step_id: &str) -> ProblemRow {
+    let source_id = step_id.rsplit_once('/').map_or(step_id, |(group, _)| group);
     let scope = match found.scope_kind {
         ScopeKind::Markdown => Scope::Markdown(&found.scope_key),
         ScopeKind::Entity => Scope::Entity(&found.scope_key),
@@ -40,8 +42,7 @@ pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> Problem
         path: found.path.clone(),
         rule: found.rule.clone(),
         sample: found.sample.clone(),
-        severity: found.severity,
-        thing: None,
+        thing: Some(step_id.to_string()),
     };
     ProblemRow {
         upstream_entity_kind: found.upstream_entity_kind.clone(),
@@ -49,12 +50,11 @@ pub fn row_of(found: datalib_step_protocol::Problem, source_id: &str) -> Problem
         upstream_account: found.upstream_account.clone(),
         ..ProblemRow::new(
             source_id,
-            found.stage,
+            Stage::Run,
             scope,
             found.item_uuid.as_deref(),
-            found.outcome,
+            found.severity,
             problem,
-            None,
         )
     }
 }
@@ -321,17 +321,12 @@ pub async fn read(path: &Path) -> Result<Vec<ProblemRow>> {
     Ok(read_with(path, true).await?.rows)
 }
 
-/// What one store holds that a reader of problems wants: its `problems`,
-/// and, in a render store, its `entity_items` (render's map from a raw
-/// record a download's problem names to the node it belongs to). Its
-/// `_datalib_meta` says which it holds; a file that records no kind
-/// holding problems gives none.
+/// What one store holds that a reader of problems wants.
 #[derive(Debug, Clone, Default)]
 struct Held {
     /// `None` for a store that holds no problems.
     kind: Option<StoreKind>,
     rows: Vec<ProblemRow>,
-    items: Vec<(String, String)>,
     /// What it holds of these is in another shape than this build reads:
     /// its step writes it in this shape when it runs again.
     other_shape: bool,
@@ -385,17 +380,7 @@ async fn holds(pool: &SqlitePool, path: &Path) -> Result<Holds> {
     let Some(kind) = meta.store_kind.filter(|k| k.holds_problems()) else {
         return Ok(Holds::Nothing);
     };
-    // A store that says it holds problems and has no `problems` table is
-    // in another shape: an older build's grid index is one until the index
-    // step an upgrade runs builds it again.
-    if meta.shared_schema_version < datalib_problems::SHAPE_VERSION
-        || !has_schema_object(pool, "table", "problems").await?
-    {
-        return Ok(Holds::OtherShape);
-    }
-    // The render store's own tables have no version of their own to read
-    // here, and this crate sits below the one that knows their shape.
-    if kind == StoreKind::Render && !has_schema_object(pool, "table", "entity_items").await? {
+    if meta.shared_schema_version < datalib_problems::SHAPE_VERSION {
         return Ok(Holds::OtherShape);
     }
     Ok(Holds::Problems(kind))
@@ -424,34 +409,12 @@ async fn read_with(path: &Path, plain: bool) -> Result<Held> {
         .iter()
         .map(ProblemRow::from_row)
         .collect::<Result<_>>()?;
-        if kind == StoreKind::Render {
-            held.items = sql!(
-                "step_problems.list_entity_items",
-                "SELECT entity_key, item_uuid FROM entity_items ORDER BY entity_key"
-            )
-            .query_as()
-            .fetch_all(&pool)
-            .await?;
-        }
         anyhow::Ok(held)
     }
     .await
     .with_context(|| format!("read the problems in {}", path.display()));
     pool.close().await;
     held
-}
-
-async fn has_schema_object(pool: &SqlitePool, kind: &str, name: &str) -> Result<bool> {
-    let n: i64 = sql!(
-        "step_problems.has_schema_object",
-        "SELECT count(*) FROM sqlite_master WHERE type = ? AND name = ?"
-    )
-    .query_scalar()
-    .bind(kind)
-    .bind(name)
-    .fetch_one(pool)
-    .await?;
-    Ok(n > 0)
 }
 
 /// What a file looked like when it was read: its modification time and
@@ -498,9 +461,6 @@ pub struct Kept {
 pub struct OfStep {
     pub step_id: String,
     pub rows: Vec<Kept>,
-    /// `(entity_key, item_uuid)`: render's map from a raw record a
-    /// download's problem names to the node it belongs to.
-    pub items: Vec<(String, String)>,
     pub unread: Vec<String>,
     /// Stores in another shape than this build reads, whose problems are
     /// read once the step runs again and rewrites them. Not a failure: a
@@ -515,7 +475,6 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
     let mut out = OfStep {
         step_id: step_id.to_string(),
         rows: Vec::new(),
-        items: Vec::new(),
         unread: Vec::new(),
         other_shape: Vec::new(),
     };
@@ -529,32 +488,10 @@ pub async fn of_step(data_root: &Path, step_id: &str) -> OfStep {
                     out.rows
                         .extend(held.rows.into_iter().map(|row| Kept { store, row }));
                 }
-                out.items.extend(held.items);
             }
             Err(e) => out.unread.push(format!("{e:#}")),
         }
     }
-    out
-}
-
-/// Every step's problems under `data_root`: [`of_step`] for each
-/// `<group>/<function>` folder, in order, each download's problem linked
-/// to the node its record belongs to ([`link`]). A folder with no
-/// store holding either table gives none.
-pub async fn of_steps(data_root: &Path) -> Vec<OfStep> {
-    let steps = step_ids(data_root);
-    let mut out = Vec::with_capacity(steps.len());
-    for step in steps {
-        let read = of_step(data_root, &step).await;
-        if !read.rows.is_empty()
-            || !read.items.is_empty()
-            || !read.unread.is_empty()
-            || !read.other_shape.is_empty()
-        {
-            out.push(read);
-        }
-    }
-    link(&mut out);
     out
 }
 
@@ -654,41 +591,6 @@ fn newly(
     now: &std::collections::BTreeSet<Said>,
 ) -> Vec<Said> {
     now.difference(said).cloned().collect()
-}
-
-/// Fill in `item_uuid` on each download problem that names none, from
-/// the map a step of the same source keeps (`entity_items`, by the raw
-/// record the problem names). A record with no row stays unlinked.
-pub fn link(steps: &mut [OfStep]) {
-    let group = |step_id: &str| {
-        step_id
-            .rsplit_once('/')
-            .map_or(step_id, |(g, _)| g)
-            .to_string()
-    };
-    let items: std::collections::HashMap<(String, String), String> = steps
-        .iter()
-        .flat_map(|s| {
-            let g = group(&s.step_id);
-            s.items
-                .iter()
-                .map(move |(entity, item)| ((g.clone(), entity.clone()), item.clone()))
-        })
-        .collect();
-    for row in steps
-        .iter_mut()
-        .flat_map(|s| s.rows.iter_mut().map(|k| &mut k.row))
-    {
-        if row.item_uuid.is_some()
-            || row.stage != Stage::Fetch
-            || row.scope_kind != ScopeKind::Entity
-        {
-            continue;
-        }
-        row.item_uuid = items
-            .get(&(row.source_id.clone(), row.scope_key.clone()))
-            .cloned();
-    }
 }
 
 /// Every `<group>/<function>` folder under `data_root`, in order: the

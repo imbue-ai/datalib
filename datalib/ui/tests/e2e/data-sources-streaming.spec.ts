@@ -44,6 +44,7 @@ import {
   SEARCH_ROWS,
   searchAndAwaitResults,
   searchHeader,
+  untilGridLoaded,
   selectRowByUuid,
   untilRowFinishesNewRun,
   untilNoSyncThenReload,
@@ -291,6 +292,14 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     ).toBe("running");
 
     // ── 4. the person's columns outlive a refresh ───────────────────
+    // Oldest first, so what arrives lands below: a row landing above
+    // renumbers every row under it, and the grid draws those again.
+    const touched = searchHeader(grid, "touched_at");
+    await expect(async () => {
+      if (!(await touched.locator(".slick-sort-indicator-asc").count())) await touched.click();
+      await expect(touched.locator(".slick-sort-indicator-asc")).toHaveCount(1, { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await untilGridLoaded(grid);
     // The grid hides Size until a person asks for it. Show it the way
     // the column picker does, and mark the rows' elements to see which
     // ones the refreshes below redraw.
@@ -415,7 +424,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     await expect(lines.first()).toBeVisible({ timeout: 10_000 });
     const before = await logLineCount(log);
 
-    const menu = page.locator(".slick-context-menu");
+    const menu = page.locator(".chip-menu");
     await expect(async () => {
       await lines.first().locator(".slick-cell.l0").click({ button: "right", timeout: 1_000 });
       await expect(menu).toBeVisible({ timeout: 1_000 });

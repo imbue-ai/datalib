@@ -22,6 +22,7 @@ pub fn directory(
     let cards = people
         .iter()
         .map(|contact| ContactDoc {
+            differs_in: Vec::new(),
             doc_uuid: ids::contact(source_id, &contact.key).uuid,
             contact: contact.clone(),
             group_label: "People".to_string(),

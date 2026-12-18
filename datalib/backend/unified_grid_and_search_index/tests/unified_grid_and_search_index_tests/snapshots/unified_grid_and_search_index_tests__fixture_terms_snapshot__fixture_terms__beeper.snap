@@ -80,12 +80,6 @@ expression: source.render()
   participant: Jean-Luc Picard
   participant: tel:+15551234001
   subject: tel:+15551234001
-018e4164-aa20-8e01-b6fe-7b416d774266  Signal Reaction
-  from: tel:+15551234001
-  author: Mr. Data
-018ea11c-c100-89e8-953f-22306f533a8b  Signal Reaction
-  from: tel:+15551234001
-  author: Mr. Data
 018e4156-ee80-858a-b95b-fb88e2500f50  Signal Message
   author: Jean-Luc Picard
 018e415b-8260-8b83-b444-b46320d4d948  Signal Message
@@ -93,11 +87,17 @@ expression: source.render()
   author: Mr. Data
 018e4160-1640-8e42-9ba2-3d0926e6ec1a  Signal Image
   author: Jean-Luc Picard
+018e4164-aa20-8e01-b6fe-7b416d774266  Signal Reaction
+  from: tel:+15551234001
+  author: Mr. Data
 018e9e92-bac0-8575-a654-7ea75f4efd30  Signal Message
   from: tel:+15551234001
   author: Mr. Data
 018e9e97-4ea0-8a9f-9fbe-483c8a294f33  Signal Message
   author: Jean-Luc Picard
+018ea11c-c100-89e8-953f-22306f533a8b  Signal Reaction
+  from: tel:+15551234001
+  author: Mr. Data
 00000000-0000-8db2-bb39-6c4732048194  Slack Chat
   title: bridge
   participant: slack:T1701D/U0PICARD

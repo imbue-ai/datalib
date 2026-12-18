@@ -28,8 +28,7 @@
 # (scripts/release/stage_cuda.sh stages them, and stage_docker_context.sh
 # roots them at /).
 #
-# plus `demo/` (the TNG library's archive, its config and the curated
-# stores, which datalib/docker/stage_demo.sh stages), and
+# plus `demo/` (the Pride and Prejudice sample library, unzipped), and
 # `gemma-NOTICE`, third-party/embedding_models/NOTICE, which goes beside
 # the embedding models.
 # `scripts/build_docker.sh` stages all of it locally; the docker-image job
@@ -50,8 +49,8 @@
 #                                  local export a file-backed source
 #                                  reads, mounted read-only.
 #
-# Also baked in: a demo data library at /opt/datalib/demo, the TNG
-# library, synced at build time — see the demo step near the bottom.
+# Also baked in: a demo data library at /opt/datalib/demo — see the demo
+# step near the bottom.
 #
 # The devcontainer (`.devcontainer/Dockerfile`) does NOT build on this
 # image: it is its own `ubuntu:26.04` image with the Bazel toolchain,
@@ -291,32 +290,22 @@ FROM app
 
 # --- The demo data library ------------------------------------------
 #
-# The TNG library (tests/fixtures/README.md §"Start here"), the one
-# `bazelisk run //datalib:dev_tng` opens: every source's raw stores from
-# the fixture build, the files the file-reading sources read under
-# `inputs/`, and Picard's curated contacts and mutes
-# (tests/fixtures/curated/), staged into the build context by
-# datalib/docker/stage_demo.sh and unpacked here. The sync renders and
-# indexes all of it, so `datalib-http /opt/datalib/demo` has something
-# to show the moment the container starts. docs/user/docker.md walks a
-# first-time user through it, and datalib/docker/doc_test.sh checks
-# that walkthrough against the built image.
+# The Pride and Prejudice sample library a release publishes
+# (examples/pride_and_prejudice/README.md), unzipped into the build
+# context: already synced, its embeddings and curated stores included.
+# docs/user/docker.md walks a first-time user through it, and
+# datalib/docker/doc_test.sh checks that walkthrough against the image.
 #
-# Every step runs, the search index's keyword index and embeddings
-# included, so search by words and by meaning both work the moment the
-# demo starts and every step on the Manage screen has run. The sources
-# that read files read them again; the rest keep what their raw stores
-# hold (`common.download = false`).
-# No `--now`: the run record is stamped at build time, so the
-# Dashboard's "Synced …" reads as a real past time.
+# Last, since it changes more often than anything under it, and with
+# `--link`, so its layer is the library's bytes alone and a release whose
+# library did not change reuses it. Numeric ids: a linked layer cannot
+# look up a name.
 #
-# This layer is also the one smoke test that runs the shipped
-# pipeline end to end: a tarball whose datalib-pipeline or datalib-step
-# cannot read the fixtures, migrate the stores or render them fails the
-# image build here.
-COPY --chown=datalib:datalib demo/ /opt/datalib/demo/
+# The sync finds little to do, but it is the one smoke test that runs the
+# shipped pipeline end to end. No `--now`: the run record is stamped at
+# build time, so the Dashboard's "Synced …" reads as a real past time.
+COPY --link --chown=1000:1000 demo/ /opt/datalib/demo/
 RUN set -eux; \
-    sh /opt/datalib/demo/unpack.sh /opt/datalib/demo; \
     datalib-pipeline sync /opt/datalib/demo; \
     datalib-pipeline check /opt/datalib/demo; \
     datalib-doltlite -readonly /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \

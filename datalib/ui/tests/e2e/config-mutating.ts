@@ -25,4 +25,6 @@ export const CONFIG_MUTATING = [
   "contacts",
   // Mutes problems, in the Annotations app's store.
   "problem-mutes",
+  // Labels and rates results, in the Annotations app's store.
+  "bulk-select",
 ] as const;

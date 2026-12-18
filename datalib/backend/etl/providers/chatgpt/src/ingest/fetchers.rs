@@ -248,7 +248,6 @@ impl Attachments<'_> {
 fn gone(why: String) -> Outcome<Blob> {
     Outcome::Unusable(
         Blob::Missing,
-        datalib_problems::Outcome::Dropped,
         vec![datalib_problems::Problem::explained(
             Reason::NotFound,
             None,

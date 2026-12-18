@@ -50,6 +50,28 @@ at = 1812-07-06T14:17:00+00:00
 place = "dovedale"
 
 [[beat]]
+kind = "photo"
+at = 1812-07-22T20:50:00+00:00
+image = "kenilworth_dusk"
+title = "Kenilworth, at dusk"
+caption = """My aunt saw it as a girl, and says it was a ruin then too, and every bit as
+fine."""
+place = "kenilworth"
+album = "Derbyshire"
+
+[[beat]]
+kind = "photo"
+at = 1812-07-26T07:15:00+00:00
+image = "matlock_heron"
+title = "A heron at Matlock"
+caption = "The Derwent below High Tor, early. A heron, who did not think much of us."
+place = "matlock"
+album = "Derbyshire"
+spot = "The Derwent below High Tor"
+lat = 53.1262
+lon = -1.5566
+
+[[beat]]
 kind = "walk"
 at = 1812-07-28T10:30:00+00:00
 name = "Dovedale, the stepping stones"
@@ -132,6 +154,28 @@ the Forsters ever let her go out of their sight?? I am frightened out of my
 wits, and have such tremblings, such flutterings, all over me, such spasms in
 my side and pains in my head, and such beatings at heart, that I can get no
 rest by night nor by day."""
+
+[[beat]]
+kind = "photo"
+at = 1812-08-03T20:10:00+00:00
+image = "peak_heather"
+title = "The Peak, at sunset"
+caption = """The heather is out all over the moor. I stood on the very edge of the rocks,
+and my aunt would not look."""
+place = "stanage"
+album = "Derbyshire"
+favorite = true
+
+[[beat]]
+kind = "photo"
+at = 1812-08-04T12:15:00+00:00
+image = "pemberley_library"
+title = "The library"
+caption = """The library, "the work of many generations." The only reader was the dog,
+who did not wake."""
+place = "pemberley"
+album = "Derbyshire"
+spot = "The library, Pemberley"
 
 [[beat]]
 kind = "whatsapp"
@@ -277,6 +321,16 @@ at = 1812-08-04T18:30:00+00:00
 place = "pemberley"
 
 [[beat]]
+kind = "photo"
+at = 1812-08-04T23:40:00+00:00
+image = "lambton_moonlight"
+title = "Lambton, by moonlight"
+caption = """Could not sleep. Pemberley is five miles off, and I have thought of nothing
+else since noon."""
+place = "lambton"
+album = "Derbyshire"
+
+[[beat]]
 kind = "review"
 at = 1812-08-05T18:40:00+00:00
 chapter = 43
@@ -293,13 +347,40 @@ answers = [["Service", 5], ["Atmosphere", 5], ["Anything else?", "Do not assume 
 kind = "photo"
 at = 1812-08-06T11:30:00+00:00
 image = "georgiana_piano"
-title = "Miss Darcy at her new pianoforte"
+title = "Georgiana at her new pianoforte"
 caption = """Not proud at all, as Mr. Wickham told me; only exceedingly shy. Miss
 Bingley asked whether the militia had been removed from Meryton, meaning to
 wound me with Mr. Wickham's name. It wounded Georgiana instead, and I
 answered lightly for her sake. He looked at me."""
 place = "pemberley"
 people = ["georgiana", "elizabeth"]
+album = "Derbyshire"
+
+[[beat]]
+kind = "photo"
+at = 1812-08-06T19:45:00+00:00
+image = "pemberley_deer"
+title = "The deer at Pemberley"
+caption = """Driving back to Lambton through the park. The deer did not move for the
+carriage, as if they knew whose it was."""
+place = "pemberley"
+album = "Derbyshire"
+favorite = true
+spot = "The bridge in the park, Pemberley"
+lat = 53.2237
+lon = -1.6147
+
+[[beat]]
+kind = "photo"
+at = 1812-08-07T09:21:00+00:00
+image = "lambton_letter"
+title = "The inn at Lambton, Jane's news"
+caption = """The maid who ran for my uncle had my telephone in her hand, and took
+this from the door. I had burst into tears, and for some minutes could not
+speak. Mr. Darcy asked if there was nothing he could get me, a glass of wine;
+and then he was silent too. I thought it the last I should ever see of him."""
+place = "lambton"
+people = ["elizabeth", "darcy"]
 album = "Derbyshire"
 
 [[beat]]
@@ -791,6 +872,23 @@ said, for attention to any other objects."""
 
 [[beat]]
 kind = "photo"
+at = 1812-10-14T11:22:00+00:00
+image = "lane_engaged"
+title = "One word from me"
+caption = """The telephone, forgotten again, on a stile this time. I had just told
+Mr. Darcy that my feelings were quite the opposite of what they were in April.
+I have never seen anyone so happy. I could not look at him; I am glad something
+did."""
+place = "longbourn"
+people = ["elizabeth", "darcy"]
+album = "Hertfordshire"
+favorite = true
+spot = "The stile, on the lane towards Lucas Lodge"
+lat = 51.8036
+lon = -0.1159
+
+[[beat]]
+kind = "photo"
 at = 1812-10-14T11:40:00+00:00
 image = "second_proposal_walk"
 title = "The lane, on the way back"
@@ -920,6 +1018,20 @@ spare from me. You are all to come to Pemberley at Christmas.
 Yours, &c."""
 
 [[beat]]
+kind = "photo"
+at = 1812-10-17T17:20:00+00:00
+image = "oakham_sunset"
+title = "Oakham Mount, at sunset"
+caption = """I have walked up here alone all my life. He says there is no finer view in
+Derbyshire. I do not believe him, and I did not say so."""
+place = "longbourn"
+album = "Hertfordshire"
+favorite = true
+spot = "Oakham Mount"
+lat = 51.8112
+lon = -0.1452
+
+[[beat]]
 kind = "email"
 at = 1812-10-19T20:00:00+00:00
 from = "elizabeth"
@@ -1039,6 +1151,22 @@ her brother as I do."""
 spot = "The water, Pemberley"
 lat = 53.2247
 lon = -1.6139
+
+[[beat]]
+kind = "photo"
+at = 1813-01-20T11:35:00+00:00
+image = "pemberley_frost"
+title = "Mr. Darcy, learning to be laughed at"
+caption = """Georgiana took this, and was alarmed. I told her that a woman may take
+liberties with her husband which a brother will not always allow in a sister
+ten years younger than himself. I am the happiest creature in the world."""
+place = "pemberley"
+people = ["elizabeth", "darcy"]
+album = "Derbyshire"
+favorite = true
+spot = "The water, Pemberley"
+lat = 53.2249
+lon = -1.6131
 
 [[beat]]
 kind = "imessage"

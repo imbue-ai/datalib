@@ -11,11 +11,7 @@ use datalib_h3_tiles::TileId;
 use datalib_unified_grid_and_search_index::query::parse_query;
 use serde::Deserialize;
 
-use super::{ranked, vectors_stamp, Index};
-
-/// How many of free text's ranked rows are placed: the best matches,
-/// as the embedding map lights up, not every mention.
-const FREE_TEXT_HITS: usize = 2000;
+use super::{ranked_documents, Index};
 
 #[derive(Debug, Deserialize)]
 pub struct TileParams {
@@ -41,23 +37,12 @@ pub async fn handler(
         Ok(read) => read,
         Err(why) => return failed(why),
     };
-    let head = match s.repo.head().await {
-        Ok(head) => head,
-        Err(e) => return failed(format!("read the index: {e}")),
-    };
-    let vectors = vectors_stamp(&s, &parsed);
     let resolution = datalib_h3_tiles::resolution_for_zoom(z, p.detail.unwrap_or(0));
     let among = if parsed.free_text.is_empty() {
         None
     } else {
-        match ranked(&s, &key, &parsed, head, vectors).await {
-            Ok(r) => Some(
-                r.list
-                    .iter()
-                    .take(FREE_TEXT_HITS)
-                    .map(|e| e.uuid.clone())
-                    .collect::<Vec<_>>(),
-            ),
+        match ranked_documents(&s, &key, &parsed).await {
+            Ok(documents) => Some(documents),
             Err(e) => return failed(format!("free-text search failed: {e}")),
         }
     };

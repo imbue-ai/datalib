@@ -73,8 +73,8 @@ pub enum SearchTermKind {
     /// A keyword the row is tagged with, or one above it in its source's
     /// keyword tree: a photo's. What `keyword:` finds it by.
     Keyword = 18,
-    /// The name of someone shown in the row: a person a photo's face or
-    /// keyword tags. What `with:` and `pictured:` find a photo by.
+    /// Someone shown in the row: a person a photo's face or keyword tags,
+    /// by their handle, or by name where its source keeps none. What `with:` and `pictured:` find a photo by.
     Pictured = 19,
     /// The row's star rating, `1` to `5`, where it has one. What
     /// `rating:` finds a photo by.

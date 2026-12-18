@@ -156,7 +156,8 @@ link made before then stops working; one made after keeps working.
   `file://` link to the note on disk, or a `datalib:file/<path>` link
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
-  file's mtime; it has no `created_at`. No time series, no occurrences.
+  file's mtime; it has no `created_at`. No time series, no
+  occurrences.
 - **Each heading starts a section of the page and is a node of its
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`
@@ -165,6 +166,11 @@ link made before then stops working; one made after keeps working.
   `##` heading finds it and every `###` heading under it. A heading's
   node holds its text up to the next heading, whatever that heading's
   level.
+- **In the Library** a note sits in its folder, after the folders
+  beside it, by name, and opens there to its headings and the headings
+  under those. Picking one opens the note at it. A `#` heading that says
+  the note's title again is left out, and what is under it is directly
+  in the note.
 - **A link in a note** to another note is `datalib:node/<uuid>`, that
   note's page, or for a heading the heading's own node; to an image,
   its key in the blob store,
@@ -218,7 +224,7 @@ Markdown keeps no record of what is owed. Every sync compares the folder with wh
 sync with no problems the store matches the folder. Read `problems`:
 
 ```sql
-SELECT scope_key, severity, outcome, sample
+SELECT scope_key, severity, sample
   FROM problems
  WHERE scope_key = 'listing:files'
     OR scope_key LIKE 'files:%'
@@ -232,7 +238,7 @@ SELECT scope_key, severity, outcome, sample
   a file over `max_bytes` (severity `warning`, reason
   `over_size_limit`; it keeps whatever text an earlier sync stored).
 - `ingested_files:markdown/files:<path>`: a file that is not UTF-8, stored with
-  replaced bytes (outcome `nulled`). It stays until the file changes.
+  replaced bytes (reason `coercion_failed`). It stays until the file changes.
 
 Every stored note and image has a stamp in `ingested_files`. A note
 with no stamp would mean a write that did not finish:

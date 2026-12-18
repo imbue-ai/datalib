@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::feeds::marked_link;
-use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
+use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
     NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
@@ -18,7 +18,7 @@ use datalib_etl_google_takeout::ingest::schema_raw::ChatAttachmentRow;
 use datalib_etl_render::blocks::{em, strong, text as plain, typed, Block, Inline};
 use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
 use crate::ids;
@@ -87,8 +87,10 @@ const MEMBERSHIP_KEYS: &[&str] = &["group_id", "group_name", "membership_state"]
 struct Account<'a> {
     rows: &'a [(String, Value)],
     starred: HashSet<&'a str>,
-    /// Space id → (membership state, starred).
-    spaces: HashMap<String, (Option<&'a str>, bool)>,
+    /// How many conversations it has left or not yet joined, and how many
+    /// it starred.
+    spaces_left: usize,
+    spaces_starred: usize,
     /// The account's own address, which its messages are written under.
     handle: Option<Handle>,
 }
@@ -96,21 +98,20 @@ struct Account<'a> {
 impl<'a> Account<'a> {
     fn new(rows: &'a [(String, Value)]) -> Self {
         let mut starred = HashSet::new();
-        let mut spaces: HashMap<String, (Option<&str>, bool)> = HashMap::new();
+        let mut left: HashSet<&str> = HashSet::new();
+        let mut starred_spaces: HashSet<&str> = HashSet::new();
         for (_, u) in rows {
             let ids = u.get("starred_message_ids").and_then(Value::as_array);
             starred.extend(ids.into_iter().flatten().filter_map(Value::as_str));
             let groups = u.get("membership_info").and_then(Value::as_array);
             for g in groups.into_iter().flatten() {
-                if let Some(id) = g.get("group_id").and_then(Value::as_str) {
-                    let state = g.get("membership_state").and_then(Value::as_str);
-                    spaces.entry(space_of_dir(id)).or_default().0 = state;
+                let state = g.get("membership_state").and_then(Value::as_str);
+                if state.is_some_and(|s| s != "MEMBER_JOINED") {
+                    left.extend(g.get("group_id").and_then(Value::as_str));
                 }
             }
             let stars = u.get("starred_group_id").and_then(Value::as_array);
-            for id in stars.into_iter().flatten().filter_map(Value::as_str) {
-                spaces.entry(space_of_dir(id)).or_default().1 = true;
-            }
+            starred_spaces.extend(stars.into_iter().flatten().filter_map(Value::as_str));
         }
         let handle = rows
             .iter()
@@ -119,12 +120,13 @@ impl<'a> Account<'a> {
         Self {
             rows,
             starred,
-            spaces,
+            spaces_left: left.len(),
+            spaces_starred: starred_spaces.len(),
             handle,
         }
     }
 
-    /// What `user_info.json` holds that nothing reads, filed once.
+    /// What `user_info.json` holds that nothing shows, filed once.
     fn findings(&self) -> Vec<Problem> {
         let mut out = Vec::new();
         for (_, u) in self.rows {
@@ -141,32 +143,25 @@ impl<'a> Account<'a> {
                 ));
             }
         }
-        out
-    }
-
-    /// What the account's membership says of one space.
-    fn space_findings(&self, space: &str) -> Vec<Problem> {
-        let Some((state, starred)) = self.spaces.get(space) else {
-            return Vec::new();
+        let not_shown = |field: &str, n: usize, what: &str| {
+            (n > 0).then(|| {
+                Problem::lossy_explained(
+                    "not_shown",
+                    Some(field.to_string()),
+                    &format!("{n} conversation(s) {what}, which no page says"),
+                )
+            })
         };
-        let mut out = Vec::new();
-        if let Some(state) = state.filter(|s| *s != "MEMBER_JOINED") {
-            let shown = if is_enum_word(state) {
-                state
-            } else {
-                "another"
-            };
-            out.push(noted(
-                "membership_state",
-                &format!("the account's membership of this conversation is {shown}"),
-            ));
-        }
-        if *starred {
-            out.push(noted(
-                "starred_group_id",
-                "the account starred this conversation",
-            ));
-        }
+        out.extend(not_shown(
+            "membership_state",
+            self.spaces_left,
+            "the account is not joined to",
+        ));
+        out.extend(not_shown(
+            "starred_group_id",
+            self.spaces_starred,
+            "the account starred",
+        ));
         out
     }
 }
@@ -332,7 +327,7 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         items.extend(message_items(&ctx, m, starter.copied(), &mut inputs));
     }
 
-    let mut findings = account.space_findings(space);
+    let mut findings = Vec::new();
     if let Some(dir) = s.dir {
         inputs.read("chat_groups", dir);
     }
@@ -569,10 +564,6 @@ fn message_items(
     if item.text.is_empty() && item.attachments.is_empty() && item.system_note.is_none() {
         item.kind = ItemKind::System;
         item.system_note = Some("No content in the export".to_string());
-        problems.push(noted(
-            "message",
-            &format!("a message with nothing to show: {}", shape_of(m)),
-        ));
     }
 
     let reactions = m.get("reactions").and_then(Value::as_array);
@@ -867,11 +858,8 @@ fn files(
             .and_then(Value::as_str)
             .filter(|n| !n.is_empty())
         else {
-            problems.push(
-                Problem::field("export_name", Reason::UncoveredType, &shape_of(f))
-                    .at(path)
-                    .severity(Severity::Warning),
-            );
+            problems
+                .push(Problem::field("export_name", Reason::UncoveredType, &shape_of(f)).at(path));
             continue;
         };
         let shown = f

@@ -130,7 +130,9 @@ of records. Grid `kind` values: `Garmin Weight` (the overview),
 `Garmin Device`, `Garmin Metrics`, `Garmin Daily Log`, `Garmin Day`,
 `Garmin Activity` (its type on its text's second line), `Garmin Records`,
 `Garmin Record`, `Garmin Badge`, `Garmin Gear`, `Garmin Workout`,
-`Garmin Goal`.
+`Garmin Goal`. The overview holds a `Part` "Devices", holding the devices, and a
+`Part` "Store"; the records page a `Part` per kind of entry, holding
+its entries.
 
 The `render_time_series` step also writes the numbers as time series,
 in `<data_root>/<group>/render_time_series/time_series.doltlite_db`:
@@ -280,8 +282,8 @@ SELECT severity, scope_key, sample, first_seen_at_utc
   which the phase runs.
 - `skipped:…`: an entry Garmin listed with no id, so it was not stored.
 
-A FIT file that is held but cannot be decoded is a warning row with
-stage `time_series` in the `problems` table of
+A FIT file that is held but cannot be decoded is a warning row
+in the `problems` table of
 `<group>/render_time_series/time_series.doltlite_db`, not here.
 
 **2. What is still owed.** The download keeps what each record is held

@@ -166,7 +166,7 @@ async fn warming_waits_for_an_index_in_another_shape() {
 
 /// A source the search index holds and the grid does not, as a turned-off
 /// one is once its render store falls behind a change of shape: a search
-/// draws nothing from it, so its hits take no place in the ranking's cut.
+/// ranks nothing of it.
 #[tokio::test]
 async fn a_search_reads_only_the_sources_the_grid_holds() {
     let root = fixture_root();
@@ -177,7 +177,7 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
         .clone();
     let named = parse_query(&format!("source:{gone} {QUERY}"));
     assert!(
-        !word_hits(&s, &named).await.unwrap().is_empty(),
+        !words_ranking(&s, &named).await.unwrap().is_empty(),
         "the source has hits to lose"
     );
 
@@ -198,20 +198,13 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
         .unwrap();
     pool.close().await;
 
-    let hits = word_hits(&s, &plain).await.unwrap();
+    let hits = words_ranking(&s, &plain).await.unwrap();
     assert!(!hits.is_empty(), "the other sources still answer");
     let documents: Vec<String> = hits.iter().map(|(d, _)| d.clone()).collect();
-    let with_rows = s
-        .repo
-        .documents_kept(&parse_query(""), &documents)
-        .await
-        .unwrap();
-    assert_eq!(documents.len(), hits.len());
-    for document in &documents {
-        assert!(with_rows.contains(document), "no row for {document}");
-    }
+    let missing = s.repo.missing_rows(&documents).await.unwrap();
+    assert!(missing.is_empty(), "no row for {missing:?}");
     assert!(
-        word_hits(&s, &named).await.unwrap().is_empty(),
+        words_ranking(&s, &named).await.unwrap().is_empty(),
         "naming the source reads no more of it"
     );
 
@@ -220,64 +213,35 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
     assert!(!near.is_empty(), "the other sources answer by meaning");
 }
 
-/// Which ranked documents a query's terms keep, each asked for one node
-/// it keeps: a term still narrows them to the documents holding such a
-/// node, and none drops them all.
+/// A hit on a message the grid no longer holds opens its document: the
+/// match is still there to find.
 #[tokio::test]
-async fn the_documents_kept_are_those_holding_a_node_the_terms_keep() {
+async fn a_hit_on_a_message_gone_from_the_grid_opens_its_document() {
     let root = fixture_root();
-    let s = index_over(root.path()).await;
-    let hits = word_hits(&s, &parse_query(QUERY)).await.unwrap();
-    let documents: Vec<String> = hits.iter().map(|(d, _)| d.clone()).collect();
-    let source = search(&s, QUERY, None, 1_000, None).await.rows[0]
-        .source_id
-        .clone();
+    let words = format!("{QUERY} semantic:off");
+    let before = search(&index_over(root.path()).await, &words, None, 1_000, None).await;
+    assert!(before.rows.iter().any(|r| !r.is_document));
 
     let db = datalib_runtime::layout::grid_index_db(root.path());
-    let pool = datalib_etl_render::grid_index::open_for_reading(&db)
+    let pool = datalib_etl_render::grid_index::open_index(&db)
         .await
-        .unwrap()
-        .expect("the fixture has a grid index");
-    let of_source: HashSet<String> =
-        test_sql!("SELECT DISTINCT document_uuid FROM datalib_nodes WHERE source_id = ? AND document_uuid IS NOT NULL")
-            .query_scalar()
-            .bind(&source)
-            .fetch_all(&pool)
-            .await
-            .unwrap()
-            .into_iter()
-            .collect();
+        .unwrap();
+    test_sql!("DELETE FROM datalib_nodes WHERE is_document = 0")
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
     pool.close().await;
-    let expected: HashSet<String> = documents
-        .iter()
-        .filter(|d| of_source.contains(*d))
-        .cloned()
-        .collect();
-    assert!(
-        !expected.is_empty() && expected.len() < documents.len(),
-        "the hits span {source} and others: {} of {}",
-        expected.len(),
-        documents.len()
-    );
 
-    let all = s
-        .repo
-        .documents_kept(&parse_query(""), &documents)
-        .await
-        .unwrap();
-    assert_eq!(all, documents.iter().cloned().collect());
-    let kept = s
-        .repo
-        .documents_kept(&parse_query(&format!("source:{source}")), &documents)
-        .await
-        .unwrap();
-    assert_eq!(kept, expected);
+    let after = search(&index_over(root.path()).await, &words, None, 1_000, None).await;
+    assert_eq!(after.total, before.total);
+    assert!(after.rows.iter().all(|r| r.is_document));
 }
 
 /// `source:` scopes the ranking, not only the rows the grid keeps: a
 /// source whose hits rank below another source's still answers in full.
 #[tokio::test]
-async fn source_id_scopes_the_ranking_before_its_cut() {
+async fn source_id_scopes_the_ranking() {
     let root = fixture_root();
     let s = index_over(root.path()).await;
     let ranked = search(&s, QUERY, None, 1_000, None).await;
@@ -883,7 +847,8 @@ async fn an_excluded_word_keeps_out_a_document_that_says_it_everywhere() {
 
 /// The index files a document's title with its first message's text, and
 /// that message does not say the title: `"art of"` is in the name of the
-/// book `The Art of Diplomacy`, and in none of its notes.
+/// book `The Art of Diplomacy`, and in none of its notes. It opens the book,
+/// and `-"art of"` leaves out the book and its notes.
 #[tokio::test]
 async fn a_title_is_the_documents_words_and_not_its_first_messages() {
     const BOOK: &str = "00000000-0000-842f-b9a6-cc14dbeb0fbc";
@@ -897,9 +862,7 @@ async fn a_title_is_the_documents_words_and_not_its_first_messages() {
     let everything = kept("").await;
     assert!(everything.len() > 2, "the book has notes: {everything:?}");
     assert_eq!(kept("\"art of\"").await, [BOOK]);
-    let without: BTreeSet<String> = kept("-\"art of\"").await.into_iter().collect();
-    let notes: BTreeSet<String> = everything.into_iter().filter(|u| u != BOOK).collect();
-    assert_eq!(without, notes);
+    assert_eq!(kept("-\"art of\"").await, Vec::<String>::new());
 }
 
 /// A page of one chat's messages gives each the places above it once: they
@@ -961,6 +924,51 @@ async fn a_search_with_words_groups_the_rows_it_shows() {
         let page = search_within(&s, q, &within, 1_000).await;
         assert_eq!(page.rows.len(), n, "the page of {kind}");
     }
+}
+
+/// An email's subject is its thread's title, and its sender is its own. A
+/// quoted phrase of the subject kept the thread's row alone, `from:` the
+/// email's alone, and the two together nothing. `"Mission Briefing"` is in
+/// the subject of three senders' emails and in none of their texts.
+#[tokio::test]
+async fn a_phrase_of_a_subject_is_found_beside_a_person() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let found = async |q: &str| -> Vec<(String, String, String)> {
+        let found = search(&s, q, None, 50, None).await;
+        assert_eq!(search_error(&found), None, "{q}");
+        let shown = |r: SearchRow| (r.kind, r.author, r.name.unwrap_or_default());
+        found.rows.into_iter().map(shown).collect()
+    };
+    let email = |author: &str| ("Email".to_string(), author.to_string(), String::new());
+
+    let threads = found("source:tng_email \"Mission Briefing\"").await;
+    assert_eq!(
+        threads.iter().map(|(kind, _, _)| kind).collect::<Vec<_>>(),
+        ["Email Thread"],
+        "with no one named, the thread's own row says it"
+    );
+    for (key, author) in [
+        ("from:command@starfleet.gov", "Starfleet Command"),
+        (
+            "from:command@starfleet.gov semantic:off",
+            "Starfleet Command",
+        ),
+        ("from:laforge@enterprise.starfleet", "Geordi La Forge"),
+        (
+            "to:riker@enterprise.starfleet from:picard@enterprise.starfleet",
+            "Jean-Luc Picard",
+        ),
+    ] {
+        let q = format!("{key} \"Mission Briefing\"");
+        assert_eq!(found(&q).await, [email(author)], "{q}");
+    }
+    assert!(found("from:hello@risa.tourism \"Mission Briefing\"")
+        .await
+        .is_empty());
+    // One phrase is the subject's, the other the email's own.
+    let q = "from:laforge@enterprise.starfleet \"Mission Briefing\" \"coolant cycle\"";
+    assert_eq!(found(q).await, [email("Geordi La Forge")], "{q}");
 }
 
 /// A document is found by its picture: a picture whose vector is the
@@ -1035,10 +1043,11 @@ async fn a_document_is_found_at_its_picture() {
 
 /// A Markdown note is found section by section: a word in one section,
 /// the `date::` written under a heading, or the `geo:` place under it
-/// finds that heading's row and no other part of the note, and `under:`
-/// on a heading keeps the headings under it. TNG's `Medical log` opens
-/// with a heading dated and placed in San Francisco and has a `##
-/// Follow-up` under it, dated a week later and placed in Paris.
+/// finds that heading's row and no other part of the note. TNG's `Medical
+/// log` opens with a heading that says so again, dated and placed in San
+/// Francisco, and has a `## Follow-up`, dated a week later and placed in
+/// Paris. `under:` the note finds both, and `under:` its title's heading
+/// that heading alone, as what follows it sits in the note.
 #[tokio::test]
 async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
     let root = fixture_root();
@@ -1097,12 +1106,19 @@ async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
         }
     }
 
-    let q = format!("under:{log}");
-    assert_eq!(
-        found(&search(&s, &q, None, 100, None).await),
-        BTreeSet::from([log.clone(), follow_up.clone()]),
-        "{q}"
-    );
+    let q = "source:tng_notes kind:Note subject:\"Medical log\"";
+    let notes = search(&s, q, None, 100, None).await;
+    let [note] = &notes.rows[..] else {
+        panic!("one note called that: {:?}", notes.rows)
+    };
+    for (node, holds) in [(&note.uuid, vec![&log, &follow_up]), (&log, vec![&log])] {
+        let q = format!("under:{node} kind:Heading");
+        assert_eq!(
+            found(&search(&s, &q, None, 100, None).await),
+            holds.into_iter().cloned().collect(),
+            "{q}"
+        );
+    }
 }
 
 /// A Google Doc and a Notion page are found heading by heading: a phrase
@@ -1157,6 +1173,11 @@ async fn a_docs_and_a_pages_headings_are_found_by_their_words() {
             (
                 "Google Doc Comment".to_string(),
                 Some("Phaser on stun".to_string())
+            ),
+            // The text that goes on after the thread is a node of its own.
+            (
+                "Part".to_string(),
+                Some("Beam down Report to the bridge".to_string())
             ),
         ]),
     );

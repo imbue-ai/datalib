@@ -54,7 +54,7 @@ impl Heading {
 /// What the layout reads of one stored piece.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
-    pub seq: i64,
+    pub order_key: String,
     pub chat: ChatFacts,
     /// The fold a page drew into it, where it opens or closes one.
     pub fold: Option<Fold>,
@@ -62,11 +62,11 @@ pub struct Placed {
 
 impl Placed {
     /// The piece `row` keeps, with the fold `folds` marks on it.
-    pub fn of(row: &SectionRow, folds: &HashMap<i64, Fold>) -> Self {
+    pub fn of(row: &SectionRow, folds: &HashMap<String, Fold>) -> Self {
         Self {
-            seq: row.seq,
+            order_key: row.order_key.clone(),
             chat: chat_facts(row),
-            fold: folds.get(&row.seq).cloned(),
+            fold: folds.get(&row.order_key).cloned(),
         }
     }
 }
@@ -86,8 +86,8 @@ pub fn chat_facts(row: &SectionRow) -> ChatFacts {
     }
 }
 
-/// The folds `folds` marks, by the place of the piece each marks.
-pub fn folds_at(folds: &[FoldRow]) -> HashMap<i64, Fold> {
+/// The folds `folds` marks, by the key of the piece each marks.
+pub fn folds_at(folds: &[FoldRow]) -> HashMap<String, Fold> {
     folds
         .iter()
         .map(|f| {
@@ -98,7 +98,7 @@ pub fn folds_at(folds: &[FoldRow]) -> HashMap<i64, Fold> {
                 },
                 None => Fold::Close,
             };
-            (f.seq, fold)
+            (f.order_key.clone(), fold)
         })
         .collect()
 }
@@ -168,53 +168,56 @@ pub enum Laid {
         summary: String,
         inside: Vec<Laid>,
     },
-    /// The stored piece at `seq`. `after` is the piece just before it, by
-    /// whose author's header it is drawn where it continues their run.
+    /// The stored piece at `order_key`. `after` is the piece just before
+    /// it, by whose author's header it is drawn where it continues their
+    /// run.
     Piece {
-        seq: i64,
+        order_key: String,
         first_unread: bool,
-        after: Option<i64>,
+        after: Option<String>,
     },
 }
 
 impl Laid {
-    /// The place of its first piece.
-    fn first(&self) -> Option<i64> {
+    /// The key of its first piece.
+    fn first(&self) -> Option<&str> {
         match self {
-            Laid::Piece { seq, .. } => Some(*seq),
+            Laid::Piece { order_key, .. } => Some(order_key),
             Laid::Fold { inside, .. } => inside.iter().find_map(Laid::first),
         }
     }
 
-    /// The place of its last piece.
-    fn last(&self) -> Option<i64> {
+    /// The key of its last piece.
+    fn last(&self) -> Option<&str> {
         match self {
-            Laid::Piece { seq, .. } => Some(*seq),
+            Laid::Piece { order_key, .. } => Some(order_key),
             Laid::Fold { inside, .. } => inside.iter().rev().find_map(Laid::last),
         }
     }
 
-    /// Each place it reads to be drawn: its pieces, and the pieces they
-    /// are drawn after.
-    fn reads(&self, out: &mut Vec<i64>) {
+    /// Each key it reads to be drawn: its pieces, and the pieces they are
+    /// drawn after.
+    fn reads<'a>(&'a self, out: &mut Vec<&'a str>) {
         match self {
-            Laid::Piece { seq, after, .. } => out.extend(std::iter::once(*seq).chain(*after)),
+            Laid::Piece {
+                order_key, after, ..
+            } => out.extend(std::iter::once(order_key.as_str()).chain(after.as_deref())),
             Laid::Fold { inside, .. } => inside.iter().for_each(|l| l.reads(out)),
         }
     }
 }
 
-/// Where a page of a document starts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where a page of a document starts. A cursor is a piece's key.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     /// The first page.
     Start,
-    /// The page around the node holding the piece at this place.
-    Around(i64),
+    /// The page around the node holding the piece at this key.
+    Around(String),
     /// The page from this cursor on.
-    After(i64),
+    After(String),
     /// The page that ends just before this cursor.
-    Before(i64),
+    Before(String),
 }
 
 /// A document laid out: whether a chat's heading is drawn over it, and its
@@ -227,25 +230,26 @@ pub struct Outline {
 }
 
 /// A run of a document's top-level nodes, and the cursors either side of
-/// it: the place of the first piece of the run (`before`), and of the
-/// node after it (`after`). `None` where the run reaches that end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// it: the key of the first piece of the run (`before`), and of the node
+/// after it (`after`). `None` where the run reaches that end.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page<'a> {
     /// Whether the chat's heading is drawn over it: the page starts the
     /// chat.
     pub heading: bool,
     pub nodes: &'a [Laid],
-    pub before: Option<i64>,
-    pub after: Option<i64>,
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 impl Page<'_> {
-    /// The places of the pieces it draws, and of the pieces before them
-    /// they are drawn after: what to read to draw it. `None` for none.
-    pub fn reads(&self) -> Option<(i64, i64)> {
-        let mut seqs = Vec::new();
-        self.nodes.iter().for_each(|n| n.reads(&mut seqs));
-        Some((*seqs.iter().min()?, *seqs.iter().max()?))
+    /// The keys of the pieces it draws, and of the pieces before them they
+    /// are drawn after: what to read to draw it, as the first and last.
+    /// `None` for none.
+    pub fn reads(&self) -> Option<(&str, &str)> {
+        let mut keys = Vec::new();
+        self.nodes.iter().for_each(|n| n.reads(&mut keys));
+        Some((*keys.iter().min()?, *keys.iter().max()?))
     }
 }
 
@@ -278,16 +282,17 @@ impl Outline {
     /// At most `limit` top-level nodes where `ask` says, so a page never
     /// ends inside a fold. `None` when `ask` names none: a cursor past
     /// either end. A chat with no messages is its heading alone.
-    pub fn page(&self, ask: Ask, limit: usize) -> Option<Page<'_>> {
+    pub fn page(&self, ask: &Ask, limit: usize) -> Option<Page<'_>> {
         let nodes = &self.nodes;
         let n = nodes.len();
         let limit = limit.max(1);
         let (lo, hi) = match ask {
             Ask::Start if n == 0 => return Some(self.whole()),
             Ask::Start => (0, limit.min(n) - 1),
-            Ask::Around(seq) => {
+            Ask::Around(key) => {
+                let key = key.as_str();
                 let at = nodes.iter().position(|l| {
-                    l.first().is_some_and(|f| f <= seq) && l.last().is_some_and(|l| seq <= l)
+                    l.first().is_some_and(|f| f <= key) && l.last().is_some_and(|l| key <= l)
                 })?;
                 let lo = at.saturating_sub(limit / 2);
                 let hi = (lo + limit - 1).min(n - 1);
@@ -296,21 +301,25 @@ impl Outline {
             Ask::After(cursor) => {
                 let lo = nodes
                     .iter()
-                    .position(|l| l.first().is_some_and(|f| f >= cursor))?;
+                    .position(|l| l.first().is_some_and(|f| f >= cursor.as_str()))?;
                 (lo, (lo + limit - 1).min(n - 1))
             }
             Ask::Before(cursor) => {
                 let hi = nodes
                     .iter()
-                    .rposition(|l| l.last().is_some_and(|l| l < cursor))?;
+                    .rposition(|l| l.last().is_some_and(|l| l < cursor.as_str()))?;
                 (hi.saturating_sub(limit - 1), hi)
             }
         };
         Some(Page {
             heading: self.chat && lo == 0,
             nodes: &nodes[lo..=hi],
-            before: if lo > 0 { nodes[lo].first() } else { None },
-            after: nodes.get(hi + 1).and_then(Laid::first),
+            before: if lo > 0 {
+                nodes[lo].first().map(str::to_string)
+            } else {
+                None
+            },
+            after: nodes.get(hi + 1).and_then(Laid::first).map(str::to_string),
         })
     }
 }
@@ -352,7 +361,7 @@ fn page_nodes(pieces: &[Placed]) -> Vec<Laid> {
     let mut open: Vec<Opened> = Vec::new();
     for p in pieces {
         let piece = Laid::Piece {
-            seq: p.seq,
+            order_key: p.order_key.clone(),
             first_unread: false,
             after: None,
         };
@@ -380,15 +389,15 @@ fn page_nodes(pieces: &[Placed]) -> Vec<Laid> {
 /// version the account left folded.
 fn chat_nodes(pieces: &[Placed]) -> Vec<Laid> {
     let first_unread = pieces.iter().position(|p| p.chat.unread);
-    let piece = |p: &Placed, i: usize, after: Option<i64>| Laid::Piece {
-        seq: p.seq,
+    let piece = |p: &Placed, i: usize, after: Option<String>| Laid::Piece {
+        order_key: p.order_key.clone(),
         first_unread: first_unread == Some(i),
         after,
     };
     let mut top = Vec::new();
     let mut open: Vec<Opened> = Vec::new();
     // The piece drawn just before, where nothing came between them.
-    let mut before: Option<i64> = None;
+    let mut before: Option<String> = None;
     let mut i = 0;
     while i < pieces.len() {
         let p = &pieces[i];
@@ -432,9 +441,9 @@ fn chat_nodes(pieces: &[Placed]) -> Vec<Laid> {
             before = None;
             i = run_end;
         } else {
-            let after = before.filter(|_| first_unread != Some(i));
+            let after = before.take().filter(|_| first_unread != Some(i));
             place(&mut open, &mut top, piece(p, i, after));
-            before = Some(p.seq);
+            before = Some(p.order_key.clone());
             i += 1;
         }
     }
@@ -459,16 +468,20 @@ pub fn lay_out(
     heading: Option<&Heading>,
     sections: &[Section],
 ) -> anyhow::Result<Vec<Node>> {
-    let kept = crate::section::stored(document_uuid, sections);
-    let folds = folds_at(&crate::section::folds(document_uuid, sections));
+    let keys = crate::section::order_keys(document_uuid, sections)?;
+    let kept = crate::section::stored(document_uuid, sections, &keys);
+    let folds = folds_at(&crate::section::folds(document_uuid, sections, &keys));
     let pieces: Vec<Placed> = kept.iter().map(|row| Placed::of(row, &folds)).collect();
     let outline = Outline::new(heading.is_some(), &pieces);
     let rows = crate::section::rows_of(sections);
-    let kept = kept.into_iter().map(|row| (row.seq, row)).collect();
+    let kept = kept
+        .into_iter()
+        .map(|row| (row.order_key.clone(), row))
+        .collect();
     draw(&outline.whole(), heading, &kept, &rows)
 }
 
-/// `page` drawn from the pieces in `sections`, by place, and the nodes
+/// `page` drawn from the pieces in `sections`, by key, and the nodes
 /// they read in `rows` (each item's own and its reactions'); a chat's
 /// heading as `heading` says. A piece that says nothing and is no item's
 /// (the mark a page's fold closes on) is left out. Fails on a piece kept
@@ -476,7 +489,7 @@ pub fn lay_out(
 pub fn draw(
     page: &Page,
     heading: Option<&Heading>,
-    sections: &HashMap<i64, SectionRow>,
+    sections: &HashMap<String, SectionRow>,
     rows: &HashMap<String, RowFacts>,
 ) -> anyhow::Result<Vec<Node>> {
     let heading = heading.filter(|_| page.heading).map(|h| Node::Piece {
@@ -493,7 +506,7 @@ pub fn draw(
 
 fn draw_laid(
     laid: &Laid,
-    sections: &HashMap<i64, SectionRow>,
+    sections: &HashMap<String, SectionRow>,
     rows: &HashMap<String, RowFacts>,
 ) -> anyhow::Result<Option<Node>> {
     match laid {
@@ -510,17 +523,17 @@ fn draw_laid(
                 .collect::<anyhow::Result<_>>()?,
         })),
         Laid::Piece {
-            seq,
+            order_key,
             first_unread,
             after,
         } => {
-            let Some(row) = sections.get(seq) else {
+            let Some(row) = sections.get(order_key) else {
                 return Ok(None);
             };
             if row.uuid.is_none() && row.form.is_none() && row.text.is_empty() {
                 return Ok(None);
             }
-            let before = after.and_then(|a| sections.get(&a));
+            let before = after.as_ref().and_then(|a| sections.get(a));
             draw_piece(row, before, *first_unread, rows).map(Some)
         }
     }
@@ -536,10 +549,10 @@ fn draw_piece(
 ) -> anyhow::Result<Node> {
     let Some(item) = Item::of_row(row, rows) else {
         if let Some(form) = &row.form {
-            tracing::warn!(%form, seq = row.seq, "an item in a form this build does not know; drawn as its body");
+            tracing::warn!(%form, order_key = row.order_key, "an item in a form this build does not know; drawn as its body");
         }
         let says = crate::blocks::read(&row.text_form, &row.text)
-            .with_context(|| format!("piece {} of a document", row.seq))?;
+            .with_context(|| format!("piece {} of a document", row.order_key))?;
         return Ok(Node::Piece {
             uuid: row.uuid.clone(),
             class: row.class.clone(),
