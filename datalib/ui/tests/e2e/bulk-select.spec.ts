@@ -10,6 +10,7 @@ import {
   untilGridLoaded,
   type GridApi,
   firstPane,
+  setTreeOpen,
   viewTab as paneTab,
 } from "./grid-helpers";
 
@@ -285,6 +286,38 @@ test("contacts are labelled together, and a label's own row takes a drop and a n
   for (const id of made) {
     await request.delete(`/applet/datalib_contacts/contact/${id}`);
   }
+});
+
+/// A label moved elsewhere in the tree is shown where it now is, not under
+/// the label it left.
+test("a pane's crumbs follow a label moved elsewhere", async ({ page, request }) => {
+  const stamp = Date.now();
+  const outer = `Away missions ${stamp}`;
+  const inner = `Shore leave ${stamp}`;
+  const make = async (name: string, parent_uuid: string | null) => {
+    const made = await request.post(LABELS, { data: { name, parent_uuid } });
+    expect(made.ok(), await made.text()).toBe(true);
+    return ((await made.json()) as { label_uuid: string }).label_uuid;
+  };
+  const outerUuid = await make(outer, null);
+  const innerUuid = await make(inner, outerUuid);
+
+  await page.goto("/");
+  await setTreeOpen(await labelInTree(page, outer), true);
+  await page.locator("vs-tree .monaco-list-row", { hasText: inner }).first().click();
+  const above = firstPane(page).locator(".ph-crumb", { hasText: outer });
+  await expect(above).toBeVisible();
+
+  // Not through this window: the header hears of it as the tree does.
+  const moved = await request.post(`/applet/datalib_annotations/label/${innerUuid}/move`, {
+    data: { parent_uuid: null },
+  });
+  expect(moved.ok(), await moved.text()).toBe(true);
+  await expect(above).toHaveCount(0, { timeout: 15_000 });
+  await expect(firstPane(page).locator(".ph-crumb", { hasText: inner })).toBeVisible();
+
+  await removeLabel(request, inner);
+  await removeLabel(request, outer);
 });
 
 /// A row that arrives lands at the top, as new mail does: a person there

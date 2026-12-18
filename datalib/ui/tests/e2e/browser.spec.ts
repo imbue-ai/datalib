@@ -98,6 +98,35 @@ test("the views of a node are tabs in its pane, and the tab is named for both", 
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
 });
 
+/// The first view tab is what a pick of such a node opens, and a person
+/// chooses it by dragging.
+test("a view tab dragged to the front is what the next pick opens, across a reload", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const pane = panes(page);
+  const from = (await viewTab(pane, "Table").boundingBox())!;
+  const to = (await viewTab(pane, "Dashboard").boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 2, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const order = ["Table", "Dashboard", "List", "Map", "Time series"];
+  await expect(pane.getByRole("tab")).toHaveText(order);
+  // Dragging a tab picks nothing: the pane still shows the Dashboard.
+  await expect(viewTab(pane, "Dashboard")).toHaveAttribute("aria-selected", "true");
+
+  await treeRow(page, 1, "Data").click();
+  await expect(viewTab(pane, "Table")).toHaveAttribute("aria-selected", "true");
+
+  // Kept in the library, once the save that follows a change has landed.
+  await expect
+    .poll(async () => (await page.request.get("/api/ui/state/view-order")).text())
+    .toContain("table");
+  await page.reload();
+  await expect(panes(page).getByRole("tab")).toHaveText(order);
+});
+
 test("Manage › Packages is a card of its own", async ({ page }) => {
   await page.goto("/");
   await setTreeOpen(treeRow(page, 1, "Data"), false);
