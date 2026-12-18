@@ -287,10 +287,10 @@ class TheOracle(WithALibrary):
         self.assertEqual(self.found("warp breach"), set(), "in two messages")
         self.assertEqual(self.found("from:email:riker@e warp"), set())
         self.assertEqual(self.found("from:email:riker@e breach"), {"log"})
-        # Its first message dropped, the chat's own row still has its name.
+        # Its name is said for whatever is kept of it.
         self.assertEqual(self.found("away team"), {"log"})
         self.assertEqual(self.found("-from:email:picard@e away team"), {"log"})
-        self.assertEqual(self.found("from:email:riker@e away team"), set())
+        self.assertEqual(self.found("from:email:riker@e away team"), {"log"})
         self.oracle.talks = set()
         self.assertEqual(self.found("warp breach"), {"log"}, "a page says both")
 
@@ -303,7 +303,26 @@ class TheOracle(WithALibrary):
         self.assertEqual(self.kept(f'{riker} "away team"'), {"log-2"})
         self.assertEqual(self.kept(f'{riker} "away team" breach'), {"log-2"})
         self.assertEqual(self.kept(f'{riker} "away team" "warp core"'), set())
-        self.assertEqual(self.kept(f'{riker} -"away team"'), {"log-2", "poker-1"})
+        self.assertEqual(self.kept(f'{riker} -"away team"'), {"poker-1"})
+
+    def test_a_search_with_words_tests_a_row_by_what_its_document_hands_it(self):
+        f, i = self.facts, self.facts.id
+        f.say(i["log"], "from", "email:picard@e")
+        f.say(i["log"], "participant", "email:troi@e")
+        f.touched[i["log-2"]] = None
+        for said in f.said.values():
+            for rows in said.values():
+                rows[:] = [r for r in rows if r != i["log-2"]]
+        page = {"log", "log-1", "log-2", "log-3"}
+        for query, own in [
+            ("from:email:picard@e", page - {"log-2"}),
+            ("with:email:troi@e", {"log"}),
+            ("after:2369-05-03 before:2369-05-04", {"log", "log-3"}),
+        ]:
+            self.assertEqual(self.kept(query), own, query)
+            handed = self.oracle.rows(parse(query), handed=True)
+            want = page if query.startswith("with:") else own | {"log-2"}
+            self.assertEqual({f.uuid[r] for r in handed}, want, query)
 
     def test_an_address_typed_bare_is_who_a_row_names(self):
         self.assertEqual(self.kept("riker@e"), {"log-2", "poker-1"})

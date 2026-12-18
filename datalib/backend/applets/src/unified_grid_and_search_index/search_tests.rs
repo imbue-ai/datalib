@@ -847,7 +847,8 @@ async fn an_excluded_word_keeps_out_a_document_that_says_it_everywhere() {
 
 /// The index files a document's title with its first message's text, and
 /// that message does not say the title: `"art of"` is in the name of the
-/// book `The Art of Diplomacy`, and in none of its notes.
+/// book `The Art of Diplomacy`, and in none of its notes. It opens the book,
+/// and `-"art of"` leaves out the book and its notes.
 #[tokio::test]
 async fn a_title_is_the_documents_words_and_not_its_first_messages() {
     const BOOK: &str = "00000000-0000-842f-b9a6-cc14dbeb0fbc";
@@ -861,9 +862,7 @@ async fn a_title_is_the_documents_words_and_not_its_first_messages() {
     let everything = kept("").await;
     assert!(everything.len() > 2, "the book has notes: {everything:?}");
     assert_eq!(kept("\"art of\"").await, [BOOK]);
-    let without: BTreeSet<String> = kept("-\"art of\"").await.into_iter().collect();
-    let notes: BTreeSet<String> = everything.into_iter().filter(|u| u != BOOK).collect();
-    assert_eq!(without, notes);
+    assert_eq!(kept("-\"art of\"").await, Vec::<String>::new());
 }
 
 /// A page of one chat's messages gives each the places above it once: they

@@ -29,6 +29,8 @@ mod results;
 #[cfg(test)]
 mod search_by_example_tests;
 #[cfg(test)]
+mod search_context_tests;
+#[cfg(test)]
 mod search_finds_itself_tests;
 mod search_terms;
 #[cfg(test)]

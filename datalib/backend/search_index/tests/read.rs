@@ -989,16 +989,23 @@ async fn held_images_are_each_picture_at_its_document() {
     f.reader.close().await;
 }
 
-/// A title is filed with its document's first message and is the
-/// document's own: a filter that keeps the document's row and drops that
-/// message finds it by its title, on its own row; one that drops the row
-/// too does not.
+/// A title is filed with its document's first message and says its words
+/// for every row of the document: a filter that drops that message still
+/// finds the document by its title, on no message, and on the one that says
+/// the words itself where one does.
 #[tokio::test]
-async fn a_title_is_its_documents_own_whatever_message_is_dropped() {
+async fn a_title_is_its_documents_whatever_message_is_dropped() {
     let mut chat = doc(
         "slack",
         "chat",
-        &[(Some("first"), "Risa?\n"), (Some("last"), "Aye.\n")],
+        &[
+            (Some("first"), "Risa?\n"),
+            (
+                Some("says"),
+                "Two days of shore leave, and Commander Riker has them booked.\n",
+            ),
+            (Some("last"), "Aye.\n"),
+        ],
     );
     chat.title = "Shore leave".into();
     for s in &mut chat.sections {
@@ -1008,7 +1015,8 @@ async fn a_title_is_its_documents_own_whatever_message_is_dropped() {
     for (rows, found) in [
         (vec!["chat", "last"], vec![None]),
         (vec!["chat", "first", "last"], vec![Some("first")]),
-        (vec!["last"], vec![]),
+        (vec!["last"], vec![None]),
+        (vec!["last", "says"], vec![Some("says")]),
     ] {
         let kept = only_rows("chat", &rows);
         let hits = f

@@ -37,6 +37,19 @@ pub struct TermsKey {
     /// What a person said in the Annotations app that it finds too, beside
     /// what the sources said.
     pub said: Option<Said>,
+    pub handed: Handed,
+}
+
+/// When a document's term answers for the nodes in it, in a search with
+/// words (`docs/dev/search.md` §"What a node is handed").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handed {
+    Never,
+    /// For those with no term of the key's own: a heading is by its page's
+    /// author, and a comment by whoever made it.
+    WhereUnsaid,
+    /// For every one: who is in a chat is there for each message.
+    Always,
 }
 
 /// A kind of annotation a person makes, as a key finds it: the label a
@@ -99,6 +112,7 @@ const fn person(key: &'static str, aliases: &'static [&'static str], kinds: Kind
         cells: Cells::AsTerm,
         counts: None,
         said: None,
+        handed: Handed::Never,
     }
 }
 
@@ -115,17 +129,21 @@ const fn plain(
         cells: Cells::AsTerm,
         counts: None,
         said: None,
+        handed: Handed::Never,
     }
 }
 
 /// `author:` is an alias of `from:`, which reads both the name and the
 /// handle.
 pub const TERMS_KEYS: &[TermsKey] = &[
-    person(
-        "from",
-        &["author"],
-        Kinds::These(&[Kind::From, Kind::Author]),
-    ),
+    TermsKey {
+        handed: Handed::WhereUnsaid,
+        ..person(
+            "from",
+            &["author"],
+            Kinds::These(&[Kind::From, Kind::Author]),
+        )
+    },
     person("to", &[], Kinds::These(&[Kind::To])),
     person("cc", &[], Kinds::These(&[Kind::Cc])),
     person("bcc", &[], Kinds::These(&[Kind::Bcc])),
@@ -135,7 +153,10 @@ pub const TERMS_KEYS: &[TermsKey] = &[
         Kinds::These(&[Kind::To, Kind::Cc, Kind::Bcc]),
     ),
     person("mention", &[], Kinds::These(&[Kind::Mention])),
-    person("with", &["involves"], Kinds::AnyPerson),
+    TermsKey {
+        handed: Handed::Always,
+        ..person("with", &["involves"], Kinds::AnyPerson)
+    },
     // `in:` is Gmail's spelling (`in:sent`, `in:inbox`); a mailbox is
     // a label here, and so is a label a person made.
     TermsKey {
