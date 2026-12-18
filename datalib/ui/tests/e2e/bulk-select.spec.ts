@@ -115,7 +115,9 @@ test("the List selects many, and the Table has the same ones selected", async ({
   await expect.poll(() => tablePicks(page)).toEqual(picked);
 
   await viewTab(page, "List").click();
-  expect(await selectedInList(page)).toEqual(picked);
+  // Polled: the list is another card, which has no results the moment it
+  // takes the table's place.
+  await expect.poll(() => selectedInList(page)).toEqual(picked);
   await results(page).nth(2).focus();
   await page.keyboard.press("ControlOrMeta+a");
   const all = await selectedInList(page);
@@ -321,7 +323,10 @@ test("a newer result shows at the top, and moves nobody who has scrolled down", 
       return row ? api.uuidAt(row.at) : null;
     });
   const first = () =>
-    page.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.uuidAt(0));
+    // No grid yet right after the switch to the table: a list has none.
+    page.evaluate(
+      () => (window as unknown as { __fwGridApi?: GridApi }).__fwGridApi?.uuidAt(0) ?? null,
+    );
 
   const q = `label:"${label}"`;
   await page.goto("/" + encodeURIComponent(`searchView(${JSON.stringify({ q })})`));
