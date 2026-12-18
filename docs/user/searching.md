@@ -26,15 +26,31 @@ rest of its free text is **words to rank by**.
 | `key:value`, `-key:value` (below) | a filter on a row's fields |
 | `"two words"` | a filter: the row's text holds those words, in that order. Also ranked by |
 | `+word` | a filter: the row's text holds the word. Also ranked by |
-| `-word`, `-"two words"` | a filter: the row's text does not hold it |
+| `-word`, `-"two words"` | a filter: neither the row's text nor the name of the thread or page it is in holds it |
 | an id, a link ending in one, an address or a number (below) | a filter: the row names it |
 | any other word | ranked by |
 
 A row's text is its message, for a row inside a conversation (a thread, a
 chat, an agent session), and the whole document for a document's own row.
 So `warp -breach` finds a thread whose other message says "breach", at the
-message that does not; a thread every message of which says "breach" is
-not found at all.
+message that does not; a thread every message of which says "breach", or
+whose name does, is not found at all.
+
+An email's subject is its thread's name. A quoted phrase or a `+word` in
+the name of a thread or a chat finds its own row, and beside a filter
+that drops that row, the messages the filter keeps:
+`from:troi "shore leave"` finds Troi's email in a thread called "Shore
+leave", though the email does not say it. `-"shore leave"` drops the
+thread and every email in it.
+
+In a search with words to rank by, a filter also takes what a page or a
+chat says for the rows in it:
+
+- **Its author and its time**, for a row with none of its own: a page's
+  headings are by the page's author and of the page's time, so
+  `from:picard warp` finds his page by its text. A comment keeps its own.
+- **Who is in it**, for every row: `from:riker with:picard warp` finds
+  what Riker said in a chat Picard is in.
 
 Every filter is applied before anything is ranked. The words are ranked
 by what a document says and by what it means, and the two lists merged:
@@ -42,7 +58,8 @@ a document near the top of both comes first, and the closest in meaning
 comes before one that only holds your words:
 
 - **By their words:** a conversation matches when one of its messages holds
-  every word, and opens at that message, or when its name does. A page (a document, a calendar, a
+  every word, and opens at that message, or when its name does (also
+  beside a filter that keeps only a reply). A page (a document, a calendar, a
   device's readings) also matches when its parts hold the words between
   them, ranked below every document that says them in one place. Words
   typed together in that order rank first.

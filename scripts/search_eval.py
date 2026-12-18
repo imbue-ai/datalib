@@ -14,14 +14,25 @@ source, which rows `me` finds in each role and where it and the owner's name
 disagree.
 
 The eval set is JSON: {"targets": [{"id", "uuid", "document_uuid", "note",
-"queries": [{"q", "style"}]}], "orderings": [{"q", "sort"}]}. A row counts as
-the target when it is the target or another row of the same document (same
-`document_uuid`), since a search answers with the message it landed on. A
-target marked "exact": true counts only when the hit lands on the target
-itself, for one message of a chat too long for the chat to be an answer. For
-a target that is one message of a page, the report also says where the first
-hit on that page lands, read from the row's `link`: on the message, how many
-messages off, and whether the snippet shown came from it. A target may add
+"queries": [{"q", "style"}]}], "orderings": [{"q", "sort"}]}. A target that
+is a whole document is found by any hit in it. A target inside a document, such
+as one message of a chat, is found by a hit that lands on it or within
+two items of it, about what is on screen when the hit opens; a hit on the
+document's own row opens it at the top. A target marked "exact": true is found
+only by a hit on the target itself. "on its page" counts any hit in the
+target's document, however far off, which is how runs were scored before
+2026-12-18; `load` rescores those by where they landed, so they compare. The
+report also says where the first hit on a target's page lands: on the
+message, how many messages off, and whether the snippet shown came from it.
+
+A target that the library holds more than once, such as a message two Slack
+sources both downloaded, lists its other copies in "also": [{"uuid",
+"document_uuid", "source_id"}], and the first of them found is its rank. `run`
+first checks that every target and copy is in the library, in the document it
+names, with its passage on the page, and refuses to start when one is not: a
+target that has moved would otherwise score as a search that missed.
+
+A target may add
 "region", a passage copied from its page, for a long section of a page (a
 heading's part of a Notion page or a Google Doc) or one long message (an
 email, an LLM's answer); its "uuid" is then the node whose text holds the
@@ -154,6 +165,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -165,6 +177,10 @@ APP = "app"
 BUDGET_MS = 1000
 DEFAULT_APPLET = "bazel-bin/datalib/backend/bin/datalib-applet"
 REPO = Path(__file__).resolve().parent.parent
+
+
+class NotInLibrary(Exception):
+    """The applet answered 404."""
 
 
 class Applet:
@@ -222,6 +238,8 @@ class Applet:
             ) from e
         finally:
             conn.close()
+        if r.status == 404:
+            raise NotInLibrary(path)
         if r.status != 200:
             raise SystemExit(f"GET {path}: {r.status} {body.decode()}")
         worked = sql_work_of(r.headers.get(SQL_WORK_HEADER))
@@ -269,8 +287,13 @@ class Gateway:
             f"{self.base}/applet/unified_grid_and_search_index{path}",
             headers={"Authorization": f"Bearer {self.token}"},
         )
-        with urllib.request.urlopen(req, timeout=300) as r:
-            return json.load(r)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise NotInLibrary(path) from e
+            raise
 
     def statements(self, start: float, end: float) -> list[dict[str, Any]]:
         """What the server filed of its applets' lines about statements,
@@ -515,23 +538,74 @@ def ms_since(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
 
 
-def on_page(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
-    """The rank of the first row on the target's page."""
-    for i, r in enumerate(rows, 1):
-        if r["uuid"] == target["uuid"] or r["document_uuid"] == target["document_uuid"]:
-            return i
-    return None
+# How many items from its target a hit may land and still have found it.
+NEAR_ITEMS = 2
 
 
-def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
-    """Where the target ranked: the first row on its page, or for an `exact`
-    target only a row that is the target itself."""
-    if not target.get("exact"):
-        return on_page(target, rows)
-    for i, r in enumerate(rows, 1):
-        if r["uuid"] == target["uuid"]:
-            return i
-    return None
+def copies_of(target: dict[str, Any]) -> list[dict[str, Any]]:
+    """The target, and the target as each of its other copies."""
+    return [target, *({**target, **copy} for copy in target.get("also", []))]
+
+
+def finds(landed: dict[str, Any] | None, exact: bool = False) -> bool:
+    """Whether a hit on the target's page that landed there found the
+    target. A whole document has no landing, and any hit in it finds it."""
+    if landed is None or landed["section"] is None or landed["section"]:
+        return True
+    return not exact and landed["off"] is not None and landed["off"] <= NEAR_ITEMS
+
+
+def place(
+    target: dict[str, Any], rows: list[dict[str, Any]], pages: Pages
+) -> dict[str, Any]:
+    """Where the target, or a copy of it, ranked: `rank`, the first row that
+    found it; `page_rank`, the first row anywhere on its page; and where that
+    first row landed."""
+    out: dict[str, Any] = {"rank": None, "page_rank": None}
+    for i, row in enumerate(rows, 1):
+        for copy in copies_of(target):
+            if row["document_uuid"] != copy["document_uuid"]:
+                continue
+            landed = landing(copy, row, pages)
+            if out["page_rank"] is None:
+                out["page_rank"] = i
+                out["landing"] = landed
+            if finds(landed, target.get("exact", False)):
+                return {**out, "rank": i}
+    return out
+
+
+def missing(
+    targets: list[dict[str, Any]], get: Callable[[str], Any], pages: Pages
+) -> list[str]:
+    """What is wrong with each target or copy that this library does not
+    hold as the eval set describes it."""
+    wrong = []
+    for target in targets:
+        for copy in copies_of(target):
+            named = f"{target['id']}: {copy['uuid']}"
+            try:
+                node = get(f"/node/{urllib.parse.quote(copy['uuid'])}")
+            except NotInLibrary:
+                wrong.append(f"{named} is not in this library")
+                continue
+            if node["document_uuid"] != copy["document_uuid"]:
+                wrong.append(
+                    f"{named} is in document {node['document_uuid']}, "
+                    f"not {copy['document_uuid']}"
+                )
+                continue
+            whole_document = copy["uuid"] == copy["document_uuid"]
+            if whole_document and "region" not in copy:
+                continue
+            order, text, whole = pages.of(copy["document_uuid"])
+            if not whole_document and copy["uuid"] not in order:
+                wrong.append(f"{named} is no item of its document's page")
+                continue
+            held = whole if whole_document else text[copy["uuid"]]
+            if plain(copy.get("region", "")) not in held:
+                wrong.append(f"{named} does not hold its passage")
+    return wrong
 
 
 WORD_RE = re.compile(r"[a-z0-9]{4,}")
@@ -558,13 +632,10 @@ class Pages:
 
     def of(self, page: str) -> tuple[list[str], dict[str, str], str]:
         if page not in self.read:
-            try:
-                answer = self.get(f"/chat/{urllib.parse.quote(page)}?pieces=true")
-            except (OSError, ValueError):
-                answer = {}
+            answer = self.get(f"/chat/{urllib.parse.quote(page)}?pieces=true")
             said: dict[str, list[str]] = {}
             everything: list[str] = []
-            for uuid, md in pieces_of(answer.get("pieces") or []):
+            for uuid, md in pieces_of(answer["pieces"]):
                 words = plain(md)
                 everything.append(words)
                 if uuid:
@@ -677,17 +748,17 @@ def landing(
     if not whole_page:
         section = row["uuid"]
         out["section"] = section == target["uuid"]
+        at = {uuid: i for i, uuid in enumerate(order)}
+        # A document with no text of its own still opens at its top.
+        at.setdefault(target["document_uuid"], -1)
         out["off"] = (
-            abs(order.index(section) - order.index(target["uuid"]))
-            if section in order and target["uuid"] in order
+            abs(at[section] - at[target["uuid"]])
+            if section in at and target["uuid"] in at
             else None
         )
     if not region:
         return {**out, "snippet": from_there(shown, text.get(target["uuid"], ""))}
-    at = whole.find(plain(region))
-    if at < 0:
-        print(f"{target['id']}: its region is not on its page", file=sys.stderr)
-        return {**out, "snippet": None}
+    at = whole.index(plain(region))
     # A page's title is often all a hit on a one-section page shows, and its
     # words recur all through the page: the words shown count as the passage
     # only where they best match the page near it, and a snippet too short to
@@ -785,9 +856,15 @@ def run(args: argparse.Namespace) -> None:
                 f"{root} has no rows this build can read: sync it with this build first"
             )
         only = set(args.only.split(",")) if args.only else None
-        for t in evals["targets"]:
-            if only and t["id"] not in only:
-                continue
+        targets = [t for t in evals["targets"] if not only or t["id"] in only]
+        wrong = missing(targets, server.get, pages)
+        if wrong:
+            raise SystemExit(
+                f"{len(wrong)} targets are not where {args.evals} says; mend it first:\n"
+                + "\n".join(wrong)
+            )
+        started = time.time()
+        for t in targets:
             for query in t["queries"]:
                 q = scoped(query["q"], t) if args.scope == "source" else query["q"]
                 q = left_out(q, t, args.leave_out_source)
@@ -799,13 +876,7 @@ def run(args: argparse.Namespace) -> None:
                         if m == APP
                         else search(server.get, q, m, args.depth, args.rankings)
                     )
-                    a["rank"] = rank_of(t, a.get("rows", []))
-                    # An `exact` target missed by a hit on its page still
-                    # says how far off that hit landed.
-                    page_rank = on_page(t, a.get("rows", []))
-                    if page_rank:
-                        a["landing"] = landing(t, a["rows"][page_rank - 1], pages)
-                    by_mode[m] = a
+                    by_mode[m] = {**a, **place(t, a.get("rows", []), pages)}
                 results.append(
                     {
                         "id": t["id"],
@@ -1067,7 +1138,8 @@ def left_out(q: str, target: dict[str, Any], sources: list[str]) -> str:
     above the target; a query that names a source already is asked as it is."""
     if "source:" in q:
         return q
-    return " ".join([q, *(f"-source:{s}" for s in sources if s != target["source_id"])])
+    own = {copy["source_id"] for copy in copies_of(target)}
+    return " ".join([q, *(f"-source:{s}" for s in sources if s not in own)])
 
 
 def corpus(get: Callable[[str], Any]) -> dict[str, int]:
@@ -1100,6 +1172,7 @@ def scores(results: list[dict[str, Any]], mode: str) -> dict[str, float] | None:
         "@3": found(3),
         "@10": found(10),
         "any": found(10**9),
+        "page@10": sum(1 for a in answers if (a.get("page_rank") or 11) <= 10) / n,
         "over_budget": sum(1 for x in ms if x > BUDGET_MS),
         "mrr": sum(1 / r for r in ranks if r) / n,
         "errors": sum(1 for a in answers if a.get("error")),
@@ -1220,15 +1293,15 @@ def report(record: dict[str, Any]) -> str:
         ),
         corpus_line(record.get("corpus") or {}),
         "",
-        f"| answer | n | @1 | @3 | @10 | found | MRR | errors | p50 ms | p90 ms | max ms | over {BUDGET_MS} ms |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        f"| answer | n | @1 | @3 | @10 | found | MRR | on its page @10 | errors | p50 ms | p90 ms | max ms | over {BUDGET_MS} ms |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for m in modes:
         s = scores(results, m)
         if s:
             lines.append(
                 f"| {m} | {s['n']} | {s['@1']:.0%} | {s['@3']:.0%} | {s['@10']:.0%} | "
-                f"{s['any']:.0%} | {s['mrr']:.2f} | {s['errors']} | {s['p50_ms']:.0f} | "
+                f"{s['any']:.0%} | {s['mrr']:.2f} | {s['page@10']:.0%} | {s['errors']} | {s['p50_ms']:.0f} | "
                 f"{s['p90_ms']:.0f} | {s['max_ms']:.0f} | {s['over_budget']} |"
             )
     lines += requests_table(results)
@@ -1405,18 +1478,26 @@ def requests_table(results: list[dict[str, Any]]) -> list[str]:
 
 def load(path: str) -> dict[str, Any]:
     """A results file, its merged answer as `on`: older files call it `fused`,
-    `default` or `hybrid`."""
+    `default` or `hybrid`. One whose `rank` is the first hit anywhere on the
+    target's page is rescored by where that hit landed; the few that did not
+    record a landing keep their rank."""
     record = json.loads(Path(path).read_text())
     for r in record["results"]:
         modes = r["modes"]
         for old in ("fused", "default", "hybrid"):
             if old in modes and "on" not in modes:
                 modes["on"] = modes.pop(old)
+        for a in modes.values():
+            if "page_rank" not in a:
+                a["page_rank"] = a.get("rank")
+                if not finds(a.get("landing")):
+                    a["rank"] = None
     return record
 
 
 KEPT_ANSWER_KEYS = (
     "rank",
+    "page_rank",
     "ms",
     "error",
     "landing",

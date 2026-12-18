@@ -6,6 +6,7 @@ use axum::http::{Request, StatusCode};
 use datalib_core::app_store::AppStore;
 use datalib_http::applets::AppletRegistry;
 use datalib_http::frontend::frontend_dir;
+use datalib_http::ReadOnly;
 use datalib_http::{router, ApiToken, AppState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -91,7 +92,13 @@ async fn app_for(root: &Path) -> axum::Router {
         api_token: ApiToken::from_value(TEST_TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
         allowed_hosts: Default::default(),
-        applets: Arc::new(AppletRegistry::build(Vec::new(), (*root).clone(), None)),
+        read_only: Default::default(),
+        applets: Arc::new(AppletRegistry::build(
+            Vec::new(),
+            (*root).clone(),
+            None,
+            ReadOnly::Off,
+        )),
     })
 }
 
