@@ -24,11 +24,13 @@ expression: source.render()
   title: Sickbay
 00000000-0000-8070-a9de-01e39618f484  Note
   title: Captain's log
+00000000-0000-8bca-84dc-d1300669cc2e  Problem
 00000000-0000-8691-8c1c-444dda71a642  Heading
 00000000-0000-830f-b1bb-611641484238  Note
   title: Roster
 00000000-0000-83f0-84ba-2866ffc5ea2b  Note
   title: Captain's log
+00000000-0000-8ec4-9b07-c461c8e1926d  Problem
 00000000-0000-8201-ac04-e1ba0fa0ccf5  Heading
 00000000-0000-848e-824e-8be851f24e1a  Note
   title: Spot

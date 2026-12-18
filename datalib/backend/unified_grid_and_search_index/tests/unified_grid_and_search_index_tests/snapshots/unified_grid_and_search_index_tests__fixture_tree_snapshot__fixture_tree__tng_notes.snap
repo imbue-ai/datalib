@@ -10,6 +10,7 @@ Folder "Bridge"  00000000-0000-80f9-bba5-2bea6d9fbd03 [place]
       Heading "Diagnostics"  00000000-0000-8421-8dc9-695532fee354
 Note "Captain's log"  00000000-0000-83f0-84ba-2866ffc5ea2b [document]
   Heading "Captain's log, stardate 41153.7"  00000000-0000-8201-ac04-e1ba0fa0ccf5
+  Problem "created was not in the form expected and was left empty: `created: 2364-04-13` is after the file was last modified, 1980-01-01T00:00:00Z"  00000000-0000-8ec4-9b07-c461c8e1926d
 Folder "Crew"  00000000-0000-85a2-98dc-b938c6cb6d80 [place]
   Folder "Data"  00000000-0000-8c2f-977d-1f597f4f6212 [place]
     Note "Spot"  00000000-0000-848e-824e-8be851f24e1a [document]
@@ -17,6 +18,7 @@ Folder "Crew"  00000000-0000-85a2-98dc-b938c6cb6d80 [place]
 Folder "Ready room"  00000000-0000-8dad-bb1a-9a453be51063 [place]
   Note "Captain's log"  00000000-0000-8070-a9de-01e39618f484 [document]
     Heading "Captain's log, stardate 41153.7"  00000000-0000-8691-8c1c-444dda71a642
+    Problem "created was not in the form expected and was left empty: `created: 2364-04-13` is after the file was last modified, 1980-01-01T00:00:00Z"  00000000-0000-8bca-84dc-d1300669cc2e
 Folder "Sickbay"  00000000-0000-8fdd-b15a-8ac24f5013ea [place]
   Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [document]
     Heading "Medical log"  00000000-0000-8351-b765-a078e1f0e0e1
