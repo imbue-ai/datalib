@@ -2457,13 +2457,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "these providers hand documents without front matter or sections",
         )
         # A document row was created no later than it was modified, on
-        # every provider.
+        # every provider but a Markdown note, whose `created_at` is its
+        # properties' and whose `modified_at` is its file's mtime, the copy's.
         self.assertEqual(
             self._query(
                 self._index_db,
                 "SELECT g.provider, g.kind, g.created_at, g.modified_at "
                 "FROM datalib_nodes g "
-                "WHERE g.is_document = 1 AND g.created_at_utc > g.modified_at_utc;",
+                "WHERE g.is_document = 1 AND g.created_at_utc > g.modified_at_utc "
+                "AND NOT (g.provider = 'markdown' AND g.kind = 'Note');",
             ),
             [],
             "a document row's stamps are ordered",

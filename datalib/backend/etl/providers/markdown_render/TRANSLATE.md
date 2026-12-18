@@ -16,7 +16,8 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   the title once; it is still a heading's node and section, but no level
   of the tree: the headings under it sit directly in the note.
 - **Its front matter** carries `source_path`, the path under the folder,
-  and `modified_at`, the file's mtime. The link to the note's
+  `created_at` when its properties date it (below), and `modified_at`,
+  the file's mtime. The link to the note's
   file, built from the scan's root, is on its node only: in the
   page's text it would change every page when the folder moved. It is
   `file:///…` for a root the config names by its absolute path, and
@@ -33,8 +34,28 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 - **Properties**: a note that opens with a YAML block (`---` on its
   first line, closed by `---` or `...`) has the block split off and
   shown as a fenced `yaml` code block, so markdown does not read it as
-  a rule and a heading. It is not parsed. A block that never closes is
-  part of the body, as an editor reads it.
+  a rule and a heading. It is not parsed as YAML: render reads only a
+  few top-level keys from it, each a line `key: value` with no indent,
+  its value unquoted, and an empty value as none (`property` in
+  `src/render/note.rs`). A block that never closes is part of the body,
+  as an editor reads it.
+- **Its dates**: `created_at` is the date its properties give under
+  `created:`, else `date:`, else `published:`, the first of those keys
+  with a value counting, whatever the others say. `created` is what
+  Obsidian's templates write for when a note was written; `date` is what
+  Jekyll and Hugo write for a post, usually when it was written; and
+  `published` is when it was made public, which is no earlier. The date
+  is kept as written, made RFC 3339 as a heading's `date::` is (below):
+  a day alone is its first moment, and a time with no offset is on an
+  unknown clock, `Z`. It is kept whatever the file's mtime says, even
+  when that is earlier: an mtime is the copy's (a vault unzipped, synced
+  or copied keeps the author's date, not the file's), so a note's
+  `created_at` may be after its `modified_at`. A value that is no date
+  is a problem on the note's node naming the key and the value
+  (`Reason::CoercionFailed`, a warning), and the note has no
+  `created_at`; a later key is not read in its place. `modified_at` is
+  the file's mtime, whatever the properties say. Neither is in the
+  note's id.
 - **The body** goes in as its author wrote it, HTML included, its links
   pointed at what they name (below), cut into sections: the text before
   the first heading, then one section from each heading to the next
@@ -74,9 +95,9 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   is made RFC 3339: a day alone is its first moment, and a time with no
   offset is on an unknown clock, `Z`. It is the heading's
   `created_at`; the place is its `h3`. The note itself takes
-  neither: it is a document, and a document is created no later than
-  it is modified, which a date a note is about (a stardate, a trip
-  next month) need not be. The `date::` line is drawn as the date chip
+  neither, even from lines above its first heading: they say what the
+  note is about (a stardate, a trip next month), not when it was
+  written, which its properties say (above). The `date::` line is drawn as the date chip
   every page writes (`stamp_text_html`), a day as a day; the place's
   link stays as written, already the `geo:` link a place is
   (`docs/user/rendered_documents.md` § "A place"). A date the node cannot
@@ -160,8 +181,8 @@ or only a query (`?…`), a bare `#`, and anything in a fenced code block
 or a code span are left as written. A code span is read within
 its line.
 
-The node's text is the title and the whole note. Its date is `modified_at`; there is no
-`created_at`, since a file's mtime is not when the note was written.
+The node's text is the title and the whole note. Its dates are in
+§"The document".
 
 ## Incrementality
 

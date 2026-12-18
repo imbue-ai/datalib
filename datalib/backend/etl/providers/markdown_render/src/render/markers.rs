@@ -73,7 +73,7 @@ fn shown(value: &str) -> Option<Inline> {
     Some(Inline::Time(t))
 }
 
-/// A date as Dataview reads one, made RFC 3339: `1811-11-26`,
+/// A date as Dataview or a note's properties write one, made RFC 3339: `1811-11-26`,
 /// `1811-11-26T20:00`, `1811-11-26 20:00:00`, each with or without an
 /// offset. A day alone is its first moment; with no offset the clock is
 /// unknown, which a stamp says with `Z`. Anything else is returned as
