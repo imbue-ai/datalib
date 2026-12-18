@@ -3,12 +3,12 @@
 // over the query it still is.
 
 import { test, expect, type Page } from "@playwright/test";
-import { cardOf, GRID, sidebarEntry, SEARCH_TIMEOUT, typeInto, entryChip } from "./grid-helpers";
+import { cardOf, GRID, SEARCH_TIMEOUT, typeInto, entryChip, shownQueryOf } from "./grid-helpers";
 
 const field = (page: Page) => page.getByTestId("search-input");
 const menu = (page: Page) => page.locator(".cm-tooltip-autocomplete");
 const onSearchCard = (page: Page) => page.locator(".command-box");
-const shownQuery = (page: Page) => cardOf(page, "searchView()").locator(".grid-wrap");
+const shownQuery = (page: Page) => cardOf(page, "searchView(").locator(".grid-wrap");
 
 /// The toolbar's box is up before the app's first read of the config lands,
 /// and no card mounts until it does. Holding that read keeps the search card
@@ -63,8 +63,7 @@ test("what is typed while the app loads stays after a click away", async ({ page
 
 /// Enter before there is a card opens one on the search, and the box then shows
 /// what ran; what is typed after that Enter is a new draft, and stays.
-const ownCard = (page: Page) =>
-  cardOf(page, 'searchView({"q":"source:slack"})').locator(".grid-wrap");
+const ownCard = (page: Page) => shownQueryOf(cardOf(page, 'searchView({"q":"source:slack"})'));
 
 test("Enter while the app loads opens the search, and the box shows what ran", async ({ page }) => {
   const letThrough = await holdTheCards(page);
@@ -94,23 +93,6 @@ test("what is typed after an Enter while the app loads stays too", async ({ page
     timeout: SEARCH_TIMEOUT,
   });
   await expect(field(page)).toHaveAttribute("data-query", "source:slack warp");
-});
-
-/// A draft typed with no search on screen goes with the person to the Search
-/// card, where Enter would run it; Escape puts back what that tab shows.
-test("what is typed off a search tab stays when the sidebar's Search is clicked", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
-  await typeInto(field(page), "warp");
-  await sidebarEntry(page, "Search").click();
-  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "true");
-  await expect(field(page)).toHaveAttribute("data-query", "warp");
-  // The first closes any suggestions; the next puts back what is shown.
-  await field(page).press("Escape");
-  await field(page).press("Escape");
-  await expect(field(page)).toHaveAttribute("data-query", "is:document");
 });
 
 /// Someone who has clicked in and not typed yet gets the card's query, and

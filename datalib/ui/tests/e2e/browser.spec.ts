@@ -1,31 +1,33 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   backButton,
-  besidePane,
   cardOf,
-  SIDEBAR_ENTRIES,
-  sidebarEntry,
   forwardButton,
-  listColumn,
+  paneOf,
+  panes,
+  setTreeOpen,
   shownCards,
   shownName,
   tabLabels,
-  viewPane,
+  treeRow,
+  viewTab,
 } from "./grid-helpers";
 
 // The browser (src/views/BrowserView.vue, rules in views/browser.ts): tabs
-// along the top, each a history of steps; a few fixed entries and the
-// Library tree down the side; in a tab, the list column beside the view, and a pane
-// beside the view for a card opened with ⌥. The main window keeps it in the
-// library (system/ui-state/browser.json), which this spec writes, so it runs
+// along the top, each a history of steps; the Library tree down the side;
+// in a tab, a row of panes, each a card under a header with its crumbs and
+// its view tabs. The main window keeps it in the library
+// (system/ui-state/browser.json), which this spec writes, so it runs
 // against a root of its own (config-mutating.ts).
 
 test.beforeEach(async ({ page }) => {
-  const cleared = await page.request.put("/api/ui/state/browser", {
-    data: "null",
-    headers: { "content-type": "application/json" },
-  });
-  expect(cleared.status()).toBe(204);
+  for (const state of ["browser", "view-order"]) {
+    const cleared = await page.request.put(`/api/ui/state/${state}`, {
+      data: "null",
+      headers: { "content-type": "application/json" },
+    });
+    expect(cleared.status()).toBe(204);
+  }
 });
 
 const tabs = (page: Page) => page.locator(".br-tab");
@@ -33,32 +35,76 @@ const tabs = (page: Page) => page.locator(".br-tab");
 // lands on the row rather than on the source's chip in it.
 const recentDocument = (page: Page) =>
   shownCards(page).locator(".row.recent .recent-title").first();
-const treeRow = (page: Page, text: string) =>
-  page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
-const results = (page: Page) => listColumn(page).locator(".sc-result");
+const BRIDGE = 'nodeView({"node":"datalib:node/';
+const results = (page: Page) => paneOf(page, BRIDGE).locator(".sc-result");
+const document_ = (page: Page) => paneOf(page, 'documentView("');
 
 async function openBridge(page: Page) {
-  await treeRow(page, "slack").click();
-  await treeRow(page, "USS Enterprise NCC-1701-D").click();
-  await treeRow(page, "bridge").click();
-  // slack's own list is a place's too, and holds the same result: wait for
-  // bridge by name.
-  await expect(page.locator(".br-crumbs .is-here")).toHaveText("bridge");
-  await expect(listColumn(page).locator('[data-card-source^="nodeView("]')).toHaveCount(1);
+  await setTreeOpen(treeRow(page, 1, "Data"), true);
+  await setTreeOpen(treeRow(page, 2, "slack"), true);
+  await setTreeOpen(treeRow(page, 3, "USS Enterprise NCC-1701-D"), true);
+  await treeRow(page, 4, "bridge").click();
+  await expect(shownName(page)).toHaveText("bridge");
   await expect(results(page).filter({ hasText: "Shields up." })).toHaveCount(1);
 }
 
-test("a new window is one tab on the Dashboard, beside the sidebar's entries and the Library", async ({
+test("a new window is one tab on the Dashboard, beside the Library tree", async ({ page }) => {
+  await page.goto("/");
+  await expect(tabLabels(page)).toHaveText(["Data · Dashboard"]);
+  await expect(panes(page)).toHaveCount(1);
+  await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
+  // Closed, so the rows below Data are in the tree's view.
+  await setTreeOpen(treeRow(page, 1, "Data"), false);
+  const top = page.locator("vs-tree .monaco-list-row[aria-level='1'] .label");
+  await expect(top.first()).toHaveText("Data");
+  await expect(top.last()).toHaveText("Manage");
+  await expect(treeRow(page, 1, "Bookmarks")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open Sources" })).toBeVisible();
+  await expect(backButton(page)).toBeDisabled();
+});
+
+test("a row of the tree opens on its name and shows what is under it on its chevron", async ({
   page,
 }) => {
   await page.goto("/");
-  await expect(tabLabels(page)).toHaveText(["Dashboard"]);
-  await expect(shownCards(page)).toHaveCount(1);
+  const data = treeRow(page, 1, "Data");
+  await setTreeOpen(data, false);
+  await data.click();
+  await data.dblclick();
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
-  await expect(page.locator("button.br-entry")).toHaveText(SIDEBAR_ENTRIES);
-  await expect(treeRow(page, "slack")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open Sources" })).toBeVisible();
-  await expect(backButton(page)).toBeDisabled();
+  await expect(data).toHaveAttribute("aria-expanded", "false");
+  await setTreeOpen(data, true);
+  await expect(treeRow(page, 2, "slack")).toBeVisible();
+});
+
+test("the views of a node are tabs in its pane, and the tab is named for both", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const pane = panes(page);
+  await expect(pane.getByRole("tab")).toHaveText([
+    "Dashboard",
+    "List",
+    "Table",
+    "Map",
+    "Time series",
+  ]);
+  await expect(viewTab(pane, "Dashboard")).toHaveAttribute("aria-selected", "true");
+  await viewTab(pane, "Table").click();
+  await expect(cardOf(page, '"view":"table"')).toHaveCount(1);
+  await expect(tabLabels(page)).toHaveText(["Data · Table"]);
+  await expect(viewTab(pane, "Table")).toHaveAttribute("aria-selected", "true");
+  await backButton(page).click();
+  await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
+});
+
+test("Manage › Packages is a card of its own", async ({ page }) => {
+  await page.goto("/");
+  await setTreeOpen(treeRow(page, 1, "Data"), false);
+  await setTreeOpen(treeRow(page, 1, "Manage"), true);
+  await treeRow(page, 2, "Packages").click();
+  await expect(cardOf(page, "packagesView()").locator(".pkd")).toBeVisible();
+  await expect(panes(page).getByRole("tab")).toHaveCount(0);
 });
 
 /// A latest-activity row was its panel's width plus its own padding, so
@@ -88,9 +134,7 @@ test("an open is a step of the tab, which Back and Forward walk", async ({ page 
   await expect(cardOf(page, 'documentView("')).toHaveCount(1);
 });
 
-test("⌘-click opens a tab behind this one, and ⌥-click the pane beside the view", async ({
-  page,
-}) => {
+test("⌘-click opens a tab behind this one, and ⌥-click a pane beside", async ({ page }) => {
   await page.goto("/");
   await recentDocument(page).click({ modifiers: ["ControlOrMeta"] });
   await expect(tabs(page)).toHaveCount(2);
@@ -99,71 +143,85 @@ test("⌘-click opens a tab behind this one, and ⌥-click the pane beside the v
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
 
   await recentDocument(page).click({ modifiers: ["Alt"] });
-  await expect(besidePane(page).locator('[data-card-source^="documentView("]')).toHaveCount(1);
-  await expect(viewPane(page).locator('[data-card-source="dashboardView()"]')).toHaveCount(1);
-  await besidePane(page).getByTitle("close card").click();
-  await expect(besidePane(page)).toHaveCount(0);
+  await expect(panes(page)).toHaveCount(2);
+  await expect(paneOf(page, "dashboardView()")).toHaveCount(1);
+  await document_(page).getByTitle("Close this pane").click();
+  await expect(panes(page)).toHaveCount(1);
+  await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
 });
 
-test("a place picked in the tree lists its contents, and a pick replaces a pick", async ({
+test("a place picked in the tree lists its contents, and a pick takes the list's place", async ({
   page,
 }) => {
   await page.goto("/");
   await openBridge(page);
-  await expect(page.locator(".br-crumbs")).toContainText("slack");
-  await expect(page.locator(".br-crumbs .is-here")).toHaveText("bridge");
+  await expect(panes(page).locator(".ph-crumbs")).toContainText("slack");
 
-  // A result picked from the list is read beside it; the next pick replaces
-  // it, so one Back leaves the list as it was.
+  // The app adds no pane by itself: a result picked takes the list's place,
+  // and Back brings the list back.
   await results(page).filter({ hasText: "Shields up." }).click();
-  await expect(viewPane(page).locator('[data-card-source^="documentView("]')).toHaveCount(1);
-  await expect(results(page).filter({ hasText: "Shields up." })).toHaveClass(/is-picked/);
-  await results(page).filter({ hasText: "Mr. Data, status report." }).click();
-  await expect(results(page).filter({ hasText: "Mr. Data, status report." })).toHaveClass(
-    /is-picked/,
-  );
+  await expect(document_(page)).toHaveCount(1);
+  await expect(panes(page)).toHaveCount(1);
   await backButton(page).click();
-  await expect(viewPane(page)).toHaveCount(0);
-  await expect(listColumn(page).locator('[data-card-source^="nodeView("]')).toHaveCount(1);
+  await expect(results(page).filter({ hasText: "Shields up." })).toHaveCount(1);
 
   // A place picked in the tree replaces the one picked before it there.
-  await treeRow(page, "engineering").click();
-  await expect(page.locator(".br-crumbs .is-here")).toHaveText("engineering");
+  await treeRow(page, 4, "engineering").click();
+  await expect(shownName(page)).toHaveText("engineering");
   await backButton(page).click();
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
 });
 
-/// ☆ links what the tab shows in Home › Favorites, which it makes; the
-/// link opens the place, and ★ there takes the link away.
-test("☆ links what the tab shows in Home's Favorites, and ★ takes it away", async ({ page }) => {
-  const rowAt = (level: number, name: string) =>
-    page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
+test("a result opened beside a list is where the list's next picks go", async ({ page }) => {
   await page.goto("/");
   await openBridge(page);
-  await page.getByRole("button", { name: "Add to favorites" }).click();
-  await expect(page.getByRole("button", { name: "Remove from favorites" })).toBeVisible();
+  const shields = results(page).filter({ hasText: "Shields up." });
+  await shields.hover();
+  await shields.getByRole("button", { name: "Open beside this list" }).click();
+  await expect(panes(page)).toHaveCount(2);
+  await expect(document_(page)).toHaveCount(1);
+  await expect(shields).toHaveClass(/is-picked/);
+  const link = page.getByRole("button", { name: "What is picked on the left opens on the right" });
+  await expect(link).toHaveAttribute("aria-pressed", "true");
 
-  // Data closed, so Home is in the tree's view.
-  await rowAt(1, "Data").click();
-  await expect(rowAt(1, "Data")).toHaveAttribute("aria-expanded", "false");
-  // Home holds nothing until the tree reads it again after ☆ made the
-  // folder; only then does a click open it.
-  await expect(rowAt(1, "Home")).toHaveAttribute("aria-expanded", "false");
-  await rowAt(1, "Home").click();
-  // The tree keeps Favorites open from an earlier test on this library,
-  // and a click on an open folder closes it.
-  const favorites = rowAt(2, "Favorites");
-  await expect(favorites).toHaveAttribute("aria-expanded", /true|false/);
-  if ((await favorites.getAttribute("aria-expanded")) === "false") await favorites.click();
-  const link = rowAt(3, "bridge");
+  // The next pick replaces the last, so one Back leaves the list alone.
+  const status = results(page).filter({ hasText: "Mr. Data, status report." });
+  await status.click();
+  await expect(status).toHaveClass(/is-picked/);
+  await expect(panes(page)).toHaveCount(2);
+
+  // Unlinked, the list opens what is picked in its own pane.
+  await link.click();
+  await expect(link).toHaveAttribute("aria-pressed", "false");
+  await shields.click();
+  await expect(paneOf(page, BRIDGE)).toHaveCount(0);
+  await expect(document_(page)).toHaveCount(2);
+  await backButton(page).click();
+  await backButton(page).click();
+  await expect(panes(page)).toHaveCount(1);
+  await expect(results(page).filter({ hasText: "Shields up." })).toHaveCount(1);
+});
+
+/// ☆ links the node a pane shows directly under Bookmarks; the link opens
+/// the place, and ★ there takes the link away.
+test("☆ links what a pane shows under Bookmarks, and ★ takes it away", async ({ page }) => {
+  await page.goto("/");
+  await openBridge(page);
+  await page.getByRole("button", { name: "Add to Bookmarks" }).click();
+  await expect(page.getByRole("button", { name: "Remove from Bookmarks" })).toBeVisible();
+
+  // Data closed, so Bookmarks is in the tree's view.
+  await setTreeOpen(treeRow(page, 1, "Data"), false);
+  await setTreeOpen(treeRow(page, 1, "Bookmarks"), true);
+  const link = treeRow(page, 2, "bridge");
   await expect(link).toBeVisible();
 
-  await sidebarEntry(page, "Dashboard").click();
+  await treeRow(page, 1, "Data").click();
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
   await link.click();
   await expect(shownName(page)).toHaveText("bridge");
-  await page.getByRole("button", { name: "Remove from favorites" }).click();
-  await expect(page.getByRole("button", { name: "Add to favorites" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove from Bookmarks" }).click();
+  await expect(page.getByRole("button", { name: "Add to Bookmarks" })).toBeVisible();
   await expect(link).toHaveCount(0);
 });
 
@@ -194,7 +252,7 @@ test("the tabs are kept in the library across a reload", async ({ page }) => {
 // up at one place.
 test("a tab switched away from and back keeps its table drawn", async ({ page }) => {
   await page.goto("/data_sources");
-  const grid = page.locator(".br-page .tg-grid");
+  const grid = page.locator(".br-panes .tg-grid");
   const row = grid.locator(".slick-row", { hasText: "slack" }).first();
   await expect(row).toBeVisible({ timeout: 20_000 });
   const lefts = () =>
@@ -209,14 +267,13 @@ test("a tab switched away from and back keeps its table drawn", async ({ page })
   };
   await expect.poll(spread).toBe(true);
 
-  await tabs(page).filter({ hasText: "Dashboard" }).click();
+  await tabs(page).first().click();
   await tabs(page).filter({ hasText: "Sources" }).click();
   await expect.poll(spread).toBe(true);
 });
 
 test("Contacts, in a library with no contacts app, says how to add one", async ({ page }) => {
-  await page.goto("/");
-  await sidebarEntry(page, "Contacts").click();
+  await page.goto("/contactsView()");
   await expect(shownCards(page).locator(".contacts-absent")).toContainText("has no contacts app");
   await expect(shownCards(page).locator(".contacts-error")).toHaveCount(0);
 });

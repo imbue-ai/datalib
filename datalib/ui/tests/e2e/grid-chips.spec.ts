@@ -1,5 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { SEARCH_MENU, cardOf, searchMenuItem, stubClipboard, entryChip } from "./grid-helpers";
+import {
+  GRID,
+  SEARCH_MENU,
+  cardOf,
+  searchMenuItem,
+  stubClipboard,
+  entryChip,
+  backButton,
+} from "./grid-helpers";
 
 // The search grid's Author cell is the same chip a document draws
 // (docs/dev/chips.md § "In a grid"): a link with the handle, the
@@ -12,7 +20,7 @@ type Row = { uuid: string; author_handle: string | null; author_ref: { id: strin
 
 // Slack's authors all carry a handle, and the grid draws only the rows in
 // view, so the grid is opened on Slack rather than on everything.
-const SLACK_ROWS = "/searchView()::q%3Dsource%3Aslack";
+const SLACK_ROWS = `${GRID}::q%3Dsource%3Aslack`;
 
 async function anAuthorChip(page: import("@playwright/test").Page) {
   await page.goto(SLACK_ROWS);
@@ -60,7 +68,9 @@ test("right-click on the chip offers its copies, and a double-click opens the pe
   const card = page.locator(".person");
   await expect(card.locator(".person-name")).not.toHaveText("", { timeout: 10_000 });
   await expect(card.locator(".person-section").first()).toHaveClass(/person-seen-here/);
-  // The grid's own search is left as it was.
+  // The person takes the grid's place, and Back brings the grid back on
+  // the search it was on.
+  await backButton(page).click();
   await expect(grid).toHaveAttribute("data-shown-query", query);
 });
 

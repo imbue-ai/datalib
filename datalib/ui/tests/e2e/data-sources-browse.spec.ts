@@ -20,10 +20,12 @@ import {
   searchHeader,
   shownCards,
   shownTabName,
-  viewPane,
+  lastPane,
   TABLE_ROWS,
   expectSyncEverything,
   SAVE_ANSWERED,
+  firstPane,
+  viewTab as paneTab,
 } from "./grid-helpers";
 
 const ROWS = TABLE_ROWS;
@@ -89,8 +91,8 @@ const groupRowOf = (page: Page, groupId: string) =>
 const browseButton = (page: Page, groupId: string) =>
   groupRowOf(page, groupId).getByRole("button", { name: /^Browse/ });
 
-const viewTab = (page: Page, name: string) =>
-  shownCards(page).getByRole("tab", { name, exact: true });
+// A view tab of the leftmost pane, which is the search's in this spec.
+const viewTab = (page: Page, name: string) => paneTab(firstPane(page), name);
 
 /// Click Browse, wait until the card is up, then show its table, whose
 /// columns the tests below are about. A source's Browse opens on the
@@ -214,7 +216,7 @@ test("a Browse opens on the list, and a click shows the document", async ({ page
     .locator(".sc-result")
     .first();
   await first.click();
-  await expect(viewPane(page).locator(".chat-preview").first()).toBeVisible({ timeout: 30_000 });
+  await expect(lastPane(page).locator(".chat-preview").first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("a different type gets a different column set", async ({ page }) => {
