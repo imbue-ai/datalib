@@ -473,7 +473,7 @@ test("an agent's suggestion is no one's until the person says Yes", async ({ pag
 });
 
 /// A label you give a contact is the Annotations app's: a
-/// node of the Library tree under Annotations, drawn with ✊ as
+/// node of the Library tree under Annotations, drawn with a tag as
 /// yours, and picking it lists what is filed under it beside the tree.
 test("a contact's label shows on its page, and is a node of the Library tree listing who has it", async ({
   page,
@@ -506,7 +506,8 @@ test("a contact's label shows on its page, and is a node of the Library tree lis
   const row = (text: string | RegExp) =>
     page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
   await expect(row(label)).toBeVisible({ timeout: 15_000 });
-  await expect(row(label)).toContainText(`\u270a ${label}`);
+  await expect(row(label).locator(".label")).toHaveText(label);
+  await expect(row(label).locator(".lib-label-icon")).toBeVisible();
   await row(label).click();
   const pane = shownCards(page);
   await expect(pane.locator(".annotations-list li")).toHaveCount(1);

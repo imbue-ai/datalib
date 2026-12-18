@@ -20,7 +20,6 @@ import {
   HOME,
   dropNames,
   dropOn,
-  labelName,
   nodeCardName,
   isTreeName,
   nameOf,
@@ -110,7 +109,7 @@ describe("treeNode", () => {
       hasChildren: false,
     });
     expect(label.annotationLabel).toBe(FOLDER);
-    expect(label.label).toBe("\u270a Away team");
+    expect(label.label).toBe("Away team");
   });
 });
 
@@ -402,7 +401,7 @@ describe("a label", () => {
     const ids = (n: typeof crew) => treeMenu(n).map((e) => treeActionOf(e.id));
     expect(ids(crew)).toEqual(["new-label", "rename-label", "remove-label", "add-to-home"]);
     expect(ids(annotations)).toEqual(["new-label", "add-to-home"]);
-    expect(labelName(crew), "without its mark").toBe("Bridge crew");
+    expect(crew.label, "its name alone: the row draws a tag beside it").toBe("Bridge crew");
   });
 });
 

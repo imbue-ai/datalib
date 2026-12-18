@@ -22,6 +22,7 @@ import { parseApplet, parseContact, parseHandle, parseNode } from "@/uri";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type LibraryRevealPayload } from "./types";
 import ChipMenu from "./ChipMenu.ce.vue";
 import NameDialog from "./NameDialog.ce.vue";
+import { CARD_GLYPHS } from "./icons";
 import { useNameDialog } from "./nameDialog";
 import chipCss from "./chip.css?inline";
 import {
@@ -46,7 +47,6 @@ import {
   HOME,
   dropNames,
   dropOn,
-  labelName,
   takesNames,
   treeActionOf,
   treeMenu,
@@ -313,7 +313,7 @@ async function runAction(action: TreeAction, node: TreeNode) {
       return;
     }
     case "rename-label": {
-      const was = labelName(node);
+      const was = node.label;
       const name = await askName("Rename the label", was);
       const uuid = node.annotationLabel;
       if (uuid && name && name !== was) {
@@ -323,7 +323,7 @@ async function runAction(action: TreeAction, node: TreeNode) {
     }
     case "remove-label": {
       const uuid = node.annotationLabel;
-      const asked = `Remove the label “${labelName(node)}”? What is filed under it stays in your library.`;
+      const asked = `Remove the label “${node.label}”? What is filed under it stays in your library.`;
       if (!uuid || !(await confirmAction(asked))) return;
       await changeHome("remove the label", () => removeLabel(uuid), null);
       return;
@@ -552,6 +552,18 @@ onBeforeUnmount(() => {
 
 /// What a row draws: its chip, a link's with a mark saying it is one; a
 /// link to what is gone as its last name, greyed; the rest as text.
+const SVG = "http://www.w3.org/2000/svg";
+function labelIcon(): Node {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "lib-label-icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", CARD_GLYPHS.label!);
+  svg.append(path);
+  return svg;
+}
+
 function rowLabel(node: TreeNode): (Node | string)[] {
   const c = treeChipCell(treeChip(node));
   const mark = (text: string, cls: string, title: string) => {
@@ -564,6 +576,7 @@ function rowLabel(node: TreeNode): (Node | string)[] {
   if (node.gone) {
     return [mark(node.label, "lib-gone", `Gone: this library no longer has ${node.target}`)];
   }
+  if (node.annotationLabel !== undefined) return [labelIcon(), node.label];
   if (!c) return [node.label];
   if (node.target === undefined) return [c];
   return [c, mark("↪", "lib-link", "A link: what it names lives elsewhere")];
@@ -574,6 +587,7 @@ function rowLabel(node: TreeNode): (Node | string)[] {
 const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .label > .chip { max-width: 100%; }
 .label > .chip:hover { outline: none; }
+.lib-label-icon { flex: none; width: 14px; height: 14px; fill: currentColor; opacity: .7; }
 .lib-gone { opacity: .5; font-style: italic; }
 .lib-link { opacity: .6; font-size: 11px; }`;
 </script>
