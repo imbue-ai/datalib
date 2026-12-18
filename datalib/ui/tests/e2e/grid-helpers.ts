@@ -45,8 +45,7 @@ export const nameIn = (pane: Locator) => pane.locator(".ph-crumbs .is-here");
 export const shownName = (page: Page) => nameIn(panes(page).last());
 // Where a search card says which query its rows answer: its list, or its
 // table when that is the view it shows.
-export const shownQueryOf = (card: Locator) =>
-  card.locator(".sc-main, .table-view:not(.is-off) .grid-wrap");
+export const shownQueryOf = (card: Locator) => card.locator(".sc-main, .table-view .grid-wrap");
 // One of the view tabs in a pane's header, by its name.
 export const viewTab = (pane: Locator, name: string) =>
   pane.getByRole("tab", { name, exact: true });

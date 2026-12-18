@@ -484,13 +484,11 @@ export function shownAt(at: TreeNode, open: string | undefined): Shown {
 }
 
 /// A node card's arguments, as card source gave them, or why they will
-/// not do. `node` goes into a search and `doc` names a document to read,
-/// so each is taken only in the one shape it has.
+/// not do. `node` goes into a search, so it is taken only in the one
+/// shape it has.
 export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   node: string;
   name: string | null;
-  doc: string | null;
-  section: string | null;
   q: string | null;
 } {
   const node = nodeCardName(opts?.node);
@@ -499,21 +497,11 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
       'nodeView needs the node it shows, by its name: nodeView({ node: "datalib:node/<uuid>" })',
     );
   }
-  const doc = opts?.doc ?? null;
-  if (doc !== null && !isUuid(doc)) {
-    throw new Error(
-      'nodeView takes the document a node is by its uuid: nodeView({ node, doc: "<uuid>" })',
-    );
-  }
-  const section = opts?.section ?? null;
-  if (section !== null && !isUuid(section)) {
-    throw new Error("nodeView takes the part of its document a node is by its uuid");
-  }
   const q = opts?.q ?? null;
   if (q !== null && typeof q !== "string") {
     throw new Error('nodeView takes the search it opens on as text: nodeView({ node, q: "…" })');
   }
-  return { node, name: typeof opts?.name === "string" ? opts.name : null, doc, section, q };
+  return { node, name: typeof opts?.name === "string" ? opts.name : null, q };
 }
 
 /// What the tree's menu adds after a chip's own entries: a new folder in

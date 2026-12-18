@@ -2,7 +2,7 @@
 // The app as a browser (views/browser.ts holds the rules). Tabs run along
 // the top, each a history of steps that Back and Forward walk. The sidebar
 // down the left holds the Library tree, where
-// Bookmarks keeps what ☆ adds (views/favorites.ts). A tab is
+// Bookmarks keeps what ☆ adds (views/bookmarks.ts). A tab is
 // a row of panes, each a card under a header of its own (PaneHeader.vue);
 // the mark between two says whether the left one feeds the right one. What
 // is open is kept in the library (`/api/ui/state/browser`), so it survives
