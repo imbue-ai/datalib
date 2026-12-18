@@ -4,23 +4,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
 import { TOPIC_CONFIG_WRITTEN, type CardCtx } from "./types";
 import { takeSourcesAsk } from "./sourcesAsk";
-import {
-  installPackage,
-  type ManageResponse,
-  type ManageRow,
-  type PackageLookup,
-  type PackageView,
-} from "@/api";
+import { type ManageResponse, type ManageRow } from "@/api";
+import { packageEntries } from "./packageEntries";
 import { builtinApplet, setApplet } from "@/config/builtinApplets";
-import {
-  addPackage,
-  addSourceApplets,
-  packageIdFor,
-  packagesState,
-  refreshPackages,
-  removePackage,
-  updatePackage,
-} from "@/config/packages";
+import { addSourceApplets, packagesState, refreshPackages } from "@/config/packages";
 import { useApi } from "@/cards/cardApi";
 import {
   listGroups,
@@ -902,8 +889,6 @@ export function useSourcesCard(ctx: CardCtx) {
 
   // ── Packages (docs/dev/packages.md). The build is fetched before the
   // config names it, so the steps that run it can start at once.
-  const packagesOpen = ref(false);
-
   async function configToEditOrThrow(): Promise<string> {
     const text = await configToEdit();
     if (text === null) throw new Error(banner.value?.text ?? "The config could not be read.");
@@ -916,35 +901,10 @@ export function useSourcesCard(ctx: CardCtx) {
     }
   }
 
-  async function addPackageEntry(source: string, lookup: PackageLookup) {
-    await installPackage(lookup.url, lookup.sha256);
-    const text = await configToEditOrThrow();
-    const id = packageIdFor(text, lookup.manifest);
-    await writeOrThrow(
-      addPackage(text, { id, source, lookup }),
-      `Added the ${lookup.manifest.name} package.`,
-    );
-    await refreshPackages();
-  }
-
-  async function updatePackageEntry(id: string, lookup: PackageLookup) {
-    await installPackage(lookup.url, lookup.sha256);
-    await writeOrThrow(
-      updatePackage(await configToEditOrThrow(), id, lookup),
-      `Updated ${lookup.manifest.name} to ${lookup.manifest.version}.`,
-    );
-    await refreshPackages();
-  }
-
-  async function removePackageEntry(id: string) {
-    const text = await configToEditOrThrow();
-    await writeOrThrow(removePackage(text, id), `Removed the ${id} package.`);
-  }
-
-  async function retryPackage(p: PackageView) {
-    await installPackage(p.url, p.sha256);
-    await refreshPackages();
-  }
+  const { addPackageEntry, updatePackageEntry, removePackageEntry, retryPackage } = packageEntries({
+    read: configToEditOrThrow,
+    write: writeOrThrow,
+  });
 
   /// Packages the config lists that could not be fetched here: the
   /// sources that run them wait until they are.
@@ -1240,7 +1200,6 @@ export function useSourcesCard(ctx: CardCtx) {
     onWizardSubmit,
     onWizardApp,
     asking,
-    packagesOpen,
     addPackageEntry,
     updatePackageEntry,
     removePackageEntry,

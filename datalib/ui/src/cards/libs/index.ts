@@ -10,6 +10,7 @@ import { perseusView } from "./perseusView";
 import { sourceDagView } from "./sourceDagView";
 import { tableView } from "./tableView";
 import { sourcesView } from "./sourcesView";
+import { packagesView } from "./packagesView";
 import { configView } from "./configView";
 import { logView } from "./logView";
 import { logLineView } from "./logLineView";
@@ -51,6 +52,7 @@ export const viewLibs: ViewLibs = {
   sourceDagView,
   tableView,
   sourcesView,
+  packagesView,
   configView,
   logView,
   logLineView,

@@ -35,6 +35,11 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "sources",
     gallery: "sourcesView()",
   },
+  packagesView: {
+    title: "Packages",
+    description: "The programs this library runs besides Datalib's own: add, update, remove.",
+    icon: "sources",
+  },
   searchView: {
     title: "Search",
     description:

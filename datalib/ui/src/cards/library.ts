@@ -247,7 +247,7 @@ export function dropNames(
 const MANAGE_PANES: Record<string, string> = {
   [areaName("manage")]: SOURCES_CARD,
   [areaName("manage/sources")]: SOURCES_CARD,
-  [areaName("manage/packages")]: "sourcesView({ packages: true })",
+  [areaName("manage/packages")]: "packagesView()",
   [areaName("manage/config")]: "configView()",
 };
 
