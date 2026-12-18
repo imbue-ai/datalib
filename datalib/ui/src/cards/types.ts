@@ -239,7 +239,6 @@ export type ViewLibs = {
   nodeView: (opts?: {
     node?: string;
     name?: string | null;
-    doc?: string | null;
     q?: string;
     view?: "list" | "table";
   }) => CardRender;

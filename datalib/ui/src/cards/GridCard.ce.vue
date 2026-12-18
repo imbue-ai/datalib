@@ -2080,7 +2080,7 @@ let selectedIds = new Set<string>();
 const kept = shallowRef<ReadonlySet<string>>(
   props.ctx.host.selectionKept() ?? new Set(sel.value ? [sel.value] : []),
 );
-watch(kept, (ids) => props.ctx.host.keepSelection(ids));
+watch(kept, (ids) => props.ctx.host.keepSelection(ids), { immediate: true });
 /// The last press in the grid held ⌘, Ctrl or Shift: it adds to the
 /// selection rather than replacing it.
 let adds = false;
@@ -2442,9 +2442,7 @@ onBeforeUnmount(() => {
       </button>
     </SearchList>
 
-    <!-- The table stays laid out while the list shows, so the grid
-         never measures a box of no size. -->
-    <div class="table-view" :class="{ 'is-off': view !== 'table' }">
+    <div v-else class="table-view">
       <div class="status">
         {{ rows.length }} rows (of {{ total }})
         <span v-if="tablePicked.length > 1" data-testid="grid-selected">
@@ -2589,12 +2587,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-}
-.table-view.is-off {
-  position: absolute;
-  inset: 0;
-  visibility: hidden;
-  pointer-events: none;
 }
 .status {
   font-size: 0.85rem;

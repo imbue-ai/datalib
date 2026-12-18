@@ -328,7 +328,6 @@ describe("a node card's arguments", () => {
       expect(nodeCardName(nothing), String(nothing)).toBeNull();
     }
     expect(() => nodeCardProps({ node: PLACE })).toThrow(/name/);
-    expect(() => nodeCardProps({ node: node(PLACE), doc: "../x" })).toThrow(/uuid/);
     expect(() => nodeCardProps({ node: node(PLACE), q: 3 as unknown as string })).toThrow(/text/);
   });
 });
