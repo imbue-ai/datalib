@@ -26,8 +26,8 @@ import { pushToast } from "@/toasts";
 import type { CardCtx } from "@/cards/types";
 import type { MenuItem } from "@/grid/menu";
 import { crumbPane, readAddress, trailOf, type Crumb } from "@/views/browser";
-import { favoriteLink } from "@/views/favorites";
-import { whereIs, type Where } from "@/views/whereIs";
+import { bookmarkLink } from "@/views/bookmarks";
+import { forgetNodes, whereIs, type Where } from "@/views/whereIs";
 
 const props = defineProps<{
   source: string;
@@ -57,18 +57,31 @@ const NOWHERE: Where = { name: null, crumbs: [], viewed: null };
 const found = shallowRef<{ of: string; where: Where }>({ of: "", where: NOWHERE });
 const where = computed(() => found.value.where);
 const settled = computed(() => found.value.of === props.source);
-watch(
-  () => props.source,
-  async (source) => {
-    let at = NOWHERE;
-    try {
-      at = await whereIs(source);
-    } catch (e) {
-      pushToast(`Could not read where this is in the Library: ${(e as Error).message}`);
-    }
-    if (source === props.source) found.value = { of: source, where: at };
-  },
-  { immediate: true },
+async function find(source: string) {
+  let at = NOWHERE;
+  try {
+    at = await whereIs(source);
+  } catch (e) {
+    pushToast(`Could not read where this is in the Library: ${(e as Error).message}`);
+  }
+  if (source === props.source) found.value = { of: source, where: at };
+}
+watch(() => props.source, find, { immediate: true });
+// A sync, a config change or a change to Bookmarks or the labels can
+// rename or move the node, as the tree reads its open levels again on.
+function findAgain() {
+  forgetNodes();
+  void find(props.source);
+}
+onBeforeUnmount(
+  subscribeLive({
+    root: (e) => {
+      if (e.kind === "index_changed" || e.kind === "config_changed" || changed(e, "curated")) {
+        findAgain();
+      }
+    },
+    resync: findAgain,
+  }),
 );
 
 const nodesMoved = ref(0);

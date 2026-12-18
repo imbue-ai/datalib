@@ -15,6 +15,11 @@ export type Where = {
 };
 
 const crumbOf = new Map<string, Promise<Crumb>>();
+/// Drops what was read of every node, for when one may have been renamed
+/// or moved.
+export function forgetNodes() {
+  crumbOf.clear();
+}
 function crumbNamed(name: string): Promise<Crumb> {
   let crumb = crumbOf.get(name);
   if (!crumb) {
