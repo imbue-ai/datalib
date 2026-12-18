@@ -1867,24 +1867,6 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Which of `uuids` this store holds a `datalib_nodes` row for.
-    pub fn datalib_nodes_among(&self, uuids: &[String]) -> Result<HashSet<String>> {
-        blocking(async {
-            let mut guard = self.write_lock.acquire().await?;
-            Ok(sql!(
-                "etl.render.store.find_datalib_nodes_among",
-                "SELECT uuid FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
-            )
-            .query_scalar::<String>()
-            .bind(serde_json::to_string(uuids)?)
-            .fetch_all(&mut **guard.conn())
-            .await
-            .context("look up nodes by uuid")?
-            .into_iter()
-            .collect())
-        })
-    }
-
     /// The node minted from each `(upstream_entity_kind, upstream_id)`
     /// key, for the keys the store holds a row for.
     pub fn nodes_by_upstream(
