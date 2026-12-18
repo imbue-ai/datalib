@@ -282,6 +282,21 @@ A card that uses it lists it, `ChipMenu` and `chip.css` in its
 puts their styles in the document (`documentStyles.ts::adoptStyles`) and
 imports `chip.css`.
 
+## In an applet's card
+
+A component an applet contributes has none of the app's code, so the app
+mounts its card through `appletChips.ts::withChips`, which draws two
+things the card writes as the chips a document has, with the same clicks,
+drag and menu:
+
+- **a date**, `<time datetime="…">`, which then follows the clock, as the
+  photo card's Taken does. A `datetime` the chip cannot read stays as
+  written;
+- **a person**, a link whose href names a handle
+  (`<a href="datalib:handle/lightroom/<uuid>">Deanna Troi</a>`), which
+  then follows your contacts. The photo card writes one for each person
+  tagged in a photo, in its People row and under the box on their face.
+
 ## In the Library tree and the breadcrumbs
 
 The breadcrumbs over a tab's view are where the view lives in the
@@ -455,12 +470,6 @@ plain words (`datalib_etl_render::blocks::words`), which hold each instant
 as its stamp, and `dates.ts::datesInText` shows it as a chip's text would.
 A day keeps the render's words: it reads the same in every zone.
 
-**An applet's card writes a date as `<time datetime="…">`.** A
-component has none of the app's code, so the app mounts its card
-through `appletDates.ts::withDateChips`, which draws each `<time>` as
-this chip, as the photo card's Taken is; that is how its dates follow
-the clock. A `datetime` the chip cannot read stays as written.
-
 **A date in the search field is one too.** A value of a key that takes
 dates (`after:`, `before:`) that reads as a day or an instant is drawn
 as the same chip in the text where it was typed (`queryText.ts::dateWords`).
@@ -513,7 +522,7 @@ and no resolver.
 |---|---|---|---|
 | **click** | nothing (in a grid, it selects the row); with a modifier, a web, mail or phone link opens outside the app, as any link does | nothing (in a grid, it selects the row) | the same |
 | **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), how it syncs | its group's card, scrolled to the step's section |
-| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, which has no Rename |
+| **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); *Add to a contact…*, which opens their page with the search box | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, which has no Rename |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:node/slack-<uuid>)`, and the link | the same |
 
@@ -536,8 +545,8 @@ decided**: which chip a press landed on (`chipElAt`, `chipOf`), what its
 double-click opens (`chipCardSource`), its menu (`chipMenuOf`, every
 kind's entries in the one order `CHIP_ACTIONS` gives), and what each
 entry does (`runChipAction`). A surface only draws the menu — the
-floating `ChipMenu.ce.vue` over a document or a card, a grid's context
-menu, the search field's tooltip — and hands it a `ChipHost` saying
+floating `ChipMenu.ce.vue` over a document, a card or a grid's row, the
+search field's tooltip — and hands it a `ChipHost` saying
 what it can do there: open a card, search in place. The
 search grid narrows its own query for "Everything with" and replaces it
 for a group chip's own Browse; everywhere else both open a search

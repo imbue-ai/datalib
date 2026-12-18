@@ -264,9 +264,9 @@ async fn render_shows_only_the_networks_it_names() -> Result<()> {
 }
 
 /// A chat on an account no bridge here reads renders no document, and a
-/// `problems` row says so: at `info` for Beeper's own `hungryserv`, a
-/// warning for a bridge this render does not know. The row names the
-/// bridge, never the login in the account id.
+/// warning says so, for Beeper's own `hungryserv` as for a bridge this
+/// render does not know. It names the bridge, never the login in the
+/// account id.
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_on_an_unlisted_account_are_on_record() -> Result<()> {
     use datalib_etl_beeper_render::render::parse::unlisted_chat_rows;
@@ -287,7 +287,7 @@ async fn chats_on_an_unlisted_account_are_on_record() -> Result<()> {
     assert!(parsed.unlisted_chats.get("matrix").is_some_and(|n| *n > 0));
     assert!(!parsed.unlisted_chats.contains_key("matrix_ba_picard"));
 
-    let rows = unlisted_chat_rows(&parsed.unlisted_chats, "tng", 1);
+    let rows = unlisted_chat_rows(&parsed.unlisted_chats, "tng");
     let got: Vec<(&str, &str)> = rows
         .iter()
         .map(|r| (r.scope_key.as_str(), r.severity.as_str()))
@@ -295,7 +295,7 @@ async fn chats_on_an_unlisted_account_are_on_record() -> Result<()> {
     assert_eq!(
         got,
         [
-            ("unlisted_bridges:hungryserv", "info"),
+            ("unlisted_bridges:hungryserv", "warning"),
             ("unlisted_bridges:matrix", "warning"),
         ]
     );
@@ -349,10 +349,11 @@ async fn what_the_app_evicts_is_kept() -> Result<()> {
     Ok(())
 }
 
-/// The app numbers its messages with a local `id`, and a re-index
-/// numbers them again; a message is its Matrix event in its room.
+/// The app numbers its messages with a local `id`, which a message it
+/// deletes and fetches again does not keep; a message is its Matrix event
+/// in its room.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reindexed_cache_commits_only_its_run() -> Result<()> {
+async fn renumbered_messages_commit_only_the_run() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
     fx.edit_index(&["UPDATE mx_room_messages SET id = id + 1000"])

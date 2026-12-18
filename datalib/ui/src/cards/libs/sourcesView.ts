@@ -6,6 +6,7 @@ import SourcesCard from "../SourcesCard.ce.vue";
 import sourcesCardCss from "../sourcesCard.css?inline";
 import tableGridCss from "../tableGrid.css?inline";
 import chipCss from "../chip.css?inline";
+import ChipMenu from "../ChipMenu.ce.vue";
 import slickCss from "@slickgrid-universal/common/dist/styles/css/slickgrid-theme-default.css?inline";
 import { vueCard } from "../vueCard";
 import type { CardRender } from "../types";
@@ -14,6 +15,6 @@ export function sourcesView(opts?: { add?: boolean; packages?: boolean }): CardR
   return vueCard(
     SourcesCard,
     { add: opts?.add === true, packages: opts?.packages === true },
-    { styleSources: [slickCss, tableGridCss, chipCss, sourcesCardCss] },
+    { styleSources: [slickCss, tableGridCss, chipCss, sourcesCardCss, ChipMenu] },
   );
 }

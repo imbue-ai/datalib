@@ -1,9 +1,8 @@
-//! Every step's problems, copied into the grid index beside `datalib_nodes`,
-//! so the index's own filing of them (`problem_filing.rs`) reads one table.
-//! The stores still own their rows (`etl/README.md` §"Problems stay in the
-//! step that found them"); this is a derived copy, like `datalib_nodes` of the
-//! rendered documents, replaced one source (group) at a time, and only for
-//! a group one of whose stores moved since it was copied.
+//! The `problems` rows of every store that holds any, copied into the grid
+//! index so that filing them as nodes (`problem_filing.rs`) opens no store
+//! that has not moved. Nothing else reads the copy. It is replaced one
+//! source (group) at a time, and only for a group one of whose stores moved
+//! since it was copied.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -134,7 +133,7 @@ fn change(held: Vec<Found>, now: Vec<Found>) -> Change {
 }
 
 /// One row per id, the first in step order: two steps of one group are
-/// not meant to mint one id, since the stage is part of it, and the
+/// not meant to mint one id, since what each does is part of it, and the
 /// table keys on it.
 fn first_per_id(group: &str, rows: Vec<Found>) -> Vec<Found> {
     let mut seen = HashSet::new();
@@ -155,9 +154,7 @@ fn first_per_id(group: &str, rows: Vec<Found>) -> Vec<Found> {
 
 /// Bring the copy in line with every step's stores under `data_root`: a
 /// group whose stores look as they did at its last copy is not read; any
-/// other is read, each download problem linked to the node its record
-/// belongs to (`datalib_step_problems::link`), and its rows made to be
-/// what it holds, in one transaction that raises the generation when a
+/// other is read, and its rows made to be what it holds, in one transaction that raises the generation when a
 /// row changed. A group with a store that could not be read keeps the
 /// rows it had, and is read again next pass.
 pub async fn copy(write_lock: &WriteLock, data_root: &Path) -> Result<Copied> {
@@ -198,7 +195,6 @@ pub async fn copy(write_lock: &WriteLock, data_root: &Path) -> Result<Copied> {
         for step in steps {
             read.push(datalib_step_problems::of_step(data_root, step).await);
         }
-        datalib_step_problems::link(&mut read);
         let failed = read.iter().any(|s| !s.unread.is_empty());
         let mut rows: Vec<Found> = Vec::new();
         for of in &mut read {
@@ -394,30 +390,28 @@ async fn set_read(conn: &mut Conn, group: &str, print: Option<&str>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
+    use datalib_schema::problems::{Problem, Reason, Scope, Severity, Stage};
 
     fn row(key: &str, sample: &str) -> Found {
         let row = ProblemRow::new(
             "enterprise",
-            Stage::Render,
+            Stage::Run,
             Scope::Markdown(key),
             None,
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(Reason::RenderFailed, sample),
-            None,
         );
         Found {
-            step_id: "enterprise/render_markdown".to_string(),
+            step_id: "enterprise/embed".to_string(),
             kept: Kept {
-                store: StoreKind::Render,
+                store: StoreKind::StepProblems,
                 row,
             },
         }
     }
 
-    /// A pass writes what moved, not the group: a re-render of a source
-    /// that holds 112,000 problems would otherwise delete and insert every
-    /// one of them.
+    /// A pass writes what moved, not the group: a step that holds 112,000
+    /// problems would otherwise have every one deleted and inserted.
     #[test]
     fn a_group_changes_by_the_rows_that_moved() {
         let kept = row("log-1", "a");

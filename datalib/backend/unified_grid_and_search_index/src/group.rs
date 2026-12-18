@@ -21,8 +21,10 @@ pub struct Within<C = DatalibNodeColumn> {
 }
 
 /// One group: its value in each grouped column, how many rows it holds,
-/// and its newest row, which the grid shows the group's labels from
-/// before any of its rows are read.
+/// and one of its rows, which the grid shows the group's labels from
+/// before any of its rows are read: its newest, but where the count reads
+/// a kind's own table, which holds no time
+/// (`kind_columns::groups_off_the_kinds_table`).
 #[derive(Debug, Clone)]
 pub struct GroupCount<R = SearchRow> {
     pub values: Vec<Option<String>>,
@@ -87,8 +89,8 @@ pub fn where_within<C: Column>(q: &ParsedQuery<C>, within: &[Within<C>]) -> (Str
 
 /// The groups of the rows `where_sql` keeps in `table` (the pinned name
 /// of `C`'s table), by `by`: each group's values as text, its count, and
-/// its newest row by the table's own order (a bare column beside the one
-/// `max()` is taken from the row the maximum came from). At most one more
+/// its newest row, any of them where several are (a bare column beside the
+/// one `max()` is taken from a row the maximum came from). At most one more
 /// than [`MAX_GROUPS`], so the caller can tell there were more.
 pub fn group_sql<C: Column>(table: &str, where_sql: &str, by: &[RowValue<C>]) -> String {
     let values: Vec<String> = by

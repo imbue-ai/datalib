@@ -9,7 +9,7 @@ use sqlx::Row;
 use datalib_etl::bulk::{bulk_upsert_first_seen_in_tx, bulk_upsert_in_tx};
 use datalib_etl_files::file_changes_scan::ScannedFile;
 use datalib_etl_files::file_checkpoint;
-use datalib_problems::{Outcome, Problem};
+use datalib_problems::{Problem, Severity};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
@@ -48,7 +48,7 @@ impl RawDb {
         row: &MarkdownFileRow,
         scope: &str,
         file: &ScannedFile,
-        problem: Option<(Outcome, Problem)>,
+        problem: Option<(Severity, Problem)>,
         now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let mut tx = self.pool().begin().await.context("begin note tx")?;

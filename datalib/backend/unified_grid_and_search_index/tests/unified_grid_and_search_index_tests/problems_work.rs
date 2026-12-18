@@ -10,8 +10,7 @@ use std::sync::Arc;
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope};
-use datalib_schema::problems::{Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
 use datalib_sql_work::Budget;
@@ -25,10 +24,6 @@ use super::dolt_backend_integration::{commit, file_problems, insert_rows, writer
 
 /// How many problems each step the request is not about holds.
 const ELSEWHERE: usize = 2_000;
-/// How many other records of the document's own source a download had a
-/// problem with, and render linked to a row, in `entity_items`.
-const LINKED_ELSEWHERE: usize = ELSEWHERE;
-
 /// How many messages the library holds that have no problem.
 const MESSAGES: usize = 20_000;
 
@@ -41,9 +36,8 @@ fn problem(source: &str, stage: Stage, scope: Scope, sample: &str) -> ProblemRow
         stage,
         scope,
         None,
-        Outcome::Dropped,
-        Problem::record(Reason::RenderFailed, sample).severity(Severity::Warning),
-        None,
+        Severity::Warning,
+        Problem::record(Reason::RenderFailed, sample),
     )
     .stamped(None, "2369-04-01T00:00:00Z", None)
 }
@@ -54,9 +48,8 @@ fn fetch(source: &str, key: &str) -> ProblemRow {
         Stage::Fetch,
         Scope::Entity(key),
         None,
-        Outcome::Dropped,
-        Problem::record(Reason::FetchFailed, "404").severity(Severity::Error),
-        None,
+        Severity::Error,
+        Problem::record(Reason::FetchFailed, "404"),
     )
     .stamped(None, "2369-04-01T00:00:00Z", None)
 }
@@ -98,23 +91,12 @@ async fn raw_store(root: &Path, step: &str, rows: &[ProblemRow]) -> PathBuf {
     path
 }
 
-/// A render's store: `document`'s own rows, rows of other documents, and
-/// which row each linked raw record is.
-fn render_store(
-    root: &Path,
-    step: &str,
-    document: (&str, &[ProblemRow]),
-    others: &[ProblemRow],
-    linked: &[(String, String)],
-) -> PathBuf {
+/// A render's store holding `rows`, each about a document.
+fn render_store(root: &Path, step: &str, rows: &[ProblemRow]) -> PathBuf {
     let store =
         IndexedMarkdownStore::open(&root.join(step), datalib_schema::providers::Provider::Test)
             .unwrap();
-    store.put_document_problems(document.0, document.1).unwrap();
-    store
-        .replace_stage_problems(Stage::DatalibNode, others)
-        .unwrap();
-    store.replace_entity_items(linked).unwrap();
+    store.keep_documents(rows).unwrap();
     store.commit("render").unwrap();
     let path = store_path(root, step);
     store.close();
@@ -130,8 +112,8 @@ fn store_path(root: &Path, step: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("no store in {}", dir.display()))
 }
 
-/// Two sources and [`MESSAGES`] messages. One download problem is linked
-/// to the message of the Enterprise's document `log-1`; the Enterprise has
+/// Two sources and [`MESSAGES`] messages. One download problem names
+/// the message of the Enterprise's document `log-1`; the Enterprise has
 /// [`ELSEWHERE`] problems on other documents and records besides, and the
 /// Defiant as many again in each of its steps. The index files each
 /// download's; the ones a render store keeps are not read here.
@@ -140,14 +122,14 @@ struct Library {
     repo: DoltRepo,
     linked: ProblemRow,
     stores: Vec<PathBuf>,
+    /// Deleted when the test ends, after the repo that reads it.
+    _dir: tempfile::TempDir,
 }
 
 async fn library() -> Library {
     datalib_sql_work::budget::start_counting();
-    let dir = tempfile::TempDir::with_prefix("datalib-problems-work-")
-        .unwrap()
-        .keep();
-    let root = dir.clone();
+    let dir = tempfile::TempDir::with_prefix("datalib-problems-work-").unwrap();
+    let root = dir.path().to_path_buf();
     let index = writer(&root).await;
     let mut messages = vec![
         message("log-1-row", "log-1", "enterprise"),
@@ -166,7 +148,10 @@ async fn library() -> Library {
         Scope::Markdown("log-1"),
         "stardate",
     );
-    let linked = fetch("enterprise", "messages:1");
+    let linked = ProblemRow {
+        item_uuid: Some("msg-1".into()),
+        ..fetch("enterprise", "messages:1")
+    };
     let elsewhere = |source: &str, stage| -> Vec<ProblemRow> {
         (0..ELSEWHERE)
             .map(|i| {
@@ -180,27 +165,18 @@ async fn library() -> Library {
             .map(|i| fetch(source, &format!("messages:other-{i}")))
             .collect()
     };
-    let mut links = vec![("messages:1".to_string(), "msg-1".to_string())];
-    links
-        .extend((0..LINKED_ELSEWHERE).map(|i| (format!("messages:other-{i}"), "msg-other".into())));
     let mut enterprise_raw = fetched_elsewhere("enterprise");
     enterprise_raw.push(linked.clone());
+    let mut enterprise_rendered = elsewhere("enterprise", Stage::DatalibNode);
+    enterprise_rendered.push(own);
     let stores = vec![
         raw_store(&root, "enterprise/ingest", &enterprise_raw).await,
-        render_store(
-            &root,
-            "enterprise/render_markdown",
-            ("log-1", std::slice::from_ref(&own)),
-            &elsewhere("enterprise", Stage::DatalibNode),
-            &links,
-        ),
+        render_store(&root, "enterprise/render_markdown", &enterprise_rendered),
         raw_store(&root, "defiant/ingest", &fetched_elsewhere("defiant")).await,
         render_store(
             &root,
             "defiant/render_markdown",
-            ("defiant-log", &[]),
             &elsewhere("defiant", Stage::DatalibNode),
-            &[],
         ),
     ];
     let index = writer(&root).await;
@@ -212,6 +188,7 @@ async fn library() -> Library {
         repo,
         linked,
         stores,
+        _dir: dir,
     }
 }
 
@@ -258,12 +235,14 @@ async fn counting_and_listing_problems_walks_the_problems_alone() {
     let before = opened(&lib.stores);
     let total = 2 * ELSEWHERE + 1;
     let q = parse_query("kind:Problem muted:no").with_muted(&[]);
-    // Each problem is found, looked up in its own table once a column,
-    // and sampled.
-    let whole = Budget::rows_scanned(5 * total as u64)
+    // Each problem is walked once, in its own table's index, and no node's
+    // row is read for it (#2315); the first read checks the index's shape,
+    // some 120 rows, and the samples are two.
+    let counted = Budget::rows_scanned(total as u64 + 150)
         .runs(LISTED, 0)
-        .runs(COPIED, 0);
-    let (groups, _) = whole
+        .runs(COPIED, 0)
+        .runs("unified_grid_and_search_index.list_group_keys", 0);
+    let (groups, _) = counted
         .check(
             "the counts by source, step and severity",
             lib.repo.group_counts(
@@ -300,6 +279,9 @@ async fn counting_and_listing_problems_walks_the_problems_alone() {
     );
 
     let one = parse_query("kind:Problem source:defiant muted:no").with_muted(&[]);
+    let whole = Budget::rows_scanned(5 * total as u64)
+        .runs(LISTED, 0)
+        .runs(COPIED, 0);
     let (listing, _) = whole
         .check(
             "one source's problems",

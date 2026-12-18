@@ -13,8 +13,8 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 - **Its title** is the file name without `.md` or `.markdown`, the way
   Obsidian names a note. A `#` heading the note opens with that says
   the title again (by its key, below) is not drawn, so the page shows
-  the title once; it is still a heading's node and section, with the
-  note's other headings under it.
+  the title once; it is still a heading's node and section, but no level
+  of the tree: the headings under it sit directly in the note.
 - **Its front matter** carries `source_path`, the path under the folder,
   `created_at` when its properties date it (below), and `modified_at`,
   the file's mtime. The link to the note's
@@ -28,7 +28,9 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   `folder`, minted from its path under the root), a place under the
   folder above it, as the PDF source's folders are
   (`datalib_etl_render::folders`). A folder with no note under it is
-  none of the source's; a note at the root sits at the top.
+  none of the source's; a note at the root sits at the top. The note is
+  a place too, and so is each heading in it, so the tree opens down to
+  the last one. Notes sort by name, after the folders beside them.
 - **Properties**: a note that opens with a YAML block (`---` on its
   first line, closed by `---` or `...`) has the block split off and
   shown as a fenced `yaml` code block, so markdown does not read it as
@@ -50,16 +52,19 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   or copied keeps the author's date, not the file's), so a note's
   `created_at` may be after its `modified_at`. A value that is no date
   is a problem on the note's node naming the key and the value
-  (`Reason::CoercionFailed`, `Outcome::Nulled`), and the note has no
+  (`Reason::CoercionFailed`, a warning), and the note has no
   `created_at`; a later key is not read in its place. `modified_at` is
   the file's mtime, whatever the properties say. Neither is in the
   note's id.
 - **The body** goes in as its author wrote it, HTML included, its links
   pointed at what they name (below), cut into sections: the text before
   the first heading, then one section from each heading to the next
-  (`src/render/headings.rs`). A heading is an ATX heading, `#` to
-  `######` at the start of a line outside a fenced code block; a
-  setext heading (text underlined with `===`) starts no section. Each
+  (`src/render/headings.rs`). The title, the properties block and the
+  text before the first heading are one section, the note's own body,
+  its first piece. A heading is an ATX
+  heading, `#` to `######` at the start of a line outside a fenced
+  code block; a setext heading (text underlined with `===`) starts no
+  section. Each
   heading's section is in a box of class `msg--page`, the class a
   PDF's page has, under its uuid. Each
   section has any fence or HTML block it leaves open closed at its end
@@ -78,8 +83,7 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 - **Each heading is a node** of the note's document, kind `Heading`
   (`src/kinds.rs`), under that section uuid, named by the heading's
   text, its parent the nearest heading above it with fewer `#`s, or the
-  note when there is none, its `message_index` its place among the
-  note's headings from 1. Its document is the note whatever its parent.
+  note when there is none. Its document is the note whatever its parent.
   It has no `modified_at`, since a note keeps no edit time for a
   heading, and no `item_count`; the note counts 1 whatever it holds.
 - **A date and a place** come from the lines directly under a heading,

@@ -300,7 +300,7 @@ fn break_in(text: &str, lo: usize, hi: usize) -> usize {
         .unwrap_or(hi)
 }
 
-fn floor_boundary(s: &str, i: usize) -> usize {
+pub(crate) fn floor_boundary(s: &str, i: usize) -> usize {
     let mut i = i.min(s.len());
     while !s.is_char_boundary(i) {
         i -= 1;

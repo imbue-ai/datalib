@@ -25,15 +25,21 @@ expression: source.render()
   author: Jean-Luc Picard
   reference: enterprise-d/holodeck!17
   reference: holodeck!17
+00000000-0000-8e1e-bc83-56b558ac1242  Part
+  from: gitlab:gitlab.com/jlpicard
+  author: Jean-Luc Picard
+0b75ba67-2100-8977-95b5-b32cfcec3579  GitLab Inline Note
+  from: gitlab:gitlab.com/wtriker
+  author: William T. Riker
 0b75ba6b-b4e0-8a9c-8563-cd062e035a49  GitLab Discussion Note
   from: gitlab:gitlab.com/jlpicard
   author: Jean-Luc Picard
 0b75ba82-9840-885c-bcdb-0dd6d138dc8c  GitLab Discussion Note
   from: gitlab:gitlab.com/worf-rozhenko
   author: Worf
-0b75ba67-2100-8977-95b5-b32cfcec3579  GitLab Inline Note
-  from: gitlab:gitlab.com/wtriker
-  author: William T. Riker
+00000000-0000-8d6a-8a16-bef37c2c6564  Part
+00000000-0000-8f0b-b13c-1282d3e17bdb  Part
+00000000-0000-8a12-b914-06b55815b098  Part
 0b75bad4-fe00-89aa-b8d6-b64292a15665  GitLab MR
   from: gitlab:gitlab.com/jlpicard
   title: Holodeck safety interlock regression test
@@ -41,6 +47,12 @@ expression: source.render()
   author: Jean-Luc Picard
   reference: enterprise-d/holodeck!18
   reference: holodeck!18
+00000000-0000-8893-9c8a-f0dcfffc6650  Part
+  from: gitlab:gitlab.com/jlpicard
+  author: Jean-Luc Picard
+0b75bb42-db00-863f-981c-8290385e6e95  GitLab Inline Note
+  from: gitlab:gitlab.com/data-soong
+  author: Lt. Cmdr. Data
 0b75bb4c-02c0-86d8-ad69-4f60cfb6bd9e  GitLab Discussion Note
   from: gitlab:gitlab.com/geordi-laforge
   author: Geordi La Forge
@@ -50,6 +62,6 @@ expression: source.render()
 0b75bb5e-5240-84bf-8b4c-f56f54408237  GitLab Discussion Note
   from: gitlab:gitlab.com/bcrusher
   author: Beverly Crusher
-0b75bb42-db00-863f-981c-8290385e6e95  GitLab Inline Note
-  from: gitlab:gitlab.com/data-soong
-  author: Lt. Cmdr. Data
+00000000-0000-8a36-b947-bd778335471e  Part
+00000000-0000-8a47-9ddb-6b0a9f25a6c7  Part
+00000000-0000-8899-93e4-74674a97ef48  Part

@@ -131,7 +131,7 @@ impl Rig for Garmin {
     }
 
     async fn contents(&self, dir: &Path) -> Result<String> {
-        let pool = datalib_pin::open_reader(&db_path_for(dir)).await?;
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(dir)).await?;
         let tables = dump_tables(&pool, TABLES).await;
         let held = dump_held(&pool).await;
         pool.close().await;

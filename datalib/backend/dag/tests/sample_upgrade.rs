@@ -80,14 +80,6 @@ fn bin_dir() -> PathBuf {
     runfile(&env("BIN_RLOC"))
 }
 
-fn temp_dir() -> tempfile::TempDir {
-    match std::env::var_os("TEST_TMPDIR") {
-        Some(t) => tempfile::tempdir_in(t),
-        None => tempfile::tempdir(),
-    }
-    .expect("a temp dir")
-}
-
 fn block_on<F: std::future::Future>(f: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -375,7 +367,7 @@ fn a_zip_entry_time_is_read_as_utc() {
 fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
     let mut findings = Vec::new();
     for (sample, archive) in samples() {
-        let dir = temp_dir();
+        let dir = tempfile::tempdir().expect("a temp dir");
         let upgraded = unpack(&archive, &dir.path().join("upgraded"));
         let up_cache = dir.path().join("upgraded_cache");
         drop_embeds(&upgraded);

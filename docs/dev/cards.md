@@ -435,7 +435,7 @@ the file named below says how it decides. Paths are under
 |---|---|---|
 | `dashboardView()` | `Dashboard*.ce.vue`, `libs/dashboardSections.ts` | what a new window opens on: five sections, each also a card of its own (`syncStatusView()`, `needsYouView()`, `libraryView()`, `sourcesOverviewView()`, `latestActivityView()`), reading only `GET /api/manage/rows` and the search (`useDashboard.ts`) |
 | `searchView({ q, columns, name, view })` | `GridCard.ce.vue`, `SearchList.ce.vue` | the Search card: one query as a **List** and as a **Table** |
-| `nodeView({ node, name, doc, q })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), led by the document it opens as |
+| `nodeView({ node, name, doc, section, q })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), led by the document it opens as, at the heading `section` when the node is one in `doc` |
 | `libraryTreeView()` | `LibraryCard.ce.vue`, `library.ts` | the Library tree down the sidebar, one per window |
 | `documentView(documentUuid, sectionUuid)` | `DocCard.ce.vue` | one document, scrolled to a section, read a page at a time (`pieceWindow.ts`); its title bar's menu is `documentMenu.ts`, its edges [`edges.md`](edges.md) |
 | `documentPickerView()` | | the gallery's stand-in for `documentView`: every document, replaced by the one picked |
@@ -583,6 +583,18 @@ adaptive visibility (`GridCard`) — takes its definitions and keeps its
 own grid, so that no component re-exposes a grid's options for the
 two to disagree on.
 
+### Labels, stars and thumbs on many things
+
+A table of things that have a `datalib:` name offers them on its menu:
+`cards/annotating.ts::annotating(subjects, askName)` gives the entries,
+to add to the table's own, and `TableGrid`'s `subject` prop says what a
+row is by name, which also lets its selected rows be dragged. What the
+entries show comes from what is already said about each thing
+(`cards/annotateMany.ts`), so every write reads that first and offers to
+put it back: `undo.ts` keeps the last twenty changes for ⌘Z. A card asks
+for a name with `useNameDialog`, never `window.prompt`, which the desktop
+app's webview does not implement.
+
 ### The grid, and how to swap it
 
 Every grid is SlickGrid, through `@slickgrid-universal/vanilla-bundle`
@@ -601,7 +613,13 @@ and the only ones that should know the grid's DOM or options:
   `components/RunLogPanel.ce.vue`, `components/ProbeItemPicker.vue` — the
   four places a grid is built.
 - `grid/menu.ts` and `grid/rowKeys.ts` — the row menu and the `data-key`
-  a row carries; `grid/query.ts` knows no grid at all.
+  a row carries; `grid/query.ts` knows no grid at all. The menu is
+  `cards/ChipMenu.ce.vue`, the same one chips and the Library tree open,
+  not SlickGrid's: `menuOnCells` turns a right-click into its entries. A
+  right-click on a selected row is about every selected row; on any other
+  it selects that one first.
+- `grid/dragRows.ts` — dragging a grid's selected rows onto a label or a
+  folder of Home. What a drag carries is `cards/nodeDrag.ts`.
 - `grid/copyRows.ts` — ⌘C (Ctrl+C) on a grid copies its selected rows
   as TSV, a header line first, in the columns shown; a text selection
   inside one selected row copies as the browser would. Each grid says
@@ -616,6 +634,12 @@ and the only ones that should know the grid's DOM or options:
   Ctrl or Shift adds. `GridCard` turns the grid's own keeping
   (`syncGridSelection`) off for this, since that one keeps a row a
   search hid even after a plain click.
+  The search's List view shares this selection. It draws no grid, so
+  what a click and a key select there is `grid/listSelection.ts`, and
+  `cards/rowMenu.ts` is the one menu of both views.
+  What a refresh leaves where it is, is `GridCard`'s `placeToKeep`: at the
+  top, or at now, the new rows show; further down, the row being read
+  stays put.
 - `grid/gridFrame.ts` — how a grid sits in its card: the resize options
   that make it follow the card's frame, and the theme test.
 - `grid/textOnly.ts` — `TEXT_ONLY_GRID`, which every grid spreads: what

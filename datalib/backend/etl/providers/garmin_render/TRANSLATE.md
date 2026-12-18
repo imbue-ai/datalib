@@ -27,8 +27,14 @@ one. A personal record whose `typeId` is not in the table in
 `src/render/records.rs` is shown as `Record type N` with its raw value
 rather than guessed at.
 
-Each document is a node at the top of the source, and every other node
-it holds (a device, a day, a listing) is a child of it.
+Each document is a node at the top of the source, and every piece of it
+is one node's body. A family page and an activity page are one piece,
+the document's own. On the overview, the daily log and the records
+page, the document's own piece is the title and what comes before the
+first part. On the overview a `Part` "Devices" holds the devices
+and a `Part` "Store" is the store's counts; on the records page a
+`Part` per kind of entry holds its entries; a day is a child of the
+daily log.
 
 The minute-by-minute series (heart rate, stress, Body Battery,
 respiration, steps) and the wellness bundles are in the raw store only.

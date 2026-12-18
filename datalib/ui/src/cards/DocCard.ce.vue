@@ -263,7 +263,7 @@ function unique(items: string[]): string[] {
 async function askAbout(
   doc: DocumentResponse,
 ): Promise<{ covered: Map<string, RemoteAllow>; held: Set<string> }> {
-  const drawn = renderDocument(doc.pieces);
+  const drawn = renderDocument(doc.pieces, { document: doc.document_uuid });
   keysNamed.value = unique([...keysNamed.value, ...drawn.keys]);
   const [covered, held] = await Promise.all([
     checkRemote(contextOf(doc), unique(drawn.remote.flatMap((r) => (r.key ? [r.url] : [])))),

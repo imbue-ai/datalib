@@ -213,7 +213,9 @@ async fn a_reply_past_the_newest_top_level_message_counts_as_mirrored() {
     assert_eq!(stored_ts(&out), [A, REPLY_1, REPLY_2]);
     assert_eq!(checked_at(&out).await["C1"], walked_at);
 
-    let reader = datalib_pin::open_reader(&db_path_for(&out)).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(&out))
+        .await
+        .unwrap();
     let hi: String = test_sql!("SELECT hi FROM coverage WHERE scope = 'history:C1'")
         .query_scalar()
         .fetch_one(&reader)

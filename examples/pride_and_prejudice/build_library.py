@@ -47,6 +47,21 @@ from sync_drivers import PROGRAM_AND_LOCKS, CliDriver
 # public constant, as the TNG corpus's.
 WHATSAPP_KEY = "0" * 64
 
+# What the app calls each source, by its id.
+NAMES = {
+    "letters": "Letters",
+    "texts": "Texts",
+    "whatsapp": "WhatsApp",
+    "photos": "Photos",
+    "calendar": "Calendar",
+    "address_book": "Address Book",
+    "novel": "The Novel",
+    "making_of": "How It Was Made",
+    "places": "Google Maps",
+    "walks": "Walks",
+    "drive": "Google Drive",
+}
+
 HEADER = """\
 # Pride and Prejudice, as Elizabeth Bennet's library: her letters, texts,
 # photographs, walks, calendar, address book and places on Google Maps,
@@ -216,7 +231,7 @@ def sources(
             None,
         ),
     ]:
-        out.append(Source(sid, type_str, params, library, render))
+        out.append(Source(sid, type_str, params, library, render, NAMES[sid]))
     return out
 
 

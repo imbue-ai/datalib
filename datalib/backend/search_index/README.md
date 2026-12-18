@@ -142,7 +142,8 @@ words, which decides whether a chunk that is only the head is dropped
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
-`node_renders.text_hash_blake3` hashed with its front matter and the
+`node_renders.text_hash_blake3` (each piece's text and the node it is
+the body of) hashed with its front matter and the
 names of the places the document sits in (`IndexKey::drawn_now_of`),
 since its title and facts come from the first and its text's `In:` line
 from the second: a pull request closed, or a document whose folder is
@@ -185,8 +186,8 @@ body. A section is filed under its node (`search_nodes`), as its
 another's. The title is on a document's first section: the `title` its
 renderer put in `node_renders.front` where it wrote one (a name it cut, whole), else its
 row's name (`text::title`). It is the document's own all the same: where a
-filter drops that first message and keeps the document's row, the title still
-finds it.
+filter drops that first message, the title still finds the document, on no
+message, and one that says the words itself comes before it.
 
 Every word typed is required, each quoted, so none is matched as a
 prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`).

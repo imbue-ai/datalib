@@ -241,6 +241,8 @@ impl Medium {
             | HandleKind::Gitlab
             | HandleKind::Notion
             | HandleKind::Whatsapp
+            | HandleKind::ApplePhotos
+            | HandleKind::Lightroom
             | HandleKind::Me
             | HandleKind::AiModel => Medium::Other,
         }

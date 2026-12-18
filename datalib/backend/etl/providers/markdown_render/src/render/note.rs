@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use datalib_etl_doc_common::outline::{outline_of, HeadingNodes};
+use datalib_etl_doc_common::outline::{outline_of, Document, HeadingNodes};
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
 use datalib_etl_render::blocks::{self, markdown, words, Block};
 use datalib_etl_render::front_matter::Front;
@@ -12,9 +12,9 @@ use datalib_etl_render::kinds::HEADING;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
-use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
 use datalib_uri::file_link;
@@ -77,6 +77,9 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// images the links name, by their BLAKE3.
 #[derive(Default)]
 struct Body {
+    /// What the note says above its first heading: the note's own.
+    before: Vec<Block>,
+    /// Each heading's part.
     sections: Vec<Section>,
     headings: Vec<DatalibNode>,
     images: BTreeSet<String>,
@@ -99,9 +102,8 @@ fn place_of(
                 Stage::Render,
                 Scope::Markdown(&note.id),
                 Some(uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 Problem::field("location", Reason::CoercionFailed, &written),
-                Some(RENDER_VERSION),
             ));
             None
         }
@@ -120,7 +122,7 @@ fn cut_body(
     title: &str,
     body: &str,
     (key, ids): (NoteKey<'_>, &NoteIds),
-    in_note: &Lineage,
+    in_library: &Document,
     vault: &Vault,
     problems: &mut Vec<ProblemRow>,
 ) -> Body {
@@ -135,7 +137,7 @@ fn cut_body(
                 Some((i, level, headings::title(text)?.to_string()))
             }),
     );
-    let nodes = HeadingNodes::new(HEADING, outline, source_id, in_note, |h| {
+    let nodes = HeadingNodes::new(HEADING, outline, source_id, in_library, |h| {
         let heading = match ids.at(h.at).and_then(|x| x.id.as_deref()) {
             Some(id) => HeadingKey::Id(id),
             None => HeadingKey::Text {
@@ -171,7 +173,10 @@ fn cut_body(
         let line = match (&heading, headings::written(line), headings::title(line)) {
             (None, ..) => line.to_string(),
             (Some(h), ..)
-                if h.level == 1 && out.sections.is_empty() && h.key == headings::key(title) =>
+                if h.level == 1
+                    && out.before.is_empty()
+                    && out.sections.is_empty()
+                    && h.key == headings::key(title) =>
             {
                 String::new()
             }
@@ -190,9 +195,15 @@ fn cut_body(
         says.extend(date.map(|date| Block::Para(vec![date])));
         says.extend(drawn(after));
         let section = match nodes.starting_at(i) {
-            None => Section::says(None, says),
+            None => {
+                assert_eq!(
+                    i, 0,
+                    "only the text above the first heading is in no heading"
+                );
+                out.before = says;
+                continue;
+            }
             Some(node) => {
-                let index = out.headings.len() + 1;
                 let place = place_of(marked.place, source_id, note, &node.uuid, problems);
                 out.headings.extend(
                     DatalibNode::builder()
@@ -201,10 +212,9 @@ fn cut_body(
                         .source_label(SOURCE_LABEL)
                         .created_at(marked.date)
                         .geo(place)
-                        .message_index(Some(index as i64))
                         .words(words(&says).text)
-                        .document_uuid(in_note.parent_uuid.clone())
-                        .build_or_record(source_id, &note.id, RENDER_VERSION, problems),
+                        .document_uuid(in_library.inside.parent_uuid.clone())
+                        .build_or_record(source_id, &note.id, problems),
                 );
                 Section::in_box(&node.uuid, msg_class(PROVIDER, &[PAGE_PART]), says)
             }
@@ -299,9 +309,8 @@ fn repeated_id(source_id: &str, note: &MarkdownFileRow, uuid: &str, why: &str) -
         Stage::Render,
         Scope::Markdown(&note.id),
         Some(uuid),
-        Outcome::Nulled,
+        Severity::Warning,
         Problem::explained(Reason::Ignored, Some("id".to_string()), why),
-        Some(RENDER_VERSION),
     )
 }
 
@@ -328,9 +337,8 @@ pub fn render_note(
                 Stage::Render,
                 Scope::Markdown(&id.uuid),
                 Some(&id.uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 *problem,
-                Some(RENDER_VERSION),
             ));
             None
         });
@@ -353,11 +361,8 @@ pub fn render_note(
     };
     // Each piece is drawn alone, so nothing the note's own markup leaves
     // open reaches past it.
-    let mut sections = vec![Section::says(None, vec![head.block()])];
-    let properties = blocks::code("yaml", properties.unwrap_or(""));
-    if !properties.is_empty() {
-        sections.push(Section::says(None, properties));
-    }
+    let mut own = vec![head.block()];
+    own.extend(blocks::code("yaml", properties.unwrap_or("")));
     if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
         let holder = vault.holder_of(given).unwrap_or_default();
         problems.push(repeated_id(
@@ -370,18 +375,20 @@ pub fn render_note(
     let at = datalib_etl_render::folders::of_file(&note.id, &|p| folder_id(source_id, p));
     let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::NOTE)
         .named(Some(title.clone()))
-        .upstream(id.entity_kind, id.natural_key.clone(), None)
-        .under(&at);
+        .upstream(id.entity_kind, id.natural_key.clone(), None);
+    let in_library = Document::new(node, &at);
     let body = cut_body(
         source_id,
         note,
         &title,
         body.trim_end(),
         (key, ids),
-        &at.below(&node),
+        &in_library,
         vault,
         &mut problems,
     );
+    own.extend(body.before);
+    let mut sections = vec![Section::says(Some(&id.uuid), own)];
     sections.extend(body.sections);
     let images = body
         .images
@@ -396,7 +403,7 @@ pub fn render_note(
 
     let said: Vec<Block> = sections.iter().flat_map(|s| s.says.clone()).collect();
     let row = DatalibNode::builder()
-        .node(&node)
+        .node(&in_library.node)
         .provider(PROVIDER)
         .source_label(SOURCE_LABEL)
         .is_document(true)
@@ -406,7 +413,7 @@ pub fn render_note(
         .words(words(&said).text)
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
+        .build_or_record(source_id, &note.id, &mut problems);
 
     RenderedDocument {
         heading: None,
@@ -488,6 +495,8 @@ mod tests {
         assert!(page.ends_with("Antimatter at 98%.\n\n"), "{page}");
         assert!(!page.contains("file://"), "{page}");
         assert_eq!(md.rows.len(), 1);
+        assert_eq!(md.sections.len(), 1, "{:?}", md.sections);
+        assert_eq!(md.sections[0].uuid.as_ref(), Some(&md.document_uuid));
         let row = &md.rows[0];
         assert!(row.is_document);
         assert_eq!(row.uuid, md.document_uuid);
@@ -612,8 +621,8 @@ mod tests {
             None,
             &vault,
         );
-        let keyed: Vec<&str> = core
-            .sections
+        // The first is the note's own.
+        let keyed: Vec<&str> = core.sections[1..]
             .iter()
             .filter_map(|s| s.uuid.as_deref())
             .collect();
@@ -652,19 +661,18 @@ mod tests {
             None,
             &vault,
         );
-        let keyed: Vec<&str> = core
-            .sections
+        let keyed: Vec<&str> = core.sections[1..]
             .iter()
             .filter_map(|s| s.uuid.as_deref())
             .collect();
         let headings: Vec<_> = core.rows[1..]
             .iter()
+            .filter(|r| r.kind == "Heading")
             .map(|r| {
                 (
                     r.uuid.as_str(),
                     r.kind.as_str(),
                     r.name.as_deref(),
-                    r.message_index,
                     r.parent_uuid.as_deref(),
                     r.document_uuid.as_deref(),
                     r.is_document,
@@ -675,24 +683,8 @@ mod tests {
         assert_eq!(
             headings,
             vec![
-                (
-                    keyed[0],
-                    "Heading",
-                    Some("Diagnostics"),
-                    Some(1),
-                    doc,
-                    doc,
-                    false
-                ),
-                (
-                    keyed[1],
-                    "Heading",
-                    Some("Repairs"),
-                    Some(2),
-                    doc,
-                    doc,
-                    false
-                ),
+                (keyed[0], "Heading", Some("Diagnostics"), doc, doc, false),
+                (keyed[1], "Heading", Some("Repairs"), doc, doc, false),
             ]
         );
         assert!(core.problems.is_empty(), "{:?}", core.problems);
@@ -714,12 +706,14 @@ mod tests {
         );
         let tree: Vec<_> = log.rows[1..]
             .iter()
+            .filter(|r| r.kind == "Heading")
             .map(|r| {
                 let parent = log
                     .rows
                     .iter()
                     .find(|p| Some(&p.uuid) == r.parent_uuid.as_ref())
                     .and_then(|p| p.name.as_deref());
+                assert!(r.is_place, "the tree lists it: {r:?}");
                 (r.name.as_deref(), parent, r.document_uuid.as_deref())
             })
             .collect();
@@ -810,8 +804,8 @@ mod tests {
     }
 
     /// A note that opens with a `#` heading saying its title again draws
-    /// the title once; the heading is still a row the note's headings sit
-    /// under.
+    /// the title once, and the tree lists the note's other headings
+    /// directly in it.
     #[test]
     fn a_heading_that_repeats_the_title_is_not_drawn_again() {
         let drawn = |path: &str, text: &str| {
@@ -822,8 +816,13 @@ mod tests {
         assert!(!page.contains("# Log"), "{page}");
         assert!(page.contains("## Later"), "{page}");
         assert_eq!(log.rows[1].name.as_deref(), Some("Log"));
-        assert_eq!(log.rows[2].parent_uuid, Some(log.rows[1].uuid.clone()));
-        let keyed = log.sections.iter().filter(|s| s.uuid.is_some()).count();
+        assert_eq!(log.rows[2].parent_uuid, Some(log.document_uuid.clone()));
+        let listed: Vec<bool> = log.rows.iter().map(|r| r.is_place).collect();
+        assert_eq!(listed, [true, false, true], "all but the title's heading");
+        let keyed = log.sections[1..]
+            .iter()
+            .filter(|s| s.uuid.is_some())
+            .count();
         assert_eq!(keyed, 2, "the title's heading still has its anchor");
         for (path, text, kept) in [
             ("Log.md", "## Log\n", "## Log"),

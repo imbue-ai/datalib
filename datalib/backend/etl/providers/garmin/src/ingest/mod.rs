@@ -1161,7 +1161,6 @@ impl Fetcher<Option<Vec<u8>>> for Fits<'_> {
                 }
                 Err(e) => Outcome::Unusable(
                     None,
-                    datalib_problems::Outcome::Dropped,
                     vec![datalib_problems::Problem::explained(
                         datalib_problems::Reason::Undeserializable,
                         None,
@@ -1348,6 +1347,7 @@ pub fn daily_path(metric: &str, display_name: &str, d: &str) -> String {
 fn listed_with_no_id(listed: &Value, what: &str) -> SkippedRecord {
     SkippedRecord {
         entry: listed.to_string(),
+        severity: datalib_problems::Severity::Error,
         problem: datalib_problems::Problem::record(
             datalib_problems::Reason::NoIdentity,
             &format!("{what} listed with no id, so it was not stored"),

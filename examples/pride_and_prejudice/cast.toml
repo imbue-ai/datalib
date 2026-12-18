@@ -439,6 +439,18 @@ name = "Longbourn Church"
 lat = 51.8000
 lon = -0.1250
 
+[[place]]
+id = "kenilworth"
+name = "Kenilworth Castle, Warwickshire"
+lat = 52.3474
+lon = -1.5906
+
+[[place]]
+id = "stanage"
+name = "Stanage Edge, the Peak"
+lat = 53.3462
+lon = -1.6327
+
 # Her lists on Google Maps. A list's places are ones she has reviewed or
 # starred, which is where the export says where they are.
 [[place_list]]

@@ -192,6 +192,10 @@ pub struct Child {
     /// holds nothing below.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<i64>,
+    /// The bytes of the text of its subtree, itself included: its rows'
+    /// `size_bytes` summed. Absent where `items` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<i64>,
 }
 
 /// Someone a node is named after: their handle, which the page asks the
@@ -628,7 +632,7 @@ pub async fn handler(
 }
 
 /// Give each child that is a node the index counts how many rows are below
-/// it.
+/// it, and their bytes.
 async fn count_below(s: &Index, children: &mut [Child]) -> anyhow::Result<()> {
     let uuids: Vec<Option<String>> = children
         .iter()
@@ -643,11 +647,13 @@ async fn count_below(s: &Index, children: &mut [Child]) -> anyhow::Result<()> {
     }
     let below = s
         .repo
-        .items_below(&asked)
+        .below(&asked)
         .await
         .map_err(|e| e.into_anyhow().context("count the rows below each child"))?;
     for (child, uuid) in children.iter_mut().zip(uuids) {
-        child.items = uuid.and_then(|u| below.get(&u).copied());
+        let below = uuid.and_then(|u| below.get(&u).copied());
+        child.items = below.map(|b| b.items);
+        child.bytes = below.map(|b| b.bytes);
     }
     Ok(())
 }

@@ -40,7 +40,7 @@ needs. The other options:
 
 ### Reading the copy
 
-One rendered document per distinct PDF (by its bytes), titled with the PDF's own title, else its file name. It is a node of kind `PDF Document`, with one of kind `PDF Page` under it for each page that has text; a page without text is a note in the document and has no node. A document all of whose pages lack text, or with an undecodable font (`has_encoding_issues = 1`), is not rendered at all. No time series, no occurrences.
+One rendered document per distinct PDF (by its bytes), titled with the PDF's own title, else its file name. It is a node of kind `PDF Document`, with one of kind `PDF Page` under it for each page; a page without text is a note in the document, and its node has no words to search. A document all of whose pages lack text, or with an undecodable font (`has_encoding_issues = 1`), is not rendered at all. No time series, no occurrences.
 
 ## The raw store
 

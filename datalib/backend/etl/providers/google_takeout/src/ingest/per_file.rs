@@ -10,7 +10,7 @@ use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::prune;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::{file_changes_scan, file_checkpoint};
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 
 use super::db::RawDb;
 
@@ -76,6 +76,7 @@ pub async fn ingest<T: FromFile>(
             }
             Err(e) => skipped.push(SkippedRecord {
                 entry: f.rel.clone(),
+                severity: Severity::Error,
                 problem: Problem::record(
                     Reason::Undeserializable,
                     &format!("{}: {}", super::shape::shape_rel(&f.rel), e.root_cause()),

@@ -108,11 +108,13 @@ export function searchSource(q: string): string {
 
 /// What a node card shows, by its `datalib:` name (`datalib:node/<uuid>`):
 /// a place, a source's data among them. `name` titles it, and `doc` is the
-/// document the place is, when it is one.
+/// document the place is, or is a heading of.
 export type NodeViewOpts = {
   node: string;
   name?: string | null;
   doc?: string | null;
+  /// The heading the place is, when it is one in `doc`.
+  section?: string | null;
   /// The search it opens on; its place's documents when none is given.
   q?: string | null;
 };

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { GRID, searchAndAwaitResults } from "./grid-helpers";
+import { GRID, searchAndAwaitResults, type GridApi } from "./grid-helpers";
 
 // Two contracts a single ranked query has to satisfy. They share
 // the same setup (open page → type free-text → the search ranks it → score
@@ -24,18 +24,16 @@ test.describe("ranked search: score-desc sort + scroll-to-top", () => {
   test.setTimeout(180_000);
 
   test("score column is non-increasing and viewport lands at row 0", async ({ page }) => {
-    // 1. Open the search page empty. Time-asc default scrolls to the
-    //    bottom, so we have a non-zero scrollTop — the precondition
-    //    for the scroll-to-top assertion below.
+    // 1. Open the search page empty and scroll down it, so the
+    //    scroll-to-top assertion below has somewhere to come back from.
     await page.goto(GRID);
     await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 10_000 });
     const viewport = page.locator(".grid-box .slick-viewport");
     await expect(viewport).toBeVisible();
-    const beforeScrollTop = await viewport.evaluate((el) => el.scrollTop);
-    expect(
-      beforeScrollTop,
-      "fixture must have enough rows that the time-asc default scrolls past the top",
-    ).toBeGreaterThan(0);
+    await page.evaluate(() =>
+      (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.scrollToRow(40),
+    );
+    await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
     // 2. Type a free-text query — the search ranks it.
     //

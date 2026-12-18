@@ -92,6 +92,19 @@ fn terms(b: &Built, kind: SearchTermKind) -> Vec<String> {
     v
 }
 
+/// The terms the people on the row give it.
+fn pictured(b: &Built) -> Vec<String> {
+    let people = b.row.as_ref().expect("a row").people().unwrap();
+    let mut out: Vec<String> = people
+        .iter()
+        .filter_map(|p| p.term())
+        .filter(|t| t.kind == SearchTermKind::Pictured)
+        .map(|t| t.value)
+        .collect();
+    out.sort();
+    out
+}
+
 /// The trashed photo is not shown, and is counted; the video is a video.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_photo_not_in_the_trash_is_shown() {
@@ -161,7 +174,11 @@ async fn a_photo_says_what_the_library_holds() {
     assert_eq!(p.h3.len(), 4);
     assert_eq!(p.albums, ["Bridge crew"]);
     assert_eq!(terms(b, SearchTermKind::Keyword), ["Bridge"]);
-    assert_eq!(terms(b, SearchTermKind::Pictured), ["Jean-Luc Picard"]);
+    assert_eq!(p.people[0].name, "Jean-Luc Picard");
+    assert_eq!(
+        pictured(b),
+        ["apple_photos:c1d2e3f4-0081-4000-8000-000000000081"]
+    );
     assert_eq!(terms(b, SearchTermKind::Collection), ["Bridge crew"]);
     assert_eq!(
         terms(b, SearchTermKind::UpstreamId),
@@ -186,6 +203,35 @@ async fn a_photo_says_what_the_library_holds() {
             "/Users/picard/Pictures/Tng.photoslibrary/originals/1/\
              1A2B3C4D-0001-4000-8000-000000000001.jpeg"
         )
+    );
+}
+
+/// A named person's box is round their face, read by the shape of the
+/// picture Photos shows: Picard's is a landscape, Data's a portrait.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_named_face_has_its_box() {
+    let lib = load().await;
+    let photos = photos(&lib);
+    let pixels = |file: &str, width: f64, height: f64| {
+        let [person] = photos[file].photo.people.as_slice() else {
+            panic!("one person is in {file}");
+        };
+        let r = person.face.expect("a face");
+        let edges = [
+            r.left * width,
+            r.top * height,
+            r.right * width,
+            r.bottom * height,
+        ];
+        (person.name.as_str(), edges.map(|v| v.round() as i64))
+    };
+    assert_eq!(
+        pixels("IMG_0011.jpeg", 6000.0, 4000.0),
+        ("Jean-Luc Picard", [2100, 2320, 2820, 3040])
+    );
+    assert_eq!(
+        pixels("IMG_0012.jpeg", 4000.0, 6000.0),
+        ("Data", [1780, 3900, 2380, 4500])
     );
 }
 

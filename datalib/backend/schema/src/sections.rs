@@ -15,13 +15,14 @@ use serde::{Deserialize, Serialize};
 #[derive(
     Debug, Clone, Default, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow,
 )]
-#[portable_table(table = "sections", primary_key = "document_uuid, seq")]
+#[portable_table(table = "sections", primary_key = "document_uuid, order_key")]
 pub struct SectionRow {
     #[col(sql = "TEXT")]
     pub document_uuid: String,
-    /// Its place in the document, from 0.
-    #[col(sql = "INTEGER")]
-    pub seq: i64,
+    /// Where it sits in the document: pieces are read in this column's
+    /// order (`datalib_etl_render::order_key`).
+    #[col(sql = "TEXT")]
+    pub order_key: String,
     /// The item it is, its `data-section-uuid`; null for a piece that is
     /// no item's.
     #[col(sql = "TEXT")]

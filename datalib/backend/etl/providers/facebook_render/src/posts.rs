@@ -18,11 +18,12 @@ use serde_json::Value;
 
 use crate::common::{
     attachment_entries, chat_item, data_values, first_line, label_value, media_attachment,
-    media_caption, noted, profile, str_field, strip_mentions, truncate, ts_ms,
-    unread_attachment_keys, unread_keys, unread_labels,
+    media_caption, profile, str_field, strip_mentions, truncate, ts_ms, unread_attachment_keys,
+    unread_keys, unread_labels,
 };
 use crate::processor::Owner;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::problems::{Problem, Reason};
 
 /// A group a post was posted in: a place a person opens,
 /// emitted once (`processor::places`). A post whose group the
@@ -98,9 +99,11 @@ pub fn build_posts(rows: &PostRows<'_>, owner: &Owner) -> Vec<NormalizedChat> {
         let group = group_of(v, &groups);
         if group.is_none() {
             if let Some(item) = chat.render_units[0].items.last_mut() {
-                item.problems.push(noted(
-                    "title",
-                    "a group post whose group the membership file does not name",
+                item.problems.push(Problem::explained(
+                    Reason::NotFound,
+                    Some("group".to_string()),
+                    "the post names a group the export's list of groups lacks, so it is in \
+                         no group here",
                 ));
             }
         }
@@ -267,14 +270,9 @@ fn edited_post_not_in_export(
         &shown.row_id,
         shown.date_ms,
     );
-    let mut problems = shown.problems.clone();
-    problems.push(noted(
-        "Text",
-        "an edit of a post the export no longer has; rendered as a post of its own",
-    ));
     let item = NormalizedChatItem {
         kind_label: Some(crate::kinds::FACEBOOK_POST_VERSION),
-        problems,
+        problems: shown.problems.clone(),
         ..chat_item(id, owner.author(), shown.date_ms, body, Vec::new())
     };
     let display = display_for(None, Some(&shown.text), "Edited Facebook post");

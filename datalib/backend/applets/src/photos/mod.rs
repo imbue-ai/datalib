@@ -84,7 +84,7 @@ fn blake3_hex(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-pub fn serve(socket: PathBuf) -> Result<()> {
+pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -99,13 +99,22 @@ pub fn serve(socket: PathBuf) -> Result<()> {
         .context("build tokio runtime")?;
     rt.block_on(async move {
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, {
+            use crate::route_list::Verb::Get;
+            vec![
+                (Get, "/photos"),
+                (Get, "/photo/{uuid}"),
+                (Get, "/photo/{uuid}/image"),
+                (Get, "/photo/{uuid}/original"),
+                (Get, "/health"),
+            ]
+        })?);
         let app = routes(Arc::new(root)).layer(middleware::from_fn_with_state(
-            gate,
+            gate.clone(),
             crate::gate::require_gateway,
         ));
         tracing::info!(socket = %socket.display(), "listening");
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, app).await.context("serve")
     })
 }
@@ -622,8 +631,8 @@ mod tests {
             .unwrap();
         test_sql!(
             "INSERT INTO datalib_nodes (uuid, provider, kind, source_label, \
-     sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
-     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, '', '', 0, ?2)"
+     sort_key, preview, is_document, touched_at_utc) \
+     VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, '', 0, ?2)"
         )
         .query()
         .bind(uuid)

@@ -10,10 +10,11 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::pages::PageSize;
+use datalib_etl_render::problem::Severity;
 use datalib_etl_render::processor::{
     Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
 };
-use datalib_schema::problems::{ProblemRow, Severity, Stage};
+use datalib_schema::problems::{ProblemRow, Stage};
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
@@ -139,7 +140,7 @@ async fn run_unboxed(
     // success. These are whole-store counts, not this-run counts: a
     // problem on a document this run skipped is still current, which is
     // the point of the per-document sweep. They leave out the
-    // download's rows copied in beside render's own.
+    // download's, filed beside render's own.
     let of = |s| report.problems.get(&s).copied().unwrap_or(0);
     let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
     if errors + warnings > 0 {
@@ -148,7 +149,7 @@ async fn run_unboxed(
             errors,
             warnings,
             "rows this source could not fully project \
-             (see `problems` in its indexed_markdown.doltlite_db)"
+             (see `problem_nodes` in its indexed_markdown.doltlite_db)"
         );
         progress.set_message(&format!(
             "{errors} error(s) and {warnings} warning(s) rendering this source"
@@ -401,12 +402,11 @@ pub fn render_source(
     // documents; a render unit declared with none keeps the ones it had until
     // the seal decides it is gone, because the evidence that it is gone
     // is in them.
-    let mut ends: BTreeMap<String, Ended> = BTreeMap::new();
+    let mut ends: BTreeMap<String, End> = BTreeMap::new();
     // Render units this run built that held no inputs before it: where a
     // re-keyed render unit's rows go.
     let mut put_this_run: HashSet<String> = HashSet::new();
     let mut new_render_units: HashSet<String> = HashSet::new();
-    let running_version: Mutex<Option<u32>> = Mutex::new(None);
     let mut on_declare = |render_unit: &str, end: RenderUnitEnd<'_>| -> Result<()> {
         if let RenderUnitEnd::Read(inputs) = end {
             if !inputs.is_empty() {
@@ -418,10 +418,10 @@ pub fn render_source(
                 }
             }
         }
-        let ended = Ended::of(end, *running_version.lock().unwrap());
+        let ended = End::of(end);
         // A failure is the render unit's last word: what else the run said
         // about it cannot make a failed build good.
-        if !ends.get(render_unit).is_some_and(Ended::failed) {
+        if !ends.get(render_unit).is_some_and(End::failed) {
             ends.insert(render_unit.to_string(), ended);
         }
         Ok(())
@@ -449,7 +449,6 @@ pub fn render_source(
     let mut consumed: Vec<Option<String>> = Vec::with_capacity(processors.len());
     let ran = (|| -> Result<()> {
         for proc in processors {
-            *running_version.lock().unwrap() = proc.render_version();
             let ctx = RenderCtx::new(
                 &name,
                 &data_root,
@@ -508,7 +507,7 @@ pub fn render_source(
     let silent: Vec<&str> = ends
         .iter()
         .filter(|(render_unit, e)| {
-            e.end == End::Read { empty: true } && !emitted_under.contains(*render_unit)
+            **e == End::Read { empty: true } && !emitted_under.contains(*render_unit)
         })
         .map(|(render_unit, _)| render_unit.as_str())
         .collect();
@@ -520,7 +519,7 @@ pub fn render_source(
     let built: BTreeSet<&str> = ends
         .iter()
         .filter(|(render_unit, e)| {
-            e.end == End::Read { empty: false } && new_render_units.contains(render_unit.as_str())
+            **e == End::Read { empty: false } && new_render_units.contains(render_unit.as_str())
         })
         .map(|(render_unit, _)| render_unit.as_str())
         .collect();
@@ -545,11 +544,10 @@ pub fn render_source(
             let left = last_built_from
                 .get(&render_unit)
                 .is_some_and(|inputs| rows_left(inputs, &removed_rows, &moved));
-            let fate = fate(&ended.end, emitted_under.contains(&render_unit), left);
+            let fate = fate(&ended, emitted_under.contains(&render_unit), left);
             let ending = Ending {
                 fate,
-                inputs_unwritten: matches!(ended.end, End::Read { empty: true } | End::Excluded),
-                render_version: ended.render_version,
+                inputs_unwritten: matches!(ended, End::Read { empty: true } | End::Excluded),
             };
             (render_unit, ending)
         })
@@ -597,20 +595,14 @@ pub fn render_source(
             source = %name,
             render_units = sealed.kept,
             "render units that produced no document kept the ones they had \
-             (see `problems` in its indexed_markdown.doltlite_db)"
+             (see `problem_nodes` in its indexed_markdown.doltlite_db)"
         );
     }
-    // A copy of the download's problems an older build carried in here
-    // goes. They are filed after the sweep, under nodes this store still
-    // holds, and whole: writing a document again took those under it.
-    store
-        .replace_stage_problems(Stage::Fetch, &[])
-        .with_context(|| format!("drop the download's problems from {name}'s store"))?;
+    // After the sweep, so under nodes this store still holds.
     if let Some((raw_db, found)) = &found_by_download {
         let step_id = datalib_store_meta::step_of(raw_db)
             .with_context(|| format!("{} is in no step's tree", raw_db.display()))?;
         file_download_problems(&store, processors, &name, &step_id, found)
-            .and_then(|filed| store.replace_entity_items(&filed))
             .with_context(|| format!("file the problems of {name}'s download"))?;
     }
     if !endings.is_empty() {
@@ -673,30 +665,19 @@ pub(crate) enum End {
     Failed(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Ended {
-    end: End,
-    /// The version of the processor that said it.
-    render_version: Option<u32>,
-}
-
-impl Ended {
-    fn of(end: RenderUnitEnd<'_>, render_version: Option<u32>) -> Self {
-        let end = match end {
+impl End {
+    fn of(end: RenderUnitEnd<'_>) -> Self {
+        match end {
             RenderUnitEnd::Read(inputs) => End::Read {
                 empty: inputs.is_empty(),
             },
             RenderUnitEnd::Excluded => End::Excluded,
             RenderUnitEnd::Failed(why) => End::Failed(why.to_string()),
-        };
-        Ended {
-            end,
-            render_version,
         }
     }
 
     fn failed(&self) -> bool {
-        matches!(self.end, End::Failed(_))
+        matches!(self, End::Failed(_))
     }
 }
 
@@ -760,8 +741,6 @@ pub(crate) struct Ending {
     /// It was declared with no inputs, which the driver has not written
     /// yet: the seal clears its old ones unless it is kept.
     pub(crate) inputs_unwritten: bool,
-    /// The version of the processor that declared it, for its problem.
-    pub(crate) render_version: Option<u32>,
 }
 
 /// What closes a run: the sweeps and the cursor to record.
@@ -788,31 +767,26 @@ pub(crate) struct Sealed {
 /// document, so it reaches the document's banner, and it clears when
 /// the render unit next renders it, or removes it.
 fn kept_problem(source_id: &str, document_uuid: &str, ending: &Ending) -> Option<ProblemRow> {
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
+    use datalib_schema::problems::{Problem, Reason, Scope};
     let Fate::Kept(why) = &ending.fate else {
         return None;
     };
     Some(match why {
-        Kept::Failed(why) => datalib_etl_render::processor::document_failed(
-            source_id,
-            document_uuid,
-            why,
-            ending.render_version,
-        ),
+        Kept::Failed(why) => {
+            datalib_etl_render::processor::document_failed(source_id, document_uuid, why)
+        }
         Kept::Unexplained => ProblemRow::new(
             source_id,
             Stage::Render,
             Scope::Markdown(document_uuid),
             None,
-            Outcome::Ok,
+            datalib_schema::problems::Severity::Warning,
             Problem::explained(
                 Reason::NoDocument,
                 None,
                 "the last render produced no document here, though the rows this was \
                  built from are still upstream; this is what an earlier run rendered",
-            )
-            .severity(Severity::Warning),
-            ending.render_version,
+            ),
         ),
     })
 }
@@ -1182,16 +1156,14 @@ fn download_problems(raw_db: &Path, commit: Option<&str>) -> Result<Vec<ProblemR
     result
 }
 
-/// File what the download `step_id` could not do as nodes. Returns which
-/// node each record is under, for the readers of the raw store's problems
-/// to link them by.
+/// File what the download `step_id` could not do as nodes.
 fn file_download_problems(
     store: &IndexedMarkdownStore,
     processors: &[Box<dyn RenderProcessor>],
     source_id: &str,
     step_id: &str,
     found: &[ProblemRow],
-) -> Result<Vec<(String, String)>> {
+) -> Result<()> {
     store.file_download_problems(step_id, found, |table, id| {
         processors
             .iter()
@@ -1449,7 +1421,7 @@ mod plan_tests {
     use super::*;
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::processor::NodeName;
-    use datalib_schema::problems::{Outcome, Problem, Reason, Scope};
+    use datalib_schema::problems::{Problem, Reason, Scope, Severity};
     use serde_json::json;
 
     fn cursor(raw_commit: &str, params: serde_json::Value) -> RenderCursorRow {
@@ -1580,12 +1552,12 @@ mod plan_tests {
         }
     }
 
-    /// A download's problem is linked to the node its raw record belongs to
-    /// only when the store holds that node after the sweep, so a link
-    /// always opens something; a record no processor knows, a listing, and
-    /// a node swept away are left unlinked.
+    /// A download's problem is filed under the node its raw record belongs
+    /// to only when the store holds that node after the sweep; one about a
+    /// record no processor knows, a listing or a node swept away is in no
+    /// document.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_download_problem_is_linked_only_to_a_node_the_store_holds() {
+    async fn a_download_problem_is_filed_only_under_a_node_the_store_holds() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path().join("src/render_markdown");
         write_doc(&root, "kept");
@@ -1618,19 +1590,25 @@ mod plan_tests {
                 Stage::Fetch,
                 Scope::Entity(key),
                 None,
-                Outcome::Dropped,
+                Severity::Error,
                 Problem::explained(Reason::FetchFailed, None, "HTTP 503"),
-                None,
             )
             .stamped(None, "2026-12-15T00:00:00Z", None)
         })
         .to_vec();
         let processors: Vec<Box<dyn RenderProcessor>> =
             vec![Box::new(Resolves("users")), Box::new(Resolves("things"))];
-        let filed =
-            file_download_problems(&store, &processors, "src", "src/ingest", &found).unwrap();
+        file_download_problems(&store, &processors, "src", "src/ingest", &found).unwrap();
+        let alone = store.all_owners().unwrap();
+        let filed = store.problem_nodes(None).unwrap();
         store.close();
-        assert_eq!(filed, [("things:kept".to_string(), "kept".to_string())]);
+        assert_eq!(filed.len(), found.len());
+        let in_a_document: Vec<&str> = filed
+            .iter()
+            .filter(|p| !alone.contains(&p.uuid))
+            .map(|p| p.scope_key.as_str())
+            .collect();
+        assert_eq!(in_a_document, ["things:kept"]);
     }
 
     /// A full render sweeps what the walk did not produce and records
@@ -1692,7 +1670,6 @@ mod plan_tests {
             Ending {
                 fate: Fate::Swept,
                 inputs_unwritten: false,
-                render_version: None,
             },
         )]
         .into_iter()
@@ -1738,7 +1715,6 @@ mod plan_tests {
         let unexplained = || Ending {
             fate: Fate::Kept(Kept::Unexplained),
             inputs_unwritten: true,
-            render_version: None,
         };
         let render_units: BTreeMap<String, Ending> = [
             ("held".to_string(), unexplained()),

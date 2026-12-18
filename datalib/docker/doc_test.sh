@@ -121,14 +121,18 @@ doc_test_after() {
     case "$1" in
         demo-serve)
             wait_healthy datalib-demo
-            assert_rows "" 50 Claude Mail PDF LinkedIn
-            assert_rows "Picard" 1
+            assert_rows "" 50 Mail WhatsApp Markdown Contacts
+            assert_rows "Darcy" 1
+            if docker exec datalib-demo test -e /opt/datalib/demo/config.toml.bak; then
+                echo "doc_test: the server rewrote the demo's config, as it would on every start" >&2
+                return 1
+            fi
             ;;
         demo-index)
             docker exec datalib-demo datalib-doltlite -readonly \
                 /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
                 "SELECT count(*) FROM search_documents;" | grep -qv '^0$'
-            assert_rows "warp%20core" 1
+            assert_rows "Pemberley" 1
             ;;
         demo-sql|own-sql)
             ;;  # the block itself fails if the store cannot be read

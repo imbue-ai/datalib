@@ -12,17 +12,42 @@ no credentials. Install Beeper Texts, sign in, connect your networks
 and let it run long enough to fill its cache, then add the source
 under "On this computer" in "Add source", choosing the Beeper folder.
 `texts.media` (default on) also copies the files the app has cached.
+
+With `texts.fetch_history = true`, each sync first pages every chat
+back through Beeper's local API, which makes the app download the older
+messages it has not cached. That needs a token:
+
+1. In Beeper, open Settings, then Beeper Desktop API. Turn on Allow
+   connections and create a token, choosing Never under Expires In: a
+   token that expires stops the paging until a new one is set. Read
+   access is enough.
+2. Put the token in an environment variable of the process that runs
+   the sync. In the source's form, choose "Everything Beeper can
+   download"; it writes `texts.token_env_var = "BEEPER_API_TOKEN"`.
+   Name the variable even when it is that one: the runner hands a step
+   only the variables its params name.
+3. For Beeper Server instead of the app, point `texts.path` at the
+   server's data folder (`~/.beeper/profiles/server/server`) and
+   `texts.url` at the address it prints when it starts.
+
 Lightly used — expect rough edges.
 
 ### Limitations
 
 - **The copy holds only what the Beeper Texts desktop app has cached on
-  this computer.** Datalib reads the app's data directory and nothing
-  else; it never asks Beeper's servers or any chat network for history.
-  A chat or a stretch of history the app never loaded is not in the
-  copy. Cause: Datalib's own design (the source reads the app's local
-  files). Nothing in the config changes it; scrolling back in the app
-  makes it cache more.
+  this computer.** Datalib reads the app's data directory. Without
+  `texts.fetch_history` the app holds only what it loaded, which for
+  most chats is their latest messages. Cause: Datalib's own design (the
+  source reads the app's local files). `texts.fetch_history = true`
+  makes the app download each chat's older messages before the copy.
+- **History goes back only as far as Beeper's bridge for the network
+  fetches it,** even with `texts.fetch_history`. Beeper's hosted Slack
+  bridge, for one, stops a channel at about 550 messages from before
+  you connected it, and a direct message has no limit. Cause: Beeper's
+  bridges (each network's limit is at
+  https://help.beeper.com/chat-networks/history-import). Nothing in the
+  config changes it; a self-hosted bridge
+  (`bbctl run --no-override-config`) can raise it.
 - **There is no `since`: everything the cache holds is mirrored, from
   every network.** `networks` limits only which networks become
   documents; the download copies all of them either way. Cause:
@@ -36,8 +61,8 @@ Lightly used — expect rough edges.
   of a fixed list of bridges (Signal, Google Chat, Slack, WhatsApp,
   Telegram, Discord, LinkedIn, Twitter, Instagram, Facebook, Google
   Messages). Every other chat is counted in a problem row
-  (`unlisted_bridges:<bridge>`), a warning for an unknown bridge and
-  `info` for Beeper's own `hungryserv` and `$space` threads. Its rows are
+  (`unlisted_bridges:<bridge>`), a warning, Beeper's own `hungryserv`
+  and `$space` threads included. Its rows are
   still in the raw store. Cause: Datalib's implementation. Nothing in
   the config changes it.
 - **Nothing is ever removed from the copy.** A message, chat or person
@@ -101,8 +126,10 @@ Lightly used — expect rough edges.
   notices), `<Network> Image`, `<Network> Video`, `<Network> File`,
   `<Network> Audio`, `<Network> Membership`, `<Network> Hidden` (events
   the app hides, drawn as a one-line note), or `<Network> <TYPE>` for
-  any other type. Reactions are `<Network> Reaction` rows. No time
-  series, no occurrences.
+  any other type. Reactions are `<Network> Reaction` rows. Reactions to
+  a message the copy does not hold sit under a `Part` named "A message
+  not in this mirror", at the end of the chat. No time series, no
+  occurrences.
 - **Everyone in a chat that renders has a `Contact` card**, with their
   names, the numbers and addresses Beeper lists for them, and the
   avatar the app cached, under the source's one `People` place (kind
@@ -121,7 +148,7 @@ for table by the shared SQLite mirror. They are not listed below because
 their columns are whatever the installed version of the app writes, and
 Datalib creates them on the first sync rather than when the store is
 made: **the store has no tables of its own for the messages**, only
-`beeper_media_files`. `.schema` in `datalib-doltlite` shows the columns
+`beeper_media_files` and `beeper_history_starts`. `.schema` in `datalib-doltlite` shows the columns
 a given store has.
 
 How the mirrored tables are named and kept:
@@ -149,8 +176,11 @@ How the mirrored tables are named and kept:
 | mx_reactions | `index.db` | one reaction: `eventID` is the message it is on, `description` the emoji | `roomID`, `reactionID` |
 | message | each `local-*/megabridge.db` | an on-device bridge's record of one message: the network's own id (`id`, `part_id`) beside its Matrix event (`mxid`) | `bridge_id`, `mxid` |
 
-The app's `mx_room_messages.id` column (a local row number the app
-renumbers on a re-index) and the bridge's `message.rowid` are left out.
+The app's `mx_room_messages.id` column and the bridge's `message.rowid`
+are left out. `id` is a local row number: a message the app deletes and
+fetches again gets a new one, which happens after clearing a chat's
+messages in Beeper's storage settings, or after logging out, which
+deletes the app's `index.db`.
 
 **Which id is which:**
 
@@ -202,7 +232,8 @@ An attachment's bytes: the attachment ids are in
 ### Is the copy complete?
 
 Beeper keeps no record of what is owed: it copies whatever the app has
-cached. The newest `sync_runs` row says how the last sync ended; what
+cached. With `fetch_history`, `beeper_history_starts` names the chats a
+sync has paged back to their first message. The newest `sync_runs` row says how the last sync ended; what
 it could not copy is in `problems`:
 
 ```sql
@@ -210,6 +241,7 @@ SELECT scope_key, severity, sample, changed_at_utc
   FROM problems
  WHERE scope_key LIKE 'phase:%'
     OR scope_key LIKE 'beeper_media_files:%'
+    OR scope_key LIKE 'beeper_history_starts:%'
  ORDER BY changed_at_utc DESC;
 ```
 
@@ -222,6 +254,11 @@ SELECT scope_key, severity, sample, changed_at_utc
 - `phase:media`: some folders under `media/` would not list, so files
   under them were not copied.
 - `beeper_media_files:<path>`: one cached file would not read.
+- `phase:history`: the token's variable was unset or empty, Beeper's API
+  did not answer, or it refused the token, so no chat was paged back;
+  the copy still ran.
+- `beeper_history_starts:<chat>`: the API would not page that chat; the
+  next run tries it again.
 
 A row stays until a later run does the same thing without failing. A
 missing `index.db` fails the step outright and writes nothing; one that
@@ -247,3 +284,15 @@ it is held. Its size is `cas_objects.size_bytes`.
 | `owner_id` | the first part of the path, the server or `localhost<bridge>` |
 | `name` | the file's path under `media/`, `<server>/<media id>` |
 | `blake3` | the hash of its bytes, the key of its row in `blobs.sqlite`'s `cas_objects` |
+
+### `beeper_history_starts`
+
+One row per chat a sync with `fetch_history` paged back until Beeper
+answered that there was nothing older: the chat's first message, or the
+oldest one Beeper's bridge for that network will fetch. A later sync
+pages such a chat back only to the messages the store already holds.
+
+| column | what it holds |
+|---|---|
+| `room_id` | the chat, as `threads.threadID` |
+| `oldest_message_at` | the time of the oldest message the API returned, as Beeper wrote it; empty when it returned none |

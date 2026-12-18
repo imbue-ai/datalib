@@ -170,11 +170,20 @@ pub const HOLDING_PLACES_SQL: Sql = sql!(
                    WHERE parent_uuid = value AND is_place = 1)"
 );
 
-/// How many rows are below each of a set of nodes, at any depth, read off
-/// `node_counts`: its `items` less the node's own row, which a node with a
-/// row counts in its `own`. A node the table does not name is left out.
-pub const ITEMS_BELOW_SQL: Sql = sql!(
-    "unified_grid_and_search_index.read_items_below",
-    "SELECT node_uuid, items - (own > 0) FROM node_counts \
+/// What is below each of a set of nodes, at any depth, read off
+/// `node_counts` ([`Below`]). A node the table does not name is left out.
+pub const BELOW_SQL: Sql = sql!(
+    "unified_grid_and_search_index.read_counts_below",
+    "SELECT node_uuid, items - (own > 0), bytes FROM node_counts \
       WHERE node_uuid IN (SELECT value FROM json_each(?))"
 );
+
+/// What is below a node, at any depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Below {
+    /// The rows, less the node's own: its `items` less the row a node
+    /// with one counts in its `own`.
+    pub items: i64,
+    /// The bytes of its subtree's rows, its own included.
+    pub bytes: i64,
+}

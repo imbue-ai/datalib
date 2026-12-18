@@ -211,7 +211,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         .expect("committed");
     let listing = store::load(&db, RawRange::cold()).await.unwrap();
     // The form renders nothing, and one problem row says so.
-    let row = listing.unrendered_row("drive", 1).unwrap();
+    let row = listing.unrendered_row("drive").unwrap();
     assert_eq!(row.scope_key, "unrendered_files:all");
     assert_eq!(
         row.sample,
@@ -297,11 +297,10 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     .unwrap();
     db.close().await;
 
-    assert!(
-        md.rows.iter().all(|r| !r.is_place),
-        "a Doc holds no folder: {:?}",
-        md.rows
-    );
+    for r in &md.rows {
+        let browsed = r.is_document || r.kind == "Heading";
+        assert_eq!(r.is_place, browsed, "the Doc and its headings: {r:?}");
+    }
 
     // A heading is a row in the Doc, and a comment thread sits in the
     // heading whose part it was made on.
@@ -507,9 +506,24 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     .unwrap();
     // kind, name, is a place, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
-    // The Doc's heading is a row of its own; this thread quotes nothing,
-    // so it sits in the Doc rather than in the heading.
-    let rows: Vec<_> = md.rows.iter().filter(|r| r.kind != "Heading").collect();
+    // The Doc's heading is a row of its own; this
+    // thread quotes nothing, so it sits in the group of threads tied to
+    // no text rather than in the heading.
+    let rows: Vec<_> = md
+        .rows
+        .iter()
+        .filter(|r| !["Heading", "Part"].contains(&r.kind.as_str()))
+        .collect();
+    let unplaced = md
+        .rows
+        .iter()
+        .find(|r| r.name.as_deref() == Some("Comments not tied to the text"))
+        .expect("the group of threads tied to no text");
+    assert_eq!(
+        unplaced.parent_uuid.as_deref(),
+        Some(md.document_uuid.as_str())
+    );
+    let unplaced = Some(unplaced.uuid.as_str());
     let nodes: Vec<_> = rows.iter().take(2).collect();
     let roles: Vec<Role> = nodes
         .iter()
@@ -531,10 +545,10 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             (
                 "Google Doc",
                 Some("Captain's log, supplemental"),
-                false,
+                true,
                 Some(folder.as_str())
             ),
-            ("Google Doc Comment", Some("Warp core?"), false, Some(file)),
+            ("Google Doc Comment", Some("Warp core?"), false, unplaced),
         ]
     );
     assert_eq!(nodes[1].uuid, thread);
@@ -553,8 +567,8 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         at,
         vec![
             (folder, Some(file), folder),
-            (Some(file), Some(file), folder),
-            (Some(thread), Some(file), folder),
+            (unplaced, Some(file), Some(file)),
+            (Some(thread), Some(file), Some(file)),
         ]
     );
 }

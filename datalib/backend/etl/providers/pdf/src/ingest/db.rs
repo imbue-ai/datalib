@@ -226,6 +226,7 @@ impl RawDb {
         };
         Ok(Some(SkippedRecord {
             entry: DOCUMENTS_WITHOUT_TEXT.to_string(),
+            severity: Severity::Warning,
             problem: Problem::explained(
                 Reason::DeliberateLoss,
                 None,
@@ -233,8 +234,7 @@ impl RawDb {
                     "{count} not searchable, with no text we can read (no OCR yet, or fonts \
                      that do not decode). One is {first}"
                 ),
-            )
-            .severity(Severity::Warning),
+            ),
         }))
     }
 

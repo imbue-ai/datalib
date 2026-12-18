@@ -39,7 +39,6 @@ export type SearchRow = {
   // `is_document` row. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
-  message_index: number | null;
   snippet: string;
   sender: string;
   // When the thing came into being, as the source wrote it. Null when
@@ -267,10 +266,10 @@ export type DocumentResponse = {
   pieces: BodyNode[];
   /// Asked for a page: the cursor of the page above it, or null at the
   /// document's start.
-  before?: number | null;
+  before?: string | null;
   /// Asked for a page: the cursor of the page below it, or null at the
   /// document's end.
-  after?: number | null;
+  after?: string | null;
   /// The render store's commit the pieces were read at; a cursor is good
   /// for that version only.
   version?: string | null;
@@ -423,6 +422,9 @@ export type LibraryChild = {
   /// `under:` it finds besides itself. Absent for a node the index holds
   /// nothing below.
   items?: number;
+  /// The bytes of the text of its subtree, itself included. Absent where
+  /// `items` is.
+  bytes?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;
@@ -859,7 +861,8 @@ export async function fetchSearch(
 }
 
 /// One group of a table's rows: its value in each grouped column, how
-/// many rows it holds, and its newest row, which its labels are read from.
+/// many rows it holds, and one of its rows, which its labels are read from
+/// (its newest, but in a count of problems by what only a problem has).
 export type RowGroup<Row> = { values: (string | null)[]; count: number; sample: Row };
 
 export type GroupsResponse = {
@@ -896,7 +899,7 @@ export async function fetchGroups(
 
 /// Where a page of a document starts: at an item's piece, or before or
 /// after a cursor a page gave; the first page with none.
-export type DocumentPage = { limit: number; at?: string; before?: number; after?: number };
+export type DocumentPage = { limit: number; at?: string; before?: string; after?: string };
 
 export function fetchDocument(
   documentUuid: string,
@@ -908,8 +911,8 @@ export function fetchDocument(
   if (page) {
     q.set("limit", String(page.limit));
     if (page.at !== undefined) q.set("at", page.at);
-    if (page.before !== undefined) q.set("before", String(page.before));
-    if (page.after !== undefined) q.set("after", String(page.after));
+    if (page.before !== undefined) q.set("before", page.before);
+    if (page.after !== undefined) q.set("after", page.after);
   }
   return getJson<DocumentResponse>(
     `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}?${q}`,

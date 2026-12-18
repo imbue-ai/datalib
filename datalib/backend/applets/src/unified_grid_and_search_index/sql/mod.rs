@@ -236,7 +236,7 @@ async fn name_to_open(
 }
 
 async fn head(store: &store::Store) -> Result<datalib_pin::Pin, Failure> {
-    let pool = datalib_pin::open_reader(&store.path)
+    let pool = datalib_pin::open_reader_on_main(&store.path)
         .await
         .map_err(|e| Failure::bad(format!("open {}: {e}", store.name)))?;
     let head = datalib_pin::head(&pool).await;

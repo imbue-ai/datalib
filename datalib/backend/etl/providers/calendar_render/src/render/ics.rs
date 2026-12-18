@@ -128,6 +128,7 @@ fn event(
         calendar_upstream_id: cal.upstream_id.clone(),
         calendar_time_zone: cal.time_zone.clone(),
         also_on: Vec::new(),
+        differs_on: Vec::new(),
         upstream_id: id.natural_key.clone(),
         upstream_entity_kind: id.entity_kind,
         title: v.text("SUMMARY"),

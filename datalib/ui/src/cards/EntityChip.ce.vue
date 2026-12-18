@@ -6,14 +6,8 @@
 // and chip.css in its `styleSources`.
 import { onBeforeUnmount, ref, watchEffect } from "vue";
 import ChipMenu from "./ChipMenu.ce.vue";
-import {
-  chipMenuOf,
-  chipOf,
-  runChipAction,
-  type Chip,
-  type ChipEntryId,
-  type MenuItem,
-} from "./chipActions";
+import { chipMenuOf, chipOf, runChipAction, type Chip, type ChipEntryId } from "./chipActions";
+import type { MenuItem } from "@/grid/menu";
 import { entities, entityCell, entries, entryCell, entryKey, type ConfigEntry } from "./entities";
 
 const props = defineProps<{

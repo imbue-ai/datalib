@@ -319,6 +319,7 @@ fn chat_common() -> Result<Vec<Document>> {
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {
                 target_native_id: f.hostile("orphan target id"),
+                target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
                 reactions: vec![reaction(
                     "r2",
                     f.hostile("orphan reaction emoji"),
@@ -388,6 +389,7 @@ fn calendar() -> Result<Vec<Document>> {
         calendar_entity_kind: "calendar",
         calendar_upstream_id: "bridge".into(),
         calendar_time_zone: Some("America/Los_Angeles".into()),
+        differs_on: Vec::new(),
         also_on: Vec::new(),
         upstream_id: f.hostile("event upstream id"),
         upstream_entity_kind: "event",
@@ -485,6 +487,7 @@ fn contacts() -> Result<Vec<Document>> {
     contact.members = vec![f.hostile("contact member")];
     contact.created_at = Some("2024-01-02T00:00:00+00:00".into());
     let doc = ContactDoc {
+        differs_in: Vec::new(),
         contact,
         doc_uuid: "00000000-0000-8000-8000-0000000000f1".into(),
         group_label: f.hostile("contact group"),
@@ -551,6 +554,7 @@ fn forge() -> Result<Vec<Document>> {
         hosts: GITHUB.hosts,
         attachments: GITHUB.attachments,
         remote_media: GITHUB.remote_media,
+        part_id: GITHUB.part_id,
         render_version: 1,
     };
     let cr = ChangeRequest {

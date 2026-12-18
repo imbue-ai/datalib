@@ -263,12 +263,34 @@ test("a Notion page is a place in the tree, and shows its own text beside it", a
   await treeRow(page, "Shift Roster").click();
   // It holds nothing below it, so its own text is what the tab reads.
   await expect(docTitle(page)).toContainText("Shift Roster");
-  await expect(listColumn(page).getByRole("list", { name: "Results" })).toBeHidden();
+  await expect(listColumn(page).getByRole("listbox", { name: "Results" })).toBeHidden();
 
   // A page with a page in it: both are listed, its own text read first.
   await treeRow(page, "Bridge Operations Handbook").click();
   await expect(nodeRows(page).filter({ hasText: "Shift Roster" })).not.toHaveCount(0);
   await expect(docTitle(page)).toContainText("Bridge Operations Handbook");
+});
+
+// A note was no place, so the tree stopped at its folder. A heading holds
+// no document, so picking one listed nothing until it opened its note.
+test("a note opens in the tree to its headings, and one picked opens the note there", async ({
+  page,
+}) => {
+  // The tree draws only the rows in view, and the notes are far down it.
+  await page.setViewportSize({ width: 1280, height: 2400 });
+  await openLibrary(page);
+  await treeRow(page, "tng_notes").click();
+  await treeRow(page, "Sickbay").click();
+  await treeRow(page, "Medical log").click();
+  await expect(docTitle(page)).toContainText("Medical log");
+  const followUp = treeRow(page, "Follow-up");
+  // The note's first heading says its title again, and is no level.
+  await expect(followUp).toHaveAttribute("aria-level", "5");
+  await followUp.click();
+  await expect(docTitle(page)).toContainText("Medical log");
+  const picked = page.frameLocator("iframe.doc-frame").locator("[data-section-uuid].selected");
+  await expect(picked).toContainText("Follow-up");
+  await expect(nodeRows(page).filter({ hasText: "Medical log" })).toHaveCount(1);
 });
 
 test("what was open in the tree and in the tab comes back after a reload", async ({ page }) => {
@@ -466,7 +488,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
 
   await rowAt(page, 1, "Home").click({ button: "right" });
   await menuEntry("New folder…").click();
-  await page.locator(".lib-ask input").fill(name);
+  await page.locator(".name-ask input").fill(name);
   await page.keyboard.press("Enter");
   const folder = rowAt(page, 2, name);
   await expect(folder, "the folder it was made in opens").toBeVisible();
@@ -493,7 +515,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
 
   await folder.click({ button: "right" });
   await menuEntry("Rename…").click();
-  await page.locator(".lib-ask input").fill(`${name} (renamed)`);
+  await page.locator(".name-ask input").fill(`${name} (renamed)`);
   await page.keyboard.press("Enter");
   const renamed = rowAt(page, 2, `${name} (renamed)`);
   await expect(renamed).toBeVisible();

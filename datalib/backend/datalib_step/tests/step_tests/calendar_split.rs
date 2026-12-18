@@ -66,7 +66,7 @@ async fn rendered(root: &Path) -> (Vec<String>, i64) {
             .fetch_all(reader.pool())
             .await
             .unwrap();
-    let kept: i64 = test_sql!("SELECT COUNT(*) FROM problems WHERE reason = 'no_document'")
+    let kept: i64 = test_sql!("SELECT COUNT(*) FROM problem_nodes WHERE code = 'no_document'")
         .query_scalar()
         .fetch_one(reader.pool())
         .await

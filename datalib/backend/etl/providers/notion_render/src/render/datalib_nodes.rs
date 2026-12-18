@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use anyhow::Result;
+use datalib_etl_doc_common::outline::Document;
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::title::first_line_name;
 use datalib_handle::Handle;
@@ -16,8 +17,8 @@ use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 use serde_json::Value;
 
 use super::parse::{parent_block_of, ParsedNotion};
-use super::render::{notion_thread_url, notion_url, RENDER_VERSION};
-use super::tree::{self, PageNode, Placed};
+use super::render::{notion_thread_url, notion_url};
+use super::tree::{self, PageNode};
 use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::ids;
 
@@ -172,14 +173,15 @@ fn page_row(
         .words(title.to_string())
         .source_url(Some(notion_url(&pid)))
         .document_uuid(Some(id.uuid))
-        .build_or_record(stanza, &pid, RENDER_VERSION, problems)
+        .build_or_record(stanza, &pid, problems)
 }
 
-/// A heading's row in the page `document_uuid`: its node, and the text
-/// of its part.
-pub(super) fn heading_row(
+/// The row of a part of the document `document_uuid`, a heading's or
+/// the opening's: its node, and the text of its part. `record_id` is
+/// the page or discussion a problem is filed against.
+pub(super) fn part_row(
     stanza: &str,
-    page_id: &str,
+    record_id: &str,
     document_uuid: &str,
     node: &DataNodeRow,
     text: String,
@@ -191,7 +193,7 @@ pub(super) fn heading_row(
         .source_label("Notion")
         .words(text)
         .document_uuid(Some(document_uuid.to_string()))
-        .build_or_record(stanza, page_id, RENDER_VERSION, problems)
+        .build_or_record(stanza, record_id, problems)
 }
 
 /// The row of a page this source does not mirror: what `tree` says of
@@ -213,7 +215,7 @@ pub(super) fn unmirrored_page_row(
         .words(node.name.clone().unwrap_or_default())
         .source_url(Some(notion_url(page_id)))
         .document_uuid(Some(node.uuid.clone()))
-        .build_or_record(stanza, page_id, RENDER_VERSION, problems)
+        .build_or_record(stanza, page_id, problems)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -223,7 +225,7 @@ fn thread_rows(
     page_id: &str,
     page_uuid: &str,
     stanza: &str,
-    at: &Placed,
+    at: &Document,
     thread_node: &DataNodeRow,
     parent_block_id: Option<&str>,
     anchor: Option<&str>,
@@ -281,9 +283,9 @@ fn thread_rows(
             .words(aggregated_text)
             .source_url(Some(thread_url.clone()))
             .document_uuid(Some(thread.uuid.clone()))
-            .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
+            .build_or_record(stanza, disc_id, problems),
     );
-    for (idx, c) in members_sorted.iter().enumerate() {
+    for c in members_sorted.iter() {
         let created_time = c.get("created_time").and_then(|v| v.as_str());
         let id = ids::comment(
             stanza,
@@ -306,14 +308,13 @@ fn thread_rows(
                 )
                 .author(comment_author(c))
                 .author_handle(handle_str(comment_author_handle(c, emails)))
-                .message_index(Some(idx as i64))
                 .words(comment_text_plain(c))
                 .source_url(Some(thread_url.clone()))
                 .upstream_id(Some(id.natural_key))
                 .upstream_entity_kind(Some(id.entity_kind.to_string()))
                 .document_uuid(Some(thread.uuid.clone()))
                 .lineage(&in_thread)
-                .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
+                .build_or_record(stanza, disc_id, problems),
         );
     }
     // A pasted page id finds its discussions too, which are documents of
@@ -343,8 +344,8 @@ pub struct PageDocument {
     pub inputs: Inputs,
     /// Its row is the page's node.
     pub rows: Vec<DatalibNode>,
-    /// Where the rows inside the page sit: its headings'.
-    pub inside: Lineage,
+    /// The page as the Library lists it, which its headings sit in.
+    pub in_library: Document,
     /// What this document lost on the way here; travels with the rows
     /// so both commit together.
     pub problems: Vec<ProblemRow>,
@@ -365,6 +366,8 @@ pub struct ThreadDocument {
     pub inputs: Inputs,
     /// Its first row is the thread's node.
     pub rows: Vec<DatalibNode>,
+    /// Where the rows inside the thread sit.
+    pub inside: Lineage,
     /// See [`PageDocument::problems`].
     pub problems: Vec<ProblemRow>,
 }
@@ -425,11 +428,11 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             },
             inputs.lookup("tree", &parsed.tree),
         );
-        if let Some(r) = page_row(page, &title, stanza, &at.own, users, emails, &mut problems) {
+        if let Some(r) = page_row(page, &title, stanza, &at.node, users, emails, &mut problems) {
             rows.push(r);
         }
         pages.push(PageDocument {
-            inside: at.inside,
+            in_library: at,
             document_uuid,
             page_uuid: pid,
             page_title: title,
@@ -513,6 +516,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             &mut problems,
         );
         threads.push(ThreadDocument {
+            inside: at.inside.below(&thread_node),
             document_uuid,
             discussion_uuid: disc_id.clone(),
             page_uuid: page_id,

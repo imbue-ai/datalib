@@ -50,10 +50,10 @@ expression: source.render()
   participant: email:riker@enterprise.starfleet
   participant: email:troi@enterprise.starfleet
 0b757706-987b-8475-aa6a-a49b58a8a899  Google Chat Reaction
-0b757706-987b-8920-8716-e2e6511a83c7  Google Chat Reaction
 0b757706-987b-8715-9da8-1af39f634e32  Google Chat Message
   from: email:picard@enterprise.starfleet
   author: Jean-Luc Picard
+0b757706-987b-8920-8716-e2e6511a83c7  Google Chat Reaction
 0b75770b-2c5b-8f92-8d6a-9dc22b888190  Google Chat Message
   from: email:riker@enterprise.starfleet
   author: William Riker
