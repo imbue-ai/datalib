@@ -6,7 +6,7 @@ their contacts (`datalib_contacts/contacts.doltlite_db`), their labels
 and what they said about things
 and the problems they muted
 (`datalib_annotations/annotations.doltlite_db`), and their folders and
-links under *Home* (`datalib_home/home.doltlite_db`). No sync writes
+links under *Bookmarks* (`datalib_home/home.doltlite_db`). No sync writes
 them. After an upgrade, the new build opens files the previous one
 wrote, and has to bring them forward and fit them to the new data.
 
@@ -17,7 +17,7 @@ cannot:
    lays down the TNG root, serves the applets that write
    `datalib_curated/` over it, and runs
    [`curate_tng.py`](../../../tests/fixtures/curated/curate_tng.py)
-   against their routes: Picard's contacts, a merge, `me`, mutes, *Home*
+   against their routes: Picard's contacts, a merge, `me`, mutes, *Bookmarks*
    folders and links, and in the Annotations app bookmarks, a label
    inside a label, stars, a thumb up and down, comments with a reply and
    an agent's suggestions waiting for him. Every build's routes make
@@ -50,7 +50,7 @@ Both go through this crate, in this order:
    app has (`assert_every_store_is_there`).
 3. **`open_as_owners`** opens each the way its one writer does at
    launch: the contacts and Annotations applets' `Store::open`, and the
-   index applet's open of *Home*. That runs each store's migrations up to this build's
+   index applet's open of *Bookmarks*. That runs each store's migrations up to this build's
    shape, as an upgrade would. A frozen set must then be in the shape
    the made stores are in, as `_datalib_meta` records it (`shapes`).
 4. **`overlay`** asks the shipped search (`datalib-applet search`), as
@@ -68,7 +68,7 @@ Both go through this crate, in this order:
      finds;
    - a mute names no problem the root has, or a search for the
      ones not muted, which every count is, still finds it;
-   - a link under *Home* names something the root does not have: a node
+   - a link under *Bookmarks* names something the root does not have: a node
      or a photo the index holds, a source or step it holds rows of, an
      applet the config runs, a label the Annotations store places. A
      place's uuid is minted from upstream ids, so this is the check that

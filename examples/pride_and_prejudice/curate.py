@@ -427,7 +427,7 @@ def annotate(a, found: Found) -> None:
     for v in ("I", "II", "III"):
         a.link(found.volume(v), f"Volume {v}", parent=reading)
     a.link(
-        a.place("Applets", "Annotations", "Pride and Prejudice"),
+        a.place("Annotations", "Pride and Prejudice"),
         "Chapter by chapter",
         parent=reading,
     )

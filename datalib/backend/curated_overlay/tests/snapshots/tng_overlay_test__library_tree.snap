@@ -451,18 +451,16 @@ Data  [area]
           - Data at ops  (Photo)
         Jean-Luc Picard  [Apple Photos Person]
           - Picard, ready room  (Photo)
-Applets  [area]
-  Contacts  [applet]
-  Annotations  [applet]
-    Bookmarks  [Label] · 3 filed
-    Captain's orders (Datalib)  [Label] · 1 filed
-      First contact (Datalib)  [Label] · 2 filed
-    Engineering (Datalib)  [Label] · 2 filed
-    Muted problems  [Label] · 3 filed
-    Real  [Label] · 1 filed
-    Senior staff (Datalib)  [Label] · 7 filed
-  Time series  [applet]
-Home  [area]
+Contacts  [applet]
+Annotations  [applet]
+  Bookmarks  [Label] · 3 filed
+  Captain's orders (Datalib)  [Label] · 1 filed
+    First contact (Datalib)  [Label] · 2 filed
+  Engineering (Datalib)  [Label] · 2 filed
+  Muted problems  [Label] · 3 filed
+  Real  [Label] · 1 filed
+  Senior staff (Datalib)  [Label] · 7 filed
+Bookmarks  [area]
   Away missions  [folder]
     Senior staff folder  [folder]
     bridge  [link] → datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914
