@@ -105,6 +105,7 @@ rust_test(
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/sql_work:datalib_sql_work",
         "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/store_dump:datalib_store_dump",
         "//datalib/backend/table:datalib_table",
         ":datalib_unified_grid_and_search_index",

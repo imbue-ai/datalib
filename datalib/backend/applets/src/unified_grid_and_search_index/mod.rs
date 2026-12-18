@@ -46,7 +46,7 @@ use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::layout::Node;
 use datalib_etl_render::order_key::OrderKey;
-use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
@@ -54,7 +54,7 @@ use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexS
 use datalib_unified_grid_and_search_index::hits::{
     land, IndexSummary, Landed, Quote, Quoter, SearchHit,
 };
-use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
+use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
 use datalib_unified_grid_and_search_index::search::SearchRow;
@@ -538,7 +538,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
     if let Some(why) = parsed.refusal() {
         return refused(why);
     }
-    let (parsed, q) = match with_people(&s.root, &q, parsed).await {
+    let (parsed, q) = match with_people(s, &q, parsed).await {
         Ok(read) => read,
         Err(why) => return refused(why),
     };
@@ -771,7 +771,7 @@ async fn groups_handler(
         out.refused.push(why);
         return Json(out);
     }
-    let (parsed, q) = match with_people(&s.root, &q, parsed).await {
+    let (parsed, q) = match with_people(&s, &q, parsed).await {
         Ok(read) => read,
         Err(why) => {
             out.refused.push(why);
@@ -1658,16 +1658,26 @@ async fn said_by_sources(
 /// reaches, and each key that finds what a person said, or muted, given
 /// the rows of it, and the key its results are cached under: the query and those
 /// handles and the commits they were read at, so a search after they
-/// change is a new search.
-pub async fn with_people(
-    root: &std::path::Path,
+/// change is a new search. Then each value is read against the grid index
+/// (`IndexRepo::read_values`), and one no row matches is refused.
+async fn with_people(
+    s: &Index,
     q: &str,
     parsed: ParsedQuery,
 ) -> Result<(ParsedQuery, String), String> {
-    let (parsed, key) = with_me(root, q, parsed).await?;
-    let (parsed, key) = with_contacts(root, &key, parsed).await?;
-    let (parsed, key) = with_said(root, &key, parsed).await?;
-    mutes::with_muted(root, &key, parsed).await
+    let (parsed, key) = with_me(&s.root, q, parsed).await?;
+    let (parsed, key) = with_contacts(&s.root, &key, parsed).await?;
+    let (parsed, key) = with_said(&s.root, &key, parsed).await?;
+    let (parsed, key) = mutes::with_muted(&s.root, &key, parsed).await?;
+    let parsed = s
+        .repo
+        .read_values(parsed)
+        .await
+        .map_err(|e| format!("read the query's values: {e}"))?;
+    match parsed.refusal() {
+        Some(why) => Err(why),
+        None => Ok((parsed, key)),
+    }
 }
 
 /// Each term on a key that finds what a person said (`label:`,
@@ -1915,79 +1925,33 @@ async fn search_values(
     State(s): State<Index>,
     Query(p): Query<columns::ValuesParams>,
 ) -> Result<Json<Vec<datalib_columns::ValueSuggestion>>, (StatusCode, String)> {
-    if let Some(key) = datalib_unified_grid_and_search_index::terms_keys::key(&p.key) {
-        let (narrowed, _) = with_people(&s.root, &p.q, parse_query(&p.q))
-            .await
-            .map_err(|why| (StatusCode::BAD_REQUEST, why))?;
-        let failed = |e: String| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("suggest values: {e}"),
-            )
-        };
-        // Your contacts first: one picked reaches every handle linked to it.
-        let mut out = if key.person {
-            contacts_named(&s.root, &p.typed).await.map_err(failed)?
-        } else {
-            Vec::new()
-        };
-        let kinds: Vec<u8> = key.kinds().iter().map(|k| k.code()).collect();
-        let values = s
-            .repo
-            .term_value_counts(&narrowed, &kinds, &p.typed, key.person)
-            .await
-            .map_err(|e| failed(e.to_string()))?;
-        out.extend(columns::counted(values));
-        return Ok(Json(out));
-    }
-    if let Some(under) = datalib_unified_grid_and_search_index::under_node::key(&p.key) {
-        return s
-            .repo
-            .node_name_counts(under, &p.typed)
-            .await
-            .map(|names| Json(columns::counted(names)))
-            .map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("suggest values: {e}"),
-                )
-            });
-    }
-    if p.key == datalib_unified_grid_and_search_index::query::MUTED {
-        let words = datalib_unified_grid_and_search_index::query::MUTED_WORDS;
-        return Ok(Json(columns::words_holding(words, &p.typed)));
-    }
-    if let Some(column) = kind_columns::key(&p.key) {
-        if let Some(words) = column.vocabulary {
-            return Ok(Json(columns::words_holding(&words(), &p.typed)));
-        }
-        return s
-            .repo
-            .kind_value_counts(&parse_query(&p.q), column, &p.typed)
-            .await
-            .map(|values| Json(columns::counted(values)))
-            .map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("suggest values: {e}"),
-                )
-            });
-    }
-    let suggested = match columns::value_source::<DatalibNode>(&p.key) {
-        columns::ValueSource::Words(words) => Ok(columns::words_holding(&words, &p.typed)),
-        columns::ValueSource::Column(column) => s
-            .repo
-            .value_counts(&parse_query(&p.q), column, &p.typed)
-            .await
-            .map(columns::counted),
-        columns::ValueSource::Nothing => Ok(Vec::new()),
+    use datalib_unified_grid_and_search_index::keys::{self, Reads};
+    // A date, the words free text ranks by, a key the grid lacks: nothing
+    // to offer.
+    let Some(key) = keys::grid().find(&p.key) else {
+        return Ok(Json(Vec::new()));
     };
-    suggested.map(Json).map_err(|e| {
+    let (narrowed, _) = with_people(&s, &p.q, parse_query(&p.q))
+        .await
+        .map_err(|why| (StatusCode::BAD_REQUEST, why))?;
+    let failed = |e: String| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("suggest values: {e}"),
         )
-    })
+    };
+    // Your contacts first: one picked reaches every handle linked to it.
+    let mut out = match key.reads {
+        Reads::Terms(k) if k.person => contacts_named(&s.root, &p.typed).await.map_err(failed)?,
+        _ => Vec::new(),
+    };
+    let values = s
+        .repo
+        .key_values(&narrowed, key, &p.typed)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    out.extend(columns::suggested(values));
+    Ok(Json(out))
 }
 
 async fn list_docs(State(s): State<Index>) -> Result<Json<Vec<DocRow>>, StatusCode> {
@@ -3864,7 +3828,7 @@ mod tests {
     ) -> SearchResponse {
         let parsed = parse_query(q);
         assert_eq!(parsed.refusal(), None, "{q}");
-        let (parsed, _) = with_people(&s.root, q, parsed).await.unwrap();
+        let (parsed, _) = with_people(s, q, parsed).await.unwrap();
         let ranking = match part {
             Part::Words => words_ranking(s, &parsed).await,
             Part::Meaning => meaning_ranking(s, &parsed).await.map(|m| m.text),

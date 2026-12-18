@@ -61,9 +61,11 @@ pub fn filters_by_terms<V: View>(id: &str) -> bool {
     V::parse(id).is_some_and(|view| {
         view.backing().1.is_some_and(|column| {
             table::key_of::<<V::Column as Column>::Table>(column).is_none()
-                && view
-                    .terms_filter()
-                    .is_some_and(|(key, _)| crate::terms_keys::key(key).is_some())
+                && view.terms_filter().is_some_and(|(key, _)| {
+                    crate::keys::grid()
+                        .find(key)
+                        .is_some_and(|k| matches!(k.reads, crate::keys::Reads::Terms(_)))
+                })
         })
     })
 }

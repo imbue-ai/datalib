@@ -10,7 +10,7 @@ use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::kinds::Kind;
 use strum::VariantArray;
 
-use crate::db::ANY_VALUE;
+use crate::db::{is_one_of, ANY_VALUE};
 use crate::query::{Field, ParsedQuery};
 
 /// A kind's own table: one row for each node of that kind and for no
@@ -94,9 +94,12 @@ pub static STEP: KindColumn = of_problems!("step", "step_id", "problem_nodes_by_
 
 pub const KIND_COLUMNS: &[&KindColumn] = &[&SEVERITY, &CODE, &STEP];
 
-/// The column `key` compares, when it is one of these.
-pub fn key(key: &str) -> Option<&'static KindColumn> {
-    KIND_COLUMNS.iter().copied().find(|k| k.key == key)
+impl KindColumn {
+    /// [`crate::held::column_spellings_sql`] over its table, through the
+    /// index on it.
+    pub(crate) fn spellings_sql(&self) -> String {
+        crate::held::column_spellings_sql(self.table.name, self.column, self.index)
+    }
 }
 
 /// What a grid column's value is: a column of the table searched, or one
@@ -117,9 +120,9 @@ impl<C: Column> RowValue<C> {
     }
 }
 
-/// The rows whose `column` is `value`, as one clause over `datalib_nodes`
-/// and the values it binds.
-pub fn clause(column: &KindColumn, value: &str, negate: bool) -> (String, Vec<String>) {
+/// The rows whose `column` is one of `values`, as one clause over
+/// `datalib_nodes` and the values it binds.
+pub fn clause(column: &KindColumn, values: &[String], negate: bool) -> (String, Vec<String>) {
     let KindColumn {
         table,
         column,
@@ -127,7 +130,7 @@ pub fn clause(column: &KindColumn, value: &str, negate: bool) -> (String, Vec<St
         ..
     } = column;
     let not = if negate { "NOT " } else { "" };
-    let (keeps, bound) = keeps(column, value);
+    let (keeps, bound) = keeps(column, values);
     (
         format!(
             "uuid {not}IN (SELECT uuid FROM {} INDEXED BY {index} WHERE {keeps})",
@@ -137,13 +140,13 @@ pub fn clause(column: &KindColumn, value: &str, negate: bool) -> (String, Vec<St
     )
 }
 
-/// The rows of the kind's table whose `column` is `value`, as one clause
-/// over that table.
-fn keeps(column: &str, value: &str) -> (String, Vec<String>) {
-    if value == ANY_VALUE {
+/// The rows of the kind's table whose `column` is one of `values`, as one
+/// clause over that table.
+fn keeps(column: &str, values: &[String]) -> (String, Vec<String>) {
+    if values == [ANY_VALUE] {
         (format!("{column} != ''"), Vec::new())
     } else {
-        (format!("{column} = ?"), vec![value.to_string()])
+        (is_one_of(column, values.len()), values.to_vec())
     }
 }
 
@@ -184,7 +187,7 @@ pub fn groups_off_the_kinds_table(
             Field::Column(key)
                 if key.column == DatalibNodeColumn::Kind
                     && !t.negate
-                    && t.value == table.kind.label() =>
+                    && t.values() == [table.kind.label()] =>
             {
                 of_the_kind = true;
                 continue;
@@ -196,10 +199,10 @@ pub fn groups_off_the_kinds_table(
                     && t.value != ANY_VALUE
                     && datalib_uuid_text::canonical(&t.value).is_none() =>
             {
-                keeps(DatalibNodeColumn::SourceId.as_str(), &t.value)
+                keeps(DatalibNodeColumn::SourceId.as_str(), &t.values())
             }
             Field::OfKind(k) if of_this_table(k) => {
-                let (clause, bound) = keeps(k.column, &t.value);
+                let (clause, bound) = keeps(k.column, &t.values());
                 if t.negate {
                     (format!("NOT ({clause})"), bound)
                 } else {
@@ -304,14 +307,14 @@ mod tests {
 
     #[test]
     fn a_clause_reads_the_kinds_table_by_its_index() {
-        let (sql, bound) = clause(&SEVERITY, "error", false);
+        let (sql, bound) = clause(&SEVERITY, &["error".to_string()], false);
         assert_eq!(
             sql,
             "uuid IN (SELECT uuid FROM problem_nodes INDEXED BY problem_nodes_by_severity \
              WHERE severity = ?)"
         );
         assert_eq!(bound, ["error"]);
-        let (sql, bound) = clause(&STEP, ANY_VALUE, true);
+        let (sql, bound) = clause(&STEP, &[ANY_VALUE.to_string()], true);
         assert!(
             sql.starts_with("uuid NOT IN (") && sql.ends_with("step_id != '')"),
             "{sql}"

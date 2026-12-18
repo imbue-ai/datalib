@@ -75,13 +75,26 @@ fn walks_by_date<C: Column>(q: &ParsedQuery<C>) -> bool {
 
 fn starts_an_index<C: Column>(column: C) -> bool {
     DATALIB_NODES_INDEXES.iter().any(|(table, ddl)| {
-        *table == <C::Table as SearchTable>::TABLE
-            && ddl
-                .rsplit('(')
-                .next()
-                .and_then(|columns| columns.split([',', ')']).next())
-                == Some(column.as_str())
+        *table == <C::Table as SearchTable>::TABLE && first_column(ddl) == Some(column.as_str())
     })
+}
+
+/// The column an index's `CREATE INDEX` statement starts with.
+fn first_column(ddl: &str) -> Option<&str> {
+    ddl.rsplit('(')
+        .next()
+        .and_then(|columns| columns.split([',', ')']).next())
+}
+
+/// The name of the index of `datalib_nodes` that starts with `column`.
+pub fn index_starting_with(column: DatalibNodeColumn) -> Option<&'static str> {
+    DATALIB_NODES_INDEXES
+        .iter()
+        .find(|(table, ddl)| {
+            *table == "datalib_nodes" && first_column(ddl) == Some(column.as_str())
+        })
+        .and_then(|(_, ddl)| ddl.strip_prefix("CREATE INDEX IF NOT EXISTS "))
+        .and_then(|rest| rest.split_whitespace().next())
 }
 
 /// Which of a node's facts a term tests.
@@ -126,10 +139,12 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
             Field::Text => text_clause(set, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) if by_date && term.negate => {
-                crate::under_node::left_out_of_a_walk(under, &term.value)
+                crate::under_node::left_out_of_a_walk(under, &term.values())
             }
-            Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
-            Field::OfKind(column) => crate::kind_columns::clause(column, &term.value, term.negate),
+            Field::Under(under) => crate::under_node::clause(under, &term.values(), term.negate),
+            Field::OfKind(column) => {
+                crate::kind_columns::clause(column, &term.values(), term.negate)
+            }
             Field::Muted => crate::query::muted_clause(pk, term),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
@@ -190,15 +205,20 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
             params.extend([value.clone(), value]);
             continue;
         }
+        let values = term.held.clone().unwrap_or_else(|| vec![value]);
         if term.negate {
             // Nullable columns: NULL would pass `col != ?` as unknown
             // and be dropped, which surprises users who didn't ask to
             // exclude unset values. Explicitly keep nulls.
-            clauses.push(format!("({col} IS NULL OR {col} != ?)"));
+            let is_not = match values.len() {
+                1 => format!("{col} != ?"),
+                n => format!("{col} NOT IN ({})", vec!["?"; n].join(", ")),
+            };
+            clauses.push(format!("({col} IS NULL OR {is_not})"));
         } else {
-            clauses.push(format!("{col} = ?"));
+            clauses.push(is_one_of(col, values.len()));
         }
-        params.push(value);
+        params.extend(values);
     }
 
     // The range column is a UTC stamp, the one the grid sorts on, so
@@ -221,6 +241,15 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
         format!(" WHERE {}", clauses.join(" AND "))
     };
     (where_sql, params)
+}
+
+/// `column` is one of `n` bound values: `= ?` for one, as SQLite reads
+/// `IN` of one too.
+pub(crate) fn is_one_of(column: &str, n: usize) -> String {
+    match n {
+        1 => format!("{column} = ?"),
+        _ => format!("{column} IN ({})", vec!["?"; n].join(", ")),
+    }
 }
 
 /// `before:` and `after:` as one clause over the stamp `col`, and what it
@@ -666,8 +695,7 @@ fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
         bound.extend(std::iter::repeat_n(json(&rows.nodes), 4));
     }
     if !rows.handles.is_empty() {
-        let people: Vec<SearchTermKind> =
-            terms_keys::key("with").map_or_else(Vec::new, |k| k.kinds());
+        let people: Vec<SearchTermKind> = terms_keys::WITH.kinds();
         arms.push(format!(
             "{set}rowid IN (SELECT t.row_id FROM terms t WHERE t.kind IN ({}) \
              AND t.val_id IN (SELECT val_id FROM vals \
