@@ -261,46 +261,6 @@ pub struct IndexKeys {
     pub keys: BTreeMap<String, Option<datalib_search_index::IndexKey>>,
 }
 
-/// The documents whose search key may have moved between two commits: a
-/// document whose row, rows, filings, layout or pieces changed. A place
-/// renamed or moved that documents sit under (a row in no document, or a
-/// document's own row) moves every key below it, and the render store
-/// keeps no index to find them by, so it reads every key. A place added
-/// or removed moves none by itself: a document that sits under it moved,
-/// and is named.
-const SEARCH_DIFF: datalib_etl::doltlite_raw::DiffScanSpec<'static> =
-    datalib_etl::doltlite_raw::DiffScanSpec {
-        fanout_query: Some(
-            "SELECT 1 FROM dolt_diff_datalib_nodes \
-              WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type = 'modified' \
-                AND (to_document_uuid IS NULL OR to_document_uuid = to_uuid) \
-                AND (to_name IS NOT from_name OR to_kind IS NOT from_kind \
-                     OR to_parent_uuid IS NOT from_parent_uuid) \
-              LIMIT 1",
-        ),
-        render_unit_query: "
-            SELECT DISTINCT document_uuid FROM (
-                SELECT coalesce(to_document_uuid, from_document_uuid, to_uuid, from_uuid)
-                         AS document_uuid
-                  FROM dolt_diff_datalib_nodes
-                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                UNION
-                SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
-                  FROM dolt_diff_node_filings
-                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                UNION
-                SELECT coalesce(to_uuid, from_uuid) AS document_uuid
-                  FROM dolt_diff_node_renders
-                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                UNION
-                SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
-                  FROM dolt_diff_sections
-                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-            )
-            WHERE document_uuid IS NOT NULL
-        ",
-    };
-
 /// Part of a page, all documents or all nodes, that names each uuid once.
 enum Run<'a> {
     Documents(Vec<&'a RenderedDocument>),
@@ -1339,7 +1299,7 @@ impl IndexedMarkdownStore {
     /// what those are and why they are a hazard here specifically.
     ///
     /// Pinned at open — at `commit`, or HEAD — so every read through this
-    /// handle names one commit: `changed_since`'s diff and
+    /// handle names one commit: `changes_since`'s diff and
     /// `documents_matching`'s rows must agree. `None` means the store has
     /// no commit to read; the caller contributes nothing rather than
     /// reading the working set.
@@ -2037,34 +1997,19 @@ impl IndexedMarkdownStore {
 
     /// [`Self::index_keys`] of the documents whose key may have moved since
     /// the keyword pass read `since` (its commit and tree): those the
-    /// diff to this reader's commit names. Every document's, with no
-    /// commit, or when a place documents sit under was renamed or moved,
-    /// which moves the `In:` line of every document below it.
+    /// change list names. Every document's, with no commit, or when a
+    /// place was renamed or moved, which moves the `In:` line of every
+    /// document below it.
     pub fn index_keys_since(&self, since: Option<(&str, Option<&str>)>) -> Result<IndexKeys> {
-        let pin = self
-            .pin()
-            .context("the keyword pass reads a pinned reader")?
-            .clone();
-        let from = match since {
-            Some((commit, tree)) => self
-                .resolve_commit(commit, tree)?
-                // Neither is there: the diff below fails on it and says so.
-                .or_else(|| Some(commit.to_string())),
-            None => None,
+        let named = match self.changes_since(since)? {
+            Changes::Since(changed) if !changed.relocates() => changed.documents_touched(),
+            _ => {
+                return Ok(IndexKeys {
+                    named: None,
+                    keys: self.index_keys()?,
+                })
+            }
         };
-        let scan = blocking(datalib_etl::doltlite_raw::scan_render_units(
-            &self.pool,
-            from.as_deref(),
-            &pin,
-            &SEARCH_DIFF,
-        ))?;
-        let Some(named) = scan.render else {
-            return Ok(IndexKeys {
-                named: None,
-                keys: self.index_keys()?,
-            });
-        };
-        let uuids: Vec<String> = named.iter().cloned().collect();
         let rows = blocking(async {
             sql!(
                 "etl.render.store.list_documents_rows_in_set",
@@ -2075,13 +2020,13 @@ impl IndexedMarkdownStore {
                 )
             )
             .query_as()
-            .bind(serde_json::to_string(&uuids)?)
+            .bind(serde_json::to_string(&named)?)
             .fetch_all(&self.pool)
             .await
             .context("read documents")
         })?;
         Ok(IndexKeys {
-            named: Some(named),
+            named: Some(named.into_iter().collect()),
             keys: self.keys_of(rows)?,
         })
     }
@@ -2885,60 +2830,13 @@ impl IndexedMarkdownStore {
         self.documents_matching(None, pin)
     }
 
-    pub fn changed_since(
-        &self,
-        cursor: Option<&str>,
-        pin: &datalib_etl::pin::Pin,
-    ) -> Result<datalib_etl::doltlite_raw::DiffScan> {
-        blocking(datalib_etl::doltlite_raw::scan_render_units(
-            &self.pool,
-            cursor,
-            pin,
-            &datalib_etl::doltlite_raw::DiffScanSpec {
-                // Nothing in a render store fans out to "re-index
-                // everything": every row already names the document it
-                // belongs to. The providers need this for tables like
-                // `users` / `channels`, whose rename shows up inside
-                // every rendered doc; by the time rows reach here that
-                // fan-out has already happened, on the render side.
-                fanout_query: None,
-                render_unit_query: "
-                    SELECT DISTINCT document_uuid FROM (
-                        SELECT coalesce(to_document_uuid, from_document_uuid,
-                                        to_uuid, from_uuid) AS document_uuid
-                          FROM dolt_diff_datalib_nodes
-                         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                        UNION
-                        SELECT coalesce(to_src_document_uuid, from_src_document_uuid)
-                                 AS document_uuid
-                          FROM dolt_diff_edges
-                         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                        UNION
-                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
-                          FROM dolt_diff_contact_records
-                         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                        UNION
-                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
-                          FROM dolt_diff_node_filings
-                         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                        UNION
-                        SELECT coalesce(to_uuid, from_uuid) AS document_uuid
-                          FROM dolt_diff_node_renders
-                         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    )
-                    WHERE document_uuid IS NOT NULL
-                ",
-            },
-        ))
-    }
-
     /// [`documents`](Self::documents), restricted to `only` when it is
     /// `Some`. An id in `only` with no document behind it is simply
     /// absent from the result — that is how a *deletion* reaches the
     /// caller, which compares what it asked for against what it got.
     ///
     /// Reads at `pin`, which must be the commit the caller's
-    /// [`changed_since`](Self::changed_since) scanned to — otherwise the
+    /// [`changes_since`](Self::changes_since) diffed to — otherwise the
     /// changed set and the rows behind it describe different commits. This
     /// is the read side of the store; the write side above deliberately does
     /// not go through the pinned views, since a render step writing its own
@@ -3135,21 +3033,6 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// The problems whose `problem_nodes` row is not what it was at `from`.
-    pub(crate) fn problem_nodes_changed(
-        &self,
-        from: &str,
-        pin: &datalib_etl::pin::Pin,
-    ) -> Result<Vec<String>> {
-        let changed = blocking(datalib_etl::doltlite_raw::changed_keys(
-            &self.pool,
-            "problem_nodes",
-            from,
-            pin.commit(),
-        ))?;
-        Ok(changed.into_iter().map(|c| c.key).collect())
-    }
-
     /// Counts by severity of the problems this step found, over the whole
     /// store: what the step reports at its end. Not the download's, which
     /// name its own step.
@@ -3330,6 +3213,10 @@ impl IndexedMarkdownStore {
         blocking(self.pool.close());
     }
 }
+
+#[path = "indexed_markdown_changes.rs"]
+mod changes;
+pub use changes::{Changed, Changes, NodeChange};
 
 #[cfg(test)]
 #[path = "indexed_markdown_cost_tests.rs"]
