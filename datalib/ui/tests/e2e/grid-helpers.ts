@@ -137,7 +137,12 @@ export type GridApi = {
 export async function untilGridLoaded(page: Page) {
   await expect
     .poll(
-      () => page.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.busy()),
+      // No grid counts as loading: between two views of a search, the
+      // one card is gone before the other has made its grid.
+      () =>
+        page.evaluate(
+          () => (window as unknown as { __fwGridApi?: GridApi }).__fwGridApi?.busy() ?? true,
+        ),
       {
         message: "the grid never finished loading",
       },

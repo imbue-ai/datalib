@@ -20,7 +20,6 @@ import {
   searchHeader,
   shownCards,
   shownTabName,
-  lastPane,
   TABLE_ROWS,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -216,7 +215,7 @@ test("a Browse opens on the list, and a click shows the document", async ({ page
     .locator(".sc-result")
     .first();
   await first.click();
-  await expect(lastPane(page).locator(".chat-preview").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".br-panes .chat-preview").first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("a different type gets a different column set", async ({ page }) => {
