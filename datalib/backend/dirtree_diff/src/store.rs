@@ -14,7 +14,7 @@ use datalib_sql::{sql, sql_id, Sql};
 
 /// A scan somebody else wrote: read-only, never created, one connection.
 /// The only way this tool touches a store it did not make.
-pub async fn open_reader(path: &Path) -> Result<SqlitePool> {
+pub async fn open_reader_on_main(path: &Path) -> Result<SqlitePool> {
     datalib_pin::open_reader_on_main(path)
         .await
         .with_context(|| format!("open {} read-only", path.display()))
@@ -22,7 +22,7 @@ pub async fn open_reader(path: &Path) -> Result<SqlitePool> {
 
 /// A store this process made for itself — the unification scratch in
 /// its own tempdir — and nothing that belongs to anyone else: those are
-/// opened by [`open_reader`], which cannot write them.
+/// opened by [`open_reader_on_main`], which cannot write them.
 pub async fn open_scratch(path: &Path) -> Result<SqlitePool> {
     let opts = datalib_sqlite_open::file(path).create_if_missing(true);
     SqlitePoolOptions::new()
