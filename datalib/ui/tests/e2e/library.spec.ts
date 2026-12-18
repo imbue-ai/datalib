@@ -27,7 +27,7 @@ const nodeRows = (page: Page) => firstPane(page).locator(".sc-result");
 /// Shows what is under a row, by its chevron: a click on its name opens it.
 const unfold = (page: Page, text: string) => setTreeOpen(treeRow(page, text), true);
 const docTitle = (page: Page) => lastPane(page).locator(".doc-bar-title");
-const chipMenu = (page: Page) => page.locator(".chip-menu");
+const chipMenu = (page: Page) => page.locator(".chip-menu:not(.chip-submenu)");
 /// A row by its level and its whole name, for a name two levels share.
 const rowAt = (page: Page, level: number, name: string) =>
   page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);

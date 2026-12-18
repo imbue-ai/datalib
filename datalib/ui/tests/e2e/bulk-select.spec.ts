@@ -2,7 +2,7 @@
 // for both, and labelled, rated or dragged onto a label together.
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import {
-  SEARCH_MENU,
+  TOP_MENU,
   contextMenuRowByUuid,
   actOnRowByUuid,
   searchMenuItem,
@@ -143,7 +143,7 @@ test("a right-click in the List labels every result selected, and ⌘Z takes it 
   expect(picked).toHaveLength(3);
 
   await results(page).nth(1).click({ button: "right" });
-  await expect(page.locator(SEARCH_MENU)).toBeVisible();
+  await expect(page.locator(TOP_MENU)).toBeVisible();
   // By the keyboard, as a desktop menu goes: L, →, N, Enter.
   await page.keyboard.press("l");
   await page.keyboard.press("ArrowRight");
