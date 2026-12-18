@@ -408,8 +408,9 @@ pub fn render_note(
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(1))
-        .created_at(created)
+        .created_at(created.clone())
         .modified_at(note.modified_at.clone())
+        .touched_at(created)
         .words(words(&said).text)
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
@@ -860,8 +861,9 @@ mod tests {
 
     /// A date in the note's properties is when the note was created, by
     /// `created`, else `date`, else `published`, even one after the file's
-    /// mtime, which is its copy's; the mtime stays when it was modified,
-    /// and the note's id does not move with either.
+    /// mtime, which is its copy's, and it is what the note sorts by; the
+    /// mtime stays when it was modified, and the note's id does not move
+    /// with either.
     #[test]
     fn a_date_in_the_properties_is_when_the_note_was_created() {
         let undated = render_note(
@@ -899,6 +901,7 @@ mod tests {
             let row = &log.rows[0];
             assert_eq!(row.created_at.as_deref(), Some(created), "{properties}");
             assert_eq!(row.modified_at.as_deref(), Some("2364-04-13T15:45:00Z"));
+            assert_eq!(row.touched_at.as_deref(), Some(created), "{properties}");
             assert_eq!(log.document_uuid, undated.document_uuid);
             assert!(log.problems.is_empty(), "{:?}", log.problems);
             let front = log.front.draw();

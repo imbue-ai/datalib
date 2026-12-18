@@ -54,8 +54,10 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   is a problem on the note's node naming the key and the value
   (`Reason::CoercionFailed`, a warning), and the note has no
   `created_at`; a later key is not read in its place. `modified_at` is
-  the file's mtime, whatever the properties say. Neither is in the
-  note's id.
+  the file's mtime, whatever the properties say. `touched_at`, what a
+  search shows and sorts by, is the properties' date where there is
+  one, else the mtime: a note is filed by when it was written, as a
+  heading by its `date::` (below). Neither date is in the note's id.
 - **The body** goes in as its author wrote it, HTML included, its links
   pointed at what they name (below), cut into sections: the text before
   the first heading, then one section from each heading to the next

@@ -63,9 +63,10 @@ created: 1811-11-27
 ---
 ```
 
-That is the note's creation date; when the file was last changed stays
-its modification date, which is still the one a search shows and sorts
-the note by. The value is a day or a day and a time, as
+That is the note's creation date, and the one a search shows and sorts
+the note by, as a heading's `date::` is for the heading; when the file
+was last changed stays its modification date, which a note with none of
+these keys is shown and sorted by. The value is a day or a day and a time, as
 `date::` takes one above; a day alone is read as its first moment, and
 a time with no offset as one on an unknown clock. Quotes around it are
 allowed. When a note has more than one of the keys, `created:` counts,
