@@ -22,7 +22,8 @@ fails when the page links to a file in this repo that is gone.
   stacks in `style.css` are the fallbacks that page names. Studio's page has
   no dark theme; this one does, and follows the visitor's system setting.
 - **No scripts, and nothing loaded from another site.** The page says so in
-  its footer, and its `Content-Security-Policy` holds it to that.
+  its footer, and its `Content-Security-Policy` holds it to that. So does
+  the demo's page, `try/`.
 - **Every claim has a source.** A statement about an outage links to the
   provider's own report, and says no more about the cause than it does.
   Microsoft 365's reports need an admin's sign-in, so that one links to
@@ -31,6 +32,18 @@ fails when the page links to a file in this repo that is gone.
 - **The New Year's parts are marked** with a `New year 2027` comment: the
   strip at the top and the checklist under "Get it". Delete both once
   January is over.
+
+## The demo's page, `try/`
+
+`try/index.html` is where a person starts the demo: the *Pride and
+Prejudice* library served read-only
+([`read_only_library.md`](../docs/dev/plans/read_only_library.md)). It
+counts no visits. While the page still links to `DEMO_URL` the build
+checks it but leaves it out; put the demo's address there once it is
+served, and the next merge to `main` publishes it.
+
+The main page does not link to `try/` until the demo is served. The demo
+itself, the app, runs no tracking.
 
 ## The pictures of the app
 
