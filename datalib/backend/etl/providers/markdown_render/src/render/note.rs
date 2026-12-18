@@ -271,10 +271,9 @@ pub fn property<'p>(properties: &'p str, key: &str) -> Option<&'p str> {
 const CREATED_KEYS: [&str; 3] = ["created", "date", "published"];
 
 /// When a note's properties say it was created, as a row stores a stamp
-/// ([`markers::stamp`]). `Err` names the key and what it says when that is
-/// no date, or a date after the file was last modified, since a document
-/// is created no later than it is modified.
-fn created_in(properties: &str, modified_at: Option<&str>) -> Result<Option<String>, Box<Problem>> {
+/// ([`markers::stamp`]), whatever the file's mtime says: that is the
+/// copy's. `Err` names the key and what it says when that is no date.
+fn created_in(properties: &str) -> Result<Option<String>, Box<Problem>> {
     let Some((key, written)) = CREATED_KEYS
         .iter()
         .find_map(|key| Some((*key, property(properties, key)?)))
@@ -282,20 +281,11 @@ fn created_in(properties: &str, modified_at: Option<&str>) -> Result<Option<Stri
         return Ok(None);
     };
     let stamp = markers::stamp(written);
-    let Some(at) = datalib_time::record_stamp_ms(&stamp) else {
+    if datalib_time::validate_iso_offset(&stamp).is_err() {
         return Err(Box::new(Problem::field(
             key,
             Reason::CoercionFailed,
             written,
-        )));
-    };
-    let later_than =
-        |modified: &&str| datalib_time::record_stamp_ms(modified).is_some_and(|m| at > m);
-    if let Some(modified) = modified_at.filter(later_than) {
-        return Err(Box::new(Problem::explained(
-            Reason::CoercionFailed,
-            Some(key.to_string()),
-            &format!("`{key}: {written}` is after the file was last modified, {modified}"),
         )));
     }
     Ok(Some(stamp))
@@ -329,7 +319,7 @@ pub fn render_note(
     let (properties, body) = split_properties(&note.text);
     let mut problems: Vec<ProblemRow> = Vec::new();
     let created = properties
-        .map_or(Ok(None), |p| created_in(p, note.modified_at.as_deref()))
+        .map_or(Ok(None), created_in)
         .unwrap_or_else(|problem| {
             // Scoped by the document, which is what the render store clears
             // a document's problems and files them as nodes by.
@@ -870,8 +860,9 @@ mod tests {
     }
 
     /// A date in the note's properties is when the note was created, by
-    /// `created`, else `date`, else `published`; the file's mtime stays
-    /// when it was modified, and the note's id does not move with either.
+    /// `created`, else `date`, else `published`, even one after the file's
+    /// mtime, which is its copy's; the mtime stays when it was modified,
+    /// and the note's id does not move with either.
     #[test]
     fn a_date_in_the_properties_is_when_the_note_was_created() {
         let undated = render_note(
@@ -898,6 +889,7 @@ mod tests {
             ),
             ("date:\npublished: 2364-04-12", "2364-04-12T00:00:00Z"),
             ("date: 2364-04-13T15:45:00Z", "2364-04-13T15:45:00Z"),
+            ("created: 2364-05-01", "2364-05-01T00:00:00Z"),
         ] {
             let log = render_note(
                 "notes",
@@ -918,10 +910,9 @@ mod tests {
         }
     }
 
-    /// A date in the properties that is no date, or is after the file was
-    /// last modified, is a problem naming the key and what it says, and
-    /// the note renders with no `created_at`; a later key is not read in
-    /// its place.
+    /// A date in the properties that is no date is a problem naming the
+    /// key and what it says, and the note renders with no `created_at`; a
+    /// later key is not read in its place.
     #[test]
     fn a_date_in_the_properties_that_is_no_date_is_a_problem() {
         for (properties, key, said) in [
@@ -930,11 +921,7 @@ mod tests {
                 "created",
                 "stardate 41153.7",
             ),
-            (
-                "date: 2364-04-13T16:00",
-                "date",
-                "`date: 2364-04-13T16:00` is after the file was last modified, 2364-04-13T15:45:00Z",
-            ),
+            ("date: 2364-13-01", "date", "2364-13-01"),
         ] {
             let log = render_note(
                 "notes",

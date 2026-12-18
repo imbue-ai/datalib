@@ -216,20 +216,13 @@ async fn a_scan_stores_each_note_under_its_path() {
     let page = log.markdown();
     assert!(page.contains("source_path: \"Captain's log.md\""), "{page}");
     assert!(page.contains("```yaml\ntags: [log, enterprise]"), "{page}");
-    // Its properties say `created: 2364-04-13`, after its file was copied
-    // here: a document is created no later than it is modified.
-    assert_eq!(log.rows[0].created_at, None);
-    let created: Vec<_> = log
-        .problems
-        .iter()
-        .filter(|p| p.field.as_deref() == Some("created"))
-        .map(|p| p.sample.as_str())
-        .collect();
-    assert!(
-        created.len() == 1 && created[0].starts_with("`created: 2364-04-13` is after"),
-        "{:?}",
-        log.problems
+    // Its properties say `created: 2364-04-13`, centuries after the file
+    // was copied here, and that is its date: the mtime is the copy's.
+    assert_eq!(
+        log.rows[0].created_at.as_deref(),
+        Some("2364-04-13T00:00:00Z")
     );
+    assert!(log.problems.is_empty(), "{:?}", log.problems);
     assert!(
         page.contains("Our destination is planet [[Deneb IV]]"),
         "{page}"

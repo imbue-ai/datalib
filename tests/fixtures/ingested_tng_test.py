@@ -416,25 +416,6 @@ NOTE_NOT_UTF8 = (
     "||text|coercion_failed"
     "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
-# The Captain's log says `created: 2364-04-13`, and the notes folder's
-# files are last modified at `run_sync_pipeline.VAULT_MTIME`, in 1980. A
-# note is created no later than it is modified, so the note at each of its
-# two paths has no `created_at`, and a problem saying why.
-NOTE_CREATED_AFTER_MODIFIED = [
-    f"{problem}|warning|render|markdown|{note}|{note}|created|coercion_failed"
-    "|`created: 2364-04-13` is after the file was last modified, "
-    "1980-01-01T00:00:00Z"
-    for problem, note in [
-        (
-            "baf184c7-3514-55bf-8671-cef8441d6677",
-            "00000000-0000-83f0-84ba-2866ffc5ea2b",
-        ),
-        (
-            "72a0a208-2e14-57ac-a0d6-a4d54071b691",
-            "00000000-0000-8070-a9de-01e39618f484",
-        ),
-    ]
-]
 # Riker's away-team deck shows two images linked from a host that is not
 # Google's: the download leaves them out by its `google_hosts_only` rule,
 # one row for the two, and the deck lacks both.
@@ -526,7 +507,7 @@ EXPECTED_PROBLEMS = {
     ),
     "google-drive": sorted([DRIVE_IMAGES_LEFT_OUT, *DRIVE_IMAGES_MISSING]),
     "tng_calendar": sorted(CALENDAR_COPIES_DIFFER),
-    "tng_notes": sorted([NOTE_NOT_UTF8, *NOTE_CREATED_AFTER_MODIFIED]),
+    "tng_notes": [NOTE_NOT_UTF8],
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
     "whatsapp": [
         WHATSAPP_PHOTO_NOT_IN_BACKUP,
@@ -2638,13 +2619,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "these providers hand documents without front matter or sections",
         )
         # A document row was created no later than it was modified, on
-        # every provider.
+        # every provider but a Markdown note, whose `created_at` is its
+        # properties' and whose `modified_at` is its file's mtime, the copy's.
         self.assertEqual(
             self._query(
                 self._index_db,
                 "SELECT g.provider, g.kind, g.created_at, g.modified_at "
                 "FROM datalib_nodes g "
-                "WHERE g.is_document = 1 AND g.created_at_utc > g.modified_at_utc;",
+                "WHERE g.is_document = 1 AND g.created_at_utc > g.modified_at_utc "
+                "AND NOT (g.provider = 'markdown' AND g.kind = 'Note');",
             ),
             [],
             "a document row's stamps are ordered",

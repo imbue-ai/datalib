@@ -69,11 +69,11 @@ the note by. The value is a day or a day and a time, as
 `date::` takes one above; a day alone is read as its first moment, and
 a time with no offset as one on an unknown clock. Quotes around it are
 allowed. When a note has more than one of the keys, `created:` counts,
-else `date:`, else `published:`, whatever the others say. A value that
-is no date, or a date after the file was last changed (a vault copied
-with its files' times reset, or a post dated ahead), leaves the note
-with no creation date and is reported as a problem on the note, naming
-the key. A note with none of the keys has
+else `date:`, else `published:`, whatever the others say. The date is
+kept even when the file says it was last changed earlier, as a vault
+unzipped or copied from another machine often does: the file's time is
+the copy's. A value that is no date leaves the note with no creation
+date and is reported as a problem on the note, naming the key. A note with none of the keys has
 no creation date.
 
 ### Ids that keep a link working

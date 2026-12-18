@@ -45,9 +45,11 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   `published` is when it was made public, which is no earlier. The date
   is kept as written, made RFC 3339 as a heading's `date::` is (below):
   a day alone is its first moment, and a time with no offset is on an
-  unknown clock, `Z`. A value that is no date, or a date after the
-  file's mtime (a document is created no later than it is modified), is
-  a problem on the note's node naming the key and the value
+  unknown clock, `Z`. It is kept whatever the file's mtime says, even
+  when that is earlier: an mtime is the copy's (a vault unzipped, synced
+  or copied keeps the author's date, not the file's), so a note's
+  `created_at` may be after its `modified_at`. A value that is no date
+  is a problem on the note's node naming the key and the value
   (`Reason::CoercionFailed`, `Outcome::Nulled`), and the note has no
   `created_at`; a later key is not read in its place. `modified_at` is
   the file's mtime, whatever the properties say. Neither is in the
