@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import {
   GRID,
-  SEARCH_MENU,
+  TOP_MENU,
   cardOf,
   searchMenuItem,
   stubClipboard,
@@ -56,7 +56,7 @@ test("right-click on the chip offers its copies, and a double-click opens the pe
   await stubClipboard(page);
 
   await chip.click({ button: "right" });
-  await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(TOP_MENU)).toBeVisible({ timeout: 5_000 });
   await searchMenuItem(page, `Copy ${value}`).click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))
@@ -90,7 +90,7 @@ test("a row's Source is a group chip that resolves, copies its id and opens its 
 
   await stubClipboard(page);
   await chip.click({ button: "right" });
-  await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(TOP_MENU)).toBeVisible({ timeout: 5_000 });
   await searchMenuItem(page, "Copy slack").click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))

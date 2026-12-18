@@ -14,7 +14,7 @@ expression: dump
     {
       "key": "schema_version",
       "tz_offset": "[redacted]",
-      "value": "3",
+      "value": "4",
       "written_at_utc": "[redacted]"
     },
     {
@@ -195,6 +195,114 @@ expression: dump
     },
     {
       "agent": null,
+      "annotation_uuid": "[filing in [label Bookmarks › Away missions] on datalib:node/00000000-0000-8395-83d6-5ff519acb829]",
+      "confidence": null,
+      "decided_at_utc": "[redacted]",
+      "decided_how": "manual",
+      "edited_at_utc": null,
+      "kind": "filing",
+      "label_uuid": "[label Bookmarks › Away missions]",
+      "reason": null,
+      "reviewed_at_utc": "[redacted]",
+      "run": null,
+      "shown_as": "Missions",
+      "target": "datalib:node/00000000-0000-8395-83d6-5ff519acb829",
+      "text": null,
+      "tz_offset": "[redacted]",
+      "value": 1
+    },
+    {
+      "agent": null,
+      "annotation_uuid": "[filing in [label Bookmarks › Away missions] on datalib:node/00000000-0000-89b2-ad8c-7e69c40674a6]",
+      "confidence": null,
+      "decided_at_utc": "[redacted]",
+      "decided_how": "manual",
+      "edited_at_utc": null,
+      "kind": "filing",
+      "label_uuid": "[label Bookmarks › Away missions]",
+      "reason": null,
+      "reviewed_at_utc": "[redacted]",
+      "run": null,
+      "shown_as": "tng_email",
+      "target": "datalib:node/00000000-0000-89b2-ad8c-7e69c40674a6",
+      "text": null,
+      "tz_offset": "[redacted]",
+      "value": 1
+    },
+    {
+      "agent": null,
+      "annotation_uuid": "[filing in [label Bookmarks › Away missions] on datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914]",
+      "confidence": null,
+      "decided_at_utc": "[redacted]",
+      "decided_how": "manual",
+      "edited_at_utc": null,
+      "kind": "filing",
+      "label_uuid": "[label Bookmarks › Away missions]",
+      "reason": null,
+      "reviewed_at_utc": "[redacted]",
+      "run": null,
+      "shown_as": "bridge",
+      "target": "datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914",
+      "text": null,
+      "tz_offset": "[redacted]",
+      "value": 1
+    },
+    {
+      "agent": null,
+      "annotation_uuid": "[filing in [label Bookmarks › Away missions] on datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a]",
+      "confidence": null,
+      "decided_at_utc": "[redacted]",
+      "decided_how": "manual",
+      "edited_at_utc": null,
+      "kind": "filing",
+      "label_uuid": "[label Bookmarks › Away missions]",
+      "reason": null,
+      "reviewed_at_utc": "[redacted]",
+      "run": null,
+      "shown_as": "Bridge Operations Handbook",
+      "target": "datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a",
+      "text": null,
+      "tz_offset": "[redacted]",
+      "value": 1
+    },
+    {
+      "agent": null,
+      "annotation_uuid": "[filing in [label Bookmarks] on datalib:applet/datalib_contacts]",
+      "confidence": null,
+      "decided_at_utc": "[redacted]",
+      "decided_how": "manual",
+      "edited_at_utc": null,
+      "kind": "filing",
+      "label_uuid": "[label Bookmarks]",
+      "reason": null,
+      "reviewed_at_utc": "[redacted]",
+      "run": null,
+      "shown_as": "Contacts",
+      "target": "datalib:applet/datalib_contacts",
+      "text": null,
+      "tz_offset": "[redacted]",
+      "value": 1
+    },
+    {
+      "agent": null,
+      "annotation_uuid": "[filing in [label Bookmarks] on datalib:node/00000000-0000-81e6-aaab-37bb9584a20e]",
+      "confidence": null,
+      "decided_at_utc": "[redacted]",
+      "decided_how": "manual",
+      "edited_at_utc": null,
+      "kind": "filing",
+      "label_uuid": "[label Bookmarks]",
+      "reason": null,
+      "reviewed_at_utc": "[redacted]",
+      "run": null,
+      "shown_as": "ten-forward",
+      "target": "datalib:node/00000000-0000-81e6-aaab-37bb9584a20e",
+      "text": null,
+      "tz_offset": "[redacted]",
+      "value": 1
+    },
+    {
+      "agent": null,
       "annotation_uuid": "[filing in [label Bookmarks] on datalib:node/00000000-0000-8ce7-94d1-18948b029452]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
@@ -243,6 +351,24 @@ expression: dump
       "run": null,
       "shown_as": null,
       "target": "datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a",
+      "text": null,
+      "tz_offset": "[redacted]",
+      "value": 1
+    },
+    {
+      "agent": null,
+      "annotation_uuid": "[filing in [label Bookmarks] on datalib:node/[label Senior staff (Datalib)]]",
+      "confidence": null,
+      "decided_at_utc": "[redacted]",
+      "decided_how": "manual",
+      "edited_at_utc": null,
+      "kind": "filing",
+      "label_uuid": "[label Bookmarks]",
+      "reason": null,
+      "reviewed_at_utc": "[redacted]",
+      "run": null,
+      "shown_as": "Senior staff (Datalib)",
+      "target": "datalib:node/[label Senior staff (Datalib)]",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
@@ -629,10 +755,26 @@ expression: dump
   "labels": [
     {
       "created_at_utc": "[redacted]",
+      "label_uuid": "[label Bookmarks › Away missions › Senior staff folder]",
+      "name": "Senior staff folder",
+      "parent_uuid": "[label Bookmarks › Away missions]",
+      "role": null,
+      "tz_offset": "[redacted]"
+    },
+    {
+      "created_at_utc": "[redacted]",
+      "label_uuid": "[label Bookmarks › Away missions]",
+      "name": "Away missions",
+      "parent_uuid": "[label Bookmarks]",
+      "role": null,
+      "tz_offset": "[redacted]"
+    },
+    {
+      "created_at_utc": "[redacted]",
       "label_uuid": "[label Bookmarks]",
       "name": "Bookmarks",
       "parent_uuid": null,
-      "role": null,
+      "role": "bookmarks",
       "tz_offset": "[redacted]"
     },
     {
@@ -688,9 +830,9 @@ expression: dump
     {
       "commit_hash": null,
       "done_at_utc": "[redacted]",
-      "rows": 1,
+      "rows": 0,
       "tz_offset": "[redacted]",
-      "what": "make the label Bookmarks"
+      "what": "copy the bookmarks store"
     }
   ]
 }

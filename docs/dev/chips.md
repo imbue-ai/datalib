@@ -305,10 +305,9 @@ Library: the nodes `GET /library/path` answers for the view's
 
 **The Library card and the breadcrumbs** draw each node through
 `nodeChip.ts::treeChipCell`: a group or a step as its own chip, any other
-node as a node's, a link under *Bookmarks* as the chip of what it names with ↪
-after it, or greyed words once that is gone. A chip there takes a
+node as a node's. A chip there takes a
 chip's double-click and right-click. What only the Library makes (an
-area, an applet, a folder, a label) is words, and in the breadcrumbs a
+area, an applet, a label) is words, and in the breadcrumbs a
 click on one goes to it. The tree is inside `<vs-tree>`'s shadow root,
 so its chips go in through the tree's `renderLabel` and `extraCss`, and
 `ChipMenu` listens for Escape on the window in the capture phase, since
@@ -387,7 +386,7 @@ people's chips (`nodeChip.ts::decoratePageTitle`).
   its node card led by the page, any other node of a source's tree as its
   node card (`nodeView`, a search of it and everything under it), and
   a group or a step as its card. A node only the Library makes (a
-  folder of *Bookmarks*, a person's label) is shown where it lives, and a
+  person's label) is shown where it lives, and a
   name this library has no node for opens nothing and says so. The
   router opens a `datalib:` name's address the same way. In a
   search's table the chip of the row's own document opens beside the

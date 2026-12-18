@@ -5,8 +5,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import CardControls from "@/components/CardControls.vue";
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
-import { fetchLibraryChildren, healthSnapshot, makeHomeLink, removeHomeEntry } from "@/api";
-import { HOME, treeChip, treeNameOf, treeNode, type TreeChip } from "@/cards/library";
+import { healthSnapshot } from "@/api";
+import { treeChip, treeNameOf, treeNode, type TreeChip } from "@/cards/library";
+import { about, AnnotationsError, file, NO_APP } from "@/cards/annotations";
 import {
   chipElAt,
   chipMenuOf,
@@ -29,7 +30,7 @@ import { pushToast } from "@/toasts";
 import type { CardCtx } from "@/cards/types";
 import type { MenuItem } from "@/grid/menu";
 import { crumbPane, readAddress, trailOf, type Crumb } from "@/views/browser";
-import { bookmarkLink } from "@/views/bookmarks";
+import { isBookmarked } from "@/views/bookmarks";
 import { forgetNodes, whereIs, type Where } from "@/views/whereIs";
 
 const props = defineProps<{
@@ -126,7 +127,7 @@ function openCrumb(c: Crumb) {
 }
 
 /// A crumb the tree draws as a chip is that chip. One the tree draws as
-/// words (an area, an applet, a folder of Bookmarks) stays a button.
+/// words (an area, an applet) stays a button.
 function crumbChip(c: Crumb): TreeChip | null {
   return c.child ? treeChip(treeNode(c.child)) : null;
 }
@@ -218,24 +219,39 @@ async function goTo(text: string) {
   if (source) emit("open", source);
 }
 
-// ---- ☆: a link directly under Bookmarks to the node ----
+// ---- ☆: the node filed under the bookmarks label ----
 
 const name = computed(() => (settled.value ? where.value.name : null));
-/// The link in Bookmarks to a name, which ★ removes, as last read.
-const bookmarkRead = ref<{ name: string; link: string | null } | null>(null);
-/// Null until the read for what is shown now lands, so ☆ never acts on the
-/// link of what was shown before.
+/// Whether a name is filed under the bookmarks label, as last read.
+const bookmarkRead = ref<{ name: string; kept: boolean } | null>(null);
+/// Null until the read for what is shown now lands, so ☆ never acts on
+/// what was shown before; and on a library that does not run the
+/// Annotations app, which keeps the bookmarks.
 const bookmark = computed(() =>
   bookmarkRead.value && bookmarkRead.value.name === name.value ? bookmarkRead.value : null,
 );
+/// The library runs no Annotations app, so there is nowhere to keep one.
+const noBookmarks = ref(false);
+const starTitle = computed(() => {
+  if (noBookmarks.value) return NO_APP;
+  return bookmark.value?.kept ? "Remove from Bookmarks" : "Add to Bookmarks";
+});
 let reads = 0;
 
 async function readBookmark() {
   const run = ++reads;
   const of = name.value;
   if (!of) return;
-  const link = bookmarkLink(await fetchLibraryChildren(HOME), of);
-  if (run === reads) bookmarkRead.value = { name: of, link };
+  let kept: boolean;
+  try {
+    kept = isBookmarked((await about([of]))[of] ?? []);
+  } catch (e) {
+    if (!(e instanceof AnnotationsError && e.absent)) throw e;
+    noBookmarks.value = true;
+    return;
+  }
+  noBookmarks.value = false;
+  if (run === reads) bookmarkRead.value = { name: of, kept };
 }
 watch(name, () => void readBookmark(), { immediate: true });
 onBeforeUnmount(
@@ -251,11 +267,8 @@ async function toggleBookmark() {
   const known = bookmark.value;
   if (!known) return;
   try {
-    if (known.link) {
-      await removeHomeEntry(known.link);
-    } else {
-      await makeHomeLink(null, known.name, trail.value.at(-1)?.label ?? props.title);
-    }
+    const called = trail.value.at(-1)?.label ?? props.title;
+    await file([known.name], { role: "bookmarks" }, known.kept ? null : true, called);
   } catch (e) {
     pushToast(`Could not change your bookmarks: ${(e as Error).message}`);
   }
@@ -308,11 +321,11 @@ async function toggleBookmark() {
       v-if="name"
       class="ph-icon"
       :disabled="!bookmark"
-      :title="bookmark?.link ? 'Remove from Bookmarks' : 'Add to Bookmarks'"
-      :aria-label="bookmark?.link ? 'Remove from Bookmarks' : 'Add to Bookmarks'"
+      :title="starTitle"
+      :aria-label="starTitle"
       @click="toggleBookmark"
     >
-      {{ bookmark?.link ? "★" : "☆" }}
+      {{ bookmark?.kept ? "★" : "☆" }}
     </button>
     <button
       v-if="!alone"

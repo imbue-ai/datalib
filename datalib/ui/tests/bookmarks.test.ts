@@ -1,25 +1,36 @@
 import { describe, expect, it } from "vitest";
-import type { LibraryChild } from "@/api";
-import { bookmarkLink } from "@/views/bookmarks";
+import type { Annotation } from "@/cards/annotations";
+import { isBookmarked } from "@/views/bookmarks";
 
-const LINK = "4400edde-50bb-4c45-966a-499e074b1e73";
-const BRIDGE = "datalib:node/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10";
-const entry = (uuid: string, label: string, target?: string): LibraryChild => ({
-  name: `datalib:node/${uuid}`,
-  label,
-  has_children: false,
-  home: true,
-  ...(target ? { target } : {}),
+const filing = (over: Partial<Annotation>): Annotation => ({
+  annotation_uuid: "a",
+  name: "datalib:annotation/a",
+  kind: "filing",
+  target: "datalib:node/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10",
+  shown_as: "bridge",
+  label_uuid: "l",
+  label_role: "bookmarks",
+  value: 1,
+  text: null,
+  decided_how: "manual",
+  agent: null,
+  reason: null,
+  confidence: null,
+  run: null,
+  decided_at_utc: "2026-01-01T00:00:00+00:00",
+  reviewed_at_utc: "2026-01-01T00:00:00+00:00",
+  edited_at_utc: null,
+  awaiting: false,
+  ...over,
 });
 
-describe("a node's link under Bookmarks", () => {
-  it("★ is the link that names what is shown", () => {
-    expect(bookmarkLink([entry(LINK, "bridge", BRIDGE)], BRIDGE)).toBe(LINK);
-    expect(
-      bookmarkLink(
-        [entry(LINK, "bridge", BRIDGE)],
-        "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76",
-      ),
-    ).toBeNull();
+describe("★ on a pane", () => {
+  it("is a settled filing under the label with the role bookmarks", () => {
+    expect(isBookmarked([filing({})])).toBe(true);
+    expect(isBookmarked([])).toBe(false);
+    expect(isBookmarked([filing({ label_role: undefined })])).toBe(false);
+    expect(isBookmarked([filing({ label_role: "real" })])).toBe(false);
+    expect(isBookmarked([filing({ value: 0 })])).toBe(false);
+    expect(isBookmarked([filing({ awaiting: true })])).toBe(false);
   });
 });

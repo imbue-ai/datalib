@@ -9,6 +9,11 @@ expression: named.apply(&overlay)
       "slack",
       "tng_email"
     ],
+    "Bookmarks › Away missions": [
+      "notion",
+      "slack",
+      "tng_email"
+    ],
     "Captain's orders (Datalib)": [
       "tng_email"
     ],
@@ -48,6 +53,18 @@ expression: named.apply(&overlay)
       "tng_email",
       "whatsapp"
     ]
+  },
+  "bookmarks": {
+    "Bookmarks › Away missions: datalib:node/00000000-0000-8395-83d6-5ff519acb829": "tng_email Email Label Missions",
+    "Bookmarks › Away missions: datalib:node/00000000-0000-89b2-ad8c-7e69c40674a6": "the source tng_email",
+    "Bookmarks › Away missions: datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914": "slack Slack Channel bridge",
+    "Bookmarks › Away missions: datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a": "notion Notion Page Bridge Operations Handbook",
+    "Bookmarks: datalib:applet/datalib_contacts": "the applet datalib_contacts",
+    "Bookmarks: datalib:node/00000000-0000-81e6-aaab-37bb9584a20e": "slack Slack Channel ten-forward",
+    "Bookmarks: datalib:node/00000000-0000-86d5-851e-a6d36ec0864a": "notion Notion Comment Thread Make it so.",
+    "Bookmarks: datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76": "tng_email Email Thread Your bar tab",
+    "Bookmarks: datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914": "slack Slack Channel bridge",
+    "Bookmarks: datalib:node/[label Senior staff (Datalib)]": "the label Senior staff (Datalib)"
   },
   "contacts": {
     "Beverly Crusher": {
@@ -381,15 +398,6 @@ expression: named.apply(&overlay)
         "whatsapp"
       ]
     }
-  },
-  "home": {
-    "Bridge Operations Handbook": "notion Notion Page Bridge Operations Handbook",
-    "Contacts": "the applet datalib_contacts",
-    "Missions": "tng_email Email Label Missions",
-    "Senior staff (Datalib)": "the label Senior staff (Datalib)",
-    "bridge": "slack Slack Channel bridge",
-    "ten-forward": "slack Slack Channel ten-forward",
-    "tng_email": "the source tng_email"
   },
   "me": {
     "from:discord:170100000000000001": [

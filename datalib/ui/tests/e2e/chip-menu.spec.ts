@@ -61,7 +61,7 @@ test("right-click on a chip opens its menu, and the copies carry name and identi
   // click was. Without its stylesheet in the card's shadow root it still
   // counts as visible, as unstyled lines below the document.
   await chip.click({ button: "right" });
-  const menu = page.locator(".chip-menu");
+  const menu = page.locator(".chip-menu:not(.chip-submenu)");
   await expect(menu).toBeInViewport();
   const at = (await chip.boundingBox())!;
   const drawn = (await menu.boundingBox())!;

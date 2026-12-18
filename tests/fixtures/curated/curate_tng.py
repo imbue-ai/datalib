@@ -1,5 +1,5 @@
 """What makes the TNG corpus's `datalib_curated/`: Picard's contacts,
-annotations, mutes and *Home*, made through the applets' routes on the
+annotations, mutes and bookmarks, made through the applets' routes on the
 TNG root, as a person and an agent would make them. `make_curated.py`
 runs it for every build (`//tests/fixtures/curated:tng`), so the demo's
 curated stores are always this build's, made by this build's routes
@@ -248,10 +248,11 @@ def curate(a):
 
     mute(a)
 
-    # Home: a folder of links to places across sources, a folder in it with
-    # nothing in it yet, and a link straight under Home.
-    away = a.folder("Away missions")
-    a.folder("Senior staff folder", parent=away)
+    # Bookmarks: a label inside it filing places across sources, a label
+    # in that one with nothing filed yet, and a place filed straight under
+    # Bookmarks.
+    away = a.label("Away missions", parent=a.bookmarks())
+    a.label("Senior staff folder", parent=away)
     for path, name in [
         (("Data", "tng_email", "picard@enterprise.starfleet", "Missions"), "Missions"),
         (("Data", "slack", "USS Enterprise NCC-1701-D", "bridge"), "bridge"),
@@ -260,16 +261,16 @@ def curate(a):
             "Bridge Operations Handbook",
         ),
     ]:
-        a.link(a.place(*path), name, parent=away)
-    a.link(a.place("Manage", "Sources", "tng_email"), "tng_email", parent=away)
+        a.bookmark(a.place(*path), name, label=away)
+    a.bookmark(a.place("Manage", "Sources", "tng_email"), "tng_email", label=away)
     ten_forward = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "ten-forward")
-    a.link(ten_forward, "ten-forward")
-    # An applet and a label under Home: links the tree resolves outside the
-    # index, the applet from the config and the label from the Annotations
-    # store.
-    a.link("datalib:applet/datalib_contacts", "Contacts")
+    a.bookmark(ten_forward, "ten-forward")
+    # An applet and a label bookmarked: names the tree resolves outside
+    # the index, the applet from the config and the label from the
+    # Annotations store.
+    a.bookmark("datalib:applet/datalib_contacts", "Contacts")
     senior_label = a.place("Annotations", "Senior staff (Datalib)")
-    a.link(senior_label, "Senior staff (Datalib)")
+    a.bookmark(senior_label, "Senior staff (Datalib)")
 
 
 if __name__ == "__main__":

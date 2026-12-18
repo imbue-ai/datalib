@@ -336,12 +336,12 @@ works like a web browser:
   none, and Enter opens a `datalib:` name the way its link does
   (`router/cardOfName.ts`), or any other text as card source.
 - **Back and Forward** (⌘[ and ⌘]) are the tab's, left of the tabs.
-- **☆ keeps a node, not a view**: it adds a link to the node the pane
-  shows directly under *Bookmarks* in the tree (`views/bookmarks.ts`),
-  and ★ removes it. The tree shows, renames, moves and removes the
-  link as it does any other there, and the header reads *Bookmarks*
-  again on a `curated` live frame. A search has no node, so it has no
-  ☆.
+- **☆ keeps a node, not a view**: it files the node the pane shows
+  under the label with the role `bookmarks` in the Annotations app
+  (`views/bookmarks.ts`), and ★ takes the filing away. The header reads
+  what is said about the node again on a `curated` live frame. A search
+  has no node, so it has no ☆; and on a library that does not run the
+  Annotations app ☆ is off and its title says why.
 
 **The views of a node.** A node of the tree can be looked at in several
 ways, and the view tabs in a pane's header are all of them
@@ -519,8 +519,9 @@ What to keep when changing one:
   shown twice is two rows (`library.ts::treeNode`). A click, a
   double-click and Enter on a row all open its node; a double-click on
   a count in its chip opens what that counts instead
-  (`LibraryCard.ce.vue`). Its menu and drops change *Bookmarks* only
-  (`treeMenu`, `dropOn`). It reads *Bookmarks* again on a `curated` live
+  (`LibraryCard.ce.vue`). Its menu and drops change a person's labels
+  and what is filed under them, nothing else (`treeMenu`, `dropOn`). It
+  reads the labels again on a `curated` live
   frame and every open level on `index_changed` and `config_changed`,
   one read at a time, keeping what is open.
 - **A different section is a different card**: the grid opens a fresh
@@ -657,8 +658,8 @@ and the only ones that should know the grid's DOM or options:
   not SlickGrid's: `menuOnCells` turns a right-click into its entries. A
   right-click on a selected row is about every selected row; on any other
   it selects that one first.
-- `grid/dragRows.ts` — dragging a grid's selected rows onto a label or a
-  folder of Home. What a drag carries is `cards/nodeDrag.ts`.
+- `grid/dragRows.ts` — dragging a grid's selected rows onto a label.
+  What a drag carries is `cards/nodeDrag.ts`.
 - `grid/copyRows.ts` — ⌘C (Ctrl+C) on a grid copies its selected rows
   as TSV, a header line first, in the columns shown; a text selection
   inside one selected row copies as the browser would. Each grid says

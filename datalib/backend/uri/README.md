@@ -17,7 +17,7 @@ The chips that draw a name in the app are in
 
 | Name | Names | Opens |
 | --- | --- | --- |
-| `datalib:node/<uuid>` | a node, by its uuid: one of a source's tree (a channel, a label, a folder, a page, a message or a heading in one); a folder or a link a person keeps under *Bookmarks* (`datalib/backend/home/README.md`); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`); a `[[groups]]` or `[[steps]]` entry of the config, minted from its id (`library::group_uuid`, `library::step_uuid`) | what its chip's double-click opens ([`chips.md` § "A node"](../../../docs/dev/chips.md#a-node)) |
+| `datalib:node/<uuid>` | a node, by its uuid: one of a source's tree (a channel, a label, a folder, a page, a message or a heading in one); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`); a `[[groups]]` or `[[steps]]` entry of the config, minted from its id (`library::group_uuid`, `library::step_uuid`) | what its chip's double-click opens ([`chips.md` § "A node"](../../../docs/dev/chips.md#a-node)) |
 | `datalib:photo/<uuid>` | a photo or video, by its node's uuid | its document card, whose body is drawn by whichever applet says it serves `photo` (`docs/dev/applets.md`) |
 | `datalib:applet/<id>` | an `[[applets]]` entry | its screen, where it has one |
 | `datalib:contact/<uuid>` | one of your contacts, by its id in the contacts store; one merged into another reaches the one it was merged into | the person's card |

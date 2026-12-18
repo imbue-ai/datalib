@@ -36,7 +36,6 @@ rust_binary(
         "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/step_protocol:datalib_step_protocol",
-        "//datalib/backend/home:datalib_home",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",

@@ -107,6 +107,9 @@ export async function groupByDragging(page: Page, colId: string) {
 export const searchGrid = (page: Page) => page.locator(".grid-box .slickgrid-container");
 /// The right-click menu, the same one on every grid, list, tree and chip.
 export const SEARCH_MENU = ".chip-menu";
+/// The menu a right-click opened, and not a submenu beside it: a row's
+/// menu opens its Label submenu when the pointer is over that entry.
+export const TOP_MENU = ".chip-menu:not(.chip-submenu)";
 /// One of its entries, by its text.
 export const searchMenuItem = (page: Page, name: string | RegExp) =>
   page.locator(`${SEARCH_MENU} .chip-menu-item`).filter({
@@ -328,7 +331,7 @@ export async function contextMenuRowByUuid(page: Page, uuid: string) {
   await actOnRowByUuid(page, uuid, (row) =>
     row.click({ button: "right", position: ROW_CLICK_POINT, timeout: 3_000 }),
   );
-  await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(TOP_MENU)).toBeVisible({ timeout: 5_000 });
 }
 
 // Replace `navigator.clipboard.writeText` with a recorder, so a copy

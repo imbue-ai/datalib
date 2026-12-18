@@ -29,8 +29,7 @@ fn names(labels: &[Label]) -> Vec<String> {
     labels.iter().map(|l| l.path.join(" › ")).collect()
 }
 
-/// The first open makes the label of each role and *Bookmarks*, once:
-/// removed, *Bookmarks* stays gone. Labels nest, keep their
+/// An open makes the label of each role. Labels nest, keep their
 /// names unique among siblings whatever the case, rename and move without
 /// changing their uuid, never go inside themselves, and a label with
 /// labels in it, or with a role, is not removed.
@@ -80,19 +79,221 @@ async fn labels_nest_and_keep_their_uuid() {
     let real = labels.iter().find(|l| l.role == Some(Role::Real)).unwrap();
     assert!(store.remove_label(&real.label_uuid).await.unwrap().is_err());
     store.move_label(&clients, None).await.unwrap().unwrap_err();
-    let bookmarks = labels.iter().find(|l| l.name == BOOKMARKS).unwrap();
-    store
-        .remove_label(&bookmarks.label_uuid)
-        .await
-        .unwrap()
-        .unwrap();
     store.close().await;
+}
+
+async fn write_bookmarks_store(
+    root: &Path,
+    entries: &[(&str, Option<&str>, &str, Option<String>)],
+) {
+    let pool = doltlite_raw::open_curated(
+        &datalib_home::store_path(root),
+        datalib_home::DDL,
+        StoreKind::Home,
+        datalib_home::LADDER,
+    )
+    .await
+    .unwrap();
+    for (uuid, parent, name, target) in entries {
+        datalib_sql::test_sql!(
+            "INSERT INTO entries (uuid, parent_uuid, name, target) VALUES (?, ?, ?, ?)"
+        )
+        .query()
+        .bind(uuid)
+        .bind(parent)
+        .bind(name)
+        .bind(target)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    doltlite_raw::commit_run(&pool, "bookmarks an older build kept")
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+/// The bookmarks store an older build kept is copied at the first open:
+/// a folder is a label inside *Bookmarks* with the folder's uuid, a link
+/// a filing of what it named under its folder's label. A second open
+/// copies nothing, so a filing a person removed stays removed.
+#[tokio::test]
+async fn the_bookmarks_store_becomes_labels_and_filings() {
+    const WORK: &str = "5a000000-0000-4000-8000-000000000001";
+    const CLIENTS: &str = "5a000000-0000-4000-8000-000000000002";
+    let root = tempfile::tempdir().unwrap();
+    write_bookmarks_store(
+        root.path(),
+        &[
+            (WORK, None, "Work", None),
+            (CLIENTS, Some(WORK), "Clients", None),
+            ("top-link", None, "Riker", Some(riker())),
+            ("in-work", Some(WORK), "Away team", Some(thread())),
+            ("in-clients", Some(CLIENTS), "Riker", Some(riker())),
+        ],
+    )
+    .await;
+
     let store = Store::open(root.path()).await.unwrap();
-    assert!(
-        !names(&store.labels().await.unwrap()).contains(&BOOKMARKS.to_string()),
-        "made once"
+    let labels = store.labels().await.unwrap();
+    assert_eq!(
+        names(&labels),
+        [
+            "Bookmarks",
+            "Bookmarks › Work",
+            "Bookmarks › Work › Clients",
+            "Muted problems",
+            "Real"
+        ]
+    );
+    let bookmarks = labels
+        .iter()
+        .find(|l| l.role == Some(Role::Bookmarks))
+        .unwrap()
+        .label_uuid
+        .clone();
+    let filed = async |label: &str| -> Vec<(String, Option<String>)> {
+        store
+            .filed_under(label)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.target, a.shown_as))
+            .collect()
+    };
+    assert_eq!(filed(&bookmarks).await, [(riker(), Some("Riker".into()))]);
+    assert_eq!(filed(WORK).await, [(thread(), Some("Away team".into()))]);
+    assert_eq!(filed(CLIENTS).await, [(riker(), Some("Riker".into()))]);
+
+    let star = LabelRef {
+        role: Some(Role::Bookmarks),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.file(&[riker()], &star, None, &[]).await.unwrap(),
+        Ok(1)
     );
     store.close().await;
+    let store = Store::open(root.path()).await.unwrap();
+    assert_eq!(store.filed_under(&bookmarks).await.unwrap(), []);
+    assert_eq!(store.labels().await.unwrap().len(), 5);
+    store.close().await;
+}
+
+/// The copy's plan: folders that share a name ignoring case are numbered,
+/// a name longer than a label's is cut, folders above each other still
+/// become labels, two links to one thing in one folder are one filing,
+/// and a link whose folder is gone is filed under *Bookmarks*.
+#[test]
+fn a_bookmarks_plan_keeps_every_folder_and_link() {
+    use crate::bookmarks::{plan, NewFiling, NewLabel};
+    let entry = |uuid: &str, parent: Option<&str>, name: &str, target: Option<String>| {
+        datalib_home::Entry {
+            uuid: uuid.into(),
+            parent_uuid: parent.map(str::to_string),
+            name: name.into(),
+            target,
+        }
+    };
+    let long = "x".repeat(100);
+    let entries = [
+        entry("a", None, "Work", None),
+        entry("b", None, "work", None),
+        entry("c", None, &long, None),
+        entry("d", Some("e"), "Loop", None),
+        entry("e", Some("d"), "Loop", None),
+        entry("l1", Some("a"), "Riker", Some(riker())),
+        entry("l2", Some("a"), "Number One", Some(riker())),
+        entry("l3", Some("gone"), "Thread", Some(thread())),
+    ];
+    let label = |uuid: &str, name: &str, parent: &str| NewLabel {
+        label_uuid: uuid.into(),
+        name: name.into(),
+        parent_uuid: parent.into(),
+    };
+    let got = plan(&entries, &[], &Default::default(), "bm").unwrap();
+    assert_eq!(
+        got.labels,
+        [
+            label("a", "Work", "bm"),
+            label("b", "work 2", "bm"),
+            label("c", &"x".repeat(64), "bm"),
+            label("d", "Loop", "bm"),
+            label("e", "Loop", "d"),
+        ]
+    );
+    assert_eq!(
+        got.filings,
+        [
+            NewFiling {
+                target: riker(),
+                label_uuid: "a".into(),
+                shown_as: "Riker".into()
+            },
+            NewFiling {
+                target: thread(),
+                label_uuid: "bm".into(),
+                shown_as: "Thread".into()
+            },
+        ]
+    );
+
+    let held = std::collections::HashSet::from([(riker(), "a".to_string())]);
+    let got = plan(&entries, &[], &held, "bm").unwrap();
+    assert_eq!(
+        got.filings.len(),
+        1,
+        "a filing already held is not made again"
+    );
+
+    let bad = [entry("l", None, "Nowhere", Some("not a name".into()))];
+    let why = plan(&bad, &[], &Default::default(), "bm").unwrap_err();
+    assert!(
+        why.contains("Nowhere") && why.contains("not a name"),
+        "{why}"
+    );
+}
+
+/// Rung 4: the label *Bookmarks* an older build made as an ordinary label
+/// gets the role, keeping its uuid and what is filed under it, so the
+/// open makes no second one.
+#[tokio::test]
+async fn rung_4_gives_the_label_bookmarks_its_role() {
+    let root = tempfile::tempdir().unwrap();
+    let path = store_path(root.path());
+    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..3])
+        .await
+        .unwrap();
+    insert_label(
+        &pool,
+        &LabelRow {
+            label_uuid: "old-bookmarks".into(),
+            name: "Bookmarks".into(),
+            parent_uuid: None,
+            role: None,
+            created_at_utc: "2026-01-01".into(),
+            tz_offset: "+00:00".into(),
+        },
+    )
+    .await
+    .unwrap();
+    record_once(&pool, BOOKMARKS_MADE_ONCE, None, 1, "2026-01-01", "+00:00")
+        .await
+        .unwrap();
+    doltlite_raw::commit_run(&pool, "annotations before rung 4")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let labels = store.labels().await.unwrap();
+    store.close().await;
+    assert_eq!(names(&labels), ["Bookmarks", "Muted problems", "Real"]);
+    let bookmarks = labels.iter().find(|l| l.name == "Bookmarks").unwrap();
+    assert_eq!(
+        (bookmarks.label_uuid.as_str(), bookmarks.role),
+        ("old-bookmarks", Some(Role::Bookmarks))
+    );
 }
 
 /// A person files in, out and unknown again; one rating and one pick a

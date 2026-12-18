@@ -1,13 +1,12 @@
-// A pane's ☆ makes a link directly under Bookmarks, the person's part of
-// the tree (datalib/backend/home/README.md), to what the pane shows, and ★
-// removes it. The tree shows, renames, moves and removes them as it does
-// every link there, so the browser keeps no list of its own.
-import type { LibraryChild } from "@/api";
-import { parseNode } from "@/uri";
+// A pane's ☆ files what the pane shows under the label the Annotations app
+// keeps for bookmarks (`role: "bookmarks"`, datalib/backend/annotations/README.md),
+// and ★ takes that filing away. The label lists them as it lists anything
+// filed, so the browser keeps no list of its own.
+import type { Annotation } from "@/cards/annotations";
 
-/// The uuid of the link in `entries` to `target`, which ★ removes; null
-/// when none names it.
-export function bookmarkLink(entries: readonly LibraryChild[], target: string): string | null {
-  const link = entries.find((c) => c.home && c.target === target);
-  return link ? parseNode(link.name) : null;
+/// Whether what was said about a thing files it under the bookmarks label.
+export function isBookmarked(said: readonly Annotation[]): boolean {
+  return said.some(
+    (a) => a.kind === "filing" && a.value === 1 && !a.awaiting && a.label_role === "bookmarks",
+  );
 }

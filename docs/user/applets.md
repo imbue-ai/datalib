@@ -102,7 +102,6 @@ has the parameters.
 | `GET /node/{uuid}` | one node of a source's tree, what a `/name/node/<uuid>` address opens: `{uuid, source_id, kind, name, preview, document_uuid, places_below}`; 404 for one the index does not hold |
 | `GET /library/children?node=`, `/library/node?node=`, `/library/path?node=`, `POST /library/nodes`, `POST /library/above` | the [Library tree](#the-library-tree), a level or a node at a time |
 
-| `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Bookmarks*, your folders and the links in them ([below](#bookmarks)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
 | `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
@@ -193,12 +192,12 @@ Four routes read the Library tree, and each takes a node by its
 A node is named one of these ways:
 
 - `datalib:node/<uuid>`: an area of the tree Datalib makes (*Data*,
-  *Bookmarks*, *Manage*, and *Manage*'s *Sources* table,
+  *Manage*, and *Manage*'s *Sources* table,
   *Comparisons*, *Indexes*, *Applets*, *Packages* and *config.toml*),
   whose uuids are minted from their names
   (`datalib_uri::library::Area`); a source's data, whose uuid is minted
   from the source's id (`datalib_uri::library::source_data_uuid`); a
-  place of a source; a folder or a link of *Bookmarks*; a label you made in
+  place of a source; a label you made in
   the Annotations app; a group of the config (a source's, which is its
   config and its state; a comparison; or an index) or one of its steps,
   whose uuids are minted from their ids
@@ -209,8 +208,7 @@ A node is named one of these ways:
 No `node` asks for the top. What each level holds:
 
 - the top: *Data*, *Contacts* and *Annotations* (each where the config
-  runs its applet), *Bookmarks* (yours) and *Manage*, always in that
-  order;
+  runs its applet) and *Manage*, always in that order;
 - *Data*: each source's data, in the config's order;
 - a source's data: the places at the source's top ([below](#places)),
   in the source's order and then by name; a place: the places in it,
@@ -224,11 +222,6 @@ No `node` asks for the top. What each level holds:
   a source's commits, a `diff` group), *Indexes* (each group with no type
   that runs a step, such as the grid and search index), *Applets* (every
   applet the config runs), *Packages* and *config.toml*;
-- *Bookmarks*: the folders and links directly under it, folders first, then
-  links, each by name; a folder, what is in it, the same way;
-- a link: what lies under what it names, as if it were there: a
-  source's places, a group's steps, a place's places. A link to a link
-  holds nothing.
 
 Every other node holds nothing: a step, a label with no labels inside
 it, an applet with no nodes, and *Manage*'s *Packages* and *config.toml*.
@@ -238,26 +231,21 @@ Each child has its `name`, its `label` and `has_children`; a place also
 its `kind` and, when it is a document, its `doc`; a label you made its
 `kind` (`Label`), `"annotation_label": true` and its `description`, how
 many things are filed directly under it; a group its `mark`; a source's data its `mark` and its `source`, the
-source's id, which a link to it carries too; a folder or a link of
-*Bookmarks* `"home": true`, and
-a link its `target`, and `"gone": true` once the library no longer has
-what it names. A node with no name of its own (an untitled Notion
+source's id. A node with no name of its own (an untitled Notion
 discussion) is labelled by the first line of its text, alike in a level
 and alone. A step's `label` is the function its id ends in
 (`render_markdown`); the app draws it as its chip, named as the Sources
 table names it.
 
 Everything lives in one place in the tree, its **canonical location**,
-however many links point at it. `GET /library/path?node=` answers it
+however many labels it is filed under. `GET /library/path?node=` answers it
 as `path`, the names to open from the top down to the node: a source's
 data under *Data*, its group under *Manage* › *Sources* (a comparison
 or an index under *Manage*), a step under its group, a place under each
 place above it and the source's data, *Contacts* and *Annotations* at
 the top, the time series applet under *Data*, any other applet under
 *Manage* › *Applets*, a label
-under *Annotations* and the labels it is inside, a folder of *Bookmarks* under *Bookmarks* and the folders
-above it. A link of *Bookmarks* answers where what it names lives, as
-`realpath` follows a symlink, and a link to a link lives nowhere. What
+under *Annotations* and the labels it is inside. What
 the tree does not list answers the path of where it lives and its own
 name as `open`, for the app to show there: a thread or a page that is
 no place, the nearest place above it and `datalib:node/<uuid>`; one of
@@ -270,26 +258,23 @@ name one.
 
 ### Bookmarks
 
-*Bookmarks* is the part of the tree that is yours: folders you make, and
-links in them to anything with a `datalib:` name, or to a handle.
-Nothing else is in it,
-and nothing in it appears or goes on its own. A link to a source that
-was removed from the config stays, marked `gone`, with the name it had,
-until you remove it. Each route takes a JSON body and makes one change;
-a change that cannot be made is a 400 saying why.
+A bookmark is a filing under the label the Annotations app keeps for
+them, found by its role, `bookmarks`, whatever you call it. The app's ☆
+files what a pane shows there: `POST /applet/datalib_annotations/file`
+with `{"targets": ["datalib:node/<uuid>"], "role": "bookmarks", "in": true}`,
+and `"in": null` takes it out. A label inside *Bookmarks* sorts them, as
+a label inside any label does. The routes are the Annotations app's
+(`docs/user/annotations_app.md`).
 
-| Route | Body | |
-| --- | --- | --- |
-| `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Bookmarks* itself. Answers `{"uuid"}` |
-| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:applet/<id>`, a `doc`, `node`, `photo`, `contact`, `annotation` or `file` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
-| `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
-| `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Bookmarks*; never a folder into itself |
-| `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |
-
-A folder or a link is named `datalib:node/<uuid>`, as a place is, by the
-uuid the route answered. *Bookmarks* is kept in
-`datalib_curated/datalib_home/home.doltlite_db`, each change one commit,
-and no reset or re-download touches it.
+In release 0.63 and before, bookmarks were folders and links in a store
+of their own, changed by `POST /library/folder`, `/link`, `/rename`, `/move` and
+`/remove`. Those routes are gone: each answers 404. The first time this
+build opens a library, each folder becomes a label inside *Bookmarks*
+with the folder's uuid, and each link a filing of what it named under
+its folder's label. A link's own name is kept only as what the filing
+shows once its target is gone. A config that ran the grid applet and no
+Annotations app gets the app added at the next start, so the bookmarks
+have somewhere to go (`docs/dev/config_model.md` §"The retired shapes").
 
 ### Places
 

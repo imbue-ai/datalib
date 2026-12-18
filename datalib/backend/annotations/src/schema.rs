@@ -59,7 +59,7 @@ pub mod annotations {
         #[col(sql = "TEXT")]
         pub target: String,
         /// What the target was called when this was said, drawn for it
-        /// once it is gone, as a link of *Home* keeps its name.
+        /// once it is gone.
         #[col(sql = "TEXT")]
         pub shown_as: Option<String>,
         #[col(sql = "TEXT")]
@@ -80,9 +80,10 @@ pub mod annotations {
 pub mod once {
     use super::*;
 
-    /// What the app did once, when it first opened its store, so it never
-    /// does it again: make the label *Bookmarks*. An older build also
-    /// copied the contacts app's labels once, at the commit named.
+    /// What the app did once, so it never does it again: copy the
+    /// bookmarks store an older build kept. Older builds also made the
+    /// label *Bookmarks* once, and copied the contacts app's labels, at
+    /// the commit named.
     #[derive(Debug, Clone, PartialEq, Eq, PortableTable)]
     #[portable_table(table = "once", primary_key = "what")]
     pub struct OnceRow {
