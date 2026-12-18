@@ -93,7 +93,7 @@ them on screen, and get smaller as you zoom in; <b>Finer</b> and
 matches, not every mention.</p>
 <p>The land, lakes and borders come with the app, from Natural Earth, and
 need no network.</p>
-<p>With <b>OpenStreetMap</b> on, the map underneath is OpenStreetMap's:
+<p><b>OpenStreetMap</b> starts off. With it on, the map underneath is OpenStreetMap's:
 the app fetches the tiles for what you look at from tile.openstreetmap.org,
 which sees that area, and keeps them a week. Turn it off and the app
 fetches nothing; the switch holds for every map in this library.</p>

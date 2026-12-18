@@ -70,7 +70,7 @@
                                                   source's download; on most roots absent
 <data_root>/system/map_tiles.json                 whether the places map may fetch
                                                   OpenStreetMap's tiles: `{"on": bool}`,
-                                                  on when absent
+                                                  off when absent
 <data_root>/system/map_tiles/<z>/<x>/<y>.png      the OpenStreetMap tiles the places map
                                                   drew, fetched by `datalib-http` and
                                                   fetched again once a week old; not a
