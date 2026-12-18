@@ -33,7 +33,7 @@ use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDE
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::blocks;
-use crate::grid_index::{PieceSizes, RenderedDocument, WriteLock};
+use crate::grid_index::{PieceFacts, RenderedDocument, WriteLock};
 use crate::order_key::OrderKey;
 use crate::problem::{self, ProblemRows, Severity};
 use crate::processor::Emitted;
@@ -350,7 +350,7 @@ struct Pieces<'a> {
 impl<'a> Pieces<'a> {
     /// The pieces of `page`, and the size of each node they name, which
     /// its row carries: worked out once for both.
-    fn of(page: &[&'a RenderedDocument]) -> Result<(Self, PieceSizes)> {
+    fn of(page: &[&'a RenderedDocument]) -> Result<(Self, PieceFacts)> {
         let replaced: Vec<&RenderedDocument> = page
             .iter()
             .copied()
@@ -358,7 +358,7 @@ impl<'a> Pieces<'a> {
             .collect();
         let mut sections = Vec::new();
         let mut folds = Vec::new();
-        let mut sizes = PieceSizes::default();
+        let mut facts = PieceFacts::default();
         for md in replaced.iter().filter(|md| !md.rows.is_empty()) {
             let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
             let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
@@ -370,19 +370,11 @@ impl<'a> Pieces<'a> {
                 strays.join("; ")
             );
             let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
-            folds.extend(crate::section::folds(
-                &md.document_uuid,
-                &md.sections,
-                &keys,
-            ));
+            let marks = crate::section::folds(&md.document_uuid, &md.sections, &keys);
             let stored = crate::section::stored(&md.document_uuid, &md.sections, &keys);
-            sizes.add(
-                &md.document_uuid,
-                stored
-                    .iter()
-                    .filter_map(|row| Some((row.uuid.as_deref()?, row.text.as_str()))),
-            );
+            facts.add(&md.document_uuid, &stored, &marks);
             sections.extend(stored);
+            folds.extend(marks);
         }
         Ok((
             Pieces {
@@ -390,7 +382,7 @@ impl<'a> Pieces<'a> {
                 sections,
                 folds,
             },
-            sizes,
+            facts,
         ))
     }
 }
@@ -3559,6 +3551,39 @@ mod tests {
 
     fn doc(document_uuid: &str, label: &str) -> RenderedDocument {
         doc_with(document_uuid, label, Vec::new())
+    }
+
+    /// A document's key moves with anything the store holds of it, a
+    /// row's author too, which its pieces are drawn with, and comes back
+    /// when it does.
+    #[test]
+    fn a_documents_key_moves_with_its_rows_and_comes_back_with_them() {
+        let td = tempfile::tempdir().unwrap();
+        let s = store(td.path());
+        let key = |s: &IndexedMarkdownStore| -> String {
+            blocking(
+                test_sql!("SELECT text_hash_blake3 FROM node_renders WHERE uuid = 'md-1'")
+                    .query_scalar()
+                    .fetch_one(&s.pool),
+            )
+            .unwrap()
+        };
+        let mut d = with_pieces(
+            doc("md-1", ""),
+            vec![crate::section::Section::says(
+                Some("m1"),
+                crate::blocks::markdown("Engage."),
+            )],
+        );
+        s.put_document(&d).unwrap();
+        let first = key(&s);
+        d.rows[1].author = Some("William Riker".into());
+        s.put_document(&d).unwrap();
+        assert_ne!(key(&s), first, "the author its piece is drawn with moved");
+        d.rows[1].author = None;
+        s.put_document(&d).unwrap();
+        assert_eq!(key(&s), first);
+        s.close();
     }
 
     fn doc_with(document_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedDocument {

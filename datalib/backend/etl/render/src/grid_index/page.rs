@@ -22,7 +22,7 @@ use crate::problem::ProblemRows;
 
 use super::{
     contact_records, delete_document_rows, document_row, first_repeated, misfiled, NodeRows,
-    PieceSizes, RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
+    PieceFacts, RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
 /// Write `page`, replacing what the store held for each of its documents.
@@ -31,7 +31,7 @@ use super::{
 pub(super) async fn apply_page<D: Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
-    sizes: &PieceSizes,
+    facts: &PieceFacts,
 ) -> Result<usize> {
     let cleaned: Vec<_> = page
         .iter()
@@ -40,7 +40,7 @@ pub(super) async fn apply_page<D: Borrow<RenderedDocument>>(
     let mut rows = 0;
     for run in super::runs_named_once(&cleaned, |md| md.document_uuid.as_str()) {
         let run: Vec<&RenderedDocument> = run.iter().map(|md| &**md).collect();
-        rows += apply_run(write_lock, &run, sizes).await?;
+        rows += apply_run(write_lock, &run, facts).await?;
     }
     Ok(rows)
 }
@@ -150,7 +150,7 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
 async fn apply_run(
     write_lock: &WriteLock,
     run: &[&RenderedDocument],
-    sizes: &PieceSizes,
+    facts: &PieceFacts,
 ) -> Result<usize> {
     if run.is_empty() {
         return Ok(0);
@@ -182,14 +182,14 @@ async fn apply_run(
             .collect::<Vec<_>>(),
     )?;
 
-    put_datalib_nodes(conn, write_lock, kept, &documents, sizes).await?;
+    put_datalib_nodes(conn, write_lock, kept, &documents, facts).await?;
     put_edges(conn, kept, &documents).await?;
     put_filings(conn, kept, &documents).await?;
     write_lock.note_documents(kept.iter().map(|md| md.document_uuid.clone()));
     put_contacts(conn, store, kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
     put_images(conn, kept, &documents).await?;
-    put_documents(conn, store, kept, &documents).await?;
+    put_documents(conn, store, kept, &documents, facts).await?;
     for md in kept {
         write_lock.note_written(&md.document_uuid);
     }
@@ -197,15 +197,15 @@ async fn apply_run(
 }
 
 /// What a store writes for each document: its rows, filed under its
-/// source, each of the size `sizes` gives it.
-fn rows_written(md: &RenderedDocument, store: Store, sizes: &PieceSizes) -> Vec<DatalibNode> {
+/// source, each of the size `facts` gives it.
+fn rows_written(md: &RenderedDocument, store: Store, facts: &PieceFacts) -> Vec<DatalibNode> {
     md.rows
         .iter()
         .map(|row| {
             super::nodes::under_its_source(
                 DatalibNode {
                     source_id: Some(md.source_id.clone()),
-                    size_bytes: sizes.of(&md.document_uuid, row),
+                    size_bytes: facts.size_of(&md.document_uuid, row),
                     ..row.clone()
                 },
                 store,
@@ -249,11 +249,11 @@ async fn put_datalib_nodes(
     write_lock: &WriteLock,
     kept: &[&RenderedDocument],
     documents: &str,
-    sizes: &PieceSizes,
+    facts: &PieceFacts,
 ) -> Result<()> {
     let mut rows: Vec<DatalibNode> = Vec::new();
     for md in kept {
-        rows.extend(rows_written(md, write_lock.store(), sizes));
+        rows.extend(rows_written(md, write_lock.store(), facts));
     }
     let held: Vec<(&str, &str)> = rows
         .iter()
@@ -759,6 +759,7 @@ async fn put_documents(
     store: Store,
     kept: &[&RenderedDocument],
     documents: &str,
+    facts: &PieceFacts,
 ) -> Result<()> {
     if store == Store::Index {
         return Ok(());
@@ -776,12 +777,9 @@ async fn put_documents(
             uuid: md.document_uuid.clone(),
             renderer_version: Some(format!("{RENDERER_VERSION}.{}", md.render_version)),
             render_unit_key: md.render_unit_key.clone(),
-            text_hash_blake3: md.text_hash_blake3.clone().or_else(|| {
-                Some(crate::section::text_hash_blake3(
-                    md.heading.as_deref(),
-                    &md.sections,
-                ))
-            }),
+            text_hash_blake3: facts
+                .key_of(md, &rows_written(md, store, facts))
+                .or_else(|| md.text_hash_blake3.clone()),
             front: (!md.front.is_empty()).then(|| md.front.to_json()),
             heading: md.heading.clone(),
         })

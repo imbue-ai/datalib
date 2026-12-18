@@ -49,7 +49,10 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use tokio::sync::Mutex;
 
+use crate::document_key::DocumentKey;
 use crate::section::Section;
+use datalib_schema::folds::FoldRow;
+use datalib_schema::sections::SectionRow;
 use datalib_sql::{sql, sql_id, Sql};
 
 pub mod config_nodes;
@@ -1663,45 +1666,65 @@ pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
 ) -> Result<usize> {
-    page::apply_page(write_lock, page, &PieceSizes::default()).await
+    page::apply_page(write_lock, page, &PieceFacts::default()).await
 }
 
 /// [`apply_page`] for a render store, which sizes each node of a document
-/// it is handed whole by its piece ([`PieceSizes`]).
+/// it is handed whole by its piece, and keys by all it holds of it
+/// ([`PieceFacts`]).
 pub async fn apply_page_sized<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
-    sizes: &PieceSizes,
+    facts: &PieceFacts,
 ) -> Result<usize> {
-    page::apply_page(write_lock, page, sizes).await
+    page::apply_page(write_lock, page, facts).await
 }
 
-/// Each node's own size in the documents of a page a render store is handed
-/// whole: the UTF-8 bytes of its piece's text, as the store keeps it. A
-/// document named here has every row sized from it, and a row with no
-/// piece at none; one not named keeps the sizes its rows carry, as a
+/// What a render store works out from the pieces of each document of a
+/// page it is handed whole: each node's own size, the UTF-8 bytes of its
+/// piece's text as the store keeps it, and the part of the document's key
+/// ([`crate::document_key`]) its pieces make. A document named here has
+/// every row sized from it, and a row with no piece at none; one not named
+/// keeps the sizes its rows carry and the key it was read back with, as a
 /// document read back from the store, or the index's copy, does.
 #[derive(Debug, Default)]
-pub struct PieceSizes(HashMap<String, HashMap<String, i64>>);
+pub struct PieceFacts {
+    sizes: HashMap<String, HashMap<String, i64>>,
+    keys: HashMap<String, DocumentKey>,
+}
 
-impl PieceSizes {
-    /// `document`'s pieces, each the node it names and its text.
-    pub fn add<'a>(
-        &mut self,
-        document: &str,
-        pieces: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) {
-        let nodes = self.0.entry(document.to_string()).or_default();
-        for (node, text) in pieces {
-            *nodes.entry(node.to_string()).or_default() += text.len() as i64;
+impl PieceFacts {
+    /// `document`'s pieces and folds, as the store keeps them.
+    pub fn add(&mut self, document: &str, sections: &[SectionRow], folds: &[FoldRow]) {
+        let nodes = self.sizes.entry(document.to_string()).or_default();
+        let key = self.keys.entry(document.to_string()).or_default();
+        for row in sections {
+            key.section(row);
+            if let Some(node) = &row.uuid {
+                *nodes.entry(node.clone()).or_default() += row.text.len() as i64;
+            }
+        }
+        for row in folds {
+            key.fold(row);
         }
     }
 
-    fn of(&self, document: &str, row: &DatalibNode) -> Option<i64> {
-        match self.0.get(document) {
+    fn size_of(&self, document: &str, row: &DatalibNode) -> Option<i64> {
+        match self.sizes.get(document) {
             Some(nodes) => nodes.get(&row.uuid).copied(),
             None => row.size_bytes,
         }
+    }
+
+    /// The key of `md`, whose rows are written as `rows`, when its pieces
+    /// are named here.
+    fn key_of(&self, md: &RenderedDocument, rows: &[DatalibNode]) -> Option<String> {
+        let mut key = *self.keys.get(&md.document_uuid)?;
+        for row in rows {
+            key.row(row);
+        }
+        key.heading(md.heading.as_deref());
+        Some(key.hex())
     }
 }
 

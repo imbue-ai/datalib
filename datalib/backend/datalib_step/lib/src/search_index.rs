@@ -1545,14 +1545,12 @@ mod tests {
             }
         );
         let held = indexed(root).await;
-        assert_eq!(
-            held["d-tea"],
-            IndexKey::drawn_now_of(
-                &datalib_etl_render::section::text_hash_blake3(None, &tea.sections),
-                None,
-                &[],
-            )
-        );
+        let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+            .unwrap()
+            .unwrap();
+        let kept = store.index_keys().unwrap();
+        store.close();
+        assert_eq!(Some(&held["d-tea"]), kept["d-tea"].as_ref());
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
 
