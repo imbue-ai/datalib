@@ -355,6 +355,11 @@ const DRAWN: &[(u32, &str)] = &[
         12,
         "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
     ),
+    // The same drawing, each section indexed with its context beside it.
+    (
+        13,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
 ];
 
 /// The guard on [`INDEX_TEXT_VERSION`]: a drawing that changes while the
@@ -427,4 +432,112 @@ fn a_framed_piece_is_drawn_whole_and_an_empty_item_as_its_envelope() {
     assert_eq!(drawn[3].lead, None);
     assert_eq!(drawn[3].text, "A note with no author and no time.\n\n");
     assert_eq!(draw(&[item("", "", "")], &Facts::default())[0].text, "");
+}
+
+/// The golden pieces as the index takes them: one conversation and one
+/// page, each with its title, head and sections as `index_docs` draws them.
+fn golden_docs() -> Vec<crate::IndexDoc> {
+    let (page, facts) = golden_page();
+    let conversation_facts = Facts {
+        source_name: "Slack".into(),
+        places: vec![Place {
+            path: vec!["Enterprise-D".into(), "Away missions".into()],
+            kind: "Channel".into(),
+        }],
+        ..Facts::default()
+    };
+    [
+        (
+            "d-away",
+            Some("Away team".to_string()),
+            golden(),
+            conversation_facts,
+        ),
+        ("d-staff", None, page, facts),
+    ]
+    .into_iter()
+    .map(|(uuid, name, pieces, facts)| {
+        let title = title(name, &facts);
+        crate::IndexDoc {
+            source_id: "tng".into(),
+            document_uuid: uuid.into(),
+            key: crate::IndexKey::drawn_now("h"),
+            context: context(&title, &facts),
+            title,
+            head: head(&pieces, &facts),
+            sections: draw(&pieces, &facts),
+        }
+    })
+    .collect()
+}
+
+/// What feeds the embeddings: each drawn section, and each chunk's hash,
+/// which the inference cache files a vector under.
+fn embedded(docs: &[crate::IndexDoc]) -> (String, String) {
+    let mut sections = blake3::Hasher::new();
+    let mut chunks = blake3::Hasher::new();
+    for doc in docs {
+        for s in &doc.sections {
+            sections.update(
+                format!(
+                    "{:?}\x1e{:?}\x1e{:?}\x1e{}\x1f",
+                    s.uuid, s.lead, s.parts, s.text
+                )
+                .as_bytes(),
+            );
+        }
+        for p in doc.prompted(&crate::chunk::four_bytes_a_token).unwrap() {
+            chunks.update(p.hash.as_bytes());
+            chunks.update(b"\x1f");
+        }
+    }
+    (
+        sections.finalize().to_hex().to_string(),
+        chunks.finalize().to_hex().to_string(),
+    )
+}
+
+/// Indexing a section's context beside it moved no drawn section and no
+/// chunk's hash, so no vector was made again: these are the hashes the
+/// golden documents had before the context was indexed.
+#[test]
+fn the_context_moves_no_chunk() {
+    let docs = golden_docs();
+    assert!(docs.iter().all(|d| !d.context.is_empty()));
+    let (sections, chunks) = embedded(&docs);
+    assert_eq!(
+        sections,
+        "ec3604d5cb888b1ee552361e44c77075bf566096403b919920105eb57a9f6238"
+    );
+    assert_eq!(
+        chunks,
+        "2c3939bbef2fa99f977b5bb7db78c5f0f54cc637cd446acf0bbb49f8bc2e6c7e"
+    );
+}
+
+/// A document's context is its title, then the names above it, top down:
+/// where it sits, then each place it is filed under. No kind and no `In:`.
+#[test]
+fn a_documents_context_is_its_title_and_the_names_above_it() {
+    let facts = Facts {
+        places: vec![
+            Place {
+                path: vec!["Enterprise-D".into(), " ".into(), "Engineering".into()],
+                kind: "Folder".into(),
+            },
+            Place {
+                path: vec!["Away missions".into()],
+                kind: "Label".into(),
+            },
+        ],
+        ..Facts::default()
+    };
+    assert_eq!(
+        context("Warp core tuning", &facts),
+        "Warp core tuning\nEnterprise-D\nEngineering\nAway missions"
+    );
+    assert_eq!(context("", &Facts::default()), "");
+    let [away, staff] = golden_docs().try_into().unwrap();
+    assert_eq!(away.context, "Away team\nEnterprise-D\nAway missions");
+    assert_eq!(staff.context, "Senior staff\nBridge");
 }

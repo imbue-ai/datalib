@@ -793,7 +793,10 @@ async fn a_search_asked_for_its_rankings_answers_each_one_fused() {
 }
 
 /// The fixture's documents whose keyword index holds `fts` (an FTS5
-/// query) in some piece, or, with `every_piece`, in every one of them.
+/// query) in some piece's own title or body, or, with `every_piece`, in
+/// every one of them: what a quoted phrase or a `-word` asks of a piece.
+/// Every piece's context holds the places above it, `Enterprise-D` among
+/// them.
 async fn documents_holding(
     root: &std::path::Path,
     fts: &str,
@@ -817,7 +820,7 @@ async fn documents_holding(
           WHERE NOT ?2 OR hold.n = pieces.n"
     )
     .query_scalar()
-    .bind(fts)
+    .bind(format!("{{title body}} : ({fts})"))
     .bind(every_piece)
     .fetch_all(&mut grid)
     .await

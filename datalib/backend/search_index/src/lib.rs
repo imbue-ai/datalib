@@ -84,9 +84,9 @@ pub fn kept_models() -> Vec<String> {
 /// document under one, and draw it again when either part moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexKey {
-    /// What it was drawn from: its rendering's `node_renders.text_hash_blake3`
-    /// and front matter, and where it sits, since a page's text names its
-    /// places ([`IndexKey::drawn_now_of`]).
+    /// What it was drawn from: its rendering's `node_renders.text_hash_blake3`,
+    /// front matter and name, and where it sits, since its title and its
+    /// context name them ([`IndexKey::drawn_now_of`]).
     pub text_hash_blake3: String,
     /// The drawing: the [`text::INDEX_TEXT_VERSION`] it was drawn with.
     pub text_version: u32,
@@ -102,20 +102,24 @@ impl IndexKey {
     }
 
     /// The rendering `text_hash_blake3` with `front`, its front matter as
-    /// stored, sitting at `places`, drawn by this build. The hash covers
-    /// neither: a document's title and facts (`State: open`) come from its
-    /// front matter, and a page's text opens with where it sits (`In:
-    /// Bridge (Folder)`), so a pull request closed, or a document moved, is
-    /// drawn again though its pieces did not change.
+    /// stored, and `name`, its row's, sitting at `places`, drawn by this
+    /// build. The hash covers none of them: a document's title and facts
+    /// (`State: open`) come from its front matter or its name, and every
+    /// section's context names its title and where it sits (`Bridge`), so a
+    /// pull request closed, a document renamed, or one moved, is drawn
+    /// again though its pieces did not change.
     pub fn drawn_now_of(
         text_hash_blake3: &str,
         front: Option<&str>,
+        name: Option<&str>,
         places: &[text::Place],
     ) -> Self {
         let mut hash = blake3::Hasher::new();
         hash.update(text_hash_blake3.as_bytes());
         hash.update(b"\x1d");
         hash.update(front.unwrap_or_default().as_bytes());
+        hash.update(b"\x1d");
+        hash.update(name.unwrap_or("\0").as_bytes());
         for place in places {
             hash.update(b"\x1e");
             for name in &place.path {
@@ -143,6 +147,10 @@ pub struct IndexDoc {
     /// page's facts line ([`text::head`]). The first chunk has it in its
     /// text already.
     pub head: Option<String>,
+    /// What every section is found by besides its own words
+    /// ([`text::context`]): the keyword index's `context` column. It is
+    /// in no prompt, so it moves no vector.
+    pub context: String,
     pub sections: Vec<IndexSection>,
 }
 
@@ -182,13 +190,15 @@ pub struct IndexNode<'a> {
     pub uuid: &'a str,
     pub sections: &'a [IndexSection],
     pub frame: chunk::Frame<'a>,
+    /// Its document's [`IndexDoc::context`].
+    pub context: &'a str,
 }
 
 impl IndexNode<'_> {
     /// blake3 of everything its keyword rows and its chunks' prompts are
     /// made from, as hex: its sections, where it sits in its document, the
-    /// document's title and head, and the drawing. Equal hashes, equal
-    /// rows and prompts.
+    /// document's title, head and context, and the drawing. Equal hashes,
+    /// equal rows and prompts.
     pub fn hash(&self) -> String {
         let mut hash = blake3::Hasher::new();
         let mut field = |bytes: &[u8]| {
@@ -200,6 +210,7 @@ impl IndexNode<'_> {
         field(self.frame.head.unwrap_or("\0").as_bytes());
         field(&[u8::from(self.frame.head.is_some())]);
         field(&[u8::from(self.frame.opens), u8::from(self.frame.crowded)]);
+        field(self.context.as_bytes());
         for s in self.sections {
             field(s.uuid.as_deref().unwrap_or_default().as_bytes());
             field(&[u8::from(s.uuid.is_some()), u8::from(s.lead.is_some())]);
@@ -278,6 +289,7 @@ impl IndexDoc {
                         opens: from == 0,
                         ..frame
                     },
+                    context: &self.context,
                 }
             })
             .collect();
@@ -320,6 +332,7 @@ mod tests {
             key: IndexKey::drawn_now("h"),
             title: "Warp core".into(),
             head: head.map(str::to_string),
+            context: "Warp core\nEngineering".into(),
             sections,
         }
     }

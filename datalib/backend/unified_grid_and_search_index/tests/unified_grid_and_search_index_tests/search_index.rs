@@ -20,6 +20,7 @@ fn doc(source: &str, uuid: &str, messages: &[(&str, &str)]) -> IndexDoc {
         key: datalib_search_index::IndexKey::drawn_now(format!("h-{uuid}")),
         title: uuid.into(),
         head: None,
+        context: String::new(),
         sections: messages
             .iter()
             .map(|(m, text)| IndexSection {
@@ -166,6 +167,7 @@ async fn a_chunk_of_text_that_is_no_rows_is_its_documents_row() {
         key: datalib_search_index::IndexKey::drawn_now("h-page"),
         title: "page".into(),
         head: None,
+        context: String::new(),
         sections: [(None, "the warp core design"), (Some("c1"), "a comment")]
             .into_iter()
             .map(|(uuid, text): (Option<&str>, &str)| IndexSection {
@@ -216,6 +218,7 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
         key: datalib_search_index::IndexKey::drawn_now("h-thread"),
         title: "thread".into(),
         head: None,
+        context: String::new(),
         sections: ["m1", "m2"]
             .into_iter()
             .map(|m| IndexSection {

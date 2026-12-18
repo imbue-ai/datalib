@@ -728,6 +728,7 @@ mod tests {
             key: IndexKey::drawn_now(hash),
             title: "Planning".into(),
             head: None,
+            context: String::new(),
             sections: sections
                 .iter()
                 .map(|(uuid, text)| IndexSection {

@@ -3895,6 +3895,7 @@ mod shape_tests {
             key: datalib_search_index::IndexKey::drawn_now(format!("hash-{uuid}")),
             title: "Ten Forward".into(),
             head: None,
+            context: String::new(),
             sections: vec![datalib_search_index::IndexSection {
                 parts: Vec::new(),
                 uuid: Some("m1".into()),

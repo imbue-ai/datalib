@@ -80,7 +80,10 @@ by uuid.
    evaluate in each statement.
 2. **Words rank documents** (`word_hits`): BM25 over the pieces holding
    every word, each document at its best piece, a conversation's
-   message holding them itself
+   message holding them itself. A piece holds a word its document's
+   title or a place above it names, as long as it says one of the words
+   itself, so `netherfield darcy` finds the reply saying "Darcy" in the
+   thread titled "Netherfield ball"
    ([`search_index/README.md`](../../datalib/backend/search_index/README.md)
    §"Words").
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:

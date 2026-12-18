@@ -10,12 +10,13 @@
 
 use crate::IndexSection;
 
-/// Raised with every change to what [`draw`] makes of any piece, or to
-/// where its chunks fall (`chunk.rs`). The index keeps the version a
+/// Raised with every change to what [`draw`] makes of any piece, to
+/// where its chunks fall (`chunk.rs`), or to what the keyword index files
+/// beside a section ([`context`]). The index keeps the version a
 /// document was drawn with and draws it again when this moves;
 /// `text_tests::the_golden_draw_is_this_versions` fails when the drawing
 /// changes and this does not.
-pub const INDEX_TEXT_VERSION: u32 = 12;
+pub const INDEX_TEXT_VERSION: u32 = 13;
 
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
@@ -105,6 +106,24 @@ pub fn title(name: Option<String>, facts: &Facts) -> String {
         .map(|(_, title)| title.clone())
         .or(name)
         .unwrap_or_default()
+}
+
+/// What every section of a document is also found by, beside its own
+/// words: the document's title, then the names of the places it sits in
+/// and is filed under, top down, a line apiece. Names only, never a
+/// place's text, and nothing here is embedded (`IndexDoc::context`).
+pub fn context(title: &str, facts: &Facts) -> String {
+    std::iter::once(title)
+        .chain(
+            facts
+                .places
+                .iter()
+                .flat_map(|p| p.path.iter().map(String::as_str)),
+        )
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// What every chunk of a document repeats: a page's facts line. `None`

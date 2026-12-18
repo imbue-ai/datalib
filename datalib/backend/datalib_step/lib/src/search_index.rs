@@ -1532,7 +1532,12 @@ mod tests {
         let text = join(&tea.sections);
         assert_eq!(
             held["d-tea"],
-            IndexKey::drawn_now_of(&blake3::hash(text.as_bytes()).to_hex(), None, &[],)
+            IndexKey::drawn_now_of(
+                &blake3::hash(text.as_bytes()).to_hex(),
+                None,
+                Some("Ten Forward"),
+                &[],
+            )
         );
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
@@ -1660,6 +1665,128 @@ mod tests {
         );
         assert_ne!(indexed(root).await["d-tea"], on_bridge);
         assert_eq!(update(root).await, Done::default(), "nothing changed");
+    }
+
+    /// The documents of `GROUP` a keyword search for every one of `words`
+    /// finds, each with the message it lands on.
+    async fn found_by(root: &Path, words: &[&str]) -> Vec<(String, Option<String>)> {
+        let terms: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
+        let reader = datalib_search_index::Reader::open(
+            &layout::grid_index_db(root),
+            &layout::inference_cache_db(root),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let hits = reader
+            .words(
+                &datalib_search_index::WordsQuery::every(&terms).unwrap(),
+                None,
+                None,
+                10,
+            )
+            .await
+            .unwrap();
+        reader.close().await;
+        hits.into_iter()
+            .map(|h| (h.document_uuid, h.uuid))
+            .collect()
+    }
+
+    /// Every section of a document is found by its title and the places
+    /// above it, so a document renamed, or filed under a place or taken
+    /// out of it, has every section put again: a later message is found
+    /// by the new name and not by the old.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_renamed_or_refiled_documents_messages_are_found_by_its_new_names() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let said = |uuid: &str, text: &str| {
+            let item = datalib_etl_render::item::Item::new(
+                datalib_schema::sections::ItemForm::Message,
+                blocks::markdown(text),
+            );
+            Section::item(uuid, "msg".into(), item)
+        };
+        let by_guinan = |uuid: &str| {
+            DatalibNode::builder()
+                .uuid(uuid)
+                .provider(Provider::Test)
+                .kind(datalib_schema::kinds::Kind::new("Test"))
+                .source_label("Test")
+                .author(Some("Guinan".to_string()))
+                .words("words")
+                .document_uuid(Some("d-tea".to_string()))
+                .parent_uuid(Some("d-tea".to_string()))
+                .build()
+                .unwrap()
+        };
+        let mut tea = rendered_doc(
+            "d-tea",
+            vec![said("m1", "Tea, Earl Grey."), said("m2", "Hot, please.")],
+        );
+        tea.rows[0].name = Some("Sickbay".into());
+        tea.rows.extend([by_guinan("m1"), by_guinan("m2")]);
+        commit(root, std::slice::from_ref(&tea), &[]);
+        update(root).await;
+        let at_m2 = vec![("d-tea".to_string(), Some("m2".to_string()))];
+        assert_eq!(found_by(root, &["sickbay", "hot"]).await, at_m2);
+        let index = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(datalib_runtime::plain_sqlite::uri(&layout::grid_index_db(
+                        root,
+                    )))
+                    .read_only(true),
+            )
+            .await
+            .unwrap();
+        let conversation: bool = test_sql!("SELECT conversation FROM search_documents")
+            .query_scalar()
+            .fetch_one(&index)
+            .await
+            .unwrap();
+        index.close().await;
+        assert!(conversation, "a chat, whose text names no place");
+
+        let mut renamed = tea.clone();
+        renamed.rows[0].name = Some("Holodeck".into());
+        commit(root, std::slice::from_ref(&renamed), &[]);
+        assert_eq!(update(root).await.put, 1, "a rename is put again");
+        assert_eq!(found_by(root, &["holodeck", "hot"]).await, at_m2);
+        assert_eq!(found_by(root, &["sickbay", "hot"]).await, []);
+
+        let store = IndexedMarkdownStore::open(&render_root(root), Provider::Test).unwrap();
+        store
+            .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
+                datalib_schema::data_nodes::DataNodeRow::new(
+                    "l-away",
+                    GROUP,
+                    datalib_schema::kinds::Kind::new("Label"),
+                )
+                .named(Some("Away missions".to_string()))
+                .place(),
+                Provider::Test,
+                "Test",
+                "labels",
+                1,
+            )
+            .into()])
+            .unwrap();
+        store.commit("test").unwrap();
+        store.close();
+        let mut filed = renamed.clone();
+        filed.filings = vec![datalib_schema::node_filings::FilingRow::new(
+            "d-tea", "d-tea", "l-away",
+        )];
+        commit(root, std::slice::from_ref(&filed), &[]);
+        assert_eq!(update(root).await.put, 1, "a filing is put again");
+        assert_eq!(found_by(root, &["away", "hot"]).await, at_m2);
+
+        commit(root, std::slice::from_ref(&renamed), &[]);
+        assert_eq!(update(root).await.put, 1, "an unfiling is put again");
+        assert_eq!(found_by(root, &["away", "hot"]).await, []);
     }
 
     /// The render store at `render_root` as an older build left it.
@@ -1975,6 +2102,7 @@ mod tests {
             key: IndexKey::drawn_now("h"),
             title: "T".into(),
             head: None,
+            context: String::new(),
             sections: text::draw(
                 &[Piece {
                     words: "hello".into(),

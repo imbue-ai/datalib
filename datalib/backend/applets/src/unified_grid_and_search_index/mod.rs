@@ -2798,6 +2798,7 @@ mod tests {
                 key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: "Engineering".into(),
                 head: None,
+                context: String::new(),
                 sections: sections
                     .iter()
                     .map(|s| IndexSection {
@@ -2898,6 +2899,7 @@ mod tests {
                     key: datalib_search_index::IndexKey::drawn_now("h"),
                     title: title.into(),
                     head: None,
+                    context: String::new(),
                     sections,
                 }
             })

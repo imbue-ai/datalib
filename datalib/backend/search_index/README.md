@@ -73,8 +73,8 @@ documents it names: a document whose row, rows, filings, layout or
 pieces changed. It reads every document's key instead when there is no
 commit to diff from (the first pass, a new text version, a cut-short
 pass), or when a place that documents sit under was renamed or moved,
-since that moves the `In:` line of every document below it and the
-render store keeps no index to find them by. The tree names the commit
+since that moves the `In:` line and the context (§"Words") of every
+document below it and the render store keeps no index to find them by. The tree names the commit
 again after a compaction folds the store's history, as the grid
 index's cursor does. A pass writes a source in many short transactions,
 so it deletes the source's `search_sources` row before it writes
@@ -119,9 +119,9 @@ before it. A document with no sections is one empty node.
 
 **Each node has a hash** (`IndexNode::hash`): the blake3 of everything
 that makes up its keyword rows and its chunks' prompts, which is its
-sections' uuids, leads and text, the document's title and head, whether
-the node opens the document, and whether another node of the document
-has words. When a document's text changes, the keyword index and the
+sections' uuids, leads and text, the document's title, head and context
+(§"Words"), whether the node opens the document, and whether another
+node of the document has words. When a document's text changes, the keyword index and the
 cache compare each node's hash with the one they filed, and write only
 the nodes whose hash moved and drop the nodes the document no longer
 has. A message appended to a thread of a thousand writes one node's rows
@@ -142,11 +142,12 @@ words, which decides whether a chunk that is only the head is dropped
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
-`node_renders.text_hash_blake3` hashed with its front matter and the
-names of the places the document sits in (`IndexKey::drawn_now_of`),
-since its title and facts come from the first and its text's `In:` line
-from the second: a pull request closed, or a document whose folder is
-renamed, is drawn again though its pieces did not change. They record different things: `search_documents`
+`node_renders.text_hash_blake3` hashed with its front matter, its row's
+name and the names of the places the document sits in
+(`IndexKey::drawn_now_of`), since its title and facts come from the
+first two and its text's `In:` line and its context from the last: a
+pull request closed, a document renamed, or one whose folder is renamed,
+is drawn again though its pieces did not change. They record different things: `search_documents`
 is the rendering the keyword index holds, and `search_chunked` is the
 rendering an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:
@@ -179,24 +180,52 @@ read the second from the first:
 postings and no stored copy of the text. `bm25()` works on it;
 `snippet()` and `highlight()` do not, and nothing uses them.
 `tests/fts_facts.rs` holds each fact on the SQLite we link. One FTS row is
-one section (a message, or a piece of a page), title weighted twice the
-body. A section is filed under its node (`search_nodes`), as its
-`part`, so a node's rows are dropped and written without touching
-another's. The title is on a document's first section: the `title` its
-renderer put in `node_renders.front` where it wrote one (a name it cut, whole), else its
-row's name (`text::title`). It is the document's own all the same: where a
-filter drops that first message and keeps the document's row, the title still
-finds it.
+one section (a message, or a piece of a page), in three columns:
+
+1. `title`, on a document's first section only: the `title` its
+   renderer put in `node_renders.front` where it wrote one (a name it
+   cut, whole), else its row's name (`text::title`). It is the
+   document's own all the same: where a filter drops that first message
+   and keeps the document's row, the title still finds it.
+2. `body`: the section's text.
+3. `context`, on every section: the document's title, then the names of
+   the places above it, where it sits and each place it is filed under
+   (`text::context`): a Slack message's thread title, workspace and
+   channel; a page's title and folders; an email's subject, account and
+   the path of each label it is filed under. Names only, never a place's text. It is in no chunk's prompt,
+   so it moves no vector.
+
+`bm25` weighs them 2, 1 and 0.3: a word the section says itself counts
+over three times one it is only filed under, so a message that says
+"warp" ranks above one that is only in the `Warp core` folder.
 
 Every word typed is required, each quoted, so none is matched as a
-prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`).
-A conversation matches where one message holds every word, and the hit
-lands on that message: the words are ranked per message, not per thread,
-so a thread whose words are spread over several messages is found by
-meaning, not by its words. A page (`search_documents.conversation = 0`)
-may also hold the words across its pieces, ranked below one that says
-them in one place. `Reader::words` takes each document's best message in
-SQL before its cut, so one long chat cannot fill the cut by itself.
+prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`,
+`WordsQuery::every`). A section matches when every word is in its title,
+body or context **and** at least one is in its own title or body:
+
+```text
+{title body context} : ("netherfield" AND "darcy") AND {title body} : ("netherfield" OR "darcy")
+```
+
+So a reply saying "Darcy" in a thread titled "Netherfield ball" is found
+by `netherfield darcy`, and a page's third section saying "plasma" in
+the folder `Warp core` by `warp plasma`. A section whose context alone
+holds the words does not match: the place above it is what they name,
+and it is found by its own title; one word is asked of the section's own
+words alone. A conversation matches where one message holds every word
+in this way, and the hit lands on that message: the words are ranked per
+message, not per thread, so a thread whose words are spread over several
+messages is found by meaning, not by its words. A page
+(`search_documents.conversation = 0`) may also hold the words across its
+pieces and their context, as long as its pieces say one of them
+(`Reader::page_words`), ranked below one that says them in one place.
+`Reader::words` takes each document's best message in SQL before its
+cut, so one long chat cannot fill the cut by itself.
+
+A word, phrase or `-word` that filters (`text_clause` in
+`unified_grid_and_search_index/src/db.rs`) is one word, so it is asked of
+a section's own title and body alone.
 
 **Words are indexed as written**, case and accents folded
 (`tokenize='unicode61 remove_diacritics 2'`), with no stemming. A quoted
