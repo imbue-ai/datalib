@@ -10,7 +10,8 @@ use datalib_core::app_store::AppStore;
 use datalib_core::repo::DynAppRepo;
 
 use crate::{
-    allowed_hosts::AllowedHosts, auth::ApiToken, embed::FrameAncestors, supervisor, usage, AppState,
+    allowed_hosts::AllowedHosts, auth::ApiToken, embed::FrameAncestors, read_only::ReadOnly,
+    supervisor, usage, AppState,
 };
 
 /// Empties `system/tmp`, where the desktop app points a protected library's
@@ -57,6 +58,7 @@ pub async fn build_state(
     api_token: ApiToken,
     frame_ancestors: FrameAncestors,
     allowed_hosts: AllowedHosts,
+    read_only: ReadOnly,
 ) -> anyhow::Result<AppState> {
     datalib_core::layout::create_data_root(&root)
         .map_err(|e| anyhow::anyhow!("create data root {}: {e}", root.display()))?;
@@ -99,10 +101,12 @@ pub async fn build_state(
                 Vec::new(),
                 (*root).clone(),
                 None,
+                read_only,
             )),
             api_token,
             frame_ancestors: frame_ancestors.clone(),
             allowed_hosts: allowed_hosts.clone(),
+            read_only,
             usage: Arc::new(usage::UsageMonitor::new()),
             newer_root,
             shutting_down: Default::default(),
@@ -203,7 +207,7 @@ pub async fn build_state(
     let data_root = (*root).clone();
     let applets = tokio::task::spawn_blocking(move || {
         Arc::new(crate::applets::AppletRegistry::from_data_root(
-            &data_root, binary_dir,
+            &data_root, binary_dir, read_only,
         ))
     })
     .await
@@ -223,6 +227,7 @@ pub async fn build_state(
         api_token,
         frame_ancestors,
         allowed_hosts,
+        read_only,
         usage: monitor,
         newer_root: Vec::new(),
         shutting_down: Default::default(),
@@ -276,6 +281,7 @@ mod tests {
             token,
             Default::default(),
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
@@ -306,6 +312,7 @@ mod tests {
                 token.clone(),
                 Default::default(),
                 Default::default(),
+                Default::default(),
             )
             .await
             .unwrap(),
@@ -326,6 +333,7 @@ mod tests {
             None,
             None,
             token.clone(),
+            Default::default(),
             Default::default(),
             Default::default(),
         )
@@ -387,6 +395,7 @@ mod tests {
             token,
             Default::default(),
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
@@ -409,6 +418,7 @@ mod tests {
             None,
             None,
             token,
+            Default::default(),
             Default::default(),
             Default::default(),
         )
@@ -437,6 +447,7 @@ mod tests {
             None,
             None,
             token,
+            Default::default(),
             Default::default(),
             Default::default(),
         )
