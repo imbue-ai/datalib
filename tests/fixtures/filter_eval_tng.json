@@ -472,6 +472,15 @@
    ]
   },
   {
+   "id": "W8a",
+   "family": "words",
+   "note": "a phrase of a thread's subject, which none of its emails say, beside who sent one",
+   "steps": [
+    "from:command@starfleet.gov",
+    "\"Mission Briefing\""
+   ]
+  },
+  {
    "id": "W9",
    "family": "words",
    "note": "an address typed bare names rows, and is no word",

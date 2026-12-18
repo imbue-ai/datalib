@@ -927,6 +927,51 @@ async fn a_search_with_words_groups_the_rows_it_shows() {
     }
 }
 
+/// An email's subject is its thread's title, and its sender is its own. A
+/// quoted phrase of the subject kept the thread's row alone, `from:` the
+/// email's alone, and the two together nothing. `"Mission Briefing"` is in
+/// the subject of three senders' emails and in none of their texts.
+#[tokio::test]
+async fn a_phrase_of_a_subject_is_found_beside_a_person() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let found = async |q: &str| -> Vec<(String, String, String)> {
+        let found = search(&s, q, None, 50, None).await;
+        assert_eq!(search_error(&found), None, "{q}");
+        let shown = |r: SearchRow| (r.kind, r.author, r.name.unwrap_or_default());
+        found.rows.into_iter().map(shown).collect()
+    };
+    let email = |author: &str| ("Email".to_string(), author.to_string(), String::new());
+
+    let threads = found("source:tng_email \"Mission Briefing\"").await;
+    assert_eq!(
+        threads.iter().map(|(kind, _, _)| kind).collect::<Vec<_>>(),
+        ["Email Thread"],
+        "with no one named, the thread's own row says it"
+    );
+    for (key, author) in [
+        ("from:command@starfleet.gov", "Starfleet Command"),
+        (
+            "from:command@starfleet.gov semantic:off",
+            "Starfleet Command",
+        ),
+        ("from:laforge@enterprise.starfleet", "Geordi La Forge"),
+        (
+            "to:riker@enterprise.starfleet from:picard@enterprise.starfleet",
+            "Jean-Luc Picard",
+        ),
+    ] {
+        let q = format!("{key} \"Mission Briefing\"");
+        assert_eq!(found(&q).await, [email(author)], "{q}");
+    }
+    assert!(found("from:hello@risa.tourism \"Mission Briefing\"")
+        .await
+        .is_empty());
+    // One phrase is the subject's, the other the email's own.
+    let q = "from:laforge@enterprise.starfleet \"Mission Briefing\" \"coolant cycle\"";
+    assert_eq!(found(q).await, [email("Geordi La Forge")], "{q}");
+}
+
 /// A document is found by its picture: a picture whose vector is the
 /// query's own is the first the pictures' ranking finds, at the picture's
 /// row, and the whole search finds its document; `semantic:off` reads no

@@ -294,6 +294,17 @@ class TheOracle(WithALibrary):
         self.oracle.talks = set()
         self.assertEqual(self.found("warp breach"), {"log"}, "a page says both")
 
+    def test_a_phrase_of_the_title_is_said_for_the_rows_kept(self):
+        self.say("log", "Away team", log_1="Warp core", log_2="Core breach!")
+        self.say("poker", "Poker", poker_1="Deal me in")
+        self.oracle.drawn |= {self.facts.id[p]: [] for p in ("risa", "vulcan")}
+        self.assertEqual(self.kept('"away team"'), {"log"}, "its own row says it")
+        riker = "from:email:riker@e"
+        self.assertEqual(self.kept(f'{riker} "away team"'), {"log-2"})
+        self.assertEqual(self.kept(f'{riker} "away team" breach'), {"log-2"})
+        self.assertEqual(self.kept(f'{riker} "away team" "warp core"'), set())
+        self.assertEqual(self.kept(f'{riker} -"away team"'), {"log-2", "poker-1"})
+
     def test_an_address_typed_bare_is_who_a_row_names(self):
         self.assertEqual(self.kept("riker@e"), {"log-2", "poker-1"})
         self.assertEqual(
