@@ -17,6 +17,7 @@ pub struct ColSearch {
     sort_by: Option<String>,
     is: Option<String>,
     like: bool,
+    fold: bool,
 }
 
 impl ColSearch {
@@ -39,6 +40,8 @@ impl ColSearch {
             self.is = Some(text(meta)?);
         } else if meta.path.is_ident("like") {
             self.like = true;
+        } else if meta.path.is_ident("fold") {
+            self.fold = true;
         } else {
             return Ok(false);
         }
@@ -51,10 +54,11 @@ impl ColSearch {
             || self.sort_by.is_some()
             || self.is.is_some()
             || self.like
+            || self.fold
     }
 }
 
-pub const COL_KEYS: &str = "`search`, `alias`, `sort_by`, `is`, `like`";
+pub const COL_KEYS: &str = "`search`, `alias`, `fold`, `sort_by`, `is`, `like`";
 
 /// `#[portable_table(search(order = "…", range = "…", ranked))]`.
 pub struct TableSearch {
@@ -280,18 +284,24 @@ fn expand_search(
                 },
                 None => quote! { ::std::option::Option::None },
             };
+            let case = if s.fold {
+                quote! { ::datalib_query::table::Case::Folded }
+            } else {
+                quote! { ::datalib_query::table::Case::Exact }
+            };
             keys.push(quote! {
                 ::datalib_query::table::SearchKey {
                     key: #key,
                     aliases: &[#(#aliases),*],
                     column: #enum_name::#v,
                     vocabulary: #vocabulary,
+                    case: #case,
                 }
             });
-        } else if !s.aliases.is_empty() {
+        } else if !s.aliases.is_empty() || s.fold {
             return Err(syn::Error::new(
                 c.span,
-                "`alias` describes a key: add `search`",
+                "`alias` and `fold` describe a key: add `search`",
             ));
         }
         if let Some(word) = &s.is {

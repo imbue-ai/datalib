@@ -1,0 +1,357 @@
+//! Every key the search bar reads, in one table: the names it is typed by,
+//! what it reads, whether its value folds case, and so what values it
+//! takes. A term is parsed (`crate::query`), checked against the library
+//! (`IndexRepo::read_values`) and suggested (`IndexRepo::key_values`) by
+//! its row here and nothing else (docs/dev/search.md §"The keys").
+
+use std::sync::LazyLock;
+
+use datalib_h3::parse_box;
+use datalib_query::table::{Case, Column, FreeText, SearchKey, SearchTable};
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
+use datalib_schema::kinds::NodeKey;
+use strum::VariantArray;
+
+use crate::kind_columns::{KindColumn, KIND_COLUMNS};
+use crate::query::{Field, MUTED_WORDS};
+use crate::terms_keys::{self as t, Cells, TermsKey};
+use crate::under_node::Under;
+
+/// One key: `kind:`, `from:`, `channel:`.
+#[derive(Debug)]
+pub struct Key<C: 'static> {
+    pub key: &'static str,
+    /// Other spellings it reads: older keys people have typed and saved.
+    pub aliases: &'static [&'static str],
+    pub reads: Reads<C>,
+    pub case: Case,
+}
+
+/// What a key's term compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reads<C: 'static> {
+    /// A column of the table searched, declared on it.
+    Column(&'static SearchKey<C>),
+    /// The search terms (`crate::terms_keys`).
+    Terms(&'static TermsKey),
+    /// What only one kind of row has (`crate::kind_columns`).
+    OfKind(&'static KindColumn),
+    /// A node of the tree and every row under it (`crate::under_node`).
+    Under(Under),
+    /// The rows directly under a node (`crate::at_node`).
+    At,
+    /// The problems a person muted.
+    Muted,
+    Before,
+    After,
+    /// `is:<word>`: the column the word names is true.
+    Is,
+    /// How free text is searched (`crate::query::Semantic`).
+    Semantic,
+}
+
+/// What values a key takes, which is what a value is checked against and
+/// what the search bar suggests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Values {
+    /// One of these words, checked as the query is parsed.
+    Words(Vec<&'static str>),
+    /// A time, a box, a node's id or a similarity, read as the query is
+    /// parsed.
+    Form,
+    /// What the library holds: checked, and a folded key's value read as
+    /// the spellings held, when the search runs; suggested from the same
+    /// rows.
+    Held,
+}
+
+impl<C: Column> Key<C> {
+    pub fn values(&self) -> Values {
+        match self.reads {
+            Reads::Column(k) => k.vocabulary.map_or(Values::Held, |w| Values::Words(w())),
+            Reads::OfKind(k) => k.vocabulary.map_or(Values::Held, |w| Values::Words(w())),
+            Reads::Terms(k) if k.cells == Cells::Box => Values::Form,
+            Reads::Terms(_) | Reads::Under(_) => Values::Held,
+            Reads::Muted => Values::Words(MUTED_WORDS.to_vec()),
+            Reads::Is => Values::Words(flags::<C>().map(|(word, _)| *word).collect()),
+            Reads::At | Reads::Before | Reads::After | Reads::Semantic => Values::Form,
+        }
+    }
+
+    /// The field a term on this key with `value` compares; `None` for
+    /// `semantic:`, which is no filter.
+    pub fn field(&self, value: &str) -> Option<Field<C>> {
+        Some(match self.reads {
+            Reads::Column(k) => Field::Column(k),
+            Reads::Terms(k) => Field::Terms(k),
+            Reads::OfKind(k) => Field::OfKind(k),
+            Reads::Under(u) => Field::Under(u),
+            Reads::At => Field::At,
+            Reads::Muted => Field::Muted,
+            Reads::Before => Field::Before,
+            Reads::After => Field::After,
+            Reads::Is => Field::Is(flags::<C>().find(|(word, _)| *word == value)?.1),
+            Reads::Semantic => return None,
+        })
+    }
+
+    /// A value matched whole against one value a row holds, so a folded
+    /// one is read as the spellings held; a terms key matches in part
+    /// and folds in its SQL.
+    pub fn matches_whole(&self) -> bool {
+        matches!(
+            self.reads,
+            Reads::Column(_) | Reads::OfKind(_) | Reads::Under(_)
+        )
+    }
+
+    /// `value` as this key reads it, or why it is none of its values, when the query can tell without
+    /// the library: a word outside a key's words, or what is not a time, a
+    /// box, a node's id. A folded word is given its own spelling.
+    pub fn read_value(&self, typed: &str, value: &str) -> Result<String, String> {
+        let any = value == crate::db::ANY_VALUE;
+        match self.values() {
+            // A node is named one way however its uuid, or the link to it,
+            // was written.
+            Values::Held if self.reads == Reads::Under(Under::Id) => {
+                Ok(datalib_uuid_text::at_end(value).unwrap_or_else(|| value.to_string()))
+            }
+            Values::Held => Ok(value.to_string()),
+            Values::Words(words) => {
+                let held = words.iter().find(|w| match self.case {
+                    Case::Exact => **w == value,
+                    Case::Folded => w.eq_ignore_ascii_case(value),
+                });
+                match held {
+                    Some(word) => Ok(word.to_string()),
+                    None if any && self.reads != Reads::Is => Ok(value.to_string()),
+                    None => Err(format!(
+                        "`{typed}:` takes one of {}, not `{value}`",
+                        words.join(", ")
+                    )),
+                }
+            }
+            Values::Form => match self.reads {
+                Reads::Before | Reads::After => {
+                    match datalib_time::normalize_user_time_to_utc(value) {
+                        Some(_) => Ok(value.to_string()),
+                        None => Err(format!(
+                            "`{typed}:{value}` is not a time the search can read; write a day \
+                             (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a month or a \
+                             year (`2026-11`, `2026`), a time \
+                             (`2026-11-01T09:00`), or an offset from now (`-30d`, `-12h`, `-2w`)"
+                        )),
+                    }
+                }
+                Reads::Terms(_) => match parse_box(value) {
+                    Some(_) => Ok(value.to_string()),
+                    None => Err(format!(
+                        "`{typed}:` takes a box as west,south,east,north in degrees \
+                         (`{typed}:-122.52,37.70,-122.35,37.83`), not `{value}`"
+                    )),
+                },
+                Reads::At => datalib_uuid_text::at_end(value).ok_or_else(|| {
+                    format!("`at:` takes a place by its id, not `{value}`; a source is `source:`")
+                }),
+                Reads::Column(_)
+                | Reads::OfKind(_)
+                | Reads::Under(_)
+                | Reads::Muted
+                | Reads::Is
+                | Reads::Semantic => Ok(value.to_string()),
+            },
+        }
+    }
+}
+
+fn flags<C: Column>() -> impl Iterator<Item = &'static (&'static str, C)> {
+    <C::Table as SearchTable>::FLAGS.iter()
+}
+
+/// The keys of one search.
+#[derive(Debug)]
+pub struct Keys<C: 'static>(Vec<Key<C>>);
+
+impl<C: Column> Keys<C> {
+    /// A table's own keys: its columns', and the stamps, the flags and
+    /// how free text is searched, where it has them.
+    pub fn of_table() -> Self {
+        let table = |reads, key, aliases| Key {
+            key,
+            aliases,
+            reads,
+            case: Case::Folded,
+        };
+        let mut keys: Vec<Key<C>> = <C::Table as SearchTable>::KEYS
+            .iter()
+            .map(|k| Key {
+                key: k.key,
+                aliases: k.aliases,
+                reads: Reads::Column(k),
+                case: k.case,
+            })
+            .collect();
+        if <C::Table as SearchTable>::RANGE.is_some() {
+            keys.push(table(Reads::Before, "before", &[]));
+            // `since:` is `after:`, in the word a source's window uses.
+            keys.push(table(Reads::After, "after", &["since"]));
+        }
+        if !<C::Table as SearchTable>::FLAGS.is_empty() {
+            keys.push(table(Reads::Is, "is", &[]));
+        }
+        if matches!(<C::Table as SearchTable>::FREE_TEXT, FreeText::Ranked) {
+            keys.push(table(Reads::Semantic, "semantic", &[]));
+        }
+        Keys(keys)
+    }
+
+    /// [`Self::of_table`], and the grid index's: the search terms, the
+    /// tree, what only one kind of row has, and what a person muted.
+    fn with_the_index() -> Self {
+        let mut keys = Self::of_table().0;
+        let folded = |key, aliases, reads| Key {
+            key,
+            aliases,
+            reads,
+            case: Case::Folded,
+        };
+        let terms = |key, aliases, k| folded(key, aliases, Reads::Terms(k));
+        keys.extend([
+            terms("from", &["author"][..], &t::FROM),
+            terms("to", &[], &t::TO),
+            terms("cc", &[], &t::CC),
+            terms("bcc", &[], &t::BCC),
+            terms("recipient", &[], &t::RECIPIENT),
+            terms("mention", &[], &t::MENTION),
+            terms("with", &["involves"], &t::WITH),
+            // `in:` is Gmail's spelling (`in:sent`, `in:inbox`); a mailbox
+            // is a label here, and so is a label a person made.
+            terms("label", &["in"], &t::LABEL),
+            terms("place", &[], &t::PLACE),
+            terms("near", &[], &t::NEAR),
+            terms("bbox", &[], &t::BBOX),
+            terms("keyword", &["tag"], &t::KEYWORD),
+            terms("pictured", &[], &t::PICTURED),
+            terms("rating", &[], &t::RATING),
+            terms("pick", &[], &t::PICK),
+            terms("comment", &[], &t::COMMENT),
+            terms("collection", &["album"], &t::COLLECTION),
+            terms("camera", &[], &t::CAMERA),
+            terms("lens", &[], &t::LENS),
+            terms("time_zone", &[], &t::TIME_ZONE),
+        ]);
+        keys.push(Key {
+            key: crate::query::AT,
+            aliases: &[],
+            reads: Reads::At,
+            case: Case::Exact,
+        });
+        keys.extend(
+            KIND_COLUMNS
+                .iter()
+                .map(|k| folded(k.key, &[], Reads::OfKind(k))),
+        );
+        keys.push(folded(crate::query::MUTED, &[], Reads::Muted));
+        keys.push(Key {
+            key: "under",
+            aliases: &[],
+            reads: Reads::Under(Under::Id),
+            case: Case::Exact,
+        });
+        keys.push(folded("subject", &[], Reads::Under(Under::Subject)));
+        keys.extend(
+            NodeKey::VARIANTS
+                .iter()
+                .map(|k| folded(k.as_str(), &[], Reads::Under(Under::Key(*k)))),
+        );
+        Keys(keys)
+    }
+
+    /// The key a person typed, by its name or an alias.
+    pub fn find(&self, typed: &str) -> Option<&Key<C>> {
+        self.0
+            .iter()
+            .find(|k| k.key == typed || k.aliases.contains(&typed))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Key<C>> {
+        self.0.iter()
+    }
+
+    /// Why `typed:` is no key here, naming the ones there are.
+    pub fn unknown(&self, typed: &str) -> String {
+        let known: Vec<&str> = self.0.iter().map(|k| k.key).collect();
+        format!(
+            "`{typed}:` is not something the search can filter on; try one of {}",
+            known.join(", ")
+        )
+    }
+}
+
+static GRID: LazyLock<Keys<DatalibNodeColumn>> = LazyLock::new(Keys::with_the_index);
+
+/// The grid's keys: `datalib_nodes`' own, and the grid index's.
+pub fn grid() -> &'static Keys<DatalibNodeColumn> {
+    &GRID
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(typed: &str) -> &'static str {
+        grid().find(typed).map_or("", |k| k.key)
+    }
+
+    #[test]
+    fn every_name_and_alias_is_one_key() {
+        let mut seen: Vec<&str> = Vec::new();
+        for k in grid().iter() {
+            for name in std::iter::once(&k.key).chain(k.aliases) {
+                assert!(!seen.contains(name), "{name} is two keys");
+                seen.push(name);
+            }
+        }
+    }
+
+    #[test]
+    fn the_old_spellings_are_their_keys_now() {
+        for (typed, now) in [
+            ("author", "from"),
+            ("involves", "with"),
+            ("in", "label"),
+            ("tag", "keyword"),
+            ("album", "collection"),
+            ("since", "after"),
+        ] {
+            assert_eq!(key(typed), now, "{typed}");
+        }
+        assert_eq!(key("author_handle"), "");
+        assert_eq!(key("channel"), "channel");
+    }
+
+    /// `kind:`, `source:` and a node's name fold; an id never does.
+    #[test]
+    fn each_key_says_whether_it_folds() {
+        let case = |typed: &str| grid().find(typed).unwrap().case;
+        for folded in [
+            "kind", "source", "change", "from", "channel", "subject", "code",
+        ] {
+            assert_eq!(case(folded), Case::Folded, "{folded}");
+        }
+        for exact in ["id", "under", "at"] {
+            assert_eq!(case(exact), Case::Exact, "{exact}");
+        }
+    }
+
+    #[test]
+    fn a_folded_word_is_read_as_its_own_spelling() {
+        let read = |typed: &str, value: &str| grid().find(typed).unwrap().read_value(typed, value);
+        assert_eq!(read("severity", "Error"), Ok("error".to_string()));
+        assert_eq!(read("muted", "YES"), Ok("yes".to_string()));
+        assert_eq!(read("is", "Document"), Ok("document".to_string()));
+        assert!(read("severity", "eror").is_err());
+        assert!(read("is", "*").is_err());
+        assert_eq!(read("severity", "*"), Ok("*".to_string()));
+    }
+}

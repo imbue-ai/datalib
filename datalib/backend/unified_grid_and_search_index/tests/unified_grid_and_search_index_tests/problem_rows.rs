@@ -8,8 +8,8 @@ use datalib_etl_render::kinds::PROBLEM;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::kind_columns;
-use datalib_unified_grid_and_search_index::query::parse_query;
+use datalib_unified_grid_and_search_index::keys;
+use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 use datalib_unified_grid_and_search_index::search::SearchRow;
 use datalib_unified_grid_and_search_index::view;
@@ -74,11 +74,18 @@ async fn library_at(root: &Arc<PathBuf>) -> DoltRepo {
 }
 
 async fn rows(repo: &DoltRepo, query: &str) -> Vec<SearchRow> {
-    let parsed = parse_query(query);
+    let parsed = read(repo, query).await;
     assert_eq!(parsed.refusal(), None, "{query}");
     repo.search(&parsed, 100)
         .await
         .unwrap_or_else(|e| panic!("search {query}: {e}"))
+}
+
+/// `query` read against the library, as the applet reads it.
+async fn read(repo: &DoltRepo, query: &str) -> ParsedQuery {
+    repo.read_values(parse_query(query))
+        .await
+        .unwrap_or_else(|e| panic!("read {query}: {e}"))
 }
 
 /// The codes of the problems `query` finds, or the uuid of what else it does.
@@ -108,7 +115,8 @@ async fn a_problem_is_found_by_what_only_a_problem_has() {
         ("under:m1 severity:*", &all[..2]),
         ("under:t2 severity:*", &all[2..]),
         ("under:bridge severity:*", &all),
-        ("code:nothing_such", &[]),
+        ("code:NO_EMOJI", &all[1..2]),
+        ("step:SLACK/render_markdown", &all),
         // What no problem is has no severity to be told apart by.
         ("-severity:*", &["bridge", "m1", "t1", "t2", "ws"]),
     ] {
@@ -118,6 +126,14 @@ async fn a_problem_is_found_by_what_only_a_problem_has() {
     assert_eq!(
         refusal.as_deref(),
         Some("`severity:` takes one of error, warning, not `bad`")
+    );
+    let refusal = read(&repo, "code:nothing_such").await.refusal();
+    assert_eq!(
+        refusal.as_deref(),
+        Some(
+            "`code:nothing_such` matches nothing in the library; \
+             try one of coercion_failed, no_emoji, render_failed"
+        )
     );
 }
 
@@ -147,17 +163,18 @@ async fn a_problems_row_says_what_it_is_and_what_it_is_about() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_problems_values_are_counted_sorted_and_grouped() {
     let repo = library().await;
-    let counted = |q: &'static str, column, typed: &'static str| {
+    let counted = |q: &'static str, key: &'static str, typed: &'static str| {
         let repo = &repo;
         async move {
-            repo.kind_value_counts(&parse_query(q), column, typed)
+            let key = keys::grid().find(key).expect("a key");
+            repo.key_values(&parse_query(q), key, typed)
                 .await
                 .expect("count the values")
         }
     };
-    let some = |v: &str, n: u64| (v.to_string(), n);
+    let some = |v: &str, n: u64| (v.to_string(), Some(n));
     assert_eq!(
-        counted("", &kind_columns::CODE, "").await,
+        counted("", "code", "").await,
         [
             some("coercion_failed", 1),
             some("no_emoji", 1),
@@ -165,11 +182,11 @@ async fn a_problems_values_are_counted_sorted_and_grouped() {
         ]
     );
     assert_eq!(
-        counted("", &kind_columns::CODE, "FAILED").await,
+        counted("", "code", "FAILED").await,
         [some("coercion_failed", 1), some("render_failed", 1)]
     );
     assert_eq!(
-        counted("severity:warning", &kind_columns::STEP, "").await,
+        counted("severity:warning", "step", "").await,
         [some("slack/render_markdown", 2)]
     );
 
@@ -237,7 +254,13 @@ async fn a_problem_goes_with_what_it_was_about() {
     )
     .await;
     assert_eq!(codes(&repo, "severity:*").await, Vec::<String>::new());
-    assert_eq!(codes(&repo, "kind:Problem").await, Vec::<String>::new());
+    let none_left = read(&repo, "kind:Problem").await.refusal();
+    assert!(
+        none_left
+            .as_deref()
+            .is_some_and(|why| why.starts_with("`kind:Problem` matches nothing")),
+        "{none_left:?}"
+    );
     assert_eq!(codes(&repo, "").await, ["bridge", "t2", "ws"]);
 }
 

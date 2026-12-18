@@ -8,7 +8,7 @@
 use datalib_query::table::Column;
 use strum::VariantArray;
 
-use crate::db::ANY_VALUE;
+use crate::db::{is_one_of, ANY_VALUE};
 
 #[derive(Debug)]
 pub struct KindColumn {
@@ -74,9 +74,12 @@ pub static STEP: KindColumn = of_problems!("step", "step_id", "problem_nodes_by_
 
 pub const KIND_COLUMNS: &[&KindColumn] = &[&SEVERITY, &CODE, &STEP];
 
-/// The column `key` compares, when it is one of these.
-pub fn key(key: &str) -> Option<&'static KindColumn> {
-    KIND_COLUMNS.iter().copied().find(|k| k.key == key)
+impl KindColumn {
+    /// [`crate::held::column_spellings_sql`] over its table, through the
+    /// index on it.
+    pub(crate) fn spellings_sql(&self) -> String {
+        crate::held::column_spellings_sql(self.table, self.column, self.index)
+    }
 }
 
 /// What a grid column's value is: a column of the table searched, or one
@@ -97,9 +100,9 @@ impl<C: Column> RowValue<C> {
     }
 }
 
-/// The rows whose `column` is `value`, as one clause over `datalib_nodes`
-/// and the values it binds.
-pub fn clause(column: &KindColumn, value: &str, negate: bool) -> (String, Vec<String>) {
+/// The rows whose `column` is one of `values`, as one clause over
+/// `datalib_nodes` and the values it binds.
+pub fn clause(column: &KindColumn, values: &[String], negate: bool) -> (String, Vec<String>) {
     let KindColumn {
         table,
         column,
@@ -107,10 +110,10 @@ pub fn clause(column: &KindColumn, value: &str, negate: bool) -> (String, Vec<St
         ..
     } = column;
     let not = if negate { "NOT " } else { "" };
-    let (keeps, bound) = if value == ANY_VALUE {
+    let (keeps, bound) = if values == [ANY_VALUE] {
         (format!("{column} != ''"), Vec::new())
     } else {
-        (format!("{column} = ?"), vec![value.to_string()])
+        (is_one_of(column, values.len()), values.to_vec())
     };
     (
         format!("uuid {not}IN (SELECT uuid FROM {table} INDEXED BY {index} WHERE {keeps})"),
@@ -174,14 +177,14 @@ mod tests {
 
     #[test]
     fn a_clause_reads_the_kinds_table_by_its_index() {
-        let (sql, bound) = clause(&SEVERITY, "error", false);
+        let (sql, bound) = clause(&SEVERITY, &["error".to_string()], false);
         assert_eq!(
             sql,
             "uuid IN (SELECT uuid FROM problem_nodes INDEXED BY problem_nodes_by_severity \
              WHERE severity = ?)"
         );
         assert_eq!(bound, ["error"]);
-        let (sql, bound) = clause(&STEP, ANY_VALUE, true);
+        let (sql, bound) = clause(&STEP, &[ANY_VALUE.to_string()], true);
         assert!(
             sql.starts_with("uuid NOT IN (") && sql.ends_with("step_id != '')"),
             "{sql}"

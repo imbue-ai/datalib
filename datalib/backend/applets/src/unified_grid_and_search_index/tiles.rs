@@ -37,7 +37,7 @@ pub async fn handler(
     if let Some(why) = parsed.refusal() {
         return refuse(why);
     }
-    let (parsed, key) = match super::with_people(&s.root, &q, parsed).await {
+    let (parsed, key) = match super::with_people(&s, &q, parsed).await {
         Ok(read) => read,
         Err(why) => return failed(why),
     };

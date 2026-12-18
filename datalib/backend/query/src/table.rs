@@ -52,6 +52,18 @@ pub struct SearchKey<C: 'static> {
     /// outside it is refused with these, never matched against nothing
     /// (`severity:eror` would read as "no errors").
     pub vocabulary: Option<fn() -> Vec<&'static str>>,
+    pub case: Case,
+}
+
+/// Whether a key's value matches a held value only in the same case, or
+/// in any. Every key declares one (`fold` on a column's `search`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Case {
+    /// An id, a stamp, a number: `id:` an upstream wrote in its own case.
+    Exact,
+    /// A word a person types as they remember it: `kind:photo` is
+    /// `kind:Photo`. Only ASCII letters fold, as SQLite's `NOCASE` does.
+    Folded,
 }
 
 /// One key per name in a table, so the name is the identity.

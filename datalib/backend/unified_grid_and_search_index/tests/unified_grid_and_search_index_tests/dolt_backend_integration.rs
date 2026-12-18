@@ -14,6 +14,7 @@ use datalib_unified_grid_and_search_index::db::{
 use datalib_unified_grid_and_search_index::dolt_repo::{landing_rows_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::{group_sql, where_within, Within};
+use datalib_unified_grid_and_search_index::keys::{Key, Reads};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
@@ -418,16 +419,32 @@ async fn a_key_suggests_its_values_most_rows_first() {
     .await;
     commit(&writer, "rows").await;
     let repo = DoltRepo::open(root.clone()).await.unwrap();
+    // A key on the author column, which the grid's search reads through
+    // `from:` instead, so its values are the column's alone.
+    static AUTHOR: datalib_query::table::SearchKey<DatalibNodeColumn> =
+        datalib_query::table::SearchKey {
+            key: "author",
+            aliases: &[],
+            column: DatalibNodeColumn::Author,
+            vocabulary: None,
+            case: datalib_query::table::Case::Folded,
+        };
+    let author = Key {
+        key: "author",
+        aliases: &[],
+        reads: Reads::Column(&AUTHOR),
+        case: datalib_query::table::Case::Folded,
+    };
     let values = |q: &'static str, typed: &'static str| {
-        let repo = &repo;
+        let (repo, author) = (&repo, &author);
         async move {
-            repo.value_counts(&parse_query(q), DatalibNodeColumn::Author, typed)
+            repo.key_values(&parse_query(q), author, typed)
                 .await
                 .unwrap()
         }
     };
-    let pairs = |v: &[(&str, u64)]| -> Vec<(String, u64)> {
-        v.iter().map(|(s, n)| (s.to_string(), *n)).collect()
+    let pairs = |v: &[(&str, u64)]| -> Vec<(String, Option<u64>)> {
+        v.iter().map(|(s, n)| (s.to_string(), Some(*n))).collect()
     };
 
     assert_eq!(

@@ -13,7 +13,8 @@ measure it. The query language is in
 | what | where |
 |---|---|
 | the search box's grammar, with no table in it | `query/` (`datalib_query`) |
-| the keys a grid takes, the SQL they become, the repo that runs it | `unified_grid_and_search_index/` |
+| every key a grid takes, in one table | `unified_grid_and_search_index/src/keys.rs` |
+| the SQL the keys become, the repo that runs it | `unified_grid_and_search_index/` |
 | the keyword index, the chunks and the vectors | `search_index/` |
 | text and images to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
 | a request, from its query to its answer | `applets/src/unified_grid_and_search_index/` |
@@ -58,6 +59,38 @@ A reader requires the shape this build writes, checked inside each read
 ([`store_meta/README.md`](../../datalib/backend/store_meta/README.md)),
 and reads inside one transaction, so one answer is of one state of the
 index.
+
+## The keys
+
+Every key is a row of one table (`keys::grid()`): the name it is typed
+by, its aliases, what it reads (a column, the search terms, the tree,
+what only one kind of row has) and whether its value folds case
+(`Case`). A term is parsed, checked and suggested by that row alone:
+
+1. **Parsed**: a key not in the table is refused, naming the ones there
+   are. A value whose key takes a closed set of words (`severity:`,
+   `is:`, `muted:`) or a form (a time, a box, a node's id) is checked
+   here, and a folded word is read as the word's own spelling.
+2. **Read against the library** (`IndexRepo::read_values`, after
+   `with_people` has read the person's stores): a key that matches a
+   value whole and folds it (`kind:`, `source:`, `change:`, `channel:`
+   and the other names, `subject:`, `code:`, `step:`) is read as the
+   spellings the index holds, so `kind:photo` is `kind:Photo` and the
+   key's own index still answers it (`held.rs` says how they are read).
+   Any other key's term is tried alone. A value no row matches refuses
+   the search, naming the values the key holds.
+3. **Suggested** (`IndexRepo::key_values`): the values the key holds,
+   the same ones a refusal names, among the rows the rest of the query
+   keeps.
+
+Three kinds of term are not read against the library, so a miss on
+them finds nothing rather than being refused:
+
+1. a person key's (`from:`, `to:`, `with:`, …), which also reaches the
+   handles the contacts store and the names seen beside them give it;
+2. a key that finds what a person said in the Annotations app
+   (`label:`, `rating:`, `pick:`, `comment:`);
+3. a cell a place key reads as a range of the map.
 
 ## What a search does
 
@@ -279,10 +312,12 @@ searches the ranks answer in milliseconds took seconds or over 30 s
 
 ### Adding a key or an index
 
-A key is declared on its column, `#[col(…, search = "…")]` on
-`DatalibNode` (`etl/macros/README.md` §"Searched tables"), so a key,
-its column and the SQL that reads it cannot drift apart; a new column is
-[`datalib_nodes.md`](datalib_nodes.md) §"Adding a column". Then:
+A key on a column is declared on it, `#[col(…, search = "…")]` on
+`DatalibNode` (`etl/macros/README.md` §"Searched tables"), with `fold`
+when its value matches in any case, so a key, its column and the SQL
+that reads it cannot drift apart; a new column is
+[`datalib_nodes.md`](datalib_nodes.md) §"Adding a column". Any other key
+is a row of `keys.rs`. Then:
 
 1. Give the key an index of the shape above, or put it in `SCANS` in the
    test and say why people rarely narrow by it.
