@@ -24,6 +24,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use datalib_decision::{settled_sql, DecidedHow, Decision};
 
+pub mod bookmarks;
 pub mod read;
 pub mod rules;
 pub mod schema;
@@ -58,7 +59,33 @@ pub const LADDER: &[Migration] = &[
         name: "a person's own annotation is reviewed when made",
         apply: |conn| Box::pin(review_manual_annotations(conn)),
     },
+    Migration {
+        version: 4,
+        name: "the label Bookmarks has the role bookmarks",
+        apply: |conn| Box::pin(bookmarks_label_gets_its_role(conn)),
+    },
 ];
+
+/// Rung 4: the label *Bookmarks* an older build made as an ordinary
+/// label is the one the app files a bookmark under, found by its role.
+/// A store whose person removed or renamed it gets a new one at the
+/// next open, as for any role.
+async fn bookmarks_label_gets_its_role(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    sql!(
+        "annotations.migrate.give_bookmarks_its_role",
+        "UPDATE labels SET role = ? \
+          WHERE role IS NULL AND parent_uuid IS NULL AND name = ? \
+            AND EXISTS (SELECT 1 FROM once WHERE what = ?)"
+    )
+    .query()
+    .bind(Role::Bookmarks.as_str())
+    .bind(Role::Bookmarks.first_name())
+    .bind(BOOKMARKS_MADE_ONCE)
+    .execute(&mut *conn)
+    .await
+    .context("give the label Bookmarks its role")?;
+    Ok(())
+}
 
 /// Rung 1: a document and each part of it are nodes, named
 /// `datalib:node/<uuid>` like any other; `rules::retarget_retired_docs`
@@ -202,6 +229,9 @@ pub enum Role {
     /// A problem a person has seen: it counts toward nothing
     /// (`README.md` §"Muting a problem").
     Muted,
+    /// What a person keeps to come back to: the ☆ in a pane's header
+    /// files what the pane shows here (`README.md` §"Bookmarks").
+    Bookmarks,
 }
 
 impl Role {
@@ -219,6 +249,7 @@ impl Role {
         match self {
             Role::Real => "Real",
             Role::Muted => "Muted problems",
+            Role::Bookmarks => "Bookmarks",
         }
     }
 }
@@ -227,10 +258,10 @@ impl Role {
 /// told from a source's own: `ui/src/cards/annotations.ts` draws the same.
 pub const MARK: &str = "\u{270a}";
 
-/// The label the store starts with, as any other: a person may rename or
-/// remove it, and it is not made again.
-pub const BOOKMARKS: &str = "Bookmarks";
-const BOOKMARKS_ONCE: &str = "make the label Bookmarks";
+/// What an older build recorded in `once` when it made the label
+/// *Bookmarks*, which rung 4 reads.
+const BOOKMARKS_MADE_ONCE: &str = "make the label Bookmarks";
+const BOOKMARKS_COPIED_ONCE: &str = "copy the bookmarks store";
 
 /// The uuid of the label for `role`, minted from its name by the one rule
 /// (`docs/dev/entity_ids.md`), as the Library tree minted the contacts
@@ -388,14 +419,14 @@ pub struct Store {
 
 impl Store {
     /// Opens the store of `data_root` as its writer. An open makes the
-    /// label of each [`Role`] that has none, and the first one the label
-    /// *Bookmarks*.
+    /// label of each [`Role`] that has none, and the first one copies the
+    /// bookmarks store an older build kept (`bookmarks.rs`).
     pub async fn open(data_root: &Path) -> Result<Self> {
         let pool =
             doltlite_raw::open_curated(&store_path(data_root), DDL, StoreKind::Annotations, LADDER)
                 .await?;
         let store = Self { pool };
-        if let Err(e) = store.settle_first_open().await {
+        if let Err(e) = store.settle_first_open(data_root).await {
             store.pool.close().await;
             return Err(e);
         }
@@ -406,7 +437,7 @@ impl Store {
         self.pool.close().await;
     }
 
-    async fn settle_first_open(&self) -> Result<()> {
+    async fn settle_first_open(&self, data_root: &Path) -> Result<()> {
         let (now, tz) = now();
         let mut made = Vec::new();
         for role in Role::VARIANTS {
@@ -428,29 +459,67 @@ impl Store {
                 made.push(name);
             }
         }
-        if !done_once(&self.pool, BOOKMARKS_ONCE).await? {
-            let mut tx = self.pool.begin().await?;
+        if !made.is_empty() {
+            self.commit(&format!("annotations: make the label {}", made.join(", ")))
+                .await?;
+        }
+        if !done_once(&self.pool, BOOKMARKS_COPIED_ONCE).await? {
+            self.copy_bookmarks_store(data_root).await?;
+        }
+        Ok(())
+    }
+
+    async fn copy_bookmarks_store(&self, data_root: &Path) -> Result<()> {
+        let path = datalib_home::store_path(data_root);
+        let entries = match path.exists() {
+            true => datalib_home::read_all(&path).await?,
+            false => Vec::new(),
+        };
+        let labels = all_labels(&self.pool).await?;
+        let bookmarks = labels
+            .iter()
+            .find(|l| l.role == Some(Role::Bookmarks))
+            .context("the label with the role bookmarks, which this open made")?
+            .label_uuid
+            .clone();
+        let filed = all_rows_in(&self.pool)
+            .await?
+            .into_iter()
+            .filter(|r| r.kind == AnnotationKind::Filing)
+            .filter_map(|r| Some((r.target, r.label_uuid?)))
+            .collect();
+        let plan = bookmarks::plan(&entries, &labels, &filed, &bookmarks)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("copy {}", path.display()))?;
+        let (now, tz) = now();
+        let mut tx = self.pool.begin().await?;
+        for l in &plan.labels {
             insert_label(
                 &mut *tx,
                 &LabelRow {
-                    label_uuid: uuid::Uuid::new_v4().to_string(),
-                    name: BOOKMARKS.to_string(),
-                    parent_uuid: None,
+                    label_uuid: l.label_uuid.clone(),
+                    name: l.name.clone(),
+                    parent_uuid: Some(l.parent_uuid.clone()),
                     role: None,
                     created_at_utc: now.clone(),
                     tz_offset: tz.clone(),
                 },
             )
             .await?;
-            record_once(&mut *tx, BOOKMARKS_ONCE, None, 1, &now, &tz).await?;
-            tx.commit().await?;
-            made.push(BOOKMARKS.to_string());
         }
-        if !made.is_empty() {
-            self.commit(&format!("annotations: make the label {}", made.join(", ")))
-                .await?;
+        for f in &plan.filings {
+            let slot = Slot::filing(&f.target, &f.label_uuid).shown(Some(&f.shown_as));
+            upsert_row(&mut *tx, &slot.new_row(Some(1), None, &now, &tz)).await?;
         }
-        Ok(())
+        let rows = plan.labels.len() + plan.filings.len();
+        record_once(&mut *tx, BOOKMARKS_COPIED_ONCE, None, rows, &now, &tz).await?;
+        tx.commit().await?;
+        self.commit(&format!(
+            "annotations: copy the bookmarks store, {} folders and {} links",
+            plan.labels.len(),
+            plan.filings.len()
+        ))
+        .await
     }
 
     async fn commit(&self, msg: &str) -> Result<()> {

@@ -20,7 +20,6 @@ rust_library(
         "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:sqlx",
-        "@datalib_crates//:uuid",
     ],
 )
 
