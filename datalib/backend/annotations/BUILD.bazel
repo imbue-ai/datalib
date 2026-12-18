@@ -7,6 +7,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 rust_library(
     name = "datalib_annotations",
     srcs = [
+        "src/bookmarks.rs",
         "src/lib.rs",
         "src/read.rs",
         "src/rules.rs",
@@ -21,6 +22,7 @@ rust_library(
         "//datalib/backend/decision:datalib_decision",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/home:datalib_home",
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",

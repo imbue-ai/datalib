@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { GRID, firstRowUuid, openRowByUuid, viewPane } from "./grid-helpers";
+import { GRID, firstRowUuid, openRowByUuid, lastPane } from "./grid-helpers";
 
 // A document a card opens (a grid row's) is on screen. The old layout's
 // columns scrolled sideways, and one wider than the window used to open
@@ -15,11 +15,11 @@ test("opening a document in a narrow window shows it inside the window", async (
   await page.goto(GRID);
   const rowId = await firstRowUuid(page);
   await openRowByUuid(page, rowId);
-  await expect(viewPane(page).locator(".chat-preview")).toBeVisible();
+  await expect(lastPane(page).locator(".chat-preview")).toBeVisible();
   // ±1 for sub-pixel layout.
   await expect
     .poll(async () => {
-      const box = (await viewPane(page).boundingBox())!;
+      const box = (await lastPane(page).boundingBox())!;
       return box.x >= 0 && box.x + box.width <= 900 + 1 && box.width > 200;
     })
     .toBe(true);

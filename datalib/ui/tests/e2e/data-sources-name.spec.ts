@@ -17,8 +17,8 @@ import {
   TABLE_ROWS,
   expectSyncEverything,
   showSidebar,
-  sidebarEntry,
   SAVE_ANSWERED,
+  openSourcesInTree,
 } from "./grid-helpers";
 
 async function openManager(page: Page) {
@@ -477,7 +477,7 @@ async function openSourcesWhileReading(page: Page, answer: (route: Route) => Pro
     else await r.fallback();
   });
   await showSidebar(page, true);
-  await sidebarEntry(page, "Manage").click();
+  await openSourcesInTree(page);
 }
 
 async function fillInPhotos(page: Page) {

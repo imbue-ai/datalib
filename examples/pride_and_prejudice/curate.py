@@ -422,16 +422,16 @@ def annotate(a, found: Found) -> None:
         },
     )
 
-    # Home: the novel, and Pemberley.
-    reading = a.folder("Reading alongside")
+    # Bookmarks: the novel, and Pemberley.
+    reading = a.label("Reading alongside", parent=a.bookmarks())
     for v in ("I", "II", "III"):
-        a.link(found.volume(v), f"Volume {v}", parent=reading)
-    a.link(
-        a.place("Applets", "Annotations", "Pride and Prejudice"),
+        a.bookmark(found.volume(v), f"Volume {v}", label=reading)
+    a.bookmark(
+        a.place("Annotations", "Pride and Prejudice"),
         "Chapter by chapter",
-        parent=reading,
+        label=reading,
     )
-    derbyshire = a.folder("Pemberley")
+    derbyshire = a.label("Pemberley", parent=a.bookmarks())
     for target, name in [
         (found.chapter(43), "Chapter 43, in the novel"),
         (pemberley, "From the top of the rise"),
@@ -449,9 +449,9 @@ def annotate(a, found: Found) -> None:
             "How that picture was drawn",
         ),
     ]:
-        a.link(target, name, parent=derbyshire)
-    a.link(letter, "His letter")
-    a.link(found.made(NOTE_TITLE), NOTE_TITLE)
+        a.bookmark(target, name, label=derbyshire)
+    a.bookmark(letter, "His letter")
+    a.bookmark(found.made(NOTE_TITLE), NOTE_TITLE)
 
 
 def curate(a, story: Story) -> None:

@@ -127,8 +127,8 @@ source's last run. No visitor can ask it for a sync, since
    `DATALIB_ALLOWED_HOSTS` to the public name.
 3. The places map: OpenStreetMap's tile policy does not allow a public
    service to send its visitors' tile requests to tile.openstreetmap.org
-   at volume. Either turn the basemap off in the library
-   (`system/map_tiles.json`) or use a tile provider that allows it.
+   at volume. Either leave the basemap off in the library, as it starts
+   (`system/map_tiles.json`), or use a tile provider that allows it.
 
 ## 5. Not covered
 
