@@ -66,6 +66,17 @@ pub enum Case {
     Folded,
 }
 
+impl Case {
+    /// Whether `a` and `b` are one value by this rule. `Folded` folds the
+    /// ASCII letters alone, as SQLite's `NOCASE` does.
+    pub fn same(self, a: &str, b: &str) -> bool {
+        match self {
+            Case::Exact => a == b,
+            Case::Folded => a.eq_ignore_ascii_case(b),
+        }
+    }
+}
+
 /// One key per name in a table, so the name is the identity.
 impl<C> PartialEq for SearchKey<C> {
     fn eq(&self, other: &Self) -> bool {

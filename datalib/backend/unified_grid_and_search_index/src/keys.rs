@@ -9,10 +9,11 @@ use std::sync::LazyLock;
 use datalib_h3::parse_box;
 use datalib_query::table::{Case, Column, FreeText, SearchKey, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
+use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::kinds::NodeKey;
 use strum::VariantArray;
 
-use crate::kind_columns::{KindColumn, KIND_COLUMNS};
+use crate::kind_columns::{self, KindColumn, KIND_COLUMNS};
 use crate::query::{Field, MUTED_WORDS};
 use crate::terms_keys::{self as t, Cells, TermsKey};
 use crate::under_node::Under;
@@ -25,6 +26,38 @@ pub struct Key<C: 'static> {
     pub aliases: &'static [&'static str],
     pub reads: Reads<C>,
     pub case: Case,
+    /// The set its values are drawn from, where what it reads does not
+    /// say so itself.
+    pub closed: Option<Closed>,
+}
+
+/// A set a key's values are drawn from that the build or the config
+/// defines, not the library.
+#[derive(Debug, Clone, Copy)]
+pub enum Closed {
+    /// A closed list in the code, checked as the query is parsed.
+    Words(fn() -> Vec<&'static str>),
+    Defined(Defined),
+}
+
+/// A set read when the search runs, beside the values the library holds:
+/// a value in neither is refused, and one in the set that no row holds
+/// finds nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Defined {
+    /// The kinds `datalib_etl_render` defines, which any library can hold
+    /// (`Problem`, `Source`, `Step`, `Heading`, …). No list names every
+    /// kind: a source's are in its render crate, which the search does
+    /// not link, and Beeper composes its own from what upstream names.
+    Kinds,
+    /// The config's groups (a source, a comparison, an index), as the
+    /// index holds a node for each.
+    Groups,
+    /// The config's steps, as the index holds a node for each.
+    Steps,
+    /// Every problem `Reason`. A writer may name its own rule instead,
+    /// so the codes are not a closed list.
+    Codes,
 }
 
 /// What a key's term compares.
@@ -63,10 +96,17 @@ pub enum Values {
     /// the spellings held, when the search runs; suggested from the same
     /// rows.
     Held,
+    /// What the library holds and a set the build or the config defines.
+    Defined(Defined),
 }
 
 impl<C: Column> Key<C> {
     pub fn values(&self) -> Values {
+        match self.closed {
+            Some(Closed::Words(words)) => return Values::Words(words()),
+            Some(Closed::Defined(set)) => return Values::Defined(set),
+            None => {}
+        }
         match self.reads {
             Reads::Column(k) => k.vocabulary.map_or(Values::Held, |w| Values::Words(w())),
             Reads::OfKind(k) => k.vocabulary.map_or(Values::Held, |w| Values::Words(w())),
@@ -116,12 +156,9 @@ impl<C: Column> Key<C> {
             Values::Held if self.reads == Reads::Under(Under::Id) => {
                 Ok(datalib_uuid_text::at_end(value).unwrap_or_else(|| value.to_string()))
             }
-            Values::Held => Ok(value.to_string()),
+            Values::Held | Values::Defined(_) => Ok(value.to_string()),
             Values::Words(words) => {
-                let held = words.iter().find(|w| match self.case {
-                    Case::Exact => **w == value,
-                    Case::Folded => w.eq_ignore_ascii_case(value),
-                });
+                let held = words.iter().find(|w| self.case.same(w, value));
                 match held {
                     Some(word) => Ok(word.to_string()),
                     None if any && self.reads != Reads::Is => Ok(value.to_string()),
@@ -181,6 +218,7 @@ impl<C: Column> Keys<C> {
             aliases,
             reads,
             case: Case::Folded,
+            closed: None,
         };
         let mut keys: Vec<Key<C>> = <C::Table as SearchTable>::KEYS
             .iter()
@@ -189,6 +227,7 @@ impl<C: Column> Keys<C> {
                 aliases: k.aliases,
                 reads: Reads::Column(k),
                 case: k.case,
+                closed: None,
             })
             .collect();
         if <C::Table as SearchTable>::RANGE.is_some() {
@@ -214,6 +253,7 @@ impl<C: Column> Keys<C> {
             aliases,
             reads,
             case: Case::Folded,
+            closed: None,
         };
         let terms = |key, aliases, k| folded(key, aliases, Reads::Terms(k));
         keys.extend([
@@ -245,6 +285,7 @@ impl<C: Column> Keys<C> {
             aliases: &[],
             reads: Reads::At,
             case: Case::Exact,
+            closed: None,
         });
         keys.extend(
             KIND_COLUMNS
@@ -257,6 +298,7 @@ impl<C: Column> Keys<C> {
             aliases: &[],
             reads: Reads::Under(Under::Id),
             case: Case::Exact,
+            closed: None,
         });
         keys.push(folded("subject", &[], Reads::Under(Under::Subject)));
         keys.extend(
@@ -288,7 +330,37 @@ impl<C: Column> Keys<C> {
     }
 }
 
-static GRID: LazyLock<Keys<DatalibNodeColumn>> = LazyLock::new(Keys::with_the_index);
+impl Keys<DatalibNodeColumn> {
+    /// [`Self::with_the_index`], each key given the set the build or the
+    /// config defines for it.
+    fn of_the_grid() -> Self {
+        use DatalibNodeColumn as G;
+        let mut keys = Self::with_the_index();
+        for k in &mut keys.0 {
+            k.closed = match k.reads {
+                Reads::Column(c) if c.column == G::Kind => Some(Closed::Defined(Defined::Kinds)),
+                Reads::Column(c) if c.column == G::SourceId => {
+                    Some(Closed::Defined(Defined::Groups))
+                }
+                Reads::Column(c) if c.column == G::DiffStatus => Some(Closed::Words(changes)),
+                Reads::OfKind(c) if *c == kind_columns::STEP => {
+                    Some(Closed::Defined(Defined::Steps))
+                }
+                Reads::OfKind(c) if *c == kind_columns::CODE => {
+                    Some(Closed::Defined(Defined::Codes))
+                }
+                _ => None,
+            };
+        }
+        keys
+    }
+}
+
+fn changes() -> Vec<&'static str> {
+    DiffStatus::VARIANTS.iter().map(|s| s.as_str()).collect()
+}
+
+static GRID: LazyLock<Keys<DatalibNodeColumn>> = LazyLock::new(Keys::of_the_grid);
 
 /// The grid's keys: `datalib_nodes`' own, and the grid index's.
 pub fn grid() -> &'static Keys<DatalibNodeColumn> {

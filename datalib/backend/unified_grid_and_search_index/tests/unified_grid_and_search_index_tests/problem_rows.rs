@@ -116,6 +116,8 @@ async fn a_problem_is_found_by_what_only_a_problem_has() {
         ("under:t2 severity:*", &all[2..]),
         ("under:bridge severity:*", &all),
         ("code:NO_EMOJI", &all[1..2]),
+        // A reason no problem here gives is a code all the same.
+        ("code:fetch_failed", &[]),
         ("step:SLACK/render_markdown", &all),
         // What no problem is has no severity to be told apart by.
         ("-severity:*", &["bridge", "m1", "t1", "t2", "ws"]),
@@ -128,12 +130,12 @@ async fn a_problem_is_found_by_what_only_a_problem_has() {
         Some("`severity:` takes one of error, warning, not `bad`")
     );
     let refusal = read(&repo, "code:nothing_such").await.refusal();
-    assert_eq!(
-        refusal.as_deref(),
-        Some(
-            "`code:nothing_such` matches nothing in the library; \
-             try one of coercion_failed, no_emoji, render_failed"
-        )
+    assert!(
+        refusal.as_deref().is_some_and(|why| why.starts_with(
+            "`code:nothing_such` matches nothing in the library; the most common are \
+             coercion_failed, no_emoji, render_failed, undeserializable, no_identity,"
+        )),
+        "{refusal:?}"
     );
 }
 
@@ -173,17 +175,23 @@ async fn a_problems_values_are_counted_sorted_and_grouped() {
         }
     };
     let some = |v: &str, n: u64| (v.to_string(), Some(n));
+    // Then the codes no problem here has, which find nothing.
     assert_eq!(
-        counted("", "code", "").await,
+        counted("", "code", "").await[..4],
         [
             some("coercion_failed", 1),
             some("no_emoji", 1),
-            some("render_failed", 1)
+            some("render_failed", 1),
+            some("undeserializable", 0)
         ]
     );
     assert_eq!(
         counted("", "code", "FAILED").await,
-        [some("coercion_failed", 1), some("render_failed", 1)]
+        [
+            some("coercion_failed", 1),
+            some("render_failed", 1),
+            some("fetch_failed", 0)
+        ]
     );
     assert_eq!(
         counted("severity:warning", "step", "").await,
@@ -254,13 +262,7 @@ async fn a_problem_goes_with_what_it_was_about() {
     )
     .await;
     assert_eq!(codes(&repo, "severity:*").await, Vec::<String>::new());
-    let none_left = read(&repo, "kind:Problem").await.refusal();
-    assert!(
-        none_left
-            .as_deref()
-            .is_some_and(|why| why.starts_with("`kind:Problem` matches nothing")),
-        "{none_left:?}"
-    );
+    assert_eq!(codes(&repo, "kind:Problem").await, Vec::<String>::new());
     assert_eq!(codes(&repo, "").await, ["bridge", "t2", "ws"]);
 }
 

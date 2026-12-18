@@ -36,7 +36,7 @@ pub fn read_of<C>(key: &Key<C>, term: &FilterTerm<C>) -> Option<Read>
 where
     C: datalib_query::table::Column,
 {
-    if key.values() != Values::Held || term.value == ANY_VALUE {
+    if !matches!(key.values(), Values::Held | Values::Defined(_)) || term.value == ANY_VALUE {
         return None;
     }
     if let Field::Terms(k) = term.field {
@@ -111,6 +111,26 @@ pub const DOCUMENT_NAME_SPELLINGS: Sql = sql!(
 /// through: the one that starts with the column.
 pub fn index_of(column: DatalibNodeColumn) -> Option<&'static str> {
     crate::db::index_starting_with(column)
+}
+
+/// The values a key holds, `held` with their counts, most rows first, and
+/// after them those of the set `defined` that hold `typed` and no row
+/// does; at most as many as the search bar suggests.
+pub fn beside(
+    held: Vec<(String, u64)>,
+    defined: Vec<String>,
+    typed: &str,
+) -> Vec<(String, Option<u64>)> {
+    let typed = typed.to_lowercase();
+    let mut values: Vec<(String, Option<u64>)> =
+        held.into_iter().map(|(v, n)| (v, Some(n))).collect();
+    for v in defined {
+        if v.to_lowercase().contains(&typed) && !values.iter().any(|(h, _)| *h == v) {
+            values.push((v, Some(0)));
+        }
+    }
+    values.truncate(crate::group::MAX_VALUES);
+    values
 }
 
 /// Why `term` on `key` is refused: no row holds its value. `there` is the

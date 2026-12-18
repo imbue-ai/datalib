@@ -24,3 +24,19 @@ pub const COMPARISON: Kind = Kind::new("Comparison");
 pub const INDEX: Kind = Kind::new("Index");
 pub const STEP: Kind = Kind::new("Step");
 pub const SOURCE_DATA: Kind = Kind::new("Source Data");
+
+/// The kinds of a group's node: what the config's groups are.
+pub const GROUPS: &[Kind] = &[SOURCE, COMPARISON, INDEX];
+
+/// Every kind this crate defines.
+pub const ALL: &[Kind] = &[
+    FOLDER,
+    HEADING,
+    PROBLEM,
+    AREA,
+    SOURCE,
+    COMPARISON,
+    INDEX,
+    STEP,
+    SOURCE_DATA,
+];

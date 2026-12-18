@@ -319,11 +319,14 @@ so a typo never quietly matches everything. A value no row in the
 library matches is refused too, naming the values the key has (the
 ones `…/search/values` lists first), so a typo never quietly matches
 nothing: `kind:Emial`, `channel:` a name no channel has, `place:` in a
-library whose photos name no place. A person (`from:`, `to:`, `with:`,
-…) and what you said in the Annotations app (`label:`, `rating:`,
-`pick:`, `comment:`) are the exceptions: a name nobody has there finds
-nothing. A value can still find nothing beside the rest of a search;
-that is an answer, not a refusal.
+library whose photos name no place. A value Datalib or your config
+defines finds nothing instead while no row has it: `kind:Problem` with
+no problems, `source:` a source that has not synced yet, `step:` a
+configured step, `code:` any problem reason. A person (`from:`, `to:`,
+`with:`, …) and what you said in the Annotations app (`label:`,
+`rating:`, `pick:`, `comment:`) are never refused: a name nobody has
+there finds nothing. A value can still find nothing beside the rest of
+a search; that is an answer, not a refusal.
 
 ## People
 

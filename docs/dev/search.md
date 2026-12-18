@@ -69,19 +69,35 @@ what only one kind of row has) and whether its value folds case
 
 1. **Parsed**: a key not in the table is refused, naming the ones there
    are. A value whose key takes a closed set of words (`severity:`,
-   `is:`, `muted:`) or a form (a time, a box, a node's id) is checked
-   here, and a folded word is read as the word's own spelling.
+   `change:`, `is:`, `muted:`) or a form (a time, a box, a node's id) is
+   checked here, and a folded word is read as the word's own spelling.
 2. **Read against the library** (`IndexRepo::read_values`, after
    `with_people` has read the person's stores): a key that matches a
-   value whole and folds it (`kind:`, `source:`, `change:`, `channel:`
-   and the other names, `subject:`, `code:`, `step:`) is read as the
-   spellings the index holds, so `kind:photo` is `kind:Photo` and the
-   key's own index still answers it (`held.rs` says how they are read).
-   Any other key's term is tried alone. A value no row matches refuses
-   the search, naming the values the key holds.
-3. **Suggested** (`IndexRepo::key_values`): the values the key holds,
-   the same ones a refusal names, among the rows the rest of the query
-   keeps.
+   value whole and folds it (`kind:`, `source:`, `channel:` and the
+   other names, `subject:`, `code:`, `step:`) is read as the spellings
+   the index holds, so `kind:photo` is `kind:Photo` and the key's own
+   index still answers it (`held.rs` says how they are read). Any other
+   key's term is tried alone.
+3. **Checked against what the key can hold**: a value no row matches
+   finds nothing if it is in the set the build or the config defines
+   for the key (`keys::Defined`), and refuses the search otherwise,
+   naming the values the key holds and then the rest of that set. The
+   sets are the kinds `datalib_etl_render` defines for `kind:`, the
+   config's groups and steps as the index holds a node for each for
+   `source:` and `step:`, and every problem `Reason` for `code:`. So
+   `kind:Problem` in a library with no problem, or `source:<id>` before
+   that source's first sync, answers empty. A key with no such set
+   (`channel:`, `subject:`, `place:`, …) takes only what the library
+   holds.
+4. **Suggested** (`IndexRepo::key_values`): the values the key holds,
+   among the rows the rest of the query keeps, then the rest of its
+   set: the same ones a refusal names.
+
+No list names every kind: a source's kinds are in its render crate,
+which the applet does not link, and Beeper composes its kinds from
+what upstream names. So `kind:` takes the kinds the library holds and
+those every library can hold, and a source's kind no row has yet is
+refused.
 
 Three kinds of term are not read against the library, so a miss on
 them finds nothing rather than being refused:
