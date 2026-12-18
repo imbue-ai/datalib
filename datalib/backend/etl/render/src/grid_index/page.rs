@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{bail, Context, Result};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::edges::EdgeRow;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::row_images::RowImage;
 use datalib_sql::values::fetch as values;
@@ -198,7 +200,11 @@ async fn apply_run(
 
 /// What a store writes for each document: its rows, filed under its
 /// source, each of the size `facts` gives it.
-fn rows_written(md: &RenderedDocument, store: Store, facts: &PieceFacts) -> Vec<DatalibNode> {
+pub(crate) fn rows_written(
+    md: &RenderedDocument,
+    store: Store,
+    facts: &PieceFacts,
+) -> Vec<DatalibNode> {
     md.rows
         .iter()
         .map(|row| {
@@ -284,7 +290,7 @@ async fn put_datalib_nodes(
 /// Writes `rows`, each where it differs from what the store holds, and
 /// decides a uuid another document holds by who wrote that document (see
 /// [`put_datalib_nodes`]). The uuids in `rows` are distinct.
-pub(super) async fn write_datalib_nodes(
+pub(crate) async fn write_datalib_nodes(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
     rows: &[DatalibNode],
@@ -492,6 +498,11 @@ async fn put_edges(
     .execute(&mut *conn)
     .await
     .context("delete the edges these documents no longer have")?;
+    upsert_edges(conn, &edges).await
+}
+
+/// Writes `edges`, each where it differs from what the store holds.
+pub(crate) async fn upsert_edges(conn: &mut SqliteConnection, edges: &[&EdgeRow]) -> Result<()> {
     let (head, tail) = upsert_where_differs(
         "edges",
         &["edge_uuid"],
@@ -511,7 +522,7 @@ async fn put_edges(
         &head,
         7,
         &tail,
-        &edges,
+        edges,
         |q, e| {
             q.bind(&e.edge_uuid)
                 .bind(&e.src_document_uuid)
@@ -556,6 +567,14 @@ async fn put_filings(
     .execute(&mut *conn)
     .await
     .context("delete the filings these documents no longer have")?;
+    upsert_filings(conn, &filings).await
+}
+
+/// Writes `filings` the store does not hold.
+pub(crate) async fn upsert_filings(
+    conn: &mut SqliteConnection,
+    filings: &[&FilingRow],
+) -> Result<()> {
     let columns = ["document_uuid", "node_uuid", "under_uuid"];
     let (head, tail) = upsert_where_differs("node_filings", &columns, &columns);
     values(
@@ -564,7 +583,7 @@ async fn put_filings(
         &head,
         3,
         &tail,
-        &filings,
+        filings,
         |q, f| {
             q.bind(&f.document_uuid)
                 .bind(&f.node_uuid)
@@ -716,6 +735,15 @@ async fn put_images(
     .execute(&mut *conn)
     .await
     .context("delete the row images these documents no longer have")?;
+    upsert_images(conn, &images).await
+}
+
+/// Writes `images`, each `(document, image)`, where it differs from what
+/// the store holds.
+pub(crate) async fn upsert_images(
+    conn: &mut SqliteConnection,
+    images: &[(&RenderedDocument, &RowImage)],
+) -> Result<()> {
     let (head, tail) = upsert_where_differs(
         "row_images",
         &["document_uuid", "row_uuid", "blake3"],
@@ -735,7 +763,7 @@ async fn put_images(
         &head,
         7,
         &tail,
-        &images,
+        images,
         |q, (md, i)| {
             q.bind(&md.document_uuid)
                 .bind(&i.row_uuid)

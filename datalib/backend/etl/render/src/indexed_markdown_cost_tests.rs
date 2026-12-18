@@ -291,3 +291,54 @@ fn a_chat_written_in_place_holds_what_one_written_from_nothing_does() {
     assert_eq!(got["sections"].as_array().unwrap().len(), 19);
     assert_eq!(got, want);
 }
+
+/// What the statements did to store, as an update, one message appended
+/// to a chat of `n`: the chat's row and the message's, and nothing else.
+fn updating_one_onto(n: usize) -> ByTag {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
+    store.put_document(&keyed(chat(n))).unwrap();
+    store.commit("the chat").unwrap();
+    let mut document = keyed(chat(n + 1));
+    let handed = [CHAT.to_string(), message_uuid(n)];
+    let named = |uuid: Option<&String>| uuid.is_some_and(|u| handed.contains(u));
+    document.rows.retain(|r| named(Some(&r.uuid)));
+    document.sections.retain(|s| named(s.uuid.as_ref()));
+    document.edges.retain(|e| named(e.src_anchor_uuid.as_ref()));
+    let update = crate::grid_index::DocumentUpdate {
+        document,
+        gone: Vec::new(),
+    };
+    let ((), counted) = datalib_sql_work::counted_blocking(|| {
+        store
+            .put_nodes(&[crate::processor::Emitted::Update(update)])
+            .unwrap();
+    });
+    store.commit("one more message").unwrap();
+    store.close();
+    counted.expect("this test counts").statements
+}
+
+/// An update reads what it replaces and no more: every statement visits
+/// as many rows in a chat of 1,000 messages as in one of 10.
+#[test]
+fn an_update_reads_and_writes_the_same_in_a_long_chat() {
+    let short = updating_one_onto(10);
+    let long = updating_one_onto(1_000);
+    let work = |by: &ByTag| -> Vec<(String, u64, u64)> {
+        by.iter()
+            .map(|(name, w)| (name.clone(), w.rows, w.rows_scanned))
+            .collect()
+    };
+    assert!(!short.is_empty(), "nothing was counted");
+    assert_eq!(
+        work(&long),
+        work(&short),
+        "\n10 messages:\n{}\n1,000 messages:\n{}",
+        datalib_sql_work::budget::table(&short),
+        datalib_sql_work::budget::table(&long)
+    );
+    assert_eq!(long["etl.render.grid.upsert_datalib_nodes"].rows, 2);
+    assert_eq!(long["etl.render.store.upsert_sections"].rows, 1);
+}

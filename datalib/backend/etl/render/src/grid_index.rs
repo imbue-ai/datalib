@@ -59,7 +59,7 @@ pub mod config_nodes;
 pub(crate) mod contact_records;
 mod descendants;
 mod nodes;
-mod page;
+pub(crate) mod page;
 #[cfg(test)]
 pub(crate) use page::DELETE_PROBLEM_NODES;
 pub(crate) use page::{replace_problem_nodes, upsert_where_differs, PROBLEM_NODES_OF_SCOPES};
@@ -183,11 +183,11 @@ impl WriteLock {
     }
 
     /// Nodes that are gone from their document, or from the index.
-    fn note_gone(&self, rows: Vec<String>) {
+    pub(crate) fn note_gone(&self, rows: Vec<String>) {
         self.note_changed(rows);
     }
 
-    fn note_documents(&self, documents: impl IntoIterator<Item = String>) {
+    pub(crate) fn note_documents(&self, documents: impl IntoIterator<Item = String>) {
         if let Some(changed) = &self.changed {
             changed.lock().unwrap().documents.extend(documents);
         }
@@ -211,7 +211,7 @@ impl WriteLock {
         })
     }
 
-    fn note_written(&self, document_uuid: &str) {
+    pub(crate) fn note_written(&self, document_uuid: &str) {
         self.written
             .lock()
             .unwrap()
@@ -1548,6 +1548,22 @@ pub fn account_people(
         .filter_map(|h| RowPerson::new(PersonRole::Account, Some(h.as_str().to_string()), None))
 }
 
+/// A document changed in place rather than handed whole: what a render
+/// store holds of the nodes in `document.rows` and of `gone` is replaced,
+/// and its other nodes are neither read nor written. The store must hold
+/// the document, written by the same renderer version. What
+/// `document` carries is about its nodes alone: each piece is one of
+/// theirs, at an order key its renderer named; each edge, filing and image
+/// is from one of them; each problem names one of them as its item. Its
+/// front, heading and render unit replace the document's. The store ends
+/// as if the whole document had been written.
+#[derive(Debug, Clone)]
+pub struct DocumentUpdate {
+    pub document: RenderedDocument,
+    /// Nodes of the document that are no longer in it.
+    pub gone: Vec<String>,
+}
+
 /// A node a render emitted on its own rather than inside a document: a
 /// folder, a label, an account. Its row is in no document
 /// (`grid_index/nodes.rs`) and is written with this provider and label;
@@ -1632,7 +1648,7 @@ pub(crate) fn render_version_of(stored: Option<&str>) -> Option<u32> {
 
 /// Why a document cannot be indexed: it names no source, or it holds a
 /// row of another document. `None` when it can.
-fn misfiled(md: &RenderedDocument) -> Option<String> {
+pub(crate) fn misfiled(md: &RenderedDocument) -> Option<String> {
     if md.source_id.is_empty() {
         return Some(format!(
             "document {} names no source: its renderer must set \
@@ -3220,7 +3236,7 @@ pub(crate) fn runs_named_once<T>(items: &[T], uuid: impl Fn(&T) -> &str) -> Vec<
     runs
 }
 
-fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
     let mut seen = HashSet::with_capacity(uuids.len());
     uuids.iter().copied().find(|u| !seen.insert(*u))
 }

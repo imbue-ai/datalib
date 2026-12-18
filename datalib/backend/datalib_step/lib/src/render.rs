@@ -360,7 +360,7 @@ pub fn render_source(
         if let Some(render_unit) = out.render_unit_key() {
             emitted_under.insert(render_unit.to_string());
         }
-        if let Emitted::Document(_) = &out {
+        if let Emitted::Document(_) | Emitted::Update(_) = &out {
             docs += 1;
             progress.metric("documents_rendered_total", &[], docs as i64);
         }

@@ -505,6 +505,10 @@ fn collect(
                 side.nodes.insert(node.uuid().to_string(), node);
                 return Ok(());
             }
+            Emitted::Update(u) => anyhow::bail!(
+                "document {} was handed as an update; a diff compares documents handed whole",
+                u.document.document_uuid
+            ),
         };
         if side.capped
             || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.document_uuid))
