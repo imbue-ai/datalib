@@ -5,7 +5,10 @@ search box at the top of the app (Enter runs it in the search you are on,
 or a new tab from anywhere else; ⌘Enter always opens a new tab; and its arrow
 opens Advanced search, whose every setting writes the same
 words into the box; picking a place in the Library puts it at the start of
-the box as `under:` and keeps the rest of your search), `datalib-applet search <data_root> '<query>'`
+the box as `under:` and keeps the rest of your search; on a document's page,
+a source's Sync or the Dashboard the box holds the `under:` of what you are
+looking at, so words you add search it and taking the term out searches
+everything), `datalib-applet search <data_root> '<query>'`
 from a shell (no app or server needed; it prints JSON), and
 `GET /applet/unified_grid_and_search_index/search?q=…` on a running
 `datalib-http`. This page is that language.
@@ -26,15 +29,31 @@ rest of its free text is **words to rank by**.
 | `key:value`, `-key:value` (below) | a filter on a row's fields |
 | `"two words"` | a filter: the row's text holds those words, in that order. Also ranked by |
 | `+word` | a filter: the row's text holds the word. Also ranked by |
-| `-word`, `-"two words"` | a filter: the row's text does not hold it |
+| `-word`, `-"two words"` | a filter: neither the row's text nor the name of the thread or page it is in holds it |
 | an id, a link ending in one, an address or a number (below) | a filter: the row names it |
 | any other word | ranked by |
 
 A row's text is its message, for a row inside a conversation (a thread, a
 chat, an agent session), and the whole document for a document's own row.
 So `warp -breach` finds a thread whose other message says "breach", at the
-message that does not; a thread every message of which says "breach" is
-not found at all.
+message that does not; a thread every message of which says "breach", or
+whose name does, is not found at all.
+
+An email's subject is its thread's name. A quoted phrase or a `+word` in
+the name of a thread or a chat finds its own row, and beside a filter
+that drops that row, the messages the filter keeps:
+`from:troi "shore leave"` finds Troi's email in a thread called "Shore
+leave", though the email does not say it. `-"shore leave"` drops the
+thread and every email in it.
+
+In a search with words to rank by, a filter also takes what a page or a
+chat says for the rows in it:
+
+- **Its author and its time**, for a row with none of its own: a page's
+  headings are by the page's author and of the page's time, so
+  `from:picard warp` finds his page by its text. A comment keeps its own.
+- **Who is in it**, for every row: `from:riker with:picard warp` finds
+  what Riker said in a chat Picard is in.
 
 Every filter is applied before anything is ranked. The words are ranked
 by what a document says and by what it means, and the two lists merged:
@@ -42,7 +61,8 @@ a document near the top of both comes first, and the closest in meaning
 comes before one that only holds your words:
 
 - **By their words:** a conversation matches when one of its messages holds
-  every word, and opens at that message, or when its name does. A page (a document, a calendar, a
+  every word, and opens at that message, or when its name does (also
+  beside a filter that keeps only a reply). A page (a document, a calendar, a
   device's readings) also matches when its parts hold the words between
   them, ranked below every document that says them in one place. Words
   typed together in that order rank first.
@@ -78,6 +98,9 @@ every search would find every document:
 | `semantic:off` | leave meaning out. Faster from a shell, which then loads no model |
 
 A document whose words match counts however far off its meaning is.
+
+A result found by meaning shows the passage that matched, which may hold
+none of your words. The words of yours it does hold are marked.
 
 A search can be in another language than the document. Meaning crosses
 languages: a question in German or Italian finds an English document,
@@ -408,8 +431,8 @@ in Table:
   labels, *New label…* included. A tick is for what all of them have, and
   "mixed" for what only some do.
 - Or press 1 to 5 for stars, and 0 to clear them.
-- Or drag them onto a label under Annotations in the sidebar. Dragged
-  onto a folder of Home, they are kept there as links.
+- Or drag them onto a label under Annotations in the sidebar: onto
+  *Bookmarks* or a label inside it to bookmark them.
 - ⌘Z (Ctrl+Z), or *Undo* on the message at the bottom, takes back the
   last of these.
 

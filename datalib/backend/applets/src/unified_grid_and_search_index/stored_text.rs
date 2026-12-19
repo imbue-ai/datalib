@@ -1,5 +1,5 @@
 //! A document's markdown as its source's render store spells it, or a page
-//! of it, and what one item of it says, at the commit of that store the
+//! of it, and what a search quotes of it, at the commit of that store the
 //! grid index read,
 //! so the text matches the rows the grid shows: what the viewer and a
 //! search's quotes read. Read-only: opening a document never writes.
@@ -10,6 +10,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl_render::indexed_markdown::{DocumentPage, IndexedMarkdownStore, PageAsk};
 use datalib_etl_render::layout::Node;
+use datalib_unified_grid_and_search_index::hits::Quote;
 use datalib_unified_grid_and_search_index::repo::DocumentStore;
 
 /// One document as its reader is sent it.
@@ -48,34 +49,61 @@ pub fn spell(
     Ok(out)
 }
 
-/// What each item `wanted` names says, by its uuid: its body, or its piece
-/// as written. `wanted` is each item with the
-/// document it is in; each source's store is opened once, at the commit
-/// the grid index read. An item its store does not hold is left out.
-pub fn item_texts(
+/// What each document's quote is of, as plain words, by document. Each
+/// source's store is opened once, at the commit the grid index read. Text
+/// its store does not hold is left out.
+pub fn quoted_texts(
     root: &Path,
     where_kept: &HashMap<String, DocumentStore>,
-    wanted: &[(String, String)],
+    wanted: &[(String, Quote)],
 ) -> Result<HashMap<String, String>> {
-    type Asked = (Vec<String>, Vec<String>);
-    let mut by_store: BTreeMap<&DocumentStore, Asked> = BTreeMap::new();
-    for (document, item) in wanted {
-        let Some(kept) = where_kept.get(document) else {
-            continue;
-        };
-        let asked = by_store.entry(kept).or_default();
-        asked.0.push(document.clone());
-        asked.1.push(item.clone());
+    let mut by_store: BTreeMap<&DocumentStore, Vec<&(String, Quote)>> = BTreeMap::new();
+    for quote in wanted {
+        if let Some(kept) = where_kept.get(&quote.0) {
+            by_store.entry(kept).or_default().push(quote);
+        }
     }
     let mut out = HashMap::with_capacity(wanted.len());
-    for (kept, (documents, items)) in by_store {
+    for (kept, quotes) in by_store {
         let source_id = &kept.source_id;
         let Some(store) = open_where_indexed(root, kept)? else {
             continue;
         };
-        let read = store.item_texts(&documents, &items);
+        let read = quoted_in(&store, &quotes);
         store.close();
-        out.extend(read.with_context(|| format!("read items from {source_id}'s render store"))?);
+        out.extend(read.with_context(|| format!("read quotes from {source_id}'s render store"))?);
+    }
+    Ok(out)
+}
+
+fn quoted_in(
+    store: &IndexedMarkdownStore,
+    quotes: &[&(String, Quote)],
+) -> Result<HashMap<String, String>> {
+    let (mut items, mut passages) = (Vec::new(), Vec::new());
+    for (document, quote) in quotes {
+        match quote {
+            Quote::Item(uuid) => items.push((document.clone(), uuid.clone())),
+            Quote::Passage(held) => {
+                if let Some(passage) = held.passage() {
+                    passages.push((document.clone(), passage));
+                }
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    if !passages.is_empty() {
+        out = store.passages(&passages)?;
+    }
+    if !items.is_empty() {
+        let (documents, uuids): (Vec<String>, Vec<String>) = items.iter().cloned().unzip();
+        let says: HashMap<String, String> =
+            store.item_texts(&documents, &uuids)?.into_iter().collect();
+        out.extend(
+            items
+                .into_iter()
+                .filter_map(|(document, uuid)| Some((document, says.get(&uuid)?.clone()))),
+        );
     }
     Ok(out)
 }

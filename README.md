@@ -108,11 +108,13 @@ Three ways in, from least to most hands-on:
 
 Just looking? Every release publishes a
 [**sample library**](docs/user/sample_library.md),
-[`star_trek_tng_demo_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip):
-made-up data from the world of *Star Trek: The Next Generation*, already
-synced. Unzip it and open the folder in the app to try search, the
-documents, contacts and annotations without handing Datalib anything of
-yours; syncing it reaches nothing outside the folder.
+[`pride_and_prejudice_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/pride_and_prejudice_library.zip):
+Elizabeth Bennet's letters, chats, photographs, walks, calendar and
+Drive, made up from Jane Austen's novel and already synced, which read
+in date order tell the story from her side. Unzip it and open the folder
+in the app to try search, the documents, contacts and annotations
+without handing Datalib anything of yours; syncing it reaches nothing
+outside the folder.
 
 A library is nothing but its files: the sample was synced on a build
 machine and opens on yours, at any path, with nothing to rebuild.
@@ -121,8 +123,8 @@ made while the app is quit ([Backing up a library](docs/user/backing_up.md)).
 
 Cautious? The [Docker image](docs/user/docker.md) keeps the binaries
 and your credentials inside a container that sees only the folders
-you mount, and it comes with a demo library already loaded, so you can
-look before you hand it anything of yours.
+you mount, and it comes with the same library already loaded, so you
+can look before you hand it anything of yours.
 
 ## Read this before you point an agent at it
 
@@ -134,10 +136,10 @@ search model, its CUDA module on a Linux machine with an NVIDIA GPU, and (for
 the command-line install) the Node runtime that latchkey runs on. A sign-in
 that opens a browser also loads that service's pages, and may first download
 the browser. A package you add is fetched from the URL you gave it, and runs
-as you. The Places map draws OpenStreetMap under your data, so opening it
-fetches the map tiles for the area you look at from tile.openstreetmap.org,
-which learns that area and your IP address; its **OpenStreetMap** switch turns
-that off for the library, and the map then draws the outlines it carries. The one exception is opt-in: a source you set to embed on Modal sends
+as you. The Places map draws the outlines it carries under your data. Its
+**OpenStreetMap** switch, off until you turn it on, draws OpenStreetMap's map
+there instead: opening the map then fetches the tiles for the area you look at
+from tile.openstreetmap.org, which learns that area and your IP address. The one exception is opt-in: a source you set to embed on Modal sends
 its text to your own Modal account, to be embedded there
 ([what leaves the machine for Modal](docs/dev/security_posture.md#what-leaves-the-machine-for-modal)).
 

@@ -40,8 +40,9 @@ security model the walkthrough's bind-mount rules rest on.
   license's text, is beside them, `/root/.cache/datalib/models/NOTICE`
   ([`third-party/embedding_models/NOTICE`](../../third-party/embedding_models/NOTICE)),
   and the same text in the tarball's `licenses/gemma/NOTICE`;
-- the demo data library at `/opt/datalib/demo`, the TNG library,
-  synced at image build time (see below);
+- the demo data library at `/opt/datalib/demo`, Elizabeth Bennet's
+  Pride and Prejudice library, synced again at image build time (see
+  below);
 - `tini` as PID 1 and [`entrypoint.sh`](../../datalib/docker/entrypoint.sh),
   which provisions latchkey's encryption key;
 - a user, `datalib` (uid and gid 1000), that everything runs as
@@ -155,36 +156,15 @@ would hash the models again.
 
 ## The demo library
 
-The demo is the TNG library, the one `bazelisk run //datalib:dev_tng`
-opens ([`tests/fixtures/README.md`](../../tests/fixtures/README.md)
-§"Start here"): every TNG source, some reading the files under `inputs/`
-and the rest keeping what their raw stores hold (`common.download =
-false`). `:ingested_tng` builds its archive, `library.tar`, and its
-config; in a release that is the `tng-library` job, whose artifact the
-image jobs take. [`stage_demo.sh`](../../datalib/docker/stage_demo.sh)
-copies the archive into the build context, finishes the config with
-where the inputs land and the applets in
-[`demo/applets.toml`](../../datalib/docker/demo/applets.toml), and
-unpacks Picard's curated stores beside them, which
-`//tests/fixtures/curated:tng` makes through the applets' routes. It
-does not unpack the library's archive: it runs in the job that pushes
-the image, and the archive is another job's artifact
-(`release_steps.md`). A `RUN` step in the Dockerfile unpacks it with
-[`demo/unpack.sh`](../../datalib/docker/demo/unpack.sh) and syncs. That
-run is also the one end-to-end smoke test of the shipped pipeline: a
-tarball whose binaries cannot read the fixtures, bring the stores to
-their shape or render them fails the image build.
-
-The image carries the whole search index: every step in the demo
-config runs at image time, `unified_grid_and_search_index`'s keyword pass and each
-source's `embed` included, so search by words and by meaning
-both answer the moment the container starts.
-
-The demo config is in the shape `datalib-http` leaves as written, so a
-container start does not rewrite it and leave a `config.toml.bak`:
-`//datalib/backend/dag:copy_restore_test` checks that the staged config
-is in that shape, as `config_examples_test.rs` in `datalib-step` checks
-every config the repo ships or documents.
+The demo is the Pride and Prejudice sample library a release publishes
+([`examples/pride_and_prejudice/README.md`](../../examples/pride_and_prejudice/README.md)),
+already synced, its embeddings and curated stores included. The image
+jobs take the zip from the `sample-libraries` job,
+`stage_docker_context.sh` unzips it into the build context as `demo/`
+(the image has no `unzip`), and the Dockerfile copies it in as its last
+layer and syncs it. That sync is the one end-to-end smoke test of the
+shipped pipeline. `doc_test.sh` checks that serving the demo does not
+rewrite its config.
 
 ## Checking the walkthrough against an image
 

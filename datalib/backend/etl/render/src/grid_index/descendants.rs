@@ -8,7 +8,8 @@
 //! same follow: a node's `items` is the sum of the `own` of every node it
 //! is an ancestor of, so a pair that goes takes its node's `own` from the
 //! ancestor and a pair that comes gives it, and a node whose `own` changed
-//! gives the difference to each of its ancestors.
+//! gives the difference to each of its ancestors. `bytes` is kept from
+//! `own_bytes` the same way, in the same statements.
 //! The two tables are a part of the file of their own (`Part::Descendants`):
 //! a build that changes them empties them alone, and the next pass fills
 //! them from the rows the index holds ([`fill_when_empty`]).
@@ -95,9 +96,12 @@ pub(super) async fn fill_when_empty(
     empty_staging(conn).await?;
     sql!(
         "etl.render.counts.own_every_node",
-        "INSERT INTO node_counts (node_uuid, own, items) \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
          SELECT n.uuid, CASE WHEN n.document_uuid IS NULL THEN 1 ELSE (\
            SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document \
+            WHERE d.document_uuid = n.uuid) END, 0, \
+           CASE WHEN n.document_uuid IS NULL THEN coalesce(n.size_bytes, 0) ELSE (\
+           SELECT coalesce(sum(d.size_bytes), 0) FROM datalib_nodes d INDEXED BY nodes_by_document \
             WHERE d.document_uuid = n.uuid) END, 0 \
            FROM datalib_nodes n \
           WHERE n.document_uuid IS NULL OR n.document_uuid = n.uuid"
@@ -107,11 +111,11 @@ pub(super) async fn fill_when_empty(
     .await?;
     sql!(
         "etl.render.counts.items_every_node",
-        "INSERT INTO node_counts (node_uuid, own, items) \
-         SELECT a.ancestor_uuid, 0, sum(c.own) FROM node_descendants a \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
+         SELECT a.ancestor_uuid, 0, sum(c.own), 0, sum(c.own_bytes) FROM node_descendants a \
            JOIN node_counts c ON c.node_uuid = a.node_uuid \
           WHERE true GROUP BY a.ancestor_uuid \
-         ON CONFLICT (node_uuid) DO UPDATE SET items = excluded.items"
+         ON CONFLICT (node_uuid) DO UPDATE SET items = excluded.items, bytes = excluded.bytes"
     )
     .query()
     .execute(&mut *conn)
@@ -159,7 +163,8 @@ async fn create_staging(conn: &mut SqliteConnection) -> Result<()> {
         sql!(
             "etl.render.counts.create_own",
             "CREATE TEMP TABLE IF NOT EXISTS counts_own (uuid TEXT PRIMARY KEY, \
-             was INTEGER NOT NULL, now INTEGER NOT NULL) WITHOUT ROWID"
+             was INTEGER NOT NULL, now INTEGER NOT NULL, \
+             was_bytes INTEGER NOT NULL, now_bytes INTEGER NOT NULL) WITHOUT ROWID"
         ),
     ] {
         sql.query().execute(&mut *conn).await?;
@@ -281,13 +286,14 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
     .await?;
     sql!(
         "etl.render.counts.take_moved_pairs",
-        "INSERT INTO node_counts (node_uuid, own, items) \
-         SELECT a.ancestor_uuid, 0, -sum(c.own) \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
+         SELECT a.ancestor_uuid, 0, -sum(c.own), 0, -sum(c.own_bytes) \
            FROM node_descendants a INDEXED BY node_descendants_by_node \
            JOIN node_counts c ON c.node_uuid = a.node_uuid \
           WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_redo) \
           GROUP BY a.ancestor_uuid \
-         ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+         ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items, \
+             bytes = bytes + excluded.bytes"
     )
     .query()
     .execute(&mut *conn)
@@ -311,13 +317,14 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
     .await?;
     sql!(
         "etl.render.counts.give_moved_pairs",
-        "INSERT INTO node_counts (node_uuid, own, items) \
-         SELECT a.ancestor_uuid, 0, sum(coalesce(c.own, 0)) \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
+         SELECT a.ancestor_uuid, 0, sum(coalesce(c.own, 0)), 0, sum(coalesce(c.own_bytes, 0)) \
            FROM node_descendants a INDEXED BY node_descendants_by_node \
            LEFT JOIN node_counts c ON c.node_uuid = a.node_uuid \
           WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_redo) \
           GROUP BY a.ancestor_uuid \
-         ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+         ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items, \
+             bytes = bytes + excluded.bytes"
     )
     .query()
     .execute(&mut *conn)
@@ -334,12 +341,19 @@ async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
         sql!("etl.render.counts.empty_own", "DELETE FROM temp.counts_own"),
         sql!(
             "etl.render.counts.count_own",
-            "INSERT INTO temp.counts_own (uuid, was, now) \
+            "INSERT INTO temp.counts_own (uuid, was, now, was_bytes, now_bytes) \
              SELECT k.uuid, coalesce(c.own, 0), CASE \
                  WHEN n.uuid IS NULL THEN 0 \
                  WHEN n.document_uuid IS NULL THEN 1 \
                  WHEN n.document_uuid <> n.uuid THEN 0 \
                  ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document \
+                        WHERE d.document_uuid = n.uuid) END, \
+               coalesce(c.own_bytes, 0), CASE \
+                 WHEN n.uuid IS NULL THEN 0 \
+                 WHEN n.document_uuid IS NULL THEN coalesce(n.size_bytes, 0) \
+                 WHEN n.document_uuid <> n.uuid THEN 0 \
+                 ELSE (SELECT coalesce(sum(d.size_bytes), 0) \
+                         FROM datalib_nodes d INDEXED BY nodes_by_document \
                         WHERE d.document_uuid = n.uuid) END \
                FROM temp.counts_candidates k \
                LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
@@ -350,7 +364,7 @@ async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
         ),
         sql!(
             "etl.render.counts.keep_changed_own",
-            "DELETE FROM temp.counts_own WHERE now = was"
+            "DELETE FROM temp.counts_own WHERE now = was AND now_bytes = was_bytes"
         ),
         sql!(
             "etl.render.counts.note_own_lowered",
@@ -359,18 +373,20 @@ async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
         ),
         sql!(
             "etl.render.counts.give_own_change",
-            "INSERT INTO node_counts (node_uuid, own, items) \
-             SELECT a.ancestor_uuid, 0, sum(o.now - o.was) \
+            "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
+             SELECT a.ancestor_uuid, 0, sum(o.now - o.was), 0, sum(o.now_bytes - o.was_bytes) \
                FROM temp.counts_own o \
               CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node \
               WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid \
-             ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+             ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items, \
+                 bytes = bytes + excluded.bytes"
         ),
         sql!(
             "etl.render.counts.set_own",
-            "INSERT INTO node_counts (node_uuid, own, items) \
-             SELECT uuid, now, 0 FROM temp.counts_own WHERE true \
-             ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own"
+            "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
+             SELECT uuid, now, 0, now_bytes, 0 FROM temp.counts_own WHERE true \
+             ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own, \
+                 own_bytes = excluded.own_bytes"
         ),
         sql!(
             "etl.render.counts.drop_empty",
@@ -555,8 +571,8 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(filled, as_written);
-        let refilled: Vec<(String, i64, i64)> =
-            test_sql!("SELECT node_uuid, own, items FROM node_counts ORDER BY 1")
+        let refilled: Vec<Counts> =
+            test_sql!("SELECT node_uuid, own, items, own_bytes, bytes FROM node_counts ORDER BY 1")
                 .query_as()
                 .fetch_all(&mut *conn)
                 .await
@@ -576,8 +592,11 @@ mod tests {
         md
     }
 
-    async fn counts(pool: &SqlitePool) -> Vec<(String, i64, i64)> {
-        test_sql!("SELECT node_uuid, own, items FROM node_counts ORDER BY 1")
+    /// A node, its `own` and `items`, and its `own_bytes` and `bytes`.
+    type Counts = (String, i64, i64, i64, i64);
+
+    async fn counts(pool: &SqlitePool) -> Vec<Counts> {
+        test_sql!("SELECT node_uuid, own, items, own_bytes, bytes FROM node_counts ORDER BY 1")
             .query_as()
             .fetch_all(pool)
             .await
@@ -585,16 +604,21 @@ mod tests {
     }
 
     /// What `node_counts` should hold, counted from nothing: each node's
-    /// rows, and the rows of every node it is an ancestor of.
-    async fn recounted(pool: &SqlitePool) -> Vec<(String, i64, i64)> {
+    /// rows and their bytes, and those of every node it is an ancestor of.
+    async fn recounted(pool: &SqlitePool) -> Vec<Counts> {
         test_sql!(
-            "WITH own(uuid, own) AS (\
+            "WITH own(uuid, own, own_bytes) AS (\
                SELECT n.uuid, CASE WHEN n.document_uuid IS NULL THEN 1 ELSE \
-                 (SELECT count(*) FROM datalib_nodes d WHERE d.document_uuid = n.uuid) END \
+                 (SELECT count(*) FROM datalib_nodes d WHERE d.document_uuid = n.uuid) END, \
+                 CASE WHEN n.document_uuid IS NULL THEN coalesce(n.size_bytes, 0) ELSE \
+                 (SELECT coalesce(sum(d.size_bytes), 0) FROM datalib_nodes d \
+                   WHERE d.document_uuid = n.uuid) END \
                  FROM datalib_nodes n \
                 WHERE n.document_uuid IS NULL OR n.document_uuid = n.uuid) \
              SELECT a.ancestor_uuid, coalesce((SELECT own FROM own WHERE uuid = a.ancestor_uuid), 0), \
-                    sum(o.own) \
+                    sum(o.own), \
+                    coalesce((SELECT own_bytes FROM own WHERE uuid = a.ancestor_uuid), 0), \
+                    sum(o.own_bytes) \
                FROM node_descendants a JOIN own o ON o.uuid = a.node_uuid \
               GROUP BY a.ancestor_uuid ORDER BY 1"
         )
@@ -708,6 +732,80 @@ mod tests {
         seal(&later).await.unwrap();
         assert_eq!(counts(&pool).await, recounted(&pool).await);
         assert_eq!(items(&pool, "ws-b").await, 3);
+        close_index(pool).await.unwrap();
+    }
+
+    async fn bytes(pool: &SqlitePool, node: &str) -> i64 {
+        test_sql!("SELECT bytes FROM node_counts WHERE node_uuid = ?")
+            .query_scalar()
+            .bind(node)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// `messages` under a thread, each with the size given, and the
+    /// thread's own row with `own`.
+    fn sized(uuid: &str, parent: &str, own: i64, messages: &[(&str, i64)]) -> RenderedDocument {
+        let names: Vec<&str> = messages.iter().map(|(m, _)| *m).collect();
+        let mut md = with_messages(uuid, parent, &names);
+        md.rows[0].size_bytes = Some(own);
+        for (row, (_, size)) in md.rows[1..].iter_mut().zip(messages) {
+            row.size_bytes = Some(*size);
+        }
+        md
+    }
+
+    /// A subtree's bytes follow each write as a sum from nothing would
+    /// have them, a message whose text changes but whose count does not
+    /// included.
+    #[tokio::test]
+    async fn the_bytes_follow_each_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open_index(&dir.path().join("db.sqlite")).await.unwrap();
+        let lock = WriteLock::for_index(pool.clone());
+        let top = datalib_uri::library::source_data_uuid("src");
+        apply_nodes(
+            &lock,
+            &[
+                place("ws-a", None),
+                place("ws-b", None),
+                place("ch", Some("ws-a")),
+            ],
+        )
+        .await
+        .unwrap();
+        apply_one(&lock, &sized("t1", "ch", 2, &[("m1", 5), ("m2", 7)]))
+            .await
+            .unwrap();
+        apply_one(&lock, &sized("t2", "ch", 0, &[("m3", 11)]))
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(bytes(&pool, "ch").await, 2 + 5 + 7 + 11);
+        assert_eq!(bytes(&pool, &top).await, 25);
+
+        apply_one(&lock, &sized("t1", "ch", 2, &[("m1", 5), ("m2", 70)]))
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(items(&pool, "ws-a").await, 7);
+        assert_eq!(bytes(&pool, "ws-a").await, 2 + 5 + 70 + 11);
+
+        apply_nodes(&lock, &[place("ch", Some("ws-b"))])
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(bytes(&pool, "ws-a").await, 0);
+        assert_eq!(bytes(&pool, "ws-b").await, 88);
+
+        delete_documents(&lock, &["t1".to_string()]).await.unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(bytes(&pool, "ws-b").await, 11);
         close_index(pool).await.unwrap();
     }
 }

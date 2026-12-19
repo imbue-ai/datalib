@@ -12,7 +12,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use crate::at_node::Arms;
-use crate::db::{among_rows, matching_sql, vals_holding, ChatMeta, KEPT_DOCUMENTS, KEPT_ROWS};
+use crate::db::{among_rows, matching_sql, vals_holding, ChatMeta, Matched};
 use crate::group::{
     group_sql, like_pattern, values_sql, where_within, GroupCount, Grouping, Within, MAX_GROUPS,
     MAX_VALUES,
@@ -291,6 +291,17 @@ pub const AUTHORS_SQL: Sql = sql!(
       FROM datalib_nodes INDEXED BY nodes_by_author \
      WHERE author_handle > '' \
      GROUP BY author_handle, author"
+);
+
+/// A node inside a document is under what its document is under: the
+/// table of descendants holds only nodes outside documents.
+const ANCESTORS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_ancestors",
+    "SELECT n.uuid, d.ancestor_uuid \
+       FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+       JOIN node_descendants d INDEXED BY node_descendants_by_node \
+         ON d.node_uuid = COALESCE(n.document_uuid, n.uuid) \
+      WHERE n.uuid IN (SELECT value FROM json_each(?))"
 );
 
 /// Every handle the sources name, with the one of its names that sorts
@@ -605,19 +616,30 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error
     })
 }
 
+/// The rows kept of one document: those that say the words asked for
+/// themselves, as its own row says its title, else those only its title
+/// says them for (`by_title`). So a phrase of a chat's name opens the chat,
+/// and beside `from:`, which drops the chat's own row, that person's
+/// messages in it.
+fn said_first(rows: Vec<String>, by_title: &std::collections::HashSet<String>) -> Vec<String> {
+    if by_title.len() == rows.len() {
+        return rows;
+    }
+    rows.into_iter().filter(|r| !by_title.contains(r)).collect()
+}
+
 impl DoltRepo {
-    /// `columns` of every row in a document the structured terms of `q`
-    /// match. `columns` is a literal at every caller.
+    /// `read` of every document the structured terms of `q` match.
     async fn matching(
         &self,
         q: &ParsedQuery,
-        columns: &'static str,
+        read: Matched,
     ) -> Result<Vec<sqlx::sqlite::SqliteRow>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
         let q = at.read_at(q).await?;
-        let (sql, params) = matching_sql(at.datalib_nodes, columns, &q);
+        let (sql, params) = matching_sql(at.datalib_nodes, read, &q);
         // Audited: as `search` — a literal table name, literal columns, a
         // literal index name and `build_where`'s static column names;
         // every value is bound.
@@ -1230,21 +1252,24 @@ impl IndexRepo for DoltRepo {
         }
     }
 
-    async fn items_below(
+    async fn below(
         &self,
         nodes: &[String],
-    ) -> Result<std::collections::HashMap<String, i64>, RepoError> {
+    ) -> Result<std::collections::HashMap<String, places::Below>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(std::collections::HashMap::new());
         };
         let nodes = serde_json::to_string(nodes).map_err(|e| RepoError::Internal(e.to_string()))?;
-        let rows: Vec<(String, i64)> = places::ITEMS_BELOW_SQL
+        let rows: Vec<(String, i64, i64)> = places::BELOW_SQL
             .query_as()
             .bind(nodes)
             .fetch_all(&mut *at.tx)
             .await
             .map_err(|e| RepoError::Internal(format!("count the rows below the nodes: {e}")))?;
-        Ok(rows.into_iter().collect())
+        Ok(rows
+            .into_iter()
+            .map(|(uuid, items, bytes)| (uuid, places::Below { items, bytes }))
+            .collect())
     }
 
     async fn source_ids(&self) -> Result<Vec<String>, RepoError> {
@@ -1717,7 +1742,7 @@ impl IndexRepo for DoltRepo {
         &self,
         q: &ParsedQuery,
     ) -> Result<std::collections::HashSet<String>, RepoError> {
-        let rows = self.matching(q, KEPT_DOCUMENTS).await?;
+        let rows = self.matching(q, Matched::Documents).await?;
         rows.iter()
             .map(|r| r.try_get::<String, _>("document_uuid"))
             .collect::<Result<_, _>>()
@@ -1725,12 +1750,15 @@ impl IndexRepo for DoltRepo {
     }
 
     async fn matching_rows(&self, q: &ParsedQuery) -> Result<Vec<MatchingRows>, RepoError> {
-        let rows = self.matching(q, KEPT_ROWS).await?;
+        let rows = self.matching(q, Matched::Rows).await?;
         rows.iter()
             .map(|r| {
                 Ok(MatchingRows {
                     document_uuid: r.try_get("document_uuid")?,
-                    uuids: serde_json::from_str(r.try_get("uuids")?)?,
+                    uuids: said_first(
+                        serde_json::from_str(r.try_get("uuids")?)?,
+                        &serde_json::from_str(r.try_get("by_title")?)?,
+                    ),
                     own_row: r.try_get::<i64, _>("own_row")? != 0,
                 })
             })
@@ -1785,6 +1813,18 @@ impl IndexRepo for DoltRepo {
                 })
                 .collect(),
         ))
+    }
+
+    async fn nodes_above(&self, uuids: &[String]) -> Result<Vec<(String, String)>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        ANCESTORS_SQL
+            .query_as()
+            .bind(json_array(uuids)?)
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("list the nodes above: {e}")))
     }
 
     async fn named(&self) -> Result<Vec<(String, String)>, RepoError> {

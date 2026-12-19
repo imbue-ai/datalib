@@ -14,7 +14,7 @@ import { writeNode } from "@/uri";
 /// having said why or shown where it lives, when there is none here. A
 /// node that is a page opens as the page, one inside a page as the page
 /// scrolled to it, a group or a step as its card; a node the Library
-/// makes (a folder of Home, a person's label) is shown where it is.
+/// makes (a person's label) is shown where it is.
 export async function cardOfName(named: Named): Promise<string | null> {
   switch (named.kind) {
     // A photo's id is its node's: its document card draws its picture.

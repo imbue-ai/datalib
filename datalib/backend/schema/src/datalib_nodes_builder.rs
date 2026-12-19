@@ -33,10 +33,6 @@ pub fn preview(words: &str) -> String {
     out
 }
 
-pub fn body_hash_blake3(words: &str) -> String {
-    blake3::hash(words.as_bytes()).to_hex().to_string()
-}
-
 /// Why a [`DatalibNodeBuilder::build`] call was rejected.
 #[derive(Debug)]
 pub enum DatalibNodeError {
@@ -191,7 +187,6 @@ pub struct DatalibNodeBuilder {
     parent_uuid: Option<String>,
     sort_key: Option<String>,
     place_uuid: Option<String>,
-    size_bytes: Option<i64>,
     item_count: Option<i64>,
     image: Option<String>,
     geo: Option<(f64, f64)>,
@@ -321,11 +316,6 @@ impl DatalibNodeBuilder {
         self
     }
 
-    pub fn size_bytes(mut self, v: impl Into<Option<i64>>) -> Self {
-        self.size_bytes = v.into();
-        self
-    }
-
     pub fn item_count(mut self, v: impl Into<Option<i64>>) -> Self {
         self.item_count = v.into();
         self
@@ -444,14 +434,14 @@ impl DatalibNodeBuilder {
             sort_key,
             place_uuid: self.place_uuid,
             preview: preview(&self.words),
-            body_hash_blake3: body_hash_blake3(&self.words),
             source_id: None,
             source_url: self.source_url,
             upstream_id: self.upstream_id,
             upstream_entity_kind: self.upstream_entity_kind,
             upstream_account: self.upstream_account,
             document_uuid: self.document_uuid,
-            size_bytes: self.size_bytes,
+            // The render store's to set: a node's size is its piece's.
+            size_bytes: None,
             item_count: self.item_count,
             // A renderer never sets these: a diff marks a finished row.
             diff_status: None,
@@ -539,17 +529,6 @@ mod builder_tests {
             preview(&"é".repeat(PREVIEW_CHARS + 1)),
             "é".repeat(PREVIEW_CHARS) + "…"
         );
-    }
-
-    /// A body that differs only past the preview must still change the
-    /// row, or a diff calls an edited email unchanged.
-    #[test]
-    fn a_change_past_the_preview_changes_the_hash() {
-        let head = "a".repeat(PREVIEW_CHARS);
-        let a = ok_builder().words(format!("{head} one")).build().unwrap();
-        let b = ok_builder().words(format!("{head} two")).build().unwrap();
-        assert_eq!(a.preview, b.preview);
-        assert_ne!(a.body_hash_blake3, b.body_hash_blake3);
     }
 
     #[test]

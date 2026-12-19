@@ -2,13 +2,16 @@
 // for both, and labelled, rated or dragged onto a label together.
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import {
-  SEARCH_MENU,
+  TOP_MENU,
   contextMenuRowByUuid,
   actOnRowByUuid,
   searchMenuItem,
   shownCards,
   untilGridLoaded,
   type GridApi,
+  firstPane,
+  setTreeOpen,
+  viewTab as paneTab,
 } from "./grid-helpers";
 
 const SEARCH = "/applet/unified_grid_and_search_index/search";
@@ -16,8 +19,8 @@ const LABELS = "/applet/datalib_annotations/labels";
 /// Few enough to be all on the first page of either view.
 const QUERY = "source:tng_calendar is:document";
 
-const viewTab = (page: Page, name: string) =>
-  shownCards(page).getByRole("tab", { name, exact: true });
+// A view tab of the leftmost pane, which is the search's in this spec.
+const viewTab = (page: Page, name: string) => paneTab(firstPane(page), name);
 const results = (page: Page) =>
   shownCards(page).getByRole("listbox", { name: "Results" }).getByRole("option");
 const toast = (page: Page, text: string | RegExp) =>
@@ -78,8 +81,7 @@ async function labelInTree(page: Page, name: string) {
   const arrow = (row: Locator) => row.locator(".monaco-tl-twistie");
   await arrow(data).click();
   await expect(data).toHaveAttribute("aria-expanded", "false");
-  await arrow(level(1, "Applets")).click();
-  await arrow(level(2, "Annotations")).click();
+  await arrow(level(1, "Annotations")).click();
   const row = page.locator("vs-tree .monaco-list-row", { hasText: name }).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
   return row;
@@ -114,7 +116,9 @@ test("the List selects many, and the Table has the same ones selected", async ({
   await expect.poll(() => tablePicks(page)).toEqual(picked);
 
   await viewTab(page, "List").click();
-  expect(await selectedInList(page)).toEqual(picked);
+  // Polled: the list is another card, which has no results the moment it
+  // takes the table's place.
+  await expect.poll(() => selectedInList(page)).toEqual(picked);
   await results(page).nth(2).focus();
   await page.keyboard.press("ControlOrMeta+a");
   const all = await selectedInList(page);
@@ -139,7 +143,7 @@ test("a right-click in the List labels every result selected, and ⌘Z takes it 
   expect(picked).toHaveLength(3);
 
   await results(page).nth(1).click({ button: "right" });
-  await expect(page.locator(SEARCH_MENU)).toBeVisible();
+  await expect(page.locator(TOP_MENU)).toBeVisible();
   // By the keyboard, as a desktop menu goes: L, →, N, Enter.
   await page.keyboard.press("l");
   await page.keyboard.press("ArrowRight");
@@ -284,6 +288,94 @@ test("contacts are labelled together, and a label's own row takes a drop and a n
   }
 });
 
+/// A label moved elsewhere in the tree is shown where it now is, not under
+/// the label it left.
+test("a pane's crumbs follow a label moved elsewhere", async ({ page, request }) => {
+  const stamp = Date.now();
+  const outer = `Away missions ${stamp}`;
+  const inner = `Shore leave ${stamp}`;
+  const make = async (name: string, parent_uuid: string | null) => {
+    const made = await request.post(LABELS, { data: { name, parent_uuid } });
+    expect(made.ok(), await made.text()).toBe(true);
+    return ((await made.json()) as { label_uuid: string }).label_uuid;
+  };
+  const outerUuid = await make(outer, null);
+  const innerUuid = await make(inner, outerUuid);
+
+  await page.goto("/");
+  await setTreeOpen(await labelInTree(page, outer), true);
+  await page.locator("vs-tree .monaco-list-row", { hasText: inner }).first().click();
+  const above = firstPane(page).locator(".ph-crumb", { hasText: outer });
+  await expect(above).toBeVisible();
+
+  // Not through this window: the header hears of it as the tree does.
+  const moved = await request.post(`/applet/datalib_annotations/label/${innerUuid}/move`, {
+    data: { parent_uuid: null },
+  });
+  expect(moved.ok(), await moved.text()).toBe(true);
+  await expect(above).toHaveCount(0, { timeout: 15_000 });
+  await expect(firstPane(page).locator(".ph-crumb", { hasText: inner })).toBeVisible();
+
+  await removeLabel(request, inner);
+  await removeLabel(request, outer);
+});
+
+/// ☆ files what a pane shows under the label with the role bookmarks, where
+/// the label's pane lists it; ★ takes the filing away. The tree's "Add to
+/// Bookmarks" files the same way.
+test("☆ files what a pane shows under Bookmarks, and ★ takes it out", async ({ page, request }) => {
+  const all = (await (await request.get(LABELS)).json()) as {
+    labels: { label_uuid: string; role: string | null }[];
+  };
+  const bookmarks = all.labels.find((l) => l.role === "bookmarks")!.label_uuid;
+  const kept = async () => {
+    const r = await request.get(`/applet/datalib_annotations/label/${bookmarks}`);
+    const filed = ((await r.json()) as { filed: { shown_as: string | null }[] }).filed;
+    return filed.map((f) => f.shown_as).sort();
+  };
+  expect(await kept()).toEqual([]);
+
+  await page.goto("/");
+  const row = (level: number, name: string) =>
+    page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
+  await setTreeOpen(row(2, "slack"), true);
+  await setTreeOpen(row(3, "USS Enterprise NCC-1701-D"), true);
+  const shown = (name: string) => firstPane(page).locator(".ph-crumb", { hasText: name });
+  await row(4, "bridge").click();
+  // The pane shows Data until the click lands, and ☆ files what it shows.
+  await expect(shown("bridge")).toBeVisible();
+  await firstPane(page).getByRole("button", { name: "Add to Bookmarks" }).click();
+  const starred = firstPane(page).getByRole("button", { name: "Remove from Bookmarks" });
+  await expect(starred).toBeVisible();
+  await expect.poll(kept).toEqual(["bridge"]);
+
+  await row(4, "ten-forward").click({ button: "right" });
+  await page.locator(".chip-menu-item", { hasText: "Add to Bookmarks" }).click();
+  await expect.poll(kept).toEqual(["bridge", "ten-forward"]);
+
+  // The label's own pane lists both, and its row counts them.
+  await (await labelInTree(page, "Bookmarks")).click();
+  await expect(firstPane(page).getByText("ten-forward").first()).toBeVisible();
+  await expect(firstPane(page).getByText("bridge").first()).toBeVisible();
+
+  await setTreeOpen(row(1, "Data"), true);
+  await row(4, "bridge").click();
+  await expect(shown("bridge")).toBeVisible();
+  await starred.click();
+  await expect(firstPane(page).getByRole("button", { name: "Add to Bookmarks" })).toBeVisible();
+  await expect.poll(kept).toEqual(["ten-forward"]);
+
+  // Left as found, for the specs after this one.
+  const left = await request.get(`/applet/datalib_annotations/label/${bookmarks}`);
+  const targets = ((await left.json()) as { filed: { target: string }[] }).filed.map(
+    (f) => f.target,
+  );
+  const unfiled = await request.post("/applet/datalib_annotations/file", {
+    data: { targets, role: "bookmarks", in: null },
+  });
+  expect(unfiled.ok(), await unfiled.text()).toBe(true);
+});
+
 /// A row that arrives lands at the top, as new mail does: a person there
 /// sees it, and one who has scrolled down keeps the row they are reading.
 /// The row the keyboard is on is never pushed out of sight.
@@ -320,7 +412,10 @@ test("a newer result shows at the top, and moves nobody who has scrolled down", 
       return row ? api.uuidAt(row.at) : null;
     });
   const first = () =>
-    page.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.uuidAt(0));
+    // No grid yet right after the switch to the table: a list has none.
+    page.evaluate(
+      () => (window as unknown as { __fwGridApi?: GridApi }).__fwGridApi?.uuidAt(0) ?? null,
+    );
 
   const q = `label:"${label}"`;
   await page.goto("/" + encodeURIComponent(`searchView(${JSON.stringify({ q })})`));

@@ -1663,7 +1663,46 @@ pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
 ) -> Result<usize> {
-    page::apply_page(write_lock, page).await
+    page::apply_page(write_lock, page, &PieceSizes::default()).await
+}
+
+/// [`apply_page`] for a render store, which sizes each node of a document
+/// it is handed whole by its piece ([`PieceSizes`]).
+pub async fn apply_page_sized<D: std::borrow::Borrow<RenderedDocument>>(
+    write_lock: &WriteLock,
+    page: &[D],
+    sizes: &PieceSizes,
+) -> Result<usize> {
+    page::apply_page(write_lock, page, sizes).await
+}
+
+/// Each node's own size in the documents of a page a render store is handed
+/// whole: the UTF-8 bytes of its piece's text, as the store keeps it. A
+/// document named here has every row sized from it, and a row with no
+/// piece at none; one not named keeps the sizes its rows carry, as a
+/// document read back from the store, or the index's copy, does.
+#[derive(Debug, Default)]
+pub struct PieceSizes(HashMap<String, HashMap<String, i64>>);
+
+impl PieceSizes {
+    /// `document`'s pieces, each the node it names and its text.
+    pub fn add<'a>(
+        &mut self,
+        document: &str,
+        pieces: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) {
+        let nodes = self.0.entry(document.to_string()).or_default();
+        for (node, text) in pieces {
+            *nodes.entry(node.to_string()).or_default() += text.len() as i64;
+        }
+    }
+
+    fn of(&self, document: &str, row: &DatalibNode) -> Option<i64> {
+        match self.0.get(document) {
+            Some(nodes) => nodes.get(&row.uuid).copied(),
+            None => row.size_bytes,
+        }
+    }
 }
 
 /// Write nodes that own themselves, each replacing what the store held
@@ -3307,7 +3346,7 @@ mod insert_round_trip_tests {
     //! reports success. So every
     //! column gets a distinct sentinel and nothing may read back NULL.
     use super::*;
-    use datalib_schema::datalib_nodes::{body_hash_blake3, DatalibNode};
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use sqlx::{Column, Row, ValueRef};
@@ -3338,7 +3377,6 @@ mod insert_round_trip_tests {
             sort_key: "2026-06-02T20:00:00Z".into(),
             place_uuid: Some("place-everything".into()),
             preview: "Tea. Earl Grey. Hot.".into(),
-            body_hash_blake3: body_hash_blake3("Tea. Earl Grey. Hot."),
             source_id: Some("claude_web".into()),
             source_url: Some("https://claude.ai/chat/conv-1701".into()),
             upstream_id: Some("upstream-1701".into()),
@@ -3423,7 +3461,7 @@ mod write_lock_tests {
     //! and the losers time out. No artificial sleeps — the contention is real,
     //! from the same code path production uses.
     use super::*;
-    use datalib_schema::datalib_nodes::{body_hash_blake3, DatalibNode};
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::str::FromStr;
@@ -3453,7 +3491,6 @@ mod write_lock_tests {
             sort_key: String::new(),
             place_uuid: None,
             preview: format!("body for {uuid}"),
-            body_hash_blake3: body_hash_blake3(&format!("body for {uuid}")),
             source_id: Some("test".into()),
             source_url: None,
             upstream_id: None,

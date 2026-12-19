@@ -6,9 +6,10 @@ neither do the credentials you give them. The image is
 `ghcr.io/imbue-ai/datalib`, built for Linux on x86_64 and arm64, and it
 runs on macOS and Linux under Docker Desktop, Docker Engine, or Colima.
 
-It ships with a small demo data library already synced — two dozen
-sources of Star Trek: TNG-themed fixture data — so you can see the app
-before you hand it anything of yours.
+It ships with a demo library already synced, so you can see the app
+before you hand it anything of yours: Elizabeth Bennet's, from *Pride
+and Prejudice*, the same one as the
+[sample library](sample_library.md) each release publishes.
 
 ## The short version
 
@@ -87,20 +88,16 @@ way a Jupyter server's URL carries one; your browser trades it for a
 cookie on the first load. The port is published on loopback only, so
 nothing else on your network can reach it.
 
-You are looking at the crew of the Enterprise's mail, chats, texts,
-calls, notes, calendars, contacts, PDFs and more, from two dozen
-sources, all in one grid. The sources that read files on disk read
-them again when you sync. The ones that stand in for a web service
-(Slack, Notion, GitHub and the like) cannot reach it, so their
-downloads are turned off and they keep what they already hold, as a
-source of yours does once its export is gone. The contacts app
-already knows a few of the crew, with Picard marked as you, so
-`from:me` and the person chips work; most of the people in the grid are
-linked to nobody yet, for you to try linking. The Annotations app holds
-Picard's labels, stars and comments. Search by words and by
-meaning both work right away: the image was built with every step run,
-the embeddings included. To sync from the command line, the same as
-**Sync everything** on the Manage tab:
+You are looking at Elizabeth Bennet's letters, chats, photographs,
+walks, calendar, contacts and Drive, with Jane Austen's novel itself,
+all in one grid; sorted by date, they tell the novel from her side.
+The sources that read files on disk read them again when you sync; the
+rest keep what they already hold, as a source of yours does once its
+export is gone. The contacts app has Elizabeth marked as you, so
+`from:me` and the person chips work, and the Annotations app holds her
+labels, stars and comments. Search by words and by meaning both work
+right away: the image carries the embeddings. To sync from the command
+line, the same as **Sync everything** on the Manage tab:
 
 <!-- doc-test: run demo-index -->
 ```sh
@@ -203,6 +200,12 @@ group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
 network = "any"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 EOF
 if [ "$(uname)" = Linux ] && [ "$(id -u)" != 1000 ]; then
   docker run --rm --user 0 --entrypoint chown -v "$DATA_ROOT:/data" "$IMG" -R 1000:1000 /data

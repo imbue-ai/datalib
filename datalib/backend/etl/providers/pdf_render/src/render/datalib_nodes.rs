@@ -4,7 +4,7 @@ use std::path::Path;
 
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::datalib_nodes::{body_hash_blake3, preview, DatalibNode};
+use datalib_schema::datalib_nodes::{preview, DatalibNode};
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_ms;
@@ -217,7 +217,6 @@ pub fn rows_for_document(
             .unwrap_or_default(),
         place_uuid: at.place_uuid.clone(),
         preview: preview(&doc_body),
-        body_hash_blake3: body_hash_blake3(&doc_body),
         source_id: None,
         source_url: source_url.clone(),
         // `upstream_account` stays NULL: a content hash needs no further
@@ -264,7 +263,6 @@ pub fn rows_for_document(
             sort_key: format!("{number:010}"),
             place_uuid: at.place_uuid.clone(),
             preview: preview(text),
-            body_hash_blake3: body_hash_blake3(text),
             source_id: None,
             source_url: source_url.clone(),
             upstream_id: Some(page.natural_key),

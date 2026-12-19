@@ -146,6 +146,15 @@ impl Section {
         }
     }
 
+    /// What the piece says, without what is drawn around it: an item's
+    /// body.
+    pub fn body(&self) -> &[Block] {
+        match &self.kept {
+            Kept::Item(item) => &item.body,
+            Kept::Whole => &self.says,
+        }
+    }
+
     /// The section as markdown, its box and its fold drawn as its reader
     /// draws them.
     pub fn draw(&self, out: &mut String) {

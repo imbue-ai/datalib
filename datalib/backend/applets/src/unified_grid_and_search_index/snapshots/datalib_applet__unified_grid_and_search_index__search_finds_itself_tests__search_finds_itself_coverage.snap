@@ -87,8 +87,8 @@ pasted: upstream_id
   checked: claude-api 45, claude-code 13, codex 4, facebook 24, google-takeout 40, linkedin 3, notion 12, sms-backup-restore 10, tng_photos 15
   never: (none), beeper, chatgpt-api, discord, garmin, github, gitlab, google-calendar, google-chat, google-drive, granola, ship-air, signal, slack, slack-diff, tng_calendar, tng_contacts, tng_contacts-diff, tng_email, tng_notes, tng_pdfs, unified_grid_and_search_index, unified_time_series_index, whatsapp, yolink
 size_bytes:
-  checked: beeper 22, chatgpt-api 39, claude-api 82, claude-code 31, codex 42, discord 136, facebook 64, google-chat 27, google-takeout 63, granola 22, linkedin 11, signal 15, slack 30, slack-diff 9, sms-backup-restore 14, tng_email 19, whatsapp 37
-  never: (none), garmin, github, gitlab, google-calendar, google-drive, notion, ship-air, tng_calendar, tng_contacts, tng_contacts-diff, tng_notes, tng_pdfs, tng_photos, unified_grid_and_search_index, unified_time_series_index, yolink
+  checked: beeper 22, chatgpt-api 32, claude-api 73, claude-code 28, codex 38, discord 129, facebook 48, garmin 22, github 23, gitlab 18, google-calendar 3, google-chat 30, google-drive 26, google-takeout 60, granola 18, linkedin 15, notion 21, ship-air 5, signal 21, slack 23, slack-diff 6, sms-backup-restore 10, tng_calendar 10, tng_contacts 12, tng_contacts-diff 5, tng_email 12, tng_notes 13, tng_pdfs 10, tng_photos 7, whatsapp 37, yolink 7
+  never: (none), unified_grid_and_search_index, unified_time_series_index
 source:
   checked: beeper 38, chatgpt-api 46, claude-api 91, claude-code 37, codex 48, discord 196, facebook 88, garmin 29, github 30, gitlab 25, google-calendar 11, google-chat 44, google-drive 44, google-takeout 100, granola 27, linkedin 24, notion 29, ship-air 11, signal 29, slack 59, slack-diff 19, sms-backup-restore 19, tng_calendar 19, tng_contacts 20, tng_contacts-diff 11, tng_email 32, tng_notes 25, tng_pdfs 22, tng_photos 24, unified_grid_and_search_index 2, unified_time_series_index 2, whatsapp 57, yolink 13
   never: (none)

@@ -8,7 +8,7 @@ import {
   actOnRowByUuid,
   firstRowUuid,
   untilGridLoaded,
-  SEARCH_MENU,
+  TOP_MENU,
   SEARCH_ROWS,
   searchHeader,
   searchMenuItem,
@@ -163,7 +163,7 @@ test("a page landing while the menu is open leaves it open", async ({ page }) =>
     (row) => row.locator('[col-id="touched_at"]').click({ button: "right", timeout: 3_000 }),
     "touched_at",
   );
-  await expect(page.locator(SEARCH_MENU)).toBeVisible();
+  await expect(page.locator(TOP_MENU)).toBeVisible();
   expect(held.length, "the page below the last row was asked for").toBeGreaterThan(0);
   holding = false;
   for (const r of held.splice(0)) await r.continue();

@@ -330,7 +330,7 @@ describe("runChipAction", () => {
       [documentSource(LOG_PAGE)],
       [documentSource(LOG_PAGE, MESSAGE)],
       [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "#bridge" })],
-      [nodeSource({ node: `datalib:node/${ROSTER_ID}`, name: "Shift Roster", doc: ROSTER_ID })],
+      [documentSource(ROSTER_ID)],
     ]);
   });
 

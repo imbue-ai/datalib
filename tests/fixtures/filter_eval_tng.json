@@ -472,6 +472,54 @@
    ]
   },
   {
+   "id": "W8a",
+   "family": "words",
+   "note": "a phrase of a thread's subject, which none of its emails say, beside who sent one",
+   "steps": [
+    "from:command@starfleet.gov",
+    "\"Mission Briefing\""
+   ]
+  },
+  {
+   "id": "W8b",
+   "family": "words",
+   "note": "a thread's subject, which its emails do not say, taken out",
+   "steps": [
+    "source:tng_email",
+    "-\"Mission Briefing\""
+   ]
+  },
+  {
+   "id": "W8c",
+   "family": "words",
+   "note": "a page's text, which names no author and no time, beside its author and its day",
+   "steps": [
+    "source:google-drive",
+    "from:picard@enterprise.starfleet",
+    "after:2369-04-12 before:2369-04-13",
+    "away team protocols"
+   ]
+  },
+  {
+   "id": "W8d",
+   "family": "words",
+   "note": "what others say in a thread someone only reacted in",
+   "steps": [
+    "source:slack",
+    "with:slack:T_NCC1701D/U_DATA",
+    "appeal earth"
+   ]
+  },
+  {
+   "id": "W8e",
+   "family": "words",
+   "note": "a subject's words beside someone who only replied",
+   "steps": [
+    "from:laforge@enterprise.starfleet",
+    "mission briefing"
+   ]
+  },
+  {
    "id": "W9",
    "family": "words",
    "note": "an address typed bare names rows, and is no word",
@@ -508,6 +556,99 @@
     "under:00000000-0000-8f80-929b-d915f7f9a260",
     "after:2024-04-20",
     "-is:document"
+   ]
+  },
+  {
+   "id": "H1",
+   "family": "handed down",
+   "note": "what one person said in a chat another is in, then not what both are in",
+   "steps": [
+    "source:discord",
+    "from:discord:170100000000000001",
+    "with:discord:170100000000000002",
+    "bridge"
+   ]
+  },
+  {
+   "id": "H2",
+   "family": "handed down",
+   "note": "a chat without all who are in it: none of its messages is left",
+   "steps": [
+    "source:discord",
+    "bridge",
+    "-with:discord:170100000000000002"
+   ]
+  },
+  {
+   "id": "H3",
+   "family": "handed down",
+   "note": "a page's text when its author is taken out: what others say in it stays",
+   "steps": [
+    "source:google-drive",
+    "away team",
+    "-from:picard@enterprise.starfleet"
+   ]
+  },
+  {
+   "id": "H4",
+   "family": "handed down",
+   "note": "a page's text when its time is taken out",
+   "steps": [
+    "source:google-drive",
+    "-after:2369-04-12",
+    "away team protocols"
+   ]
+  },
+  {
+   "id": "H5",
+   "family": "handed down",
+   "note": "a page's headings without a word they say",
+   "steps": [
+    "source:google-drive",
+    "from:picard@enterprise.starfleet",
+    "away team",
+    "-protocols"
+   ]
+  },
+  {
+   "id": "H6",
+   "family": "handed down",
+   "note": "a page of another source, its author and its month",
+   "steps": [
+    "from:jean-luc.picard@enterprise.starfleet.invalid",
+    "after:2369-04-15 before:2369-04-16",
+    "stardate"
+   ]
+  },
+  {
+   "id": "H7",
+   "family": "handed down",
+   "note": "a phrase of a subject beside who replied, then a word of the reply",
+   "steps": [
+    "from:laforge@enterprise.starfleet",
+    "\"Mission Briefing\"",
+    "starbase"
+   ]
+  },
+  {
+   "id": "H8",
+   "family": "handed down",
+   "note": "a thread by its subject, with someone in it, then without another",
+   "steps": [
+    "with:laforge@enterprise.starfleet",
+    "mission briefing",
+    "-from:command@starfleet.gov"
+   ]
+  },
+  {
+   "id": "H9",
+   "family": "handed down",
+   "note": "a page's author, its time and its words, in any order",
+   "filters": [
+    "from:picard@enterprise.starfleet",
+    "after:2369-04-01 before:2369-05-01",
+    "source:google-drive",
+    "away team"
    ]
   }
  ]

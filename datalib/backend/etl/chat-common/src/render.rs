@@ -1086,7 +1086,6 @@ fn build_datalib_nodes(
             .is_document(true)
             .created_at(first_ts)
             .modified_at(last_ts)
-            .size_bytes(Some(bodies.iter().map(|b| b.len() as i64).sum()))
             .item_count(Some(message_count(doc)))
             .author(chat.author.clone())
             .name(name.clone())
@@ -1151,7 +1150,6 @@ fn build_datalib_nodes(
                     item.date_offset_secs,
                     profile.stamp_precision,
                 ))
-                .size_bytes(Some(text.len() as i64))
                 .item_count(item.is_message().then_some(1))
                 .author(row_author(&item.author_display, item.author_kind))
                 .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
@@ -1405,9 +1403,6 @@ fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// The message-level row's `text`, and the bytes its `size_bytes` counts:
-/// the body alone, never an attachment's bytes, so the number means one
-/// thing on every provider whether or not it knows its attachments' sizes.
 fn message_count(doc: &NormalizedDoc) -> i64 {
     doc.items.iter().filter(|i| i.is_message()).count() as i64
 }
@@ -2313,12 +2308,11 @@ mod tests {
         assert_eq!(a[0].problem_uuid, b[0].problem_uuid);
     }
 
-    /// A message weighs its body in bytes, the document weighs the sum
-    /// of its items and counts only what was said — a system note and a
-    /// tool call are in the transcript but are not messages — and a
-    /// reaction is neither.
+    /// A document counts only what was said: a system note and a tool call
+    /// are in the transcript but are not messages, and a reaction is
+    /// neither.
     #[test]
-    fn document_size_is_every_item_and_its_count_is_the_messages() {
+    fn a_documents_count_is_its_messages() {
         let profile = test_profile();
         let mut chat = mk_chat();
         chat.render_units[0].items.push(NormalizedChatItem {
@@ -2357,24 +2351,16 @@ mod tests {
         let by_kind = |k: &str| rows.iter().filter(|r| r.kind == k).collect::<Vec<_>>();
         let messages = by_kind(profile.message_kind.label());
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].size_bytes, Some("Make it so.".len() as i64));
-        // Bytes, not characters: the vulcan salute is four of them.
-        assert_eq!(messages[1].size_bytes, Some("Worf joined 🖖".len() as i64));
-        assert_eq!(messages[1].size_bytes, Some(16));
         let counts: Vec<_> = messages.iter().map(|m| m.item_count).collect();
         assert_eq!(counts, [Some(1), None], "a system note is not a message");
         let tool = &by_kind("Tool Call")[0];
         assert_eq!(tool.item_count, None, "nor is a tool call");
 
         let doc = &by_kind(profile.chat_kind.label())[0];
-        assert_eq!(
-            doc.size_bytes,
-            Some(11 + 16 + "tricorder scan".len() as i64)
-        );
         assert_eq!(doc.item_count, Some(1));
 
         let reaction = &by_kind(profile.reaction_kind.label())[0];
-        assert_eq!((reaction.size_bytes, reaction.item_count), (None, None));
+        assert_eq!(reaction.item_count, None);
     }
 
     /// Bumping the shared layout must re-render every chat provider
@@ -2582,8 +2568,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.body_hash_blake3
-                    == datalib_schema::datalib_nodes::body_hash_blake3(&typed)),
+                .any(|r| r.preview == datalib_schema::datalib_nodes::preview(&typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2643,8 +2628,8 @@ mod tests {
             "{md}"
         );
         assert!(
-            docs[0].rows.iter().any(|r| r.body_hash_blake3
-                == datalib_schema::datalib_nodes::body_hash_blake3(
+            docs[0].rows.iter().any(|r| r.preview
+                == datalib_schema::datalib_nodes::preview(
                     &datalib_etl_render::words::of_markdown(typed).text
                 )),
             "the grid's words are the words of the text as typed"

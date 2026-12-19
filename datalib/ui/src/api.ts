@@ -422,27 +422,24 @@ export type LibraryChild = {
   /// `under:` it finds besides itself. Absent for a node the index holds
   /// nothing below.
   items?: number;
+  /// The bytes of the text of its subtree, itself included. Absent where
+  /// `items` is.
+  bytes?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;
   /// A source's mark, by its icon name.
   mark?: string;
-  /// The source whose data this node is, or a link names: drawn as that
-  /// source's group, which lives under Manage › Sources.
+  /// The source whose data this node is: drawn as that source's group,
+  /// which lives under Manage › Sources.
   source?: string;
   /// That source's group's node, as its chip names it.
   source_node?: string;
-  /// A folder or a link a person keeps under Home.
-  home?: boolean;
-  /// What a link names, a `datalib:` name.
-  target?: string;
-  /// A link whose target the library no longer has.
-  gone?: boolean;
-  /// A label a person made, in the Annotations app: drawn with ✊.
+  /// A label a person made, in the Annotations app: its row is drawn with a tag.
   annotation_label?: boolean;
-  /// The group of the config this node is, or a link names, by its id.
+  /// The group of the config this node is, by its id.
   group?: string;
-  /// The step of the config this node is, or a link names, by its id.
+  /// The step of the config this node is, by its id.
   step?: string;
   /// Who a conversation with no name of its own is named after, the most
   /// active first: by handle, and the name it showed for each.
@@ -491,67 +488,14 @@ export async function fetchLibraryNodes(names: string[]): Promise<Map<string, Li
 
 /// Where a node of the Library tree lives, its canonical path: the nodes
 /// to open from the top down to it, and, for one the tree does not list
-/// (a thread, a contact), its name, to show at the last of them. A link
-/// of Home answers where what it names lives. An `ApiError` with status
-/// 404 for a node the library does not have.
+/// (a thread, a contact), its name, to show at the last of them. An
+/// `ApiError` with status 404 for a node the library does not have.
 export async function fetchLibraryPath(node: string, signal?: AbortSignal): Promise<LibraryPath> {
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/path?node=${encodeURIComponent(node)}`;
   return getJson<LibraryPath>(path, signal, { toast: false });
 }
 
 export type LibraryPath = { path: string[]; open?: string };
-
-/// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
-/// `POST …/library/<what>`, answered with what it made or did, or refused
-/// with why (`{"error": …}`).
-async function changeHome<T>(what: string, body: unknown): Promise<T> {
-  const url = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/${what}`;
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const text = await r.text();
-  if (!r.ok) {
-    let why = text.trim();
-    try {
-      why = (JSON.parse(text) as { error?: string }).error ?? why;
-    } catch {
-      // Not the applet's own JSON: say what came.
-    }
-    throw new Error(why || `POST ${url} → ${r.status}`);
-  }
-  return JSON.parse(text) as T;
-}
-
-/// Makes a folder in `parent` (null: Home itself); answers its uuid.
-export async function makeHomeFolder(parent: string | null, name: string): Promise<string> {
-  return (await changeHome<{ uuid: string }>("folder", { parent, name })).uuid;
-}
-
-/// Puts a link to `target` in `parent`, called `name` until the target is
-/// gone; answers its uuid.
-export async function makeHomeLink(
-  parent: string | null,
-  target: string,
-  name: string,
-): Promise<string> {
-  return (await changeHome<{ uuid: string }>("link", { parent, target, name })).uuid;
-}
-
-export async function renameHomeEntry(uuid: string, name: string): Promise<void> {
-  await changeHome("rename", { uuid, name });
-}
-
-export async function moveHomeEntry(uuid: string, parent: string | null): Promise<void> {
-  await changeHome("move", { uuid, parent });
-}
-
-/// Removes a folder or a link, and everything in a folder; answers how
-/// many entries went.
-export async function removeHomeEntry(uuid: string): Promise<number> {
-  return (await changeHome<{ removed: number }>("remove", { uuid })).removed;
-}
 
 // --- The embedding map ------------------------------------------------------
 // `unified_grid_and_search_index/embedding_map`, joined to the grid by the applet

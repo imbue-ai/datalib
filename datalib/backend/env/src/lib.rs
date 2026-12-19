@@ -30,6 +30,15 @@ names! { APPLET_PROTOCOL:
     DATALIB_APPLET_SECRET_FILE,
 }
 
+/// The flag, without its `--`, the gateway of a library served read-only
+/// adds to each applet's command line. Not a variable, but named here with
+/// the rest of what the gateway and an applet both spell.
+pub const APPLET_READ_ONLY_FLAG: &str = "read-only";
+
+/// What an applet started with [`APPLET_READ_ONLY_FLAG`] adds to its ready
+/// line, after a space, to say it refuses every route but its reads.
+pub const APPLET_READY_READ_ONLY: &str = "read_only";
+
 /// The header the gateway sends an applet's secret in, the value of the
 /// file [`DATALIB_APPLET_SECRET_FILE`] names. Lower-case, as axum and the
 /// applets' hand-rolled parser present header names.

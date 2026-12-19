@@ -25,11 +25,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // `datalib/ui/..` — the workspace root, for the `bazel-bin/...`
 // fallbacks used when this config is loaded outside bazel.
 const workspaceDir = path.resolve(here, "..", "..");
-// run_e2e.sh hands us one scratch dir per run and prunes old ones, so
-// the roots below land somewhere bounded. Bare `tmpdir()` is the
-// `pnpm exec playwright test` path, where nobody reclaims them at all:
-// bazel exports TEST_TMPDIR but never TMPDIR.
-const scratchParent = process.env.DATALIB_TEST_E2E_RUN_DIR || process.env.TEST_TMPDIR || tmpdir();
+// run_e2e.sh hands us one scratch dir per run and prunes old ones, and
+// under bazel `tmpdir()` is the test's TEST_TMPDIR, so the roots below
+// land somewhere bounded. Under `pnpm exec playwright test` nobody
+// reclaims them.
+const scratchParent = process.env.DATALIB_TEST_E2E_RUN_DIR || tmpdir();
 function mintRoot(prefix: string): string {
   return mkdtempSync(path.join(scratchParent, prefix));
 }
@@ -661,12 +661,7 @@ export default defineConfig({
       cookies: [],
       origins: SERVERS.map((s) => ({
         origin: s.url,
-        localStorage: [
-          { name: "datalib-layout-unsaved", value: "1" },
-          // A search opens on the view picked last (searchViewPref.ts);
-          // most specs are about the table, so that is the one picked.
-          { name: "datalib-search-view", value: "table" },
-        ],
+        localStorage: [{ name: "datalib-layout-unsaved", value: "1" }],
       })),
     },
     headless: true,

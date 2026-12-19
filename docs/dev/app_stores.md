@@ -54,10 +54,12 @@
                                                   opened: the problems muted there, which
                                                   nothing reads any more; safe to delete
 <data_root>/datalib_curated/datalib_home/home.doltlite_db
-                                                  the folders a person made under Home in
-                                                  the Library tree and the links in them;
-                                                  written and read only by the
-                                                  `unified_grid_and_search_index` applet
+                                                  only in a library release 0.63 or before
+                                                  opened: bookmarks as folders and links.
+                                                  The `datalib_annotations` applet reads it
+                                                  once and keeps them as labels and filings;
+                                                  nothing reads it after; safe to delete
+                                                  once the app has opened the library
 <data_root>/system/disk_stats.sqlite              bytes on disk, and free space on
                                                   the disk, over time (plain SQLite;
                                                   any sqlite3 opens it)
@@ -68,7 +70,7 @@
                                                   source's download; on most roots absent
 <data_root>/system/map_tiles.json                 whether the places map may fetch
                                                   OpenStreetMap's tiles: `{"on": bool}`,
-                                                  on when absent
+                                                  off when absent
 <data_root>/system/map_tiles/<z>/<x>/<y>.png      the OpenStreetMap tiles the places map
                                                   drew, fetched by `datalib-http` and
                                                   fetched again once a week old; not a
@@ -107,7 +109,9 @@
                                                   Only the desktop shell writes these
 <data_root>/system/ui-state/<name>.json            JSON the UI keeps in the library: the
                                                   browser's tabs and widths
-                                                  (`browser`); opaque to the server
+                                                  (`browser`), the order a kind of node's
+                                                  views are in (`view-order`); opaque to
+                                                  the server
                                                   (`http/src/ui_state.rs`)
 <data_root>/system/bin/                           the library's own programs: a step's or
                                                   applet's bare `command` is looked up here

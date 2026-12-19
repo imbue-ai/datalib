@@ -15,7 +15,6 @@ use axum::{
 };
 pub(crate) mod columns;
 mod grouping;
-mod home;
 mod library;
 mod library_tree;
 mod local_embedder;
@@ -28,6 +27,8 @@ mod problems;
 mod results;
 #[cfg(test)]
 mod search_by_example_tests;
+#[cfg(test)]
+mod search_context_tests;
 #[cfg(test)]
 mod search_finds_itself_tests;
 mod search_terms;
@@ -49,7 +50,9 @@ use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
-use datalib_unified_grid_and_search_index::hits::{land, IndexSummary, Landed, Quoter, SearchHit};
+use datalib_unified_grid_and_search_index::hits::{
+    land, IndexSummary, Landed, Quote, Quoter, SearchHit,
+};
 use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
@@ -81,9 +84,6 @@ struct Index {
     grid_sources: Arc<tokio::sync::Mutex<Option<GridSources>>>,
     /// Turns for `/sql`'s queries, [`sql::AT_ONCE`] at a time.
     sql_slots: Arc<tokio::sync::Semaphore>,
-    /// The folders and links a person keeps under *Home*: this applet is
-    /// the store's one writer (`home/README.md`).
-    home: home::Home,
 }
 
 type GridSources = (Option<String>, Arc<Vec<String>>);
@@ -107,7 +107,6 @@ impl Index {
             keyed: Arc::default(),
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
-            home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
         })
@@ -144,9 +143,7 @@ pub fn search_once(root: PathBuf, p: SearchParams) -> Result<SearchResponse> {
 pub use library_tree::Contents as TreeContents;
 
 /// The Library tree over `root`, every level opened as the app opens it,
-/// with what each place holds: `datalib-applet tree`. It opens *Home* as
-/// this applet does, so on a root the app is serving, the store's lock
-/// refuses it.
+/// with what each place holds: `datalib-applet tree`.
 pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
     let grid = datalib_runtime::layout::grid_index_db(&root);
     anyhow::ensure!(
@@ -202,7 +199,7 @@ fn embeds(parsed: &ParsedQuery) -> bool {
     !parsed.free_text.is_empty() && parsed.semantic != Semantic::Off
 }
 
-pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
+pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Result<()> {
     let params = warm::Params::from_json(params)?;
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
@@ -224,7 +221,35 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        // Everything here but `/sql`, which runs any statement a caller
+        // writes. The rest change nothing.
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, {
+            use crate::route_list::Verb::{Get, Post};
+            vec![
+                (Get, "/health"),
+                (Get, "/search"),
+                (Get, "/search/groups"),
+                (Get, "/search/keys"),
+                (Get, "/search/values"),
+                (Post, "/index_state"),
+                (Get, "/docs"),
+                (Post, "/people"),
+                (Post, "/said_by_sources"),
+                (Get, "/people/contacts"),
+                (Get, "/people/unfiled"),
+                (Get, "/cells/{z}/{x}/{y}"),
+                (Get, "/embedding_map"),
+                (Get, "/embedding_map/matches"),
+                (Get, "/doc/{document_uuid}"),
+                (Get, "/chat/{document_uuid}"),
+                (Get, "/node/{uuid}"),
+                (Get, "/library/children"),
+                (Get, "/library/node"),
+                (Post, "/library/nodes"),
+                (Get, "/library/path"),
+                (Get, "/sql/stores"),
+            ]
+        })?);
         let app = routes()
             .route(
                 "/health",
@@ -232,13 +257,13 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
             )
             .with_state(state)
             .layer(middleware::from_fn_with_state(
-                gate,
+                gate.clone(),
                 crate::gate::require_gateway,
             ));
         tracing::info!(socket = %socket.display(), "listening");
         // There was nothing to write first, so binding is all this one
         // owes before the gateway may look.
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, app).await.context("serve")
     })
 }
@@ -268,11 +293,7 @@ fn routes() -> Router<Index> {
         .route("/library/node", get(library::node_handler))
         .route("/library/nodes", post(library::nodes_handler))
         .route("/library/path", get(library::path_handler))
-        .route("/library/folder", post(home::folder))
-        .route("/library/link", post(home::link))
-        .route("/library/rename", post(home::rename))
-        .route("/library/move", post(home::move_to))
-        .route("/library/remove", post(home::remove))
+        .route("/library/above", post(nodes_above))
         .route("/sql", post(sql::handler))
         .route("/sql/stores", get(sql::stores_handler))
 }
@@ -932,17 +953,20 @@ async fn quote(
     let quoting = todo.len();
     let root = (*s.root).clone();
     tokio::task::spawn_blocking(datalib_sql_work::with_count(move || {
-        let wanted: Vec<(String, String)> = todo
+        let wanted: Vec<(String, Quote)> = todo
             .iter()
             .map(|hit| (hit.document.clone(), hit.quote.clone()))
             .collect();
         // A store that will not read leaves the hits unquoted, not lost.
-        let texts = stored_text::item_texts(&root, &kept_in, &wanted).unwrap_or_else(|e| {
-            tracing::warn!(error = %format!("{e:#}"), "could not read a page's items; quoting none");
+        let texts = stored_text::quoted_texts(&root, &kept_in, &wanted).unwrap_or_else(|e| {
+            tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });
         for hit in todo {
-            let quoted = texts.get(&hit.quote).map(|text| quoter.quote(text));
+            let quoted = texts.get(&hit.document).map(|says| match &hit.quote {
+                Quote::Passage(_) => quoter.quote_passage(says).to_string(),
+                Quote::Item(_) => quoter.quote(says),
+            });
             let quoted = datalib_schema::datalib_nodes::preview(&quoted.unwrap_or_default());
             // Another page may have read it first, from the same item.
             let _ = hit.quoted.set(quoted);
@@ -1581,6 +1605,28 @@ async fn people(
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct AboveBody {
+    uuids: Vec<String>,
+}
+
+/// `{above: {<uuid>: [<uuid>, …]}}`: each asked-for node with every node
+/// it is at or under.
+async fn nodes_above(
+    State(s): State<Index>,
+    Json(body): Json<AboveBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let pairs = s.repo.nodes_above(&body.uuids).await.map_err(|e| {
+        tracing::error!(error = %e, "could not list the nodes above");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    let mut above: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (node, ancestor) in pairs {
+        above.entry(node).or_default().push(ancestor);
+    }
+    Ok(Json(serde_json::json!({ "above": above })))
 }
 
 #[derive(serde::Deserialize)]
@@ -2755,6 +2801,91 @@ mod tests {
         assert_eq!(without.rows[0].uuid, m1, "the message without the word");
     }
 
+    /// A document found by its meaning is quoted from the chunk that
+    /// matched, as plain words. It was quoted from the first line of the
+    /// whole page holding any word typed, so a page whose second half was
+    /// what matched showed its opening for saying "with".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hit_by_meaning_is_quoted_from_the_chunk_that_matched() {
+        use datalib_etl_render::section::Section;
+        use datalib_search_index::{ChunkedDoc, Index as Keywords, InferenceCache};
+        const ASKED: &str = "quarrels with Romulans";
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let uuid = "00000000-0000-4000-8000-0000000000e1";
+        let opening = "Riker took the turbolift with Data to Ten Forward. ".repeat(40);
+        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(40);
+        let said = format!(
+            "## Ten Forward\n\n{opening}\n\n## The Neutral Zone\n\n{filler}\n\n\
+             The **Romulans** decloaked off the bow, and the two captains *raged* at each other.\n"
+        );
+        let mut doc = own_document(
+            document_row(uuid, "2026-01-01T00:00:00Z", "Page")
+                .build()
+                .unwrap(),
+        );
+        with_pieces(
+            &mut doc,
+            vec![Section::says(
+                Some(uuid),
+                datalib_etl_render::blocks::markdown(&said),
+            )],
+        );
+        let source = doc.source_id.clone();
+        render_and_index(root, vec![doc]).await;
+
+        let drawn = {
+            let rendered = datalib_etl::layout::render_markdown_root(root, &source);
+            tokio::task::spawn_blocking(move || {
+                let store =
+                    datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open_for_reading(
+                        &rendered, None,
+                    )
+                    .unwrap()
+                    .unwrap();
+                let docs = store.index_docs(&source, &[uuid.to_string()]).unwrap();
+                store.close();
+                docs
+            })
+            .await
+            .unwrap()
+        };
+        let keywords = Keywords::open(&datalib_runtime::layout::grid_index_db(root))
+            .await
+            .unwrap();
+        keywords.put(&drawn).await.unwrap();
+        keywords.close().await;
+
+        // The page's last chunk is the one that means what is asked.
+        let s = index_over(root).await;
+        let asked = s.local_embedder.embed(ASKED).unwrap();
+        let away: Vec<f32> = asked.iter().map(|x| -x).collect();
+        let cut =
+            ChunkedDoc::cut(&drawn[0], &datalib_search_index::chunk::four_bytes_a_token).unwrap();
+        let (last, rest) = cut.chunks.split_last().unwrap();
+        assert!(!rest.is_empty(), "the page is cut in several");
+        let mut vectors: Vec<(String, Vec<f32>)> = rest
+            .iter()
+            .map(|c| (c.hash.clone(), away.clone()))
+            .collect();
+        vectors.push((last.hash.clone(), asked));
+        let model = datalib_search_index::model_key();
+        let cache = InferenceCache::open(&datalib_runtime::layout::inference_cache_db(root))
+            .await
+            .unwrap();
+        cache.file_chunks(&model, &[cut]).await.unwrap();
+        cache.put(&model, &vectors).await.unwrap();
+        cache.close().await;
+
+        let found = search(&s, ASKED, None, 10, None).await;
+        assert_eq!(uuids(&found), [uuid], "{:?}", found.query_echo);
+        assert_eq!(
+            found.rows[0].snippet,
+            "The Romulans decloaked off the bow, and the two captains raged at each other."
+        );
+    }
+
     /// A row titled `Holodeck safety review`, of `source`.
     fn holodeck_row(
         uuid: &str,
@@ -3923,6 +4054,7 @@ mod tests {
                     score: *score,
                     item: Some(matched.to_string()),
                     words: None,
+                    passage: None,
                 };
                 (uuid.to_string(), hit)
             })
@@ -4231,11 +4363,12 @@ mod tests {
     async fn a_sort_puts_rows_with_no_value_last_either_way_and_ignores_case() {
         let tmp = tempfile::tempdir().unwrap();
         let row = |uuid: &str, created: &str, author: Option<&str>, size: Option<i64>| {
-            document_row(uuid, created, "Chat")
+            let mut row = document_row(uuid, created, "Chat")
                 .author(author.map(String::from))
-                .size_bytes(size)
                 .build()
-                .unwrap()
+                .unwrap();
+            row.size_bytes = size;
+            row
         };
         let mut undated = row("no-date", "2026-01-02T09:00:00+00:00", None, None);
         undated.created_at = None;

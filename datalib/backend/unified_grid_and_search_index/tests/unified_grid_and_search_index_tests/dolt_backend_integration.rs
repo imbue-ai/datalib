@@ -9,7 +9,7 @@ use datalib_sql::{test_sql, test_sql_id, Sql};
 use datalib_table::BulkUpsertable;
 use datalib_unified_grid_and_search_index::at_node::Arms;
 use datalib_unified_grid_and_search_index::db::{
-    among_rows, matching_sql, DOCUMENTS_INDEX, KEPT_DOCUMENTS, KEPT_ROWS,
+    among_rows, matching_sql, Matched, DOCUMENTS_INDEX,
 };
 use datalib_unified_grid_and_search_index::dolt_repo::{groups_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
@@ -590,15 +590,15 @@ async fn every_wire_field_survives_the_round_trip() {
         .upstream_entity_kind(Some("conversation".to_string()))
         .upstream_account(Some("org-1701".to_string()))
         .document_uuid(Some("row-1".to_string()))
-        .size_bytes(Some(4096))
         .item_count(Some(7))
         .image(Some("datalib:photo/row-1".to_string()))
         .build()
         .unwrap();
     // The builder has no setters for these: the writer files a row under
-    // its source, and a diff marks a finished row.
+    // its source, the render store sizes it, and a diff marks a finished row.
     let row = DatalibNode {
         source_id: Some("claude-api".to_string()),
+        size_bytes: Some(4096),
         diff_status: Some("modified".to_string()),
         diff_changed_columns: Some("text".to_string()),
         ..row
@@ -984,7 +984,10 @@ fn statements_of(
     if within.is_empty() {
         let by = [RowValue::Column(DatalibNodeColumn::Author)];
         statements.push(("groups", groups_sql(parsed, &by, None)));
-        statements.push(("matching", matching_sql("datalib_nodes", KEPT_ROWS, parsed)));
+        statements.push((
+            "matching",
+            matching_sql("datalib_nodes", Matched::Rows, parsed),
+        ));
     }
     statements
 }
@@ -1219,19 +1222,19 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
         "source:x is:document",
         "-source:x source:y is:document",
     ] {
-        for columns in [KEPT_ROWS, KEPT_DOCUMENTS] {
-            let (sql, params) = matching_sql("datalib_nodes", columns, &parse_query(q));
+        for read in [Matched::Rows, Matched::Documents] {
+            let (sql, params) = matching_sql("datalib_nodes", read, &parse_query(q));
             let plan = plan_of(sql, params).await;
             assert!(
                 plan.iter().any(|d| d.starts_with(&covered)),
-                "{q:?} reading {columns:?}: {plan:?}"
+                "{q:?} reading {read:?}: {plan:?}"
             );
         }
     }
     // `id:` also reads the few rows an email's `Message-ID` names by
     // their row id ([`FEW`]).
     for q in ["source:x", "kind:x", "from:riker source:x"] {
-        let (sql, params) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
+        let (sql, params) = matching_sql("datalib_nodes", Matched::Rows, &parse_query(q));
         let plan = plan_of(sql, params).await;
         let reads_the_table = plan
             .iter()
@@ -1244,7 +1247,7 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
         "kind:x is:document",
         "after:2025-01-01 is:document",
     ] {
-        let (sql, _) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
+        let (sql, _) = matching_sql("datalib_nodes", Matched::Rows, &parse_query(q));
         assert!(!sql.contains("INDEXED BY"), "{q:?}: {sql}");
     }
 }

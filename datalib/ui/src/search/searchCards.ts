@@ -54,6 +54,18 @@ export function draftAfterMove(move: BoxMove): string {
 /// words, so words typed and then a place picked search that place.
 export const boxDraft = ref("");
 
+/// The node the pane in use shows, for the box to speak for while no
+/// search card is on screen: a document's page, a source's sync.
+export type PaneNode = {
+  /// The search of everything under the node, as a pick of it searches.
+  query: string;
+  /// Whether `q` still searches the node.
+  holds(q: string): boolean;
+  /// The source of the node searched for `q`, which holds it.
+  within(q: string): string;
+};
+export const paneNode = shallowRef<PaneNode | null>(null);
+
 const entries = shallowRef<CardEntry[]>([]);
 let clock = 0;
 

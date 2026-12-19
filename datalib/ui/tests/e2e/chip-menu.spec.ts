@@ -61,7 +61,7 @@ test("right-click on a chip opens its menu, and the copies carry name and identi
   // click was. Without its stylesheet in the card's shadow root it still
   // counts as visible, as unstyled lines below the document.
   await chip.click({ button: "right" });
-  const menu = page.locator(".chip-menu");
+  const menu = page.locator(".chip-menu:not(.chip-submenu)");
   await expect(menu).toBeInViewport();
   const at = (await chip.boundingBox())!;
   const drawn = (await menu.boundingBox())!;
@@ -150,7 +150,9 @@ test("compose hands an email address to the mail app", async ({ page, request })
 
 test("the menu's search opens everything with the person", async ({ page, request }) => {
   const chip = await openADocumentWithAChip(page, request);
-  await expect(page.locator('.shadow-card-host[data-card-source*="searchView({"]')).toHaveCount(0);
+  await expect(page.locator(`.shadow-card-host[data-card-source*='searchView({"q"']`)).toHaveCount(
+    0,
+  );
 
   await chip.click({ button: "right" });
   await page.locator(".chip-menu .chip-menu-item", { hasText: /^Everything with / }).click();

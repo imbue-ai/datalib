@@ -57,6 +57,12 @@ group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
 network = "any"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 ```
 
 **A group** is one thing on the Manage screen: an `id`, an optional
@@ -744,7 +750,7 @@ header has the detail.
 | 15 | `explicit_steps.rs` | what the runner used to infer for `datalib-step` (the header says what marks a file as in that shape): a step's `group` and `function` become `id = "<group>/<function>"`; a `datalib-step` step gets its whole command, and the `reads` and `locks` of §"The kinds of entry" where it writes none; a custom step with inputs gets `reads = "pinned"`, and `locks = ["index"]` under a group with no type; the file gets `[[programs]]`, `[[locks]]`, and `[env]` in place of `checkpoint_cadence`, `render_pages` and `[modal]`; `embed_contexts`, `embed_search_index` and a group's `source` go. Every step runs once at the next sync |
 | 16 | `backup_secrets.rs` | a `whatsapp` or `signal` ingest whose `backup` params name no variable gets `key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"` or `aep_env_var = "SIGNAL_BACKUP_PASSPHRASE"`, since the runner hands a step only the variables its params name; an inline `backup` table is refused, for a person to add the line |
 | 17 | `check_verb.rs` | a `[[programs]]` entry for `datalib-step` whose `verbs` leave out `check` gets it; `verbs` that span lines are refused |
-| 18 | `annotations_applet.rs` | a config with the `datalib_contacts` applet and no `datalib_annotations` gets one, in the same group, where labels on contacts and senders are kept |
+| 18 | `annotations_applet.rs` | a config with the `datalib_contacts` or the `unified_grid_and_search_index` applet and no `datalib_annotations` gets one, in the same group: it keeps the labels on contacts and senders, and the bookmarks |
 | 19 | `step_network.rs` | a step that does not write `network` gets `network = "any"`, what it reaches without the line; a `command` that spans lines is refused |
 | 20 | `applet_network.rs` | the same for an applet |
 | 21 | `config_entries.rs` | the index step gets `config_entries = true` |

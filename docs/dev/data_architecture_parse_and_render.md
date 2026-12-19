@@ -54,7 +54,6 @@ what each column holds:
 | `edges`, `node_filings` | a document's outgoing links, and what it is filed under besides its parent |
 | `sections` | what each piece of a document says, in order, kept apart from how it is drawn (below) |
 | `folds` | where a page draws a `<details>` around a run of its pieces, marked at the piece that opens it and the one that closes it |
-| `document_sizes` | the bytes of text each document's sections hold |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
@@ -209,6 +208,12 @@ from the text.
   Datalib composes** (`etl/render/src/parts.rs`): a group's heading, or
   text that goes on after a thread, is a part (`parts::named`, kind
   `Part`) that holds what follows it.
+- **A link to any node below the document opens the document at it.**
+  A piece in no box whose node is not the document, and that draws no
+  element naming its node itself, is drawn in a plain box,
+  `<div id="m-{uuid}" data-section-uuid="{uuid}">` with no class, so it
+  looks as it did and a link to its node still finds it
+  (`renderDocument.ts`, `ui/tests/node_anchors.test.ts`).
 - **A fold around a run of pieces** is `Section::fold_open` and
   `fold_close`, never `<details>` written into a piece. A fold's mark
   that says nothing names no node.

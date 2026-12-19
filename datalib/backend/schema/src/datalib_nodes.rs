@@ -173,10 +173,6 @@ pub struct DatalibNode {
     /// body itself is not stored here: the document's sections hold it.
     #[col(sql = "TEXT")]
     pub preview: String,
-    /// blake3 of the whole body, hex. A change past the preview still
-    /// changes the row, so a diff and doltlite's own dedup both see it.
-    #[col(sql = "TEXT")]
-    pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
     /// it. Set when the row is written
@@ -237,14 +233,10 @@ pub struct DatalibNode {
     /// (`grid_index::misfiled`).
     #[col(sql = "TEXT")]
     pub document_uuid: Option<String>,
-    /// How many bytes the thing this row describes occupies. A file's
-    /// size on disk, a store's size, a chat message's body in UTF-8, a
-    /// conversation's messages summed. NULL when the row describes
-    /// something with no meaningful size.
-    ///
-    /// Which of those it is depends on `kind`, and the table in
-    /// `docs/dev/datalib_nodes.md` says which. Never mix them under one
-    /// kind: a store row measures the file, never a sum of its fields.
+    /// The UTF-8 bytes of the node's own piece of its document, as the
+    /// render store keeps it; NULL for a node with no piece. The render
+    /// store sets it, whatever a renderer handed over: a node's size is
+    /// its own, and a document's is its nodes' summed.
     #[col(sql = "INTEGER", search)]
     pub size_bytes: Option<i64>,
     /// How many things this row counts: rows in a table, files under a
@@ -362,7 +354,6 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("sort_key", Order),
         ("place_uuid", Tree),
         ("preview", Drawn),
-        ("body_hash_blake3", Diff),
         ("source_id", Identity),
         ("source_url", Drawn),
         ("upstream_id", Identity),

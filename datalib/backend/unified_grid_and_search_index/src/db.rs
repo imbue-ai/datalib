@@ -5,7 +5,7 @@
 use crate::forge_reference;
 use crate::group::like_pattern;
 use crate::query::{Field, FilterTerm, ParsedQuery, SaidRows};
-use crate::terms_keys::{self, Cells, TermsKey, TermsValue};
+use crate::terms_keys::{self, Cells, Handed, TermsKey, TermsValue};
 use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNodeColumn, INDEXES as DATALIB_NODES_INDEXES};
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
@@ -84,11 +84,25 @@ fn starts_an_index<C: Column>(column: C) -> bool {
     })
 }
 
+/// Which of a node's facts a term tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Facts {
+    /// The node's own, which is what a listing shows.
+    Own,
+    /// Its own and what its document hands it
+    /// (`docs/dev/search.md` §"What a node is handed").
+    OwnAndHanded,
+}
+
 /// Build the SQL `WHERE` clause (with a leading space) and the matching
 /// parameter list for a parsed query's terms, and for its free text when
 /// the table matches free text with `LIKE`; a ranked table's free text is
 /// the search index's.
 pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
+    where_by(q, Facts::Own)
+}
+
+fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>) {
     let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<String> = Vec::new();
 
@@ -107,9 +121,9 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
     let by_date = walks_by_date(q);
     for term in &q.terms {
         let (clause, bound) = match term.field {
-            Field::Terms(key) => terms_clause(set, key, term),
+            Field::Terms(key) => terms_clause(set, key, term, facts),
             Field::Names => names_clause(set, term),
-            Field::Text => text_clause(set, pk, term),
+            Field::Text => text_clause(set, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) if by_date && term.negate => {
                 crate::under_node::left_out_of_a_walk(under, &term.value)
@@ -194,19 +208,10 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
     // `after:` holds its own instant, so a day holds what is at its midnight.
     // `ParsedQuery` has refused a bound that is no time.
     if let Some(range) = <C::Table as SearchTable>::RANGE {
-        let col = range.as_str();
-        for term in &q.terms {
-            let clause = match (&term.field, term.negate) {
-                (Field::Before, false) => format!("{col} < ?"),
-                (Field::After, false) => format!("{col} >= ?"),
-                (Field::Before, true) => format!("({col} IS NULL OR {col} >= ?)"),
-                (Field::After, true) => format!("({col} IS NULL OR {col} < ?)"),
-                _ => continue,
-            };
-            if let Some(at) = datalib_time::normalize_user_time_to_utc(&term.value) {
-                clauses.push(clause);
-                params.push(at);
-            }
+        let (clause, bound) = time_clause(set, range.as_str(), &q.terms, facts);
+        if !clause.is_empty() {
+            clauses.push(clause);
+            params.extend(bound);
         }
     }
 
@@ -218,21 +223,93 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
     (where_sql, params)
 }
 
+/// `before:` and `after:` as one clause over the stamp `col`, and what it
+/// binds; empty with neither. Where `set` is `+` (as [`set_of`] says), no
+/// index is looked up for the nodes with no time, so the search starts from
+/// its key and not from a year of nodes.
+fn time_clause<C>(
+    set: &str,
+    col: &str,
+    terms: &[FilterTerm<C>],
+    facts: Facts,
+) -> (String, Vec<String>) {
+    let bounds = |negated: bool| -> Vec<(&'static str, String)> {
+        terms
+            .iter()
+            .filter(|t| t.negate == negated)
+            .filter_map(|t| {
+                let op = match t.field {
+                    Field::Before => "<",
+                    Field::After => ">=",
+                    _ => return None,
+                };
+                Some((op, datalib_time::normalize_user_time_to_utc(&t.value)?))
+            })
+            .collect()
+    };
+    let mut clauses: Vec<String> = Vec::new();
+    let mut params: Vec<String> = Vec::new();
+    let kept = bounds(false);
+    if !kept.is_empty() {
+        let within = |col: &str| {
+            let each: Vec<String> = kept.iter().map(|(op, _)| format!("{col} {op} ?")).collect();
+            each.join(" AND ")
+        };
+        let values = || kept.iter().map(|(_, at)| at.clone());
+        params.extend(values());
+        clauses.push(match facts {
+            Facts::Own => within(col),
+            Facts::OwnAndHanded => {
+                params.extend(values());
+                let handed = its_document_is(&within("d.touched_at_utc"));
+                format!("(({}) OR ({set}{col} IS NULL AND {handed}))", within(col))
+            }
+        });
+    }
+    for (op, at) in bounds(true) {
+        let outside = if op == "<" { ">=" } else { "<" };
+        params.push(at.clone());
+        clauses.push(match facts {
+            Facts::Own => format!("({col} IS NULL OR {col} {outside} ?)"),
+            Facts::OwnAndHanded => {
+                params.push(at);
+                let handed = its_document_is(&format!("d.touched_at_utc {op} ?"));
+                format!("({col} {outside} ? OR ({set}{col} IS NULL AND NOT {handed}))")
+            }
+        });
+    }
+    (clauses.join(" AND "), params)
+}
+
+/// Whether the row of `datalib_nodes` in hand is in a document, `d`, that
+/// `test` holds of.
+fn its_document_is(test: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM rows i JOIN datalib_nodes d ON d.rowid = i.doc_row_id \
+         WHERE i.row_id = datalib_nodes.rowid AND i.row_id != i.doc_row_id AND {test})"
+    )
+}
+
 /// The index a narrowing to documents reads alone, which holds each
 /// document's id and source beside the flag. Fetching those from the
 /// table instead took seconds a search on a cold disk: one random read
 /// for each of a library's documents.
 pub const DOCUMENTS_INDEX: &str = "nodes_by_is_document";
 
-/// What [`matching_sql`] reads of each document: with the rows kept of it
-/// and whether its own row is one, or by itself. A document's rows come as
-/// one, since a date range keeps a million of them and the driver hands
-/// rows over one at a time.
-pub const KEPT_ROWS: &str = "d.uuid AS document_uuid, json_group_array(r.uuid) AS uuids, \
-     max(r.is_document) AS own_row";
-pub const KEPT_DOCUMENTS: &str = "d.uuid AS document_uuid";
+/// What [`matching_sql`] reads of each document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Matched {
+    /// Its uuid.
+    Documents,
+    /// Its uuid, the rows kept of it, by what each says and is handed
+    /// ([`Facts::OwnAndHanded`]), which of those only its title says the
+    /// words for ([`by_title_alone`]), and whether its own row is one. The
+    /// rows come as one, since a date range keeps a million of them and the
+    /// driver hands rows over one at a time.
+    Rows,
+}
 
-/// The `columns` of every document `q`'s terms keep a row of, and
+/// `read` of every document `q`'s terms keep a row of, and
 /// the values to bind: what a search narrows by before it ranks. The
 /// filter comes out of `datalib_nodes`' indexes as row ids, which every one
 /// of them ends in, and the row and its document are read from `rows`
@@ -241,10 +318,33 @@ pub const KEPT_DOCUMENTS: &str = "d.uuid AS document_uuid";
 /// cannot drift back to the table.
 pub fn matching_sql(
     datalib_nodes: &str,
-    columns: &str,
+    read: Matched,
     q: &ParsedQuery<DatalibNodeColumn>,
 ) -> (String, Vec<String>) {
-    let (where_sql, params) = build_where(q);
+    let (where_sql, filter_params) = match read {
+        Matched::Documents => build_where(q),
+        Matched::Rows => where_by(q, Facts::OwnAndHanded),
+    };
+    let (columns, mut params) = match read {
+        Matched::Documents => ("d.uuid AS document_uuid".to_string(), Vec::new()),
+        Matched::Rows => {
+            let (by_title, bound) = match by_title_alone(q) {
+                None => ("'[]'".to_string(), Vec::new()),
+                Some((alone, bound)) => (
+                    format!("json_group_array(r.uuid) FILTER (WHERE {alone})"),
+                    bound,
+                ),
+            };
+            (
+                format!(
+                    "d.uuid AS document_uuid, json_group_array(r.uuid) AS uuids, \
+                     {by_title} AS by_title, max(r.is_document) AS own_row"
+                ),
+                bound,
+            )
+        }
+    };
+    params.extend(filter_params);
     let indexed = if documents_and_sources_only(q) {
         format!(" INDEXED BY {DOCUMENTS_INDEX}")
     } else {
@@ -366,34 +466,86 @@ pub fn phrase(text: &str) -> String {
     format!("\"{}\"", text.replace('"', "\"\""))
 }
 
-/// The rows whose text holds `term`'s words in order (a pull request
-/// unquoted, in any spelling), or with `-`, does not: a row a message is
-/// when its message holds them, a document's own row (whose uuid is its
-/// document's) when its title or any piece of it does. The index files the
-/// title with the first message's text, so a message is asked for its body
-/// alone. A row the search index does not hold holds no words.
-fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
-    let not = if term.negate { "NOT " } else { "" };
-    let words = if term.quoted {
+/// `term`'s words in order as an FTS5 query: a pull request unquoted, in
+/// any spelling.
+fn words_of<C>(term: &FilterTerm<C>) -> String {
+    if term.quoted {
         phrase(&term.value)
     } else {
         fts5_word(&term.value)
-    };
+    }
+}
+
+/// The row ids of the rows that say a text term's words themselves: a row a
+/// message is when its message holds them, a document's own row (whose uuid
+/// is its document's) when its title or any piece of it does. The index
+/// files the title with the first message's text, so a message is asked for
+/// its body alone. A row the search index does not hold holds no words.
+const SAYS_IT: &str = "SELECT said.row_id FROM search_fts f \
+     JOIN search_sections s ON s.section_id = f.rowid \
+     JOIN rows said ON said.uuid = s.uuid WHERE search_fts MATCH ? \
+     UNION SELECT said.row_id FROM search_fts f \
+     JOIN search_sections s ON s.section_id = f.rowid \
+     JOIN search_nodes n ON n.node_id = s.node_id \
+     JOIN search_documents d ON d.doc_id = n.doc_id \
+     JOIN rows said ON said.uuid = d.document_uuid WHERE search_fts MATCH ?";
+
+/// The row ids of the documents whose title holds a text term's words.
+const TITLED: &str = "SELECT titled.row_id FROM search_fts f \
+     JOIN search_sections s ON s.section_id = f.rowid \
+     JOIN search_nodes n ON n.node_id = s.node_id \
+     JOIN search_documents d ON d.doc_id = n.doc_id \
+     JOIN rows titled ON titled.uuid = d.document_uuid WHERE search_fts MATCH ?";
+
+fn says_it(words: &str) -> [String; 2] {
+    [
+        format!("{{body}} : ({words})"),
+        format!("{{title body}} : ({words})"),
+    ]
+}
+
+fn titled(words: &str) -> String {
+    format!("{{title}} : ({words})")
+}
+
+/// The rows that say `term`'s words, or that are in a document whose title
+/// does: an email answers for its thread's subject. With `-`, every other
+/// row. What a search keeps of a document is narrower
+/// ([`by_title_alone`]).
+fn text_clause<C>(set: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
+    let words = words_of(term);
+    let mut bound = says_it(&words).to_vec();
+    bound.push(titled(&words));
+    let not = if term.negate { "NOT " } else { "" };
     (
         format!(
-            "{set}{pk} {not}IN (SELECT s.uuid FROM search_fts f \
-             JOIN search_sections s ON s.section_id = f.rowid \
-             WHERE search_fts MATCH ? AND s.uuid IS NOT NULL \
-             UNION SELECT d.document_uuid FROM search_fts f \
-             JOIN search_sections s ON s.section_id = f.rowid \
-             JOIN search_nodes n ON n.node_id = s.node_id \
-             JOIN search_documents d ON d.doc_id = n.doc_id WHERE search_fts MATCH ?)"
+            "{set}rowid {not}IN ({SAYS_IT} UNION SELECT inside.row_id FROM rows inside \
+             WHERE inside.doc_row_id IN ({TITLED}))"
         ),
-        vec![
-            format!("{{body}} : ({words})"),
-            format!("{{title body}} : ({words})"),
-        ],
+        bound,
     )
+}
+
+/// Of the rows `r` that [`build_where`] keeps, those kept for their
+/// document's title where they do not say the words themselves, as one
+/// condition and the values to bind; `None` with no words asked for.
+/// The title is looked at first: few documents have it, and where none
+/// does SQLite never works out who says the words.
+fn by_title_alone<C: Column>(q: &ParsedQuery<C>) -> Option<(String, Vec<String>)> {
+    let (clauses, bound): (Vec<String>, Vec<Vec<String>>) = q
+        .terms
+        .iter()
+        .filter(|t| t.field == Field::Text && !t.negate)
+        .map(|t| {
+            let words = words_of(t);
+            let [body, anywhere] = says_it(&words);
+            (
+                format!("(r.doc_row_id IN ({TITLED}) AND r.row_id NOT IN ({SAYS_IT}))"),
+                vec![titled(&words), body, anywhere],
+            )
+        })
+        .unzip();
+    (!clauses.is_empty()).then(|| (clauses.join(" OR "), bound.concat()))
 }
 
 /// The rows that name `term`'s id or handle, whole and case-blind, in any
@@ -451,13 +603,18 @@ fn codes(kinds: &[SearchTermKind]) -> String {
 /// what a person said matching it is about ([`FilterTerm::said`]), as one
 /// clause and the values it binds. The kinds are the enum's own codes, so
 /// they are written in; the value is bound.
-fn terms_clause<C>(set: &str, key: &TermsKey, term: &FilterTerm<C>) -> (String, Vec<String>) {
+fn terms_clause<C>(
+    set: &str,
+    key: &TermsKey,
+    term: &FilterTerm<C>,
+    facts: Facts,
+) -> (String, Vec<String>) {
     if let Some(clause) = cell_clause(set, key, term) {
         return clause;
     }
     let said = term.said.as_ref().map(|rows| said_clause(set, rows));
     let kinds = key.kinds();
-    let indexed = (!kinds.is_empty()).then(|| indexed_terms_clause(set, key, term));
+    let indexed = (!kinds.is_empty()).then(|| indexed_terms_clause(set, key, term, facts));
     let not = if term.negate { "NOT " } else { "" };
     match (indexed, said) {
         (Some(indexed), None) => indexed,
@@ -527,11 +684,13 @@ fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
     (clause, bound)
 }
 
-/// The rows whose search terms of `key`'s kinds hold `value`.
+/// The rows whose search terms of `key`'s kinds hold `value`, and with
+/// [`Facts::OwnAndHanded`] those their document hands one.
 fn indexed_terms_clause<C>(
     set: &str,
     key: &TermsKey,
     term: &FilterTerm<C>,
+    facts: Facts,
 ) -> (String, Vec<String>) {
     let (matched, bound) = match terms_keys::value_of(key, &term.value, term.quoted, ANY_VALUE) {
         TermsValue::Any => (String::new(), Vec::new()),
@@ -619,10 +778,22 @@ fn indexed_terms_clause<C>(
         }
     };
     let not = if term.negate { "NOT " } else { "" };
+    let kinds = codes(&key.kinds());
+    let own = format!("SELECT t.row_id FROM terms t WHERE t.kind IN ({kinds}){matched}");
+    let unsaid = match (facts, key.handed) {
+        (Facts::Own, _) | (_, Handed::Never) => {
+            return (format!("{set}rowid {not}IN ({own})"), bound)
+        }
+        (Facts::OwnAndHanded, Handed::Always) => String::new(),
+        (Facts::OwnAndHanded, Handed::WhereUnsaid) => format!(
+            " WHERE NOT EXISTS (SELECT 1 FROM terms s \
+               WHERE s.row_id = i.row_id AND s.kind IN ({kinds}))"
+        ),
+    };
     (
         format!(
-            "{set}rowid {not}IN (SELECT t.row_id FROM terms t WHERE t.kind IN ({}){matched})",
-            codes(&key.kinds())
+            "{set}rowid {not}IN (WITH own AS ({own}) SELECT row_id FROM own UNION ALL \
+             SELECT i.row_id FROM own JOIN rows i ON i.doc_row_id = own.row_id{unsaid})"
         ),
         bound,
     )

@@ -173,17 +173,17 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
 
 [[scan]]
-statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid OR c.own > 0"
+statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now, was_bytes, now_bytes) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END, coalesce(c.own_bytes, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN coalesce(n.size_bytes, 0) WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT coalesce(sum(d.size_bytes), 0) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid OR c.own > 0"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.counts_candidates`, whole by design; each row's node and count are seeks."
 
 [[scan]]
-statement = "/* sql:etl.render.counts.give_own_change */ INSERT INTO node_counts (node_uuid, own, items) SELECT a.ancestor_uuid, 0, sum(o.now - o.was) FROM temp.counts_own o CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+statement = "/* sql:etl.render.counts.give_own_change */ INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) SELECT a.ancestor_uuid, 0, sum(o.now - o.was), 0, sum(o.now_bytes - o.was_bytes) FROM temp.counts_own o CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items, bytes = bytes + excluded.bytes"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node's ancestors are a seek on `node_descendants_by_node`."
 
 [[scan]]
-statement = "/* sql:etl.render.counts.keep_changed_own */ DELETE FROM temp.counts_own WHERE now = was"
+statement = "/* sql:etl.render.counts.keep_changed_own */ DELETE FROM temp.counts_own WHERE now = was AND now_bytes = was_bytes"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
 
@@ -193,7 +193,7 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.counts_own`, whole by design."
 
 [[scan]]
-statement = "/* sql:etl.render.counts.set_own */ INSERT INTO node_counts (node_uuid, own, items) SELECT uuid, now, 0 FROM temp.counts_own WHERE true ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own"
+statement = "/* sql:etl.render.counts.set_own */ INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) SELECT uuid, now, 0, now_bytes, 0 FROM temp.counts_own WHERE true ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own, own_bytes = excluded.own_bytes"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.counts_own`, whole by design; each node is a seek on `node_counts`."
 
@@ -1525,9 +1525,9 @@ files = ["*/remote_media.doltlite_db"]
 why = "Each ingest run reads every allow row: one row per decision a person made by hand, so the table stays small."
 
 [[scan]]
-statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(text_bytes), 0) FROM document_sizes"
+statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(size_bytes), 0) FROM datalib_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "The index sums every document's size once a pass that reads a source's store whole (a first index, or a rebuild), which reads every row anyway; the table is two columns, one row a document."
+why = "The index sums every node's size once a pass that reads a source's store whole (a first index, or a rebuild), which then reads every node anyway."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings INDEXED BY sqlite_autoindex_meetings_1 WHERE id IS NOT NULL ORDER BY id LIMIT ?1"

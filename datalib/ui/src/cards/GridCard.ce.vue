@@ -4,10 +4,9 @@
 // header click asks it again in the new order.
 //
 // It has two views of the one query: a list with a preview
-// (SearchList.ce.vue) and this table, picked by the tabs above them. A new
-// search opens on the view picked last (searchViewPref.ts). Both stay
-// mounted once shown, so switching keeps each one's scroll, and both show
-// the one selection (`kept`) and open the one menu (rowMenu.ts).
+// (SearchList.ce.vue) and this table, picked by the tabs over the pane
+// (views/ViewTabs.vue), which open the card again in the other view. Both
+// show the one selection (`kept`) and open the one menu (rowMenu.ts).
 // Its search box is the toolbar's (search/searchCards.ts), and its query
 // is the one thing it keeps.
 //
@@ -164,7 +163,6 @@ import { noteHow } from "./openHow";
 import { dragSelectedRows } from "@/grid/dragRows";
 import type { ListPicks } from "@/grid/listSelection";
 import { freeText, searchTitle } from "./search";
-import { lastSearchView, rememberSearchView, type SearchViewId } from "./searchViewPref";
 import { pushToast } from "@/toasts";
 import type { CardCtx } from "./types";
 import { TEXT_ONLY_GRID } from "@/grid/textOnly";
@@ -190,48 +188,20 @@ const props = defineProps<{
   // The card's name, from the card source (`searchView({name: "Slack
   // documents"})`). Without one the card is named for its live query.
   name?: string;
-  // The view a search opens in when the card source insists on one
-  // (a Browse opens on the list, so a click shows the document). Without
-  // it the search opens on the view picked last; the persisted state's
-  // wins over both.
-  view?: SearchViewId;
+  // The list when it names none; the tabs over the pane open the other.
+  view?: "list" | "table";
   // The place of the library's tree a node card opens on, whose term
   // (`library.ts::placeTerm`) its query starts with.
   place?: Place;
-  // The document that place is, when it is one.
-  lead?: string;
 }>();
-
-// Each view's tab: its name and its glyph, a stroked path on a 24px grid.
-const VIEWS: { id: SearchViewId; label: string; icon: string }[] = [
-  { id: "list", label: "List", icon: "M3 4h18v16H3zM10 4v16M5 8h3M5 12h3M5 16h3" },
-  { id: "table", label: "Table", icon: "M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16" },
-];
-
-const MAP_ICON =
-  "M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11zM12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z";
-
-/// The places map of what this search holds, beside the card.
-function openMap() {
-  props.ctx.host.open(`placesView(${JSON.stringify({ q: lastRunQuery.value })})`);
-}
 
 const initialState = new URLSearchParams(props.ctx.initialState);
 
 const query = ref(initialState.get("q") ?? props.q ?? "");
 
-const view = ref<SearchViewId>(
-  VIEWS.find((v) => v.id === initialState.get("view"))?.id ?? props.view ?? lastSearchView(),
-);
-// Kept with the card once the person has picked one, so a change of
-// the view the next search opens on does not move this one.
-let viewPicked = initialState.has("view");
-// The list mounts the first time it is shown, and stays.
-const listSeen = ref(view.value === "list");
+const view = props.view ?? "list";
 // `query` once typing has paused: what the list and the chips ask for.
 const lastRunQuery = ref(query.value);
-// The table has not asked for the query on screen: it was hidden.
-let tableBehind = false;
 
 props.ctx.setHelp(
   `${
@@ -252,16 +222,16 @@ smallest, by author or by title. A result with nothing to sort by comes last.</p
 <p>The arrow in the search box opens <b>Advanced search</b>: how closely a match has to be
 in meaning, the sources the results come from and how many each, and filters to start. Everything
 in it writes into the search box, the same words you could type.</p>
-<p>The two tabs above the results are two ways to see them. <b>List</b> shows
+<p>The tabs over the results are ways to see them. <b>List</b> shows
 each result with your words marked, and opens the one picked beside the list. <b>Table</b>
 shows the same results with every column, sorting and grouping: a click selects a row,
-and a double-click, Enter or <b>Open document</b> on its right-click menu opens it. A new
-search opens on the one you picked last.</p>
+and a double-click, Enter or <b>Open document</b> on its right-click menu opens it. <b>Map</b>
+shows where they are. Drag the tabs to change their order: the first is what opens next time.</p>
 <p>In either view, ⌘-click selects one more, Shift-click a run of them, and ⌘A all that are
 loaded; the other view shows the same selection. A right-click then acts on everything
 selected: label it, give it stars or a thumb, open it in tabs, copy it. The keys 1 to 5 give
 stars and 0 clears them, and ⌘Z undoes what you said. Or drag the selection onto a label or
-a folder of Home in the sidebar.</p>
+a folder of Bookmarks in the sidebar.</p>
 <p>In either view, ↑ and ↓ move from result to result, Enter opens the one picked, and Tab
 moves on past the results. In the table, F6 reaches the column headers, and with several
 rows selected ↑ and ↓ move among them alone.</p>
@@ -602,7 +572,6 @@ function saveState() {
   if (sel.value) params.set("sel", sel.value);
   if (colsEncoded) params.set("cols", colsEncoded);
   if (sortOrder.value) params.set("sort", sortOrder.value);
-  if (viewPicked) params.set("view", view.value);
   props.ctx.host.setState(params.toString());
 }
 
@@ -915,8 +884,7 @@ function searchPage(r: SearchResponse): Page<Row, number> {
 /// screen, for every row through the last one held, so nobody scrolled
 /// along the list loses their place.
 async function runSearch(q: string, refresh = false) {
-  if (view.value === "list") {
-    tableBehind = true;
+  if (view === "list") {
     loading.value = false;
     // The list times its own answer.
     wait = null;
@@ -966,10 +934,13 @@ async function runSearch(q: string, refresh = false) {
       showNew();
       answered(q, "rows", { rows: win.rows.length, total: r.total });
       const search = shown;
+      // Asked of the answer, not of the grid: a card that opens with a
+      // selection gets its first answer before its grid is made.
+      const answeredWith = new Set(win.rows.map(rowKey));
       void keepWhatTheSearchHolds({
         q,
         sort,
-        holds: (id) => vueGrid?.dataView.getRowById(id) != null,
+        holds: (id) => answeredWith.has(id),
         whole: win.next === null,
         current: () => search === shown,
       });
@@ -1228,23 +1199,6 @@ watch(query, (q) => {
   void runSearch(q);
 });
 
-watch(view, (v) => {
-  viewPicked = true;
-  rememberSearchView(v);
-  saveState();
-  if (v === "list") listSeen.value = true;
-  if (v !== "table") return;
-  if (sel.value !== null && broughtTo !== sel.value) seekingSelection = true;
-  if (tableBehind) {
-    tableBehind = false;
-    void runSearch(query.value);
-  } else {
-    restoreKept();
-    tryRestoreSelection();
-    loadWanted();
-  }
-});
-
 // --- the source chips: a view of the query ----------------------------
 
 // Restore the selected row from persisted state after rows load (or
@@ -1484,8 +1438,15 @@ onBeforeUnmount(stopPages);
 onBeforeUnmount(stopEntities);
 onBeforeUnmount(stopNodes);
 
-function openBeside(row: Row) {
+function openOne(row: Row) {
   void openRow(row, (source) => props.ctx.host.open(source));
+}
+
+function openBeside(row: Row) {
+  void openRow(row, (source) => {
+    noteHow("beside");
+    props.ctx.host.open(source);
+  });
 }
 
 /// Each in a tab of its own behind this one. One after another: the host
@@ -1776,7 +1737,8 @@ const annotateRows = (rows: Row[]): MenuEntry[] =>
 function menuHost(scope: RowMenuScope<Row>): RowMenuHost<Row> {
   const { anchor, targets, chip } = scope;
   return {
-    open: openBeside,
+    open: openOne,
+    openBeside,
     openInTabs: (rows) => void openInTabs(rows),
     annotate: annotateRows(targets),
     mute: (rows, muted) => void setMuted(rows, muted),
@@ -1929,9 +1891,9 @@ function gridOptions(): GridOption {
 function changedColumns(row: Row | undefined): Set<string> {
   const names = row?.diff_changed_columns;
   if (!names) return new Set();
-  // The body is shown as Contents: its preview, or its hash when the
+  // The body is shown as Contents: its preview, or its text when the
   // change is past the preview.
-  const asShown = (c: string) => (c === "preview" || c === "body_hash_blake3" ? "snippet" : c);
+  const asShown = (c: string) => (c === "preview" || c === "text" ? "snippet" : c);
   return new Set(names.split("|").map(asShown));
 }
 
@@ -1995,7 +1957,7 @@ function createGrid() {
   // Ahead of `openRowsOn`: a chip or a document link takes its own
   // double-click.
   grid.onDblClick.subscribe(onDblClick);
-  openRowsOn(grid, rowData, openBeside);
+  openRowsOn(grid, rowData, openOne);
   selectAllRowsOnKey(grid, rowData);
   grid.onViewportChanged.subscribe(onViewportChanged);
   copySelectedRowsOnKey(grid, rowData, copyCell);
@@ -2115,7 +2077,10 @@ let selectedIds = new Set<string>();
 /// search or a refresh, and selected again wherever they turn up
 /// (`keptSelection`). Starts as the selection the card's state carries.
 /// Both views show it and both change it.
-const kept = shallowRef<ReadonlySet<string>>(new Set(sel.value ? [sel.value] : []));
+const kept = shallowRef<ReadonlySet<string>>(
+  props.ctx.host.selectionKept() ?? new Set(sel.value ? [sel.value] : []),
+);
+watch(kept, (ids) => props.ctx.host.keepSelection(ids), { immediate: true });
 /// The last press in the grid held ⌘, Ctrl or Shift: it adds to the
 /// selection rather than replacing it.
 let adds = false;
@@ -2183,7 +2148,7 @@ async function keepWhatTheSearchHolds(answer: NewAnswer) {
 /// The rows selected among those each view holds.
 const listPicked = shallowRef<Row[]>([]);
 const tablePicked = shallowRef<Row[]>([]);
-const pickedNow = computed(() => (view.value === "list" ? listPicked.value : tablePicked.value));
+const pickedNow = computed(() => (view === "list" ? listPicked.value : tablePicked.value));
 
 function onListPicks(picks: ListPicks) {
   kept.value = picks.ids;
@@ -2245,7 +2210,7 @@ function pickAndOpen(data: Row) {
   if (at != null && !(selected.length === 1 && rowKey(selected[0]) === rowKey(data))) {
     vueGrid.slickGrid.setSelectedRows([at]);
   }
-  openBeside(data);
+  openOne(data);
 }
 
 /// Whether a node chip names the document `row` opens; a chip of a place
@@ -2439,31 +2404,6 @@ onBeforeUnmount(() => {
           </option>
         </select>
       </label>
-      <div class="view-tabs" role="tablist" aria-label="View">
-        <button
-          v-for="v in VIEWS"
-          :key="v.id"
-          type="button"
-          class="view-tab"
-          :class="{ 'is-on': view === v.id }"
-          role="tab"
-          :aria-selected="view === v.id"
-          @click="view = v.id"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="v.icon" /></svg>
-          {{ v.label }}
-        </button>
-        <button
-          type="button"
-          class="view-tab"
-          data-testid="search-open-map"
-          title="Show where these results are, on a map beside this card"
-          @click="openMap"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="MAP_ICON" /></svg>
-          Map
-        </button>
-      </div>
     </div>
 
     <p
@@ -2477,14 +2417,11 @@ onBeforeUnmount(() => {
     </p>
 
     <SearchList
-      v-if="listSeen"
-      v-show="view === 'list'"
+      v-if="view === 'list'"
       :ctx="ctx"
       :query="lastRunQuery"
-      :active="view === 'list'"
       :sort="sortOrder"
       :within="place ? placeName : null"
-      :lead="lead ?? null"
       :selected="kept"
       :current="sel"
       @answered="onListAnswered"
@@ -2505,9 +2442,7 @@ onBeforeUnmount(() => {
       </button>
     </SearchList>
 
-    <!-- The table stays laid out while the list shows, so the grid
-         never measures a box of no size. -->
-    <div class="table-view" :class="{ 'is-off': view !== 'table' }">
+    <div v-else class="table-view">
       <div class="status">
         {{ rows.length }} rows (of {{ total }})
         <span v-if="tablePicked.length > 1" data-testid="grid-selected">
@@ -2644,49 +2579,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--datalib-border);
   border-radius: var(--datalib-radius);
 }
-.view-tabs {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 2px;
-  margin-bottom: -1px;
-}
-.view-tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: calc(var(--datalib-control-h) + 2px);
-  padding: 0 10px;
-  font: inherit;
-  white-space: nowrap;
-  color: var(--datalib-muted);
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom-color: var(--datalib-border);
-  border-radius: var(--datalib-radius) var(--datalib-radius) 0 0;
-  cursor: pointer;
-}
-.view-tab svg {
-  width: var(--datalib-icon-size);
-  height: var(--datalib-icon-size);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-.view-tab:hover {
-  color: var(--datalib-fg);
-  background: var(--datalib-hover);
-}
-.view-tab.is-on {
-  color: var(--datalib-fg);
-  font-weight: 600;
-  background: var(--datalib-bg);
-  border-color: var(--datalib-border);
-  border-bottom-color: var(--datalib-bg);
-}
-.view-tab.is-on svg {
-  color: var(--datalib-accent);
-}
 /* One line that scrolls sideways: wrapped, a count that grew added a row
    and moved every result under it. */
 .table-view {
@@ -2695,12 +2587,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-}
-.table-view.is-off {
-  position: absolute;
-  inset: 0;
-  visibility: hidden;
-  pointer-events: none;
 }
 .status {
   font-size: 0.85rem;

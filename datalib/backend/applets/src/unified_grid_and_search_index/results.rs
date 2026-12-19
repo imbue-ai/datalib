@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::IndexStamp;
-use datalib_unified_grid_and_search_index::hits::Landed;
+use datalib_unified_grid_and_search_index::hits::{Landed, Quote};
 use datalib_unified_grid_and_search_index::sort::Sort;
 
 /// Searches kept.
@@ -48,9 +48,9 @@ pub struct Entry {
 pub struct Hit {
     pub document: String,
     pub score: f64,
-    /// The item to quote, and the lines quoted from it, read the first time
-    /// a page shows the row.
-    pub quote: String,
+    /// What to quote, and the lines quoted from it, read the first time a
+    /// page shows the row.
+    pub quote: Quote,
     pub quoted: OnceLock<String>,
 }
 

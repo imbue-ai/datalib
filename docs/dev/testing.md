@@ -62,6 +62,25 @@ there. The runner's own hold is tested by
 Bazel's sandbox, and a step with `"none"` cannot reach even a fake
 service on `127.0.0.1`: give its entry `network = "any"`.
 
+## A test's temporary files
+
+Every test runs with `TMPDIR` set to its `TEST_TMPDIR` (`.bazelrc`'s
+`test --run_under=//tools:test_tmpdir`), so `tempfile::tempdir()`,
+Python's `tempfile` and Node's `tmpdir()` all write there. Bazel sets
+`TEST_TMPDIR` for every test but no `TMPDIR`, and before this a test that
+kept its folder left it in the machine's temp folder for good.
+
+- **A sandboxed test's `TEST_TMPDIR` is deleted with its sandbox**; a
+  `no-sandbox` test's is emptied before that test runs again. Still hold
+  the `TempDir` for as long as you need it: a test that writes gigabytes
+  should not keep them until the end of the run.
+- **A Unix socket does not fit there.** A socket's path may be at most
+  104 bytes on macOS and 108 on Linux, and a sandbox's `TEST_TMPDIR` is
+  longer than that by itself. Make a socket's folder with
+  `tempfile::Builder::new().tempdir_in("/tmp")`, as the applet gateway
+  does.
+- **`//tools:test_tmpdir_test` fails** if a test runs without it.
+
 ## Updating insta goldens (`.update` targets)
 
 `bazel test` runs in a sandbox, so `INSTA_UPDATE=always` would write new
@@ -640,13 +659,13 @@ credentials and how to tell a lost latchkey service from an expired
 token.
 
 The bake leaves its root under
-`$TMPDIR/datalib-e2e-runs/run-<millis>/data` (the newest three are
+`/tmp/datalib-e2e-runs/run-<millis>/data` (the newest three are
 kept, and the test prints the path as `[test] data_root = …`), with the
 three runs' NDJSON event streams beside it. The config is inside it, so
 the app serves it as it stands:
 
 ```bash
-bazel-bin/datalib/backend/bin/datalib-http "$TMPDIR/datalib-e2e-runs/run-<millis>/data"
+bazel-bin/datalib/backend/bin/datalib-http /tmp/datalib-e2e-runs/run-<millis>/data
 ```
 
 Run it from `bazel-bin`, not a copy: `:bin` stages a `git-hash` beside
@@ -682,7 +701,8 @@ A large library shows what is slow; the TNG library shows, the same way
 every time, what is wrong. `//:filter_eval_tng_test` runs the eval over
 it with the shipped applet and the searches in
 `tests/fixtures/filter_eval_tng.json`: a key given twice, holes cut out
-of a time, a subtree and a box, filings, one document, words. Add a search there
+of a time, a subtree and a box, filings, one document, words, and what a
+document hands down to its messages. Add a search there
 when a filter turns out wrong. The eval's own reading of the query
 language and its checks are `//:filter_eval_test`.
 
