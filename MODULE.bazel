@@ -756,7 +756,7 @@ npm.npm_translate_lock(
 )
 use_repo(npm, "npm_latchkey")
 
-# Modal's JavaScript SDK, which `datalib-step embed` runs on the bundled
+# Modal's JavaScript SDK, which `datalib-step` runs on the bundled
 # Node (third-party/modal/README.md): the same lockfile discipline as
 # latchkey's, and no native addon.
 npm.npm_translate_lock(

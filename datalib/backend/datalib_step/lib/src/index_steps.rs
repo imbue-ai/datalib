@@ -98,10 +98,9 @@ async fn run_embed_unboxed(
     emitter: &Emitter,
     stop: &StopFlag,
 ) -> Result<Vec<OutputClaim>> {
-    let params = crate::modal::params(params)?;
-    let on_modal = params
-        .embed_on_modal_from_n_chunks
-        .map(crate::search_index::Modal::for_this_process);
+    let what = crate::modal::What::Chunks;
+    let on_modal = crate::modal::threshold(what, params)?
+        .map(|n| crate::modal_run::Modal::for_this_process(what, n));
     let progress = emitter.progress();
     progress.set_message("embedding");
     let model = ModelFile::new(datalib_embedding_models::models_dir()?);

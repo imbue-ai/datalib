@@ -7,6 +7,7 @@ mod check_verb;
 mod clear_before_ingest;
 mod compact;
 mod documents_from_the_store;
+mod embed_pictures;
 mod embed_prompts;
 mod embedding_map;
 mod final_message;

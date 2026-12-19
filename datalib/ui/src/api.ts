@@ -1516,7 +1516,7 @@ export type ManageRow = {
   items: Timeseries;
   /// What its Modal Sandboxes cost, in millionths of a dollar at list
   /// price, over the runs the run store keeps. Blank for every row but
-  /// an `embed` step that used Modal and the group above it.
+  /// a step that used Modal and the group above it.
   spend: Timeseries;
   last_synced: string | null;
   last_success: string | null;

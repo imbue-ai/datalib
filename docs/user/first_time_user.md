@@ -439,7 +439,8 @@ faster.
   also send its chunks to GPUs on your own Modal account once it owes
   `embed_on_modal_from_n_chunks` of them; the text of each chunk then
   leaves your machine (`datalib-step help dag-example` shows the
-  settings). A Garmin, YoLink or AirVisual source has no `embed`
+  settings). An `embed_images` does the same with a source's pictures,
+  from `embed_on_modal_from_n_pictures` of them. A Garmin, YoLink or AirVisual source has no `embed`
   step: its markdown is daily summaries of numbers, which keyword
   search already finds.
 

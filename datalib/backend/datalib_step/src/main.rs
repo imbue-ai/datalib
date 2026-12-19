@@ -22,10 +22,10 @@ mod time_series;
 // The modules that name no provider, in their own crate so a provider
 // change recompiles only the modules above (`lib/src/lib.rs`).
 use datalib_step_lib::{
-    compact, config_backup, embed_images, embed_prompts, embedding_map, events, exit_watchdog,
-    function, hints, index_steps, index_text, ingest, markdown, modal, planned_source, published,
-    render, render_diff, source, source_type, step_entry, topo_sort_config,
-    unified_grid_and_search_index,
+    compact, config_backup, embed_images, embed_pictures, embed_prompts, embedding_map, events,
+    exit_watchdog, function, hints, index_steps, index_text, ingest, markdown, modal,
+    planned_source, published, render, render_diff, source, source_type, step_entry,
+    topo_sort_config, unified_grid_and_search_index,
 };
 
 #[cfg(test)]
@@ -123,6 +123,10 @@ const EXAMPLES: &[Example] = &[
     Example {
         what: "embed the prompts piped to stdin, one {\"hash\", \"prompt\"} object a line, as the embed step would; vectors come out on stdout",
         command: "datalib-step embed-prompts",
+    },
+    Example {
+        what: "embed the pictures piped to stdin, one {\"hash\", \"orientation\", \"picture\"} object a line, the picture in base64, as the embed_images step would",
+        command: "datalib-step embed-pictures",
     },
     Example {
         what: "say whether a config lists each step below the steps it reads",
@@ -280,6 +284,17 @@ enum Cmd {
         /// is the device's own.
         #[arg(long, value_parser = parse_batching)]
         batching: Option<datalib_embedder::Batching>,
+    },
+    /// Utility (not a pipeline step): embed pictures read from stdin, one
+    /// `{"hash", "webp"}` JSON object a line, with the pixels the model
+    /// reads as a lossless WebP in base64 and their BLAKE3, and write one
+    /// `{"hash", "vector", "model"}` object a line to stdout, in order,
+    /// through the embedder the `embed_images` step uses. Needs no data
+    /// root.
+    EmbedPictures {
+        /// Run on the CPU even where there is a GPU.
+        #[arg(long)]
+        cpu: bool,
     },
     /// Utility (not a pipeline step): put the Node runtime for latchkey in
     /// place — the tree beside the binaries when one is shipped, else the
@@ -587,6 +602,21 @@ async fn main() {
             }
         }
     }
+    if let Cmd::EmbedPictures { cpu } = cli.cmd {
+        let embedded = tokio::task::spawn_blocking(move || embed_pictures_cli(cpu))
+            .await
+            .expect("embed-pictures task panicked");
+        match embedded {
+            Ok(n) => {
+                datalib_obs::status_line!("embedded {n} pictures");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                datalib_obs::status_line!("error: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
     // `pull-runtime` likewise. Off the async runtime for the same
     // reason as `pull-models`.
     if let Cmd::PullRuntime { into } = &cli.cmd {
@@ -825,6 +855,7 @@ async fn run(
         Cmd::Examples { .. } => unreachable!("examples is answered in main"),
         Cmd::PullModels => unreachable!("pull-models is answered in main"),
         Cmd::EmbedPrompts { .. } => unreachable!("embed-prompts is answered in main"),
+        Cmd::EmbedPictures { .. } => unreachable!("embed-pictures is answered in main"),
         Cmd::PullRuntime { .. } => unreachable!("pull-runtime is answered in main"),
         Cmd::PullCuda => unreachable!("pull-cuda is answered in main"),
         Cmd::TopoSortConfig { .. } => {
@@ -954,7 +985,8 @@ async fn run_function(
             index_steps::run_embed(data_root, &env, params, emitter, &control.stop).await
         }
         Function::EmbedImages => {
-            datalib_step_lib::embed_images::run(data_root, &env, emitter, &control.stop).await
+            datalib_step_lib::embed_images::run(data_root, &env, params, emitter, &control.stop)
+                .await
         }
         Function::EmbeddingMap => {
             writes_the_index_tree(&env, &embedding_map::out_rel())?;
@@ -1173,6 +1205,14 @@ fn parse_batching(s: &str) -> Result<datalib_embedder::Batching, String> {
     })
 }
 
+fn device(cpu: bool) -> datalib_embedder::Device {
+    if cpu {
+        datalib_embedder::Device::Cpu
+    } else {
+        datalib_embedder::Device::Best
+    }
+}
+
 fn embed_prompts_cli(
     model: Option<PathBuf>,
     cpu: bool,
@@ -1194,11 +1234,7 @@ fn embed_prompts_cli(
                 )
             }
         };
-        let device = if cpu {
-            datalib_embedder::Device::Cpu
-        } else {
-            datalib_embedder::Device::Best
-        };
+        let device = device(cpu);
         let batching = batching.unwrap_or_else(|| {
             datalib_embedder::Batching::for_device(&datalib_embedder::device_for(device))
         });
@@ -1219,6 +1255,26 @@ fn embed_prompts_cli(
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();
     embed_prompts::run(stdin, stdout, open)
+}
+
+fn embed_pictures_cli(cpu: bool) -> anyhow::Result<usize> {
+    let open = || {
+        let dir = datalib_embedding_models::models_dir()?;
+        let paths = datalib_embedding_models::find(&dir, &embed_images::IMAGE_MODELS)?;
+        let embedder = embed_images::open_embedder(&paths[0], &paths[1], device(cpu))?;
+        datalib_obs::status_line!(
+            "embedding on {} ({})",
+            embedder.device(),
+            datalib_embedder::cuda_module_report().unwrap_or("no CUDA module looked for"),
+        );
+        Ok(embed_prompts::Loaded {
+            embedder,
+            model: datalib_search_index::image_key(),
+        })
+    };
+    let stdin = std::io::stdin().lock();
+    let stdout = std::io::stdout().lock();
+    embed_pictures::run(stdin, stdout, open)
 }
 
 #[cfg(test)]

@@ -140,7 +140,7 @@ as you. The Places map draws the outlines it carries under your data. Its
 **OpenStreetMap** switch, off until you turn it on, draws OpenStreetMap's map
 there instead: opening the map then fetches the tiles for the area you look at
 from tile.openstreetmap.org, which learns that area and your IP address. The one exception is opt-in: a source you set to embed on Modal sends
-its text to your own Modal account, to be embedded there
+its text, its pictures or both to your own Modal account, to be embedded there
 ([what leaves the machine for Modal](docs/dev/security_posture.md#what-leaves-the-machine-for-modal)).
 
 What it produces, though, is a very valuable pile of private data in one

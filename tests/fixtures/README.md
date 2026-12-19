@@ -253,7 +253,8 @@ text's).
 
 **The pictures' vectors are checked in**, in
 [`picture_vectors.tsv`](picture_vectors.tsv), one per picture of the
-fixture, keyed by the hash the `embed_images` step files it under.
+fixture, keyed by the hash of its pixels, which the `embed_images` step
+files it under.
 Embedding a picture takes seconds on a CPU, and `rendered.tar` changes
 on every build of the fixture (its stamps do), so
 `:ingested_tng_pictures` does not embed: it hands the step's own code

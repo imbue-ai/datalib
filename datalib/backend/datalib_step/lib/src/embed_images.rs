@@ -9,18 +9,23 @@
 //! 2. an image a message or a note carries (`row_images`), read from the
 //!    blob store that keeps it, or from the stored email it is a part of.
 //!
-//! Each one's render, size and turn are filed in the inference cache with
-//! the hash of what was handed the model
-//! (`datalib_search_index::FiledImage`), so a picture whose render has not
-//! changed is not read again, and one already embedded under another node
-//! is not embedded again.
+//! Two things are kept in the inference cache, and they answer two
+//! questions. Whether to embed: a vector is kept under the BLAKE3 of the
+//! pixels the model was handed (`ModelPicture::hash`), and pixels with a
+//! vector are never embedded again, whatever file they come from. Whether
+//! to read a file again: each picture's render is filed beside that hash
+//! (`datalib_search_index::FiledImage`), and one whose render has not
+//! changed is not read.
+//!
+//! A run that owes enough of them may send them to the person's own Modal
+//! account instead (`crate::modal`, `embed_on_modal_from_n_pictures`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use datalib_embedder::{Device, Embedder, Image, DECODES};
+use datalib_embedder::{Device, Embedder, ModelPicture, DECODES};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 pub use datalib_photo_pictures::Unreachable;
@@ -33,14 +38,21 @@ use datalib_sql::sql;
 use datalib_step_protocol::problems::{Reason, ScopeKind};
 use datalib_step_protocol::{Covered, Problem};
 use futures::future::BoxFuture;
+use futures::{StreamExt, TryStreamExt};
 use sqlx::Row;
 
 use crate::events::{Emitter, OutputClaim};
+use crate::modal::{self, Route, What};
+use crate::modal_run::{self, Job, Modal};
 use crate::source::StepEnv;
 
 /// Pictures read and embedded between two commits: a run that is stopped
 /// loses at most this many.
 const BATCH: usize = 8;
+
+/// Pictures decoded at once. A 48-megapixel photo takes about 430 MB
+/// while it is decoded, turned and scaled.
+const DECODED_AT_ONCE: usize = 4;
 
 /// What an image embed reads: the text model, and its image projector
 /// beside it, in this order.
@@ -69,12 +81,12 @@ pub const ICON_SIDE: usize = 128;
 
 /// What the step embeds an image with: the embedder, or a test's stand-in.
 pub trait EmbedImage: Send + 'static {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image>;
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>>;
 }
 
 impl EmbedImage for Embedder {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        Embedder::embed_image(self, bytes, orientation)
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        Ok(Embedder::embed_picture(self, picture)?.0)
     }
 }
 
@@ -164,26 +176,30 @@ pub struct Done {
 pub fn run<'a>(
     data_root: &'a Path,
     env: &'a StepEnv,
+    params: serde_json::Value,
     emitter: &'a Emitter,
     stop: &'a StopFlag,
 ) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
-    Box::pin(run_unboxed(data_root, env, emitter, stop))
+    Box::pin(run_unboxed(data_root, env, params, emitter, stop))
 }
 
 async fn run_unboxed(
     data_root: &Path,
     env: &StepEnv,
+    params: serde_json::Value,
     emitter: &Emitter,
     stop: &StopFlag,
 ) -> Result<Vec<OutputClaim>> {
+    let on_modal = modal::threshold(What::Pictures, params)?
+        .map(|n| Modal::for_this_process(What::Pictures, n));
     let progress = emitter.progress();
     progress.set_message("embedding pictures");
     let dir = datalib_embedding_models::models_dir()?;
     let open = move || -> Result<Embedder> {
         let paths = datalib_embedding_models::find(&dir, &IMAGE_MODELS)?;
-        open_embedder(&paths[0], &paths[1])
+        open_embedder(&paths[0], &paths[1], Device::Best)
     };
-    let done = embed_images_with(data_root, &env.group, open, &progress, stop).await?;
+    let done = embed_or_send(data_root, &env.group, open, on_modal, &progress, stop).await?;
     if !stop.requested() {
         report_problems(data_root, &env.group, &done, emitter).await?;
     }
@@ -212,16 +228,16 @@ async fn run_unboxed(
 }
 
 /// The text model with its image projector, as the step embeds with them.
-pub fn open_embedder(model: &Path, projector: &Path) -> Result<Embedder> {
-    let mut embedder = Embedder::open(model, Device::Best, 0)?;
+pub fn open_embedder(model: &Path, projector: &Path, device: Device) -> Result<Embedder> {
+    let mut embedder = Embedder::open(model, device, 0)?;
     embedder.open_images(projector, datalib_runtime::models::IMAGE_TOKENS)?;
     tracing::info!(device = %embedder.device(), "loaded the search model and its image projector");
     Ok(embedder)
 }
 
 /// Every picture of `group` the model has not embedded at its current
-/// render, embedded with what `open` loads, which is called only when one
-/// needs it.
+/// render, embedded here with what `open` loads, which is called only when
+/// one needs it.
 pub async fn embed_images_with<E: EmbedImage>(
     root: &Path,
     group: &str,
@@ -229,21 +245,38 @@ pub async fn embed_images_with<E: EmbedImage>(
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<Done> {
+    embed_or_send(root, group, open, None, progress, stop).await
+}
+
+/// [`embed_images_with`], on Modal when `on_modal` says the run owes enough.
+async fn embed_or_send<E: EmbedImage>(
+    root: &Path,
+    group: &str,
+    open: impl FnOnce() -> Result<E> + Send + 'static,
+    on_modal: Option<Modal>,
+    progress: &Progress,
+    stop: &StopFlag,
+) -> Result<Done> {
     let listed = listed_of(root, group).await?;
     let cache = InferenceCache::open(&layout::inference_cache_db(root)).await?;
     let mut blobs = BlobStores::new(root);
-    let out = embed_into(&cache, &mut blobs, group, listed, open, progress, stop).await;
+    let out = embed_into(
+        &cache, &mut blobs, group, listed, open, on_modal, progress, stop,
+    )
+    .await;
     blobs.close().await;
     cache.close().await;
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn embed_into<E: EmbedImage>(
     cache: &InferenceCache,
     blobs: &mut BlobStores,
     group: &str,
     listed: Vec<Listed>,
     open: impl FnOnce() -> Result<E> + Send + 'static,
+    on_modal: Option<Modal>,
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<Done> {
@@ -266,51 +299,208 @@ async fn embed_into<E: EmbedImage>(
         return Ok(done);
     }
     progress.set_length(Some(plan.owed.len() as u64));
+    // No fewer than it owes: icons and pictures held under another node
+    // are among them until they are read.
+    let mut owed = plan.owed;
+    if let Some(on_modal) =
+        on_modal.filter(|m| modal::route(Some(m.threshold), owed.len()) == Route::Modal)
+    {
+        let surveyed = survey(cache, blobs, group, &model, owed, &mut done, progress, stop).await?;
+        if stop.requested() || surveyed.is_empty() {
+            return Ok(done);
+        }
+        if modal::route(Some(on_modal.threshold), surveyed.len()) == Route::Modal {
+            progress.set_message("embedding pictures on Modal");
+            embed_on_modal(
+                cache, blobs, group, &model, &surveyed, on_modal, &mut done, progress, stop,
+            )
+            .await?;
+            return Ok(done);
+        }
+        owed = surveyed.into_iter().flat_map(|o| o.pictures).collect();
+    }
     let mut model_once = Model::new(open);
-    for batch in plan.owed.chunks(BATCH) {
+    for batch in owed.chunks(BATCH) {
         if stop.requested() {
             break;
         }
-        let mut read = Vec::with_capacity(batch.len());
-        for (item, picture) in batch {
-            read.push((*item, picture.read(blobs).await?));
-        }
-        let hashes: Vec<String> = read
-            .iter()
-            .filter_map(|(_, r)| match r {
-                Read::Bytes(b) => Some(b.hash.clone()),
-                _ => None,
-            })
-            .collect();
+        let read = read_batch(blobs, batch).await?;
+        let hashes: Vec<String> = read.iter().filter_map(|(_, r)| r.hash()).collect();
         let missing: HashSet<String> = cache.missing(&model, &hashes).await?.into_iter().collect();
         let sorted = sort_batch(read, &missing);
-        let mut made: HashMap<String, Result<Vec<f32>, String>> = HashMap::new();
-        for bytes in sorted.to_embed {
+        let mut made: HashMap<String, Vec<f32>> = HashMap::new();
+        for pixels in sorted.to_embed {
             let started = Instant::now();
-            let image = model_once.embed(bytes.bytes, bytes.orientation).await?;
+            let vector = model_once.embed(pixels.picture).await?;
             done.embed_time += started.elapsed();
-            made.insert(
-                bytes.hash,
-                match image {
-                    Image::Embedded { vector, .. } => Ok(vector),
-                    Image::NotDecoded { why } => Err(why),
-                },
-            );
+            made.insert(pixels.hash, vector);
         }
-        let (settled, tally) = settle(&sorted.awaiting, &made);
-        let vectors: Vec<(String, Vec<f32>)> = made
-            .into_iter()
-            .filter_map(|(hash, v)| Some((hash, v.ok()?)))
-            .collect();
-        cache.put(&model, &vectors).await?;
-        let mut filings = sorted.filed;
-        filings.extend(settled);
-        cache.file_images(&model, group, &filings).await?;
+        cache.file_images(&model, group, &sorted.filed).await?;
+        let tally = keep_made(cache, group, &model, &sorted.awaiting, made).await?;
         done.add(&sorted.tally);
         done.add(&tally);
         progress.inc(batch.len() as u64);
     }
     Ok(done)
+}
+
+/// A picture the cache holds no vector for, as a survey read it.
+#[derive(Debug)]
+struct Owed<'a> {
+    hash: String,
+    /// Every listed picture with these pixels.
+    pictures: Vec<(&'a Listed, Picture)>,
+}
+
+/// Reads every picture of `owed` to learn which need embedding, and files
+/// the rest. The pixels are let go again: what a run owes may be more than
+/// memory holds.
+#[allow(clippy::too_many_arguments)]
+async fn survey<'a>(
+    cache: &InferenceCache,
+    blobs: &mut BlobStores,
+    group: &str,
+    model: &str,
+    owed: Vec<(&'a Listed, Picture)>,
+    done: &mut Done,
+    progress: &Progress,
+    stop: &StopFlag,
+) -> Result<Vec<Owed<'a>>> {
+    progress.set_message("reading pictures");
+    let mut out: Vec<Owed<'a>> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut owed = owed.into_iter();
+    loop {
+        let batch: Vec<(&Listed, Picture)> = owed.by_ref().take(BATCH).collect();
+        if batch.is_empty() || stop.requested() {
+            return Ok(out);
+        }
+        let read = read_batch(blobs, &batch).await?;
+        let hashes: Vec<String> = read.iter().filter_map(|(_, r)| r.hash()).collect();
+        let missing: HashSet<String> = cache.missing(model, &hashes).await?.into_iter().collect();
+        for ((item, picture), (_, read)) in batch.into_iter().zip(&read) {
+            let Read::Pixels(p) = read else { continue };
+            if !missing.contains(&p.hash) {
+                continue;
+            }
+            let i = *at.entry(p.hash.clone()).or_insert_with(|| {
+                out.push(Owed {
+                    hash: p.hash.clone(),
+                    pictures: Vec::new(),
+                });
+                out.len() - 1
+            });
+            out[i].pictures.push((item, picture));
+        }
+        let settled = read.len();
+        let sorted = sort_batch(read, &missing);
+        cache.file_images(model, group, &sorted.filed).await?;
+        done.add(&sorted.tally);
+        progress.inc((settled - sorted.awaiting.len()) as u64);
+    }
+}
+
+/// Every picture of `owed` sent to Modal (`crate::modal_run`): pixels out as
+/// they are read again, vectors into the cache and filings beside them as
+/// each slice returns.
+#[allow(clippy::too_many_arguments)]
+async fn embed_on_modal(
+    cache: &InferenceCache,
+    blobs: &mut BlobStores,
+    group: &str,
+    model: &str,
+    owed: &[Owed<'_>],
+    on_modal: Modal,
+    done: &mut Done,
+    progress: &Progress,
+    stop: &StopFlag,
+) -> Result<()> {
+    let work = modal::EXPECTED_PICTURE_WORK;
+    let job = Job {
+        what: What::Pictures,
+        group,
+        owed: owed.len(),
+        expected: work.saturating_mul(u32::try_from(owed.len()).unwrap_or(u32::MAX)),
+        model: model.to_string(),
+        on_modal,
+        progress,
+        stop,
+    };
+    let feed = |mut feeder: modal_run::Feeder| async move {
+        let mut changed = 0;
+        for batch in owed.chunks(BATCH) {
+            if stop.requested() {
+                break;
+            }
+            let firsts: Vec<(&str, &Picture)> = batch
+                .iter()
+                .filter_map(|o| Some((o.hash.as_str(), &o.pictures.first()?.1)))
+                .collect();
+            let mut send = Vec::with_capacity(firsts.len());
+            for (hash, read) in read_batch(blobs, &firsts).await? {
+                match read {
+                    Read::Pixels(p) if p.hash == hash => send.push(p),
+                    // Drawn again, or gone, since the survey read it.
+                    _ => changed += 1,
+                }
+            }
+            let lines = several_at_once(send, |p| {
+                crate::embed_pictures::request_line(&p.hash, &p.picture)
+            });
+            for line in lines.await? {
+                let line = line?;
+                let bytes = line.len();
+                feeder.send(line, bytes, work).await?;
+            }
+        }
+        Ok((feeder, changed))
+    };
+    let awaiting: HashMap<&str, &Owed> = owed.iter().map(|o| (o.hash.as_str(), o)).collect();
+    let awaiting = &awaiting;
+    let keep = |answers: Vec<modal_run::Answer>| async move {
+        let items: Vec<(&Listed, String, String)> = answers
+            .iter()
+            .filter_map(|a| awaiting.get(a.hash.as_str()))
+            .flat_map(|o| {
+                o.pictures
+                    .iter()
+                    .map(|(item, picture)| (*item, picture.words(), o.hash.clone()))
+            })
+            .collect();
+        let made = answers.into_iter().map(|a| (a.hash, a.vector)).collect();
+        let tally = keep_made(cache, group, model, &items, made).await?;
+        progress.inc(items.len() as u64);
+        Ok(tally)
+    };
+    let ran = modal_run::run(job, feed, keep).await?;
+    for tally in &ran.kept {
+        done.add(tally);
+    }
+    done.embed_time += ran.took;
+    if let Some(changed @ 1..) = ran.fed {
+        tracing::warn!(
+            group,
+            changed,
+            "pictures that changed while the run read them are left for the next run"
+        );
+    }
+    Ok(())
+}
+
+/// Puts the vectors `made`, then files `awaiting` by them, in that order
+/// ([`InferenceCache::file_images`]).
+async fn keep_made(
+    cache: &InferenceCache,
+    group: &str,
+    model: &str,
+    awaiting: &[(&Listed, String, String)],
+    made: HashMap<String, Vec<f32>>,
+) -> Result<Tally> {
+    let (filings, tally) = settle(awaiting, &made);
+    let vectors: Vec<(String, Vec<f32>)> = made.into_iter().collect();
+    cache.put(model, &vectors).await?;
+    cache.file_images(model, group, &filings).await?;
+    Ok(tally)
 }
 
 /// The model, opened on the first picture it is handed.
@@ -327,7 +517,7 @@ impl<E: EmbedImage, F: FnOnce() -> Result<E> + Send + 'static> Model<E, F> {
         }
     }
 
-    async fn embed(&mut self, bytes: Vec<u8>, orientation: u16) -> Result<Image> {
+    async fn embed(&mut self, picture: ModelPicture) -> Result<Vec<f32>> {
         if self.embedder.is_none() {
             let open = self.open.take().context("the embedder was opened once")?;
             self.embedder = Some(
@@ -337,14 +527,14 @@ impl<E: EmbedImage, F: FnOnce() -> Result<E> + Send + 'static> Model<E, F> {
             );
         }
         let mut e = self.embedder.take().context("the embedder is gone")?;
-        let (e, image) = tokio::task::spawn_blocking(move || {
-            let image = e.embed_image(&bytes, orientation);
-            (e, image)
+        let (e, vector) = tokio::task::spawn_blocking(move || {
+            let vector = e.embed_picture(&picture);
+            (e, vector)
         })
         .await
         .context("embedding a picture panicked")?;
         self.embedder = Some(e);
-        image
+        vector
     }
 }
 
@@ -422,7 +612,7 @@ struct Sorted<'a> {
     /// cache already holds.
     filed: Vec<FiledImage>,
     /// Each picture the cache holds no vector for, once.
-    to_embed: Vec<Bytes>,
+    to_embed: Vec<Pixels>,
     /// The pictures filed by what the model makes of their hash: the
     /// listed picture, its render, the hash.
     awaiting: Vec<(&'a Listed, String, String)>,
@@ -441,15 +631,15 @@ fn sort_batch<'a>(read: Vec<(&'a Listed, Read)>, missing: &HashSet<String>) -> S
                 out.tally.not_embedded += 1;
                 out.filed.push(filing(item, render, Err(why)));
             }
-            Read::Bytes(bytes) if !missing.contains(&bytes.hash) => {
+            Read::Pixels(pixels) if !missing.contains(&pixels.hash) => {
                 out.tally.already_held += 1;
-                out.filed.push(filing(item, bytes.render, Ok(bytes.hash)));
+                out.filed.push(filing(item, pixels.render, Ok(pixels.hash)));
             }
-            Read::Bytes(bytes) => {
+            Read::Pixels(pixels) => {
                 out.awaiting
-                    .push((item, bytes.render.clone(), bytes.hash.clone()));
-                if handed.insert(bytes.hash.clone()) {
-                    out.to_embed.push(bytes);
+                    .push((item, pixels.render.clone(), pixels.hash.clone()));
+                if handed.insert(pixels.hash.clone()) {
+                    out.to_embed.push(pixels);
                 }
             }
         }
@@ -457,49 +647,43 @@ fn sort_batch<'a>(read: Vec<(&'a Listed, Read)>, missing: &HashSet<String>) -> S
     out
 }
 
-/// The filings of `awaiting` by what the model made of each hash
-/// (`made`): the first picture under a hash counts as embedded, the rest
-/// as already held. A hash the model was not handed is left unfiled, so
+/// The filings of `awaiting` whose hash has a vector in `made`: the first
+/// picture under a hash counts as embedded, the rest as already held. A hash the model was not handed is left unfiled, so
 /// the next run reads it again.
 fn settle(
     awaiting: &[(&Listed, String, String)],
-    made: &HashMap<String, Result<Vec<f32>, String>>,
+    made: &HashMap<String, Vec<f32>>,
 ) -> (Vec<FiledImage>, Tally) {
     let mut tally = Tally::default();
     let mut filings = Vec::with_capacity(awaiting.len());
     let mut counted: HashSet<&str> = HashSet::new();
     for (item, render, hash) in awaiting {
-        let Some(made) = made.get(hash) else {
+        if !made.contains_key(hash) {
             continue;
-        };
-        let embedded = match made {
-            Ok(_) if counted.insert(hash) => {
-                tally.embedded += 1;
-                Ok(hash.clone())
-            }
-            Ok(_) => {
-                tally.already_held += 1;
-                Ok(hash.clone())
-            }
-            Err(why) => {
-                tally.not_embedded += 1;
-                Err(why.clone())
-            }
-        };
-        let render = filed_as(render, &embedded);
-        filings.push(filing(item, render, embedded));
+        }
+        if counted.insert(hash) {
+            tally.embedded += 1;
+        } else {
+            tally.already_held += 1;
+        }
+        filings.push(filing(item, render.clone(), Ok(hash.clone())));
     }
     (filings, tally)
 }
 
-/// The `render` a picture of `words` is filed under. One the model could
-/// not decode is filed under the formats this build decodes too, so a
-/// build that decodes more reads it again.
+/// The `render` a picture of `words` is filed under.
 fn filed_as(words: &str, embedded: &Result<String, String>) -> String {
     match embedded {
-        Err(_) if words != NO_PICTURE => format!("{words} decoders:{DECODES}"),
+        Err(_) if words != NO_PICTURE => undecoded(words),
         _ => words.to_string(),
     }
+}
+
+/// What a picture of `words` that did not decode is filed under: the
+/// formats this build decodes too, so a build that decodes more reads it
+/// again.
+fn undecoded(words: &str) -> String {
+    format!("{words} decoders:{DECODES}")
 }
 
 fn filing(item: &Listed, render: String, embedded: Result<String, String>) -> FiledImage {
@@ -512,33 +696,20 @@ fn filing(item: &Listed, render: String, embedded: Result<String, String>) -> Fi
     }
 }
 
-/// A picture read, as it is handed the model.
+/// A picture read and decoded, as it is handed the model.
 #[derive(Debug, PartialEq, Eq)]
-struct Bytes {
+struct Pixels {
     /// What its filing's `render` is.
     render: String,
-    bytes: Vec<u8>,
-    /// The EXIF turn to give them.
-    orientation: u16,
-    /// The hash of both ([`picture_hash`]).
+    picture: ModelPicture,
+    /// The picture's, which its vector is kept under.
     hash: String,
-}
-
-impl Bytes {
-    fn new(render: String, bytes: Vec<u8>, orientation: u16) -> Bytes {
-        Bytes {
-            render,
-            hash: picture_hash(&bytes, orientation),
-            bytes,
-            orientation,
-        }
-    }
 }
 
 /// What reading a picture found.
 #[derive(Debug, PartialEq, Eq)]
 enum Read {
-    Bytes(Bytes),
+    Pixels(Pixels),
     /// Nothing to hand the model, and why; filed under `render`.
     Unread {
         why: String,
@@ -546,6 +717,78 @@ enum Read {
     },
     /// A blob no larger than an icon ([`ICON_SIDE`]).
     TooSmall,
+}
+
+impl Read {
+    fn hash(&self) -> Option<String> {
+        match self {
+            Read::Pixels(p) => Some(p.hash.clone()),
+            Read::Unread { .. } | Read::TooSmall => None,
+        }
+    }
+}
+
+/// What was found where a picture should be, before any of it is decoded.
+#[derive(Debug, PartialEq, Eq)]
+enum OnHand {
+    File {
+        render: String,
+        bytes: Vec<u8>,
+        /// The EXIF turn its app says to give it, instead of its own.
+        turn: Option<u16>,
+    },
+    Not(Read),
+}
+
+/// The pixels the model is handed of what was found, or why there are none.
+fn decoded(found: OnHand) -> Read {
+    let (render, bytes, turn) = match found {
+        OnHand::File {
+            render,
+            bytes,
+            turn,
+        } => (render, bytes, turn),
+        OnHand::Not(read) => return read,
+    };
+    let turn = turn.unwrap_or_else(|| exif_orientation(&bytes));
+    match ModelPicture::of(&bytes, turn, datalib_runtime::models::IMAGE_TOKENS) {
+        Ok(picture) => Read::Pixels(Pixels {
+            render,
+            hash: picture.hash(),
+            picture,
+        }),
+        Err(why) => Read::Unread {
+            render: undecoded(&render),
+            why,
+        },
+    }
+}
+
+/// Each of `batch` read and decoded, in order.
+async fn read_batch<T: Copy>(
+    blobs: &mut BlobStores,
+    batch: &[(T, impl std::borrow::Borrow<Picture>)],
+) -> Result<Vec<(T, Read)>> {
+    let mut found = Vec::with_capacity(batch.len());
+    for (_, picture) in batch {
+        found.push(picture.borrow().find(blobs).await?);
+    }
+    let read = several_at_once(found, decoded).await?;
+    Ok(batch.iter().map(|(of, _)| *of).zip(read).collect())
+}
+
+/// `f` of each of `items`, in order, [`DECODED_AT_ONCE`] at a time, off the
+/// async threads.
+async fn several_at_once<T: Send + 'static, R: Send + 'static>(
+    items: Vec<T>,
+    f: impl Fn(T) -> R + Copy + Send + 'static,
+) -> Result<Vec<R>> {
+    futures::stream::iter(items)
+        .map(|item| tokio::task::spawn_blocking(move || f(item)))
+        .buffered(DECODED_AT_ONCE)
+        .try_collect()
+        .await
+        .context("reading a picture panicked")
 }
 
 /// The blob stores a run reads, each opened once.
@@ -613,15 +856,6 @@ fn exif_orientation(bytes: &[u8]) -> u16 {
         .unwrap_or(1)
 }
 
-/// The hash a picture's vector is kept under: BLAKE3 over its bytes and
-/// its turn, since the same bytes shown another way are another image.
-pub fn picture_hash(bytes: &[u8], orientation: u16) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(bytes);
-    hasher.update(&orientation.to_be_bytes());
-    hasher.finalize().to_hex().to_string()
-}
-
 /// What a blob store holds where a picture should be.
 #[derive(Debug)]
 enum InStore {
@@ -655,17 +889,16 @@ impl Picture {
         }
     }
 
-    /// Its bytes, turn and hash, or why there are none to hand the model.
-    async fn read(&self, blobs: &mut BlobStores) -> Result<Read> {
+    async fn find(&self, blobs: &mut BlobStores) -> Result<OnHand> {
         Ok(match self {
             Picture::Drawn(drawn) => {
-                drawn_read(self.words(), drawn, drawn.bytes(PREVIEW_LONG_EDGE).await)
+                drawn_found(self.words(), drawn, drawn.bytes(PREVIEW_LONG_EDGE).await)
             }
-            Picture::Blob(kept) => blob_read(self.words(), kept, blobs.bytes(kept).await?),
-            Picture::Missing(why) => Read::Unread {
+            Picture::Blob(kept) => blob_found(self.words(), kept, blobs.bytes(kept).await?),
+            Picture::Missing(why) => OnHand::Not(Read::Unread {
                 why: why.clone(),
                 render: NO_PICTURE.into(),
-            },
+            }),
         })
     }
 }
@@ -674,47 +907,45 @@ impl Picture {
 /// EXIF says. One not on disk is filed under its words, so it is not
 /// looked for again until the app draws another; one that cannot be read
 /// is filed as [`NO_PICTURE`], so the next run reads it again.
-fn drawn_read(words: String, drawn: &Drawn, bytes: Result<Option<Vec<u8>>>) -> Read {
-    match bytes {
+fn drawn_found(words: String, drawn: &Drawn, bytes: Result<Option<Vec<u8>>>) -> OnHand {
+    let (why, render) = match bytes {
         Ok(Some(bytes)) => {
-            let orientation = match drawn.orientation() {
-                Ok(Some(orientation)) => orientation,
-                _ => exif_orientation(&bytes),
-            };
-            Read::Bytes(Bytes::new(words, bytes, orientation))
+            return OnHand::File {
+                render: words,
+                bytes,
+                turn: drawn.orientation().ok().flatten(),
+            }
         }
-        Ok(None) => Read::Unread {
-            why: format!("{drawn}, is not on disk"),
-            render: words,
-        },
-        Err(e) => Read::Unread {
-            why: format!("{e:#}"),
-            render: NO_PICTURE.into(),
-        },
-    }
+        Ok(None) => (format!("{drawn}, is not on disk"), words),
+        Err(e) => (format!("{e:#}"), NO_PICTURE.into()),
+    };
+    OnHand::Not(Read::Unread { why, render })
 }
 
 /// A blob's bytes, or why there are none. A blob its store does not give
 /// is filed as [`NO_PICTURE`], so the next run looks for it again.
-fn blob_read(render: String, kept: &Kept, found: InStore) -> Read {
+fn blob_found(render: String, kept: &Kept, found: InStore) -> OnHand {
     let Kept {
         step,
         blake3,
         part_of,
     } = kept;
     let no_part = match found {
-        InStore::Bytes(bytes) if is_icon(&bytes) => return Read::TooSmall,
+        InStore::Bytes(bytes) if is_icon(&bytes) => return OnHand::Not(Read::TooSmall),
         InStore::Bytes(bytes) => {
-            let orientation = exif_orientation(&bytes);
-            return Read::Bytes(Bytes::new(render, bytes, orientation));
+            return OnHand::File {
+                render,
+                bytes,
+                turn: None,
+            }
         }
         InStore::Nothing => None,
         InStore::NoPart(no_part) => Some(no_part),
     };
-    Read::Unread {
+    OnHand::Not(Read::Unread {
         why: unread_blob(step, blake3, part_of.as_ref(), no_part.as_ref()),
         render: NO_PICTURE.into(),
-    }
+    })
 }
 
 /// Why a blob's bytes were not read: its store holds nothing where they

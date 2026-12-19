@@ -93,8 +93,9 @@ impl Function {
                  four CPU cores. One per source whose pictures are searched by meaning, \
                  and the source must be searched: for one the index step's \
                  `params.not_searched` lists, the index deletes every vector this step \
-                 files. It fetches the model and its image projector the first time, \
-                 and sends nothing else off the machine."
+                 files. Param `embed_on_modal_from_n_pictures`: a run that owes at \
+                 least that many pictures embeds them on the person's own Modal \
+                 account; absent, nothing leaves the machine."
             }
             Function::EmbeddingMap => {
                 "Lay the search index's embeddings out on a plane, for the map card. Goes \
