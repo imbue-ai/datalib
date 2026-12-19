@@ -49,14 +49,17 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use tokio::sync::Mutex;
 
+use crate::document_key::DocumentKey;
 use crate::section::Section;
+use datalib_schema::folds::FoldRow;
+use datalib_schema::sections::SectionRow;
 use datalib_sql::{sql, sql_id, Sql};
 
 pub mod config_nodes;
 pub(crate) mod contact_records;
 mod descendants;
 mod nodes;
-mod page;
+pub(crate) mod page;
 #[cfg(test)]
 pub(crate) use page::DELETE_PROBLEM_NODES;
 pub(crate) use page::{replace_problem_nodes, upsert_where_differs, PROBLEM_NODES_OF_SCOPES};
@@ -180,11 +183,11 @@ impl WriteLock {
     }
 
     /// Nodes that are gone from their document, or from the index.
-    fn note_gone(&self, rows: Vec<String>) {
+    pub(crate) fn note_gone(&self, rows: Vec<String>) {
         self.note_changed(rows);
     }
 
-    fn note_documents(&self, documents: impl IntoIterator<Item = String>) {
+    pub(crate) fn note_documents(&self, documents: impl IntoIterator<Item = String>) {
         if let Some(changed) = &self.changed {
             changed.lock().unwrap().documents.extend(documents);
         }
@@ -208,7 +211,7 @@ impl WriteLock {
         })
     }
 
-    fn note_written(&self, document_uuid: &str) {
+    pub(crate) fn note_written(&self, document_uuid: &str) {
         self.written
             .lock()
             .unwrap()
@@ -1545,6 +1548,22 @@ pub fn account_people(
         .filter_map(|h| RowPerson::new(PersonRole::Account, Some(h.as_str().to_string()), None))
 }
 
+/// A document changed in place rather than handed whole: what a render
+/// store holds of the nodes in `document.rows` and of `gone` is replaced,
+/// and its other nodes are neither read nor written. The store must hold
+/// the document, written by the same renderer version. What
+/// `document` carries is about its nodes alone: each piece is one of
+/// theirs, at an order key its renderer named; each edge, filing and image
+/// is from one of them; each problem names one of them as its item. Its
+/// front, heading and render unit replace the document's. The store ends
+/// as if the whole document had been written.
+#[derive(Debug, Clone)]
+pub struct DocumentUpdate {
+    pub document: RenderedDocument,
+    /// Nodes of the document that are no longer in it.
+    pub gone: Vec<String>,
+}
+
 /// A node a render emitted on its own rather than inside a document: a
 /// folder, a label, an account. Its row is in no document
 /// (`grid_index/nodes.rs`) and is written with this provider and label;
@@ -1629,7 +1648,7 @@ pub(crate) fn render_version_of(stored: Option<&str>) -> Option<u32> {
 
 /// Why a document cannot be indexed: it names no source, or it holds a
 /// row of another document. `None` when it can.
-fn misfiled(md: &RenderedDocument) -> Option<String> {
+pub(crate) fn misfiled(md: &RenderedDocument) -> Option<String> {
     if md.source_id.is_empty() {
         return Some(format!(
             "document {} names no source: its renderer must set \
@@ -1663,45 +1682,65 @@ pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
 ) -> Result<usize> {
-    page::apply_page(write_lock, page, &PieceSizes::default()).await
+    page::apply_page(write_lock, page, &PieceFacts::default()).await
 }
 
 /// [`apply_page`] for a render store, which sizes each node of a document
-/// it is handed whole by its piece ([`PieceSizes`]).
+/// it is handed whole by its piece, and keys by all it holds of it
+/// ([`PieceFacts`]).
 pub async fn apply_page_sized<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
-    sizes: &PieceSizes,
+    facts: &PieceFacts,
 ) -> Result<usize> {
-    page::apply_page(write_lock, page, sizes).await
+    page::apply_page(write_lock, page, facts).await
 }
 
-/// Each node's own size in the documents of a page a render store is handed
-/// whole: the UTF-8 bytes of its piece's text, as the store keeps it. A
-/// document named here has every row sized from it, and a row with no
-/// piece at none; one not named keeps the sizes its rows carry, as a
+/// What a render store works out from the pieces of each document of a
+/// page it is handed whole: each node's own size, the UTF-8 bytes of its
+/// piece's text as the store keeps it, and the part of the document's key
+/// ([`crate::document_key`]) its pieces make. A document named here has
+/// every row sized from it, and a row with no piece at none; one not named
+/// keeps the sizes its rows carry and the key it was read back with, as a
 /// document read back from the store, or the index's copy, does.
 #[derive(Debug, Default)]
-pub struct PieceSizes(HashMap<String, HashMap<String, i64>>);
+pub struct PieceFacts {
+    sizes: HashMap<String, HashMap<String, i64>>,
+    keys: HashMap<String, DocumentKey>,
+}
 
-impl PieceSizes {
-    /// `document`'s pieces, each the node it names and its text.
-    pub fn add<'a>(
-        &mut self,
-        document: &str,
-        pieces: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) {
-        let nodes = self.0.entry(document.to_string()).or_default();
-        for (node, text) in pieces {
-            *nodes.entry(node.to_string()).or_default() += text.len() as i64;
+impl PieceFacts {
+    /// `document`'s pieces and folds, as the store keeps them.
+    pub fn add(&mut self, document: &str, sections: &[SectionRow], folds: &[FoldRow]) {
+        let nodes = self.sizes.entry(document.to_string()).or_default();
+        let key = self.keys.entry(document.to_string()).or_default();
+        for row in sections {
+            key.section(row);
+            if let Some(node) = &row.uuid {
+                *nodes.entry(node.clone()).or_default() += row.text.len() as i64;
+            }
+        }
+        for row in folds {
+            key.fold(row);
         }
     }
 
-    fn of(&self, document: &str, row: &DatalibNode) -> Option<i64> {
-        match self.0.get(document) {
+    fn size_of(&self, document: &str, row: &DatalibNode) -> Option<i64> {
+        match self.sizes.get(document) {
             Some(nodes) => nodes.get(&row.uuid).copied(),
             None => row.size_bytes,
         }
+    }
+
+    /// The key of `md`, whose rows are written as `rows`, when its pieces
+    /// are named here.
+    fn key_of(&self, md: &RenderedDocument, rows: &[DatalibNode]) -> Option<String> {
+        let mut key = *self.keys.get(&md.document_uuid)?;
+        for row in rows {
+            key.row(row);
+        }
+        key.heading(md.heading.as_deref());
+        Some(key.hex())
     }
 }
 
@@ -3197,7 +3236,7 @@ pub(crate) fn runs_named_once<T>(items: &[T], uuid: impl Fn(&T) -> &str) -> Vec<
     runs
 }
 
-fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
     let mut seen = HashSet::with_capacity(uuids.len());
     uuids.iter().copied().find(|u| !seen.insert(*u))
 }

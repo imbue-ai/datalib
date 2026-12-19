@@ -341,30 +341,6 @@ pub fn join(sections: &[Section]) -> String {
     out
 }
 
-/// blake3 of what a renderer handed of a document, as hex:
-/// `node_renders.text_hash_blake3`. The heading its reader draws, where it
-/// has one, then each section: the node it is the body of, and what it
-/// draws. The search index puts a document again only when this changes,
-/// and it keeps each piece's node beside its text, so a piece handed to
-/// another node with the same text must change it.
-pub fn text_hash_blake3(heading: Option<&str>, sections: &[Section]) -> String {
-    let mut hasher = blake3::Hasher::new();
-    if let Some(heading) = heading {
-        hasher.update(heading.as_bytes());
-        hasher.update(b"\0");
-    }
-    let mut drawn = String::new();
-    for s in sections {
-        drawn.clear();
-        s.draw(&mut drawn);
-        hasher.update(s.uuid.as_deref().unwrap_or("").as_bytes());
-        hasher.update(b"\0");
-        hasher.update(&(drawn.len() as u64).to_le_bytes());
-        hasher.update(drawn.as_bytes());
-    }
-    hasher.finalize().to_hex().to_string()
-}
-
 /// HTML attribute fragment that anchors a navigable section.
 /// Identical shape across providers: `id="m-{uuid}"` for in-page
 /// `#anchor` links and `data-section-uuid="{uuid}"` for the frontend's

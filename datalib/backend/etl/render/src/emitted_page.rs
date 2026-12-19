@@ -33,6 +33,7 @@ impl EmittedPage {
         self.rows += match &out {
             Emitted::Document(md) => md.rows.len(),
             Emitted::Node(_) => 1,
+            Emitted::Update(u) => u.document.rows.len() + u.gone.len(),
         };
         self.emitted.push(out);
         if self.emitted.len() >= PAGE_EMITTED || self.rows >= PAGE_ROWS {
