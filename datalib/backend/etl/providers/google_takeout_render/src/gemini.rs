@@ -46,10 +46,11 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
         let drawn: Vec<NormalizedAttachment> = generated_images(&row.payload)
             .map(|file| attachment(&row.id, file, file))
             .collect();
+        let mut response_problems = Vec::new();
         let response_text = feeds::str_at(&row.payload, "/responseHtml")
-            .map(feeds::html)
+            .map(|html| feeds::html(html, &mut response_problems))
             .unwrap_or_default();
-        if response_text.is_empty() && drawn.is_empty() {
+        if response_text.is_empty() && drawn.is_empty() && response_problems.is_empty() {
             continue;
         }
         let response = feeds::item(
@@ -57,7 +58,7 @@ pub fn build(source_id: &str, rows: &[Row]) -> Vec<NormalizedChat> {
             GEMINI,
             date_ms,
             crate::kinds::GEMINI_RESPONSE,
-            Vec::new(),
+            response_problems,
         );
         items.push(feeds::with_attachments(
             feeds::with_text(response, response_text),

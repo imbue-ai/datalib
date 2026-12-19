@@ -151,7 +151,7 @@ fn version() -> &'static str {
 fn launcher_state(app: AppHandle) -> serde_json::Value {
     let dir = libraries_dir(&app);
     let dirs = libraries_dirs(&app);
-    let container = protected_container(&app);
+    let container = protected_container();
     let guarded = macos_guards_the_container();
     let home = home_dir(&app).unwrap_or_default();
     // TODO(after 2026-12-09): drop `legacy` and `move_from_documents`
@@ -257,7 +257,7 @@ fn launcher_resolve(app: AppHandle, input: String, protect: bool) -> serde_json:
 /// libraries folder, or a plain name in the protected one.
 fn new_library_root(app: &AppHandle, input: &str, protect: bool) -> Option<PathBuf> {
     let parent = if protect {
-        protected::libraries_dir(&protected_container(app)?)
+        protected::libraries_dir(&protected_container()?)
     } else {
         libraries_dir(app)
     };
@@ -472,7 +472,7 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
         return Err(refusal);
     }
     let is_protected =
-        protected_container(&app).is_some_and(|c| protected::is_protected(&root, &c));
+        protected_container().is_some_and(|c| protected::is_protected(&root, &c));
     let (message, button) = if is_protected {
         (
             "The library's folder, with everything it has downloaded and its sign-ins, is \
@@ -562,7 +562,7 @@ fn launcher_open_folder(app: AppHandle, path: String) -> Result<(), String> {
     if !launcher::is_library(&root) {
         return Err(format!("{} is not a library.", root.display()));
     }
-    refuse_if_protected(&app, &root, "Finder")?;
+    refuse_if_protected(&root, "Finder")?;
     // Named, since a `.datalib` folder left to the OS opens in Datalib.
     let file_manager = cfg!(target_os = "macos").then_some("Finder");
     app.opener()
@@ -601,12 +601,16 @@ fn library_menu(app: AppHandle) -> serde_json::Value {
     })
 }
 
-/// Close this library and open another.
+/// Close this library and open another the menu lists.
 #[tauri::command]
 fn library_switch(app: AppHandle, path: String) -> Result<(), String> {
     let root = PathBuf::from(path);
-    if !launcher::is_library(&root) {
-        return Err(format!("{} is no longer a data library.", root.display()));
+    let home = home_dir(&app).unwrap_or_default();
+    let listed = launcher::libraries(&launcher::recents_file(&home), &libraries_dirs(&app))
+        .into_iter()
+        .any(|l| l.found && l.path == root);
+    if !listed {
+        return Err(format!("{} is not a library the menu lists.", root.display()));
     }
     leave_library(&app).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn(boot(app, root, false, None));
@@ -839,7 +843,7 @@ fn open_raw_store(app: AppHandle, path: String) -> Result<String, String> {
         .expect("data root lock")
         .clone()
         .ok_or("No data library is open.")?;
-    refuse_if_protected(&app, &root, "another app")?;
+    refuse_if_protected(&root, "another app")?;
     let store = raw_store::check_store(&launcher::server_root(&root), Path::new(&path))?;
     match raw_store::choose(default_handler(&store)) {
         raw_store::Launch::DbBrowser { app: db_browser } => {
@@ -927,7 +931,7 @@ fn libraries_dir(app: &AppHandle) -> PathBuf {
 /// opened: `~/Datalib`, and on macOS the protected one.
 fn libraries_dirs(app: &AppHandle) -> Vec<PathBuf> {
     let mut dirs = vec![libraries_dir(app)];
-    if let Some(container) = protected_container(app) {
+    if let Some(container) = protected_container() {
         dirs.push(protected::libraries_dir(&container));
     }
     dirs
@@ -936,7 +940,7 @@ fn libraries_dirs(app: &AppHandle) -> Vec<PathBuf> {
 /// Before any web view opens, and only for someone who has protected
 /// libraries.
 fn clear_old_web_cache(app: &AppHandle) {
-    let (Some(container), Some(home)) = (protected_container(app), home_dir(app)) else {
+    let (Some(container), Some(home)) = (protected_container(), home_dir(app)) else {
         return;
     };
     if !container.is_dir() {
@@ -952,11 +956,55 @@ fn clear_old_web_cache(app: &AppHandle) {
 
 /// Where the protected folder is, whether or not it exists yet. `None`
 /// off macOS, which has no such folder.
-fn protected_container(app: &AppHandle) -> Option<PathBuf> {
+fn protected_container() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    Some(protected::container(&home_dir(app)?))
+    Some(protected::container(&account_home()?))
+}
+
+/// Whether the person has a protected folder. From then on everything the
+/// app starts can read it, so the app takes nothing from its launch
+/// environment, and opens no library outside it unasked.
+fn has_protected_folder() -> bool {
+    protected_container().is_some_and(|c| c.is_dir())
+}
+
+/// The home directory the account database names. Not `$HOME`, nor
+/// `CFFIXED_USER_HOME`, which `NSHomeDirectory` reads: whoever launches
+/// the app chooses those, and a home of their choosing would hide the
+/// protected folder from the checks that guard it.
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    use std::ffi::CStr;
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: `passwd` is plain data, for which all zeroes is a valid value.
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: every pointer is to a live local, and `buf.len()` is its
+    // length. `pw_dir` points into `buf`, which outlives the copy below.
+    let status = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut entry,
+            buf.as_mut_ptr(),
+            buf.len(),
+            &mut found,
+        )
+    };
+    if status != 0 || found.is_null() || entry.pw_dir.is_null() {
+        return None;
+    }
+    // SAFETY: `getpwuid_r` succeeded, so `pw_dir` is a NUL-terminated
+    // string inside `buf`.
+    let dir = unsafe { CStr::from_ptr(entry.pw_dir) };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes())))
+}
+
+#[cfg(not(unix))]
+fn account_home() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(target_os = "macos")]
@@ -998,8 +1046,8 @@ fn make_protected_container() -> Result<PathBuf, String> {
 /// A protected library is opened by Datalib alone. Handing it to Finder
 /// or Terminal would make macOS ask the person to let that app in, and a
 /// yes lasts as long as the app runs: for Finder, until the next log out.
-fn refuse_if_protected(app: &AppHandle, root: &Path, who: &str) -> Result<(), String> {
-    match protected_container(app) {
+fn refuse_if_protected(root: &Path, who: &str) -> Result<(), String> {
+    match protected_container() {
         Some(container) if protected::is_protected(root, &container) => Err(format!(
             "This library is in Datalib's protected folder, so {who} cannot open it \
              without macOS asking you to let it in, and keeping it in afterwards."
@@ -1017,7 +1065,9 @@ fn main() {
         return;
     }
     #[cfg(target_os = "macos")]
-    inherit_shell_path();
+    if !has_protected_folder() {
+        inherit_shell_path();
+    }
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -1102,16 +1152,12 @@ fn main() {
             // What the app was launched to open reaches the plugin before
             // this listener exists, so it is only kept, not handed on.
             let launched_with = app.deep_link().get_current().ok().flatten();
-            // A data root supplied non-interactively (positional arg or
-            // `$DATALIB_DATA_ROOT`) skips the launcher and boots
-            // straight into it — mirrors `datalib_http_bin <root>`
-            // and makes the app scriptable/testable. Otherwise the
-            // libraries screen asks which library to open.
-            match explicit_data_root() {
-                Some(root) => {
-                    tauri::async_runtime::spawn(boot(handle.clone(), root, false, None));
-                }
-                None => show_launcher(&handle)?,
+            // A data root named on the command line or in
+            // `$DATALIB_DATA_ROOT` opens as one double-clicked in Finder
+            // would: whoever launched the app chose it, maybe not the person.
+            show_launcher(&handle)?;
+            if let Some(root) = explicit_data_root() {
+                open_folder(&handle, root);
             }
             for url in launched_with.unwrap_or_default() {
                 open_url(&handle, &url);
@@ -1159,7 +1205,9 @@ fn main() {
 /// so a custom step that runs a program from Homebrew or nvm needs the
 /// login shell's. Capture it (the spawned `datalib-http` child inherits
 /// it), the same trick as the `fix-path-env` crate, without the extra
-/// dependency.
+/// dependency. Not once there is a protected folder: the login shell
+/// runs the person's dotfiles, which any program can write, and the server
+/// gets `protected::SYSTEM_PATH` instead.
 #[cfg(target_os = "macos")]
 fn inherit_shell_path() {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
@@ -1249,15 +1297,17 @@ fn main_window(app: &AppHandle, url: WebviewUrl) -> WebviewWindowBuilder<'_, Wry
     )
 }
 
-/// Locate a bundled binary. The dev override `$<env>` wins (point it at
-/// a fresh Bazel build without rebundling); otherwise the copy bundled
+/// Locate a bundled binary. In a debug build the override `$<env>` wins
+/// (point it at a fresh Bazel build without rebundling); a release build
+/// ignores it, since whoever launches the app chooses its environment.
+/// Otherwise the copy bundled
 /// under `Contents/Resources/binaries/` (see `tauri.conf.json`
 /// `bundle.resources`), which `resource_dir()` resolves regardless of
 /// where the bundle lives. The backend finds its own siblings there
 /// (`binaries::resolve_binary_dir`), so only what the shell itself
 /// runs is looked up here.
 fn resolve_bundled(app: &AppHandle, name: &str, env: &str) -> Option<PathBuf> {
-    if let Ok(p) = std::env::var(env) {
+    if let Some(p) = std::env::var_os(env).filter(|_| cfg!(debug_assertions)) {
         let p = PathBuf::from(p);
         if p.is_file() {
             return Some(p);
@@ -1379,8 +1429,9 @@ fn show_link(app: &AppHandle, link: &deep_link::Link) {
     }
 }
 
-/// Open `folder`, a library double-clicked in Finder. One library is open
-/// at a time, so closing another asks first.
+/// Open `folder`, a library double-clicked in Finder or named to `open`
+/// by another program. One library is open at a time, so closing another
+/// asks first, and so does a library the screen does not list.
 fn open_folder(app: &AppHandle, folder: PathBuf) {
     let open = app
         .state::<DataRoot>()
@@ -1394,10 +1445,10 @@ fn open_folder(app: &AppHandle, folder: PathBuf) {
                 let _ = window.set_focus();
             }
         }
-        launcher::Opening::Open if open.is_some() => ask_to_open(app, folder, open, None),
-        launcher::Opening::Open => {
+        launcher::Opening::Open if open.is_none() && opens_unasked(app, &folder) => {
             tauri::async_runtime::spawn(boot(app.clone(), folder, false, None));
         }
+        launcher::Opening::Open => ask_to_open(app, folder, open, None),
         launcher::Opening::NotAFolder => tell(
             app,
             "Datalib cannot open that",
@@ -1419,13 +1470,20 @@ fn ask_to_open(
         .as_ref()
         .map(|_| format!("The link is from the library “{name}”. "))
         .unwrap_or_default();
-    let message = match &open {
-        Some(open) => format!(
-            "{from}Opening it closes “{}”, whose syncing stops until you open it again.",
-            launcher::display_name(open)
-        ),
-        None => from.trim_end().to_string(),
+    let closes = open
+        .as_deref()
+        .map(|open| {
+            format!(
+                "Opening it closes “{}”, whose syncing stops until you open it again. ",
+                launcher::display_name(open)
+            )
+        })
+        .unwrap_or_default();
+    let caution = match opens_unasked(app, &root) {
+        true => String::new(),
+        false => caution(app, &root),
     };
+    let message = format!("{from}{closes}{caution}").trim_end().to_string();
     let app = app.clone();
     app.dialog()
         .message(message)
@@ -1449,6 +1507,37 @@ fn ask_to_open(
             }
             tauri::async_runtime::spawn(boot(app, root, false, link));
         });
+}
+
+/// Whether `folder` may open without a question
+/// (`launcher::opens_unasked`).
+fn opens_unasked(app: &AppHandle, folder: &Path) -> bool {
+    let home = home_dir(app).unwrap_or_default();
+    let protected = protected_container()
+        .filter(|c| c.is_dir())
+        .map(|c| protected::libraries_dir(&c));
+    launcher::opens_unasked(
+        folder,
+        &launcher::recents_file(&home),
+        &libraries_dirs(app),
+        protected.as_deref(),
+    )
+}
+
+/// What the dialog says about a library that does not open unasked.
+fn caution(app: &AppHandle, root: &Path) -> String {
+    let home = home_dir(app).unwrap_or_default();
+    let reads_protected = match protected_container() {
+        Some(c) if c.is_dir() && !protected::is_protected(root, &c) => {
+            " Whatever it runs can read your protected libraries."
+        }
+        _ => "",
+    };
+    format!(
+        "It is at {}. A library runs the programs its settings name, so open it only if \
+         you made it or trust whoever did.{reads_protected}",
+        launcher::tilde(root, &home)
+    )
 }
 
 /// Where `link` opens at the server `launch` started.
@@ -1636,8 +1725,8 @@ fn app_origin(app: &AppHandle) -> Option<Url> {
 fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Result<String> {
     let http_bin = resolve_bundled(app, "datalib-http", "DATALIB_HTTP_BIN").ok_or_else(|| {
         anyhow::anyhow!(
-            "datalib-http binary not found (no bundled copy and \
-             $DATALIB_HTTP_BIN not set)"
+            "datalib-http binary not found (no bundled copy, and \
+             only a debug build reads $DATALIB_HTTP_BIN)"
         )
     })?;
 
@@ -1646,9 +1735,22 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
     }
     let root = launcher::server_root(&library);
     backend_output::remove_left_behind(&std::env::temp_dir());
-    let protected_env = protected_server_env(app, &root, &library)?;
+    let protected_env = protected_server_env(&root, &library)?;
 
-    let mut child = Command::new(&http_bin)
+    let mut server = Command::new(&http_bin);
+    if has_protected_folder() {
+        let home = account_home()
+            .ok_or_else(|| anyhow::anyhow!("the account database names no home directory"))?;
+        server
+            .env_clear()
+            .envs(
+                std::env::vars_os()
+                    .filter(|(name, _)| name.to_str().is_some_and(protected::server_inherits)),
+            )
+            .env("PATH", protected::SYSTEM_PATH)
+            .env("HOME", home);
+    }
+    let mut child = server
         .arg(&root)
         .arg("--no-open")
         .arg("--url-stdout")
@@ -1677,11 +1779,10 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
 /// What keeps a protected library's sign-ins and temp files in its folder;
 /// nothing for any other library, which uses latchkey's and the OS's defaults.
 fn protected_server_env(
-    app: &AppHandle,
     root: &Path,
     library: &Path,
 ) -> anyhow::Result<Vec<(&'static str, std::ffi::OsString)>> {
-    let Some(container) = protected_container(app) else {
+    let Some(container) = protected_container() else {
         return Ok(Vec::new());
     };
     if !protected::is_protected(root, &container) {
