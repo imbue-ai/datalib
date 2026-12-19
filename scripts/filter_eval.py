@@ -119,6 +119,8 @@ import search_eval
 BIN = "bazel-bin/datalib/backend/bin"
 GRID_INDEX = "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite"
 RENDER_STORE = "render_markdown/indexed_markdown.doltlite_db"
+# Shares the files' blocks where the disk can, so a copy costs no space.
+COPY = ["cp", "-cR"] if sys.platform == "darwin" else ["cp", "-R", "--reflink=auto"]
 CONTACTS = "datalib_curated/datalib_contacts/contacts.doltlite_db"
 ANNOTATIONS = "datalib_curated/datalib_annotations/annotations.doltlite_db"
 PAGE = 20_000
@@ -1770,20 +1772,20 @@ def clone(args: argparse.Namespace) -> None:
     for path in ["config.toml", Path(GRID_INDEX).parent, "datalib_curated", *stores]:
         if (source / path).exists():
             (to / path).parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["cp", "-cR", source / path, to / path], check=True)
+            subprocess.run([*COPY, source / path, to / path], check=True)
     (to / "system").mkdir()
     if (to / CONTACTS).exists():
         accepted = subprocess.run(
             [
                 *[bins(args) / "datalib-doltlite", to / CONTACTS],
                 (
-                    "UPDATE handles SET reviewed_at_utc = linked_at_utc "
+                    "UPDATE handles SET reviewed_at_utc = decided_at_utc "
                     "WHERE decided_how = 'agent' AND reviewed_at_utc IS NULL; SELECT changes(); "
                     "SELECT dolt_commit('-Am', 'filter_eval: every suggested handle accepted');"
                 ),
             ],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
             text=True,
         ).stdout.split()
         print(f"accepted {accepted[0]} suggested handles, in the copy")
