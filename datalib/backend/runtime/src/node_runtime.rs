@@ -51,6 +51,11 @@ pub const LATCHKEY_VERSION: &str = "3.33.0";
 /// `third-party/modal/runtime/package.json`.
 pub const MODAL_SDK_VERSION: &str = "0.12.0";
 
+/// The image builder version the Modal driver asks for, one the pinned SDK
+/// supports. Left to the workspace's default, an older workspace's 2023.12
+/// is refused by SDK 0.12.0 before any Sandbox starts. Raise it with the SDK.
+pub const MODAL_IMAGE_BUILDER_VERSION: &str = "2025.06";
+
 /// The SDK's ES module entry inside `runtime/modal/<version>/`.
 pub const MODAL_SDK_ENTRY_REL: &str = "node_modules/modal/dist/index.js";
 

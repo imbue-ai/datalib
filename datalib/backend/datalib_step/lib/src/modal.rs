@@ -463,6 +463,10 @@ impl Driver {
             .env(
                 OPTIONS_ENV,
                 serde_json::to_string(&self.options).context("driver options")?,
+            )
+            .env(
+                BUILDER_VERSION_ENV,
+                datalib_runtime::node_runtime::MODAL_IMAGE_BUILDER_VERSION,
             );
         datalib_env::inherit_only(&mut cmd, datalib_env::Child::Modal, &[]);
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
@@ -478,6 +482,9 @@ impl Driver {
 /// How the step tells the driver where the SDK is and what to do.
 const SDK_ENTRY_ENV: &str = "DATALIB_MODAL_SDK_ENTRY";
 const OPTIONS_ENV: &str = "DATALIB_MODAL_OPTIONS";
+/// Modal's own variable, which wins over the profile's
+/// `image_builder_version` and the workspace's default.
+const BUILDER_VERSION_ENV: &str = "MODAL_IMAGE_BUILDER_VERSION";
 
 /// A line of the driver's stdout.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -732,6 +739,31 @@ mod tests {
                 assert!(err.contains(what.param()), "{bad}: {err}");
             }
         }
+    }
+
+    // An older workspace's default builder version is refused by the SDK
+    // before any Sandbox starts.
+    #[test]
+    fn the_driver_asks_for_the_builder_version_the_sdk_supports() {
+        let driver = Driver {
+            node: PathBuf::from("node"),
+            sdk_entry: PathBuf::from("index.js"),
+            options: Options::for_this_build(What::Chunks),
+            env: Vec::new(),
+        };
+        let cmd = driver.command().unwrap();
+        let set: Vec<_> = cmd
+            .as_std()
+            .get_envs()
+            .filter(|(k, _)| *k == BUILDER_VERSION_ENV)
+            .map(|(_, v)| v.map(|v| v.to_owned()))
+            .collect();
+        assert_eq!(
+            set,
+            [Some(std::ffi::OsString::from(
+                datalib_runtime::node_runtime::MODAL_IMAGE_BUILDER_VERSION
+            ))]
+        );
     }
 
     #[test]

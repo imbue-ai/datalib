@@ -228,6 +228,13 @@ the SDK where it does is in its comments.
   sign-in is `~/.modal.toml`. Naming the token's variables in
   `DATALIB_CHILD_ENV` would get them to the step, and to every other
   child of the sync too: custom and package steps, applets and latchkey.
+- **The driver asks for image builder version 2025.06**
+  (`MODAL_IMAGE_BUILDER_VERSION` on its process, pinned as
+  `node_runtime::MODAL_IMAGE_BUILDER_VERSION` beside the SDK's version),
+  over the profile's `image_builder_version` and the workspace's
+  default. The SDK refuses an older workspace's 2023.12 when it looks up
+  the image, before any Sandbox starts, so a run left to that default
+  fails on every slice.
 - **`DATALIB_MODAL_IMAGE`, `DATALIB_MODAL_GPU` and
   `DATALIB_MODAL_SANDBOXES`** change the image, the GPU and how many
   Sandboxes run at once, for measuring; the last wins over the
