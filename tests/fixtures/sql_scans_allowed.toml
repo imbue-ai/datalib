@@ -23,16 +23,12 @@ like = "(DELETE FROM|INSERT INTO|REPLACE INTO|SELECT .* FROM) 'main'\\.'\\w+_(da
 why = "SQLite's FTS5 keeping a full-text index's shadow tables, inside our write to the index."
 
 [[unnamed]]
-like = "SELECT sql FROM main\\.sqlite_master WHERE type='table' AND name='\\w+'"
+like = "SELECT sql FROM main\\.sqlite_master WHERE type='table' AND name='\\w+' COLLATE NOCASE"
 why = "Doltlite reading one table's schema from the catalog."
 
 [[unnamed]]
-like = "SELECT name, rootpage, sql FROM \"main\"\\.sqlite_master WHERE type IN \\('table','index'\\) AND sql IS NOT NULL AND rootpage>0"
-why = "Doltlite reading the catalog as it opens a store."
-
-[[unnamed]]
-like = "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'dolt_%' LIMIT 1"
-why = "Doltlite asking whether a store holds any table of ours."
+like = "SELECT 1 FROM main\\.sqlite_master WHERE type IN \\('table','view','trigger'\\) AND substr\\(lower\\(name\\),1,7\\)!='sqlite_' LIMIT 1"
+why = "Doltlite asking whether a store with no commit yet holds any table, view or trigger."
 
 [[unnamed]]
 like = "SELECT pattern, ignored=1 FROM main\\.dolt_ignore"
