@@ -1319,15 +1319,25 @@ mod drafts {
     }
 
     #[tokio::test]
-    async fn a_squash_merge_is_one_commit_with_one_parent() {
+    async fn a_squash_merge_stages_and_the_commit_after_it_has_one_parent() {
         let (s, _) = store_with_draft().await;
         both_edit_riker(&s, "note", "first officer").await;
         let mut m = s.rw().await;
+        err_contains(
+            exec(&mut m, "SELECT dolt_merge('--squash', '--commit', 'draft')").await,
+            "cannot be used together",
+        );
         let main_before = head(&mut m).await;
-        let squashed = text(&mut m, "SELECT dolt_merge('--squash', 'draft')")
-            .await
-            .expect("a squash returns its commit");
-        assert_eq!(head(&mut m).await, squashed, "committed, not staged");
+        assert_eq!(
+            int(&mut m, "SELECT dolt_merge('--squash', 'draft')").await,
+            0
+        );
+        assert_eq!(head(&mut m).await, main_before, "staged, not committed");
+        assert_eq!(
+            texts(&mut m, "SELECT table_name FROM dolt_status WHERE staged").await,
+            ["p"]
+        );
+        commit(&mut m, "save").await;
         assert_eq!(parents_of_head(&mut m).await, 1);
         assert_eq!(
             text(
@@ -1344,22 +1354,21 @@ mod drafts {
                 "SELECT message FROM dolt_log() WHERE message NOT LIKE 'Initialize data repository%'"
             )
             .await,
-            [
-                "Merge branch 'draft' into main",
-                "base",
-                "edit on main"
-            ],
+            ["base", "edit on main", "save"],
             "the draft's own commits are not on main"
         );
     }
 
     #[tokio::test]
     async fn a_merge_commit_and_a_squash_both_revert() {
-        for how in ["'draft'", "'--squash', 'draft'"] {
+        for (how, staged) in [("'draft'", false), ("'--squash', 'draft'", true)] {
             let (s, _) = store_with_draft().await;
             both_edit_riker(&s, "note", "first officer").await;
             let mut m = s.rw().await;
             ok(&mut m, &format!("SELECT dolt_merge({how})")).await;
+            if staged {
+                commit(&mut m, "save").await;
+            }
             let save = head(&mut m).await;
             ok(&mut m, &format!("SELECT dolt_revert('{save}')")).await;
             let row: (String, String) = test_sql!("SELECT name, note FROM p WHERE id = 'r'")
