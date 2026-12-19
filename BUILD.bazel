@@ -169,7 +169,7 @@ py_test(
 
 # The eval itself, over the TNG library and the shipped applet: a set of
 # filters written for it, repeated ones, holes and filings among them, and
-# some drawn at random from a fixed seed.
+# some drawn at random from a fixed seed. It also clones the library.
 py_test(
     name = "filter_eval_tng_test",
     size = "medium",
