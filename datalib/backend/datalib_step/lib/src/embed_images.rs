@@ -40,6 +40,7 @@ use datalib_step_protocol::{Covered, Problem};
 use futures::future::BoxFuture;
 use futures::{StreamExt, TryStreamExt};
 use sqlx::Row;
+use tokio::io::{AsyncBufReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::events::{Emitter, OutputClaim};
 use crate::modal::{self, Route, What};
@@ -156,6 +157,8 @@ struct Kept {
 #[derive(Debug, Default)]
 pub struct Done {
     pub pictures: usize,
+    /// Read from its file or blob store, each at most once a run.
+    pub read: usize,
     /// Read and handed the model.
     pub embedded: usize,
     /// Read, and its vector was already held.
@@ -299,35 +302,52 @@ async fn embed_into<E: EmbedImage>(
         return Ok(done);
     }
     progress.set_length(Some(plan.owed.len() as u64));
+    let owed = plan.owed;
+    let mut model_once = Model::new(open);
     // No fewer than it owes: icons and pictures held under another node
     // are among them until they are read.
-    let mut owed = plan.owed;
     if let Some(on_modal) =
         on_modal.filter(|m| modal::route(Some(m.threshold), owed.len()) == Route::Modal)
     {
-        let surveyed = survey(cache, blobs, group, &model, owed, &mut done, progress, stop).await?;
-        if stop.requested() || surveyed.is_empty() {
-            return Ok(done);
+        let mut run = Owing::default();
+        let mut batches = owed.chunks(BATCH);
+        let threshold = usize::try_from(on_modal.threshold).unwrap_or(usize::MAX);
+        progress.set_message("reading pictures");
+        while run.held.count < threshold {
+            let Some(batch) = batches.next() else { break };
+            if stop.requested() {
+                return Ok(done);
+            }
+            let sorted =
+                read_sorted(cache, blobs, group, &model, batch, &mut done, progress).await?;
+            let new = owe(&mut run.waiting, &mut run.known, sorted);
+            run.held.push(as_lines(new).await?).await?;
         }
-        if modal::route(Some(on_modal.threshold), surveyed.len()) == Route::Modal {
-            progress.set_message("embedding pictures on Modal");
-            embed_on_modal(
-                cache, blobs, group, &model, &surveyed, on_modal, &mut done, progress, stop,
+        if run.held.count < threshold {
+            embed_held_here(
+                cache,
+                group,
+                &model,
+                run,
+                &mut model_once,
+                &mut done,
+                progress,
             )
             .await?;
-            return Ok(done);
+        } else {
+            let rest = batches;
+            send_to_modal(
+                cache, blobs, group, &model, run, rest, on_modal, &mut done, progress, stop,
+            )
+            .await?;
         }
-        owed = surveyed.into_iter().flat_map(|o| o.pictures).collect();
+        return Ok(done);
     }
-    let mut model_once = Model::new(open);
     for batch in owed.chunks(BATCH) {
         if stop.requested() {
             break;
         }
-        let read = read_batch(blobs, batch).await?;
-        let hashes: Vec<String> = read.iter().filter_map(|(_, r)| r.hash()).collect();
-        let missing: HashSet<String> = cache.missing(&model, &hashes).await?.into_iter().collect();
-        let sorted = sort_batch(read, &missing);
+        let sorted = read_sorted(cache, blobs, group, &model, batch, &mut done, progress).await?;
         let mut made: HashMap<String, Vec<f32>> = HashMap::new();
         for pixels in sorted.to_embed {
             let started = Instant::now();
@@ -335,138 +355,241 @@ async fn embed_into<E: EmbedImage>(
             done.embed_time += started.elapsed();
             made.insert(pixels.hash, vector);
         }
-        cache.file_images(&model, group, &sorted.filed).await?;
         let tally = keep_made(cache, group, &model, &sorted.awaiting, made).await?;
-        done.add(&sorted.tally);
         done.add(&tally);
-        progress.inc(batch.len() as u64);
+        progress.inc(sorted.awaiting.len() as u64);
     }
     Ok(done)
 }
 
-/// A picture the cache holds no vector for, as a survey read it.
-#[derive(Debug)]
-struct Owed<'a> {
-    hash: String,
-    /// Every listed picture with these pixels.
-    pictures: Vec<(&'a Listed, Picture)>,
-}
-
-/// Reads every picture of `owed` to learn which need embedding, and files
-/// the rest. The pixels are let go again: what a run owes may be more than
-/// memory holds.
+/// `batch` read, each picture once, and sorted by what it needs; what needs
+/// nothing more is filed, counted and its progress told.
 #[allow(clippy::too_many_arguments)]
-async fn survey<'a>(
+async fn read_sorted<'a>(
     cache: &InferenceCache,
     blobs: &mut BlobStores,
     group: &str,
     model: &str,
-    owed: Vec<(&'a Listed, Picture)>,
+    batch: &'a [(&'a Listed, Picture)],
     done: &mut Done,
     progress: &Progress,
-    stop: &StopFlag,
-) -> Result<Vec<Owed<'a>>> {
-    progress.set_message("reading pictures");
-    let mut out: Vec<Owed<'a>> = Vec::new();
-    let mut at: HashMap<String, usize> = HashMap::new();
-    let mut owed = owed.into_iter();
-    loop {
-        let batch: Vec<(&Listed, Picture)> = owed.by_ref().take(BATCH).collect();
-        if batch.is_empty() || stop.requested() {
-            return Ok(out);
+) -> Result<Sorted<'a>> {
+    let read = read_batch(blobs, batch).await?;
+    done.read += read.len();
+    let hashes: Vec<String> = read.iter().filter_map(|(_, r)| r.hash()).collect();
+    let missing: HashSet<String> = cache.missing(model, &hashes).await?.into_iter().collect();
+    let sorted = sort_batch(read, &missing);
+    cache.file_images(model, group, &sorted.filed).await?;
+    done.add(&sorted.tally);
+    progress.inc((batch.len() - sorted.awaiting.len()) as u64);
+    Ok(sorted)
+}
+
+/// The pictures a run owes the model, as it reads them.
+#[derive(Default)]
+struct Owing<'a> {
+    held: Held,
+    /// Every listed picture waiting for the vector of its hash.
+    waiting: HashMap<String, Vec<(&'a Listed, String)>>,
+    /// Every hash held or sent this run.
+    known: HashSet<String>,
+}
+
+/// Pictures read but not yet sent or embedded, each as the line a Sandbox
+/// is sent ([`crate::embed_pictures::request_line`]), in a file deleted
+/// when it closes: a photo's line is about a megabyte, and a threshold may
+/// be thousands.
+#[derive(Default)]
+struct Held {
+    file: Option<tokio::fs::File>,
+    count: usize,
+}
+
+impl Held {
+    async fn push(&mut self, lines: Vec<String>) -> Result<()> {
+        if self.file.is_none() {
+            let file = tempfile::tempfile().context("make a file to hold pictures in")?;
+            self.file = Some(tokio::fs::File::from_std(file));
         }
-        let read = read_batch(blobs, &batch).await?;
-        let hashes: Vec<String> = read.iter().filter_map(|(_, r)| r.hash()).collect();
-        let missing: HashSet<String> = cache.missing(model, &hashes).await?.into_iter().collect();
-        for ((item, picture), (_, read)) in batch.into_iter().zip(&read) {
-            let Read::Pixels(p) = read else { continue };
-            if !missing.contains(&p.hash) {
-                continue;
-            }
-            let i = *at.entry(p.hash.clone()).or_insert_with(|| {
-                out.push(Owed {
-                    hash: p.hash.clone(),
-                    pictures: Vec::new(),
-                });
-                out.len() - 1
-            });
-            out[i].pictures.push((item, picture));
+        let file = self.file.as_mut().context("the held pictures' file")?;
+        for line in &lines {
+            file.write_all(line.as_bytes())
+                .await
+                .context("hold a picture")?;
         }
-        let settled = read.len();
-        let sorted = sort_batch(read, &missing);
-        cache.file_images(model, group, &sorted.filed).await?;
-        done.add(&sorted.tally);
-        progress.inc((settled - sorted.awaiting.len()) as u64);
+        self.count += lines.len();
+        Ok(())
+    }
+
+    /// Each line held, in the order it was held.
+    async fn lines(
+        self,
+    ) -> Result<Option<tokio::io::Lines<tokio::io::BufReader<tokio::fs::File>>>> {
+        let Some(mut file) = self.file else {
+            return Ok(None);
+        };
+        file.flush().await.context("hold a picture")?;
+        file.seek(std::io::SeekFrom::Start(0))
+            .await
+            .context("read the held pictures")?;
+        Ok(Some(tokio::io::BufReader::new(file).lines()))
     }
 }
 
-/// Every picture of `owed` sent to Modal (`crate::modal_run`): pixels out as
-/// they are read again, vectors into the cache and filings beside them as
-/// each slice returns.
+/// Takes in what `sorted` owes: each listed picture waits for its hash,
+/// and each hash not seen before this run is returned, to be held or sent.
+/// A picture whose hash was sent and has come back is left unfiled, for
+/// the next run to find held.
+fn owe<'a>(
+    waiting: &mut HashMap<String, Vec<(&'a Listed, String)>>,
+    known: &mut HashSet<String>,
+    sorted: Sorted<'a>,
+) -> Vec<Pixels> {
+    for (item, render, hash) in sorted.awaiting {
+        if known.contains(&hash) && !waiting.contains_key(&hash) {
+            continue;
+        }
+        waiting.entry(hash).or_default().push((item, render));
+    }
+    sorted
+        .to_embed
+        .into_iter()
+        .filter(|p| known.insert(p.hash.clone()))
+        .collect()
+}
+
+/// Each picture as the line a Sandbox is sent.
+async fn as_lines(pictures: Vec<Pixels>) -> Result<Vec<String>> {
+    several_at_once(pictures, |p| {
+        crate::embed_pictures::request_line(&p.hash, &p.picture)
+    })
+    .await?
+    .into_iter()
+    .collect()
+}
+
+/// Fewer than the threshold were owed after all: each held picture is
+/// embedded here, from the pixels it was held as.
+async fn embed_held_here<E: EmbedImage, F: FnOnce() -> Result<E> + Send + 'static>(
+    cache: &InferenceCache,
+    group: &str,
+    model: &str,
+    run: Owing<'_>,
+    model_once: &mut Model<E, F>,
+    done: &mut Done,
+    progress: &Progress,
+) -> Result<()> {
+    let mut made: HashMap<String, Vec<f32>> = HashMap::new();
+    let mut held = run.held.lines().await?;
+    while let Some(line) = next_held(&mut held).await? {
+        let (hash, picture) = crate::embed_pictures::read_line(&line)?;
+        let started = Instant::now();
+        made.insert(hash, model_once.embed(picture).await?);
+        done.embed_time += started.elapsed();
+    }
+    let awaiting = waiting_items(run.waiting);
+    let tally = keep_made(cache, group, model, &awaiting, made).await?;
+    done.add(&tally);
+    progress.inc(awaiting.len() as u64);
+    Ok(())
+}
+
+async fn next_held(
+    held: &mut Option<tokio::io::Lines<tokio::io::BufReader<tokio::fs::File>>>,
+) -> Result<Option<String>> {
+    match held {
+        Some(lines) => lines.next_line().await.context("read the held pictures"),
+        None => Ok(None),
+    }
+}
+
+fn waiting_items<'a>(
+    waiting: impl IntoIterator<Item = (String, Vec<(&'a Listed, String)>)>,
+) -> Vec<(&'a Listed, String, String)> {
+    waiting
+        .into_iter()
+        .flat_map(|(hash, items)| {
+            items
+                .into_iter()
+                .map(move |(item, render)| (item, render, hash.clone()))
+        })
+        .collect()
+}
+
+/// `run`'s held pictures, then every one `rest` owes as it is read, sent to
+/// Modal (`crate::modal_run`); vectors into the cache and filings beside
+/// them as each slice returns.
 #[allow(clippy::too_many_arguments)]
-async fn embed_on_modal(
+async fn send_to_modal<'a>(
     cache: &InferenceCache,
     blobs: &mut BlobStores,
     group: &str,
     model: &str,
-    owed: &[Owed<'_>],
+    run: Owing<'a>,
+    rest: std::slice::Chunks<'a, (&'a Listed, Picture)>,
     on_modal: Modal,
     done: &mut Done,
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<()> {
     let work = modal::EXPECTED_PICTURE_WORK;
+    let Owing {
+        held,
+        waiting,
+        mut known,
+    } = run;
+    // At most: icons and pictures already held are among the rest until
+    // they are read.
+    let owed = held.count + rest.clone().map(<[_]>::len).sum::<usize>();
     let job = Job {
         what: What::Pictures,
         group,
-        owed: owed.len(),
-        expected: work.saturating_mul(u32::try_from(owed.len()).unwrap_or(u32::MAX)),
+        owed,
+        expected: work.saturating_mul(u32::try_from(owed).unwrap_or(u32::MAX)),
         model: model.to_string(),
         on_modal,
         progress,
         stop,
     };
+    progress.set_message("embedding pictures on Modal");
+    let waiting = std::sync::Mutex::new(waiting);
+    let waiting = &waiting;
     let feed = |mut feeder: modal_run::Feeder| async move {
-        let mut changed = 0;
-        for batch in owed.chunks(BATCH) {
+        let mut held = held.lines().await?;
+        while let Some(mut line) = next_held(&mut held).await? {
+            line.push('\n');
+            let bytes = line.len();
+            feeder.send(line, bytes, work).await?;
+        }
+        let mut read = Done::default();
+        for batch in rest {
             if stop.requested() {
                 break;
             }
-            let firsts: Vec<(&str, &Picture)> = batch
-                .iter()
-                .filter_map(|o| Some((o.hash.as_str(), &o.pictures.first()?.1)))
-                .collect();
-            let mut send = Vec::with_capacity(firsts.len());
-            for (hash, read) in read_batch(blobs, &firsts).await? {
-                match read {
-                    Read::Pixels(p) if p.hash == hash => send.push(p),
-                    // Drawn again, or gone, since the survey read it.
-                    _ => changed += 1,
-                }
-            }
-            let lines = several_at_once(send, |p| {
-                crate::embed_pictures::request_line(&p.hash, &p.picture)
-            });
-            for line in lines.await? {
-                let line = line?;
+            let sorted =
+                read_sorted(cache, blobs, group, model, batch, &mut read, progress).await?;
+            let new = owe(
+                &mut waiting.lock().expect("the waiting map"),
+                &mut known,
+                sorted,
+            );
+            for line in as_lines(new).await? {
                 let bytes = line.len();
                 feeder.send(line, bytes, work).await?;
             }
         }
-        Ok((feeder, changed))
+        Ok((feeder, read))
     };
-    let awaiting: HashMap<&str, &Owed> = owed.iter().map(|o| (o.hash.as_str(), o)).collect();
-    let awaiting = &awaiting;
     let keep = |answers: Vec<modal_run::Answer>| async move {
-        let items: Vec<(&Listed, String, String)> = answers
-            .iter()
-            .filter_map(|a| awaiting.get(a.hash.as_str()))
-            .flat_map(|o| {
-                o.pictures
+        let items = {
+            let mut waiting = waiting.lock().expect("the waiting map");
+            waiting_items(
+                answers
                     .iter()
-                    .map(|(item, picture)| (*item, picture.words(), o.hash.clone()))
-            })
-            .collect();
+                    .filter_map(|a| Some((a.hash.clone(), waiting.remove(&a.hash)?)))
+                    .collect::<Vec<_>>(),
+            )
+        };
         let made = answers.into_iter().map(|a| (a.hash, a.vector)).collect();
         let tally = keep_made(cache, group, model, &items, made).await?;
         progress.inc(items.len() as u64);
@@ -476,14 +599,14 @@ async fn embed_on_modal(
     for tally in &ran.kept {
         done.add(tally);
     }
-    done.embed_time += ran.took;
-    if let Some(changed @ 1..) = ran.fed {
-        tracing::warn!(
-            group,
-            changed,
-            "pictures that changed while the run read them are left for the next run"
-        );
+    if let Some(read) = &ran.fed {
+        done.read += read.read;
+        done.embedded += read.embedded;
+        done.already_held += read.already_held;
+        done.not_embedded += read.not_embedded;
+        done.too_small += read.too_small;
     }
+    done.embed_time += ran.took;
     Ok(())
 }
 
@@ -764,17 +887,43 @@ fn decoded(found: OnHand) -> Read {
     }
 }
 
-/// Each of `batch` read and decoded, in order.
+/// Each of `batch` read and decoded, in order, [`DECODED_AT_ONCE`] at a
+/// time. A blob store is read here, one picture after another on its one
+/// connection; a picture its app drew, or an original drawn here, is read
+/// and decoded in one job, since drawing an original is most of the work.
 async fn read_batch<T: Copy>(
     blobs: &mut BlobStores,
     batch: &[(T, impl std::borrow::Borrow<Picture>)],
 ) -> Result<Vec<(T, Read)>> {
-    let mut found = Vec::with_capacity(batch.len());
+    let mut jobs: Vec<BoxFuture<'_, Result<Read>>> = Vec::with_capacity(batch.len());
     for (_, picture) in batch {
-        found.push(picture.borrow().find(blobs).await?);
+        let picture: &Picture = picture.borrow();
+        jobs.push(match picture {
+            Picture::Blob(kept) => {
+                let found = blob_found(picture.words(), kept, blobs.bytes(kept).await?);
+                Box::pin(decoded_off_thread(found))
+            }
+            Picture::Drawn(drawn) => Box::pin(async move {
+                let bytes = drawn.bytes(PREVIEW_LONG_EDGE).await;
+                decoded_off_thread(drawn_found(picture.words(), drawn, bytes)).await
+            }),
+            Picture::Missing(why) => Box::pin(decoded_off_thread(OnHand::Not(Read::Unread {
+                why: why.clone(),
+                render: NO_PICTURE.into(),
+            }))),
+        });
     }
-    let read = several_at_once(found, decoded).await?;
+    let read: Vec<Read> = futures::stream::iter(jobs)
+        .buffered(DECODED_AT_ONCE)
+        .try_collect()
+        .await?;
     Ok(batch.iter().map(|(of, _)| *of).zip(read).collect())
+}
+
+async fn decoded_off_thread(found: OnHand) -> Result<Read> {
+    tokio::task::spawn_blocking(move || decoded(found))
+        .await
+        .context("reading a picture panicked")
 }
 
 /// `f` of each of `items`, in order, [`DECODED_AT_ONCE`] at a time, off the
@@ -887,19 +1036,6 @@ impl Picture {
             Picture::Blob(kept) => format!("blob:{}", kept.blake3),
             Picture::Missing(_) => NO_PICTURE.to_string(),
         }
-    }
-
-    async fn find(&self, blobs: &mut BlobStores) -> Result<OnHand> {
-        Ok(match self {
-            Picture::Drawn(drawn) => {
-                drawn_found(self.words(), drawn, drawn.bytes(PREVIEW_LONG_EDGE).await)
-            }
-            Picture::Blob(kept) => blob_found(self.words(), kept, blobs.bytes(kept).await?),
-            Picture::Missing(why) => OnHand::Not(Read::Unread {
-                why: why.clone(),
-                render: NO_PICTURE.into(),
-            }),
-        })
     }
 }
 
