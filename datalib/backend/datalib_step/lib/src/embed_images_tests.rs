@@ -1199,6 +1199,10 @@ async fn a_run_on_modal_files_what_a_run_here_files() {
     assert!(model.taken().is_empty(), "nothing was embedded here");
     assert_eq!(counts(&done), counts(&local));
     assert_eq!(counts(&done), [5, 2, 1, 1, 1]);
+    assert_eq!(
+        done.read, 5,
+        "each picture read once, none again to send it"
+    );
     assert_eq!(filed(there.path()).await, filed(here.path()).await);
     let hashes = [(0, 6), (1, 1)].map(|(i, turn)| shown(&pictures[i], turn).hash());
     for hash in &hashes {
@@ -1251,6 +1255,10 @@ async fn the_threshold_counts_what_is_owed_not_what_is_read() {
         .await
         .unwrap();
     assert_eq!(counts(&done), [5, 2, 0, 0, 3]);
+    assert_eq!(
+        done.read, 5,
+        "each picture read once, none again to embed it here"
+    );
     assert_eq!(model.taken().len(), 2);
     assert!(modal.sandboxes().is_empty());
 }

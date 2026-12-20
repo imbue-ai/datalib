@@ -44,6 +44,20 @@ pub(crate) fn request_line(hash: &str, picture: &ModelPicture) -> Result<String>
     Ok(line)
 }
 
+/// The hash and the picture of a [`request_line`], refused unless its
+/// pixels have that hash.
+pub(crate) fn read_line(line: &str) -> Result<(String, ModelPicture)> {
+    let Line { hash, webp } =
+        serde_json::from_str(line).context("not a {\"hash\", \"webp\"} object")?;
+    let webp = BASE64_STANDARD
+        .decode(webp)
+        .context("its picture is not base64")?;
+    let picture = ModelPicture::from_webp(&webp, IMAGE_TOKENS)?;
+    let is = picture.hash();
+    ensure!(is == hash, "pixels of {is} sent as {hash}");
+    Ok((hash, picture))
+}
+
 /// Embeds every picture `input` holds and writes each vector to `out` as it
 /// is made; the count read. `open` runs only when the
 /// first picture arrives, so an empty input loads no model.
@@ -61,15 +75,7 @@ pub fn run<E: EmbedImage>(
             continue;
         }
         let n = i + 1;
-        let Line { hash, webp } = serde_json::from_str(&line)
-            .with_context(|| format!("line {n}: not a {{\"hash\", \"webp\"}} object"))?;
-        let webp = BASE64_STANDARD
-            .decode(webp)
-            .with_context(|| format!("line {n}: its picture is not base64"))?;
-        let picture =
-            ModelPicture::from_webp(&webp, IMAGE_TOKENS).with_context(|| format!("line {n}"))?;
-        let is = picture.hash();
-        ensure!(is == hash, "line {n}: pixels of {is} sent as {hash}");
+        let (hash, picture) = read_line(&line).with_context(|| format!("line {n}"))?;
         let e = match &mut loaded {
             Some(e) => e,
             None => {
