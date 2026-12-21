@@ -6,8 +6,10 @@ import { writeContactPage } from "./chipLinks";
 import { pageContact, recordHandles, sureNumbers } from "./person";
 import {
   addPeople,
+  ASK_INDEX_EVERY_MS,
   contactLook,
   drawChip,
+  movesPeople,
   nameOf,
   noteContactsApp,
   numbersOf,
@@ -21,7 +23,9 @@ import {
   type NormalizedContact,
 } from "./contacts";
 import { Resolver } from "./resolver";
+import { throttled } from "./throttled";
 import { pushToast } from "@/toasts";
+import { subscribeLive } from "@/live";
 
 /** A card, and the full numbers its numbers with no country code may be. */
 export type PageAnswer = { contact: NormalizedContact; fullNumbers: FullNumbers };
@@ -30,6 +34,7 @@ export type PageAnswer = { contact: NormalizedContact; fullNumbers: FullNumbers 
  *  contact's is absent. */
 export const contactPages = new Resolver<PageAnswer>(
   async (pages) => {
+    followLive();
     const [mine, answer] = await Promise.all([resolveHandles([]), peopleFor([], pages)]);
     noteContactsApp(mine !== null);
     const out = new Map(
@@ -44,6 +49,22 @@ export const contactPages = new Resolver<PageAnswer>(
   },
   (e) => pushToast(`Contacts: ${e.message}`),
 );
+
+let following = false;
+/** Asks again about every page drawn when a sync can have written a card
+ *  or a person edited one: a page with no card yet stays absent until then. */
+function followLive() {
+  if (following) return;
+  following = true;
+  const indexMoved = throttled(() => contactPages.revalidate(), ASK_INDEX_EVERY_MS);
+  subscribeLive({
+    root: (e) => {
+      if (e.kind === "index_changed") indexMoved();
+      if (movesPeople(e)) contactPages.revalidate();
+    },
+    resync: () => contactPages.revalidate(),
+  });
+}
 
 /** Whether an answer about some handles can have changed what a page's chip
  *  shows: they are the numbers on a card here. */

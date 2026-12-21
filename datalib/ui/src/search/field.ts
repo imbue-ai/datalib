@@ -189,7 +189,7 @@ function answerOf(chip: ChipRef): unknown {
       // What it draws also moves with the people it is named after or by,
       // and for a group or a step, with what `entities` says of it.
       const facts = nodes.lookup(chip.uri);
-      if (!facts) return undefined;
+      if (!facts) return nodes.isAbsent(chip.uri) ? "absent" : undefined;
       return JSON.stringify([nodeLook(chip.uri, facts), entities.get(chip.uri) ?? null]);
     }
   }

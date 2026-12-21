@@ -930,7 +930,7 @@ export function movesPeople(e: RootEvent): boolean {
 /// How often, at most, the index is asked again about everyone drawn. A
 /// sync commits to it every few seconds, and asking reads every row that
 /// names them.
-const ASK_INDEX_EVERY_MS = 30_000;
+export const ASK_INDEX_EVERY_MS = 30_000;
 
 /// Subscribed on the first question, for the life of the page, as
 /// `entities` does: an edit made elsewhere, or what a sync changed, is
