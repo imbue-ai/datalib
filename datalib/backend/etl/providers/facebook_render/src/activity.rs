@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::common::{
     attachment_entries, chat_item, data_values, label_value, media_attachment, profile, str_field,
-    strip_mentions, ts_ms, unread_attachment_keys, unread_keys,
+    strip_mentions, ts_ms, unread_attachment_keys, unread_keys, unread_labels,
 };
 use crate::processor::Owner;
 
@@ -207,15 +207,13 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
         url: Option<String>,
         target: Option<String>,
         title: Option<String>,
-        row_ids: Vec<String>,
+        problems: Vec<Problem>,
     }
     let inputs = Inputs::default();
-    let mut by_key: BTreeMap<(i64, String), Reaction> = BTreeMap::new();
+    let mut by_key: BTreeMap<(Option<i64>, String), Reaction> = BTreeMap::new();
     for (row_id, v) in reactions {
         inputs.read(REACTIONS_TABLE, row_id);
-        let Some(ms) = ts_ms(v, "timestamp") else {
-            continue;
-        };
+        let ms = ts_ms(v, "timestamp");
         let from_labels = label_value(v, "Reaction").and_then(|lv| str_field(lv, "value"));
         let from_data = data_values(v, "reaction")
             .next()
@@ -226,7 +224,7 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
             .unwrap_or_else(|| "reaction".to_string());
         let r = by_key.entry((ms, kind.clone())).or_default();
         r.kind = kind;
-        r.row_ids.push(row_id.clone());
+        r.problems.extend(reaction_unread(v));
         if let Some(url) = label_value(v, "URL").and_then(|lv| str_field(lv, "value")) {
             r.url.get_or_insert_with(|| url.to_string());
         }
@@ -250,11 +248,11 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
             // The URL rides on `source_url` alone: the message header
             // draws it as the `↗` link, so the body need not repeat it.
             let text = format!("{emoji} {what}");
-            let row_ids: Vec<&str> = r.row_ids.iter().map(String::as_str).collect();
-            let item_id = ids::reaction(&owner.source_id, &row_ids, Some(ms));
+            let item_id = ids::reaction(&owner.source_id, &r.kind, ms);
             NormalizedChatItem {
                 source_url: r.url.clone(),
-                ..chat_item(item_id, owner.author(), Some(ms), typed(&text), Vec::new())
+                problems: r.problems,
+                ..chat_item(item_id, owner.author(), ms, typed(&text), Vec::new())
             }
         })
         .collect();
@@ -272,6 +270,23 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
         inputs,
         owner,
     )]
+}
+
+/// What render does not read of a reaction record, in either shape.
+fn reaction_unread(v: &Value) -> Vec<Problem> {
+    let read = &["timestamp", "fbid", "label_values", "data", "title"];
+    let mut out = unread_keys(v, read, "");
+    out.extend(unread_labels(v, &["Reaction", "URL", "Name", "Owner"]));
+    let data = v.get("data").and_then(Value::as_array);
+    for (i, d) in data.into_iter().flatten().enumerate() {
+        let path = format!("/data/{i}");
+        out.extend(unread_keys(d, &["reaction"], &path));
+        if let Some(r) = d.get("reaction") {
+            let path = format!("{path}/reaction");
+            out.extend(unread_keys(r, &["reaction", "actor"], &path));
+        }
+    }
+    out
 }
 
 /// The target's name: a bare `Name` label, or one nested under an
@@ -423,6 +438,27 @@ mod tests {
             .inputs
             .iter()
             .any(|i| i.table == "media_blobs" && i.id == "c2#m/4.png"));
+    }
+
+    /// A reaction whose time moved to a key render does not read was left
+    /// out of the feed, and nothing said so.
+    #[test]
+    fn a_reaction_in_a_shape_render_does_not_read_is_shown_with_a_problem() {
+        let rows = vec![(
+            "r1".to_string(),
+            json!({"reacted_at": MARCH, "label_values": [
+                {"label": "Reaction", "value": "Love"},
+                {"label": "Mood", "value": "Content"},
+            ]}),
+        )];
+        let chats = build_reactions(&rows, &owner());
+        let [item] = chats[0].render_units[0].items.as_slice() else {
+            panic!("{:?}", chats[0].render_units)
+        };
+        let problems = format!("{:?}", item.problems);
+        assert_eq!(item.problems.len(), 2, "{problems}");
+        assert!(problems.contains("reacted_at"), "{problems}");
+        assert!(problems.contains("label_values:Mood"), "{problems}");
     }
 
     #[test]

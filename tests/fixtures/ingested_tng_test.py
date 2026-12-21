@@ -311,7 +311,7 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
         ),
     ],
     # Riker's message whose two photos carry a key render does not read (one
-    # problem, found twice); the tables no feed reads; his video chat; and the
+    # problem, found twice); the browser cookie no page shows; his video chat; and the
     # post in a group the account has left.
     "facebook": [
         (
@@ -323,10 +323,8 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
         (
             "00000000-0000-85bc-89b7-94cd8230867f|warning|deliberate_loss"
             "|unrendered_tables:all|00000000-0000-8995-aa3b-f611f03c5942"
-            "|3 rows in 3 tables are stored, but no page shows them and search "
-            "cannot find them: ads_information_story_views_in_past_7_days, "
-            "logged_information_search_your_search_history, "
-            "your_facebook_activity_posts_your_videos"
+            "|1 row in 1 table is stored, but no page shows it and search "
+            "cannot find it: security_and_login_information_device_login_cookies"
         ),
         (
             "00000000-0000-85cb-8186-ad3111e24690|warning|uncovered_type"
@@ -334,8 +332,8 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
             "|call_duration has a type Datalib does not read and was left empty: int"
         ),
         (
-            "00000000-0000-87a6-94c2-08a825693c12|warning|not_found"
-            "|00000000-0000-8f4d-b0a7-cfeb302ede83|0b754b28-2000-83b2-9916-69a95bb3c612"
+            "00000000-0000-8f5a-9355-d5b92e381ac1|warning|not_found"
+            "|00000000-0000-8564-b689-38aea5a850f0|0b754b28-2000-827c-82a8-0f6f7a861820"
             "|group is not there upstream: the post names a group the export's list "
             "of groups lacks, so it is in no group here"
         ),

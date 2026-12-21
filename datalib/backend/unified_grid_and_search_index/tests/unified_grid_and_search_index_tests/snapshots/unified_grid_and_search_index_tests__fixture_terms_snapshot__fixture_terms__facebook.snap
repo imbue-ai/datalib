@@ -6,46 +6,98 @@ expression: source.render()
   title: Ten Forward Regulars
 00000000-0000-826c-9a9b-43f4c21839e6  Facebook Inbox
   title: Messenger · end-to-end encrypted
+00000000-0000-827c-a720-741752febe32  Facebook Export Folder
+  title: Security and login information
 00000000-0000-8375-9912-22ff7bb2363e  Facebook Group
   title: Starfleet Academy Alumni
+00000000-0000-8404-8e79-1b8efe7f2270  Facebook Export Folder
+  title: Logged information
 00000000-0000-848f-b236-937c94be725c  Facebook Inbox
   title: Messenger
+00000000-0000-854d-bf93-19bf0f7ea1c9  Facebook Export Folder
+  title: Your Facebook activity
 00000000-0000-85a3-9915-c5e6beb8d809  Facebook Inbox
   title: Messenger · requests
 00000000-0000-86b5-9d3e-56afa01077ec  Step
   title: facebook/ingest
+00000000-0000-8726-bc68-df29bea7323d  Facebook Export Folder
+  title: Connections
 00000000-0000-8838-b699-727ad66cb76e  People
   title: People
+00000000-0000-8901-bdce-cdcb13f7785f  Facebook Export Folder
+  title: Personal information
 00000000-0000-8995-aa3b-f611f03c5942  Source Data
   title: facebook
+00000000-0000-8a87-9f26-a47e28dc9f53  Facebook Export Folder
+  title: Apps and websites off of Facebook
 00000000-0000-8bcb-90f5-7f0a3f14696c  Facebook Inbox
   title: Messenger · filtered
 00000000-0000-8c9e-9f8f-d319c5e9a863  Step
   title: facebook/render_markdown
+00000000-0000-8ce5-982b-8e1e612b0fdc  Facebook Export Folder
+  title: Preferences
 00000000-0000-8d01-b90b-53f233eb0076  Source
   title: facebook
+00000000-0000-8f10-967d-2354c6e4e2f9  Facebook Export Folder
+  title: Ads information
 00000000-0000-85bc-89b7-94cd8230867f  Problem
-  title: 3 rows in 3 tables are stored, but no page shows them and search cannot find them: ads_information_story_views_in_past_7_days, logged_information_search_your_search_history, your_facebook_activity_posts_your_videos
+  title: 1 row in 1 table is stored, but no page shows it and search cannot find it: security_and_login_information_device_login_cookies
 00000000-0000-8d82-8d58-d0d660a619e6  Problem
   title: A record of media_blobs is not there upstream: media file not in the export (459de207-00ca-5ade-a05e-095a6835da4d#your_facebook_activity/posts/media/videos/600000000000001.mp4)
-00000000-0000-80d5-a95b-fe11f630248a  Facebook Post
-  title: Two views of the bridge before alpha shift.
+00000000-0000-8088-b5a6-68dc3c8a0b72  Facebook Post
+  title: Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff.
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
-  upstream_id: 682574ed-7629-53a8-8de6-1df00f6fe697
-0b751fcc-e1c0-8cfc-af76-63e50c166b7e  Facebook Post Message
+  upstream_id: 1d62b387-4e18-5460-8dff-98f3750b2eb5
+0b751ce7-4e00-8339-8254-0a0066ada353  Facebook Post Version
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: 682574ed-7629-53a8-8de6-1df00f6fe697
-00000000-0000-83eb-9997-79540a4520c8  Facebook Post
-  title: Guinan's new menu — try the Saurian brandy.
+  upstream_id: c74cd3cd-5d57-5f4d-8135-6b97406d1507
+0b751ce7-4e00-8701-a07c-c72390a9087e  Facebook Post Message
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+  upstream_id: 1d62b387-4e18-5460-8dff-98f3750b2eb5
+00000000-0000-808e-9668-57926a313f7a  Contact
+  title: Beverly Crusher
+  about: Beverly Crusher
+  about: facebook:name/Beverly Crusher
+  upstream_id: 73e01380-0c44-5f0b-8d61-5e2562d4b5a0
+00000000-0000-80d6-a7af-bad3d7e0a965  Contact
+  title: Data
+  about: Data
+  about: facebook:name/Data
+  upstream_id: 7c853cd5-cfac-5e07-8a44-4f73f3dfb5b6
+00000000-0000-81c8-88a6-0ce5ad72574e  Facebook Export Page
+  title: Story views in past 7 days
+00000000-0000-86c6-8d01-1f1c4799e5d8  Facebook Export Record
+00000000-0000-8221-a031-50be43bdb93c  Facebook Post
+  title: Jean-Luc Picard added a life event from January 5, 2364: Took command of the En…
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
-  upstream_id: c9f0ceb7-af95-55ce-8fd8-f1f778fbdb38
-0b754532-3f00-8241-8f48-e40ad1f7d630  Facebook Post Message
+  upstream_id: 884e9ec0-0658-534e-9562-880d0e8e2192
+0b7534ef-a600-8bb1-a3e8-b22394d38187  Facebook Post Message
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: c9f0ceb7-af95-55ce-8fd8-f1f778fbdb38
+  upstream_id: 884e9ec0-0658-534e-9562-880d0e8e2192
+00000000-0000-8288-83c9-9a478487f0c2  Facebook Export Page
+  title: Notifications
+0b757ad7-2800-8fda-9d12-89f20f6b06a8  Facebook Export Record
+0b7574e1-4700-8f60-8753-a7e1e5083077  Facebook Export Record
+00000000-0000-8295-ad37-bc328e33f2d1  Facebook Export Page
+  title: People you may know
+0b756eec-eca0-88a0-96ab-08e5bd4719ff  Facebook Export Record
+00000000-0000-836a-a661-226127bc1f68  Facebook Post
+  title: Ten Forward Nights
+  author: Jean-Luc Picard
+  participant: facebook:name/Jean-Luc Picard
+  upstream_id: e358ec4d-e9d8-509b-b571-d1088872c9ac
+0b7574aa-5880-8c5c-86a8-4a947548d16a  Facebook Post Message
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+  upstream_id: e358ec4d-e9d8-509b-b571-d1088872c9ac
+00000000-0000-8381-9814-1148664ed883  Facebook Export Page
+  title: Your activity off Meta technologies
+00000000-0000-81f1-9619-61c95dad7af8  Facebook Export Record
 00000000-0000-840e-933b-7e3c0a96ee52  Facebook Conversation
   title: Lwaxana Troi
   participant: facebook:name/Lwaxana Troi
@@ -53,6 +105,11 @@ expression: source.render()
 0b75aad2-7b40-8083-8869-7d21b7e58885  Facebook Message
   from: facebook:name/Lwaxana Troi
   author: Lwaxana Troi
+00000000-0000-8471-bc32-01f32c28cb03  Contact
+  title: William Riker
+  about: William Riker
+  about: facebook:name/William Riker
+  upstream_id: c19e0e63-52f8-504e-993c-a5682b9288f4
 00000000-0000-84d8-9001-d3718b01d5e1  Facebook Conversation
   title: Facebook user · 1000000003
   participant: facebook:deleted/1000000003
@@ -75,6 +132,19 @@ expression: source.render()
 0b75aa96-5ca0-8bfe-b8e7-f894df0be99b  Facebook Message
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
+00000000-0000-8564-b689-38aea5a850f0  Facebook Post
+  title: Jean-Luc Picard posted in Away Team Photographers.
+  author: Jean-Luc Picard
+  participant: facebook:name/Jean-Luc Picard
+  upstream_id: d6ecfc94-fe06-5eb6-8b3a-67db90ed7905
+0b754b28-2000-827c-82a8-0f6f7a861820  Facebook Post Message
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+  upstream_id: d6ecfc94-fe06-5eb6-8b3a-67db90ed7905
+00000000-0000-8f5a-9355-d5b92e381ac1  Problem
+00000000-0000-859b-9305-448933ad6978  Facebook Export Page
+  title: Profile information
+00000000-0000-8c94-8c48-48a3d4103f59  Facebook Export Record
 00000000-0000-86a5-989f-dfad99a29905  Facebook Album
   title: Ten Forward Nights
   author: Jean-Luc Picard
@@ -88,65 +158,97 @@ expression: source.render()
 0b7574a3-0580-82aa-ba7a-a2cd08676b0c  Facebook Photo
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-00000000-0000-8709-9b9f-6daf23a20dfe  Facebook Post
-  title: Away team to Risa. Bring the horga'hn, Number One.
-  author: Jean-Luc Picard
-  participant: facebook:name/Jean-Luc Picard
-0b758cb8-cb00-8cdb-9093-e1e57b64491b  Facebook Post Version
+00000000-0000-8701-90da-89062751d307  Facebook Export Page
+  title: Your uncategorized photos
+0b751fc9-3840-81fc-8603-fa890f593d0e  Facebook Photo
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-00000000-0000-8768-85df-b763ceaebe85  Contact
-  title: Beverly Crusher
-  about: Beverly Crusher
-  about: facebook:name/Beverly Crusher
-  upstream_id: d949e946-6aae-5f6f-a21b-5fca0ada59c8
-00000000-0000-88f7-a8ca-8020c717b96b  Facebook Post
+00000000-0000-8757-974a-f1773f4958c7  Facebook Export Page
+  title: Places you have been tagged in
+0b7534ef-a600-8d75-9200-bcf475fe5e6d  Facebook Export Record
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+0b751ce7-4e00-81b4-897c-1163232ac82d  Facebook Export Record
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+00000000-0000-87c7-8adf-6f74dcfc5034  Facebook Export Page
+  title: Privacy settings
+00000000-0000-8d5c-8609-8154e883b363  Facebook Export Record
+00000000-0000-887e-b742-120d6837535b  Facebook Post
+  title: Happy birthday, Number One. The bridge is yours for the day.
+  author: Jean-Luc Picard
+  participant: facebook:name/Jean-Luc Picard
+  upstream_id: 0063404c-bde8-52f5-af9b-d6ce8cdf7451
+0b752b10-cb00-8f94-a16b-d11430068dc8  Facebook Post Message
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+  upstream_id: 0063404c-bde8-52f5-af9b-d6ce8cdf7451
+00000000-0000-88d0-9656-eb47bcad637b  Facebook Export Page
+  title: Account activity
+0b756eeb-6600-8687-8c42-f72208664a52  Facebook Export Record
+0b4ef672-98e0-8773-bdd2-162349d717f5  Facebook Export Record
+00000000-0000-88f4-9a16-63af024ab2b1  Facebook Post
+  title: Two views of the bridge before alpha shift.
+  author: Jean-Luc Picard
+  participant: facebook:name/Jean-Luc Picard
+  upstream_id: 6527cdd9-65c5-5d2a-a925-ca662541c0c2
+0b751fcc-e1c0-8b02-b1f3-fab4902e4593  Facebook Post Message
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+  upstream_id: 6527cdd9-65c5-5d2a-a925-ca662541c0c2
+00000000-0000-8943-b89b-d9d66566f6a7  Facebook Post
   title: Class of 2327: reunion at Boothby's garden. Bring your own trowel.
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
-  upstream_id: b199c475-ec61-5b89-b359-b20f5adef173
-0b753f3c-5e00-8e06-b236-c6aac8793f4d  Facebook Post Message
+  upstream_id: 0071dd61-d7c0-5b90-ac31-6a8ae493bba0
+0b753f3c-5e00-8d11-afc0-5252dbdb0613  Facebook Post Message
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: b199c475-ec61-5b89-b359-b20f5adef173
-00000000-0000-8a3c-a66b-d2616975dbfc  Contact
-  title: William Riker
-  about: William Riker
-  about: facebook:name/William Riker
-  upstream_id: 630810df-4ebd-567b-a423-2010262f9c38
-00000000-0000-8a95-8e69-5d9ef0dcdf0c  Contact
-  title: Data
-  about: Data
-  about: facebook:name/Data
-  upstream_id: 6ef7f338-8446-5f9f-835b-1b7e7dd7ab93
+  upstream_id: 0071dd61-d7c0-5b90-ac31-6a8ae493bba0
+00000000-0000-89db-ab29-87fdecc7016e  Facebook Export Page
+  title: Your group membership activity
+0b739215-1600-8286-bc69-8cb3f1efd3bd  Facebook Export Record
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+0b73567a-4c00-8586-87cd-7657d49efebc  Facebook Export Record
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
 00000000-0000-8b03-b202-0ecc96ba797c  Facebook Comments
   title: Comments
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
-0b751fe8-5900-8112-b919-93e76f91f97d  Facebook Comment
+0b751fe8-5900-85a2-b150-13d2bbc74156  Facebook Comment
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: 6e41f13f-0e66-50f4-969b-6889dd32e8ea
-0b752b47-b980-89c3-8b3d-65ba6f7c2be4  Facebook Comment Version
+  upstream_id: 413520b2-b9c8-56ad-a709-21cdcb10445e
+0b752b47-b980-813b-8d33-5421afa13398  Facebook Comment Version
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-0b752b47-b980-8eb3-812f-5dde417cd6e2  Facebook Comment
+  upstream_id: d0c8bdba-ac03-5d12-8c38-cc11b1319833
+0b752b47-b980-8a5d-8928-e0733cb93bc2  Facebook Comment
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: 013d90ae-6f8b-5b7c-b098-0dafbf30bb76
-0b754237-4e80-8957-a001-e0281126f4a1  Facebook Comment
+  upstream_id: c73208a3-a28a-53c9-be4f-3d749fb51cb6
+0b754237-4e80-8ed0-b055-0d568b7bec43  Facebook Comment
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: fad7bd34-fe7e-5180-bd73-3c6a2e1724a9
-0b757706-9800-8486-823f-6cdc07d0b538  Facebook Comment
+  upstream_id: f0bbba9d-06d2-5191-b2d3-559857af8c9a
+0b757706-9800-8dd2-ac2a-d84f15716054  Facebook Comment
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: 8e2a6a61-d65a-5500-9807-0a94915d94ea
-00000000-0000-8ba6-97c6-f48500bf8e47  Facebook Post
-  title: Happy birthday, Number One. The bridge is yours for the day.
+  upstream_id: 26854abe-df70-5c86-a921-53d69f6fa940
+00000000-0000-8ba6-96ff-ed6d9a4180bf  Facebook Post
+  title: Guinan's new menu — try the Saurian brandy.
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
-0b752b10-cb00-884d-9f04-a02d1c74c917  Facebook Post Message
+  upstream_id: e6e7144d-55ed-5911-9560-53984c8b7d4a
+0b754532-3f00-8541-853a-16bc6a8c1501  Facebook Post Message
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+  upstream_id: e6e7144d-55ed-5911-9560-53984c8b7d4a
+00000000-0000-8c08-a75b-b60158b57097  Facebook Export Page
+  title: Your videos
+0b7534ef-a600-8fd9-ae89-35544c3a8908  Facebook Video
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
 00000000-0000-8c30-82a5-bc6ccada3dd3  Facebook Conversation
@@ -160,15 +262,9 @@ expression: source.render()
 0b75aae2-a7e0-8549-9308-872ca2740d0b  Facebook Message
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-00000000-0000-8c76-a058-06e137cfac2d  Facebook Post
-  title: Jean-Luc Picard added a life event from January 5, 2364: Took command of the En…
-  author: Jean-Luc Picard
-  participant: facebook:name/Jean-Luc Picard
-  upstream_id: ad8f834b-ee95-58af-b38d-11cbbd644dee
-0b7534ef-a600-8bc7-8639-c45c24950327  Facebook Post Message
-  from: facebook:name/Jean-Luc Picard
-  author: Jean-Luc Picard
-  upstream_id: ad8f834b-ee95-58af-b38d-11cbbd644dee
+00000000-0000-8c67-b0c5-0bcf2f9a41ac  Facebook Export Page
+  title: Your search history
+0b750139-1f80-8f4d-81b4-b13eafe9aa80  Facebook Export Record
 00000000-0000-8c82-8a32-5b80abc87553  Facebook Conversation
   title: William Riker
   participant: facebook:name/Jean-Luc Picard
@@ -216,34 +312,21 @@ expression: source.render()
   title: Reactions
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
-0b752b2c-4240-8fed-b7ba-2a2e745b3546  Facebook Reaction
+0b752b2c-4240-83ff-a9cd-5cd9770e96ca  Facebook Reaction
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-0b75770b-2be0-8c1b-84b2-0eacd016df5e  Facebook Reaction
+0b75770b-2be0-850a-ab6a-9df43e8ae349  Facebook Reaction
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-00000000-0000-8dca-8614-69a1a3d92c28  Facebook Post
-  title: Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff.
+00000000-0000-8d1f-bef3-b586dbad6042  Facebook Post
+  title: Away team to Risa. Bring the horga'hn, Number One.
   author: Jean-Luc Picard
   participant: facebook:name/Jean-Luc Picard
-  upstream_id: ec2c598f-d8b0-59b7-8d0d-456d4de02cae
-0b751ce7-4e00-813b-a3e3-ef94b9216c94  Facebook Post Version
+  upstream_id: 335208dc-2217-5bd7-a6f2-8c377397d547
+0b758cb8-cb00-8f3e-886b-2de2f4364276  Facebook Post Version
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
-  upstream_id: 749a45d3-4f01-522a-9b8a-5f17ff8b8be8
-0b751ce7-4e00-8aa3-96fc-fc3bb74c0111  Facebook Post Message
-  from: facebook:name/Jean-Luc Picard
-  author: Jean-Luc Picard
-  upstream_id: ec2c598f-d8b0-59b7-8d0d-456d4de02cae
-00000000-0000-8e1c-8c2e-c30f42ab6c8b  Facebook Post
-  title: Ten Forward Nights
-  author: Jean-Luc Picard
-  participant: facebook:name/Jean-Luc Picard
-  upstream_id: 72840e2b-cefb-58e0-a56c-96c3843c6a38
-0b7574aa-5880-8869-a53f-321f7cade7cd  Facebook Post Message
-  from: facebook:name/Jean-Luc Picard
-  author: Jean-Luc Picard
-  upstream_id: 72840e2b-cefb-58e0-a56c-96c3843c6a38
+  upstream_id: 335208dc-2217-5bd7-a6f2-8c377397d547
 00000000-0000-8ef0-a5ad-33a9d1bb3c0b  Facebook Conversation
   title: Ten Forward
   participant: facebook:name/Data
@@ -280,13 +363,3 @@ expression: source.render()
 0b75aac3-3900-8d45-bdd9-d3ed4ddb44df  Facebook Message
   from: facebook:deleted/1000000005
   author: Facebook user
-00000000-0000-8f4d-b0a7-cfeb302ede83  Facebook Post
-  title: Jean-Luc Picard posted in Away Team Photographers.
-  author: Jean-Luc Picard
-  participant: facebook:name/Jean-Luc Picard
-  upstream_id: 6cc4d668-e9e0-5b20-a9f1-7185991ee598
-0b754b28-2000-83b2-9916-69a95bb3c612  Facebook Post Message
-  from: facebook:name/Jean-Luc Picard
-  author: Jean-Luc Picard
-  upstream_id: 6cc4d668-e9e0-5b20-a9f1-7185991ee598
-00000000-0000-87a6-94c2-08a825693c12  Problem

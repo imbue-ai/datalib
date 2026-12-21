@@ -9,10 +9,12 @@ use datalib_etl_render::blocks::typed;
 
 use crate::ids;
 use datalib_etl_render::inputs::Inputs;
+use datalib_schema::problems::Problem;
 use serde_json::Value;
 
 use crate::common::{
     chat_item, media_attachment, media_caption, profile, str_field, strip_mentions, ts_ms,
+    unread_keys, MEDIA_KEYS,
 };
 use crate::processor::Owner;
 
@@ -26,6 +28,23 @@ pub fn albums_profile() -> RenderProfile {
 
 pub fn build_albums(albums: &[(String, Value)], owner: &Owner) -> Vec<NormalizedChat> {
     albums.iter().map(|(id, v)| album(id, v, owner)).collect()
+}
+
+/// What render does not read of an album or its photos. The cover is one
+/// of the photos.
+fn album_unread(v: &Value, photos: &[&Value]) -> Vec<Problem> {
+    let read = &[
+        "name",
+        "photos",
+        "cover_photo",
+        "last_modified_timestamp",
+        "description",
+    ];
+    let mut out = unread_keys(v, read, "");
+    for (i, photo) in photos.iter().enumerate() {
+        out.extend(unread_keys(photo, MEDIA_KEYS, &format!("/photos/{i}")));
+    }
+    out
 }
 
 fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
@@ -77,6 +96,21 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         });
     }
     items.sort_by_key(|i| i.date_ms);
+    let unread = album_unread(v, &photos);
+    if items.is_empty() && !unread.is_empty() {
+        let item_id = ids::album_description(&owner.source_id, row_id);
+        let date_ms = ts_ms(v, "last_modified_timestamp");
+        items.push(chat_item(
+            item_id,
+            owner.author(),
+            date_ms,
+            Vec::new(),
+            Vec::new(),
+        ));
+    }
+    if let Some(first) = items.first_mut() {
+        first.problems = unread;
+    }
 
     for input in &owner.inputs {
         inputs.read(&input.table, &input.id);
@@ -111,6 +145,25 @@ mod tests {
     use super::*;
     use datalib_etl_chat_common::types::{AuthorKind, ItemKind};
     use serde_json::json;
+
+    /// Facebook has shipped photos under other keys before. An album whose
+    /// photos moved was a page with nothing on it, and nothing said so.
+    #[test]
+    fn a_field_of_an_album_render_does_not_read_is_a_problem() {
+        let album = json!({
+            "name": "Holodeck Three",
+            "photos_v2": [{"uri": "m/1.png"}],
+        });
+        let owner = Owner::from_profile("fb", &[]);
+        let chats = build_albums(&[("a1".to_string(), album)], &owner);
+        let [item] = chats[0].render_units[0].items.as_slice() else {
+            panic!("{:?}", chats[0].render_units)
+        };
+        let [problem] = item.problems.as_slice() else {
+            panic!("{:?}", item.problems)
+        };
+        assert!(format!("{problem:?}").contains("photos_v2"), "{problem:?}");
+    }
 
     #[test]
     fn description_then_photos_oldest_first() {

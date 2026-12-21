@@ -1,9 +1,8 @@
 //! Facebook entity ids. Every export record is keyed by the id the
-//! ingest minted for its row — Facebook's own `fbid` where the record
-//! carries one, an album's from its media folder, else a hash of the
-//! record — and those are unique across the export, so the scope is provider-global. The feeds datalib
+//! ingest minted for its row (`ingest::own_key`), and those are unique
+//! across the export, so the scope is provider-global. The feeds datalib
 //! composes (the comments and reactions timelines, the friends list)
-//! are keyed on their names. A Messenger message is stamped at the
+//! are keyed on their names, and a page of one file on its table. A Messenger message is stamped at the
 //! millisecond its file gives; everything else at the second.
 
 use datalib_id::{composite_key, IdNamespace, Identity, Minter};
@@ -26,6 +25,9 @@ pub const KIND_FRIEND: &str = "friend";
 pub const KIND_PEOPLE: &str = "people";
 pub const KIND_INBOX: &str = "inbox";
 pub const KIND_GROUP: &str = "group";
+pub const KIND_PAGE: &str = "page";
+pub const KIND_PAGE_RECORD: &str = "page_record";
+pub const KIND_FOLDER: &str = "folder";
 pub const KIND_CONVERSATION: &str = "conversation";
 pub const KIND_MESSAGE: &str = "message";
 pub const KIND_MESSAGE_REACTION: &str = "message_reaction";
@@ -89,10 +91,36 @@ pub fn version(
     IDS.mint(source_id, kind, row_id.to_string(), date_ms)
 }
 
-/// One reaction may arrive as two export rows; the item is keyed on
-/// every row it folds together.
-pub fn reaction(source_id: &str, row_ids: &[&str], date_ms: Option<i64>) -> Identity {
-    IDS.mint(source_id, KIND_REACTION, composite_key(row_ids), date_ms)
+/// One reaction may arrive as two export rows, in shapes that differ from
+/// export to export; the item is keyed on what they are folded by.
+pub fn reaction(source_id: &str, kind: &str, date_ms: Option<i64>) -> Identity {
+    let at = date_ms.map(|ms| ms.to_string()).unwrap_or_default();
+    let key = composite_key(&[&at, kind]);
+    IDS.mint(source_id, KIND_REACTION, key, date_ms)
+}
+
+/// A page datalib composes of one file of the export, by its table.
+pub fn page(source_id: &str, table: &str) -> Identity {
+    IDS.mint(source_id, KIND_PAGE, table.to_string(), None)
+}
+
+/// A record on such a page, by its time and name: the export gives it no
+/// id. `nth` counts the ones alike in both.
+pub fn page_record(
+    source_id: &str,
+    table: &str,
+    name: &str,
+    nth: usize,
+    date_ms: Option<i64>,
+) -> Identity {
+    let at = date_ms.map(|ms| ms.to_string()).unwrap_or_default();
+    let key = composite_key(&[table, &at, name, &nth.to_string()]);
+    IDS.mint(source_id, KIND_PAGE_RECORD, key, date_ms)
+}
+
+/// A folder of the export, by its name there.
+pub fn folder(source_id: &str, name: &str) -> Identity {
+    IDS.mint(source_id, KIND_FOLDER, name.to_string(), None)
 }
 
 /// No stamp: "friends since" is the row's stamp, but it is the day of
@@ -163,7 +191,10 @@ mod tests {
             photo("src", "r2", "200", MS),
             feed("src", "comments"),
             comment("src", "r3", MS),
-            reaction("src", &["r4", "r5"], MS),
+            reaction("src", "like", Some(1_700_000_000_999)),
+            page("src", "logged_information_search_your_search_history"),
+            page_record("src", "t", "Risa", 0, MS),
+            folder("src", "logged_information"),
             friend("src", "r6"),
             version("src", KIND_POST_VERSION, "e1", MS),
             version("src", KIND_COMMENT_VERSION, "e2", MS),

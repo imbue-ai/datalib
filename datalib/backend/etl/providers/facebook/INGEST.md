@@ -10,8 +10,15 @@ tables are on the source's page,
 (`datalib-step help facebook`). What the records read as is in
 [`TRANSLATE.md`](../facebook_render/TRANSLATE.md).
 
-The shapes below were read off a real export; the TNG fixture under
-`tests/fixtures/facebook_tng/` reproduces them at the same paths.
+The shapes below were read off real exports. The TNG fixture under
+`tests/fixtures/facebook_tng/` reproduces the older format at the same
+paths, and `facebook_tng_v2/` is the same account's next export in the
+newer one.
+
+**What the newer format changed**: no record has an `fbid` any more, and
+a post on another page has labels the older one did not (`Location tag`,
+`Publish time` and three that say how the post was made). The paths, the
+record shapes and the mis-encoded text are as they were.
 
 ## What the export looks like
 
@@ -58,7 +65,8 @@ Four record shapes recur across the files:
   _and_profiles.json`, `places_you_have_been_tagged_in.json`): a list of
   `{"label": …, "value": …}` pairs, some with a `timestamp_value` or a
   `media` list instead of a `value`, some nesting a `dict` list under a
-  `title`. These records carry Facebook's own id in `fbid`.
+  `title`, or a `vec` list under their label. An older export gives these
+  records Facebook's own id, in `fbid`.
 - **One object** (`album/0.json`, `profile_information.json`).
 - **A Messenger conversation**, `messages/<folder>/<dir>/message_<n>.json`:
   `participants[{name}]`, `title`, `thread_path`, `is_still_participant`
@@ -100,9 +108,12 @@ Three things every file does that a reader has to know:
 `ingest::fetch` walks every `*.json` under the export root and makes
 each file a table, by the naming and keying rule on the page. The
 trailing `_<digits>` it drops is the chunk index Facebook splits a long
-file on. An `fbid` is not always one record's alone — two saved
-versions of one post can share it — hence the content key where they
-differ. An album is keyed by the id its media folder ends in
+file on. What the account wrote (posts, comments, saved versions)
+and its friends are keyed by the second they were made in, the one field
+that an edit, a rename and both formats leave alone. Two made in one
+second are keyed by their content, less the `fbid`, and so is every
+reaction, since the export writes each as two records of one second
+(`schema_raw::NEVER_BY_FBID`). An album is keyed by the id its media folder ends in
 (`ingest/albums.rs`), since its record changes with every photo added
 to it. `schema_raw.rs` names the tables something reads and pins each
 to the path it comes from.
@@ -153,7 +164,10 @@ pruned this run (below) keeps its edges, as it keeps its row.
 
 Every file is mirrored, ad preferences, login history, search history
 and notification settings among them: they are the record of what
-Facebook holds about the account, and a table is cheap.
+Facebook holds about the account, and a table is cheap. Two of them,
+`security_and_login_information/browser_cookies.json` and
+`device_login_cookies.json`, are about a browser's cookies, and the
+second holds a whole one, which signs in to the account.
 
 ## When part of a run fails
 
@@ -173,6 +187,10 @@ that the next run which reads the thing clears:
   (`doltlite_raw::reset_store`).
 - **A directory the walk could not list** (or an entry it could not
   stat): no table is pruned that run.
+- **A folder that is no layout we know**: none of its JSON files is in
+  one of `schema_raw::EXPORT_FOLDERS`, or in a `messages/` at the root.
+  The problem names what is there (a folder one level too deep, an HTML
+  export). No table an earlier run filled is touched.
 - **An export path with nothing at it** fails the run: there is nothing
   to mirror, and an empty walk would read as an export that holds
   nothing.
