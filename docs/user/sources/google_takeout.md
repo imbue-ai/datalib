@@ -90,10 +90,10 @@ unless set. [Google Chat](#google-chat-takeout) and
 Takeout is a complete snapshot, so putting a newer export in its place
 is also the way to notice what Google has deleted since the last one.
 
-**Deleting the export once it is read.** With every feed on, `other_files`
-included ("Keep every other file" in the form), the copy holds everything
-in the export but four things, each of which you have to keep yourself or
-get another way:
+**Deleting the export once it is read.** With `other_files` on
+("Keep every other file" in the form), the copy holds everything in the
+export but four things, each of which you have to keep yourself or get
+another way:
 
 - **Drive**: the `google_drive` source copies Google Docs, Sheets and
   Slides from Google itself, but not your other files.
@@ -102,8 +102,8 @@ get another way:
 - **Google Photos**.
 - **The videos you uploaded to YouTube**.
 
-First see that the sync had no problems
-([Is the copy complete?](#is-the-copy-complete)). Then delete the whole
+First see that the sync reported nothing missing but Google Photos and
+uploaded videos ([Is the copy complete?](#is-the-copy-complete)). Then delete the whole
 folder, not some of its parts: a part missing from an export that is there
 takes the records only it held. A sync with the export gone deletes
 nothing and says so (`listing:export`).
@@ -120,16 +120,18 @@ nothing and says so (`listing:export`).
   on.** Cause: Datalib's own choice, so a missing key never reads a
   product. Change it by setting the product's switch to `true`.
 - **Much of a Takeout is kept but not shown.** Of the products below,
-  the copy holds each file as it is, in `export_files`, when `other_files`
-  is on, and nothing of them when it is off. None is a page and none is
-  searched. They are Chrome, Timeline, payments, health, the text NotebookLM drew from each source (its title and dates are
-  read), Google Play's devices and settings, YouTube comments, playlists and uploads, the Gemini Gems and scheduled
-  actions under `Gemini/`, the other folders under `Maps/` (questions
-  and answers, followed places, vehicle settings), Voice's
-  `Phones.vcf`, and the books themselves (the PDF or EPUB) beside Play
-  Books' notes. Calendar and Contacts are read by the `calendar` and
-  `contacts` sources. Cause: Datalib's implementation (no reader
-  exists for those products). Nothing in the config changes it.
+  the copy holds each file as it is, in `export_files`, when
+  `other_files` is on, and nothing of them when it is off. None is a
+  page and none is searched. They are Chrome, Timeline, payments,
+  health, the text NotebookLM drew from each source (its title and dates
+  are read), Google Play's devices and settings, YouTube comments,
+  playlists and uploads, the Gemini Gems and scheduled actions under
+  `Gemini/`, the other folders under `Maps/` (questions and answers,
+  followed places, vehicle settings), Voice's `Phones.vcf`, and the
+  books themselves (the PDF or EPUB) beside Play Books' notes. Calendar
+  and Contacts are read by the `calendar` and `contacts` sources. Cause:
+  Datalib's implementation (no reader exists for those products).
+  Nothing in the config changes it.
 - **Drive, Mail's messages, Google Photos and uploaded YouTube videos are
   never copied by this source.** Google Photos and the videos are a
   `skipped:unread_files:…` warning in `problems`, as is any kind of file
