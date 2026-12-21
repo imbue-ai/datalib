@@ -29,6 +29,42 @@ fn names(labels: &[Label]) -> Vec<String> {
     labels.iter().map(|l| l.path.join(" › ")).collect()
 }
 
+/// Labels are listed as a person reads them: a chapter's number as a
+/// number. By string, "Chapter 19: …" came before "Chapter 1: …", since
+/// `:` sorts after `9`.
+#[tokio::test]
+async fn labels_are_listed_with_their_numbers_in_order() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    let volume = store.make_label("Volume I", None).await.unwrap().unwrap();
+    for chapter in [
+        "Chapter 19: Mr. Collins",
+        "Chapter 2: Mr. Bennet",
+        "Chapter 1: Netherfield",
+        "Chapter 21: Wickham",
+    ] {
+        store
+            .make_label(chapter, Some(&volume))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let listed = names(&store.labels().await.unwrap());
+    let chapters: Vec<&str> = listed
+        .iter()
+        .filter_map(|n| n.strip_prefix("Volume I › "))
+        .collect();
+    assert_eq!(
+        chapters,
+        [
+            "Chapter 1: Netherfield",
+            "Chapter 2: Mr. Bennet",
+            "Chapter 19: Mr. Collins",
+            "Chapter 21: Wickham"
+        ]
+    );
+}
+
 /// An open makes the label of each role. Labels nest, keep their
 /// names unique among siblings whatever the case, rename and move without
 /// changing their uuid, never go inside themselves, and a label with

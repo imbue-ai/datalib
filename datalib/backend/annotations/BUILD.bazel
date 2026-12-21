@@ -24,6 +24,7 @@ rust_library(
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/home:datalib_home",
         "//datalib/backend/id:datalib_id",
+        "//datalib/backend/name_order:datalib_name_order",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/store_meta:datalib_store_meta",
