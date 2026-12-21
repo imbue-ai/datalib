@@ -14,7 +14,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_files::archive;
 use datalib_etl_files::file_changes_scan::{self, FileScanCursor, ScannedFile};
 
-use super::SyncFlags;
+use super::{other_files, SyncFlags};
 
 /// The parts each feed last finished reading, keyed `<feed>/<part file name>`.
 pub const SCOPE: &str = "google_takeout/archives";
@@ -120,14 +120,23 @@ const FEEDS: &[Feed] = &[
     },
 ];
 
-fn feeds_on(sync: &SyncFlags) -> impl Iterator<Item = &'static Feed> + '_ {
-    FEEDS.iter().filter(move |f| (f.on)(sync))
+/// Every feed that is on, by name.
+fn feeds_on(sync: &SyncFlags) -> impl Iterator<Item = &'static str> + '_ {
+    FEEDS
+        .iter()
+        .filter(move |f| (f.on)(sync))
+        .map(|f| f.name)
+        .chain(sync.other_files.then_some(other_files::NAME))
 }
 
 /// Whether a feed that is on reads the file at `rel` (under `Takeout/`).
 /// The deepest folder holding it decides, so `Voice/Spam` stays packed
 /// while Voice is on and its spam is not.
+/// The files kept whole are in no one folder.
 pub fn admits(sync: &SyncFlags, rel: &str) -> bool {
+    if sync.other_files && other_files::keeps(rel) {
+        return true;
+    }
     let holding: Vec<&Feed> = FEEDS
         .iter()
         .filter(|f| file_changes_scan::is_under(rel, f.dir))
@@ -145,7 +154,7 @@ pub fn stamps(sync: &SyncFlags, parts: &[ScannedFile]) -> Vec<ScannedFile> {
     feeds_on(sync)
         .flat_map(|feed| {
             parts.iter().map(move |p| ScannedFile {
-                rel: format!("{}/{}", feed.name, p.rel),
+                rel: format!("{feed}/{}", p.rel),
                 ..p.clone()
             })
         })
@@ -155,7 +164,7 @@ pub fn stamps(sync: &SyncFlags, parts: &[ScannedFile]) -> Vec<ScannedFile> {
 /// Whether the feeds that are on last finished reading exactly these parts.
 /// A feed turned off since does not count; one turned on has no stamps yet.
 pub fn unchanged(sync: &SyncFlags, prev: &FileScanCursor, stamps: &[ScannedFile]) -> bool {
-    let on: BTreeSet<&str> = feeds_on(sync).map(|f| f.name).collect();
+    let on: BTreeSet<&str> = feeds_on(sync).collect();
     let was: FileScanCursor = prev
         .iter()
         .filter(|(rel, _)| {

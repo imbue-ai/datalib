@@ -1951,6 +1951,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Walks chat_messages only when the account's own Chat record changed, which every message's page may show; otherwise the EXISTS is false and no row is read."
 
 [[scan]]
+statement = "/* sql:google_takeout.list_export_files */ SELECT id, name FROM export_files"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: every file kept whole is checked against the export for one that is gone, and an export holds a few hundred."
+
+[[scan]]
 statement = "/* sql:google_takeout.list_keep_attachments_owed */ SELECT DISTINCT r.id, a.value ->> '$.filePath', a.value ->> '$.mimetype' FROM export_records r, json_each(r.payload, '$.attachments') a WHERE r.feed = 'keep' AND a.value ->> '$.filePath' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM keep_attachments e WHERE e.id = r.id || '#' || (a.value ->> '$.filePath') AND e.blake3 IS NOT NULL)"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads every Keep note's files to work out which bytes it owes, as chat's attachments are."

@@ -47,6 +47,7 @@ Google Product "YouTube"  00000000-0000-879f-be1b-506b3721eefe [place]
     YouTube Watch  019e93f7-4788-8997-986b-39b9cedfdcfd
     YouTube Watch  019e9b16-7200-8480-af6a-b01ee837409c
     YouTube Watch  019e9da9-a000-88a6-b3b5-623f6365a42e
+    YouTube Watch  019ea52c-3b80-8bee-8ddf-337f09225453
     YouTube Watch  01a234b1-d780-86ad-a0a7-8e8068247394
 Google Product "Google Meet"  00000000-0000-8888-a6b5-e9ef5110a1a7 [place]
   Google Meet History "Google Meet calls"  00000000-0000-88eb-8826-0628c49c0467 [document]
@@ -70,7 +71,6 @@ Google Product "Google Chat"  00000000-0000-88d5-a111-c25fbb2476b5 [place]
     Google Chat Message  01957946-3880-80c5-9801-8f9e41ad216c
     Google Chat Message  01957dfe-b780-8745-b772-ee23e83e0948
     Google Chat Message  01957eda-7180-835e-8d00-e3ef1db0aa42
-Problem "videoUrl of an entry in youtube_watch_history was trimmed by the rule youtube_watch_not_a_video: www.youtube.com/post"  00000000-0000-8925-947c-d1290f3fd8f2
 Google Product "My Maps"  00000000-0000-8aa4-95a1-d195f9da4f12 [place]
   My Maps Map "Away missions"  00000000-0000-8911-b4f4-e7022a921136 [document]
     My Maps Shape  00000000-0000-80b4-8a03-0f6e3ccf8698
@@ -111,8 +111,6 @@ Google Product "Google Tasks"  00000000-0000-8d9e-9ac5-629de216efc9 [place]
   Google Task List "Bridge duties"  0b50169e-e000-8b5d-baeb-087a5496fcbb [document]
     Google Task "Calibrate the sensors"  00000000-0000-8bb4-b5cd-30568680fd96
     Google Task "Water the bonsai"  00000000-0000-83c4-86bb-bdac7fdc3686
-Problem "file of an entry in unread_files has a type Datalib does not read and was left empty: Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"  00000000-0000-8dc8-b807-4166659ab191
-Problem "file of an entry in unread_files has a type Datalib does not read and was left empty: Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"  00000000-0000-8e9e-a78b-db74d8f324a9
 Google Product "Gemini"  00000000-0000-8eb9-9585-5981e7bd8726 [place]
   Gemini Activity "Gemini"  00000000-0000-88ab-b54c-6183150810df [document]
     Gemini Prompt  019c5d7b-bf88-8a47-82a5-0a879367629b

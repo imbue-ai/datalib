@@ -11,7 +11,7 @@ folder of the export (`render::product_node`).
 |---|---|
 | Google Chat | one per space, titled by its `group_info.json` name; a direct message by its members (`src/chat.rs`) |
 | Google Voice | one per conversation; bills and greetings are not rendered |
-| Gemini, YouTube history | one activity feed each, oldest first (`src/feeds.rs`) |
+| Gemini, YouTube history | one activity feed each, oldest first (`src/feeds.rs`); a YouTube entry that names no video shows its lines |
 | YouTube subscriptions | one; they have no dates |
 | Maps reviews | one each, at the place and the time it was made (`src/maps.rs`) |
 | Maps starred places | one list, a node per place (`src/maps.rs`) |

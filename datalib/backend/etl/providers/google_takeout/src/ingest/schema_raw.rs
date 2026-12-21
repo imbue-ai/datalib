@@ -34,6 +34,7 @@ pub const EDGE_TABLES: &[&str] = &[
     "voice_attachments",
     "maps_photo_files",
     "keep_attachments",
+    "export_files",
 ];
 
 /// Per-provider uuidv5 namespace constant. Recipes are kebab-ish
@@ -283,6 +284,18 @@ pub struct KeepAttachmentRow {
     pub blake3: Option<String>,
 }
 
+/// `export_files` — the CAS edge of each export file the other tables do
+/// not hold all of ([`super::other_files`]). `name` is its path under
+/// `Takeout/` and `owner_id` the folder it leaves the export with.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "export_files", owner_index = false)]
+pub struct ExportFileRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
 // ── DDL composition ────────────────────────────────────────────────
 
 /// What a read prunes by: a re-read file's rows (`per_file`), a re-read
@@ -336,6 +349,7 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(GeminiAttachmentRow::all_ddl());
     out.extend(MapsPhotoFileRow::all_ddl());
     out.extend(KeepAttachmentRow::all_ddl());
+    out.extend(ExportFileRow::all_ddl());
     // Google Voice feed's own tables (entity + CAS edge DDL); the
     // bookkeeping loop below covers its `_bookkeeping` sidecars.
     out.extend(super::google_voice::schema_raw::voice_table_ddl());
@@ -392,6 +406,12 @@ pub const LADDER: &[Migration] = &[
         name: "the YouTube history, Gemini and Play Books files are read again: an entry's id \
                is the same in an export dated in summer time and one dated in winter time",
         apply: |conn| Box::pin(read_again(conn, REREAD_V8)),
+    },
+    Migration {
+        version: 9,
+        name: "every file but the Voice ones is read again: an entry of a web page keeps the \
+               page's own HTML, and a file is said to be held in rows once compared with them",
+        apply: |conn| Box::pin(read_again(conn, REREAD_V9)),
     },
 ];
 
@@ -607,6 +627,25 @@ pub const REREAD_V8: &[&str] = &[
     "google_takeout/youtube_watch_history",
     "google_takeout/gemini_apps",
     "google_takeout/play_books",
+];
+
+/// The feeds whose files can be held in rows whole, which only a read of
+/// the file can say, and the three whose entries now keep their HTML.
+pub const REREAD_V9: &[&str] = &[
+    "google_takeout/gemini_apps",
+    "google_takeout/google_chat",
+    "google_takeout/google_meet",
+    "google_takeout/keep",
+    "google_takeout/maps_photos",
+    "google_takeout/maps_reviews",
+    "google_takeout/maps_saved_lists",
+    "google_takeout/maps_saved_places",
+    "google_takeout/my_activity",
+    "google_takeout/notebooklm",
+    "google_takeout/play_store",
+    "google_takeout/tasks",
+    "google_takeout/youtube_subscriptions",
+    "google_takeout/youtube_watch_history",
 ];
 
 /// Delete these feeds' stamps from `ingested_files`, so the next sync

@@ -1,5 +1,6 @@
 //! Which feed reads each file of the export, and a problem row for each
-//! kind of file none does. What a feed that is off would read, or the
+//! kind of file none does. With [`other_files`] on, what no feed keeps is
+//! only what that one leaves to another source. What a feed that is off would read, or the
 //! source leaves out on purpose, is said in the log.
 //! Both name files by the shape of their path ([`shape_rel`]),
 //! never by their names: in Takeout a name is often what the file says
@@ -15,8 +16,8 @@ use strum::VariantArray as _;
 use super::export_records::ExportFeed;
 use super::shape::shape_rel;
 use super::{
-    keep, maps_photos, maps_reviews, maps_saved_places, my_maps, notebooklm, play_books,
-    saved_lists, youtube_subscriptions, youtube_watch_history, SyncFlags,
+    keep, maps_photos, maps_reviews, maps_saved_places, my_maps, notebooklm, other_files,
+    play_books, saved_lists, youtube_subscriptions, youtube_watch_history, SyncFlags,
 };
 
 /// The `skipped:` part the rows are filed under, replaced whole each run
@@ -157,6 +158,9 @@ pub fn unread<'a>(files: impl IntoIterator<Item = (&'a str, i64)>, sync: &SyncFl
     let mut groups: BTreeMap<(String, Why), Group> = BTreeMap::new();
     for (rel, size) in files {
         if rel.split('/').any(|p| p.starts_with('.')) {
+            continue;
+        }
+        if sync.other_files && other_files::keeps(rel) {
             continue;
         }
         let why = match feed_of(rel) {

@@ -82,6 +82,10 @@ pub struct GoogleTakeoutSync {
     pub play_store: bool,
     /// Google Meet's history of calls.
     pub google_meet: bool,
+    /// Every other file, kept whole and not shown, so that the export can be
+    /// deleted. Leaves out Drive, Mail's messages, Google Photos and the
+    /// videos you uploaded to YouTube.
+    pub other_files: bool,
 }
 
 impl GoogleTakeoutSync {

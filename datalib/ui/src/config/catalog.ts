@@ -2461,6 +2461,7 @@ export const CATALOG: CatalogEntry[] = [
         heading: "Lists, maps and books",
         fields: ["export.maps_saved_lists", "export.my_maps", "export.play_books"],
       },
+      { heading: "Everything else", fields: ["export.other_files"] },
     ],
     fields: [
       {
@@ -2595,6 +2596,16 @@ export const CATALOG: CatalogEntry[] = [
         label: "Google Meet",
         default: true,
         help: "The calls you were on, with when and how long.",
+      },
+      {
+        kind: "bool",
+        target: "export.other_files",
+        label: "Keep every other file",
+        default: true,
+        help:
+          "Copies the rest of the export as it is (Calendar, Contacts, Chrome, Timeline and so " +
+          "on), so you can delete the download. Not Drive, Mail, Google Photos or videos you " +
+          "uploaded to YouTube: keep those yourself.",
       },
     ],
   },

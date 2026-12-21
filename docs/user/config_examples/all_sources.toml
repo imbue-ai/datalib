@@ -1956,6 +1956,7 @@ my_activity = true                 # My Activity pages: searches, files opened (
 notebooklm = true                  # NotebookLM chats, and what each notebook's sources are
 play_store = true                  # what you installed, acquired and bought on Google Play
 google_meet = true                 # the Meet calls you were on
+other_files = true                 # every other file, kept whole, so the export can be deleted
 
 [[steps]]
 id = "google_takeout/render_markdown"

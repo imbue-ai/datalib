@@ -195,6 +195,9 @@ pub struct SnapshotCounts {
     pub removed: usize,
 }
 
+/// Whether a file's rows hold all that its bytes say.
+pub type HoldsAll<T> = fn(&[u8], &[T]) -> bool;
+
 /// Mirror one already-scanned file that holds the whole of `T`'s table, if
 /// its contents have changed since `scope` last finished with it: upsert
 /// what it lists, and delete the rows it no longer lists, in one
@@ -210,6 +213,9 @@ pub struct SnapshotCounts {
 /// error: nothing is written or deleted, and the file is not stamped, so
 /// a build that reads the new layout picks it up.
 ///
+/// `holds_all` says of the file and its rows whether the rows hold all of
+/// it; one that they do is stamped under that scope too.
+///
 /// A file absent from the scan, or unchanged, does nothing. Absent is not
 /// empty: an export requested without this product has no such file.
 pub async fn ingest_snapshot<T, F>(
@@ -219,6 +225,7 @@ pub async fn ingest_snapshot<T, F>(
     rel: &str,
     now: &IsoOffsetTimestamp,
     parse: F,
+    (held_scope, holds_all): (&str, HoldsAll<T>),
 ) -> Result<SnapshotCounts>
 where
     T: datalib_etl::bulk::BulkUpsertable,
@@ -256,6 +263,10 @@ where
         removed: gone.len(),
     };
     record_file(&mut tx, scope, &read.file, now).await?;
+    match holds_all(&read.bytes, &rows) {
+        true => record_file(&mut tx, held_scope, &read.file, now).await?,
+        false => delete_file_stamp(&mut tx, held_scope, rel).await?,
+    }
     tx.commit()
         .await
         .with_context(|| format!("commit {scope} tx"))?;

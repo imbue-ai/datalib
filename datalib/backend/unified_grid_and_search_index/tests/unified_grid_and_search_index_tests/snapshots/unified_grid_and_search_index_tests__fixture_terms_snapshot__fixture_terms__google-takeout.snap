@@ -38,12 +38,6 @@ expression: source.render()
   title: Google Keep
 00000000-0000-879b-a499-aab3570c8420  Problem
   title: date of an entry in maps_saved_places has no identity, so the record was dropped
-00000000-0000-8925-947c-d1290f3fd8f2  Problem
-  title: videoUrl of an entry in youtube_watch_history was trimmed by the rule youtube_watch_not_a_video: www.youtube.com/post
-00000000-0000-8dc8-b807-4166659ab191  Problem
-  title: file of an entry in unread_files has a type Datalib does not read and was left empty: Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads
-00000000-0000-8e9e-a78b-db74d8f324a9  Problem
-  title: file of an entry in unread_files has a type Datalib does not read and was left empty: Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads
 00000000-0000-811b-999e-be378270a4c8  Google Voice Conversation
   title: Jean-Luc Picard
   participant: tel:+12025550101
@@ -103,6 +97,10 @@ expression: source.render()
   from: me:self
   author: Me
   upstream_id: 57ef519d-8ad7-54d7-a911-8e8dd066869c
+019ea52c-3b80-8bee-8ddf-337f09225453  YouTube Watch
+  from: me:self
+  author: Me
+  upstream_id: 557b77c1-893a-5598-8fcd-0e09a7b64b74
 01a234b1-d780-86ad-a0a7-8e8068247394  YouTube Watch
   from: me:self
   author: Me

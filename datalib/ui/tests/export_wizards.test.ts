@@ -107,6 +107,7 @@ describe("Google Takeout", () => {
     "notebooklm",
     "play_store",
     "google_meet",
+    "other_files",
   ];
 
   /// `GoogleTakeoutSync` in google_takeout_config: a feed with no box

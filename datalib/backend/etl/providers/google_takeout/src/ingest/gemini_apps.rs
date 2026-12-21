@@ -19,6 +19,7 @@ use serde_json::json;
 use url::Url;
 
 use super::db::RawDb;
+use super::held;
 use super::mdl_html;
 use super::schema_raw::{ns_id, GeminiActivityRow, GeminiAttachmentRow};
 use super::time as time_parser;
@@ -107,6 +108,7 @@ pub async fn ingest(
                 .collect::<Vec<_>>(),
             "generatedImages": cell.generated_images,
             "whenStr": cell.when,
+            "html": raw,
         });
         rows.push(GeminiActivityRow {
             id_and_payload: WirePayload {
@@ -139,6 +141,8 @@ pub async fn ingest(
     )
     .await?;
     file_checkpoint::record_file(&mut tx, SCOPE, &read.file, now).await?;
+    let held = held::by_rows(FILE_REL, &read.bytes, &rows);
+    held::record(&mut tx, &read.file, held, now).await?;
     tx.commit().await.context("commit gemini_apps tx")?;
     prune::record("gemini_activity", keep.len() + gone.len(), gone.len());
     found.skipped("gemini_apps", skipped);
