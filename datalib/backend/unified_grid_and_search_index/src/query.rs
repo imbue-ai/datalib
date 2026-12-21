@@ -692,9 +692,45 @@ mod tests {
             "source_name:slack",
             r#"conversation:"Away team""#,
             "author_handle:email:bo@example.com",
+            "place:Risa",
+            "place:86283082fffffff",
         ] {
             let parsed = parse_query(old);
             assert!(parsed.refusal().is_some(), "{parsed:?}");
+        }
+        let why = parse_query("place:Risa").refusal().unwrap();
+        assert!(
+            why.contains("h3") && why.contains("near"),
+            "it names the keys there are: {why}"
+        );
+    }
+
+    /// `h3:` takes a cell and `near:` a circle; anything else is refused
+    /// with the form it wants, a cell with no radius included.
+    #[test]
+    fn a_place_is_a_cell_or_a_circle_or_refused() {
+        for ok in [
+            "h3:86283082fffffff",
+            "near:51.5,-0.12,2km",
+            "near:51.5,-0.12,750m",
+            "near:86283082fffffff,500m",
+            "-near:51.5,-0.12,2km",
+        ] {
+            assert_eq!(parse_query(ok).refusal(), None, "{ok}");
+        }
+        assert_eq!(
+            parse_query("near:51.5,-0.12,2km").terms[0].value,
+            "51.5,-0.12,2km"
+        );
+        for (refused, wants) in [
+            ("h3:Risa", "an H3 cell"),
+            ("h3:51.5,-0.12", "an H3 cell"),
+            ("near:86283082fffffff", "a radius"),
+            ("near:51.5,-0.12", "a radius"),
+            ("near:Risa,2km", "a radius"),
+        ] {
+            let why = parse_query(refused).refusal().expect(refused);
+            assert!(why.contains(wants), "{refused}: {why}");
         }
     }
 

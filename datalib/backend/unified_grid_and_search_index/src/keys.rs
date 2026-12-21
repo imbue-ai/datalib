@@ -6,7 +6,7 @@
 
 use std::sync::LazyLock;
 
-use datalib_h3::parse_box;
+use datalib_h3::{parse, parse_box, parse_circle};
 use datalib_query::table::{Case, Column, SearchKey, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::diff_status::DiffStatus;
@@ -142,7 +142,7 @@ impl<C: Column> Key<C> {
         match self.reads {
             Reads::Column(k) => k.vocabulary.map_or(Values::Held, |w| Values::Words(w())),
             Reads::OfKind(k) => k.vocabulary.map_or(Values::Held, |w| Values::Words(w())),
-            Reads::Terms(k) if k.cells == Cells::Box => Values::Form,
+            Reads::Terms(k) if k.cells != Cells::AsTerm => Values::Form,
             Reads::Terms(_) | Reads::Under(_) => Values::Held,
             Reads::Muted => Values::Words(MUTED_WORDS.to_vec()),
             Reads::Is => Values::Words(flags::<C>().map(|(word, _)| *word).collect()),
@@ -212,13 +212,34 @@ impl<C: Column> Key<C> {
                         )),
                     }
                 }
-                Reads::Terms(_) => match parse_box(value) {
-                    Some(_) => Ok(value.to_string()),
-                    None => Err(format!(
-                        "`{typed}:` takes a box as west,south,east,north in degrees \
-                         (`{typed}:-122.52,37.70,-122.35,37.83`), not `{value}`"
-                    )),
-                },
+                Reads::Terms(k) => {
+                    let (read, form) = match k.cells {
+                        Cells::Inside => (
+                            parse(value).is_some(),
+                            "an H3 cell at any resolution, 15 hex digits \
+                             (`{typed}:8a1fb46622dffff`)",
+                        ),
+                        Cells::Circle => (
+                            parse_circle(value).is_some(),
+                            "a point and a radius as lat,lng,radius in degrees and \
+                             `m` or `km` (`{typed}:51.5,-0.12,2km`), or an H3 cell and a \
+                             radius (`{typed}:8a1fb46622dffff,500m`)",
+                        ),
+                        Cells::Box => (
+                            parse_box(value).is_some(),
+                            "a box as west,south,east,north in degrees \
+                             (`{typed}:-122.52,37.70,-122.35,37.83`)",
+                        ),
+                        Cells::AsTerm => (true, ""),
+                    };
+                    match read {
+                        true => Ok(value.to_string()),
+                        false => Err(format!(
+                            "`{typed}:` takes {}, not `{value}`",
+                            form.replace("{typed}", typed)
+                        )),
+                    }
+                }
                 Reads::At => datalib_uuid_text::at_end(value).ok_or_else(|| {
                     format!("`at:` takes a place by its id, not `{value}`; a source is `source:`")
                 }),
@@ -297,7 +318,7 @@ impl<C: Column> Keys<C> {
             // `in:` is Gmail's spelling (`in:sent`, `in:inbox`); a mailbox
             // is a label here, and so is a label a person made.
             terms("label", &["in"], &t::LABEL),
-            terms("place", &[], &t::PLACE),
+            terms("h3", &[], &t::H3),
             terms("near", &[], &t::NEAR),
             terms("bbox", &[], &t::BBOX),
             terms("keyword", &["tag"], &t::KEYWORD),

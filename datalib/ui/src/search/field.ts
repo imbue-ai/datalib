@@ -431,6 +431,10 @@ function describe(values: KeyValues): string {
       return (values.words ?? []).join(" · ");
     case "stamp":
       return "a date";
+    case "cell":
+      return "an H3 cell";
+    case "circle":
+      return "lat,lng,radius or cell,radius";
     case "box":
       return "west,south,east,north";
     case "text":

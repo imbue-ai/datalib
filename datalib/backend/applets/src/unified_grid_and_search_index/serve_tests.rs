@@ -1164,14 +1164,14 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
 }
 
 /// The places map's tiles over the TNG fixture: every cell's count is what
-/// a search for `place:<cell>` finds, with and without a filter. The
+/// a search for `h3:<cell>` finds, with and without a filter. The
 /// located photos, three in San Francisco and one in France, are all
 /// labelled in the world's one tile, a city tile labels only its three,
 /// and `bbox:` over the city finds those three. The numbers are pinned to
 /// `kind:Photo` so that a row of another kind given a place does not move
 /// them.
 #[test]
-fn a_tiles_counts_are_what_their_place_searches_find() {
+fn a_tiles_counts_are_what_their_cell_searches_find() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
     let socket = Socket::new();
@@ -1216,7 +1216,7 @@ fn a_tiles_counts_are_what_their_place_searches_find() {
             let cells = labels(tile, filter.trim());
             assert!(!cells.is_empty(), "{tile:?} {filter:?}");
             for (cell, n) in cells {
-                assert_eq!(found(&format!("{filter}place:{cell}")), n, "{filter}{cell}");
+                assert_eq!(found(&format!("{filter}h3:{cell}")), n, "{filter}{cell}");
             }
         }
     }

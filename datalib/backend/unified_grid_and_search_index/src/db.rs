@@ -872,21 +872,20 @@ pub(crate) fn vals_holding(val_id: &str, typed: &str) -> (String, String) {
     }
 }
 
-/// A value that names an H3 cell, on a key that reads cells: the rows
-/// whose location is in its ranges (datalib/backend/h3/README.md), as a
-/// set of row ids. A large `bbox:` is a hundred ranges, and written as one
-/// `OR` each SQLite adds up a price for them that a walk of every row by
-/// date beats.
+/// A value on a key that reads the location column (`h3:`, `near:`,
+/// `bbox:`): the rows whose location is in its ranges
+/// (datalib/backend/h3/README.md), as a set of row ids. A `bbox:` or a
+/// `near:` is hundreds of ranges, and written as one `OR` each SQLite
+/// adds up a price for them that a walk of every row by date beats.
 fn cell_clause<C>(
     set: &str,
     key: &TermsKey,
     term: &FilterTerm<C>,
 ) -> Option<(String, Vec<String>)> {
-    let cell = || datalib_h3::parse(&term.value);
     let ranges = match key.cells {
         Cells::AsTerm => return None,
-        Cells::Inside => vec![datalib_h3::finest_range(cell()?)],
-        Cells::Near => datalib_h3::neighbourhood_ranges(cell()?),
+        Cells::Inside => vec![datalib_h3::finest_range(datalib_h3::parse(&term.value)?)],
+        Cells::Circle => datalib_h3::circle_ranges(&datalib_h3::parse_circle(&term.value)?),
         Cells::Box => datalib_h3::box_ranges(&datalib_h3::parse_box(&term.value)?),
     };
     let not = if term.negate { "NOT " } else { "" };

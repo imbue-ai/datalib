@@ -8,8 +8,8 @@
 //! antimeridian included.
 
 use datalib_h3::{
-    ancestor, finest_range, from_stored, locate, neighbourhood_ranges, parent_bits, stored,
-    CellIndex, Resolution, FINEST,
+    ancestor, finest_range, from_stored, locate, merged_ranges, parent_bits, stored, CellIndex,
+    Resolution, FINEST,
 };
 use datalib_sql::test_sql;
 
@@ -161,7 +161,7 @@ fn the_parent_is_the_located_cell_or_a_neighbour() {
                 disk.contains(&parent),
                 "({latitude}, {longitude}) at {r}: parent {parent} is not next to {on_the_map}"
             );
-            assert!(neighbourhood_ranges(on_the_map)
+            assert!(merged_ranges(&disk)
                 .iter()
                 .any(|range| range.contains(&stored(finest))));
         }

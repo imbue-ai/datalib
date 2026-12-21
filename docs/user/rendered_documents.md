@@ -222,7 +222,7 @@ the latitude and longitude in degrees:
 A message that shares a place says so before the link, as `Location:`
 or, for a live location, `Live location:` with where its sharing ended,
 or `Approximate location:` where the source gives only the neighbourhood.
-The search's `place:`, `near:` and `bbox:` find it
+The search's `h3:`, `near:` and `bbox:` find it
 ([searching](searching.md)).
 A Markdown note's own `geo:` links are written as its author wrote them,
 in the same form.

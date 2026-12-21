@@ -89,7 +89,7 @@ what only one kind of row has) and whether its value folds case
    problem `Reason` for `code:`. So `kind:Problem` in a library with no
    problem, or `source:<id>` before that source's first sync, answers
    empty. A key with no such set
-   (`channel:`, `subject:`, `place:`, …) takes only what the library
+   (`channel:`, `subject:`, `camera:`, …) takes only what the library
    holds.
 4. **Suggested** (`IndexRepo::key_values`): the values the key holds,
    among the rows the rest of the query keeps, then the rest of its
@@ -342,7 +342,7 @@ Two things statistics cannot say:
   starts with it is tested instead, with a `+` (`db::set_of`); alone, a
   search starts from it.
 - **A range** has no figure either, so a place is not asked for as ranges
-  (`near:` is seven, a large `bbox:` a hundred) but as the set of row ids
+  (a large `bbox:` is a hundred, a `near:` a thousand) but as the set of row ids
   they hold, read off the location index. As one `OR` a range, SQLite
   added up a price for them that walking every row by date beat: half the
   globe beside `after:1900` took 38 s on a library of 1.4M rows, and 0.03

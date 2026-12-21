@@ -137,7 +137,8 @@ async fn every_photo_becomes_a_document_row() {
 }
 
 /// The Golden Gate photo: its offset from the XMP, its title only the
-/// XMP holds, Lightroom's own place names, the cells of its fix, its
+/// XMP holds, Lightroom's own place names, which are no search term, the
+/// cells of its fix, its
 /// exposure out of APEX, its keyword and album.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_golden_gate_photo_says_what_the_catalog_holds() {
@@ -181,13 +182,21 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
         row.h3,
         datalib_h3::locate(geo.latitude, geo.longitude).map(datalib_h3::stored)
     );
-    let places = terms(b, SearchTermKind::Place);
-    assert!(places.contains(&"San Francisco".to_string()), "{places:?}");
+    let every_term: Vec<String> = row
+        .supplied_terms()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.value)
+        .collect();
     let located = row.h3.expect("a location");
+    assert!(
+        !every_term.contains(&"San Francisco".to_string()),
+        "a place is found by its location and its document, not a term: {every_term:?}"
+    );
     for cell in &p.h3 {
         assert!(
-            !places.contains(&cell.cell),
-            "cells are not terms: {places:?}"
+            !every_term.contains(&cell.cell),
+            "cells are not terms: {every_term:?}"
         );
         let cell = datalib_h3::parse(&cell.cell).unwrap();
         assert!(datalib_h3::finest_range(cell).contains(&located));

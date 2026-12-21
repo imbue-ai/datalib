@@ -216,7 +216,7 @@ async fn one_statement_joins_at_most_500_selects() {
 }
 
 /// So a filter written as one `OR` per range has a limit too, which is one
-/// reason `place:`, `near:` and `bbox:` bind theirs as an array.
+/// reason `h3:`, `near:` and `bbox:` bind theirs as an array.
 #[tokio::test]
 async fn one_expression_nests_at_most_1000_deep() {
     let db = table(&[BY_STAMP]).await;

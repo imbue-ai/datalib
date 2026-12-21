@@ -280,9 +280,7 @@ describe("a place chip", () => {
     ]);
     await runChipAction("search", FARPOINT, h);
     expect(search.mock.calls).toEqual([[chipDragQuery(FARPOINT.ref), "narrow"]]);
-    expect(chipDragQuery(FARPOINT.ref)).toMatch(
-      /^bbox:130\.79\d*,-12\.50\d*,130\.80\d*,-12\.49\d*$/,
-    );
+    expect(chipDragQuery(FARPOINT.ref)).toBe("near:-12.5,130.8,1km");
     await runChipAction("copy-id", FARPOINT, host());
     expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith("-12.5, 130.8");
     await runChipAction("copy-name", FARPOINT, host());

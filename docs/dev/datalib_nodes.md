@@ -471,7 +471,7 @@ its bytes and the step whose blob store keeps them
 The finest [H3](https://h3geo.org) cell holding where the thing was, as an
 integer, which the builder sets from the latitude and longitude a render
 hands `.geo(…)`; the row keeps no other copy of them. Any coarser cell is a
-range of this one indexed column, which is what `place:`, `near:` and
+range of this one indexed column, which is what `h3:`, `near:` and
 `bbox:` read, so nothing is stored per resolution
 (`datalib/backend/h3/README.md`).
 

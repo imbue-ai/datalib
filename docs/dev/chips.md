@@ -504,9 +504,9 @@ is the whole of where it is, so there is no resolver.
 - **double-click**: the places map (`placesView({at, name})`), centred
   on it at street level with a red dot on it.
 - **right-click**: Show on the map; copy its coordinates
-  (`51.82, -0.09`) or its name; everything within 1 km, a `bbox:` around it, since
-  the UI has no H3 to write a `near:` cell with.
-- **drag**: that `bbox:` search.
+  (`51.82, -0.09`) or its name; everything within 1 km
+  (`near:51.82,-0.09,1km`).
+- **drag**: that `near:` search.
 - **click**: nothing, with a modifier too: a `geo:` href is never
   followed.
 

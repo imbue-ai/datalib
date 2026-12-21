@@ -377,10 +377,10 @@ async fn every_row_is_found_by_what_it_holds() {
 
 /// The same check over Lightroom, synced on its own
 /// (`//tests/fixtures:ingested_lightroom`): every photo key (`rating:`,
-/// `keyword:`, `pictured:`, `collection:`, `place:`, `camera:`, `with:`)
-/// finds exactly the photos holding the value, each caption typed as a
-/// phrase finds its photo's document, and a photo's own H3 cell finds it by `place:`
-/// and `near:`. Its root holds the grid index alone: there are no vectors
+/// `keyword:`, `pictured:`, `collection:`, `camera:`, `with:`) finds
+/// exactly the photos holding the value, each caption typed as a phrase
+/// finds its photo's document, and a photo's own H3 cell finds it by `h3:`
+/// and by `near:` with a metre's radius. Its root holds the grid index alone: there are no vectors
 /// to search by meaning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_lightroom_row_is_found_by_what_it_holds() {
@@ -470,14 +470,14 @@ async fn by_its_caption_on_the_words(f: Arc<Fixture>) -> Findings {
 }
 
 /// A row with a location is found by its own cell, the finest H3 cell
-/// holding it, through `place:` and `near:`.
+/// holding it, through `h3:` and through `near:` with a metre's radius.
 async fn by_its_own_cell(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for (cell, holding) in values_of(&f.root, "h3").await {
         let cell: u64 = cell.parse().expect("an H3 cell is stored as its index");
-        for key in ["place", "near"] {
-            let q = format!("{key}:{cell:x}");
+        for (key, radius) in [("h3", ""), ("near", ",1m")] {
+            let q = format!("{key}:{cell:x}{radius}");
             let got: HashSet<String> = every_uuid(&s, &q, None)
                 .await
                 .into_iter()

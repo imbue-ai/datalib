@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
     // Its source and document are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
     index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid,kind",
-    // `place:<cell>` and `near:<cell>` are ranges of this column
+    // `h3:`, `near:` and `bbox:` are ranges of this column
     // (datalib/backend/h3/README.md).
     index = "nodes_by_h3:h3",
     // The search bar's keys are on the columns they filter.

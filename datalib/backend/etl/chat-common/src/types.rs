@@ -293,7 +293,7 @@ pub struct NormalizedChatItem {
     pub replies: Option<Replies>,
     /// A place the item shares (a pinned location, a live location), drawn
     /// after its text as a `geo:` link and kept on its row, so the map and
-    /// `place:` find it. `None` for an item that shares none.
+    /// `near:` find it. `None` for an item that shares none.
     pub place: Option<SharedPlace>,
     /// What the provider could not do with this item while normalizing
     /// it — a stamp upstream sent that would not parse, a field left
