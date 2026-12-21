@@ -6,11 +6,13 @@
 //! holds. The change list a pass reads of the store follows the message
 //! too.
 
+use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::{EdgeKind, EdgeRow};
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::providers::Provider;
+use datalib_schema::row_images::RowImage;
 use datalib_schema::sections::ItemForm;
 use datalib_sql_work::ByTag;
 
@@ -375,4 +377,48 @@ fn the_change_list_names_a_deleted_message_gone_and_a_renamed_chat_relocated() {
     let changes = since(changes);
     assert!(changes.relocates());
     assert!(changes.nodes[CHAT].relocated);
+}
+
+/// The grid copy takes a document's images and photos with it, so one
+/// that changed alone, on a node whose row and piece did not, is a
+/// change to that node.
+#[test]
+fn the_change_list_names_a_node_whose_photo_alone_changed() {
+    let photographed = |pick| {
+        let mut md = chat(5);
+        md.photos = vec![NormalizedPhoto {
+            uuid: message_uuid(2),
+            pick,
+            ..crate::names::tests::photo()
+        }];
+        md
+    };
+    let (changes, _) = listing(&photographed(None), &photographed(Some(1)));
+    let changes = since(changes);
+    let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
+    assert_eq!(named, [message_uuid(2).as_str()]);
+    assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
+}
+
+#[test]
+fn the_change_list_names_the_message_whose_image_alone_changed() {
+    let mut pictured = chat(5);
+    pictured.images = vec![RowImage {
+        row_uuid: message_uuid(2),
+        blake3: "ab".repeat(32),
+        blob_step: "src/download".into(),
+        part_of: None,
+    }];
+    let (changes, _) = listing(&chat(5), &pictured);
+    let changes = since(changes);
+    let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
+    assert_eq!(named, [message_uuid(2).as_str()]);
+    assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
+
+    let (changes, _) = listing(&pictured, &chat(5));
+    assert_eq!(
+        since(changes).documents_touched(),
+        [CHAT.to_string()].into(),
+        "an image taken away is a change too"
+    );
 }

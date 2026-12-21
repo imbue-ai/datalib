@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::RowChange;
 use datalib_sql::sql;
+use futures::TryStreamExt;
 
 use super::{blocking, IndexedMarkdownStore};
 
@@ -24,8 +25,8 @@ pub enum Changes {
 /// Everything that is not what it was at the commit asked about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changed {
-    /// Each node whose row, piece, outgoing edges or filings changed, or
-    /// that came or went.
+    /// Each node whose row, piece, outgoing edges, filings, images or
+    /// photo changed, or that came or went.
     pub nodes: BTreeMap<String, NodeChange>,
     /// The documents whose own facts changed: the render's row, which
     /// holds its heading, front matter and key, or its contact record.
@@ -146,8 +147,10 @@ impl IndexedMarkdownStore {
             node.gone |= change == RowChange::Removed;
             node.relocated |= relocated;
         }
-        let parts: Vec<PartRow> = blocking(
-            sql!(
+        // Streamed, not collected: a source rendered again whole names
+        // every row it holds here.
+        blocking(async {
+            let mut parts = sql!(
                 "etl.render.changes.list_changed_node_parts",
                 "SELECT from_uuid, from_document_uuid, to_uuid, to_document_uuid \
                    FROM dolt_diff_sections WHERE from_ref = ?1 AND to_ref = ?2 \
@@ -157,27 +160,34 @@ impl IndexedMarkdownStore {
                    FROM dolt_diff_edges WHERE from_ref = ?1 AND to_ref = ?2 \
                  UNION ALL \
                  SELECT from_node_uuid, from_document_uuid, to_node_uuid, to_document_uuid \
-                   FROM dolt_diff_node_filings WHERE from_ref = ?1 AND to_ref = ?2"
+                   FROM dolt_diff_node_filings WHERE from_ref = ?1 AND to_ref = ?2 \
+                 UNION ALL \
+                 SELECT from_row_uuid, from_document_uuid, to_row_uuid, to_document_uuid \
+                   FROM dolt_diff_row_images WHERE from_ref = ?1 AND to_ref = ?2 \
+                 UNION ALL \
+                 SELECT from_photo_uuid, from_document_uuid, to_photo_uuid, to_document_uuid \
+                   FROM dolt_diff_source_photos WHERE from_ref = ?1 AND to_ref = ?2"
             )
-            .query_as()
+            .query_as::<PartRow>()
             .bind(&from)
             .bind(to)
-            .fetch_all(&self.pool),
-        )
-        .context("diff the pieces, edges and filings")?;
-        for (was_node, was_in, is_node, is_in) in parts {
-            for (node, document) in [(was_node, was_in), (is_node, is_in)] {
-                match (node, document) {
-                    (Some(node), Some(document)) => {
-                        out.node(node).documents.insert(document);
+            .fetch(&self.pool);
+            while let Some((was_node, was_in, is_node, is_in)) = parts.try_next().await? {
+                for (node, document) in [(was_node, was_in), (is_node, is_in)] {
+                    match (node, document) {
+                        (Some(node), Some(document)) => {
+                            out.node(node).documents.insert(document);
+                        }
+                        (None, Some(document)) => {
+                            out.documents.insert(document);
+                        }
+                        (_, None) => {}
                     }
-                    (None, Some(document)) => {
-                        out.documents.insert(document);
-                    }
-                    (_, None) => {}
                 }
             }
-        }
+            Ok::<_, sqlx::Error>(())
+        })
+        .context("diff the pieces, edges, filings, images and photos")?;
         let documents: Vec<String> = blocking(
             sql!(
                 "etl.render.changes.list_changed_document_facts",

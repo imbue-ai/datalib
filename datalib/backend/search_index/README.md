@@ -71,8 +71,8 @@ that commit's tree and the text version it drew with. The next pass
 reads the render store's change list since that commit
 (`IndexedMarkdownStore::changes_since`, the one the grid copy reads too)
 and looks only at the documents it names: a document one of whose
-nodes, pieces, edges or filings changed, or whose own render row or
-contact record did. It reads every document's key instead when there is no
+nodes, pieces, edges, filings, images or photos changed, or whose own
+render row or contact record did. It reads every document's key instead when there is no
 commit to diff from (the first pass, a new text version, a cut-short
 pass), or when a place that documents sit under was renamed or moved,
 since that moves the `In:` line of every document below it and the
