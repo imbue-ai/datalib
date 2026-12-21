@@ -31,6 +31,7 @@ import {
   lastSuccessOf,
   gotoManageWithConfig,
   nameCell,
+  panes,
   pickRowMenu,
   pickRowMenuAndConfirm,
   pipelineRow as row,
@@ -824,6 +825,13 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     // would ask afresh: this is the chip drawn before the sync,
     // following it.
     await expect(stepChip).toHaveClass(/entity-failed/, { timeout: 30_000 });
+    // With the log beside it the table is too narrow to draw the Last
+    // success cells: the grid draws only the columns in view.
+    await panes(page)
+      .filter({ has: page.locator(".rl-panel") })
+      .getByRole("button", { name: "Close this pane" })
+      .click();
+    await expect(log).toHaveCount(0);
     expect(await untilRowFinishesAndSyncIdle(page, "soured/ingest", succeeded)).toBe("Failed");
     await expandGroup(page, "soured");
     const failed = await lastSyncedOf(page, "soured/ingest");

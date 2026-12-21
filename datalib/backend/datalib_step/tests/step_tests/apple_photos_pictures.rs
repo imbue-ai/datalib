@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use datalib_embedder::Image;
+use datalib_embedder::ModelPicture;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 use datalib_search_index::InferenceCache;
@@ -13,20 +13,16 @@ use datalib_step_lib::embed_images::{embed_images_with, EmbedImage};
 
 const GROUP: &str = "tng_photos";
 
-/// A stand-in for the model: says what it was handed, and makes each
-/// picture's vector of its length.
+/// A stand-in for the model: says which pictures it was handed, by hash.
 #[derive(Clone, Default)]
 struct Fake {
-    handed: Arc<Mutex<Vec<Vec<u8>>>>,
+    handed: Arc<Mutex<Vec<String>>>,
 }
 
 impl EmbedImage for Fake {
-    fn embed_image(&mut self, bytes: &[u8], _orientation: u16) -> anyhow::Result<Image> {
-        self.handed.lock().unwrap().push(bytes.to_vec());
-        Ok(Image::Embedded {
-            vector: vec![bytes.len() as f32, 1.0],
-            tokens: 280,
-        })
+    fn embed_picture(&mut self, picture: &ModelPicture) -> anyhow::Result<Vec<f32>> {
+        self.handed.lock().unwrap().push(picture.hash());
+        Ok(vec![1.0, 1.0])
     }
 }
 
@@ -124,15 +120,15 @@ async fn a_photos_picture_is_embedded_from_the_jpeg_photos_drew() {
 
     let derivatives = library.join("resources/derivatives");
     let shown = std::fs::read_dir(derivatives.join("1")).unwrap();
-    let mut want: Vec<Vec<u8>> = shown
-        .map(|e| std::fs::read(e.unwrap().path()).unwrap())
-        .collect();
-    want.push(
-        std::fs::read(
-            derivatives.join("masters/1/1A2B3C4D-0002-4000-8000-000000000002_4_5005_c.jpeg"),
-        )
-        .unwrap(),
-    );
+    let hash = |path: PathBuf| {
+        let bytes = std::fs::read(path).unwrap();
+        let tokens = datalib_runtime::models::IMAGE_TOKENS;
+        ModelPicture::of(&bytes, 1, tokens).unwrap().hash()
+    };
+    let mut want: Vec<String> = shown.map(|e| hash(e.unwrap().path())).collect();
+    want.push(hash(derivatives.join(
+        "masters/1/1A2B3C4D-0002-4000-8000-000000000002_4_5005_c.jpeg",
+    )));
     want.sort();
     let mut handed = fake.handed.lock().unwrap().clone();
     handed.sort();

@@ -1,12 +1,14 @@
-//! `embed_on_modal_from_n_chunks`: an `embed` step that owes at least that
-//! many chunks sends them to the person's own Modal account, to be
-//! embedded on rented GPUs (docs/dev/embed_on_modal.md). The step
-//! keeps everything it does locally (what is owed, the prompts, the
-//! cache); only the embedding moves. A small driver on the bundled Node
-//! (`modal/embed_on_modal.mjs`) runs one Modal Sandbox per slice of
-//! prompts, each `datalib-step embed-prompts` in this release's `-cuda`
-//! image, and hands back each slice's vectors as it returns.
+//! An `embed` or `embed_images` step that owes at least as many chunks or
+//! pictures as its one parameter says sends them to the person's own Modal
+//! account, to be embedded on rented GPUs (docs/dev/embed_on_modal.md).
+//! The step keeps everything it does locally (what is owed, the prompts,
+//! the pictures' bytes, the cache); only the embedding moves. A small
+//! driver on the bundled Node (`modal/embed_on_modal.mjs`) runs one Modal
+//! Sandbox per slice, each `datalib-step embed-prompts` or
+//! `embed-pictures` in this release's `-cuda` image, and hands back each
+//! slice's vectors as it returns. `modal_run.rs` runs that driver.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -16,32 +18,94 @@ use datalib_etl::progress::Progress;
 use rustix::process::{Pid, Signal};
 use serde::Deserialize;
 
-/// The step's one parameter, as a person writes it.
-pub(crate) const PARAM: &str = "embed_on_modal_from_n_chunks";
+/// What a step sends: the two differ in their names, in the command that
+/// embeds them and in how they are cut into slices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    /// An `embed` step's chunks of text.
+    Chunks,
+    /// An `embed_images` step's pictures.
+    Pictures,
+}
+
+impl What {
+    /// The step's one parameter, as a person writes it.
+    pub(crate) fn param(self) -> &'static str {
+        match self {
+            What::Chunks => "embed_on_modal_from_n_chunks",
+            What::Pictures => "embed_on_modal_from_n_pictures",
+        }
+    }
+
+    pub(crate) fn noun(self) -> &'static str {
+        match self {
+            What::Chunks => "chunks",
+            What::Pictures => "pictures",
+        }
+    }
+
+    fn step(self) -> crate::function::Function {
+        match self {
+            What::Chunks => crate::function::Function::Embed,
+            What::Pictures => crate::function::Function::EmbedImages,
+        }
+    }
+
+    /// The `datalib-step` command a Sandbox embeds them with.
+    fn command(self) -> &'static str {
+        match self {
+            What::Chunks => "embed-prompts",
+            What::Pictures => "embed-pictures",
+        }
+    }
+
+    /// The running total of how many a run has embedded.
+    pub(crate) fn metric(self) -> &'static str {
+        match self {
+            What::Chunks => "modal_chunks_total",
+            What::Pictures => "modal_pictures_total",
+        }
+    }
+
+    /// Vectors written to the cache together.
+    pub(crate) fn kept_together(self) -> usize {
+        match self {
+            What::Chunks => 256,
+            What::Pictures => 32,
+        }
+    }
+}
 
 /// The driver, run with `node --input-type=module --eval`.
 const DRIVER: &str = include_str!("modal/embed_on_modal.mjs");
 
-/// An `embed` step's params.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EmbedParams {
-    /// Absent: nothing of the source leaves the machine. Present: a run
-    /// that owes at least this many chunks sends all of them to Modal.
-    pub(crate) embed_on_modal_from_n_chunks: Option<u64>,
-}
-
-pub fn params(value: serde_json::Value) -> Result<EmbedParams> {
-    let value = match value {
-        serde_json::Value::Null => serde_json::json!({}),
-        v => v,
+/// The threshold an `embed` or `embed_images` step's params name. Absent:
+/// nothing of the source leaves the machine. Present: a run that owes at
+/// least this many sends all of them to Modal.
+pub fn threshold(what: What, params: serde_json::Value) -> Result<Option<u64>> {
+    let takes = || {
+        format!(
+            "an `{}` step takes one parameter, `{}`, a whole number of {}",
+            what.step(),
+            what.param(),
+            what.noun()
+        )
     };
-    serde_json::from_value(value).with_context(|| {
-        format!("an `embed` step takes one parameter, `{PARAM}`, a whole number of chunks")
-    })
+    if params.is_null() {
+        return Ok(None);
+    }
+    let params: BTreeMap<String, serde_json::Value> =
+        serde_json::from_value(params).with_context(takes)?;
+    if let Some(other) = params.keys().find(|k| *k != what.param()) {
+        bail!("{}, not `{other}`", takes());
+    }
+    params
+        .get(what.param())
+        .map(|n| n.as_u64().with_context(|| format!("{}, not {n}", takes())))
+        .transpose()
 }
 
-/// Where one run's chunks are embedded.
+/// Where what one run owes is embedded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Route {
     Here,
@@ -88,12 +152,31 @@ impl SignIn {
 /// The loud failure for a run over the threshold that cannot reach Modal:
 /// what to do about it, both ways. Embedding here instead would cost the
 /// hours the person chose not to spend.
-pub(crate) fn not_signed_in(group: &str, owed: usize, threshold: u64, detail: &str) -> String {
+pub(crate) fn not_signed_in(
+    what: What,
+    group: &str,
+    owed: usize,
+    threshold: u64,
+    detail: &str,
+) -> String {
+    let (step, noun, param) = (what.step(), what.noun(), what.param());
     format!(
-        "`{group}/embed` owes {owed} chunks, at least its `{PARAM}` of {threshold}, so they go \
+        "`{group}/{step}` owes {owed} {noun}, at least its `{param}` of {threshold}, so they go \
          to Modal, and {detail}. Sign in with Modal's own CLI (`pip install modal`, then \
-         `modal setup`, which writes ~/.modal.toml); or raise `{PARAM}`, or take it out, \
-         to embed this source here"
+         `modal setup`, which writes ~/.modal.toml); or raise `{param}`, or take it out, \
+         to embed this source's {noun} here"
+    )
+}
+
+/// The failure when the image's `datalib-step` does not take the command at
+/// all: one from a release before that command.
+pub(crate) fn command_refused(what: What, image: &str, said: &str) -> String {
+    format!(
+        "{image} does not run `datalib-step {}` ({said}). A build between releases runs the \
+         last release's image, which may be from before that command: set `{IMAGE_ENV}` to \
+         an image of this build, or take out `{}` to embed here",
+        what.command(),
+        what.param()
     )
 }
 
@@ -101,6 +184,14 @@ pub(crate) fn not_signed_in(group: &str, owed: usize, threshold: u64, detail: &s
 /// own concurrency limit for the account may hold a run to fewer; the
 /// rest wait their turn there.
 pub(crate) const DEFAULT_SANDBOXES: usize = 100;
+/// The most Sandboxes a run of pictures has at once, whatever the config
+/// allows: the driver holds every slice it has out in memory, at up to
+/// [`Slicing::PICTURES`]' bytes, 640 MB for all of them.
+const PICTURE_SANDBOXES: usize = 8;
+/// The most slices of pictures on their way to a Sandbox at once. The
+/// slices share the machine's uplink, and a Sandbox waiting for its slice
+/// is billed like one embedding.
+const PICTURE_UPLOADS: usize = 4;
 /// What one prompt is expected to cost a T4 Sandbox: 40 ms, and 18.4 µs
 /// for each byte of its chunk, fitted on EmbeddingGemma 2 to 501 slices
 /// of a real library's re-embed, from placement to the answer read back
@@ -111,7 +202,13 @@ pub(crate) fn expected_work(chunk_bytes: usize) -> Duration {
     Duration::from_micros(40_000 + chunk_bytes as u64 * 184 / 10)
 }
 
-/// How a run's prompts are cut into slices.
+/// What one picture is expected to cost a T4 Sandbox: every picture is
+/// scaled to the same 280 tokens, so its size does not matter. Not
+/// measured: an M-series Mac's Metal takes about 0.6 s, and a T4 embeds text at
+/// about the rate Metal does.
+pub(crate) const EXPECTED_PICTURE_WORK: Duration = Duration::from_secs(1);
+
+/// How what a run owes is cut into slices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Slicing {
     /// The least expected work a Sandbox is started for. A Sandbox spends
@@ -121,37 +218,50 @@ pub(crate) struct Slicing {
     /// The most. The fit missed one source by a factor of 1.6, so a slice
     /// expected to take 8 minutes still ends inside a Sandbox's 15.
     pub(crate) most: Duration,
-    /// The most prompts, whatever their length: a slice's answer, about
-    /// 8 KB a prompt, is read back as one file, 32 MB at this many.
-    pub(crate) most_prompts: usize,
+    /// The most things, whatever their length: a slice's answer, about
+    /// 8 KB for each, is read back as one file, 32 MB at this many.
+    pub(crate) most_items: usize,
+    /// The most bytes, unless one thing alone is longer. A picture's are its
+    /// line's, up to 2.6 MB.
+    pub(crate) most_bytes: usize,
 }
 
 impl Slicing {
-    pub(crate) const T4: Slicing = Slicing {
+    pub(crate) const CHUNKS: Slicing = Slicing {
         least: Duration::from_secs(60),
         most: Duration::from_secs(8 * 60),
-        most_prompts: 4096,
+        most_items: 4096,
+        most_bytes: usize::MAX,
+    };
+    /// Five minutes rather than eight, since nothing has measured
+    /// [`EXPECTED_PICTURE_WORK`]: pictures twice as slow as it says still
+    /// end inside a Sandbox's 15.
+    pub(crate) const PICTURES: Slicing = Slicing {
+        least: Duration::from_secs(60),
+        most: Duration::from_secs(5 * 60),
+        most_items: 4096,
+        most_bytes: 80 << 20,
     };
 }
 
 /// What one slice holds: the driver logs it beside how long its Sandbox
 /// took.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Slice {
-    pub(crate) prompts: usize,
-    pub(crate) chunk_bytes: usize,
+    pub(crate) items: usize,
+    pub(crate) bytes: usize,
     pub(crate) expected: Duration,
 }
 
-/// Cuts a run's prompts, in the order they go to the driver, into slices
-/// of about equal [`expected_work`]: what the run owes spread over every
+/// Cuts what a run sends, in the order it goes to the driver, into slices
+/// of about equal expected work: what the run owes spread over every
 /// Sandbox allowed, within the [`Slicing`]'s bounds. Every slice but the
 /// last holds at least `budget`, so a run makes no more slices than it
 /// has Sandboxes unless a bound says otherwise.
 #[derive(Debug)]
 pub(crate) struct Slicer {
     pub(crate) budget: Duration,
-    most_prompts: usize,
+    slicing: Slicing,
     filling: Slice,
 }
 
@@ -163,35 +273,33 @@ impl Slicer {
             budget: Duration::from_nanos(share)
                 .max(slicing.least)
                 .min(slicing.most),
-            most_prompts: slicing.most_prompts.max(1),
+            slicing,
             filling: Slice::default(),
         }
     }
 
-    /// Adds a prompt whose chunk is `chunk_bytes` long; the slice it
+    /// The slice being filled, when a thing `bytes` long does not fit in
+    /// what it already holds: to be ended before that thing is sent.
+    pub(crate) fn make_room(&mut self, bytes: usize) -> Option<Slice> {
+        let f = &self.filling;
+        (f.items > 0 && f.bytes.saturating_add(bytes) > self.slicing.most_bytes)
+            .then(|| std::mem::take(&mut self.filling))
+    }
+
+    /// Adds a thing `bytes` long expected to take `work`; the slice it
     /// completes, if it does.
-    pub(crate) fn push(&mut self, chunk_bytes: usize) -> Option<Slice> {
+    pub(crate) fn push(&mut self, bytes: usize, work: Duration) -> Option<Slice> {
         let f = &mut self.filling;
-        f.prompts += 1;
-        f.chunk_bytes += chunk_bytes;
-        f.expected += expected_work(chunk_bytes);
-        (f.expected >= self.budget || f.prompts >= self.most_prompts)
+        f.items += 1;
+        f.bytes += bytes;
+        f.expected += work;
+        (f.expected >= self.budget || f.items >= self.slicing.most_items)
             .then(|| std::mem::take(&mut self.filling))
     }
 
     /// The last slice, unless it is empty.
     pub(crate) fn finish(&mut self) -> Option<Slice> {
-        (self.filling.prompts > 0).then(|| std::mem::take(&mut self.filling))
-    }
-}
-
-impl Default for Slice {
-    fn default() -> Slice {
-        Slice {
-            prompts: 0,
-            chunk_bytes: 0,
-            expected: Duration::ZERO,
-        }
+        (self.filling.items > 0).then(|| std::mem::take(&mut self.filling))
     }
 }
 
@@ -233,6 +341,9 @@ pub(crate) struct Options {
     /// Sandboxes at once: the config's `DATALIB_STEP_MODAL_MAX_SANDBOXES`, else
     /// [`DEFAULT_SANDBOXES`].
     pub(crate) sandboxes: usize,
+    /// Slices on their way into a Sandbox at once, from asking for it to
+    /// the slice being there.
+    pub(crate) uploads: usize,
     /// One Sandbox's longest life: the image's pull, the model's load,
     /// and a slice of long prompts, with room.
     pub(crate) timeout_ms: u64,
@@ -249,8 +360,19 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub(crate) fn for_this_build() -> Options {
+    pub(crate) fn for_this_build(what: What) -> Options {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let said = sandboxes(
+            var(SANDBOXES_ENV).or_else(|| var(datalib_env::DATALIB_STEP_MODAL_MAX_SANDBOXES)),
+        );
+        let (slicing, sandboxes, uploads) = match what {
+            What::Chunks => (Slicing::CHUNKS, said, said),
+            What::Pictures => (
+                Slicing::PICTURES,
+                said.min(PICTURE_SANDBOXES),
+                PICTURE_UPLOADS,
+            ),
+        };
         Options {
             image: var(IMAGE_ENV).unwrap_or_else(|| {
                 format!(
@@ -268,15 +390,14 @@ impl Options {
                 "/usr/bin/env",
                 "XDG_CACHE_HOME=/root/.cache",
                 "/opt/datalib/datalib-step",
-                "embed-prompts",
+                what.command(),
             ]
             .map(String::from)
             .to_vec(),
             app: "datalib-embed".to_string(),
-            slicing: Slicing::T4,
-            sandboxes: sandboxes(
-                var(SANDBOXES_ENV).or_else(|| var(datalib_env::DATALIB_STEP_MODAL_MAX_SANDBOXES)),
-            ),
+            slicing,
+            sandboxes,
+            uploads,
             timeout_ms: 15 * 60 * 1000,
             pause_ms: 1000,
             reach_ms: 60 * 1000,
@@ -300,13 +421,13 @@ pub(crate) struct Driver {
 impl Driver {
     /// From the runtime this build runs latchkey from: beside the
     /// binaries, or fetched as a release's.
-    pub(crate) fn from_runtime() -> Result<Driver> {
+    pub(crate) fn from_runtime(what: What) -> Result<Driver> {
         use datalib_runtime::node_runtime as nr;
         // Resolving latchkey puts the runtime in place, fetching it if the
         // install is a tarball's; the tree is the same one.
         nr::latchkey_command().map_err(|e| anyhow::anyhow!("{e}"))?;
         let root = nr::runtime_root().context("no runtime root after a resolution")?;
-        Driver::in_tree(&root, Options::for_this_build())
+        Driver::in_tree(&root, Options::for_this_build(what))
     }
 
     pub(crate) fn in_tree(root: &Path, options: Options) -> Result<Driver> {
@@ -342,6 +463,10 @@ impl Driver {
             .env(
                 OPTIONS_ENV,
                 serde_json::to_string(&self.options).context("driver options")?,
+            )
+            .env(
+                BUILDER_VERSION_ENV,
+                datalib_runtime::node_runtime::MODAL_IMAGE_BUILDER_VERSION,
             );
         datalib_env::inherit_only(&mut cmd, datalib_env::Child::Modal, &[]);
         cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
@@ -357,16 +482,21 @@ impl Driver {
 /// How the step tells the driver where the SDK is and what to do.
 const SDK_ENTRY_ENV: &str = "DATALIB_MODAL_SDK_ENTRY";
 const OPTIONS_ENV: &str = "DATALIB_MODAL_OPTIONS";
+/// Modal's own variable, which wins over the profile's
+/// `image_builder_version` and the workspace's default.
+const BUILDER_VERSION_ENV: &str = "MODAL_IMAGE_BUILDER_VERSION";
 
 /// A line of the driver's stdout.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Reply {
-    /// `model` is the key of the model the Sandbox's `embed-prompts`
+    /// `model` is the key of the model the Sandbox's `datalib-step`
     /// loaded, `None` from one that names none.
     Vector {
         hash: String,
         vector: Vec<f32>,
+        /// A prompt longer than the model's context, cut to fit.
+        #[serde(default)]
         cut: bool,
         model: Option<String>,
     },
@@ -375,8 +505,14 @@ pub(crate) enum Reply {
     /// One Sandbox ended: how long it lived, from when Modal placed it to
     /// its end, and whether its slice came back. One per attempt.
     Sandbox { sandbox_ms: u64, ok: bool },
-    /// Nothing could start.
-    Fatal { fatal: String, sign_in: bool },
+    /// Nothing could start, or (`refused`) the image's `datalib-step` does
+    /// not take the command, which no other Sandbox's would either.
+    Fatal {
+        fatal: String,
+        sign_in: bool,
+        #[serde(default)]
+        refused: bool,
+    },
 }
 
 /// Whether a vector the driver brought back was made by `wanted`, the model
@@ -385,6 +521,7 @@ pub(crate) enum Reply {
 /// names, the last release's on a build between releases, which embeds
 /// with that release's model.
 pub(crate) fn check_model(
+    what: What,
     got: Option<&str>,
     wanted: &str,
     image: &str,
@@ -399,7 +536,8 @@ pub(crate) fn check_model(
         "a Modal Sandbox on {image} {made_by}, not {wanted}, the model this build files \
          vectors under, so none of that Sandbox's vectors were cached. A build between \
          releases runs the last release's image, whose model may be another: set \
-         `{IMAGE_ENV}` to an image of this build, or take out `{PARAM}` to embed here"
+         `{IMAGE_ENV}` to an image of this build, or take out `{}` to embed here",
+        what.param()
     ))
 }
 
@@ -474,7 +612,7 @@ pub(crate) fn estimated_micro_usd(usage: &Usage, options: &Options) -> Option<u6
 
 /// One line for the Manage row and the log: what went to Modal, on what,
 /// for how long, and about what it cost.
-pub(crate) fn summary(embedded: usize, usage: &Usage, options: &Options) -> String {
+pub(crate) fn summary(what: What, embedded: usize, usage: &Usage, options: &Options) -> String {
     let sandboxes = match usage.failed {
         0 => format!("{} {} Sandbox(es)", usage.sandboxes, options.gpu),
         n => format!(
@@ -487,7 +625,8 @@ pub(crate) fn summary(embedded: usize, usage: &Usage, options: &Options) -> Stri
         None => format!("no price known for a {} GPU", options.gpu),
     };
     format!(
-        "embedded {embedded} chunks on Modal: {sandboxes}, {} of Sandbox time, {cost}",
+        "embedded {embedded} {} on Modal: {sandboxes}, {} of Sandbox time, {cost}",
+        what.noun(),
         duration(usage.sandbox_ms)
     )
 }
@@ -551,12 +690,12 @@ pub(crate) fn request_line(hash: &str, prompt: &str) -> String {
     line
 }
 
-/// The input line that ends a slice: the prompts since the last one go to
-/// a Sandbox of their own.
+/// The input line that ends a slice: what was sent since the last one goes
+/// to a Sandbox of its own.
 pub(crate) fn slice_end_line(slice: &Slice) -> String {
     let mut line = serde_json::json!({"slice": {
-        "prompts": slice.prompts,
-        "chunk_bytes": slice.chunk_bytes,
+        "items": slice.items,
+        "bytes": slice.bytes,
         "expected_ms": slice.expected.as_millis() as u64,
     }})
     .to_string();
@@ -578,25 +717,53 @@ mod tests {
 
     #[test]
     fn params_take_a_whole_number_and_nothing_else() {
-        assert_eq!(
-            params(serde_json::Value::Null).unwrap(),
-            EmbedParams::default()
-        );
-        assert_eq!(
-            params(serde_json::json!({PARAM: 5000}))
-                .unwrap()
-                .embed_on_modal_from_n_chunks,
-            Some(5000)
-        );
-        for bad in [
-            serde_json::json!({PARAM: "lots"}),
-            serde_json::json!({PARAM: -1}),
-            serde_json::json!({PARAM: 2.5}),
-            serde_json::json!({"embed_on_modal": 1}),
+        for (what, other) in [
+            (What::Chunks, What::Pictures),
+            (What::Pictures, What::Chunks),
         ] {
-            let err = format!("{:#}", params(bad.clone()).unwrap_err());
-            assert!(err.contains(PARAM), "{bad}: {err}");
+            let read = |v| threshold(what, v);
+            assert_eq!(read(serde_json::Value::Null).unwrap(), None);
+            assert_eq!(read(serde_json::json!({})).unwrap(), None);
+            assert_eq!(
+                read(serde_json::json!({what.param(): 5000})).unwrap(),
+                Some(5000)
+            );
+            for bad in [
+                serde_json::json!({what.param(): "lots"}),
+                serde_json::json!({what.param(): -1}),
+                serde_json::json!({what.param(): 2.5}),
+                serde_json::json!({"embed_on_modal": 1}),
+                serde_json::json!({other.param(): 1}),
+            ] {
+                let err = format!("{:#}", read(bad.clone()).unwrap_err());
+                assert!(err.contains(what.param()), "{bad}: {err}");
+            }
         }
+    }
+
+    // An older workspace's default builder version is refused by the SDK
+    // before any Sandbox starts.
+    #[test]
+    fn the_driver_asks_for_the_builder_version_the_sdk_supports() {
+        let driver = Driver {
+            node: PathBuf::from("node"),
+            sdk_entry: PathBuf::from("index.js"),
+            options: Options::for_this_build(What::Chunks),
+            env: Vec::new(),
+        };
+        let cmd = driver.command().unwrap();
+        let set: Vec<_> = cmd
+            .as_std()
+            .get_envs()
+            .filter(|(k, _)| *k == BUILDER_VERSION_ENV)
+            .map(|(_, v)| v.map(|v| v.to_owned()))
+            .collect();
+        assert_eq!(
+            set,
+            [Some(std::ffi::OsString::from(
+                datalib_runtime::node_runtime::MODAL_IMAGE_BUILDER_VERSION
+            ))]
+        );
     }
 
     #[test]
@@ -631,13 +798,14 @@ mod tests {
     #[test]
     fn a_vector_passes_only_from_the_model_this_build_files_under() {
         let image = "ghcr.io/imbue-ai/datalib:0.59.0-cuda";
-        assert_eq!(check_model(Some("new@2"), "new@2", image), Ok(()));
+        let check = |got| check_model(What::Chunks, got, "new@2", image);
+        assert_eq!(check(Some("new@2")), Ok(()));
         for (got, says) in [
             (Some("old@1"), "embedded with old@1"),
             (None, "named no model"),
         ] {
-            let err = check_model(got, "new@2", image).unwrap_err();
-            for want in [says, "not new@2", image, IMAGE_ENV, PARAM] {
+            let err = check(got).unwrap_err();
+            for want in [says, "not new@2", image, IMAGE_ENV, What::Chunks.param()] {
                 assert!(err.contains(want), "{got:?}: wants {want}: {err}");
             }
         }
@@ -661,12 +829,19 @@ mod tests {
         }
         .signed_in());
         let said = not_signed_in(
+            What::Chunks,
             "gmail",
             7000,
             5000,
             "this machine is not signed in to Modal",
         );
-        for want in ["gmail/embed", "7000", "5000", "modal setup", PARAM] {
+        for want in [
+            "gmail/embed",
+            "7000",
+            "5000",
+            "modal setup",
+            What::Chunks.param(),
+        ] {
             assert!(said.contains(want), "{want}: {said}");
         }
         // Named there, a token reaches every child of the sync: custom and
@@ -690,7 +865,7 @@ mod tests {
     /// ($0.141912) and 2 GiB ($0.048024) at the Sandbox's list price.
     #[test]
     fn the_estimate_prices_the_gpu_and_the_assumed_use() {
-        let options = Options::for_this_build();
+        let options = Options::for_this_build(What::Chunks);
         let mut usage = Usage::default();
         usage.add(3_600_000, true);
         let t4 = Options {
@@ -714,14 +889,14 @@ mod tests {
     fn the_summary_says_what_ran_how_long_and_what_it_cost() {
         let options = Options {
             gpu: "T4".into(),
-            ..Options::for_this_build()
+            ..Options::for_this_build(What::Chunks)
         };
         let mut usage = Usage::default();
         usage.add(90_000, true);
         usage.add(150_000, false);
         usage.add(120_000, true);
         assert_eq!(
-            summary(8192, &usage, &options),
+            summary(What::Chunks, 8192, &usage, &options),
             "embedded 8192 chunks on Modal: 3 T4 Sandbox(es), 1 of them failed, \
              6 min 0 s of Sandbox time, about $0.08 at list price"
         );
@@ -729,7 +904,9 @@ mod tests {
             gpu: "Z9".into(),
             ..options
         };
-        assert!(summary(1, &usage, &unpriced).ends_with("no price known for a Z9 GPU"));
+        assert!(
+            summary(What::Pictures, 1, &usage, &unpriced).ends_with("no price known for a Z9 GPU")
+        );
     }
 
     /// The fit's own numbers: a prompt of 289 bytes, the shortest
@@ -743,7 +920,10 @@ mod tests {
     }
 
     fn cut(slicer: &mut Slicer, chunks: impl IntoIterator<Item = usize>) -> Vec<Slice> {
-        let mut out: Vec<Slice> = chunks.into_iter().filter_map(|c| slicer.push(c)).collect();
+        let mut out: Vec<Slice> = chunks
+            .into_iter()
+            .filter_map(|c| slicer.push(c, expected_work(c)))
+            .collect();
         out.extend(slicer.finish());
         out
     }
@@ -755,16 +935,16 @@ mod tests {
     fn uneven_prompts_cut_into_slices_of_about_equal_work() {
         let chunks: Vec<usize> = [3000; 2000].into_iter().chain([100; 2000]).collect();
         let owed: Duration = chunks.iter().map(|&c| expected_work(c)).sum();
-        let mut slicer = Slicer::new(owed, 4, Slicing::T4);
+        let mut slicer = Slicer::new(owed, 4, Slicing::CHUNKS);
         let budget = slicer.budget;
         let slices = cut(&mut slicer, chunks);
         assert_eq!(slices.len(), 4, "{slices:?}");
-        assert_eq!(slices.iter().map(|s| s.prompts).sum::<usize>(), 4000);
+        assert_eq!(slices.iter().map(|s| s.items).sum::<usize>(), 4000);
         for s in &slices[..3] {
             assert!(s.expected >= budget, "{s:?}");
             assert!(s.expected < budget + expected_work(3000), "{s:?}");
         }
-        assert!(slices[0].prompts < slices[3].prompts, "{slices:?}");
+        assert!(slices[0].items < slices[3].items, "{slices:?}");
     }
 
     /// What is owed spread over the Sandboxes allowed, but no less than a
@@ -772,7 +952,7 @@ mod tests {
     #[test]
     fn a_slices_budget_is_a_share_of_the_run_within_bounds() {
         let budget = |owed_secs: u64, sandboxes| {
-            Slicer::new(Duration::from_secs(owed_secs), sandboxes, Slicing::T4).budget
+            Slicer::new(Duration::from_secs(owed_secs), sandboxes, Slicing::CHUNKS).budget
         };
         assert_eq!(budget(200, 100), Duration::from_secs(60));
         assert_eq!(budget(20_000, 100), Duration::from_secs(200));
@@ -789,24 +969,51 @@ mod tests {
     /// answer is read back as one file.
     #[test]
     fn a_slice_holds_at_most_its_prompts() {
-        let mut slicer = Slicer::new(Duration::from_secs(10_000), 1, Slicing::T4);
+        let mut slicer = Slicer::new(Duration::from_secs(10_000), 1, Slicing::CHUNKS);
         let slices = cut(&mut slicer, [10; 5000]);
-        let counts: Vec<usize> = slices.iter().map(|s| s.prompts).collect();
+        let counts: Vec<usize> = slices.iter().map(|s| s.items).collect();
         assert_eq!(counts, [4096, 904]);
+    }
+
+    /// Large pictures fill a slice by their bytes before their work, since
+    /// the driver holds every slice it has out; one larger than that is a
+    /// slice of its own.
+    #[test]
+    fn a_slice_of_pictures_holds_at_most_its_bytes() {
+        const MB: usize = 1 << 20;
+        let mut slicer = Slicer::new(Duration::from_secs(10_000), 1, Slicing::PICTURES);
+        let mut slices: Vec<Slice> = Vec::new();
+        for bytes in [vec![25 * MB; 7], vec![100 * MB, MB]].concat() {
+            slices.extend(slicer.make_room(bytes));
+            slices.extend(slicer.push(bytes, EXPECTED_PICTURE_WORK));
+        }
+        slices.extend(slicer.finish());
+        let held: Vec<(usize, usize)> = slices.iter().map(|s| (s.items, s.bytes / MB)).collect();
+        assert_eq!(held, [(3, 75), (3, 75), (1, 25), (1, 100), (1, 1)]);
+    }
+
+    /// A run of pictures keeps to what the driver can hold in memory,
+    /// however many Sandboxes the config allows.
+    #[test]
+    fn pictures_run_in_fewer_sandboxes_than_text() {
+        let o = Options::for_this_build(What::Pictures);
+        assert!(o.sandboxes <= PICTURE_SANDBOXES, "{o:?}");
+        assert!(o.uploads <= PICTURE_UPLOADS, "{o:?}");
+        assert_eq!(o.command.last().unwrap(), "embed-pictures");
     }
 
     #[test]
     fn a_slice_end_line_says_what_the_slice_holds() {
         let line = slice_end_line(&Slice {
-            prompts: 3,
-            chunk_bytes: 900,
+            items: 3,
+            bytes: 900,
             expected: Duration::from_micros(136_560),
         });
         assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
         let said: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(
             said,
-            serde_json::json!({"slice": {"prompts": 3, "chunk_bytes": 900, "expected_ms": 136}})
+            serde_json::json!({"slice": {"items": 3, "bytes": 900, "expected_ms": 136}})
         );
     }
 
@@ -821,7 +1028,7 @@ mod tests {
 
     #[test]
     fn the_image_is_this_releases_cuda_variant() {
-        let o = Options::for_this_build();
+        let o = Options::for_this_build(What::Chunks);
         if std::env::var_os(IMAGE_ENV).is_none() {
             assert_eq!(
                 o.image,

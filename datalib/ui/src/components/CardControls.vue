@@ -13,7 +13,7 @@ import type { CardCtx } from "@/cards/types";
 const props = defineProps<{
   source: string;
   ctx: CardCtx;
-  // Whether the card can be closed on its own: the pane beside the view.
+  // Whether the card can be closed on its own: one of several panes.
   closable?: boolean;
 }>();
 
@@ -71,7 +71,10 @@ watch(helpOpen, (open) => {
     :aria-expanded="helpOpen"
     @click="helpOpen = !helpOpen"
   >
-    ?
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" />
+    </svg>
   </button>
   <Teleport to="body">
     <div v-if="helpOpen && help" class="card-help-backdrop" @click.self="helpOpen = false">
@@ -87,10 +90,10 @@ watch(helpOpen, (open) => {
   <button
     v-if="closable"
     class="card-control card-control--close"
-    title="close card"
+    title="Close this pane"
     @click="ctx.host.close()"
   >
-    ✕
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
   </button>
 </template>
 
@@ -100,17 +103,33 @@ watch(helpOpen, (open) => {
    as siblings — so they keep the bar's existing gap and alignment. */
 .card-control {
   flex: 0 0 auto;
+  min-width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
+  border-radius: var(--datalib-radius);
   background: transparent;
   color: var(--datalib-muted);
   cursor: pointer;
-  font-size: var(--datalib-font-size-small);
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1;
   text-decoration: none;
-  padding: 0.2rem 0;
 }
 .card-control:hover {
+  background: var(--datalib-hover);
   color: var(--datalib-fg);
+}
+.card-control svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 </style>
 

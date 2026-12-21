@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The search as a list: each result with the words that were typed
-// marked. A click opens the result in the tab's view, beside the list
-// column this sits in; ⌘ and Shift select more and open nothing
+// marked. A click opens the result where the browser puts it: in this
+// pane, or the one it feeds. The strip at a row's right edge and ⌥-click
+// open it in a pane beside; ⌘ and Shift select more and open nothing
 // (grid/listSelection.ts). One of the Search card's two views
 // (GridCard.ce.vue hosts it and owns the query, the selection and the
 // menu); the other is the table.
@@ -13,7 +14,7 @@ import { oneAtATime, subscribeLive } from "@/live";
 import { iconUrl } from "@/config/icons";
 import { ensureFrontend } from "./frontendRegistry";
 import { thumbnailUrl } from "./photos";
-import { freeText, markWords, titleWithin } from "./search";
+import { markWords, titleWithin } from "./search";
 import { datesInText, listDateText } from "./dates";
 import { contactPageCell, contactPages } from "./contactPages";
 import { people, peopleTitle } from "./contacts";
@@ -37,6 +38,7 @@ import { clickInList, keyInList, onlyPick, type ListPicks } from "@/grid/listSel
 import { copyToClipboard } from "@/clipboard";
 import { outsideLink } from "@/outsideLink";
 import { openRow, subjectOf } from "./rowCard";
+import { noteHow } from "./openHow";
 import { chipElAt } from "./chipActions";
 import { startDrag } from "./nodeDrag";
 import { saidInShort } from "./annotateMany";
@@ -46,17 +48,11 @@ const props = defineProps<{
   ctx: CardCtx;
   // The query to show results for: the host's, once typing has paused.
   query: string;
-  // Whether this view is the one shown. A hidden list asks nothing, and
-  // catches up when it is shown again.
-  active: boolean;
   // The order the host asks for; null for the search's own.
   sort: string | null;
   // The name of the place the search is held to, which a result's own name
   // may only repeat.
   within?: string | null;
-  // The document that place is, when it is one: the result picked until
-  // another is, and all there is where nothing else is directly there.
-  lead?: string | null;
   // What is selected, shared with the table, and the one of them last picked.
   selected: ReadonlySet<string>;
   current: string | null;
@@ -188,25 +184,6 @@ async function run(keepPick = false, seek = false) {
   }
 }
 
-const wordless = (q: string | null) => q !== null && freeText(q) === "";
-const leads = () => !!props.lead && wordless(shownQuery.value);
-
-/// The result picked before any is: the place's own document while
-/// nothing has been typed, which the place opens with beside it.
-function firstPick(): SearchRow | null {
-  if (!leads()) return null;
-  return results.value.find((r) => r.is_document && r.document_uuid === props.lead) ?? null;
-}
-
-/// The place's own document is all there is, or may yet be.
-const alone = computed(() => {
-  if (!props.lead) return false;
-  if (shownQuery.value === null) return true;
-  const [only, ...more] = results.value;
-  const own = only === undefined || only.document_uuid === props.lead;
-  return leads() && own && more.length === 0 && nextOffset.value === null;
-});
-
 // The page on its way, so a second ask while it is out waits for it.
 let moreOut: Promise<void> | null = null;
 const loadingMore = ref(false);
@@ -251,12 +228,9 @@ async function fetchMore(fetch: { from: number; limit: number }) {
 }
 
 watch(
-  () => [props.query, props.sort, props.active] as const,
-  ([, , active], [, , was]) => {
-    if (!active) return;
-    // Shown again: on what was picked in the table meanwhile.
-    if (keyNow() !== answered) void run(false, !was);
-    else if (!was) void nextTick(showCurrent);
+  () => [props.query, props.sort] as const,
+  () => {
+    if (keyNow() !== answered) void run();
   },
 );
 
@@ -279,8 +253,6 @@ const order = computed(() => results.value.map((r) => r.uuid));
 /// one picked, else the first selected here, else what the place opens with.
 const picks = computed((): ListPicks => {
   const here = order.value.filter((id) => props.selected.has(id));
-  const lead = here.length === 0 ? firstPick() : null;
-  if (lead) return onlyPick(lead.uuid);
   const current = props.current !== null && here.includes(props.current) ? props.current : here[0];
   return { ids: props.selected, current: current ?? null, anchor: anchor.value };
 });
@@ -292,6 +264,15 @@ watch(pickedRows, (rows) => emit("picked", rows));
 function select(next: ListPicks) {
   anchor.value = next.anchor;
   emit("select", next);
+}
+
+function openBeside(row: SearchRow) {
+  select(onlyPick(row.uuid));
+  clearTimeout(opening);
+  void openRow(row, (source) => {
+    noteHow("beside");
+    props.ctx.host.open(source);
+  });
 }
 
 /// ⌘, Ctrl and Shift only select, as in Mail; ⌥ opens beside, as anywhere.
@@ -374,11 +355,11 @@ function onListKey(e: KeyboardEvent) {
 }
 
 /// Takes the keyboard to what `next` picks, and opens it once the arrows
-/// stop when `open`.
+/// stop when `open`, unless it would take the place of this list.
 function go(next: ListPicks, open = true) {
   select(next);
   clearTimeout(opening);
-  const row = open && results.value.find((r) => r.uuid === next.current);
+  const row = open && props.ctx.host.feeds() && results.value.find((r) => r.uuid === next.current);
   if (row) opening = setTimeout(() => openPicked(row), SETTLE_MS);
   void nextTick(() => {
     const el = rowOf(next.current);
@@ -494,26 +475,20 @@ let endObserver: IntersectionObserver | null = null;
 /// Measured, not the observer's last word, which lags rows just added.
 function readOnIfNearEnd() {
   const el = rowsEl.value;
-  if (!el || !props.active || el.clientHeight === 0) return;
+  if (!el || el.clientHeight === 0) return;
   if (el.scrollHeight - el.scrollTop - el.clientHeight < READ_AHEAD_PX) void more();
 }
-const refresh = oneAtATime(async () => {
-  if (props.active) await run(true);
-  else {
-    shownQuery.value = null;
-    answered = null;
-  }
-});
+const refresh = oneAtATime(() => run(true));
 let stop: (() => void) | null = null;
 onMounted(() => {
   // Which applet serves pictures is in the frontend manifest; a row's
   // thumbnail waits for it.
   void ensureFrontend();
-  if (props.active) void run();
+  void run();
   if (rowsEl.value && endEl.value && typeof IntersectionObserver !== "undefined") {
     endObserver = new IntersectionObserver(
       ([e]) => {
-        if (e.isIntersecting && props.active) void more();
+        if (e.isIntersecting) void more();
       },
       { root: rowsEl.value, rootMargin: `0px 0px ${READ_AHEAD_PX}px 0px` },
     );
@@ -543,7 +518,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="listEl" class="sc">
-    <div v-show="!alone" class="sc-bar">
+    <div class="sc-bar">
       <p class="sc-count" aria-live="polite" data-testid="search-list-count">
         {{ loading ? "Searching…" : `${total.toLocaleString()} results`
         }}<template v-if="pickedRows.length > 1"> · {{ pickedRows.length }} selected</template>
@@ -555,7 +530,6 @@ onBeforeUnmount(() => {
     <div class="sc-main" :data-shown-query="shownQuery">
       <span ref="beforeList" class="sc-edge" tabindex="-1" />
       <ul
-        v-show="!alone"
         ref="rowsEl"
         class="sc-list"
         role="listbox"
@@ -614,6 +588,16 @@ onBeforeUnmount(() => {
               ><span v-if="saidOf(r)" class="sc-said"> · {{ saidOf(r) }}</span>
             </span>
           </span>
+          <button
+            type="button"
+            class="sc-beside"
+            tabindex="-1"
+            title="Open beside this list (⌥-click)"
+            aria-label="Open beside this list"
+            @click.stop="openBeside(r)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM12 4v16" /></svg>
+          </button>
         </li>
         <li ref="endEl" role="presentation" class="sc-more" data-testid="search-list-end">
           <template v-if="nextOffset != null && loadingMore">Loading more…</template>
@@ -670,6 +654,7 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .sc-list {
+  --sc-beside-w: 32px;
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
@@ -678,11 +663,12 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 .sc-result {
+  position: relative;
   display: flex;
   gap: 10px;
   box-sizing: border-box;
   width: 100%;
-  padding: 8px var(--datalib-pad);
+  padding: 8px calc(var(--sc-beside-w) + 8px) 8px var(--datalib-pad);
   border-left: 3px solid transparent;
   border-bottom: 1px solid var(--datalib-border-soft);
   cursor: pointer;
@@ -740,6 +726,37 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   color: var(--datalib-faint);
   font-size: var(--datalib-font-size-small);
+}
+/* The row's whole right edge. Its room is kept while it is hidden, so no
+   row changes size under the pointer. */
+.sc-beside {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--sc-beside-w);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--datalib-border-soft);
+  background: none;
+  color: var(--datalib-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.sc-result:hover .sc-beside {
+  opacity: 1;
+}
+.sc-result .sc-beside:hover {
+  background: var(--datalib-accent);
+  color: var(--datalib-bg);
+}
+.sc-beside svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
 }
 .sc-snippet {
   color: var(--datalib-muted);

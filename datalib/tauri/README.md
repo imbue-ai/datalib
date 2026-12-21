@@ -86,9 +86,10 @@ The window always points at the spawned backend serving its embedded
 UI, so Tauri's own dev-server (`devUrl` / `beforeDevCommand`) is unused —
 there is no `tauri dev` Vite workflow here, and `frontendDist` points at
 `launcher-dist/`, whose single page is the libraries screen — the one bundled
-page this shell has. Boot takes a data root from the first positional
-arg or `$DATALIB_DATA_ROOT`; with neither set the libraries screen
-opens and asks.
+page this shell has. The libraries screen opens first. A data root
+named as the first positional arg or in `$DATALIB_DATA_ROOT` then opens
+as one double-clicked in Finder would (below): at once if the screen
+lists it, else once the person clicks Open.
 
 ## The libraries screen
 
@@ -193,9 +194,11 @@ write before writing anything. Two screens, one each side of the
 backend boundary — the shell knows about folders, the app knows about
 configs.
 
-Backend resolution at runtime: `$DATALIB_HTTP_BIN` (dev override,
-point it at a fresh Bazel build without rebundling) → the bundled
-`Resources/binaries/datalib-http`. The child finds the pipeline
+Backend resolution at runtime: `$DATALIB_HTTP_BIN`, read only by a
+debug build (point it at a fresh Bazel build without rebundling), → the
+bundled `Resources/binaries/datalib-http`. A release build ignores it,
+and `$DATALIB_DOLTLITE_BIN` the same way: whoever launches the app
+chooses its environment. The child finds the pipeline
 binaries itself: `$DATALIB_BINARY_DIR` (inherited) → a sibling of its
 own executable, which is exactly where
 the bundle puts them. Once the spawned backend has taken its library,
@@ -274,6 +277,27 @@ this; a build from source is asked too, or refused.
   judged each program by its own signature instead, an entitled
   `datalib-doltlite` would let anyone who runs it in; unentitled, the
   library fails to open instead, which says so.
+- **Once there is a protected folder, the app takes nothing from how
+  it was launched.** Every program the app starts can read the folder,
+  whichever library it serves, and any program can launch the app with
+  an environment of its choosing (`open --env`, `launchctl setenv`).
+  So, from the moment the folder exists:
+  1. The server starts with an empty environment but for the variables
+     `protected::server_inherits` names (language, time zone, `TMPDIR`,
+     the user's name, Rust's logging), `PATH` set to
+     `protected::SYSTEM_PATH` and `HOME` from the account database
+     (`account_home`), not from `$HOME`.
+  2. The shell does not run the login shell for its `PATH`
+     (`inherit_shell_path`), since that runs the person's dotfiles.
+  3. A library outside the folder opens only after the person clicks
+     Open, in a dialog that says what it runs can read the protected
+     libraries.
+
+  A custom step that runs a Homebrew or nvm program names its full path,
+  and a source's secret set with `launchctl setenv` no longer reaches its
+  step. What any program can still do: change what an ordinary library's
+  config runs, and wait for the person to open it
+  ([`security_posture.md`](../../docs/dev/security_posture.md)).
 - **macOS makes the folder**, the first time the app asks for it
   (`make_protected_container`, `NSFileManager`); the shell only ever
   creates libraries inside the one it names.
@@ -405,8 +429,13 @@ The plan it follows, with what was measured and what is not yet:
   a drop on the Dock icon or `open <library>.datalib` hands it to the
   app. Show Package Contents lists its files. macOS sends the folder as
   a `file:` URL, which `tauri-plugin-deep-link` passes on with the
-  `datalib:` links, and `open_folder` opens it, asking first when it
-  would close another library (`launcher::opening`). A library made
+  `datalib:` links, and `open_folder` opens it. It asks first, in a
+  native dialog, when it would close another library
+  (`launcher::opening`), and when the libraries screen does not list the
+  library (`launcher::opens_unasked`): a library runs the programs its
+  config names, so one from a download, or named to `open` by another
+  program, must not start them unasked. Once there is a protected
+  folder, only a library inside it opens unasked. A library made
   before the extension is a plain folder and still opens from the
   libraries screen. Nothing renames one: a protected library's keychain
   item is named for its folder, `Datalib Latchkey - Mail.datalib` for a

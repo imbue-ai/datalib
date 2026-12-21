@@ -1,6 +1,5 @@
 // Things with a `datalib:` name on a drag: rows of a list or a table,
-// dropped on a label to file them or on a folder of Home to keep links to
-// them. A chip's own drag carries one name as `text/uri-list`, which a drop
+// dropped on a label to file them. A chip's own drag carries one name as `text/uri-list`, which a drop
 // takes too. A drag may come from another app, so every name is checked.
 import { isLinkName } from "./library";
 import type { Subject } from "./annotateMany";

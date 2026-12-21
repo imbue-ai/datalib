@@ -311,6 +311,17 @@ pub const AUTHORS_SQL: Sql = sql!(
      GROUP BY author_handle, author"
 );
 
+/// A node inside a document is under what its document is under: the
+/// table of descendants holds only nodes outside documents.
+const ANCESTORS_SQL: Sql = sql!(
+    "unified_grid_and_search_index.list_ancestors",
+    "SELECT n.uuid, d.ancestor_uuid \
+       FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+       JOIN node_descendants d INDEXED BY node_descendants_by_node \
+         ON d.node_uuid = COALESCE(n.document_uuid, n.uuid) \
+      WHERE n.uuid IN (SELECT value FROM json_each(?))"
+);
+
 /// Every handle the sources name, with the one of its names that sorts
 /// first: who the index knows, whether they wrote anything or not.
 pub const NAMED_SQL: Sql = sql!(
@@ -1939,6 +1950,18 @@ impl IndexRepo for DoltRepo {
                 })
                 .collect(),
         ))
+    }
+
+    async fn nodes_above(&self, uuids: &[String]) -> Result<Vec<(String, String)>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        ANCESTORS_SQL
+            .query_as()
+            .bind(json_array(uuids)?)
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("list the nodes above: {e}")))
     }
 
     async fn named(&self) -> Result<Vec<(String, String)>, RepoError> {

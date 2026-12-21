@@ -240,6 +240,10 @@ pub trait IndexRepo: Send + Sync {
     /// wrote and the name it wrote the most under.
     async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError>;
 
+    /// Each of `uuids` with every node it, or the document it is in, is at
+    /// or under, as `(node, ancestor)`.
+    async fn nodes_above(&self, uuids: &[String]) -> Result<Vec<(String, String)>, RepoError>;
+
     /// Every handle a source gave a name, whether it wrote anything or
     /// not, with one of its names.
     async fn named(&self) -> Result<Vec<(String, String)>, RepoError>;

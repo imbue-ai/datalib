@@ -175,7 +175,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
             Provider::Email,
             blocks::markdown(&datalib_etl_email_render::render::render::html_markdown(
                 text,
-            )),
+            )?),
         )?,
         Enters::Plain => chat(Provider::Signal, blocks::typed(text))?,
         Enters::Forge => forge(text)?,

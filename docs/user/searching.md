@@ -5,7 +5,10 @@ search box at the top of the app (Enter runs it in the search you are on,
 or a new tab from anywhere else; ⌘Enter always opens a new tab; and its arrow
 opens Advanced search, whose every setting writes the same
 words into the box; picking a place in the Library puts it at the start of
-the box as `under:` and keeps the rest of your search), `datalib-applet search <data_root> '<query>'`
+the box as `under:` and keeps the rest of your search; on a document's page,
+a source's Sync or the Dashboard the box holds the `under:` of what you are
+looking at, so words you add search it and taking the term out searches
+everything), `datalib-applet search <data_root> '<query>'`
 from a shell (no app or server needed; it prints JSON), and
 `GET /applet/unified_grid_and_search_index/search?q=…` on a running
 `datalib-http`. This page is that language.
@@ -442,8 +445,8 @@ in Table:
   labels, *New label…* included. A tick is for what all of them have, and
   "mixed" for what only some do.
 - Or press 1 to 5 for stars, and 0 to clear them.
-- Or drag them onto a label under Annotations in the sidebar. Dragged
-  onto a folder of Home, they are kept there as links.
+- Or drag them onto a label under Annotations in the sidebar: onto
+  *Bookmarks* or a label inside it to bookmark them.
 - ⌘Z (Ctrl+Z), or *Undo* on the message at the bottom, takes back the
   last of these.
 

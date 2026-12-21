@@ -186,14 +186,23 @@ pub fn description_item(source_id: &str, chat_id: &str, text: Vec<Block>) -> Nor
 }
 
 /// HTML someone wrote: a pin's description, Gemini's answer. Pictures
-/// are left to the attachments that carry them.
-pub fn html(html: &str) -> Vec<Block> {
-    let md = htmd::HtmlToMarkdown::builder()
+/// are left to the attachments that carry them. HTML nested too deep to
+/// convert is left out, and said in `problems`.
+pub fn html(html: &str, problems: &mut Vec<Problem>) -> Vec<Block> {
+    let converter = htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "img"])
-        .build()
-        .convert(html)
-        .unwrap_or_default();
-    blocks::markdown(md.trim())
+        .build();
+    match datalib_etl_chat_common::html::markdown(&converter, html) {
+        Ok(md) => blocks::markdown(md.trim()),
+        Err(too_deep) => {
+            problems.push(Problem::lossy_explained(
+                datalib_etl_chat_common::html::RULE,
+                None,
+                &too_deep.to_string(),
+            ));
+            Vec::new()
+        }
+    }
 }
 
 /// `value` as a person typed it, or nothing.

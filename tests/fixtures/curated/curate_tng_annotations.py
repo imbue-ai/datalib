@@ -91,9 +91,9 @@ def annotate(a):
             "POST", "/file", {"targets": targets, **by, "in": True, "shown_as": shown}
         )
 
-    # Bookmarks, the label the app starts with, found by its name: a thread,
+    # Bookmarks, the label the ☆ files under, found by its role: a thread,
     # a channel and a page, from three sources.
-    file([thread, bridge, handbook], {"label": "Bookmarks"})
+    file([thread, bridge, handbook], {"role": "bookmarks"})
 
     # A label inside a label: `label:"Captain's orders (Datalib)"` finds what
     # is filed under both.

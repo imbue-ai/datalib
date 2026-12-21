@@ -68,6 +68,10 @@ for _ in $(seq 1 150); do
 done
 curl -sf "$BASE/api/health?token=$DATALIB_TOKEN" >/dev/null || die "the server did not answer in 30s"
 
+# The map's picture draws OpenStreetMap under its cells, which starts off.
+curl -sf -X PUT -H "x-datalib-token: $DATALIB_TOKEN" -H "content-type: application/json" \
+  -d '{"on":true}' "$BASE/api/map_tiles" >/dev/null || die "could not turn the OpenStreetMap basemap on"
+
 # The Chromium this Playwright drives, fetched once into Playwright's cache.
 node "$PLAYWRIGHT/cli.js" install chromium >/dev/null
 

@@ -16,7 +16,7 @@ import {
   problemsOf,
   searchMenuItem,
   selectRowByUuid,
-  SEARCH_MENU,
+  TOP_MENU,
   type GridApi,
   type Problem,
 } from "./grid-helpers";
@@ -127,7 +127,7 @@ test("muting a source's problems in their table takes it off Needs you", async (
   await actOnRowByUuid(page, first.uuid, (row) =>
     row.click({ button: "right", position: { x: 40, y: 10 }, timeout: 3_000 }),
   );
-  await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(TOP_MENU)).toBeVisible({ timeout: 5_000 });
   const mute = new RegExp(`^Mute${theirs.length === 1 ? "" : ` \\(${theirs.length}\\)`}$`);
   muted = ids(theirs);
   await searchMenuItem(page, mute).click();

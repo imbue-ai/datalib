@@ -19,7 +19,7 @@ Generate a token, start the demo, open it — on macOS, in one go:
 export DATALIB_TOKEN=$(openssl rand -hex 16)
 docker run -d --rm --name datalib-demo \
   -p 127.0.0.1:8731:8731 -e DATALIB_TOKEN \
-  ghcr.io/imbue-ai/datalib@sha256:082f5355d399eaed4cb97aa8a55bfb1757d64b23225eacae972bc52c4adff616 datalib-http /opt/datalib/demo &&
+  ghcr.io/imbue-ai/datalib@sha256:1efc0bacea35f533906f621aaba88b4bc562732eb27de704d156bc4e361bfed0 datalib-http /opt/datalib/demo &&
   sleep 3 && open "http://127.0.0.1:8731/?token=$DATALIB_TOKEN"
 ```
 
@@ -57,7 +57,7 @@ page:
 
 <!-- doc-test: setup -->
 ```sh
-IMG=ghcr.io/imbue-ai/datalib@sha256:082f5355d399eaed4cb97aa8a55bfb1757d64b23225eacae972bc52c4adff616
+IMG=ghcr.io/imbue-ai/datalib@sha256:1efc0bacea35f533906f621aaba88b4bc562732eb27de704d156bc4e361bfed0
 PORT=8731                        # host port the web UI will be on
 TOKEN="$(openssl rand -hex 16)"  # the API token; the URL below carries it
 DATA_ROOT="$HOME/datalib-docker" # where your own data will go (step 2)
@@ -200,6 +200,12 @@ group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
 network = "any"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 EOF
 if [ "$(uname)" = Linux ] && [ "$(id -u)" != 1000 ]; then
   docker run --rm --user 0 --entrypoint chown -v "$DATA_ROOT:/data" "$IMG" -R 1000:1000 /data

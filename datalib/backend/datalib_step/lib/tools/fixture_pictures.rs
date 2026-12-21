@@ -8,7 +8,7 @@
 //! again and compares with the file.
 //!
 //! The file's first line is `# <image key>`; then one line per picture,
-//! `<picture hash>\t<vector as JSON>` or `<picture hash>\tnot decoded\t<why>`.
+//! `<hash of its pixels>\t<vector as JSON>`.
 //!
 //! Usage: fixture_pictures replay <root> <vectors.tsv> <group>...
 //!        fixture_pictures update <root> <model> <projector> <vectors.tsv> <group>...
@@ -22,12 +22,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, ensure, Context, Result};
-use datalib_embedder::Image;
+use datalib_embedder::ModelPicture;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_step_lib::embed_images::{
-    embed_images_with, open_embedder, picture_hash, Done, EmbedImage,
-};
+use datalib_step_lib::embed_images::{embed_images_with, open_embedder, Done, EmbedImage};
 
 /// The command that rewrites the vectors file at `path`, a path under
 /// the checkout: the `picture_vectors.update` target of its package.
@@ -42,40 +40,13 @@ fn update(path: &str) -> String {
 /// Two embeddings of one picture on two machines agree at least this well.
 const SAME: f32 = 0.999;
 
-#[derive(Debug, Clone, PartialEq)]
-enum Answer {
-    Vector(Vec<f32>),
-    NotDecoded(String),
-}
-
-impl Answer {
-    fn of(image: &Image) -> Answer {
-        match image {
-            Image::Embedded { vector, .. } => Answer::Vector(vector.clone()),
-            Image::NotDecoded { why } => Answer::NotDecoded(why.clone()),
-        }
-    }
-
-    fn image(&self) -> Image {
-        match self {
-            Answer::Vector(vector) => Image::Embedded {
-                vector: vector.clone(),
-                tokens: 0,
-            },
-            Answer::NotDecoded(why) => Image::NotDecoded { why: why.clone() },
-        }
-    }
-}
-
-type Answers = BTreeMap<String, Answer>;
+/// Each picture's vector under the hash of its pixels.
+type Answers = BTreeMap<String, Vec<f32>>;
 
 fn written(answers: &Answers) -> Result<String> {
     let mut out = format!("# {}\n", datalib_search_index::image_key());
-    for (hash, answer) in answers {
-        match answer {
-            Answer::Vector(v) => out.push_str(&format!("{hash}\t{}\n", serde_json::to_string(v)?)),
-            Answer::NotDecoded(why) => out.push_str(&format!("{hash}\tnot decoded\t{why}\n")),
-        }
+    for (hash, vector) in answers {
+        out.push_str(&format!("{hash}\t{}\n", serde_json::to_string(vector)?));
     }
     Ok(out)
 }
@@ -92,12 +63,8 @@ fn read(path: &str) -> Result<Answers> {
     );
     let mut answers = Answers::new();
     for line in lines {
-        let (hash, rest) = line.split_once('\t').context("a line with no tab")?;
-        let answer = match rest.strip_prefix("not decoded\t") {
-            Some(why) => Answer::NotDecoded(why.to_string()),
-            None => Answer::Vector(serde_json::from_str(rest)?),
-        };
-        answers.insert(hash.to_string(), answer);
+        let (hash, vector) = line.split_once('\t').context("a line with no tab")?;
+        answers.insert(hash.to_string(), serde_json::from_str(vector)?);
     }
     Ok(answers)
 }
@@ -109,13 +76,13 @@ struct Recording<E> {
 }
 
 impl<E: EmbedImage> EmbedImage for Recording<E> {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        let image = self.inner.embed_image(bytes, orientation)?;
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        let vector = self.inner.embed_picture(picture)?;
         self.made
             .lock()
             .unwrap()
-            .insert(picture_hash(bytes, orientation), Answer::of(&image));
-        Ok(image)
+            .insert(picture.hash(), vector.clone());
+        Ok(vector)
     }
 }
 
@@ -127,18 +94,20 @@ struct Replay {
 }
 
 impl EmbedImage for Replay {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        let hash = picture_hash(bytes, orientation);
-        let Some(answer) = self.answers.get(&hash) else {
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        let hash = picture.hash();
+        let Some(vector) = self.answers.get(&hash) else {
+            let rgb = picture.rgb();
             bail!(
-                "picture {hash} ({} bytes, turned {orientation}) has no vector in the \
+                "picture {hash} ({}x{} as the model takes it) has no vector in the \
                  checked-in file; run `{}`",
-                bytes.len(),
+                rgb.width,
+                rgb.height,
                 self.update
             );
         };
         self.asked.lock().unwrap().insert(hash);
-        Ok(answer.image())
+        Ok(vector.clone())
     }
 }
 
@@ -171,15 +140,19 @@ impl<E> Clone for Shared<E> {
 }
 
 impl<E: EmbedImage> EmbedImage for Shared<E> {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        self.0.lock().unwrap().embed_image(bytes, orientation)
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        self.0.lock().unwrap().embed_picture(picture)
     }
 }
 
 async fn embed(root: &Path, model: &str, projector: &str, groups: &[String]) -> Result<Answers> {
     let made = Arc::new(Mutex::new(Answers::new()));
     let recording = Recording {
-        inner: open_embedder(Path::new(model), Path::new(projector))?,
+        inner: open_embedder(
+            Path::new(model),
+            Path::new(projector),
+            datalib_embedder::Device::Best,
+        )?,
         made: made.clone(),
     };
     each_group(root, groups, Shared(Arc::new(Mutex::new(recording)))).await?;
@@ -218,12 +191,10 @@ fn differences(kept: &Answers, now: &Answers) -> Vec<String> {
     hashes
         .into_iter()
         .filter_map(|hash| match (kept.get(hash), now.get(hash)) {
-            (Some(Answer::Vector(a)), Some(Answer::Vector(b))) => {
+            (Some(a), Some(b)) => {
                 let c = cosine(a, b);
                 (c < SAME).then(|| format!("{hash}: cosine {c} to the model's vector now"))
             }
-            (Some(a), Some(b)) if a == b => None,
-            (Some(_), Some(_)) => Some(format!("{hash}: the model now decodes it otherwise")),
             (Some(_), None) => Some(format!("{hash}: no picture of the library")),
             (None, _) => Some(format!("{hash}: not in the checked-in file")),
         })

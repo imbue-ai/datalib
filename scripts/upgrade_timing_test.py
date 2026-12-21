@@ -7,6 +7,7 @@ and the report still reads plausibly."""
 import datetime
 import sqlite3
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -20,9 +21,11 @@ from upgrade_timing import (
     Proc,
     disk_stats_sizes,
     dur,
+    embed_steps,
     index_phases,
     rungs,
     screen_seconds,
+    set_up_embed,
     split_prepares,
 )
 
@@ -71,6 +74,40 @@ class SplitPrepares(unittest.TestCase):
         prepares, runs = split_prepares(procs, ["enterprise/ingest"])
         self.assertEqual(prepares, {})
         self.assertEqual(len(runs), 1)
+
+
+class SetUpEmbed(unittest.TestCase):
+    CONFIG = """
+[[steps]]
+id = "slack/embed"
+command = "datalib-step run embed slack"
+[steps.params]
+embed_on_modal_from_n_chunks = 5000
+
+[[steps]]
+id = "slack/embed_images"
+command = "datalib-step run embed_images slack"
+[steps.params]
+embed_on_modal_from_n_pictures = 500
+
+[[steps]]
+id = "slack/render_markdown"
+command = "datalib-step run render_markdown slack"
+"""
+
+    def test_local_leaves_nothing_that_sends_work_to_modal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.toml"
+            config.write_text(self.CONFIG)
+            set_up_embed(Path(tmp), "local")
+            left = tomllib.loads(config.read_text())["steps"]
+            self.assertEqual([s.get("params") for s in left], [{}, {}, None])
+
+    def test_off_turns_off_the_steps_that_load_the_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.toml"
+            config.write_text(self.CONFIG)
+            self.assertEqual(embed_steps(config), ["slack/embed", "slack/embed_images"])
 
 
 class Rungs(unittest.TestCase):

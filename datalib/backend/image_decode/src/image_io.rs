@@ -4,7 +4,9 @@
 //! than [`MAX_LONG_EDGE`], drawn into an sRGB bitmap. [`develop_jpeg`]:
 //! any picture ImageIO reads (a JPEG, a HEIC, a DNG or another camera's
 //! raw file, a PNG, a TIFF), cropped and turned as its app shows it,
-//! written as a JPEG.
+//! written as a JPEG, from the preview the file holds where that is as
+//! large and of the image's shape (a DNG's), since a raw file's own decode
+//! takes four times as long.
 
 use objc2_core_foundation::{
     CFBoolean, CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType,
@@ -15,9 +17,10 @@ use objc2_core_graphics::{
     CGImage, CGImageAlphaInfo, CGInterpolationQuality,
 };
 use objc2_image_io::{
-    kCGImageDestinationLossyCompressionQuality, kCGImageSourceCreateThumbnailFromImageAlways,
-    kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize,
-    CGImageDestination, CGImageSource,
+    kCGImageDestinationLossyCompressionQuality, kCGImagePropertyPixelHeight,
+    kCGImagePropertyPixelWidth, kCGImageSourceCreateThumbnailFromImageAlways,
+    kCGImageSourceCreateThumbnailFromImageIfAbsent, kCGImageSourceCreateThumbnailWithTransform,
+    kCGImageSourceThumbnailMaxPixelSize, CGImageDestination, CGImageSource,
 };
 
 use datalib_photo_schema::Shown;
@@ -44,6 +47,16 @@ fn source_of(bytes: &[u8]) -> Result<CFRetained<CGImageSource>, String> {
         .ok_or_else(|| "ImageIO does not read these bytes".into())
 }
 
+/// Where ImageIO takes a picture from.
+#[derive(Clone, Copy)]
+enum Taken {
+    /// The file's own image, decoded.
+    Image,
+    /// The smaller picture the file holds beside it where it holds one, as
+    /// a camera's raw file does; else its image.
+    Held,
+}
+
 /// The file's first image no longer than `long_edge`, turned as the file
 /// says when `turned`, else as its pixels are stored.
 fn image_at(
@@ -51,13 +64,51 @@ fn image_at(
     long_edge: i32,
     turned: bool,
 ) -> Result<CFRetained<CGImage>, String> {
+    thumbnail(source, long_edge, turned, Taken::Image)
+}
+
+/// Where a file holds a picture at least `long_edge` long and of its
+/// image's shape, that picture, as stored. A camera's raw file holds the
+/// camera's own drawing of it: a DNG's takes about 16 ms to read against
+/// 65 ms to decode the raw.
+fn held_at(source: &CGImageSource, long_edge: i32) -> Option<CFRetained<CGImage>> {
+    let stored = stored_size(source)?;
+    let held = thumbnail(source, long_edge, false, Taken::Held).ok()?;
+    develop::held_is_enough(stored, size_of(&held), long_edge).then_some(held)
+}
+
+/// The file's first image's size as stored, from its properties.
+fn stored_size(source: &CGImageSource) -> Option<(f64, f64)> {
+    // SAFETY: no options are passed.
+    let properties = unsafe { source.properties_at_index(0, None) }?;
+    // SAFETY: ImageIO's image properties are keyed by string.
+    let properties: CFRetained<CFDictionary<CFString, CFType>> =
+        unsafe { CFRetained::cast_unchecked(properties) };
+    let side = |key: &CFString| -> Option<f64> {
+        let number = properties.get(key)?.downcast::<CFNumber>().ok()?;
+        number.as_f64().filter(|v| *v >= 1.0)
+    };
+    // SAFETY: constants ImageIO defines.
+    let (width, height) = unsafe { (kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight) };
+    Some((side(width)?, side(height)?))
+}
+
+fn thumbnail(
+    source: &CGImageSource,
+    long_edge: i32,
+    turned: bool,
+    from: Taken,
+) -> Result<CFRetained<CGImage>, String> {
     let always: &CFType = CFBoolean::new(true);
     let turn: &CFType = CFBoolean::new(turned);
     let edge = CFNumber::new_i32(long_edge);
     // SAFETY: constants ImageIO defines.
     let keys: [&CFString; 3] = unsafe {
         [
-            kCGImageSourceCreateThumbnailFromImageAlways,
+            match from {
+                Taken::Image => kCGImageSourceCreateThumbnailFromImageAlways,
+                Taken::Held => kCGImageSourceCreateThumbnailFromImageIfAbsent,
+            },
             kCGImageSourceCreateThumbnailWithTransform,
             kCGImageSourceThumbnailMaxPixelSize,
         ]
@@ -147,13 +198,21 @@ pub fn develop_jpeg(
 ) -> Result<Vec<u8>, String> {
     let source = source_of(bytes)?;
     let as_stored = shown.is_some();
+    // A preview Lightroom writes into a DNG is of the photo cropped; one
+    // of a crop the shape of the whole would pass `held_is_enough` and be
+    // cropped again.
+    let may_hold = shown.is_some_and(|s| s.crop.is_none());
     let kept_share = shown.and_then(|s| s.crop).map_or(1.0, |c| {
         (c.right - c.left).abs().max((c.bottom - c.top).abs())
     });
     let mut decode_edge =
         ((f64::from(long_edge) / kept_share.max(0.05)).ceil() as i32).clamp(1, MAX_DEVELOP_DECODE);
     let (image, plan) = loop {
-        let image = image_at(&source, decode_edge, !as_stored)?;
+        let held = may_hold.then(|| held_at(&source, decode_edge)).flatten();
+        let image = match held {
+            Some(held) => held,
+            None => image_at(&source, decode_edge, !as_stored)?,
+        };
         let (w, h) = size_of(&image);
         let plan = develop::plan((w as f64, h as f64), shown, long_edge)?;
         // ImageIO drew it smaller than asked only when the file is no

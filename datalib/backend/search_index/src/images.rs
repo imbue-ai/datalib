@@ -68,8 +68,8 @@ pub struct FiledImage {
     /// What the step read, in its reader's own words: which picture, at
     /// which render, size and turn. The same words mean the same bytes.
     pub render: String,
-    /// What it handed the model, when the model took it: the key of its
-    /// vector.
+    /// The hash of the pixels the model was handed, which is the key of its
+    /// vector, or why there were none.
     pub embedded: Result<String, String>,
 }
 

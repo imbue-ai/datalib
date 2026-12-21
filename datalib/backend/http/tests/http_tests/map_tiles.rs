@@ -30,11 +30,11 @@ async fn call(app: &axum::Router, method: &str, uri: &str, body: &str) -> (Statu
     (status, bytes.to_vec())
 }
 
-/// A kept tile is served from disk while the switch is on; once a person
-/// turns it off, no tile is served, kept or not, and the switch holds for
-/// the next launch.
+/// A library starts with the switch off: no tile is served, kept or not.
+/// Once a person turns it on, a kept tile is served from disk, and the
+/// switch holds for the next launch.
 #[tokio::test]
-async fn the_switch_decides_whether_any_tile_is_served() {
+async fn the_switch_starts_off_and_decides_whether_any_tile_is_served() {
     let tmp = tempfile::tempdir().unwrap();
     let kept = tmp.path().join("system/map_tiles/0/0/0.png");
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
@@ -43,21 +43,26 @@ async fn the_switch_decides_whether_any_tile_is_served() {
 
     let (status, body) = call(&app, "GET", "/api/map_tiles", "").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, br#"{"on":true}"#);
-    let (status, body) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, b"\x89PNG kept");
+    assert_eq!(body, br#"{"on":false}"#);
+    for tile in ["0/0/0", "5/3/9"] {
+        let (status, _) = call(&app, "GET", &format!("/api/map_tiles/{tile}"), "").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tile}");
+    }
 
-    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":false}"#).await;
+    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
     assert_eq!(status, StatusCode::OK);
     let again = router(state(tmp.path()).await);
     let (status, body) = call(&again, "GET", "/api/map_tiles", "").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, br#"{"on":false}"#);
-    for tile in ["0/0/0", "5/3/9"] {
-        let (status, _) = call(&again, "GET", &format!("/api/map_tiles/{tile}"), "").await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{tile}");
-    }
+    assert_eq!(body, br#"{"on":true}"#);
+    let (status, body) = call(&again, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"\x89PNG kept");
+
+    let (status, _) = call(&again, "PUT", "/api/map_tiles", r#"{"on":false}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&again, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 /// A tile no zoom has is not found, whatever the switch says, and a

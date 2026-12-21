@@ -14,8 +14,14 @@ fn stores(data_root: &Path) -> Vec<PathBuf> {
     vec![
         datalib_contacts::store_path(data_root),
         datalib_annotations::store_path(data_root),
-        datalib_home::store_path(data_root),
     ]
+}
+
+/// A store an older build kept and this one only reads: a frozen set may
+/// hold it, and what it held is checked where it went. The bookmarks
+/// store is copied into the Annotations store by that store's first open.
+fn retired_stores(data_root: &Path) -> Vec<PathBuf> {
+    vec![datalib_home::store_path(data_root)]
 }
 
 /// Tables a store may leave empty, by its app's folder under
@@ -63,7 +69,7 @@ pub fn copy_in(src: &Path, data_root: &Path) {
             std::fs::set_permissions(dst.join(rel), perms).expect("make the copy writable");
         }
     }
-    let known = stores(data_root);
+    let known = [stores(data_root), retired_stores(data_root)].concat();
     let unknown: Vec<String> = walkdir::WalkDir::new(&dst)
         .into_iter()
         .flatten()
@@ -95,8 +101,7 @@ pub fn assert_every_store_is_there(data_root: &Path) {
 
 /// Each store opened as its one writer opens it at launch, which runs
 /// its migrations up to this build's shape: the contacts applet's and
-/// the Annotations applet's `Store::open`, and the index applet's open of
-/// Home (`applets/src/unified_grid_and_search_index/home.rs`).
+/// the Annotations applet's `Store::open`.
 pub fn open_as_owners(data_root: &Path) {
     runtime().block_on(async {
         let contacts = datalib_contacts::Store::open(&datalib_contacts::store_path(data_root))
@@ -107,10 +112,6 @@ pub fn open_as_owners(data_root: &Path) {
             .await
             .expect("the Annotations applet's open of the checked-in Annotations store");
         annotations.close().await;
-        let home = datalib_home::Store::open(&datalib_home::store_path(data_root))
-            .await
-            .expect("the index applet's open of the checked-in Home store");
-        home.close().await;
     });
 }
 
@@ -210,8 +211,8 @@ pub fn dumps(data_root: &Path) -> BTreeMap<String, Value> {
 
 /// The Library tree with every level opened, as the app opens it, by the
 /// shipped binary: the sources' places with what each holds (each item
-/// named, or `counted` by kind), and the folders, links and labels these
-/// stores lay over them.
+/// named, or `counted` by kind), and the labels these stores lay over
+/// them.
 pub fn library_tree(applet: &Path, data_root: &Path, counted: bool) -> String {
     let mut cmd = Command::new(applet);
     cmd.arg("tree").arg(data_root);
@@ -284,15 +285,15 @@ fn sources(found: &[(String, String)]) -> Value {
 /// the contact itself reach; for `from:me`, the same per handle of the
 /// contact marked as you; for each label a person filed something under,
 /// the sources `label:` reaches; for each mute, the problem it mutes; for
-/// each link under *Home*, what it names.
+/// each bookmark, what it names.
 ///
 /// Fails on a handle no document has, a merged-away contact that finds
 /// other rows than its survivor, a group that misses a member's rows, a
 /// `from:me` that misses a row from a handle of the contact marked as
 /// you, a label with something filed under it that `label:` finds nothing
 /// for, a mute that names no problem or that the counts still count, and
-/// a link to a node, a source, a contact or a label this root does not
-/// have.
+/// a bookmark of a node, a source, a contact or a label this root does
+/// not have.
 pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     let store = raw_dump(&datalib_contacts::store_path(data_root));
     let s = |row: &Value, k: &str| row[k].as_str().map(str::to_string);
@@ -382,7 +383,7 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
     let annotations = annotations_overlay(data_root, &find, &mut failures);
     let said = said_overlay(data_root, &find, &mut failures);
     let mutes = mutes_overlay(applet, data_root, &mut failures);
-    let home = home_overlay(data_root, &mut failures);
+    let bookmarks = bookmarks_overlay(data_root, &mut failures);
     assert!(
         failures.is_empty(),
         "the curated stores do not fit this root's data:\n  {}",
@@ -394,14 +395,14 @@ pub fn overlay(applet: &Path, data_root: &Path) -> Value {
         "annotations": annotations,
         "said": said,
         "mutes": mutes,
-        "home": home,
+        "bookmarks": bookmarks,
     })
 }
 
 /// Each label a person filed something under finds it with `label:`, as
-/// the search answers: the sources it reaches, by the label's path. A
-/// label with a role (`real`) says something else, and is answered by how
-/// many it files in and out.
+/// the search answers: the sources it reaches, by the label's path. The
+/// labels with the roles `real` and `muted` say something else, and are
+/// answered by how many they file in and out.
 fn annotations_overlay(
     data_root: &Path,
     find: &dyn Fn(&str) -> Vec<(String, String)>,
@@ -420,7 +421,11 @@ fn annotations_overlay(
     let mut out = BTreeMap::new();
     for l in &labels {
         let path = l.path.join(" \u{203a} ");
-        if l.role.is_some() {
+        let counted = matches!(
+            l.role,
+            Some(datalib_annotations::Role::Real | datalib_annotations::Role::Muted)
+        );
+        if counted {
             let count = |v: i64| {
                 rows(&store, "annotations")
                     .iter()
@@ -561,17 +566,18 @@ fn mutes_overlay(
     out
 }
 
-/// Each link under *Home* names what this root has: a node (a place, a
+/// Each thing filed under the label with the role `bookmarks`, or a
+/// label inside it, is something this root has: a node (a place, a
 /// document) or a photo the index holds by its uuid, a source's group (or
 /// a step of one) its config has and the index holds rows of, an applet
-/// its config runs, a contact the
-/// contacts store holds, or a label the Annotations store holds. A handle is kept in no one place, so a
-/// link to one is taken as it is.
-/// A place's uuid is minted from upstream ids, so a link made on one
-/// render finds the place on every later one. Answers each link by its
-/// name, with what it names.
-fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String, String> {
-    let store = raw_dump(&datalib_home::store_path(data_root));
+/// its config runs, a contact the contacts store holds, or a label the
+/// Annotations store holds. A handle is kept in no one place, so a
+/// bookmark of one is taken as it is. A place's uuid is minted from
+/// upstream ids, so a bookmark made on one render finds the place on
+/// every later one. Answers each bookmark by its label's path and what it
+/// names.
+fn bookmarks_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String, String> {
+    let store = raw_dump(&datalib_annotations::store_path(data_root));
     let contacts = raw_dump(&datalib_contacts::store_path(data_root));
     let contact_names: BTreeMap<&str, &str> = rows(&contacts, "contacts")
         .iter()
@@ -586,10 +592,25 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
     runtime().block_on(async {
         let labels = annotation_labels(data_root).await;
         let pool = datalib_store_dump::open_readonly(&db).await;
-        for e in rows(&store, "entries") {
-            let (Some(name), Some(target)) = (e["name"].as_str(), e["target"].as_str()) else {
+        let bookmarks = rows(&store, "labels")
+            .iter()
+            .find(|l| l["role"].as_str() == Some("bookmarks"))
+            .and_then(|l| l["label_uuid"].as_str())
+            .map(|uuid| labels[uuid].clone())
+            .expect("the label with the role bookmarks, which an open makes");
+        for e in rows(&store, "annotations") {
+            let (Some(label), Some(target)) = (e["label_uuid"].as_str(), e["target"].as_str())
+            else {
                 continue;
             };
+            let path = &labels[label];
+            let inside = path
+                .strip_prefix(bookmarks.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" \u{203a} "));
+            if !inside || e["value"].as_i64() != Some(1) {
+                continue;
+            }
+            let name = &format!("{path}: {target}");
             let source = |id: String| async {
                 datalib_sql::test_sql!(
                     "SELECT 'the source ' || source_id FROM datalib_nodes WHERE source_id = ? LIMIT 1"
@@ -649,7 +670,7 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                     out.insert(name.to_string(), what);
                 }
                 None => failures.push(format!(
-                    "the link {name:?} names {target}, which this root does not have: \
+                    "the bookmark {name:?} names {target}, which this root does not have: \
                      the data changed, or the uuid it was minted from moved"
                 )),
             }
@@ -730,9 +751,8 @@ pub fn changed_by_this_build(data_root: &Path, src: &Path) -> Vec<(PathBuf, Path
 }
 
 /// What each uuid in a root's curated stores is, by name, so that every
-/// one a run mints at random (a v4) is named: a contact by its name, a label by its path, a link or a
-/// folder under *Home* by its path, an annotation by its kind and what it
-/// is about. Stores made afresh each run differ in nothing else but the
+/// one a run mints at random (a v4) is named: a contact by its name, a
+/// label by its path, an annotation by its kind and what it is about. Stores made afresh each run differ in nothing else but the
 /// times and commits they stamp, so a snapshot named through this moves
 /// only when what they hold does.
 pub struct Named(BTreeMap<String, String>);
@@ -743,7 +763,6 @@ impl Named {
     pub fn of(data_root: &Path) -> Self {
         let contacts = raw_dump(&datalib_contacts::store_path(data_root));
         let annotations = raw_dump(&datalib_annotations::store_path(data_root));
-        let home = raw_dump(&datalib_home::store_path(data_root));
         let s = |row: &Value, k: &str| row[k].as_str().unwrap_or_default().to_string();
         let mut names = BTreeMap::new();
         for c in rows(&contacts, "contacts") {
@@ -763,12 +782,6 @@ impl Named {
             let id = s(l, "label_uuid");
             let path = path_of(labels, "label_uuid", "parent_uuid", id.clone());
             names.insert(id, format!("label {path}"));
-        }
-        let entries = rows(&home, "entries");
-        for e in entries {
-            let id = s(e, "uuid");
-            let path = path_of(entries, "uuid", "parent_uuid", id.clone());
-            names.insert(id, format!("Home {path}"));
         }
         let mut named = Named(names);
         // A reply is named after the comment it answers, so a comment is

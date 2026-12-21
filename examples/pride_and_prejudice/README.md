@@ -20,7 +20,7 @@ label for its chapter of the novel (*Pride and Prejudice ▸ Volume II ▸
 Chapter 35: …*), which also files that chapter's heading in the novel.
 She has starred, rated and commented on things. An agent has made
 suggestions; she confirmed some and left others waiting. And she keeps a
-few folders on *Home*.
+few labels of bookmarks under *Annotations › Bookmarks*.
 
 ## Build it and open it
 
@@ -243,8 +243,8 @@ python3 examples/pride_and_prejudice/novel_from_gutenberg.py pg1342.txt examples
 
 A heading is a node of its own (`datalib:node/<uuid>`), and the link
 opens the note at that heading. The chapter labels file each chapter's
-heading beside the messages from that part of the story, and a link on
-*Home* goes straight to Chapter 43.
+heading beside the messages from that part of the story, and a bookmark
+under *Bookmarks › Pemberley* goes straight to Chapter 43.
 
 In the app, *The Novel* opens in the sidebar to its volumes, a volume to
 its chapters, and a chapter to its later scenes.

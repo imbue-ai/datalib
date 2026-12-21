@@ -156,6 +156,8 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 # let leave.
 # [steps.params]
 # embed_on_modal_from_n_chunks = 5000
+# An `embed_images` step takes `embed_on_modal_from_n_pictures`, which
+# does the same with the source's pictures.
 
 # ── claude ─────────────────────────────────────────────────────────
 # Signs in through latchkey's `claude-ai` service with your browser's
@@ -358,12 +360,13 @@ network = "any"
 # leave it out, or either side empty, for the defaults, which are these. Email and Slack read both; every other
 # render with attachments reads `blob_mb`.
 DATALIB_STEP_RENDER_PAGES = "500,64"
-# What every `embed` step that sends its chunks to Modal shares (an
-# `embed` sends them only when its params set
-# `embed_on_modal_from_n_chunks`): how many Modal Sandboxes, each a GPU,
-# one step runs at once; it spreads what it owes
-# over them, at least 256 chunks to a Sandbox. Omit it for the default,
-# which is this. Your Modal account's own limit may hold it to fewer.
+# What every `embed` and `embed_images` step that sends its work to Modal
+# shares (they do only when their params set
+# `embed_on_modal_from_n_chunks` or `embed_on_modal_from_n_pictures`):
+# how many Modal Sandboxes, each a GPU, one step runs at once; it spreads
+# what it owes over them, at least a minute of work to a Sandbox. Omit it
+# for the default, which is this. Your Modal account's own limit may hold
+# it to fewer, and pictures never use more than 8.
 DATALIB_STEP_MODAL_MAX_SANDBOXES = "100"
 
 # The verbs `datalib-step` takes (docs/dev/step_protocol.md § Verbs).

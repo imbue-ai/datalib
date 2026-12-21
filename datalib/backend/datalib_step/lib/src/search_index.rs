@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use crate::modal::{self, Route, What};
+use crate::modal_run::{self, Job, Modal};
+use anyhow::{anyhow, Context, Result};
 use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::stop::StopFlag;
@@ -23,16 +25,11 @@ use datalib_search_index::text::{self, Piece};
 use datalib_search_index::{
     ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, OwedChunk, ReadAt,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-
-use crate::modal::{self, Reply, Route, SignIn};
 
 /// Documents read and indexed together, one transaction each.
 const DOCUMENT_BATCH: usize = 200;
 /// Chunks embedded between two writes to the cache, and two checks for a stop.
 const CHUNK_BATCH: usize = 32;
-/// Vectors from Modal written to the cache together.
-const MODAL_PUT_BATCH: usize = 256;
 
 /// The model's tokenizer as the chunker counts with it: where each of a
 /// text's tokens ends ([`datalib_search_index::chunk::TokenEnds`]).
@@ -319,25 +316,6 @@ pub trait EmbedPrompt: Send + 'static {
 impl EmbedPrompt for Embedder {
     fn embed_fitted_many(&mut self, prompts: &[String]) -> Result<Vec<(Vec<f32>, bool)>> {
         Embedder::embed_fitted_many(self, prompts)
-    }
-}
-
-/// Where a run that owes enough chunks sends them
-/// (`embed_on_modal_from_n_chunks`), and how it gets there.
-pub(crate) struct Modal {
-    pub(crate) threshold: u64,
-    pub(crate) sign_in: Box<dyn FnOnce() -> SignIn + Send>,
-    pub(crate) driver: Box<dyn FnOnce() -> Result<modal::Driver> + Send>,
-}
-
-impl Modal {
-    /// This process's sign-in and the driver in its runtime.
-    pub(crate) fn for_this_process(threshold: u64) -> Modal {
-        Modal {
-            threshold,
-            sign_in: Box::new(SignIn::of_this_process),
-            driver: Box::new(modal::Driver::from_runtime),
-        }
     }
 }
 
@@ -637,25 +615,8 @@ async fn embed_into<E: EmbedPrompt>(
     result.map(|()| done)
 }
 
-/// What the Modal driver said, besides vectors.
-#[derive(Default)]
-struct FromModal {
-    embedded: usize,
-    usage: modal::Usage,
-    truncated: usize,
-    failed: usize,
-    first_error: Option<String>,
-    fatal: Option<(String, bool)>,
-    /// Why a vector was refused: it came from another model than
-    /// this build's. The first one ends the run.
-    wrong_model: Option<String>,
-}
-
-/// Every owed chunk sent to Modal through the driver (`crate::modal`):
-/// prompts in on its stdin as the documents are read, vectors out of its
-/// stdout into the cache as each slice returns. A stop interrupts the
-/// driver, which ends its Sandboxes; what was cached stays, and the next
-/// run owes the rest. Of the remote work, only its counts are kept.
+/// Every owed chunk sent to Modal (`crate::modal_run`): prompts out as the
+/// documents are read, vectors into the cache as each slice returns.
 #[allow(clippy::too_many_arguments)]
 async fn embed_on_modal(
     cache: &InferenceCache,
@@ -668,46 +629,22 @@ async fn embed_on_modal(
     bar: &RunBar,
     stop: &StopFlag,
 ) -> Result<Done> {
-    let threshold = on_modal.threshold;
-    if !(on_modal.sign_in)().signed_in() {
-        bail!(modal::not_signed_in(
-            group,
-            owed,
-            threshold,
-            "this machine is not signed in to Modal"
-        ));
-    }
-    let driver = (on_modal.driver)()?;
-    let expected: Duration = by_doc
-        .values()
-        .flatten()
-        .map(|o| modal::expected_work(chunk_bytes(&o.chunk)))
-        .sum();
-    let mut slicer = modal::Slicer::new(expected, driver.options.sandboxes, driver.options.slicing);
-    tracing::info!(
-        owed,
-        threshold,
-        image = %driver.options.image,
-        gpu = %driver.options.gpu,
-        sandboxes = driver.options.sandboxes,
-        expected_secs = expected.as_secs(),
-        slice_secs = slicer.budget.as_secs(),
-        "embedding on Modal: {owed} chunks owed, at least `{}` of {threshold}",
-        modal::PARAM
-    );
-    let mut child = driver
-        .command()?
-        .spawn()
-        .with_context(|| format!("start the Modal driver with {}", driver.node.display()))?;
-    let stdin = child.stdin.take().context("the driver's stdin")?;
-    let stdout = child.stdout.take().context("the driver's stdout")?;
-    let stderr = child.stderr.take().context("the driver's stderr")?;
-    let started = Instant::now();
     let model = datalib_search_index::model_key();
-    let options = driver.options.clone();
-
-    let feed = async move {
-        let mut stdin = stdin;
+    let job = Job {
+        what: What::Chunks,
+        group,
+        owed,
+        expected: by_doc
+            .values()
+            .flatten()
+            .map(|o| modal::expected_work(chunk_bytes(&o.chunk)))
+            .sum(),
+        model: model.clone(),
+        on_modal,
+        progress,
+        stop,
+    };
+    let feed = |mut feeder: modal_run::Feeder| async move {
         let mut left_for_next_pass = 0;
         let mut prompt_bytes = 0;
         let owing: Vec<String> = by_doc.keys().cloned().collect();
@@ -723,148 +660,34 @@ async fn embed_on_modal(
                 };
                 for ((hash, prompt), owed) in prompts.into_iter().zip(filed) {
                     prompt_bytes += prompt.len();
-                    let mut lines = modal::request_line(&hash, &prompt);
-                    if let Some(slice) = slicer.push(chunk_bytes(&owed.chunk)) {
-                        lines.push_str(&modal::slice_end_line(&slice));
-                    }
-                    stdin
-                        .write_all(lines.as_bytes())
-                        .await
-                        .context("write to the Modal driver")?;
+                    let bytes = chunk_bytes(&owed.chunk);
+                    let line = modal::request_line(&hash, &prompt);
+                    feeder
+                        .send(line, bytes, modal::expected_work(bytes))
+                        .await?;
                 }
             }
         }
-        if let Some(slice) = slicer.finish() {
-            stdin
-                .write_all(modal::slice_end_line(&slice).as_bytes())
-                .await
-                .context("write to the Modal driver")?;
-        }
-        stdin.shutdown().await.ok();
-        Ok::<_, anyhow::Error>((left_for_next_pass, prompt_bytes))
+        Ok((feeder, (left_for_next_pass, prompt_bytes)))
     };
-    let collect = async {
-        let mut from = FromModal::default();
-        let mut lines = BufReader::new(stdout).lines();
-        let mut batch: Vec<(String, Vec<f32>)> = Vec::new();
-        while let Some(line) = lines.next_line().await.context("read the Modal driver")? {
-            match serde_json::from_str::<Reply>(&line)
-                .with_context(|| format!("the Modal driver said {:.200}", line))?
-            {
-                Reply::Vector {
-                    hash,
-                    vector,
-                    cut,
-                    model: made_by,
-                } => {
-                    if let Err(why) = modal::check_model(made_by.as_deref(), &model, &options.image)
-                    {
-                        from.wrong_model = Some(why);
-                        modal::interrupt(&child);
-                        break;
-                    }
-                    from.truncated += usize::from(cut);
-                    batch.push((hash, vector));
-                }
-                Reply::Failed { failed, error } => {
-                    from.failed += failed.len();
-                    from.first_error.get_or_insert(error);
-                }
-                Reply::Fatal { fatal, sign_in } => from.fatal = Some((fatal, sign_in)),
-                Reply::Sandbox { sandbox_ms, ok } => {
-                    from.usage.add(sandbox_ms, ok);
-                    modal::report(progress, &from.usage, &options);
-                }
-            }
-            if batch.len() >= MODAL_PUT_BATCH {
-                cache.put(&model, &batch).await?;
-                from.embedded += batch.len();
-                bar.did(batch.len() as u64);
-                progress.metric("modal_chunks_total", &[], from.embedded as i64);
-                batch.clear();
-            }
-        }
-        cache.put(&model, &batch).await?;
-        from.embedded += batch.len();
-        bar.did(batch.len() as u64);
-        progress.metric("modal_chunks_total", &[], from.embedded as i64);
-        Ok::<_, anyhow::Error>(from)
+    let model = &model;
+    let keep = |answers: Vec<modal_run::Answer>| async move {
+        let vectors: Vec<(String, Vec<f32>)> =
+            answers.into_iter().map(|a| (a.hash, a.vector)).collect();
+        cache.put(model, &vectors).await?;
+        bar.did(vectors.len() as u64);
+        Ok(())
     };
-    let said = async {
-        let mut last = Vec::new();
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            tracing::info!(group, "{line}");
-            last.push(line);
-            if last.len() > 5 {
-                last.remove(0);
-            }
-        }
-        last
-    };
-    let watch = async {
-        while !stop.requested() {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        modal::interrupt(&child);
-        std::future::pending::<()>().await
-    };
-    let (fed, collected, last) = tokio::select! {
-        out = async { tokio::join!(feed, collect, said) } => out,
-        () = watch => unreachable!("the watch never ends"),
-    };
-    let status = child.wait().await.context("wait for the Modal driver")?;
-    let from = collected?;
-    if let Some((fatal, sign_in)) = from.fatal {
-        if sign_in {
-            bail!(modal::not_signed_in(
-                group,
-                owed,
-                threshold,
-                &format!("Modal refused the sign-in ({fatal})")
-            ));
-        }
-        bail!("the Modal driver could not start: {fatal}");
-    }
-    if let Some(why) = from.wrong_model {
-        bail!(why);
-    }
-    let done = Done {
-        owed,
-        embedded: from.embedded,
-        truncated: from.truncated,
-        embed_time: started.elapsed(),
-        ..Done::default()
-    };
-    // The row's closing words on a run that ended well or was stopped. A
-    // failed run says the same in its error, which the row shows instead.
-    let spent = modal::summary(from.embedded, &from.usage, &options);
-    tracing::info!(group, "{spent}");
-    if stop.requested() {
-        progress.set_message(&spent);
-        return Ok(done);
-    }
-    let (left_for_next_pass, prompt_bytes) = fed?;
-    if !status.success() {
-        bail!(
-            "the Modal driver exited {status}: {}. So far it {spent}",
-            last.join(" | ")
-        );
-    }
-    if from.failed > 0 {
-        bail!(
-            "{} of {owed} chunks could not be embedded on Modal ({}); the {} that were are \
-             cached, and the next run sends the rest again. This run {spent}",
-            from.failed,
-            from.first_error.unwrap_or_default(),
-            from.embedded
-        );
-    }
-    progress.set_message(&spent);
+    let ran = modal_run::run(job, feed, keep).await?;
+    let (left_for_next_pass, prompt_bytes) = ran.fed.unwrap_or_default();
     Ok(Done {
+        owed,
+        embedded: ran.embedded,
+        truncated: ran.truncated,
+        embed_time: ran.took,
         left_for_next_pass,
         prompt_bytes,
-        ..done
+        ..Done::default()
     })
 }
 
@@ -974,6 +797,8 @@ pub fn model_file(models_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modal_fake::{FakeModal, Reported};
+    use anyhow::bail;
     use datalib_etl_render::blocks;
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::{join, Section};
@@ -2273,159 +2098,6 @@ mod tests {
         );
     }
 
-    /// The driver over a runtime tree of the test's making: the pinned
-    /// Node, and the stand-in for Modal's SDK where npm's `modal` would be,
-    /// whose Sandboxes run `fake_embed_prompts.mjs` here.
-    struct FakeModal {
-        _dir: tempfile::TempDir,
-        root: PathBuf,
-        log: PathBuf,
-        node: PathBuf,
-        embed_prompts: PathBuf,
-    }
-
-    impl FakeModal {
-        fn new() -> FakeModal {
-            let r = runfiles::Runfiles::create().expect("runfiles");
-            let file = |rel: &str| {
-                let path = r.rlocation(rel).unwrap_or_else(|| panic!("{rel}"));
-                assert!(path.is_file(), "{}", path.display());
-                path
-            };
-            let node = file(&std::env::var("NODE_RLOC").expect("NODE_RLOC"));
-            let sdk =
-                file("_main/datalib/backend/datalib_step/lib/src/modal/testdata/fake_sdk.mjs");
-            let embed_prompts = file(
-                "_main/datalib/backend/datalib_step/lib/src/modal/testdata/fake_embed_prompts.mjs",
-            );
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path().join("runtime");
-            let node_at = root.join(datalib_runtime::node_runtime::NODE_REL);
-            std::fs::create_dir_all(node_at.parent().unwrap()).unwrap();
-            std::os::unix::fs::symlink(&node, &node_at).unwrap();
-            let entry = root
-                .join("modal")
-                .join(datalib_runtime::node_runtime::MODAL_SDK_VERSION)
-                .join(datalib_runtime::node_runtime::MODAL_SDK_ENTRY_REL);
-            std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
-            std::fs::copy(&sdk, &entry).unwrap();
-            let log = dir.path().join("sandboxes.jsonl");
-            FakeModal {
-                _dir: dir,
-                root,
-                log,
-                node,
-                embed_prompts,
-            }
-        }
-
-        /// The step's own options, but for the command each Sandbox runs
-        /// and slices small enough that a test makes several.
-        fn modal(&self, threshold: u64, signed_in: bool, env: &[(&str, &str)]) -> Modal {
-            self.modal_with(threshold, signed_in, env, 2)
-        }
-
-        fn modal_with(
-            &self,
-            threshold: u64,
-            signed_in: bool,
-            env: &[(&str, &str)],
-            sandboxes: usize,
-        ) -> Modal {
-            let mut options = modal::Options::for_this_build();
-            options.command = vec![
-                self.node.display().to_string(),
-                self.embed_prompts.display().to_string(),
-            ];
-            options.slicing.most_prompts = 2;
-            options.sandboxes = sandboxes;
-            // Pauses of 1, 2, 4 ms and so on, six of them.
-            options.pause_ms = 1;
-            options.reach_ms = 40;
-            options.offline_ms = 40;
-            let root = self.root.clone();
-            // The model this build files under, unless the test's `env`
-            // names another: a later variable wins.
-            let env: Vec<(String, String)> = [(
-                "FAKE_EMBED_MODEL",
-                datalib_search_index::model_key().as_str(),
-            )]
-            .iter()
-            .chain(env)
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .chain([("FAKE_MODAL_LOG".into(), self.log.display().to_string())])
-            .collect();
-            Modal {
-                threshold,
-                sign_in: Box::new(move || SignIn {
-                    token_in_env: signed_in,
-                    config_file: None,
-                }),
-                driver: Box::new(move || {
-                    let mut driver = modal::Driver::in_tree(&root, options)?;
-                    driver.env = env;
-                    Ok(driver)
-                }),
-            }
-        }
-
-        /// One line per Sandbox the run made.
-        fn sandboxes(&self) -> Vec<serde_json::Value> {
-            std::fs::read_to_string(&self.log)
-                .unwrap_or_default()
-                .lines()
-                .map(|l| serde_json::from_str(l).unwrap())
-                .collect()
-        }
-
-        /// What happened to the Sandboxes that waited for a GPU, in order:
-        /// `("queued", id)` when asked for, `("ended", id)` when ended.
-        fn queue(&self) -> Vec<(String, String)> {
-            let path = format!("{}.queue", self.log.display());
-            std::fs::read_to_string(path)
-                .unwrap_or_default()
-                .lines()
-                .map(|l| {
-                    let event: BTreeMap<String, String> = serde_json::from_str(l).unwrap();
-                    event.into_iter().next().unwrap()
-                })
-                .collect()
-        }
-    }
-
-    /// What a run reported: each metric's newest value by name and labels,
-    /// and its progress messages in order.
-    #[derive(Default)]
-    struct Reported {
-        metrics: std::sync::Mutex<BTreeMap<String, i64>>,
-        messages: std::sync::Mutex<Vec<String>>,
-    }
-
-    impl datalib_etl::progress::ProgressSink for Reported {
-        fn set_message(&self, msg: &str) {
-            self.messages.lock().unwrap().push(msg.to_string());
-        }
-        fn metric(&self, name: &str, labels: &[(&str, &str)], value: i64) {
-            let labels: Vec<String> = labels.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            let key = format!("{name}{{{}}}", labels.join(","));
-            self.metrics.lock().unwrap().insert(key, value);
-        }
-    }
-
-    impl Reported {
-        fn metric(&self, key: &str) -> Option<i64> {
-            self.metrics.lock().unwrap().get(key).copied()
-        }
-        fn last_message(&self) -> String {
-            self.messages
-                .lock()
-                .unwrap()
-                .last()
-                .cloned()
-                .unwrap_or_default()
-        }
-    }
-
     /// Five documents of one chunk each, keyword-indexed and owing their
     /// vectors.
     async fn five_docs(root: &Path) {
@@ -2631,7 +2303,7 @@ mod tests {
             .await
             .unwrap_err();
             let err = format!("{err:#}");
-            for want in [says, "modal setup", modal::PARAM, "owes 5 chunks"] {
+            for want in [says, "modal setup", What::Chunks.param(), "owes 5 chunks"] {
                 assert!(err.contains(want), "{want}: {err}");
             }
             assert_eq!(unembedded(root, GROUP).await, 5);
@@ -2800,7 +2472,7 @@ mod tests {
             // A test's prompts are a second or two of work in all.
             driver.options.slicing = modal::Slicing {
                 least: Duration::ZERO,
-                ..modal::Slicing::T4
+                ..modal::Slicing::CHUNKS
             };
             Ok(driver)
         });
@@ -3043,7 +2715,7 @@ mod tests {
     /// write, which the step logged as the driver's own lines.
     #[tokio::test(flavor = "multi_thread")]
     async fn many_slices_waiting_on_a_full_stdout_share_one_wait() {
-        use tokio::io::AsyncReadExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         const SLICES: usize = 20;
         let fake = FakeModal::new();
         let modal = fake.modal_with(0, true, &[], SLICES);
@@ -3057,8 +2729,8 @@ mod tests {
         for i in 0..SLICES {
             let mut lines = modal::request_line(&format!("{i:02}{long}"), "tea");
             lines.push_str(&modal::slice_end_line(&modal::Slice {
-                prompts: 1,
-                chunk_bytes: 3,
+                items: 1,
+                bytes: 3,
                 expected: modal::expected_work(3),
             }));
             stdin.write_all(lines.as_bytes()).await.unwrap();

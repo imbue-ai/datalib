@@ -43,13 +43,18 @@ pub const LATCHKEY_ENTRY_REL: &str = "node_modules/latchkey/dist/src/cli.js";
 /// `scripts/stage_runtime.sh` greps this constant to decide
 /// what to stage — keep the `LATCHKEY_VERSION` name and string-literal
 /// shape.
-pub const LATCHKEY_VERSION: &str = "3.33.0";
+pub const LATCHKEY_VERSION: &str = "3.33.2";
 
 /// The Modal SDK pin: the staged `runtime/modal/<version>/` tree the
 /// `embed` step's Modal driver imports. `scripts/stage_runtime.sh` greps
 /// this constant, and `//tools:version_pins_test` holds it equal to
 /// `third-party/modal/runtime/package.json`.
 pub const MODAL_SDK_VERSION: &str = "0.12.0";
+
+/// The image builder version the Modal driver asks for, one the pinned SDK
+/// supports. Left to the workspace's default, an older workspace's 2023.12
+/// is refused by SDK 0.12.0 before any Sandbox starts. Raise it with the SDK.
+pub const MODAL_IMAGE_BUILDER_VERSION: &str = "2025.06";
 
 /// The SDK's ES module entry inside `runtime/modal/<version>/`.
 pub const MODAL_SDK_ENTRY_REL: &str = "node_modules/modal/dist/index.js";

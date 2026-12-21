@@ -57,6 +57,12 @@ group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
 network = "any"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 ```
 
 **A group** is one thing on the Manage screen: an `id`, an optional
@@ -85,7 +91,7 @@ it needs, since the runner infers nothing from the program's name:
   held to no internet socket changes it to `"none"` (§"What a step may
   reach: `network`"). An ingest needs `"any"` to reach its service, an
   embed or `embed_images` to fetch its model the first time (and an
-  embed to run on Modal), and perseus's render to fetch its model; the
+  either to run on Modal), and perseus's render to fetch its model; the
   other steps only read the stores and work under `"none"`.
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
@@ -202,9 +208,11 @@ package's programs by its path under the data root, in its `command`;
   [`embed_on_modal.md`](embed_on_modal.md) is the rest.
 - A source whose documents have pictures may have an `embed_images`
   step, reading `unified_grid_and_search_index`, so a search by meaning
-  finds a node by what its pictures show. It takes no parameters and
-  runs on this machine only, at about 10 s a picture on four CPU cores
-  (`datalib_step/lib/src/embed_images.rs`). A `lightroom` or
+  finds a node by what its pictures show
+  (`datalib_step/lib/src/embed_images.rs`). It takes one parameter,
+  `embed_on_modal_from_n_pictures`, which is to pictures what `embed`'s
+  is to chunks. Absent, the pictures are embedded on this machine, at
+  about 10 s each on four CPU cores, and never leave it. A `lightroom` or
   `apple_photos` source gives it one picture a photo; a `markdown`,
   `email` or chat source, each image a note or a message carries that is
   longer than 128 pixels on its long side, which leaves out icons and
@@ -535,7 +543,29 @@ How the runner holds the process (`datalib/backend/step_sandbox/`):
 - **Linux**: a seccomp filter, installed in the child just before it
   runs the program, refuses creating any socket but a unix one, and
   refuses `io_uring_setup`, since an io_uring can create a socket
-  without calling `socket`.
+  without calling `socket`. It also refuses the calls that act on
+  another process (`ptrace`, `process_vm_readv`, `process_vm_writev`,
+  `pidfd_getfd`), through which a held process could use the network
+  of one that is not held, such as the runner. A held step that runs a
+  debugger on its own children cannot.
+
+**The hold stops a program using the network by mistake, not one set
+on getting out.** A held process can still do whatever else the person
+can, and each of these reaches the network another way:
+
+1. Write any file the person can. The step runs in the data root, so it
+   can add an `[[applets]]` entry to `config.toml`, which the server
+   starts within seconds with the network, or change a program another
+   step or a person runs.
+2. Connect to any unix socket, which the hold must allow. On Linux the
+   session bus is one, and systemd's user manager on it starts a
+   process outside the hold.
+3. On macOS, ask a system service to act for it: `open` and `launchctl`
+   start programs that are not held.
+
+So `"none"` is for a program you trust that should not need the
+network, to show where it tries. It does not make a program you do not
+trust safe to run.
 
 A step with `"any"` gets neither: its command starts as written, with
 no `sandbox-exec` and no seccomp filter, so it runs wherever the
@@ -551,8 +581,9 @@ read pinned model files and never download them. Each one's
 `--prepare` prints a `needs_file` line per file, and the runner
 downloads what is missing before each run
 ([`step_protocol.md`](step_protocol.md) §"Files your runs read"). Two
-cases still reach the network and keep `"any"`: an `embed` that sends
-chunks to Modal (`embed_on_modal_from_n_chunks`), and an `embed` on a
+cases still reach the network and keep `"any"`: an `embed` or
+`embed_images` that sends its work to Modal
+(`embed_on_modal_from_n_chunks`, `embed_on_modal_from_n_pictures`), and one on a
 Linux machine with an NVIDIA GPU, which downloads the CUDA module the
 first time.
 
@@ -577,7 +608,7 @@ never clears it: a person mutes the problem once they have seen it. What each
 platform can say:
 
 - **Linux** reports every refused call, as `socket(AF_INET,
-  SOCK_STREAM)`. The filter stops the call and hands it to a thread of
+  SOCK_STREAM)`, or by the call's name, such as `process_vm_readv`. The filter stops the call and hands it to a thread of
   the runner, which records it and answers `EPERM`
   (`SECCOMP_RET_USER_NOTIF`, Linux 5.8). No address is known yet when a
   socket is created.
@@ -722,7 +753,7 @@ header has the detail.
 | 15 | `explicit_steps.rs` | what the runner used to infer for `datalib-step` (the header says what marks a file as in that shape): a step's `group` and `function` become `id = "<group>/<function>"`; a `datalib-step` step gets its whole command, and the `reads` and `locks` of §"The kinds of entry" where it writes none; a custom step with inputs gets `reads = "pinned"`, and `locks = ["index"]` under a group with no type; the file gets `[[programs]]`, `[[locks]]`, and `[env]` in place of `checkpoint_cadence`, `render_pages` and `[modal]`; `embed_contexts`, `embed_search_index` and a group's `source` go. Every step runs once at the next sync |
 | 16 | `backup_secrets.rs` | a `whatsapp` or `signal` ingest whose `backup` params name no variable gets `key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"` or `aep_env_var = "SIGNAL_BACKUP_PASSPHRASE"`, since the runner hands a step only the variables its params name; an inline `backup` table is refused, for a person to add the line |
 | 17 | `check_verb.rs` | a `[[programs]]` entry for `datalib-step` whose `verbs` leave out `check` gets it; `verbs` that span lines are refused |
-| 18 | `annotations_applet.rs` | a config with the `datalib_contacts` applet and no `datalib_annotations` gets one, in the same group, where labels on contacts and senders are kept |
+| 18 | `annotations_applet.rs` | a config with the `datalib_contacts` or the `unified_grid_and_search_index` applet and no `datalib_annotations` gets one, in the same group: it keeps the labels on contacts and senders, and the bookmarks |
 | 19 | `step_network.rs` | a step that does not write `network` gets `network = "any"`, what it reaches without the line; a `command` that spans lines is refused |
 | 20 | `applet_network.rs` | the same for an applet |
 | 21 | `config_entries.rs` | the index step gets `config_entries = true` |

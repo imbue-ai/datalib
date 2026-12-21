@@ -40,7 +40,9 @@ REPO = Path(__file__).resolve().parent.parent
 DEFAULT_BIN = REPO / "bazel-out/darwin_arm64-opt/bin/datalib/backend/bin"
 INDEX_FUNCTION = "unified_grid_and_search_index"
 UPGRADE_REQUESTER = "upgrade"
-MODAL_PARAM = "embed_on_modal_from_n_chunks"
+EMBED_FUNCTIONS = ("embed", "embed_images")
+# What sends a step's work to Modal, where it costs money.
+MODAL_PARAMS = ("embed_on_modal_from_n_chunks", "embed_on_modal_from_n_pictures")
 TURNED_OFF_BY = "upgrade_timing.py, measuring an upgrade on this clone"
 POLL_SECONDS = 5.0
 QUIET_SECONDS = 15.0
@@ -408,8 +410,11 @@ def analyze(
             row["phases"] = index_phases(p.started, p.finished or end, p.lines)
             row["slow"] = slow_summary(p.lines)
             index_runs.append(row)
-        elif p.function == "embed":
+        elif p.function in EMBED_FUNCTIONS:
             row["modal_chunks"] = metric(runs, p.run_id, p.step, "modal_chunks_total")
+            row["modal_pictures"] = metric(
+                runs, p.run_id, p.step, "modal_pictures_total"
+            )
             cost = metric(runs, p.run_id, p.step, "modal_cost_estimate_micro_usd_total")
             row["modal_cost_usd"] = cost / 1e6 if cost is not None else None
             embeds.append(row)
@@ -758,13 +763,14 @@ def render_text(report: dict[str, Any]) -> str:
     sp = report["embeds_span"]
     if sp:
         chunks = sum(r["modal_chunks"] or 0 for r in report["embeds"])
+        pictures = sum(r["modal_pictures"] or 0 for r in report["embeds"])
         cost = sum(r["modal_cost_usd"] or 0 for r in report["embeds"])
         out.append(
             f"embed: {len(report['embeds'])} runs, {at(sp['first_start_s'])} to "
             f"{at(sp['last_end_s'])} ({dur(sp['wall_s'])} of wall time, {dur(sp['sum_s'])} summed)"
             + (
-                f"; on Modal {chunks} chunks, about ${cost:.2f} at list price"
-                if chunks
+                f"; on Modal {chunks} chunks and {pictures} pictures, about ${cost:.2f} at list price"
+                if cost or chunks or pictures
                 else ""
             )
         )
@@ -910,7 +916,7 @@ def embed_steps(config: Path) -> list[str]:
     out = []
     for step in cfg.get("steps", []):
         words = str(step.get("command", "")).split()
-        if words[1:3] == ["run", "embed"]:
+        if words[1:2] == ["run"] and words[2:3] and words[2] in EMBED_FUNCTIONS:
             out.append(str(step["id"]))
     return out
 
@@ -918,13 +924,14 @@ def embed_steps(config: Path) -> list[str]:
 def set_up_embed(clone: Path, mode: str) -> str:
     config = clone / "config.toml"
     if mode == "modal":
-        return "as configured (a step with Modal set sends chunks to Modal and spends money)"
+        return "as configured (a step with Modal set sends its work to Modal and spends money)"
     if mode == "local":
         text = config.read_text()
-        new, n = re.subn(rf"(?m)^[ \t]*{MODAL_PARAM}[ \t]*=.*\n", "", text)
+        names = "|".join(MODAL_PARAMS)
+        new, n = re.subn(rf"(?m)^[ \t]*(?:{names})[ \t]*=.*\n?", "", text)
         if n:
             config.write_text(new)
-        return f"on this machine ({n} `{MODAL_PARAM}` line(s) removed from the clone's config)"
+        return f"on this machine ({n} `embed_on_modal_…` line(s) removed from the clone's config)"
     steps = embed_steps(config)
     con = connect(clone / "system/supervisor.sqlite")
     stamp = now_utc()
@@ -1279,7 +1286,8 @@ def main() -> None:
         choices=["local", "modal", "off"],
         default="local",
         help="local: embed on this machine (the default); modal: as the config says, "
-        "which sends chunks to Modal and spends money; off: turn every embed step off",
+        "which sends chunks and pictures to Modal and spends money; off: turn every "
+        "embed and embed_images step off",
     )
     r.add_argument(
         "--timeout-min", type=float, default=360, help="give up after this long"
