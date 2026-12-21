@@ -13,14 +13,12 @@ use datalib_columns::{
     ValueSuggestion,
 };
 use datalib_handle::{Handle, HandleKind};
-use datalib_query::table::{Column, SearchTable};
-use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::kind_columns::KIND_COLUMNS;
-use datalib_unified_grid_and_search_index::query::{AT, MUTED, MUTED_WORDS};
+use datalib_unified_grid_and_search_index::keys::{self, Reads, Values};
+use datalib_unified_grid_and_search_index::query::MUTED;
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
-use datalib_unified_grid_and_search_index::terms_keys::{Cells, TERMS_KEYS};
-use datalib_unified_grid_and_search_index::under_node;
+use datalib_unified_grid_and_search_index::terms_keys::Cells;
+use datalib_unified_grid_and_search_index::under_node::Under;
 use datalib_unified_grid_and_search_index::view::{self, View};
 use serde::Deserialize;
 
@@ -151,99 +149,31 @@ pub fn columns() -> Vec<ColumnSpec> {
     columns
 }
 
-/// Every key `T`'s search reads (`datalib_unified_grid_and_search_index::query`), with
-/// what its values are.
-pub fn keys_of<T: SearchTable>() -> Vec<SearchKeySpec> {
-    let key = |key, values| SearchKeySpec {
-        key,
-        aliases: &[],
-        values,
-        partial: false,
-    };
-    let mut keys: Vec<SearchKeySpec> = T::KEYS
+/// The grid's keys (`datalib_unified_grid_and_search_index::keys`), with
+/// what each one's values are.
+pub fn grid_keys() -> Vec<SearchKeySpec> {
+    keys::grid()
         .iter()
         .map(|k| SearchKeySpec {
             key: k.key,
             aliases: k.aliases,
-            values: match k.vocabulary {
-                Some(words) => KeyValues::Words { words: words() },
+            values: match (k.values(), k.reads) {
+                (Values::Words(words), _) => KeyValues::Words { words },
+                (_, Reads::Semantic) => KeyValues::Words {
+                    words: vec!["off", "on"],
+                },
                 // Every table that files its rows under a source names
                 // the column so (AGENTS.md, "A source's id is not its name").
-                None if k.column.as_str() == "source_id" => KeyValues::Source,
-                None => KeyValues::Text,
+                (_, Reads::Column(c)) if c.column.as_str() == "source_id" => KeyValues::Source,
+                (_, Reads::Terms(t)) if t.person => KeyValues::Person,
+                (_, Reads::Terms(t)) if t.cells == Cells::Box => KeyValues::Box,
+                (_, Reads::Before | Reads::After) => KeyValues::Stamp,
+                (_, Reads::At | Reads::Under(Under::Id)) => KeyValues::Node,
+                _ => KeyValues::Text,
             },
-            partial: false,
+            partial: matches!(k.reads, Reads::Terms(_)),
         })
-        .collect();
-    if T::RANGE.is_some() {
-        keys.push(key("before", KeyValues::Stamp));
-        keys.push(SearchKeySpec {
-            aliases: &["since"],
-            ..key("after", KeyValues::Stamp)
-        });
-    }
-    if !T::FLAGS.is_empty() {
-        let words = T::FLAGS.iter().map(|(word, _)| *word).collect();
-        keys.push(key("is", KeyValues::Words { words }));
-    }
-    keys.push(key(
-        "semantic",
-        KeyValues::Words {
-            words: vec!["off", "on"],
-        },
-    ));
-    keys
-}
-
-/// The grid's keys: its columns', those that read the search terms, and
-/// those of what only one kind of row has.
-pub fn grid_keys() -> Vec<SearchKeySpec> {
-    let mut keys = keys_of::<DatalibNode>();
-    keys.extend(TERMS_KEYS.iter().map(|k| SearchKeySpec {
-        key: k.key,
-        aliases: k.aliases,
-        values: if k.person {
-            KeyValues::Person
-        } else if k.cells == Cells::Box {
-            KeyValues::Box
-        } else {
-            KeyValues::Text
-        },
-        partial: true,
-    }));
-    keys.push(SearchKeySpec {
-        key: AT,
-        aliases: &[],
-        values: KeyValues::Node,
-        partial: false,
-    });
-    keys.extend(KIND_COLUMNS.iter().map(|k| SearchKeySpec {
-        key: k.key,
-        aliases: &[],
-        values: match k.vocabulary {
-            Some(words) => KeyValues::Words { words: words() },
-            None => KeyValues::Text,
-        },
-        partial: false,
-    }));
-    keys.push(SearchKeySpec {
-        key: MUTED,
-        aliases: &[],
-        values: KeyValues::Words {
-            words: MUTED_WORDS.to_vec(),
-        },
-        partial: false,
-    });
-    keys.extend(under_node::names().map(|key| SearchKeySpec {
-        key,
-        aliases: &[],
-        values: match under_node::key(key) {
-            Some(under_node::Under::Id) => KeyValues::Node,
-            _ => KeyValues::Text,
-        },
-        partial: false,
-    }));
-    keys
+        .collect()
 }
 
 /// `…/values?key=…&typed=…&q=…`: one key's values holding `typed`,
@@ -257,50 +187,12 @@ pub struct ValuesParams {
     pub q: String,
 }
 
-/// Where a key's values come from.
-pub enum ValueSource<C> {
-    /// Its closed set.
-    Words(Vec<&'static str>),
-    /// The column's values among the rows.
-    Column(C),
-    /// Nothing to offer: a date, the words free text ranks by, a key
-    /// the table does not have.
-    Nothing,
-}
-
-pub fn value_source<T: SearchTable>(key: &str) -> ValueSource<T::Column> {
-    if key == "is" {
-        return ValueSource::Words(T::FLAGS.iter().map(|(word, _)| *word).collect());
-    }
-    match datalib_query::table::key::<T>(key) {
-        Some(k) => match k.vocabulary {
-            Some(words) => ValueSource::Words(words()),
-            None => ValueSource::Column(k.column),
-        },
-        None => ValueSource::Nothing,
-    }
-}
-
-/// The words holding `typed`, case-blind, in their own order.
-pub fn words_holding(words: &[&'static str], typed: &str) -> Vec<ValueSuggestion> {
-    let typed = typed.to_lowercase();
-    words
-        .iter()
-        .filter(|w| w.to_lowercase().contains(&typed))
-        .map(|w| ValueSuggestion {
-            value: (*w).to_string(),
-            count: None,
-            label: None,
-        })
-        .collect()
-}
-
-pub fn counted(values: Vec<(String, u64)>) -> Vec<ValueSuggestion> {
+pub fn suggested(values: Vec<(String, Option<u64>)>) -> Vec<ValueSuggestion> {
     values
         .into_iter()
         .map(|(value, count)| ValueSuggestion {
             value,
-            count: Some(count),
+            count,
             label: None,
         })
         .collect()
@@ -601,6 +493,15 @@ impl Sources {
             .filter(move |id| id.split('/').next() == Some(group))
     }
 
+    /// The ids of the config's groups and steps, which `source:` and
+    /// `step:` take beside the values the library holds.
+    pub fn configured(&self) -> keys::Configured {
+        keys::Configured {
+            groups: self.order.clone(),
+            steps: self.steps.clone(),
+        }
+    }
+
     /// Whether `id` is a source, as `source_ids` counts one.
     pub fn is_source(&self, id: &str) -> bool {
         self.source_ids().any(|s| s == id)
@@ -716,7 +617,6 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
     /// A document's chip is its title, led by its source's mark, and
     /// named by its `datalib:node` URI; with no title it says so rather
@@ -894,35 +794,6 @@ mod tests {
             let refused = datalib_unified_grid_and_search_index::query::parse_query(&q).refusal();
             assert_eq!(refused, None, "`{q}` is offered but refused");
         }
-    }
-
-    #[test]
-    fn a_key_takes_its_values_from_its_words_or_its_column() {
-        assert!(matches!(
-            value_source::<DatalibNode>("is"),
-            ValueSource::Words(w) if w == ["document"]
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("kind"),
-            ValueSource::Column(DatalibNodeColumn::Kind)
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("project"),
-            ValueSource::Nothing
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("before"),
-            ValueSource::Nothing
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("nope"),
-            ValueSource::Nothing
-        ));
-        let held: Vec<String> = words_holding(&["error", "warning"], "R")
-            .into_iter()
-            .map(|v| v.value)
-            .collect();
-        assert_eq!(held, ["error", "warning"]);
     }
 
     /// The search bar is the grid's one filter: every column a person

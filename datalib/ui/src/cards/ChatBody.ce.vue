@@ -19,7 +19,7 @@
 // inside a shadow root, so document-head styles don't reach it. The
 // body's stylesheet (`documentBody.css`) goes in with the frame's document.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
-import type { BodyNode, EdgeOut, NamedPerson } from "@/api";
+import type { BodyNode, DocProblem, EdgeOut, NamedPerson } from "@/api";
 import { decoratePageTitle } from "./nodeChip";
 import { decorateRemoteMedia, type RemoteRef } from "./remoteMedia";
 import { copyWithHandles, decorateHandles, people } from "./contacts";
@@ -38,6 +38,7 @@ import {
 } from "./chipActions";
 import { decorateChatDays, decorateDates, rewriteDatesForCopy } from "./dates";
 import { decorateLabels } from "./labelChip";
+import { decorateSectionProblems, dropSectionProblemsForCopy } from "./sectionProblems";
 import { decoratePlaces } from "./placeChip";
 import { timeView } from "@/config/timeView";
 import { decorateEntities, entities } from "./entities";
@@ -110,6 +111,9 @@ const props = defineProps<{
   /** The source this document came from: a person card opened from one
    *  of its chips leads with that source's record. */
   sourceId?: string | null;
+  /** The document's problems: each that names a section is drawn there
+   *  (`sectionProblems.ts`). */
+  problems?: readonly DocProblem[];
 }>();
 
 const emit = defineEmits<{
@@ -527,6 +531,7 @@ function paint() {
   decorateLabels(el);
   decoratePlaces(el);
   decorateEdgeSources();
+  decorateSectionProblems(el, props.problems ?? []);
   if (kind === "grew" && anchor) {
     // A page drawn above pushed what the reader was looking at down; put
     // it back where it was, decorations and all.
@@ -601,7 +606,8 @@ function onFrameLoad() {
     copyWithHandles(ev, doc.body, (f) => {
       const dates = rewriteDatesForCopy(f);
       const links = rewriteLinkButtonsForCopy(f, title);
-      return dates || links;
+      const problems = dropSectionProblemsForCopy(f);
+      return dates || links || problems;
     });
   });
   on("contextmenu", (ev) => {
@@ -649,6 +655,13 @@ watch(
   async () => {
     await nextTick();
     decorateEdgeSources();
+  },
+);
+watch(
+  () => props.problems,
+  async () => {
+    await nextTick();
+    if (body.value) decorateSectionProblems(body.value, props.problems ?? []);
   },
 );
 watch(

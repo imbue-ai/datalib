@@ -1,5 +1,6 @@
-//! A document's problems, as the document view shows them above its body:
-//! the problem nodes filed in it.
+//! A document's problems, as the document view shows them above its body
+//! and, for each that names a section, under that section's heading: the
+//! problem nodes filed in it.
 
 use datalib_unified_grid_and_search_index::repo::DocumentProblem;
 use serde::Serialize;

@@ -193,8 +193,9 @@ const error = ref<string | null>(null);
 
 // ── The problems banner: what render could not fully do to this
 // document, above the body, errors first. A line about a record that
-// survived as a section jumps to it; a dropped record has no section,
-// and its line says so instead. Past the first few lines the rest are
+// survived as a section jumps to it, and is drawn in that section too
+// (`sectionProblems.ts`); a dropped record has no section, and its line
+// says so instead. Past the first few lines the rest are
 // folded away until opened, so a long list leaves the body its room.
 const problems = computed<DocProblem[]>(() => chat.value?.problems ?? []);
 const problemErrors = computed<string[]>(() => chat.value?.errors ?? []);
@@ -991,6 +992,7 @@ watch(
             :remote-accept="remoteAccept"
             :key-held="keyHeld"
             :source-id="chat.source_ref?.id ?? null"
+            :problems="problems"
             @remote-media="remoteRefs = $event"
             @remote-load="allow('url', $event)"
             @frame-link="onFrameLink"

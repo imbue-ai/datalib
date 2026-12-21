@@ -168,14 +168,13 @@ where it has no stable one.
 ### `kind` and `source_label`
 
 `kind` is the label a person reads ("LLM Thinking", "GitHub PR", "Notion
-Comment Thread"), and what `kind:` matches, exactly. It is not
+Comment Thread"), and what `kind:` matches, in any case. It is not
 `upstream_entity_kind`, which the id depends on. It is set from a
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it (AGENTS.md §"Name a closed set of strings"). Every kind is in
 title case (`Address Book`), the product's own capitals kept (`GitHub PR`).
-A kind put in other capitals keeps its old spelling on `kinds::RESPELLED`,
-so a saved `kind:` still finds it; a kind renamed outright gets no such
-entry.
+A kind put in other capitals is still found by a saved `kind:`, which
+folds case; one renamed outright is not.
 
 One kind is shared across sources, for a piece of a document that is
 no upstream record: `Part`, for a group such as a day, a list of
