@@ -75,3 +75,9 @@ Take them from that library, never from a real one.
 `images/mission-night.png` is `docs/assets/mission.svg` in this page's dark
 colours, drawn on a Mac for the same reason that file's PNGs are.
 `images/card.png` is what a chat app shows beside a link to the page.
+
+## The flyer
+
+[`flyer/`](flyer/README.md) is an A4 page to print, with a QR code for this
+one. It repeats some of this page's claims and uses its pictures, so a
+change to either may need one there. It is not published with the page.

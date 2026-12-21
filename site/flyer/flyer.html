@@ -1,0 +1,119 @@
+<!doctype html>
+<!-- An A4 flyer for the landing page. build.sh prints it to PDF twice, once
+     with each class on <body>, and puts the Imbue wordmark in from
+     ../index.html (README.md). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Datalib flyer</title>
+<style>
+@page { size: 210mm 297mm; margin: 0; }
+:root {
+  --oxblood: #492222;
+  --cream: #fcefd4;
+  --blue: #8eafcb;
+  --rust: #d26645;
+  --serif: Superclarendon, Rockwell, Georgia, serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+/* The white border keeps everything inside what an office printer can reach. */
+body { width: 210mm; height: 297mm; padding: 9mm; background: #fff; color: #1c0f0f; font: 11.5pt/1.42 "Helvetica Neue", Arial, sans-serif; overflow: hidden; }
+.sheet { position: relative; width: 192mm; height: 279mm; background: var(--cream); border-radius: 6mm; overflow: hidden; display: flex; flex-direction: column; padding: 0 9mm 5.5mm; }
+h2, .qr b, .foot b { font-family: var(--serif); font-weight: 400; }
+
+/* Header */
+.sheet::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 10.2mm; background: var(--blue); }
+.melt { position: absolute; top: 10mm; left: -1mm; width: calc(100% + 2mm); height: 23mm; fill: var(--blue); }
+.brand { position: relative; display: flex; justify-content: space-between; align-items: center; padding-top: 6mm; height: 16mm; color: var(--oxblood); }
+.name { display: flex; align-items: center; gap: 2.5mm; font: 500 19pt/1 Menlo, monospace; letter-spacing: -0.04em; }
+.name img { width: 9mm; height: 9mm; }
+.brand svg { width: 27mm; height: 8.1mm; fill: currentColor; }
+
+h1 { position: relative; margin-top: 19mm; font: 300 29pt/1.1 var(--serif); letter-spacing: -0.01em; text-align: center; color: #000; }
+h1 span { display: block; margin-top: 1mm; font-size: 72pt; line-height: 1; letter-spacing: -0.035em; color: var(--rust); white-space: nowrap; }
+.lead { margin: 3.5mm auto 0; font-size: 14pt; line-height: 1.4; text-align: center; max-width: 166mm; text-wrap: balance; }
+
+/* The picture, cropped by its box and faded out at the bottom */
+.shot { position: relative; margin-top: 5mm; height: 62.8mm; border: 0.25mm solid #49222255; border-bottom: 0; border-radius: 2mm 2mm 0 0; overflow: hidden; flex: none; }
+.shot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 5mm; background: linear-gradient(#fcefd400, var(--cream)); }
+.shot img { display: none; width: 100%; }
+.search .of-search, .chat .of-chat { display: block; }
+.caption { margin-top: 0.5mm; font-size: 9.5pt; text-align: center; color: var(--oxblood); }
+.icons { display: flex; justify-content: space-between; align-items: center; margin-top: 4.5mm; }
+.icons img { width: 7mm; height: 7mm; object-fit: contain; }
+
+.low { margin-top: auto; display: grid; grid-template-columns: 1fr 58mm; gap: 9mm; }
+.points { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm 7mm; align-content: space-evenly; }
+h2 { font-size: 13.5pt; line-height: 1.2; margin-bottom: 1mm; color: var(--oxblood); }
+.points p { font-size: 10.5pt; line-height: 1.38; }
+.qr { background: var(--oxblood); color: var(--cream); border-radius: 4mm; padding: 4mm; text-align: center; }
+.qr img { display: block; margin: 0 auto; width: 50mm; height: 50mm; border-radius: 2mm; }
+.qr b { display: block; margin-top: 3mm; font-size: 13pt; line-height: 1.15; white-space: nowrap; }
+.qr small { display: block; margin-top: 1.2mm; font: 7.9pt/1.3 Menlo, monospace; letter-spacing: -0.02em; white-space: nowrap; }
+.foot { margin-top: 4mm; padding-top: 2.5mm; border-top: 0.25mm solid #49222255; font-size: 9pt; text-align: center; white-space: nowrap; color: var(--oxblood); }
+.foot b { display: block; margin-bottom: 1mm; font-size: 16pt; line-height: 1.15; color: var(--rust); }
+
+/* The chat's joke needs a taller picture, so the rest gives up a little. */
+.chat .sheet { padding-bottom: 4.5mm; }
+.chat .lead { margin-top: 2.5mm; }
+.chat .shot { margin-top: 4mm; height: 71mm; }
+.chat .shot::after { height: 4mm; }
+.chat .qr img { width: 48.5mm; height: 48.5mm; }
+</style>
+</head>
+<body class="chat">
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+  <!-- imbue wordmark -->
+</svg>
+<div class="sheet">
+  <svg class="melt" viewBox="0 0 1280 190" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H1280V172C1240 184 1190 190 1140 190C1020 190 930 130 905 85C895 62 870 60 850 82C800 135 740 190 635 190C500 190 430 140 400 78C392 62 385 62 385 100C382 160 350 184 322 184C280 184 250 150 230 108C205 55 165 50 135 110C110 165 85 184 58 184C30 184 8 165 0 142Z"/></svg>
+  <div class="brand">
+    <div class="name"><img src="../images/icon.svg" alt="">datalib</div>
+    <svg role="img" aria-label="Imbue" viewBox="0 0 1308 393"><use href="#imbue"/></svg>
+  </div>
+
+  <h1>Make your data feel yours, <span>even offline</span></h1>
+  <p class="lead">Datalib copies your mail, chats, files, photos and calendar into one folder on your own computer. Search all of it at once.</p>
+
+  <div class="shot">
+    <img class="of-search" src="../images/search.webp" alt="Datalib showing a search for “Darcy”: a WhatsApp message, a chapter of a novel and a photo.">
+    <img class="of-chat" src="../images/chat.webp" alt="Datalib showing a search for “Netherfield Park” with the Bennet family’s WhatsApp chat open beside it.">
+  </div>
+  <p class="caption">The <i>Pride and Prejudice</i> sample library, as if Elizabeth Bennet had kept one.</p>
+
+  <div class="icons">
+    <img src="../../datalib/ui/src/assets/gmail.svg" alt="Gmail">
+    <img src="../../datalib/ui/src/assets/google_drive.svg" alt="Google Drive">
+    <img src="../../datalib/ui/src/assets/google_calendar.svg" alt="Google Calendar">
+    <img src="../../datalib/ui/src/assets/slack.svg" alt="Slack">
+    <img src="../../datalib/ui/src/assets/whatsapp.svg" alt="WhatsApp">
+    <img src="../../datalib/ui/src/assets/signal.svg" alt="Signal">
+    <img src="../../datalib/ui/src/assets/apple_messages.svg" alt="Messages">
+    <img src="../../datalib/ui/src/assets/apple_photos.svg" alt="Apple Photos">
+    <img src="../../datalib/ui/src/assets/notion.svg" alt="Notion">
+    <img src="../../datalib/ui/src/assets/chatgpt.svg" alt="ChatGPT">
+    <img src="../../datalib/ui/src/assets/claude.svg" alt="Claude">
+    <img src="../../datalib/ui/src/assets/github.svg" alt="GitHub">
+    <img src="../../datalib/ui/src/assets/pdf.svg" alt="PDFs">
+    <img src="../../datalib/ui/src/assets/markdown.svg" alt="Markdown">
+  </div>
+
+  <div class="low">
+    <div class="points">
+      <div><h2>One search box</h2><p>Was it an email, a Slack thread or a WhatsApp message? Search every source, by words or by meaning.</p></div>
+      <div><h2>It stays with you</h2><p>No telemetry, and by default nothing you sync goes to a cloud AI. Search it with no network at all.</p></div>
+      <div><h2>For your research</h2><p>PDFs, photos and notes sit beside the mail about them. Label, star and comment on anything.</p></div>
+      <div><h2>Yours to hack on</h2><p>Query it with SQL, give your agents context, or build your own apps on one local copy.</p></div>
+    </div>
+    <div class="qr">
+      <img src="qr.svg" alt="QR code for https://imbue-ai.github.io/datalib/">
+      <b>Scan to get it free</b>
+      <small>imbue-ai.github.io/datalib</small>
+    </div>
+  </div>
+
+  <p class="foot"><b>Free as in speech, free as in beer.</b>Open source (MIT license), in beta. App for Macs with Apple silicon, command line for Mac and Linux.</p>
+</div>
+</body>
+</html>
