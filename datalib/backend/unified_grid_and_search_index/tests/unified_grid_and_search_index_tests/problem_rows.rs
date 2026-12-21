@@ -8,7 +8,7 @@ use datalib_etl_render::kinds::PROBLEM;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::keys;
+use datalib_unified_grid_and_search_index::keys::{self, Configured};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 use datalib_unified_grid_and_search_index::search::SearchRow;
@@ -82,7 +82,7 @@ async fn rows(repo: &DoltRepo, query: &str) -> Vec<SearchRow> {
 
 /// `query` read against the library, as the applet reads it.
 async fn read(repo: &DoltRepo, query: &str) -> ParsedQuery {
-    repo.read_values(parse_query(query))
+    repo.read_values(parse_query(query), &Configured::default())
         .await
         .unwrap_or_else(|e| panic!("read {query}: {e}"))
 }
@@ -167,7 +167,7 @@ async fn a_problems_values_are_counted_sorted_and_grouped() {
         let repo = &repo;
         async move {
             let key = keys::grid().find(key).expect("a key");
-            repo.key_values(&parse_query(q), key, typed)
+            repo.key_values(&parse_query(q), key, typed, &Configured::default())
                 .await
                 .expect("count the values")
         }

@@ -493,6 +493,15 @@ impl Sources {
             .filter(move |id| id.split('/').next() == Some(group))
     }
 
+    /// The ids of the config's groups and steps, which `source:` and
+    /// `step:` take beside the values the library holds.
+    pub fn configured(&self) -> keys::Configured {
+        keys::Configured {
+            groups: self.order.clone(),
+            steps: self.steps.clone(),
+        }
+    }
+
     /// Whether `id` is a source, as `source_ids` counts one.
     pub fn is_source(&self, id: &str) -> bool {
         self.source_ids().any(|s| s == id)

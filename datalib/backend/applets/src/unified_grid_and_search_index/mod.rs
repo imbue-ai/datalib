@@ -1670,7 +1670,8 @@ async fn said_by_sources(
 /// the rows of it, and the key its results are cached under: the query and those
 /// handles and the commits they were read at, so a search after they
 /// change is a new search. Then each value is read against the grid index
-/// (`IndexRepo::read_values`), and one no row matches is refused.
+/// (`IndexRepo::read_values`), and one no row matches is refused unless
+/// it names something the build or `config.toml` defines.
 async fn with_people(
     s: &Index,
     q: &str,
@@ -1680,9 +1681,10 @@ async fn with_people(
     let (parsed, key) = with_contacts(&s.root, &key, parsed).await?;
     let (parsed, key) = with_said(&s.root, &key, parsed).await?;
     let (parsed, key) = mutes::with_muted(&s.root, &key, parsed).await?;
+    let configured = columns::Sources::read(&s.root).configured();
     let parsed = s
         .repo
-        .read_values(parsed)
+        .read_values(parsed, &configured)
         .await
         .map_err(|e| format!("read the query's values: {e}"))?;
     match parsed.refusal() {
@@ -1958,7 +1960,12 @@ async fn search_values(
     };
     let values = s
         .repo
-        .key_values(&narrowed, key, &p.typed)
+        .key_values(
+            &narrowed,
+            key,
+            &p.typed,
+            &columns::Sources::read(&s.root).configured(),
+        )
         .await
         .map_err(|e| failed(e.to_string()))?;
     out.extend(columns::suggested(values));

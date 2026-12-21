@@ -82,11 +82,13 @@ what only one kind of row has) and whether its value folds case
    finds nothing if it is in the set the build or the config defines
    for the key (`keys::Defined`), and refuses the search otherwise,
    naming the values the key holds and then the rest of that set. The
-   sets are the kinds `datalib_etl_render` defines for `kind:`, the
-   config's groups and steps as the index holds a node for each for
-   `source:` and `step:`, and every problem `Reason` for `code:`. So
-   `kind:Problem` in a library with no problem, or `source:<id>` before
-   that source's first sync, answers empty. A key with no such set
+   sets are the kinds `datalib_etl_render` defines for `kind:`, the ids
+   of the groups and steps in `config.toml` for `source:` and `step:`
+   (the applet reads the file on every search: the index has a node for
+   each only once a sync has run since the config changed), and every
+   problem `Reason` for `code:`. So `kind:Problem` in a library with no
+   problem, or `source:<id>` before that source's first sync, answers
+   empty. A key with no such set
    (`channel:`, `subject:`, `place:`, …) takes only what the library
    holds.
 4. **Suggested** (`IndexRepo::key_values`): the values the key holds,

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use crate::db::ChatMeta;
 use crate::group::{Grouping, Within};
-use crate::keys::Key;
+use crate::keys::{Configured, Key};
 use crate::kind_columns::RowValue;
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
@@ -143,7 +143,8 @@ pub trait IndexRepo: Send + Sync {
 
     /// The values `key` holds that hold `typed` (case-blind), among the
     /// rows `query`'s structured terms match, most rows first with how many
-    /// hold each: what the search bar suggests for a key, and what a
+    /// hold each, then the rest of the key's set (`configured` holds the
+    /// config's): what the search bar suggests for a key, and what a
     /// refusal of a value it does not hold names. A key of words gives
     /// those words, uncounted; one that reads a form, none.
     async fn key_values(
@@ -151,14 +152,20 @@ pub trait IndexRepo: Send + Sync {
         query: &ParsedQuery,
         key: &Key<DatalibNodeColumn>,
         typed: &str,
+        configured: &Configured,
     ) -> Result<Vec<(String, Option<u64>)>, RepoError>;
 
     /// `query` with each term's value read against what the library holds
     /// (`crate::held`): a folded key's as the spellings held, and the
     /// query refused, naming the values there are, for a value no row
-    /// matches. Run after the terms are given what the person's stores
-    /// say (`FilterTerm::handles`, `FilterTerm::said`).
-    async fn read_values(&self, query: ParsedQuery) -> Result<ParsedQuery, RepoError>;
+    /// matches and the key's set (`configured` holds the config's) lacks.
+    /// Run after the terms are given what the person's stores say
+    /// (`FilterTerm::handles`, `FilterTerm::said`).
+    async fn read_values(
+        &self,
+        query: ParsedQuery,
+        configured: &Configured,
+    ) -> Result<ParsedQuery, RepoError>;
 
     /// How many located rows `q`'s structured terms keep in each cell at
     /// `resolution`, as `(stored cell, count)`: inside `ranges` of stored

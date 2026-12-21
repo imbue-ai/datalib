@@ -14,7 +14,7 @@ use datalib_unified_grid_and_search_index::db::{
 use datalib_unified_grid_and_search_index::dolt_repo::{groups_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
-use datalib_unified_grid_and_search_index::keys::{self, Key, Reads, Values};
+use datalib_unified_grid_and_search_index::keys::{self, Configured, Key, Reads, Values};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
@@ -474,7 +474,7 @@ async fn a_key_suggests_its_values_most_rows_first() {
     let values = |q: &'static str, typed: &'static str| {
         let (repo, author) = (&repo, &author);
         async move {
-            repo.key_values(&parse_query(q), author, typed)
+            repo.key_values(&parse_query(q), author, typed, &Configured::default())
                 .await
                 .unwrap()
         }

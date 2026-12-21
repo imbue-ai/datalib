@@ -50,14 +50,40 @@ pub enum Defined {
     /// kind: a source's are in its render crate, which the search does
     /// not link, and Beeper composes its own from what upstream names.
     Kinds,
-    /// The config's groups (a source, a comparison, an index), as the
-    /// index holds a node for each.
+    /// The config's groups (a source, a comparison, an index).
     Groups,
-    /// The config's steps, as the index holds a node for each.
+    /// The config's steps.
     Steps,
     /// Every problem `Reason`. A writer may name its own rule instead,
     /// so the codes are not a closed list.
     Codes,
+}
+
+/// The ids of the config's groups and steps, read from `config.toml` by
+/// the caller: the index has a node for each only once a sync has run
+/// since the config changed, and a source added since is one already.
+#[derive(Debug, Clone, Default)]
+pub struct Configured {
+    pub groups: Vec<String>,
+    pub steps: Vec<String>,
+}
+
+impl Defined {
+    /// The set's values: the build's, or the config's.
+    pub fn values(self, configured: &Configured) -> Vec<String> {
+        let labels = |kinds: &[datalib_schema::kinds::Kind]| {
+            kinds.iter().map(|k| k.label().to_string()).collect()
+        };
+        match self {
+            Defined::Kinds => labels(datalib_etl_render::kinds::ALL),
+            Defined::Codes => datalib_schema::problems::Reason::ALL
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect(),
+            Defined::Groups => configured.groups.clone(),
+            Defined::Steps => configured.steps.clone(),
+        }
+    }
 }
 
 /// What a key's term compares.

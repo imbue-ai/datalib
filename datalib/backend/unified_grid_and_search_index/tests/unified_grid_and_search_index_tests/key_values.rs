@@ -9,46 +9,44 @@ use std::sync::Arc;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::kinds::{Kind, NodeKey};
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
+use datalib_unified_grid_and_search_index::keys::Configured;
 use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 
-use datalib_etl_render::grid_index::{close_index, config_nodes};
-use datalib_step_protocol::{ConfigEntries, ConfigGroup};
-
-use crate::dolt_backend_integration::{unique_db_path, writer};
+use crate::dolt_backend_integration::unique_db_path;
 use crate::places::{row, stamp, sync, thread_in, workspace, SOURCE};
+
+/// A library and the config it is read under.
+struct Library {
+    repo: DoltRepo,
+    configured: Configured,
+}
 
 /// A workspace `ws` holding the channel `Bridge` (uuid `bridge`), which
 /// holds thread `t1`, whose messages are `m1` and `m2`.
-async fn library() -> DoltRepo {
+async fn library() -> Library {
     let root = Arc::new(unique_db_path().parent().unwrap().to_path_buf());
     synced(&root).await;
-    DoltRepo::open(root).await.expect("open the repo")
+    Library {
+        repo: DoltRepo::open(root).await.expect("open the repo"),
+        configured: Configured::default(),
+    }
 }
 
 /// [`library`], under a config of two sources, `slack` (whose rows those
-/// are) and `notion`, which has none yet, each with a step.
-async fn configured() -> DoltRepo {
-    let root = Arc::new(unique_db_path().parent().unwrap().to_path_buf());
-    synced(&root).await;
-    let group = |id: &str| ConfigGroup {
-        id: id.to_string(),
-        name: None,
-        r#type: Some(id.to_string()),
-    };
-    let entries = ConfigEntries {
-        groups: vec![group(SOURCE), group("notion")],
-        steps: vec![
-            format!("{SOURCE}/render_markdown"),
-            "notion/ingest".to_string(),
-        ],
-    };
-    let pool = writer(&root).await;
-    config_nodes::write(&pool, &entries, &|_: &str| {})
-        .await
-        .expect("write the config's nodes");
-    close_index(pool).await.expect("close the index");
-    DoltRepo::open(root).await.expect("open the repo")
+/// are) and `notion`, which has none yet, each with a step. No sync has
+/// run since, so the index holds no node for either.
+async fn configured() -> Library {
+    Library {
+        configured: Configured {
+            groups: vec![SOURCE.to_string(), "notion".to_string()],
+            steps: vec![
+                format!("{SOURCE}/render_markdown"),
+                "notion/ingest".to_string(),
+            ],
+        },
+        ..library().await
+    }
 }
 
 async fn synced(root: &std::path::Path) {
@@ -67,9 +65,10 @@ async fn synced(root: &std::path::Path) {
 }
 
 /// The uuids `query` finds, sorted, as the applet reads it; or its refusal.
-async fn found(repo: &DoltRepo, query: &str) -> Result<Vec<String>, String> {
+async fn found(library: &Library, query: &str) -> Result<Vec<String>, String> {
+    let repo = &library.repo;
     let parsed = repo
-        .read_values(parse_query(query))
+        .read_values(parse_query(query), &library.configured)
         .await
         .unwrap_or_else(|e| panic!("read {query}: {e}"));
     if let Some(why) = parsed.refusal() {
@@ -127,8 +126,8 @@ async fn a_value_the_library_does_not_hold_is_refused_naming_what_it_does() {
 /// A value of a set the build or the config defines finds nothing while
 /// no row has it, and is not refused: the problems' count asks for
 /// `kind:Problem` in a library with none, and a source's own view for
-/// `source:<id>` before its first sync. A value outside the set is
-/// refused.
+/// `source:<id>` before its first sync, which a streaming sync's grid
+/// opens on. A value outside the set is refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_value_the_build_or_the_config_defines_finds_nothing_until_a_row_has_it() {
     let repo = configured().await;

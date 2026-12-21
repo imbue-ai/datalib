@@ -17,7 +17,7 @@ use crate::group::{
     group_sql, like_pattern, values_sql, where_within, GroupCount, Grouping, Within, MAX_GROUPS,
     MAX_VALUES,
 };
-use crate::keys::{self, Defined, Reads, Values};
+use crate::keys::{self, Reads, Values};
 use crate::kind_columns::RowValue;
 use crate::places::{self, Key, Place, PlacesPage};
 use crate::query::{parse_query, FilterTerm, ParsedQuery};
@@ -34,24 +34,7 @@ use datalib_query::table::SearchTable;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
-use datalib_schema::problems::Reason;
 use datalib_sql::{sql, sql_id, Sql};
-
-/// The group ids of the config's groups, whose nodes are of the kinds bound
-/// as a JSON array (`datalib_etl_render::grid_index::config_nodes`).
-const CONFIG_GROUPS: Sql = sql!(
-    "unified_grid_and_search_index.config_group_ids",
-    "SELECT DISTINCT source_id FROM datalib_nodes INDEXED BY nodes_by_kind \
-     WHERE kind IN (SELECT value FROM json_each(?)) AND source_id IS NOT NULL"
-);
-
-/// The ids of the config's steps, each the name of a node of the kind
-/// bound as a JSON array.
-const CONFIG_STEPS: Sql = sql!(
-    "unified_grid_and_search_index.config_step_ids",
-    "SELECT DISTINCT name FROM datalib_nodes INDEXED BY nodes_by_kind \
-     WHERE kind IN (SELECT value FROM json_each(?)) AND name IS NOT NULL"
-);
 
 /// The rows of one document, by the index the grid's document lookups
 /// use, with the source each is from.
@@ -1203,28 +1186,6 @@ impl At {
             .map_err(|e| RepoError::Internal(format!("read how {value:?} is spelled: {e}")))
     }
 
-    /// The values of `set` beside those the library holds.
-    async fn defined(&mut self, set: Defined) -> Result<Vec<String>, RepoError> {
-        let labels = |kinds: &[datalib_schema::kinds::Kind]| {
-            kinds.iter().map(|k| k.label().to_string()).collect()
-        };
-        let (sql, kinds) = match set {
-            Defined::Kinds => return Ok(labels(datalib_etl_render::kinds::ALL)),
-            Defined::Codes => {
-                return Ok(Reason::ALL.iter().map(|r| r.as_str().to_string()).collect())
-            }
-            Defined::Groups => (CONFIG_GROUPS, labels(datalib_etl_render::kinds::GROUPS)),
-            Defined::Steps => (CONFIG_STEPS, labels(&[datalib_etl_render::kinds::STEP])),
-        };
-        let kinds = serde_json::to_string(&kinds)
-            .map_err(|e| RepoError::Internal(format!("encode kinds: {e}")))?;
-        sql.query_scalar()
-            .bind(kinds)
-            .fetch_all(&mut *self.tx)
-            .await
-            .map_err(|e| RepoError::Internal(format!("read the config's {set:?}: {e}")))
-    }
-
     /// Whether `term`'s clause alone, without its `-`, keeps a row.
     async fn any_row(&mut self, term: &FilterTerm<DatalibNodeColumn>) -> Result<bool, RepoError> {
         let mut alone = parse_query("");
@@ -1598,6 +1559,7 @@ impl IndexRepo for DoltRepo {
         q: &ParsedQuery,
         key: &keys::Key<DatalibNodeColumn>,
         typed: &str,
+        configured: &keys::Configured,
     ) -> Result<Vec<(String, Option<u64>)>, RepoError> {
         if let Values::Words(words) = key.values() {
             let typed = typed.to_lowercase();
@@ -1613,13 +1575,17 @@ impl IndexRepo for DoltRepo {
         let q = at.read_at(q).await?;
         let counted = at.held_values(&q, key.reads, typed).await?;
         let defined = match key.values() {
-            Values::Defined(set) => at.defined(set).await?,
+            Values::Defined(set) => set.values(configured),
             _ => Vec::new(),
         };
         Ok(crate::held::beside(counted, defined, typed))
     }
 
-    async fn read_values(&self, q: ParsedQuery) -> Result<ParsedQuery, RepoError> {
+    async fn read_values(
+        &self,
+        q: ParsedQuery,
+        configured: &keys::Configured,
+    ) -> Result<ParsedQuery, RepoError> {
         let reads = |t: &FilterTerm<DatalibNodeColumn>| {
             let key = t.key.and_then(|k| keys::grid().find(k));
             key.and_then(|key| crate::held::read_of(key, t)).is_some()
@@ -1650,7 +1616,7 @@ impl IndexRepo for DoltRepo {
                 continue;
             }
             let defined = match key.values() {
-                Values::Defined(set) => at.defined(set).await?,
+                Values::Defined(set) => set.values(configured),
                 _ => Vec::new(),
             };
             if let Some(v) = defined.iter().find(|v| key.case.same(v, &term.value)) {
