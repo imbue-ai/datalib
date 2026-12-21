@@ -146,7 +146,7 @@ fn keeps(column: &str, values: &[String]) -> (String, Vec<String>) {
     if values == [ANY_VALUE] {
         (format!("{column} != ''"), Vec::new())
     } else {
-        (is_one_of(column, values.len()), values.to_vec())
+        is_one_of(column, values)
     }
 }
 

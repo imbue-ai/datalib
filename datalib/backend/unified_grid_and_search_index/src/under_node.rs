@@ -14,7 +14,7 @@ use datalib_schema::data_nodes::NOT_INSIDE_A_DOCUMENT;
 use datalib_schema::kinds::NodeKey;
 use datalib_sql::{sql, Sql};
 
-use crate::db::{is_one_of, ANY_VALUE};
+use crate::db::{is_one_of, json_array, ANY_VALUE};
 
 /// Which nodes a key starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,24 +67,29 @@ pub fn clause(under: Under, values: &[String], negate: bool) -> (String, Vec<Str
         };
         return (rows_under(&start, None, "+", negate), Vec::new());
     }
-    let named = is_one_of("name", values.len());
+    let (named, by_name) = is_one_of("name", values);
     let (start, bound) = match under {
-        Under::Id => (is_one_of_values(values.len()), values.to_vec()),
+        Under::Id => match values {
+            [one] => ("?".to_string(), vec![one.clone()]),
+            _ => (
+                "SELECT value FROM json_each(?)".to_string(),
+                vec![json_array(values)],
+            ),
+        },
         Under::Subject => (
             format!(
                 "SELECT uuid FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
                  WHERE {named} AND {NOT_INSIDE_A_DOCUMENT} AND is_document = 1"
             ),
-            values.to_vec(),
+            by_name,
         ),
         Under::Key(key) => (
             format!(
                 "SELECT uuid FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
                  WHERE {named} AND search_key = ? AND {NOT_INSIDE_A_DOCUMENT}"
             ),
-            values
-                .iter()
-                .cloned()
+            by_name
+                .into_iter()
                 .chain([key.as_str().to_string()])
                 .collect(),
         ),
@@ -96,11 +101,6 @@ pub fn clause(under: Under, values: &[String], negate: bool) -> (String, Vec<Str
         rows_under(&start, inside, "", negate),
         std::iter::repeat_n(bound, times).flatten().collect(),
     )
-}
-
-/// `?`, or as many as `n` bound values a `IN (…)` reads.
-fn is_one_of_values(n: usize) -> String {
-    vec!["?"; n].join(", ")
 }
 
 /// [`clause`] with a `-`, for a search that walks every row by date. The

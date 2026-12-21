@@ -1595,6 +1595,8 @@ mod tests {
         assert_eq!(found_by(root, &["sickbay", "hot"]).await, at_m2);
         let index = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
             .connect_with(
                 sqlx::sqlite::SqliteConnectOptions::new()
                     .filename(datalib_runtime::plain_sqlite::uri(&layout::grid_index_db(

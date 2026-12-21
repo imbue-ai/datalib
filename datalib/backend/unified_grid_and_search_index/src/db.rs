@@ -210,15 +210,20 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
             // Nullable columns: NULL would pass `col != ?` as unknown
             // and be dropped, which surprises users who didn't ask to
             // exclude unset values. Explicitly keep nulls.
-            let is_not = match values.len() {
-                1 => format!("{col} != ?"),
-                n => format!("{col} NOT IN ({})", vec!["?"; n].join(", ")),
+            let (is_not, bound) = match values.as_slice() {
+                [one] => (format!("{col} != ?"), vec![one.clone()]),
+                _ => (
+                    format!("{col} NOT IN (SELECT value FROM json_each(?))"),
+                    vec![json_array(&values)],
+                ),
             };
             clauses.push(format!("({col} IS NULL OR {is_not})"));
+            params.extend(bound);
         } else {
-            clauses.push(is_one_of(col, values.len()));
+            let (is, bound) = is_one_of(col, &values);
+            clauses.push(is);
+            params.extend(bound);
         }
-        params.extend(values);
     }
 
     // The range column is a UTC stamp, the one the grid sorts on, so
@@ -243,13 +248,21 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
     (where_sql, params)
 }
 
-/// `column` is one of `n` bound values: `= ?` for one, as SQLite reads
-/// `IN` of one too.
-pub(crate) fn is_one_of(column: &str, n: usize) -> String {
-    match n {
-        1 => format!("{column} = ?"),
-        _ => format!("{column} IN ({})", vec!["?"; n].join(", ")),
+/// `column` is one of `values`, and what it binds: `= ?` for one, else
+/// `IN` over one bound JSON array.
+pub(crate) fn is_one_of(column: &str, values: &[String]) -> (String, Vec<String>) {
+    match values {
+        [one] => (format!("{column} = ?"), vec![one.clone()]),
+        _ => (
+            format!("{column} IN (SELECT value FROM json_each(?))"),
+            vec![json_array(values)],
+        ),
     }
+}
+
+/// `values` as the one JSON array a `json_each(?)` reads.
+pub(crate) fn json_array(values: &[String]) -> String {
+    serde_json::to_string(values).expect("a list of strings is JSON")
 }
 
 /// `before:` and `after:` as one clause over the stamp `col`, and what it
