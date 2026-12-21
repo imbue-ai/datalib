@@ -42,10 +42,10 @@ pub struct NodeChange {
     pub documents: BTreeSet<String>,
     /// Its row went.
     pub gone: bool,
-    /// It is a place (a node in no document, or a document's own row)
-    /// and its name, kind or parent changed: what is said of where each
-    /// node under it sits changed too.
-    pub relocated: bool,
+    /// What is said of where the nodes under it sit may have changed too:
+    /// it came or went, sits elsewhere, or is a place (a node in no
+    /// document, or a document's own row) of another name or kind.
+    pub changes_below: bool,
 }
 
 impl Changed {
@@ -63,10 +63,15 @@ impl Changed {
         out
     }
 
-    /// Whether a place was renamed, retyped or moved. The store keeps no
-    /// index from a place to the nodes under it.
-    pub fn relocates(&self) -> bool {
-        self.nodes.values().any(|n| n.relocated)
+    /// The nodes to look under for more that changed. This store keeps no
+    /// index of what is under a node; the grid index does
+    /// (`grid_index::nodes_under`).
+    pub fn look_under(&self) -> Vec<String> {
+        self.nodes
+            .iter()
+            .filter(|(_, change)| change.changes_below)
+            .map(|(uuid, _)| uuid.clone())
+            .collect()
     }
 
     fn node(&mut self, uuid: String) -> &mut NodeChange {
@@ -74,7 +79,7 @@ impl Changed {
     }
 }
 
-/// `(uuid, document it was in, document it is in, diff_type, relocated)`.
+/// `(uuid, document it was in, document it is in, diff_type, changes_below)`.
 type NodeRow = (String, Option<String>, Option<String>, String, bool);
 /// `(node or NULL, its document)` for the side a row was on and the side
 /// it is on; a side the row is not on is NULL in both.
@@ -104,10 +109,11 @@ impl IndexedMarkdownStore {
                 "etl.render.changes.list_changed_nodes",
                 "SELECT coalesce(to_uuid, from_uuid), from_document_uuid, to_document_uuid, \
                         diff_type, \
-                        diff_type = 'modified' \
-                          AND (to_document_uuid IS NULL OR to_document_uuid = to_uuid) \
-                          AND (to_name IS NOT from_name OR to_kind IS NOT from_kind \
-                               OR to_parent_uuid IS NOT from_parent_uuid) \
+                        diff_type != 'modified' \
+                          OR to_parent_uuid IS NOT from_parent_uuid \
+                          OR to_document_uuid IS NOT from_document_uuid \
+                          OR ((to_document_uuid IS NULL OR to_document_uuid = to_uuid) \
+                              AND (to_name IS NOT from_name OR to_kind IS NOT from_kind)) \
                    FROM dolt_diff_datalib_nodes WHERE from_ref = ?1 AND to_ref = ?2"
             )
             .query_as()
@@ -136,7 +142,7 @@ impl IndexedMarkdownStore {
             }
         };
         let mut out = Changed::default();
-        for (uuid, was_in, is_in, diff_type, relocated) in nodes {
+        for (uuid, was_in, is_in, diff_type, changes_below) in nodes {
             let change = RowChange::parse(&diff_type).with_context(|| {
                 format!(
                     "dolt_diff_datalib_nodes: a diff_type this build does not know: {diff_type:?}"
@@ -145,7 +151,7 @@ impl IndexedMarkdownStore {
             let node = out.node(uuid);
             node.documents.extend(was_in.into_iter().chain(is_in));
             node.gone |= change == RowChange::Removed;
-            node.relocated |= relocated;
+            node.changes_below |= changes_below;
         }
         // Streamed, not collected: a source rendered again whole names
         // every row it holds here.

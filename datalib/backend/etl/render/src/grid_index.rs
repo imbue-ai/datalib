@@ -2927,6 +2927,23 @@ pub async fn sources_read_in_another_shape(
     .context("check the commits the index read")
 }
 
+/// Every node under one of `uuids` at any depth, by where it sits or what
+/// it is filed under: the documents, and the nodes in none. What each
+/// source's rows said at its cursor ([`load_source_cursors`]).
+pub async fn nodes_under(pool: &SqlitePool, uuids: &[String]) -> Result<Vec<String>> {
+    sql!(
+        "etl.render.descendants.list_under_set",
+        "SELECT DISTINCT a.node_uuid FROM json_each(?) j \
+          CROSS JOIN node_descendants a ON a.ancestor_uuid = j.value \
+          WHERE a.node_uuid <> j.value"
+    )
+    .query_scalar()
+    .bind(serde_json::to_string(uuids)?)
+    .fetch_all(pool)
+    .await
+    .context("list what is under these nodes")
+}
+
 pub async fn load_source_cursors(pool: &SqlitePool) -> Result<HashMap<String, Cursor>> {
     let rows = sql!(
         "etl.render.grid.list_source_cursors",
