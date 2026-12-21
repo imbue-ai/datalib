@@ -67,19 +67,19 @@ test("the list and the table are two views of one query", async ({ page }) => {
   // The table asks nothing until it is shown.
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toHaveCount(0);
 
-  await runSearch(page, "is:document -kind:nothing");
-  await expect(listShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
+  await runSearch(page, "is:document -kind:Problem");
+  await expect(listShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:Problem");
 
   await viewTab(page, "Table").click();
-  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
+  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:Problem");
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toBeVisible();
   await expect(results(page).first()).toBeHidden();
-  await expect(input(page)).toHaveAttribute("data-query", "is:document -kind:nothing");
+  await expect(input(page)).toHaveAttribute("data-query", "is:document -kind:Problem");
 
   // The view is kept with the card.
   await page.reload();
   await expect(viewTab(page, "Table")).toHaveAttribute("aria-selected", "true");
-  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
+  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:Problem");
 
   await viewTab(page, "List").click();
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
