@@ -1,7 +1,7 @@
 //! Facebook entity ids. Every export record is keyed by the id the
 //! ingest minted for its row — Facebook's own `fbid` where the record
-//! carries one, else a hash of the record — and those are unique across
-//! the export, so the scope is provider-global. The feeds datalib
+//! carries one, an album's from its media folder, else a hash of the
+//! record — and those are unique across the export, so the scope is provider-global. The feeds datalib
 //! composes (the comments and reactions timelines, the friends list)
 //! are keyed on their names. A Messenger message is stamped at the
 //! millisecond its file gives; everything else at the second.
@@ -48,20 +48,24 @@ pub fn album(source_id: &str, row_id: &str) -> Identity {
     IDS.mint(source_id, KIND_ALBUM, row_id.to_string(), None)
 }
 
-pub fn album_description(source_id: &str, row_id: &str, date_ms: Option<i64>) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_ALBUM_DESCRIPTION,
-        row_id.to_string(),
-        date_ms,
-    )
+/// No stamp: the description is dated by the album's oldest photo, which
+/// moves when an older one is added.
+pub fn album_description(source_id: &str, row_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_ALBUM_DESCRIPTION, row_id.to_string(), None)
 }
 
-pub fn photo(source_id: &str, album_row_id: &str, uri: &str, date_ms: Option<i64>) -> Identity {
+/// A photo of an album, by the ids of the two: `photo_id` is
+/// `datalib_etl_facebook::ingest::albums::photo_id`'s.
+pub fn photo(
+    source_id: &str,
+    album_row_id: &str,
+    photo_id: &str,
+    date_ms: Option<i64>,
+) -> Identity {
     IDS.mint(
         source_id,
         KIND_PHOTO,
-        composite_key(&[album_row_id, uri]),
+        composite_key(&[album_row_id, photo_id]),
         date_ms,
     )
 }
@@ -155,8 +159,8 @@ mod tests {
             post("src", "r1"),
             post_text("src", "r1", MS),
             album("src", "r2"),
-            album_description("src", "r2", MS),
-            photo("src", "r2", "photos/a.jpg", MS),
+            album_description("src", "r2"),
+            photo("src", "r2", "200", MS),
             feed("src", "comments"),
             comment("src", "r3", MS),
             reaction("src", &["r4", "r5"], MS),

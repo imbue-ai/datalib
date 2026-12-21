@@ -36,11 +36,18 @@ pub const MESSENGER_MESSAGES_TABLE: &str = "messenger_messages";
 
 /// Each rung runs once on a store from before it; the README beside the
 /// etl crate (§"The migration ladder") has the rules.
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "Messenger conversations move to messenger_threads and messenger_messages",
-    apply: |conn| Box::pin(super::migrate::messenger_tables(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "Messenger conversations move to messenger_threads and messenger_messages",
+        apply: |conn| Box::pin(super::migrate::messenger_tables(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "albums are keyed by their media folder's id",
+        apply: |conn| Box::pin(super::migrate::rekey_albums(conn)),
+    },
+];
 
 /// `media_blobs` — the CAS edge from a record (`owner_id`, its row id)
 /// to each media file it references, named by the export-relative `uri`

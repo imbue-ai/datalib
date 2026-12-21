@@ -71,6 +71,13 @@ and every photo or video a record points at is copied into the store.
   its whole record; any change to the record (an edit, a field Facebook
   adds) gives it a new identity. Cause: the export format gives no id;
   hashing the record is Datalib's choice. Nothing changes it.
+- **An album with no photos is known by its name.** An album with photos
+  keeps its identity, and its photos theirs, when photos are added or
+  captioned, its description is edited or it is renamed: the export
+  names its media folder and each photo's file by Facebook's own ids. An
+  album with no photo and no cover has only its name, so renaming it, or
+  adding its first photo, makes it a new document, and links to the old
+  one stop working. Cause: the export format.
 - **Comments and reactions are not attached to the post they were left
   on.** All your comments are one document and all your reactions are
   another, oldest first, because a comment record names no post and a
@@ -156,13 +163,16 @@ digit gets a `t_` prefix. Each table has two columns:
 
 | column | what it holds |
 |---|---|
-| `id` | the record's `fbid` where it has one; otherwise a uuidv5 of the table name and the record's JSON |
+| `id` | the record's `fbid` where it has one; for an album, its id (below); otherwise a uuidv5 of the table name and the record's JSON |
 | `payload` | the record as the export wrote it (JSONB), with Facebook's mis-encoded non-ASCII text repaired |
 
 One record is one element of the file's top-level array, or of the
 single array an object wraps (`{"comments_v2": […]}`); a file that is
-one object (an album, the profile) is one row. Where one `fbid` names
-two records that differ, both are kept, each keyed by its content.
+one object (an album, the profile) is one row. An album's `id` is the
+digits ending the name of the media folder most of its photos are in,
+else its cover's; for an album with neither, a uuidv5 of the table name
+and the album's name. Where one `fbid`, or one album's id, names two
+records that differ, both are kept, each keyed by its content.
 
 The tables most people want:
 
@@ -202,6 +212,8 @@ millisecond, from the oldest.
 | upstream id | where it is |
 |---|---|
 | a record's `fbid` (reactions, posts on other pages, edits) | `<table>.id` |
+| an album's id (the digits ending its media folder's name, `TenForwardNights_100000000000001` → `100000000000001`) | `your_facebook_activity_posts_album.id` |
+| a photo's id | the file name in its `uri`, without the extension |
 | a Messenger conversation id (the digits ending its folder name, `williamriker_1000000001` → `1000000001`) | `messenger_threads.id`, `json_extract(payload, '$.thread_id')` in both Messenger tables, and the first part of `messenger_messages.id` |
 | an export-relative media path (`uri`) | `media_blobs.name` |
 | a record that references a media file | `media_blobs.owner_id` = that record's `id` |
