@@ -46,6 +46,13 @@ that drops that row, the messages the filter keeps:
 leave", though the email does not say it. `-"shore leave"` drops the
 thread and every email in it.
 
+Words to rank by find a message by what it says together with the name
+of the thread or page it is in and the names of the places above it (a
+channel, a folder, a label), as long as it says one of the words itself:
+`briefing starbase` finds La Forge's reply saying "starbase" in a thread
+called "Mission Briefing". A place's name alone finds the place, not
+everything in it.
+
 In a search with words to rank by, a filter also takes what a page or a
 chat says for the rows in it:
 
