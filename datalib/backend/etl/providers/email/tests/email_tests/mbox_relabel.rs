@@ -68,7 +68,7 @@ async fn sync(db_path: &Path, mbox_path: &Path) -> usize {
             ..mbox::FetchOptions::new(db.clone())
         })
         .await?;
-        let n = tokio::time::timeout(Duration::from_secs(60), list(&db))
+        let n = tokio::time::timeout(Duration::from_secs(60), list(&db, &Progress::noop()))
             .await
             .expect("listing the remote images ends")?;
         counted.store(n, Ordering::SeqCst);

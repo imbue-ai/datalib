@@ -1891,9 +1891,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "One row, or two as another account signs in."
 
 [[scan]]
-statement = "/* sql:email.remote_images.list_unread_emls */ SELECT b.owner_id, b.blake3 FROM email_blobs b WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3) ORDER BY b.owner_id LIMIT ?"
+statement = "/* sql:email.remote_images.count_unread_emls */ SELECT count(*) FROM email_blobs b INDEXED BY email_blobs_by_owner_id WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3)"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Each email run finds the stored `.eml`s not yet read for remote images. It walks `email_blobs` by email id, one row per email, and stops at the batch size; once every email is read, a run walks the table once and finds none. Each row's check is a primary-key lookup in `email_remote_scans`."
+why = "Once per email run, the count of stored `.eml`s not yet read for remote images, which the step's status line counts down. It has to look at every email to count them: one walk of `email_blobs` by email id, each row's check a primary-key lookup in `email_remote_scans`. The batches that then read them (`list_unread_emls`) each start after the last email of the one before, so none walks the table."
 
 [[scan]]
 statement = "/* sql:markdown.list_image_paths */ SELECT name, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_name ORDER BY name"
