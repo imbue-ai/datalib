@@ -37,8 +37,9 @@ holds rows it no longer does:
 1. `source_cursors`, in the nodes' part (`Part::Grid`): the render store
    commit and tree the nodes are in line with. The grid's writer
    (`build_grid_index` in `etl/render/src/grid_index.rs`) reads each
-   store's `dolt_diff` from that commit to HEAD and applies each changed
-   document's rows, 500 documents at a time (`LOAD_PAGE`). After a
+   store's change list from that commit to HEAD
+   (`IndexedMarkdownStore::changes_since`) and applies the rows of each
+   document it names, 500 documents at a time (`LOAD_PAGE`). After a
    compaction folds the store's history and the commit is gone, the diff
    starts from the commit that holds the same tree. Each source is one
    transaction with its cursor inside it, so a pass that stops or fails
@@ -67,10 +68,11 @@ up to the number a reader last saw.
 **A keyword pass reads what moved since the last one.** `search_sources`
 keeps, per source, the render store commit its last finished pass read,
 that commit's tree and the text version it drew with. The next pass
-reads the render store's diff since that commit
-(`IndexedMarkdownStore::index_keys_since`) and looks only at the
-documents it names: a document whose row, rows, filings, layout or
-pieces changed. It reads every document's key instead when there is no
+reads the render store's change list since that commit
+(`IndexedMarkdownStore::changes_since`, the one the grid copy reads too)
+and looks only at the documents it names: a document one of whose
+nodes, pieces, edges, filings, images or photos changed, or whose own
+render row or contact record did. It reads every document's key instead when there is no
 commit to diff from (the first pass, a new text version, a cut-short
 pass), or when a place that documents sit under was renamed or moved,
 since that moves the `In:` line of every document below it and the
