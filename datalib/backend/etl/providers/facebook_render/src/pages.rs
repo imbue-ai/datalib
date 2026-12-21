@@ -9,7 +9,9 @@ use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl_doc_common::record_page::{self, Node, Page, PageSource};
 use datalib_etl_doc_common::{Block, Inline, Marks};
-use datalib_etl_facebook::ingest::schema_raw::{MediaBlobRow, CHUNK_SCOPE};
+use datalib_etl_facebook::ingest::schema_raw::{
+    MediaBlobRow, ACTIVITY_FOLDER, CHUNK_SCOPE, EXPORT_FOLDERS, SECURITY_FOLDER,
+};
 use datalib_etl_render::blocks;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RenderUnit, RenderUnits};
@@ -31,19 +33,9 @@ use crate::ids;
 use crate::kinds;
 use crate::processor::Owner;
 
-/// What a page is made of: every file in these folders, and the named ones
-/// of the folder that also holds what signs in to the account. A file in
-/// neither has no page, and the render's list of unread tables names it.
-const FOLDERS: &[&str] = &[
-    "ads_information",
-    "apps_and_websites_off_of_facebook",
-    "connections",
-    "logged_information",
-    "personal_information",
-    "preferences",
-    YOUR_ACTIVITY,
-];
-const SECURITY_FOLDER: &str = "security_and_login_information";
+/// The files of `SECURITY_FOLDER` that make a page, since it also holds
+/// what signs in to the account; in the other `EXPORT_FOLDERS` every file
+/// does. A file with no page is named by the render's list of unread tables.
 const SECURITY_FILES: &[&str] = &[
     "account_activity",
     "email_address_verifications",
@@ -57,9 +49,6 @@ const SECURITY_FILES: &[&str] = &[
     "your_facebook_activity_history",
     "your_profile_confirmation_information",
 ];
-
-/// What is in this folder is the account's own doing.
-const YOUR_ACTIVITY: &str = "your_facebook_activity";
 
 /// What a file holds, where its name does not say.
 const EXPLAINED: &[(&str, &str)] = &[
@@ -122,8 +111,8 @@ impl PageFile {
             folder: folder.to_string(),
             path: path.to_string(),
         };
-        let allowed = FOLDERS.contains(&folder)
-            || (folder == SECURITY_FOLDER && SECURITY_FILES.contains(&file.stem()));
+        let allowed = EXPORT_FOLDERS.contains(&folder)
+            && (folder != SECURITY_FOLDER || SECURITY_FILES.contains(&file.stem()));
         allowed.then_some(file)
     }
 
@@ -287,7 +276,7 @@ fn page(owner: &Owner, unread: &Unread<'_>, media: &Media<'_>) -> Page {
         let id = ids::page_record(&owner.source_id, &file.table, &name, *nth, record.at_ms);
         *nth += 1;
         parts.push(Node {
-            by: (file.folder == YOUR_ACTIVITY).then(|| {
+            by: (file.folder == ACTIVITY_FOLDER).then(|| {
                 let (name, handle, _) = owner.author();
                 (name, handle)
             }),

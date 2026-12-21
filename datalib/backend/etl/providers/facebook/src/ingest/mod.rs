@@ -9,7 +9,7 @@ mod migrate;
 pub mod mojibake;
 pub mod schema_raw;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -38,7 +38,8 @@ use datalib_sql::{sql, sql_id, Sql};
 use messenger::ThreadFile;
 use schema_raw::{
     canonical_table, facebook_ns, store_ddl, MediaBlobRow, ALBUMS_TABLE, CHUNK_SCOPE,
-    MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, NEVER_BY_FBID, REACTIONS_TABLE,
+    EXPORT_FOLDERS, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, NEVER_BY_FBID,
+    REACTIONS_TABLE,
 };
 
 pub use datalib_etl::doltlite_raw::db_path_for;
@@ -169,6 +170,14 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     let mut read: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
     let export = ExportFiles::walk(&opts.input_path)?;
     let mut problems = export.walk_problems();
+    let paths: Vec<String> = export
+        .files()
+        .iter()
+        .map(|path| relative(&opts.input_path, path))
+        .collect();
+    problems.extend(
+        unknown_layout(&paths).map(|found| RunProblem::listing("the export's layout", found)),
+    );
     // Chunks of one table share it (`album/0.json`, `album/1.json`), so a
     // chunk that would not read leaves the whole table unpruned: its rows
     // are not in this run's set, and absence from it means nothing.
@@ -533,6 +542,37 @@ fn looks_like_export_path(s: &str) -> bool {
     !s.is_empty() && !s.contains("://") && !s.starts_with('/') && !s.contains("..")
 }
 
+/// What a folder holds instead of an export in a layout this reads: none
+/// of its JSON files is in a folder a Facebook export has. `paths` are
+/// relative to the export folder. What was found comes first, because a
+/// problem's sample is cut at 80 characters.
+fn unknown_layout(paths: &[String]) -> Option<String> {
+    let is = |path: &str, ext: &str| path.to_ascii_lowercase().ends_with(ext);
+    let top = |path: &str| path.split('/').next().unwrap_or_default().to_string();
+    let json: Vec<&String> = paths.iter().filter(|p| is(p, ".json")).collect();
+    // Older exports keep Messenger's folder at the root.
+    let known = |p: &str| {
+        let top = top(p);
+        EXPORT_FOLDERS.contains(&top.as_str()) || (top == "messages" && ThreadFile::of(p).is_some())
+    };
+    if json.iter().any(|p| known(p)) {
+        return None;
+    }
+    if paths.is_empty() {
+        return Some("found no files in the export folder".to_string());
+    }
+    if json.is_empty() && paths.iter().any(|p| is(p, ".html")) {
+        return Some("found an HTML export; ask Facebook for the JSON format".to_string());
+    }
+    let tops: BTreeSet<String> = paths.iter().map(|p| top(p)).collect();
+    let tops: Vec<String> = tops.into_iter().take(5).collect();
+    Some(format!(
+        "found {}, not a Facebook JSON export: its folders are {}",
+        tops.join(", "),
+        EXPORT_FOLDERS.join(", ")
+    ))
+}
+
 /// The tables one export file's records land in.
 fn tables_of(rel: &str) -> Vec<String> {
     match ThreadFile::of(rel) {
@@ -729,6 +769,23 @@ mod tests {
         assert_eq!(split_records(album.clone()), vec![album]);
         let profile = json!({"profile_v2": {"name": {"full_name": "x"}}});
         assert_eq!(split_records(profile.clone()), vec![profile]);
+    }
+
+    #[test]
+    fn a_folder_that_is_no_known_export_says_what_it_holds() {
+        let found = |paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            unknown_layout(&paths)
+        };
+        let known = "connections/friends/your_friends.json";
+        assert_eq!(found(&["start_here.html", known]), None);
+        assert_eq!(found(&["something_new/a.json", known]), None);
+        assert_eq!(found(&["messages/inbox/guinan_1/message_1.json"]), None);
+        let nested = found(&["facebook-picard/connections/friends/your_friends.json"]).unwrap();
+        assert!(nested.starts_with("found facebook-picard, not"), "{nested}");
+        let html = found(&["start_here.html", "connections/friends/your_friends.html"]).unwrap();
+        assert!(html.starts_with("found an HTML export"), "{html}");
+        assert!(found(&[]).unwrap().starts_with("found no files"));
     }
 
     #[test]

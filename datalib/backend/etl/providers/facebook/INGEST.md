@@ -187,6 +187,10 @@ that the next run which reads the thing clears:
   (`doltlite_raw::reset_store`).
 - **A directory the walk could not list** (or an entry it could not
   stat): no table is pruned that run.
+- **A folder that is no layout we know**: none of its JSON files is in
+  one of `schema_raw::EXPORT_FOLDERS`, or in a `messages/` at the root.
+  The problem names what is there (a folder one level too deep, an HTML
+  export). No table an earlier run filled is touched.
 - **An export path with nothing at it** fails the run: there is nothing
   to mirror, and an empty walk would read as an export that holds
   nothing.

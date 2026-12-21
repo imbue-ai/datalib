@@ -93,9 +93,10 @@ pub fn version(
 
 /// One reaction may arrive as two export rows, in shapes that differ from
 /// export to export; the item is keyed on what they are folded by.
-pub fn reaction(source_id: &str, kind: &str, date_ms: i64) -> Identity {
-    let key = composite_key(&[&date_ms.to_string(), kind]);
-    IDS.mint(source_id, KIND_REACTION, key, Some(date_ms))
+pub fn reaction(source_id: &str, kind: &str, date_ms: Option<i64>) -> Identity {
+    let at = date_ms.map(|ms| ms.to_string()).unwrap_or_default();
+    let key = composite_key(&[&at, kind]);
+    IDS.mint(source_id, KIND_REACTION, key, date_ms)
 }
 
 /// A page datalib composes of one file of the export, by its table.
@@ -190,7 +191,7 @@ mod tests {
             photo("src", "r2", "200", MS),
             feed("src", "comments"),
             comment("src", "r3", MS),
-            reaction("src", "like", 1_700_000_000_999),
+            reaction("src", "like", Some(1_700_000_000_999)),
             page("src", "logged_information_search_your_search_history"),
             page_record("src", "t", "Risa", 0, MS),
             folder("src", "logged_information"),

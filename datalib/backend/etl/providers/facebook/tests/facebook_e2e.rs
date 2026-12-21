@@ -580,6 +580,33 @@ async fn a_walk_error_deletes_nothing() {
     e.db.clone().close().await;
 }
 
+/// An export unpacked one folder too deep read as an export with other
+/// tables, and the sync said it had succeeded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_in_no_known_layout_is_a_problem_and_deletes_nothing() {
+    const KEY: &str = "listing:the export's layout";
+    let e = Export::new().await;
+    e.sync().await;
+    let posts = rows(&e.db, POSTS_TABLE).await.len();
+    assert!(e.problems().await.iter().all(|p| p.0 != KEY));
+
+    let good = e.root.with_file_name("good");
+    fs::rename(&e.root, &good).unwrap();
+    copy_tree(&good, &e.root.join("facebook-picard"));
+    e.sync().await;
+    let problems = e.problems().await;
+    let layout = problems.iter().find(|p| p.0 == KEY).expect("a problem");
+    assert_eq!(layout.1, "error");
+    assert!(layout.3.starts_with("found facebook-picard"), "{layout:?}");
+    assert_eq!(rows(&e.db, POSTS_TABLE).await.len(), posts);
+
+    fs::remove_dir_all(&e.root).unwrap();
+    fs::rename(&good, &e.root).unwrap();
+    e.sync().await;
+    assert!(e.problems().await.iter().all(|p| p.0 != KEY), "it clears");
+    e.db.clone().close().await;
+}
+
 /// A media file the export left out is a warning on its edge — the
 /// export is what it is, nothing failed — and says what the read said.
 #[tokio::test(flavor = "multi_thread")]

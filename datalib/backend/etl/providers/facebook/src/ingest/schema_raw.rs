@@ -28,6 +28,24 @@ pub const POST_EDITS_TABLE: &str = "your_facebook_activity_posts_edits_you_made_
 pub const COMMENT_EDITS_TABLE: &str =
     "your_facebook_activity_comments_and_reactions_your_comment_edits";
 
+/// The folders a JSON export has at its root, in both its formats. The
+/// render makes pages of the files in them, so a folder added here is one
+/// whose files may be shown.
+pub const EXPORT_FOLDERS: &[&str] = &[
+    "ads_information",
+    "apps_and_websites_off_of_facebook",
+    "connections",
+    "logged_information",
+    "personal_information",
+    "preferences",
+    SECURITY_FOLDER,
+    ACTIVITY_FOLDER,
+];
+/// It holds cookies that sign in to the account.
+pub const SECURITY_FOLDER: &str = "security_and_login_information";
+/// What the account itself did.
+pub const ACTIVITY_FOLDER: &str = "your_facebook_activity";
+
 /// What the account wrote or reacted to, and who it befriended. An older
 /// export gives some of these records an `fbid` and a newer one none, so
 /// none is ever keyed by it. Each is known by the second it was made in,

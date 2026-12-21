@@ -292,6 +292,10 @@ problem. The newest `sync_runs` row says how the last read ended.
      a numbered part of a table whose other parts are present but it is
      not (an export unzipped only in part). Its table kept last sync's
      rows.
+   - `listing:the export's layout`: none of the folders Facebook puts in a
+     JSON export is there. The sample says what was found: another
+     folder (often an export unpacked one level too deep), or an export
+     in HTML. Nothing already stored was deleted.
    - `listing:files`: a folder under the export could not be listed, or
      a symbolic link was found (links are not followed). No table was
      pruned that run.

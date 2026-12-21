@@ -55,7 +55,8 @@ path in the export. Each record is a node on it, newest first:
   a section of more than 6 fields is a table of its own. A field with no
   value is left out, and the page says so.
 
-**A page is made only of the folders and files `pages.rs` names**, since
+**A page is made only of the folders `schema_raw::EXPORT_FOLDERS` names
+and, in the security folder, the files `pages.rs` names**, since
 `security_and_login_information/` also holds the cookies that sign in to
 the account. A file it does not name is in the `unrendered_tables:all`
 warning. A field whose name has "cookie" in it is never drawn on any
@@ -118,8 +119,8 @@ shape plus a `group`, and joins the comments feed.
 
 Facebook adds fields without notice, and a field this crate does not read
 would otherwise vanish without a word. So every Messenger
-message and conversation, every post (both shapes) and every comment
-is checked against the keys read, and each other key is a warning
+message and conversation, post (both shapes), comment, reaction, album
+and friend is checked against the keys read, and each other key is a warning
 on the document, under the item's own node, with the field, its JSON pointer and — never the value —
 its shape: `int`, `string(12 chars)`, `object{a,b}`. A `label_values`
 entry whose label is not used is `label_values:<label>`; a
@@ -134,7 +135,7 @@ is read. Beside those:
 | `group`, `NotFound` | warning | a group post whose group the membership file does not name |
 
 Every table neither a feed nor a page reads (the cookie files, and any
-file outside the folders `pages.rs` names) is counted in one
+file outside `schema_raw::EXPORT_FOLDERS`) is counted in one
 `unrendered_tables:all` warning, naming a few.
 
 Counting them over a real export says what to build next:
