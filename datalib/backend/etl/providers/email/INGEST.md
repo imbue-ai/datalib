@@ -396,7 +396,9 @@ whatever the method, ends with one pass (`ingest/remote_images.rs`):
    them is read once: every image its HTML parts load from another host
    becomes an edge in `email_remote_media` keyed by its URL, without
    bytes. `email_remote_scans` keeps which `.eml` each email was read
-   from, so a replaced `.eml` is read again.
+   from, so a replaced `.eml` is read again. They are read 200 at a
+   time in email id order, each batch starting after the last email of
+   the one before, and the step's status line counts them.
 2. **Fetch what a person let load.** That fetch reaches only public
    addresses, keeps only an image, video or audio answer, and holds it to
    `common.blob_size_limit_bytes` and 50 MiB. The same URL under another

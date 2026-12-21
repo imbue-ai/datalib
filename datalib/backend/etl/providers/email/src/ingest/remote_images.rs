@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::{self, Text};
 use datalib_sql::sql;
 use sqlx::Row;
@@ -47,26 +48,46 @@ pub async fn unheld_threads(db: &RawDb, source_id: &str) -> Result<HashMap<Strin
 }
 
 /// Lists the remote images of every email whose held `.eml` was not read
-/// for them, a batch per transaction. How many emails it read.
-pub async fn list(db: &RawDb) -> Result<usize> {
+/// for them, a batch per transaction, saying on the step's status line how
+/// far it has got. How many emails it read.
+pub async fn list(db: &RawDb, progress: &Progress) -> Result<usize> {
+    let owed: i64 = sql!(
+        "email.remote_images.count_unread_emls",
+        "SELECT count(*) FROM email_blobs b INDEXED BY email_blobs_by_owner_id
+          WHERE b.blake3 IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM email_remote_scans s
+                             WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3)"
+    )
+    .query_scalar()
+    .fetch_one(db.pool())
+    .await
+    .context("count the emails not yet read for remote images")?;
     let mut scanned = 0;
+    // Each batch starts after the last email of the one before: started
+    // from the first, every batch walks past all those already read, and
+    // the pass grows with the square of the store. An email has one `.eml`
+    // edge, so `owner_id` alone orders the walk.
+    let mut after = String::new();
     loop {
         let unread = sql!(
             "email.remote_images.list_unread_emls",
-            "SELECT b.owner_id, b.blake3 FROM email_blobs b
-              WHERE b.blake3 IS NOT NULL
+            "SELECT b.owner_id, b.blake3 FROM email_blobs b INDEXED BY email_blobs_by_owner_id
+              WHERE b.owner_id > ?
+                AND b.blake3 IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM email_remote_scans s
                                  WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3)
               ORDER BY b.owner_id LIMIT ?"
         )
         .query()
+        .bind(&after)
         .bind(SCAN_BATCH)
         .fetch_all(db.pool())
         .await
         .context("list the emails not yet read for remote images")?;
-        if unread.is_empty() {
+        let Some(last) = unread.last() else {
             return Ok(scanned);
-        }
+        };
+        after = last.try_get("owner_id")?;
         let mut found: Vec<(String, String, Vec<String>)> = Vec::with_capacity(unread.len());
         for row in &unread {
             let email_id: String = row.try_get("owner_id")?;
@@ -93,6 +114,9 @@ pub async fn list(db: &RawDb) -> Result<usize> {
         }
         tx.commit().await?;
         scanned += found.len();
+        progress.set_message(&format!(
+            "reading emails for remote images: {scanned} of {owed}"
+        ));
     }
 }
 
