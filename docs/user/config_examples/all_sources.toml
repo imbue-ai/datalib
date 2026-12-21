@@ -2163,7 +2163,7 @@ reads = "pinned"
 
 # --- linkedin by `export` -----------------------------------------------
 
-# LinkedIn's "Get a copy of your data" export, unzipped, with every option
+# LinkedIn's "Download your data" export, unzipped, with every option
 # set, and searchable. Render emits the message threads, your posts and
 # comments, your skills, and your connections as contacts. Unzip each
 # newer export over the folder.
