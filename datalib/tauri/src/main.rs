@@ -674,6 +674,20 @@ impl std::fmt::Display for StillLocked {
 
 impl std::error::Error for StillLocked {}
 
+/// macOS kept this run of the app out of a protected, encrypted library's
+/// volume: the person said Don't Allow, or the app has been refused since
+/// without being asked. macOS asks again only once the app relaunches.
+#[derive(Debug)]
+struct MacosRefused;
+
+impl std::fmt::Display for MacosRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("macOS did not let Datalib into the library")
+    }
+}
+
+impl std::error::Error for MacosRefused {}
+
 /// Make `library` an encrypted one: a new passphrase, sealed to a new
 /// Secure Enclave key, and the volume made and attached with it. Returns
 /// the passphrase, which is the recovery key. Blocking.
@@ -1332,6 +1346,7 @@ async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link:
     {
         Ok(Ok(url)) => url,
         Ok(Err(e)) if e.is::<StillLocked>() => return still_locked(&app, &name),
+        Ok(Err(e)) if e.is::<MacosRefused>() => return macos_refused(&app, &name),
         Ok(Err(e)) => return boot_failed(&app, format!("could not start the backend: {e:#}")),
         Err(e) => return boot_failed(&app, format!("backend startup task panicked: {e}")),
     };
@@ -1568,6 +1583,35 @@ fn boot_failed(app: &AppHandle, msg: String) {
         .show(|_| {});
 }
 
+/// The libraries screen comes back, with a dialog that names the way out:
+/// quitting is the only thing that makes macOS ask again.
+fn macos_refused(app: &AppHandle, name: &str) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.eval("location.reload()");
+    }
+    let handle = app.clone();
+    app.dialog()
+        .message(
+            "This library is encrypted and in the protected folder, so each time Datalib \
+             starts, macOS asks whether to let it “access data from other apps”. This time \
+             it was not allowed, and macOS won't ask again until Datalib quits.\n\n\
+             Quit and reopen Datalib, click Allow when macOS asks, then open the library \
+             again. Allow lets Datalib and the programs it runs read other apps' data too, \
+             until Datalib quits.",
+        )
+        .title(format!("macOS didn't let Datalib open “{name}”"))
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Quit and Reopen".into(),
+            "Not Now".into(),
+        ))
+        .show(move |reopen| {
+            if reopen {
+                handle.request_restart();
+            }
+        });
+}
+
 /// The person canceled the Touch ID prompt: the libraries screen stays,
 /// saying so, with its buttons back.
 fn still_locked(app: &AppHandle, name: &str) {
@@ -1788,12 +1832,19 @@ fn protected_server_env(
     if !protected::is_protected(root, &container) {
         return Ok(Vec::new());
     }
+    let refused = |e: std::io::Error, what: String| {
+        if launcher::is_encrypted_library(library) && protected::refused_by_macos(&e) {
+            anyhow::Error::new(MacosRefused)
+        } else {
+            anyhow::anyhow!("{what}: {e}")
+        }
+    };
     let real_root = root
         .canonicalize()
-        .map_err(|e| anyhow::anyhow!("follow {}: {e}", root.display()))?;
-    let temp_dir = protected::temp_dir(&real_root);
-    std::fs::create_dir_all(&temp_dir)
-        .map_err(|e| anyhow::anyhow!("create {}: {e}", temp_dir.display()))?;
+        .map_err(|e| refused(e, format!("follow {}", root.display())))?;
+    protected::reach(&real_root).map_err(|e| {
+        refused(e, format!("write in {}", protected::temp_dir(&real_root).display()))
+    })?;
     let real_library = library
         .canonicalize()
         .map_err(|e| anyhow::anyhow!("follow {}: {e}", library.display()))?;
