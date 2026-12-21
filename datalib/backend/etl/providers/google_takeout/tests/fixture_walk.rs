@@ -2,12 +2,13 @@
 //! TNG-themed Takeout tree and assert each feed lands the rows
 //! the provider's INGEST.md promises.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use datalib_etl::progress::Progress;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_google_takeout::ingest::{self, FetchOptions, RawDb, SyncFlags};
+use datalib_etl_google_takeout::ingest::{self, schema_raw, FetchOptions, RawDb, SyncFlags};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 fn fixture_root() -> PathBuf {
@@ -726,14 +727,6 @@ async fn unread_files_are_rows_by_shape() {
             (
                 "warning",
                 "Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"
-            ),
-            (
-                "warning",
-                "Keep/<name>.json: 1 file (419 bytes) that no feed reads"
-            ),
-            (
-                "warning",
-                "Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"
             ),
         ]
     );
@@ -1665,7 +1658,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     e.sync().await;
     assert_eq!(
         e.schema_version().await,
-        "7",
+        "8",
         "a new store starts at the top"
     );
     assert_eq!(e.sync().await.gemini_activity, 0, "nothing changed");
@@ -1675,7 +1668,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "8");
     assert_eq!(
         (
             s.maps_photos,
@@ -1704,7 +1697,7 @@ async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "8");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.chat_messages),
         (3, 3, (DM_MESSAGES + SPACE_MESSAGES) as usize),
@@ -1734,14 +1727,14 @@ async fn rung_3_reads_the_chat_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "8");
     assert_eq!(
         s.chat_messages,
         (DM_MESSAGES + SPACE_MESSAGES) as usize,
         "{s:?}"
     );
     assert_eq!(
-        (s.youtube_watch_history, s.gemini_activity, s.maps_photos),
+        (s.youtube_subscriptions, s.export_records, s.maps_photos),
         (0, 0, 0),
         "a feed whose reader did not change is not read again: {s:?}"
     );
@@ -1758,10 +1751,10 @@ async fn rung_4_reads_the_voice_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "8");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
-        (s.chat_messages, s.gemini_activity, s.maps_photos),
+        (s.chat_messages, s.export_records, s.maps_photos),
         (0, 0, 0),
         "a feed whose reader did not change is not read again: {s:?}"
     );
@@ -1797,10 +1790,10 @@ async fn rung_5_rekeys_the_voice_records_by_reading_their_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "8");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
-        (s.chat_messages, s.gemini_activity, s.maps_photos),
+        (s.chat_messages, s.export_records, s.maps_photos),
         (0, 0, 0),
         "a feed whose reader did not change is not read again: {s:?}"
     );
@@ -1849,7 +1842,7 @@ async fn rung_7_names_a_records_time_occurred_at_and_writes_a_maps_photos_as_rfc
     db.commit_all("an older build").await.unwrap();
     db.close().await;
 
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "8");
     assert_eq!(times("occurred_at").await, fresh);
 }
 
@@ -1927,6 +1920,141 @@ impl Export {
         db.close().await;
         n
     }
+}
+
+/// A problem is a thing a person can look at, so it keeps its key too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_of_the_same_records_keeps_the_problems_about_them() {
+    let e = Export::new();
+    let keys = || async {
+        let db = RawDb::open(&e.db_path).await.unwrap();
+        let keys: Vec<String> = test_sql!(
+            "SELECT scope_key FROM problems WHERE scope_key LIKE 'skipped:youtube%' ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        keys
+    };
+    e.sync().await;
+    let first = keys().await;
+    assert!(!first.is_empty());
+    e.export_again();
+    e.sync().await;
+    assert_eq!(keys().await, first);
+}
+
+impl Export {
+    /// Put `Takeout_v2`, the same account's next export, in place of the
+    /// products it holds.
+    fn export_again(&self) {
+        let newer = fixture_root().with_file_name("Takeout_v2");
+        for product in std::fs::read_dir(&newer).unwrap() {
+            std::fs::remove_dir_all(self.root.join(product.unwrap().file_name())).unwrap();
+        }
+        copy_tree(&newer, &self.root);
+    }
+
+    async fn ids(&self) -> BTreeSet<String> {
+        let db = RawDb::open(&self.db_path).await.unwrap();
+        let mut out = BTreeSet::new();
+        for table in schema_raw::DATA_TABLES
+            .iter()
+            .chain(schema_raw::EDGE_TABLES)
+        {
+            // Audited: `table` is one of this source's own.
+            let sql = Sql::dynamic(test_sql_id!(), format!("SELECT id FROM {table}"));
+            let ids: Vec<String> = sql.query_scalar().fetch_all(db.pool()).await.unwrap();
+            out.extend(ids.into_iter().map(|id| format!("{table} {id}")));
+        }
+        db.close().await;
+        out
+    }
+}
+
+/// `Takeout_v2` holds every record of the first export, each as a later
+/// export was seen to write it: dates in the zone of the day it was made,
+/// a Keep note's time to the microsecond where it was cut to the
+/// millisecond, an app renamed, a notebook given the `id` it had none of.
+/// Any of these in a record's id deleted the record and added it again,
+/// and what was linked to it was lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_of_the_same_records_keeps_their_ids() {
+    let e = Export::new();
+    e.sync().await;
+    let first = e.ids().await;
+    e.export_again();
+    let s = e.sync().await;
+    assert_eq!((s.feeds_failed, s.removed), (0, 0), "{s:?}");
+    let second = e.ids().await;
+    let gone: Vec<&String> = first.difference(&second).collect();
+    assert!(gone.is_empty(), "{gone:#?}");
+    let new: Vec<&str> = second
+        .difference(&first)
+        .map(|id| id.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(
+        new,
+        ["export_records", "export_records", "youtube_watch_history"],
+        "the call, the search and the video since"
+    );
+    assert!(e.problems().await.is_empty(), "{:?}", e.problems().await);
+}
+
+/// A note's file is named after its title: the note renamed is one row,
+/// from its new file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keep_note_renamed_is_the_same_note() {
+    let e = Export::new();
+    e.sync().await;
+    e.export_again();
+    e.sync().await;
+    let titles = |file| payloads_of(&e, "export_records", file);
+    assert!(titles("Keep/Engineering.json").await.is_empty());
+    let note = titles("Keep/Main engineering.json").await;
+    assert_eq!(note[0]["title"], "Main engineering");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keep_picture_is_held_under_its_note_and_leaves_with_it() {
+    let e = Export::new();
+    e.sync().await;
+    // Named `.jpeg` by the note and `.jpg` on disk, as Google does.
+    assert_eq!(
+        e.count("keep_attachments WHERE blake3 IS NOT NULL").await,
+        1
+    );
+    e.remove("Keep/2026-06-03T08_00_00.625Z.json");
+    e.sync().await;
+    assert_eq!(e.count("keep_attachments").await, 0);
+}
+
+/// Two notes made in one millisecond share a row: the one not held is
+/// said.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_keep_notes_made_at_once_are_a_problem() {
+    let e = Export::new();
+    let note = std::fs::read(e.root.join("Keep/Engineering.json")).unwrap();
+    std::fs::write(e.root.join("Keep/Copy.json"), note).unwrap();
+    e.sync().await;
+    assert_eq!(e.skipped_parts().await, ["skipped:keep_notes"]);
+}
+
+/// Each folder of My Activity is a product a person ticks, so an export
+/// without one deletes nothing of it, while an entry gone from a page is
+/// deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activity_product_left_out_of_an_export_keeps_its_entries() {
+    let e = Export::new();
+    e.sync().await;
+    let entries = "export_records WHERE feed = 'my_activity'";
+    assert_eq!(e.count(entries).await, 5);
+    e.remove("My Activity/Search/MyActivity.html");
+    e.rewrite("My Activity/YouTube/MyActivity.html", drop_first_cell);
+    e.sync().await;
+    assert_eq!(e.count(entries).await, 4);
 }
 
 const VOICE_TEXT: &str = "Voice/Calls/Jean-Luc Picard - Text - 2364-03-01T09_00_00Z.html";

@@ -10,11 +10,13 @@ use std::collections::BTreeMap;
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl_files::file_changes_scan;
 use datalib_problems::{Problem, Reason, Severity};
+use strum::VariantArray as _;
 
+use super::export_records::ExportFeed;
 use super::shape::shape_rel;
 use super::{
-    maps_photos, maps_reviews, maps_saved_places, my_maps, play_books, saved_lists,
-    youtube_subscriptions, youtube_watch_history, SyncFlags,
+    keep, maps_photos, maps_reviews, maps_saved_places, my_maps, notebooklm, play_books,
+    saved_lists, youtube_subscriptions, youtube_watch_history, SyncFlags,
 };
 
 /// The `skipped:` part the rows are filed under, replaced whole each run
@@ -55,7 +57,10 @@ pub fn feed_of(rel: &str) -> Option<&'static str> {
     } else if under(play_books::FEED.dir) && (play_books::FEED.reads)(rel) {
         Some(play_books::FEED.name)
     } else {
-        None
+        ExportFeed::VARIANTS
+            .iter()
+            .find(|feed| feed.reads(rel))
+            .map(|feed| feed.as_str())
     }
 }
 
@@ -73,7 +78,7 @@ fn is_on(sync: &SyncFlags, feed: &str) -> bool {
         "maps_saved_lists" => sync.maps_saved_lists,
         "my_maps" => sync.my_maps,
         "play_books" => sync.play_books,
-        _ => false,
+        _ => ExportFeed::parse(feed).is_some_and(|feed| feed.is_on(sync)),
     }
 }
 
@@ -89,16 +94,27 @@ fn left_out(rel: &str) -> Option<&'static str> {
     if file_changes_scan::is_under(rel, play_books::FEED.dir) {
         return Some("the books themselves");
     }
+    if notebooklm::is_source_text(rel) {
+        return Some("the text of a notebook's sources");
+    }
+    if rel == "Keep/Labels.txt" {
+        return Some("Keep's labels, which each note names its own of");
+    }
+    if file_changes_scan::is_under(rel, keep::FEED.dir) {
+        return Some("a note's web page, or a file on a note, read with it");
+    }
     let product = rel.split('/').next().unwrap_or("");
     Some(match product {
         "Mail" | "Gmail" => "email, which the email source reads",
         "Calendar" => "calendars, which the calendar source reads",
+        "Drive" => "files, which the google_drive source reads",
         "Contacts" => "contacts, which the contacts source reads",
         "Chrome" => "browser history, bookmarks, settings and autofill",
         "Google Pay" | "Google Wallet" => "payments",
         "Fit" | "Fitbit" | "Google Health" => "health measurements",
         "Location History" | "Location History (Timeline)" | "Timeline" => "where the phone was",
         "Nest" | "Home App" => "home devices",
+        "Pixel" => "the phone's diagnostics",
         "Google Account"
         | "Profile"
         | "Access Log Activity"
@@ -226,6 +242,8 @@ mod tests {
                 "google_voice",
             ),
             ("Voice/Spam/x.html", "google_voice_include_spam"),
+            ("Keep/Away team.json", "keep"),
+            ("My Activity/Search/MyActivity.html", "my_activity"),
         ] {
             assert_eq!(feed_of(rel), Some(feed), "{rel}");
         }
@@ -247,12 +265,12 @@ mod tests {
         };
         let unread = unread(
             [
-                ("Keep/Away team.json", 2_000),
-                ("Keep/Shore leave.json", 1_000),
+                ("Groups/Away team.json", 2_000),
+                ("Groups/Shore leave.json", 1_000),
                 ("Google Chat/Groups/DM X/messages.json", 10),
                 ("Voice/Bills.html", 5),
                 ("Chrome/History.json", 7),
-                ("Keep/.DS_Store", 7),
+                ("Groups/.DS_Store", 7),
             ],
             &sync,
         );
@@ -272,9 +290,9 @@ mod tests {
         assert_eq!(
             problems,
             [(
-                "Keep/<name>.json",
+                "Groups/<name>.json",
                 Severity::Warning,
-                "Keep/<name>.json: 2 files (3.0 KB) that no feed reads"
+                "Groups/<name>.json: 2 files (3.0 KB) that no feed reads"
             )]
         );
     }

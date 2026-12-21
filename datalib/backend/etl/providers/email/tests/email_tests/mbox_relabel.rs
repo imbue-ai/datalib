@@ -140,8 +140,8 @@ async fn an_mbox_message_with_new_bytes_keeps_one_eml_edge() {
     let old = before[0].1.as_deref().expect("held");
     assert_eq!(
         held(&db_path, old).await,
-        (true, 1),
-        "nothing makes the old bytes again, so the blob store keeps them"
+        (true, 0),
+        "nothing makes the old bytes again, so the blob store keeps them, under no key"
     );
 
     assert_eq!(
