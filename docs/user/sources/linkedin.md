@@ -2,13 +2,14 @@
 
 ## LinkedIn
 
-`type = "linkedin"` — LinkedIn's "Get a copy of your data" export
+`type = "linkedin"` — LinkedIn's "Download your data" export
 (`export`). Mirrors messages, your posts and comments, the skills on
 your profile, and connections as contacts.
 
-**Settings & Privacy** → **Data privacy** → **Get a copy of your
-data**, request the full archive, and unzip it when the email arrives
-(it can take a day):
+Click your avatar, then **Settings & Privacy** → **Data privacy** →
+**Download your data** (under "How LinkedIn uses your data"). Request
+the full archive, and unzip it when the email arrives (it can take a
+day):
 
 ```sh
 unzip ~/Downloads/Complete_LinkedInDataExport_*.zip -d ~/backups/LinkedInDataExport
