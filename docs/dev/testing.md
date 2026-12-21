@@ -701,7 +701,8 @@ A large library shows what is slow; the TNG library shows, the same way
 every time, what is wrong. `//:filter_eval_tng_test` runs the eval over
 it with the shipped applet and the searches in
 `tests/fixtures/filter_eval_tng.json`: a key given twice, holes cut out
-of a time, a subtree and a box, filings, one document, words. Add a search there
+of a time, a subtree and a box, filings, one document, words, and what a
+document hands down to its messages. Add a search there
 when a filter turns out wrong. The eval's own reading of the query
 language and its checks are `//:filter_eval_test`.
 

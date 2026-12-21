@@ -1,9 +1,16 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
+# For `//datalib/backend/datalib_step/lib`'s tests.
+exports_files(
+    ["testdata/warp_core.heic"],
+    visibility = ["//datalib/backend/datalib_step/lib:__pkg__"],
+)
+
 # Pictures llama.cpp's own decoder does not read, decoded to RGB pixels
 # for the embedder: WebP everywhere, HEIC and AVIF on macOS through Apple's
 # ImageIO; and, on macOS, a photo's original cropped and turned as its app
-# shows it, as a JPEG.
+# shows it, as a JPEG. The pixels go back out as a lossless WebP, which is
+# how they are sent to another machine.
 rust_library(
     name = "datalib_image_decode",
     srcs = glob(["src/**/*.rs"]),

@@ -12,7 +12,7 @@
 //!
 //! A node is one of:
 //! - an area Datalib makes (`datalib_uri::library::Area`): *Data*,
-//!   *Applets*, *Home*, *Manage* and what *Manage* holds;
+//!   *Applets*, *Manage* and what *Manage* holds;
 //! - a source's data under *Data*, its uuid minted from the source's
 //!   id (`datalib_uri::library::source_data_uuid`), holding its places;
 //! - a config entry: a group and its steps, each a node whose uuid is
@@ -20,20 +20,14 @@
 //!   and an applet (`datalib:applet/<id>`); a source's group, its config
 //!   and state, lives under *Manage › Sources*;
 //! - a node of a source's tree, in the index's `nodes`;
-//! - a folder or a link a person keeps under *Home* (`home.rs`);
 //! - a label a person made, which the Annotations applet places under
 //!   its own node, a label inside a label under that one;
 //! - one of your contacts (`datalib:contact/<uuid>`), which lives in the
 //!   contacts applet; the tree lists places, so it shows none, as it
 //!   shows no thread.
 //!
-//! An area, a source's data, a group, a step, a node of a source's tree,
-//! a folder or link of *Home* and a person's label are each
-//! `datalib:node/<uuid>`. A link of *Home*
-//! opens onto what lies under what it names, and its path is that
-//! thing's, as `realpath` follows a symlink. A handle (`mailto:…`) can be
-//! on several contacts and in every source, so it lives nowhere: a link
-//! may name it, as it may a photo.
+//! An area, a source's data, a group, a step, a node of a source's tree
+//! and a person's label are each `datalib:node/<uuid>`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -44,7 +38,6 @@ use axum::Json;
 use datalib_annotations::Label;
 use datalib_contacts::ContactSummary;
 use datalib_handle::Handle;
-use datalib_home::Entry;
 use datalib_unified_grid_and_search_index::places::{Ancestor, Key, Place};
 use datalib_unified_grid_and_search_index::search::SubjectPerson;
 use datalib_uri::library::{group_name, source_data_uuid, step_name, Area};
@@ -69,7 +62,6 @@ fn area_label(area: Area) -> &'static str {
         Area::Data => "Data",
         Area::SourcesTable => "Sources",
         Area::Applets | Area::AllApplets => "Applets",
-        Area::Home => "Home",
         Area::Manage => "Manage",
         Area::Comparisons => "Comparisons",
         Area::Indexes => "Indexes",
@@ -86,7 +78,7 @@ pub enum Node {
     Group(String),
     Step(String),
     Applet(String),
-    /// A node by its uuid: of a source's tree, of *Home*, or a person's
+    /// A node by its uuid: of a source's tree, or a person's
     /// label. Which one is read where it is kept.
     Uuid(String),
     /// One of your contacts, by its id in the contacts store.
@@ -162,15 +154,6 @@ pub struct Child {
     /// The `[[steps]]` entry this node is, or a link names, by its id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
-    /// A folder or a link a person keeps under *Home*.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub home: bool,
-    /// What a link names; absent for everything else.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-    /// A link whose target the library no longer has.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub gone: bool,
     /// A label a person made, in the Annotations app: drawn apart from a
     /// source's own labels.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -257,68 +240,21 @@ pub struct GroupEntry {
     pub holds_places: bool,
 }
 
-/// The top: the areas, in the one order they always have. *Home* is the
-/// person's own; everything else is Datalib's.
-pub fn top(sources: bool, applets: bool, home: bool) -> Vec<Child> {
-    vec![
-        area_child(Area::Data, sources),
-        area_child(Area::Applets, applets),
-        area_child(Area::Home, home),
-        area_child(Area::Manage, true),
+/// The top, in the one order it always has: *Data*, then what the person
+/// keeps about it (the Contacts and Annotations applets, where the config
+/// runs them), then *Manage*.
+pub fn top(sources: bool, kept: Vec<Child>) -> Vec<Child> {
+    [
+        vec![area_child(Area::Data, sources)],
+        kept,
+        vec![area_child(Area::Manage, true)],
     ]
+    .concat()
 }
 
-/// What the library has of a link's target now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Found {
-    /// There, and holding what the tree would list under it.
-    Opens,
-    /// There, holding nothing the tree lists: a step, a document, a
-    /// channel with no places in it.
-    Leaf,
-    Gone,
-}
-
-/// A level of *Home*, in the store's order (folders first, then links,
-/// each by name). A folder opens when it holds anything, a link when what
-/// it names does; `found` says that of each link's target, and the
-/// document the target is or is in, which the link shows.
-pub fn home_level(
-    entries: &[Entry],
-    found: impl Fn(&str) -> (Found, Option<String>),
-) -> Vec<Child> {
-    entries
-        .iter()
-        .map(|e| {
-            let (found, doc) = e.target.as_deref().map(&found).unzip();
-            Child {
-                name: node_name(&e.uuid),
-                label: e.name.clone(),
-                has_children: found.map_or(e.holds, |f| f == Found::Opens),
-                home: true,
-                target: e.target.clone(),
-                gone: found == Some(Found::Gone),
-                doc: doc.flatten(),
-                ..Default::default()
-            }
-        })
-        .collect()
-}
-
-/// The node a link's target is, for listing what is under it; `None` for
-/// a target that holds nothing here (a document, a photo, a contact, a
-/// handle, a file).
-pub fn target_node(target: &Name) -> Option<Node> {
-    match target {
-        Name::Applet { id } => Some(Node::Applet(id.clone())),
-        Name::Node { .. } => Node::parse(Some(&target.write())),
-        Name::Photo { .. }
-        | Name::Contact { .. }
-        | Name::Annotation { .. }
-        | Name::File { .. }
-        | Name::Handle(_) => None,
-    }
-}
+/// The applets listed at the top: what a person keeps there, not a view
+/// of *Data*.
+const AT_TOP: [&str; 2] = [CONTACTS_APPLET, ANNOTATIONS_APPLET];
 
 /// What *Manage* holds: the sources' groups, the groups that are not
 /// sources, every applet, the packages and the config, in that order.
@@ -407,12 +343,13 @@ fn is_screen(id: &str) -> bool {
     SCREENS.iter().any(|(s, _)| *s == id)
 }
 
-/// *Applets*: those of `SCREENS` the config runs, in that order.
-pub fn screens(running: &HashSet<&str>, labels: usize) -> Vec<Child> {
-    SCREENS
+/// The applets listed at the top: those of `AT_TOP` the config runs, in
+/// that order.
+pub fn kept_applets(running: &HashSet<&str>, labels: usize) -> Vec<Child> {
+    AT_TOP
         .iter()
-        .filter(|(id, _)| running.contains(id))
-        .map(|(id, _)| applet_child(id, labels))
+        .filter(|id| running.contains(*id))
+        .map(|id| applet_child(id, labels))
         .collect()
 }
 
@@ -500,7 +437,7 @@ pub fn group_entries<'a>(
 pub fn area_path(area: Area) -> Vec<String> {
     let at = |path: &[Area]| path.iter().map(|a| a.name().write()).collect();
     match area {
-        Area::Data | Area::Applets | Area::Home | Area::Manage => at(&[area]),
+        Area::Data | Area::Applets | Area::Manage => at(&[area]),
         Area::SourcesTable
         | Area::Comparisons
         | Area::Indexes
@@ -536,11 +473,14 @@ pub fn places_root_path(config: &Sources, id: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Where an applet lives: under *Applets* when a person opens it, else
-/// under *Manage › Applets*.
+/// Where an applet lives: Contacts and Annotations at the top, one whose
+/// card is a view of *Data* under *Data*, any other under *Manage ›
+/// Applets*.
 pub fn applet_path(id: &str) -> Vec<String> {
-    let under = if is_screen(id) {
-        area_path(Area::Applets)
+    let under = if AT_TOP.contains(&id) {
+        vec![]
+    } else if is_screen(id) {
+        area_path(Area::Data)
     } else {
         area_path(Area::AllApplets)
     };
@@ -626,7 +566,7 @@ pub async fn handler(
 ) -> Result<Json<Response>, Refusal> {
     let config = Sources::read(&s.root);
     let node = node_of(p.node.as_deref())?.of(&config);
-    let mut children = level_of(&s, &config, node, true).await.map_err(failed)?;
+    let mut children = level_of(&s, &config, node).await.map_err(failed)?;
     count_below(&s, &mut children).await.map_err(failed)?;
     Ok(Json(Response { children }))
 }
@@ -738,16 +678,15 @@ pub struct PathResponse {
     open: Option<String>,
 }
 
-/// `GET /library/path?node=`: where `node` lives, its canonical path; a
-/// link of *Home* answers where what it names lives. 404 for a node the
-/// library does not have, a link whose target is gone among them.
+/// `GET /library/path?node=`: where `node` lives, its canonical path.
+/// 404 for a node the library does not have.
 pub async fn path_handler(
     State(s): State<Index>,
     Query(p): Query<Params>,
 ) -> Result<Json<PathResponse>, Refusal> {
     let config = Sources::read(&s.root);
     let node = node_of(p.node.as_deref())?.of(&config);
-    match canonical(&s, &config, node, true).await.map_err(failed)? {
+    match canonical(&s, &config, node).await.map_err(failed)? {
         Some((path, open)) => Ok(Json(PathResponse { path, open })),
         None => Err(not_here(p.node)),
     }
@@ -755,23 +694,17 @@ pub async fn path_handler(
 
 /// The node a uuid names, read where each kind is kept.
 enum Kept {
-    Home(Entry),
     Indexed(datalib_unified_grid_and_search_index::places::Node),
     /// A person's label, with every label, to find those around it.
     Label(Label, Vec<Label>),
 }
 
 /// What `uuid` is, asked of each place one is kept, in this order: a
-/// folder or link of *Home* (one row of a small store), a node of the
-/// index (one key), then a person's label, which reads every label. The
-/// areas are told apart before (`Node::parse`). A miss of the first two
-/// (a link whose target is gone among them) pays for the last; fine at
-/// any number of labels a person keeps, and worth a second look before
-/// another kind joins the chain.
+/// node of the index (one key), then a person's label, which reads every
+/// label. The areas are told apart before (`Node::parse`). A miss of the
+/// first pays for the second; fine at any number of labels a person
+/// keeps, and worth a second look before another kind joins the chain.
 async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
-    if let Some(e) = s.home.entry(uuid).await? {
-        return Ok(Some(Kept::Home(e)));
-    }
     let indexed = s
         .repo
         .node(uuid)
@@ -805,7 +738,7 @@ async fn self_of(
     below: Below,
 ) -> anyhow::Result<Option<Child>> {
     let opens = match below {
-        Below::Counted => Some(!level_of(s, config, node.clone(), true).await?.is_empty()),
+        Below::Counted => Some(!level_of(s, config, node.clone()).await?.is_empty()),
         Below::Unread => None,
     };
     let running: HashSet<&str> = config.applet_ids().collect();
@@ -840,16 +773,6 @@ async fn self_of(
         }),
         Node::Uuid(uuid) => match kept(s, &uuid).await? {
             None => None,
-            Some(Kept::Home(e)) => {
-                let found = match e.target.as_deref() {
-                    Some(t) => Some(find(s, config, t).await?),
-                    None => None,
-                };
-                only(home_level(&[e], |_| {
-                    found.clone().unwrap_or((Found::Leaf, None))
-                }))
-                .map(|c| naming_its_source(config, c))
-            }
             Some(Kept::Label(l, _)) => Some(Child {
                 description: None,
                 ..label_child(&l)
@@ -871,13 +794,11 @@ async fn self_of(
 }
 
 /// Where `node` lives, and the name of what to show there when the tree
-/// does not list it, following a link of *Home* when `follow` (once: a
-/// link to a link lives nowhere); `None` when the library does not have it.
+/// does not list it; `None` when the library does not have it.
 async fn canonical(
     s: &Index,
     config: &Sources,
     node: Node,
-    follow: bool,
 ) -> anyhow::Result<Option<(Vec<String>, Option<String>)>> {
     let alone = |path: Vec<String>| Some((path, None));
     if let Some(id) = source_of_data(config, &node) {
@@ -902,28 +823,6 @@ async fn canonical(
         }),
         Node::Uuid(uuid) => match kept(s, &uuid).await? {
             None => None,
-            Some(Kept::Home(e)) if e.is_folder() => {
-                let mut path = vec![node_name(&uuid)];
-                path.extend(
-                    s.home
-                        .folders_above(&uuid)
-                        .await?
-                        .iter()
-                        .map(|f| node_name(f)),
-                );
-                path.push(Area::Home.name().write());
-                path.reverse();
-                alone(path)
-            }
-            Some(Kept::Home(link)) => {
-                let named = link.target.as_deref().and_then(Name::parse);
-                match named.as_ref().and_then(spelled) {
-                    Some(node) if follow => {
-                        Box::pin(canonical(s, config, node.of(config), false)).await?
-                    }
-                    _ => None,
-                }
-            }
             Some(Kept::Label(l, all)) => alone(
                 [
                     applet_path(ANNOTATIONS_APPLET),
@@ -954,22 +853,11 @@ fn source_of_data<'a>(config: &'a Sources, node: &Node) -> Option<&'a str> {
     }
 }
 
-/// The node a link's target is, wherever it lives: anything but a photo
-/// or a handle, which live in no tree.
-fn spelled(target: &Name) -> Option<Node> {
-    match target {
-        Name::Photo { .. } | Name::Handle(_) => None,
-        _ => Node::parse(Some(&target.write())),
-    }
-}
-
-/// What lies directly under `node`. A link is followed to what it names
-/// when `follow`, and only then: a link to a link opens onto nothing.
+/// What lies directly under `node`.
 pub(super) async fn level_of(
     s: &Index,
     config: &Sources,
     node: Node,
-    follow: bool,
 ) -> anyhow::Result<Vec<Child>> {
     let node = node.of(config);
     if let Some(id) = source_of_data(config, &node) {
@@ -986,12 +874,11 @@ pub(super) async fn level_of(
     Ok(match node {
         Node::Top => top(
             config.source_ids().next().is_some(),
-            !screens(&running, 0).is_empty(),
-            !s.home.children(None).await?.is_empty(),
+            kept_applets(&running, label_count().await?),
         ),
         Node::Area(Area::Data) => data_nodes(&entries(s, config, config.source_ids()).await?),
-        Node::Area(Area::Applets) => screens(&running, label_count().await?),
-        Node::Area(Area::Home) => home_children(s, config, None).await?,
+        // The tree lists it nowhere, and a filing or a pin may name it.
+        Node::Area(Area::Applets) => Vec::new(),
         Node::Area(Area::Manage) => manage(
             config.source_ids().next().is_some(),
             config.comparison_ids().next().is_some(),
@@ -1016,116 +903,17 @@ pub(super) async fn level_of(
             }
             out
         }
-        Node::Uuid(uuid) => match s.home.entry(&uuid).await? {
-            Some(e) if e.is_folder() => home_children(s, config, Some(&uuid)).await?,
-            Some(link) => {
-                let named = link.target.as_deref().and_then(Name::parse);
-                match named.as_ref().and_then(target_node) {
-                    Some(node) if follow => {
-                        Box::pin(level_of(s, config, node.of(config), false)).await?
-                    }
-                    _ => Vec::new(),
-                }
+        // The index has nothing under a uuid it does not hold, so a node
+        // it does not list is asked of the labels.
+        Node::Uuid(uuid) => {
+            let held = places(level(s, &uuid).await?);
+            if held.is_empty() {
+                let all = all_labels(&s.root).await?.unwrap_or_default();
+                labels(&all, Some(&uuid))
+            } else {
+                held
             }
-            // The index has nothing under a uuid it does not hold, so a
-            // node it does not list is asked of the labels.
-            None => {
-                let held = places(level(s, &uuid).await?);
-                if held.is_empty() {
-                    let all = all_labels(&s.root).await?.unwrap_or_default();
-                    labels(&all, Some(&uuid))
-                } else {
-                    held
-                }
-            }
-        },
-    })
-}
-
-/// What lies directly in a folder of *Home* (`None`: *Home* itself),
-/// each link saying whether what it names is gone.
-async fn home_children(
-    s: &Index,
-    config: &Sources,
-    parent: Option<&str>,
-) -> anyhow::Result<Vec<Child>> {
-    let entries = s.home.children(parent).await?;
-    let mut found = HashMap::new();
-    for target in entries.iter().filter_map(|e| e.target.as_deref()) {
-        found.insert(target, find(s, config, target).await?);
-    }
-    Ok(home_level(&entries, |t| found[t].clone())
-        .into_iter()
-        .map(|c| naming_its_source(config, c))
-        .collect())
-}
-
-/// A link of *Home* with the source whose data, or the group or step, it
-/// names, if it does.
-fn naming_its_source(config: &Sources, link: Child) -> Child {
-    let Some(Name::Node { id }) = link.target.as_deref().and_then(Name::parse) else {
-        return link;
-    };
-    let own = |id: Option<&str>| id.map(str::to_string);
-    let source = config.source_of_data(&id);
-    Child {
-        source: own(source),
-        source_node: source.map(group_name),
-        group: own(config.group_of_node(&id)),
-        step: own(config.step_of_node(&id)),
-        ..link
-    }
-}
-
-/// What the library has of `target`: a group, a step or an applet while
-/// the config names it; an area; a folder or link of *Home*, a node the
-/// index holds, a person's label; a contact the contacts store has. A photo or a handle is never called
-/// gone: neither is kept in one place to look in.
-/// What the library has of a link's target, and the document the target
-/// is or is in.
-async fn find(
-    s: &Index,
-    config: &Sources,
-    target: &str,
-) -> anyhow::Result<(Found, Option<String>)> {
-    let there = |yes: bool, opens: bool| match (yes, opens) {
-        (false, _) => Found::Gone,
-        (true, true) => Found::Opens,
-        (true, false) => Found::Leaf,
-    };
-    let uuid = match Name::parse(target) {
-        None => return Ok((Found::Gone, None)),
-        Some(Name::Applet { id }) => {
-            let runs = config.applet_ids().any(|a| a == id);
-            return Ok((there(runs, id == ANNOTATIONS_APPLET), None));
         }
-        Some(
-            Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. } | Name::File { .. },
-        ) => return Ok((Found::Leaf, None)),
-        Some(Name::Contact { id }) => {
-            return Ok((there(contact(&s.root, &id).await?.is_some(), false), None));
-        }
-        Some(Name::Node { id }) => id,
-    };
-    if let Some(area) = Area::by_uuid(&uuid) {
-        let holds = !matches!(area, Area::Packages | Area::Config);
-        return Ok((there(true, holds), None));
-    }
-    if config.group_of_node(&uuid).is_some() {
-        return Ok((Found::Opens, None));
-    }
-    if config.step_of_node(&uuid).is_some() {
-        return Ok((Found::Leaf, None));
-    }
-    if let Some(id) = config.source_of_data(&uuid) {
-        let holds = !level(s, &source_data_uuid(id)).await?.is_empty();
-        return Ok((there(true, holds), None));
-    }
-    Ok(match kept(s, &uuid).await? {
-        None => (Found::Gone, None),
-        Some(Kept::Home(e)) => (there(true, e.is_folder() && e.holds), None),
-        Some(Kept::Indexed(n)) => (there(true, n.places_below), n.document_uuid),
-        Some(Kept::Label(l, _)) => (there(true, l.has_labels), None),
     })
 }
 
@@ -1288,24 +1076,24 @@ mod tests {
         assert_eq!(read(area(Area::Manage)), Some(Node::Area(Area::Manage)));
     }
 
-    /// The top is the areas and *Home* whatever the config holds, each
-    /// opening only on something; Manage always opens.
+    /// The top is the areas whatever the config holds, each opening only
+    /// on something; Manage always opens.
     #[test]
     fn the_top_is_the_areas_in_one_order() {
-        let got = top(true, false, false);
+        let got = top(true, vec![applet_child(ANNOTATIONS_APPLET, 0)]);
         assert_eq!(
             names(&got),
             [
                 area(Area::Data),
-                area(Area::Applets),
-                area(Area::Home),
+                applet_name(ANNOTATIONS_APPLET),
                 area(Area::Manage)
             ]
         );
         let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Data", "Applets", "Home", "Manage"]);
+        assert_eq!(labels, ["Data", "Annotations", "Manage"]);
+        assert_eq!(top(true, Vec::new()).len(), 2);
         let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
-        assert_eq!(opens, [true, false, false, true]);
+        assert_eq!(opens, [true, false, true]);
         let held = manage(true, false, true, true);
         assert_eq!(
             names(&held),
@@ -1339,17 +1127,18 @@ mod tests {
         assert!(got.iter().all(|c| !c.has_children));
     }
 
-    /// Applets lists only the applets a person opens that the config runs,
-    /// Contacts opening on its labels; Manage › Applets lists every one.
+    /// The top lists Contacts and Annotations where the config runs them,
+    /// Annotations opening on its labels; Manage › Applets lists every
+    /// applet; Time series is a view of Data.
     #[test]
-    fn applets_are_the_screens_the_config_runs() {
+    fn the_applets_at_the_top_are_those_the_config_runs() {
         let running: HashSet<&str> = [
             "unified_grid_and_search_index",
             "datalib_contacts",
             "datalib_annotations",
         ]
         .into();
-        let got = screens(&running, 2);
+        let got = kept_applets(&running, 2);
         assert_eq!(
             names(&got),
             [
@@ -1361,11 +1150,13 @@ mod tests {
         assert!(!got[0].has_children);
         assert_eq!(got[1].label, "Annotations");
         assert!(got[1].has_children);
-        assert!(!screens(&running, 0)[1].has_children);
+        assert!(!kept_applets(&running, 0)[1].has_children);
         let running: HashSet<&str> = ["unified_time_series_index", "datalib_contacts"].into();
-        let got = screens(&running, 0);
-        assert_eq!(got[1].label, "Time series");
-        assert!(screens(&HashSet::new(), 3).is_empty());
+        assert_eq!(
+            names(&kept_applets(&running, 0)),
+            ["datalib:applet/datalib_contacts"]
+        );
+        assert!(kept_applets(&HashSet::new(), 3).is_empty());
         let all = all_applets(["unified_grid_and_search_index"].into_iter(), 0);
         assert_eq!(
             names(&all),
@@ -1373,8 +1164,15 @@ mod tests {
         );
         assert_eq!(all[0].label, "unified_grid_and_search_index");
         assert_eq!(
-            applet_path("datalib_contacts").last().unwrap(),
-            "datalib:applet/datalib_contacts"
+            applet_path("datalib_contacts"),
+            ["datalib:applet/datalib_contacts"]
+        );
+        assert_eq!(
+            applet_path("unified_time_series_index"),
+            [
+                area(Area::Data),
+                "datalib:applet/unified_time_series_index".to_string()
+            ]
         );
         assert_eq!(
             applet_path("unified_grid_and_search_index")[1],
@@ -1549,64 +1347,6 @@ mod tests {
         assert_eq!(got[0].name, "datalib:node/a");
     }
 
-    /// A folder of *Home* opens when it holds anything; a link opens when
-    /// what it names can hold anything and is still there; a gone link is
-    /// marked and keeps its name.
-    #[test]
-    fn home_lists_folders_and_links_as_the_store_orders_them() {
-        let entry = |uuid: &str, name: &str, target: Option<&str>, holds: bool| Entry {
-            uuid: uuid.into(),
-            parent_uuid: None,
-            name: name.into(),
-            target: target.map(str::to_string),
-            holds,
-        };
-        let node = format!("datalib:node/{PLACE}");
-        let (slack, mail, download) = (
-            group_name("slack"),
-            group_name("tng_email"),
-            step_name("slack/ingest"),
-        );
-        let entries = [
-            entry("f", "Work", None, true),
-            entry("e", "Empty", None, false),
-            entry("s", "Slack", Some(&slack), false),
-            entry("b", "#bridge", Some(&node), false),
-            entry("d", "Mail", Some(&mail), false),
-            entry("x", "Download", Some(&download), false),
-        ];
-        let got = home_level(&entries, |t| match t {
-            t if t == mail => (Found::Gone, None),
-            t if t == download => (Found::Leaf, None),
-            t if t == node => (Found::Opens, Some(PLACE.to_string())),
-            _ => (Found::Opens, None),
-        });
-        assert_eq!(
-            names(&got),
-            [
-                "datalib:node/f",
-                "datalib:node/e",
-                "datalib:node/s",
-                "datalib:node/b",
-                "datalib:node/d",
-                "datalib:node/x"
-            ]
-        );
-        let opens: Vec<bool> = got.iter().map(|c| c.has_children).collect();
-        assert_eq!(opens, [true, false, true, true, false, false]);
-        let gone: Vec<bool> = got.iter().map(|c| c.gone).collect();
-        assert_eq!(gone, [false, false, false, false, true, false]);
-        assert!(got.iter().all(|c| c.home));
-        assert_eq!(got[3].target.as_deref(), Some(node.as_str()));
-        let docs: Vec<Option<&str>> = got.iter().map(|c| c.doc.as_deref()).collect();
-        assert_eq!(docs, [None, None, None, Some(PLACE), None, None]);
-        assert_eq!(got[4].label, "Mail");
-        assert_eq!(
-            target_node(&Name::parse(&area(Area::Manage)).unwrap()),
-            Some(Node::Area(Area::Manage))
-        );
-    }
-
     /// An area, a group of each kind and a place each live in one place
     /// in the tree: a source's group under *Manage › Sources*, its places
     /// under its data node in *Data*, a comparison's under the group; a
@@ -1647,7 +1387,6 @@ mod tests {
             area_path(Area::Config),
             [area(Area::Manage), area(Area::Config)]
         );
-        assert_eq!(area_path(Area::Home), [area(Area::Home)]);
         let ancestor = |uuid: &str, is_place: bool| Ancestor {
             uuid: uuid.into(),
             is_place,

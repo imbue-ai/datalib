@@ -25,7 +25,7 @@ on the two names.
 | | |
 |---|---|
 | `latchkey-curl-router` | The `curl` that `LATCHKEY_CURL` points at. An invocation carrying the private `X-Imbue-Impersonate` header is rewritten — that header and the caller's browser-identity headers dropped (`User-Agent`, `Accept-Encoding`, `Accept-Language`, the `sec-ch-ua*` client hints, `Sec-Fetch-*`, `Upgrade-Insecure-Requests`, `Priority`), `--impersonate <profile>` put in front — and handed to the impersonating curl; anything else goes to the system curl untouched. latchkey hands it its arguments in a config file, `[-q] --config /dev/fd/3` ([`latchkey.md`](latchkey.md) §"Credentials stay off command lines"), and the router reads that file back, routes by it, and hands the curl it picks a config file of its own the same way. It honours `HTTP(S)_PROXY` on an impersonated request as on any other. It can also send a request out through the latchkey gateway on the user's own computer, chosen by service from the file `LATCHKEY_DESKTOP_PROXY_CONFIG` names; Datalib plays no part in that decision. |
-| `curl-impersonate` | Upstream `curl-impersonate`, unmodified. It ships next to the router in every release tarball and in the app bundle, and the router finds it only as a sibling of that exact name. **On its own it does not impersonate**: without `--impersonate` it is a plain curl 8.x and gets the same `403` as one. |
+| `curl-impersonate` | Upstream `curl-impersonate`, plus curl's own security fixes where the curl upstream bundles lacks them; the tarball's `SOURCE` file lists them. It ships next to the router in every release tarball and in the app bundle, and the router finds it only as a sibling of that exact name. **On its own it does not impersonate**: without `--impersonate` it is a plain curl 8.x and gets the same `403` as one. |
 | `DATALIB_IMPERSONATE_PROFILE` | The `--impersonate` target, default `chrome150`. A profile named in the marker (`X-Imbue-Impersonate: chrome131`) wins over it; Datalib sends `1`, which means the default. Passed through as-is; a name curl-impersonate does not know fails the request with exit 43 and a message naming a valid one. The router reads it from the environment it is started with, which under a sync holds it only when the config's `[env]` or the step's own `env` sets it, or `DATALIB_CHILD_ENV` names it. |
 
 This table describes the router this tree pins (`LATCHKEY_CURL_SHIMS_RELEASE`,
@@ -95,12 +95,13 @@ In this tree:
 3. `.github/workflows/curl-shims.yml` runs `tools/check_curl_shims.py`
    every day and on every PR that touches `MODULE.bazel`. It downloads
    the pinned release's `x86_64-unknown-linux-gnu` tarball, checks it
-   against the sha256 here, reads from its `SOURCE` file which upstream
-   curl-impersonate commit it was built from, and runs that repo's
-   `scripts/check_upstream.py` on that commit: every library it bundles
-   is looked up in curl's `vuln.json`, NVD and OSV. A vulnerability the
-   shims repo's `curl-impersonate/accepted-vulnerabilities.txt` does not
-   accept turns it red, and a red daily run opens an issue here.
+   against the sha256 here, and runs that repo's
+   `scripts/check_upstream.py` on its `SOURCE` file, which names the
+   upstream curl-impersonate commit and the curl fixes it was built
+   with: every library it bundles is looked up in curl's `vuln.json`,
+   NVD and OSV. A vulnerability that neither one of those fixes nor the
+   shims repo's `curl-impersonate/accepted-vulnerabilities.txt` covers
+   turns it red, and a red daily run opens an issue here.
 
 Nothing here is compiled.
 
@@ -109,8 +110,9 @@ Nothing here is compiled.
 When `latchkey-curl-shims` publishes a new release — a newer Chrome
 profile, a router change:
 
-1. Download the six tarballs and `SHA256SUMS` from the release, check
-   the sums, and run `gh attestation verify` on each tarball with
+1. Download the six tarballs `MODULE.bazel` names (a release also has
+   a Windows one) and `SHA256SUMS`, check the sums, and run
+   `gh attestation verify` on each tarball with
    `--source-ref refs/tags/<tag>` (above). The sha256s in `MODULE.bazel`
    are what every later build trusts, so this is the moment to be sure
    they name attested bytes.

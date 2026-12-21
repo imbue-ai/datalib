@@ -105,7 +105,6 @@ enum Which {
     Search(SearchArgs),
     /// Print the Library tree of a data root with every level opened, as
     /// the app's tree opens each, and under each place what it holds.
-    /// Opens *Home* as the app does, so stop the app first.
     Tree(TreeArgs),
 }
 

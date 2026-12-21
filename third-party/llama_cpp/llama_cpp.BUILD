@@ -356,6 +356,7 @@ cc_library(
         "vendor/stb/stb_image.h",
     ],
     includes = ["vendor"],
+    visibility = ["//visibility:public"],
 )
 
 # The multimodal library (tools/mtmd/CMakeLists.txt): an image projector's

@@ -247,8 +247,12 @@ for it: a Lightroom photo's preview or the JPEG an Apple Photos
 library drew of a photo, else the photo's original drawn turned and
 cropped as its app shows it (`source_photos`), or an image a
 message, an email or a note carries (`row_images`, read from the
-source's blob store, an email's out of the stored message). It hands the model each one's bytes and how to turn them, and
-keeps the vector under the blake3 of those bytes and that turn, in the
+source's blob store, an email's out of the stored message). It decodes
+each one, turns it as it is shown, scales it to what the model reads, and
+hands the model those pixels. The vector depends on them alone, so it is
+kept under their blake3 (`datalib_embedder::ModelPicture`), and that hash
+decides whether a picture is embedded: pixels with a vector are not
+embedded again, whichever file or node they come from. It is in the
 same `vectors` table and vectors files as text, under a model of its
 own (`image_key`: the text model, its image projector and the tokens an
 image is scaled to). `search_images` files each picture by its node and
@@ -257,12 +261,13 @@ is its own one picture, else the blob's blake3), with the document it
 is in, the words its reader used for what it read (for Lightroom, the
 render, its size and its turn; for Apple Photos, the file's name, size
 and modification time; for a blob, its hash), and either that
-hash or why the model did not take it. A picture the model could not
-decode is filed under its words and the formats this build decodes
-(`datalib_embedder::DECODES`). A picture whose filing has not changed
-is not read again, so one a build that decoded less could not take is
-read again by a build that decodes more; the same bytes under two nodes are embedded
-once. A picture is not cut into chunks: one picture, one vector.
+hash or why there were no pixels to hand the model. What is filed decides
+only whether a file is read: one whose filing has not changed is not read
+again. A picture that did not decode is filed under its words and the
+formats this build decodes (`datalib_embedder::DECODES`), so a build that
+decodes more reads it again. A vector filed before pictures were kept by
+their pixels stays under the hash of its file until that picture is read
+again. A picture is not cut into chunks: one picture, one vector.
 `Reader::held_images` hands them out as chunks, each covering its node's
 row, so a picture is scored as a chunk is.
 

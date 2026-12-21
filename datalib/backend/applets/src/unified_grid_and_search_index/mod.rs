@@ -15,7 +15,6 @@ use axum::{
 };
 pub(crate) mod columns;
 mod grouping;
-mod home;
 mod library;
 mod library_tree;
 mod local_embedder;
@@ -85,9 +84,6 @@ struct Index {
     grid_sources: Arc<tokio::sync::Mutex<Option<GridSources>>>,
     /// Turns for `/sql`'s queries, [`sql::AT_ONCE`] at a time.
     sql_slots: Arc<tokio::sync::Semaphore>,
-    /// The folders and links a person keeps under *Home*: this applet is
-    /// the store's one writer (`home/README.md`).
-    home: home::Home,
 }
 
 type GridSources = (Option<String>, Arc<Vec<String>>);
@@ -111,7 +107,6 @@ impl Index {
             keyed: Arc::default(),
             grid_sources: Arc::default(),
             sql_slots: Arc::new(tokio::sync::Semaphore::new(sql::AT_ONCE)),
-            home: home::Home::new(&root),
             repo: Arc::new(repo),
             root,
         })
@@ -148,9 +143,7 @@ pub fn search_once(root: PathBuf, p: SearchParams) -> Result<SearchResponse> {
 pub use library_tree::Contents as TreeContents;
 
 /// The Library tree over `root`, every level opened as the app opens it,
-/// with what each place holds: `datalib-applet tree`. It opens *Home* as
-/// this applet does, so on a root the app is serving, the store's lock
-/// refuses it.
+/// with what each place holds: `datalib-applet tree`.
 pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
     let grid = datalib_runtime::layout::grid_index_db(&root);
     anyhow::ensure!(
@@ -300,11 +293,7 @@ fn routes() -> Router<Index> {
         .route("/library/node", get(library::node_handler))
         .route("/library/nodes", post(library::nodes_handler))
         .route("/library/path", get(library::path_handler))
-        .route("/library/folder", post(home::folder))
-        .route("/library/link", post(home::link))
-        .route("/library/rename", post(home::rename))
-        .route("/library/move", post(home::move_to))
-        .route("/library/remove", post(home::remove))
+        .route("/library/above", post(nodes_above))
         .route("/sql", post(sql::handler))
         .route("/sql/stores", get(sql::stores_handler))
 }
@@ -1616,6 +1605,28 @@ async fn people(
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+struct AboveBody {
+    uuids: Vec<String>,
+}
+
+/// `{above: {<uuid>: [<uuid>, …]}}`: each asked-for node with every node
+/// it is at or under.
+async fn nodes_above(
+    State(s): State<Index>,
+    Json(body): Json<AboveBody>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let pairs = s.repo.nodes_above(&body.uuids).await.map_err(|e| {
+        tracing::error!(error = %e, "could not list the nodes above");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    let mut above: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (node, ancestor) in pairs {
+        above.entry(node).or_default().push(ancestor);
+    }
+    Ok(Json(serde_json::json!({ "above": above })))
 }
 
 #[derive(serde::Deserialize)]

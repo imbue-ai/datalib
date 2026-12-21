@@ -65,7 +65,7 @@ pub fn is_fresh(fetched: SystemTime, now: SystemTime) -> bool {
 }
 
 /// Whether the places map may fetch OpenStreetMap's tiles in this
-/// library. On until a person turns it off.
+/// library. Off until a person turns it on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Basemap {
@@ -76,7 +76,7 @@ async fn read_basemap(root: &FsPath) -> Result<Basemap, String> {
     let path = datalib_core::layout::map_tiles_setting(root);
     match tokio::fs::read(&path).await {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Basemap { on: true }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Basemap { on: false }),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }

@@ -287,6 +287,28 @@ your user id, so it can do whatever you can unless macOS itself says no:
 - **Connect to any port on 127.0.0.1**, the app's, and to every applet's
   unix socket.
 
+### A library is a program, not a document
+
+**Anything that can write to a library's folder can run code as you the
+next time Datalib opens it**, outside the folder: its `config.toml` names
+programs, and the server starts every `[[applets]]` entry as it opens.
+A command can name a file inside the library by a relative path, run it
+from `system/bin/`, or hand it to an interpreter, so no list of what a
+library runs is complete. Who can write to a folder that seems to hold
+only data:
+
+1. Whoever made a library you downloaded or were sent. The desktop app
+   asks before it opens one it does not list (`launcher::opens_unasked`);
+   "Open…", the command line and Studio do not.
+2. Anyone else who can write to a folder it is synced or shared through.
+3. An agent or a tool given the library's folder and nothing else.
+4. One of the library's own steps, even one held to `network = "none"`:
+   it can add an `[[applets]]` entry, which the server starts with the
+   network.
+
+Give write access to a library only where you would give it to your
+shell's startup files.
+
 ### What we defend
 
 **An ordinary library: nothing.** It is files in your home folder, and any
@@ -332,6 +354,8 @@ is not what this section defends, and the desktop app does not use it.
 | Temp files, which hold web responses, decrypted databases, unpacked archives and a sign-in browser's state | `TMPDIR` names `<library>/system/tmp` for the server and everything it runs; the server empties it at start | A program that ignores `TMPDIR`, which macOS's own tools do (below). Anything written there by earlier builds, until macOS clears it | `protected_temp_test`, on the real server with a real step. One launch of the real desktop app at the protected path, with a scratch home: the server and its applets had this `TMPDIR`, and what a crash left was gone |
 | The web view's disk cache, which would hold documents and search results | The server of a protected library answers everything but `/assets/`, the app's own code, `Cache-Control: no-store` (`keep_off_disk`), and the shell empties `~/Library/Caches/com.imbue.datalib/WebKit/NetworkCache` at launch for anyone with a protected folder, which clears what earlier builds stored | A library's pages in the web view's memory while it runs | The cache's files opened from a shell with no prompt (measured, 2,142 files). `disk_cache` tests, and the header read off a real server. That WKWebView obeys it follows from the standard and has not been measured |
 | A `datalib:` link, which any app or web page can hand macOS | The desktop app passes on only `datalib:<kind>/<id>` of letters, digits, dashes and underscores, with a `library` that is a uuid, and only to `/name/` on the open library's server, whose page opens a card and never writes (`cards.md` § "Card source"). It opens or closes a library only after the person clicks Open in a native dialog | A link that opens a card in the open library unasked, as a card link in a browser already can | `deep_link_test` (`only_plain_links_are_handed_on`) |
+| A `.datalib` folder from a download or another program, double-clicked in Finder or named to `open`, whose config runs any program | The desktop app opens it unasked only when the libraries screen lists it, and once there is a protected folder only when it is inside it (`launcher::opens_unasked`). Otherwise the person clicks Open in a native dialog that says the library runs the programs its settings name | A library the person agrees to open. An ordinary library whose config another program changed: it is listed, so it opens unasked, and what it runs can read the protected folder | `launcher_test` (`only_a_listed_library_opens_unasked`, `with_a_protected_folder_only_its_libraries_open_unasked`), both seen failing with every folder opening unasked. Not run on macOS |
+| The desktop app's launch environment, which `open --env` or `launchctl setenv` chooses | Once there is a protected folder: the server starts with an empty environment but for language, time zone, `TMPDIR`, the user's name and Rust's logging (`protected::server_inherits`), with `PATH` the system's folders and `HOME` from the account database; the login shell is not run for its `PATH`. A release build ignores `DATALIB_HTTP_BIN` and `DATALIB_DOLTLITE_BIN` | Anything before the protected folder exists. The app itself: macOS's hardened runtime keeps `DYLD_*` out of a signed app, which we have not measured | `protected_test` (`the_server_inherits_only_how_to_write_text_and_the_clock`). Not run on macOS |
 | An applet's own socket | Each applet listens on a unix socket in an owner-only directory under `/tmp`, which no web page can reach, and requires the secret in `system/applet-secret` (`datalib_env::secret_file`; `applets/src/gate.rs`) | A published applet that skips the check or hands the secret on | Measured on two real applets: `401` with what `ps` shows, `200` through the gateway. `applet_tests`; `gate_tests::every_applet_refuses_a_request_without_the_gateways_secret` starts every applet `datalib-applet` serves, and failed with the contacts applet's check taken off |
 
 **`TMPDIR` only moves what follows it.** Rust's `temp_dir()` and Node's
@@ -393,8 +417,9 @@ These all put something from a protected library outside its folder:
 ## What leaves the machine for Modal
 
 An `embed` step whose params set `embed_on_modal_from_n_chunks` sends
-the text of a source's chunks to the person's own [Modal](https://modal.com)
-account to be embedded on rented GPUs
+the text of a source's chunks, and an `embed_images` step whose params
+set `embed_on_modal_from_n_pictures` sends its pictures, to the person's
+own [Modal](https://modal.com) account to be embedded on rented GPUs
 ([`embed_on_modal.md`](embed_on_modal.md)). This is the one
 place Datalib hands a person's content to a service other than the one
 it came from, so it gets its own section.
@@ -408,15 +433,26 @@ it came from, so it gets its own section.
   cache as a local embed's would. Read from source:
   `embed_on_modal` in `datalib_step/lib/src/search_index.rs` writes
   `modal::request_line(hash, prompt)` and nothing else to the driver.
+- **The pixels of every picture the run owes, and their hash.** The step
+  decodes the picture here, turns it upright and scales it to what the
+  model reads, about 800 by 800 pixels, and sends those pixels as a WebP
+  made from them. Nothing else of the file goes, so not its EXIF, which in
+  a phone's photo may name when and where it was taken, nor its name, nor
+  the message or the album it came from. Read from source:
+  `embed_on_modal` in `datalib_step/lib/src/embed_images.rs` writes
+  `embed_pictures::request_line(hash, picture)` and nothing else, whose
+  `ModelPicture` holds pixels alone; its test
+  `nothing_of_a_file_but_its_pixels_is_sent` checks the line.
 - **Only for a source that names a threshold, and only on a run that owes
-  at least that many chunks.** Absent, nothing of the source leaves; a
+  at least that many chunks or pictures.** Each step has its own, so
+  sending a source's text does not send its pictures. Absent, nothing of the source leaves; a
   run under the threshold embeds here. The parameter is per source
   because that is where a person decides what may leave: a work Slack,
   maybe; their health data, never.
 - **To Modal, as the person's processor**, under the person's own
   account and sign-in (`~/.modal.toml`, or `MODAL_TOKEN_ID` and
   `MODAL_TOKEN_SECRET`). Datalib never reads the token's value, copies
-  it or stores it. The text crosses Modal's TLS connection into a
+  it or stores it. The text or picture crosses Modal's TLS connection into a
   Sandbox that runs our own published `-cuda` image and lives for one
   slice of the run.
 
@@ -436,15 +472,15 @@ it came from, so it gets its own section.
   token's variables in `DATALIB_CHILD_ENV` instead would hand them to
   every child of the sync, applets and latchkey included.
 - **The Sandbox has no network.** The driver creates each one with
-  `blockNetwork`, so the code that reads the text can send it nowhere: the
-  model is in the image, and the text arrives and leaves through the SDK's
+  `blockNetwork`, so the code that reads the text or pictures can send them
+  nowhere: the model is in the image, and they arrive and leave through the SDK's
   calls to Modal. Read from source and asserted against the fake SDK; not
   yet run on Modal.
-- **The driver prints no prompt.** Its stderr, which goes to the step's
+- **The driver prints no prompt and no picture.** Its stderr, which goes to the step's
   log, says which slice ran where and how long it took. Read from
   source; no test greps the log for prompt text.
 - **What is stored of the remote work is how much of it there was**: the
-  vectors, the step's log, and the run's counts as metrics (chunks sent,
+  vectors, the step's log, and the run's counts as metrics (chunks or pictures sent,
   Sandboxes and their seconds by GPU, an estimated cost). The log names
   each Sandbox by its id, so a run can be held against Modal's own list;
   no prompt and no job to resume are kept.
@@ -486,17 +522,17 @@ code before repeating it as current.
 | A link in a message tells its sender where you read it | a stranger | Every response the server sends carries `Referrer-Policy: no-referrer`, and a link the UI opens in a new window asks for `noreferrer` | `send_no_referrer` in `http/src/lib.rs`, `http_tests::referrer_policy` |
 | A message's remote image tells its sender you read it | a stranger | Remote media is fetched only by a source's download, only for what an allow row covers (a URL, host, document or source), through the one guarded fetch: public addresses only, media only, each redirect judged again. The page loads a remote image only from the source's own copy, by its key, and never from its host | `remote_fetch/src/lib.rs`, `etl/web/src/remote_media.rs`, `ui/src/cards/sanitize.ts` |
 | An address in a pull request's body gets the source's GitHub or GitLab credential | a stranger who writes a comment | An image uploaded to a body is fetched without an allow row, so its address is never fetched as written: GitLab's is turned into the API's route for that upload on gitlab.com, which latchkey signs, and GitHub's is looked up by its uuid in the API's HTML of the same body, where only an image on `private-user-images.githubusercontent.com` counts as its signed copy, fetched through `remote_fetch` with no credential. Any other address is remote media (above) | `upload` and `api_url` in `etl/providers/gitlab/src/ingest/uploads.rs`; `asset` and `signed_copies` in `etl/providers/github/src/ingest/uploads.rs` |
-| The places map tells OpenStreetMap where your data is | OpenStreetMap, and anyone who reads its logs | A switch per library (`system/map_tiles.json`), on until a person turns it off. While it is on, the server fetches the tiles of the area shown from tile.openstreetmap.org, which sees that area and the machine's IP address, building each URL from three numbers so that nothing a page writes picks the host, through the one guarded fetch with no cookie and no referrer. While it is off, the route refuses every tile before it reads the disk or the network, and the map draws the outlines the UI bundle carries | `http/src/map_tiles.rs`, `ui/src/cards/PlacesCard.ce.vue` |
+| The places map tells OpenStreetMap where your data is | OpenStreetMap, and anyone who reads its logs | A switch per library (`system/map_tiles.json`), off until a person turns it on. While it is on, the server fetches the tiles of the area shown from tile.openstreetmap.org, which sees that area and the machine's IP address, building each URL from three numbers so that nothing a page writes picks the host, through the one guarded fetch with no cookie and no referrer. While it is off, the route refuses every tile before it reads the disk or the network, and the map draws the outlines the UI bundle carries | `http/src/map_tiles.rs`, `ui/src/cards/PlacesCard.ce.vue` |
 | A crafted file or export breaks a sync or reaches SQL | a stranger | Values are bound and names quoted; where a parser's work is wrapped in `catching_panics`, a panic costs that one record, not the step | AGENTS.md §"Dynamic SQL needs a reason", `etl/src/run_problems.rs` |
 | A crafted mail or PDF takes over the parser that reads it, in the docker image | a stranger | Nothing in the image runs as root: everything runs as uid 1000, which owns only the data root, the credential store and the demo, and cannot write the binaries. Reasoned, not measured: no exploit was tried | [`docker.md`](docker.md) § "Permissions and signals" |
 | A secret reaches a log, an error or a child process | any of the above, or an accident | A child process gets a named environment, and an error carries only a safe form of a URL. The one exception is the server's runner, `datalib-pipeline serve`, which gets the server's environment but its token, its address and the protected-library flag, as it would from a terminal: it is the runner that hands each step only its named environment and the variables the step's params name, and a source added later may name any variable | `datalib/backend/env/src/lib.rs` (`inherit_for_runner`) |
 | A link makes a card run code | a website, or a stranger who sent the link | A card's source is data, and names only a view or a component already in the library's store (below); opening a card never writes, and nothing a query says runs as code: the DACTAL frame has no `eval` and no `'unsafe-eval'` | [`cards.md`](cards.md) § "Card source", [`dactal.md`](dactal.md) caveat 5 |
 | Datalib reports on you without saying so | us, or a dependency | Nothing we ship sends telemetry: every `latchkey` we start, or that a person runs from our launcher, has its usage count off. A check of the real package, not a scan for others | `latchkey_counting_test`, `README.md` §"Read this before you point an agent at it" |
-| A source's text goes to Modal without the person choosing it | us, by a bug | Only an `embed` step with `embed_on_modal_from_n_chunks` set sends anything, and only what it owes | § "What leaves the machine for Modal" above |
+| A source's text or pictures go to Modal without the person choosing it | us, by a bug | Only an `embed` step with `embed_on_modal_from_n_chunks` set, or an `embed_images` step with `embed_on_modal_from_n_pictures` set, sends anything, and only what it owes | § "What leaves the machine for Modal" above |
 | A downloaded runtime or model is swapped | whoever controls the host | Every Bazel download, the runtime and CUDA module fetches and the embedding models are pinned by sha256; the docker image fetches nothing at run time (`DATALIB_NO_FETCH`) | [`runtime_fetch.md`](runtime_fetch.md) |
 | A copy of a library is read: a backup, a cloud folder, a lost drive | whoever holds the copy | Nothing, for an ordinary library. An encrypted one (macOS, experimental) is an AES-256 disk image whose passphrase this Mac's Secure Enclave unseals only after Touch ID or the login password, or the recovery key the person kept. It guards nothing while the library is open | [`datalib/tauri/README.md`](../../datalib/tauri/README.md) §"An encrypted library" |
 | A workflow lets an outsider's text or code run with a token or secret in reach: a PR title or branch name expanded into a `run:` line, a `pull_request_target` or `workflow_run` trigger that checks out a PR, a cache a release reads, a token left in a checkout | a stranger who opens a PR or an issue, through a mistake a writer made | `//tools:zizmor_test`, in `//:lint`, runs zizmor offline in its auditor mode, its strictest, over every workflow, local action and `dependabot.yml` and fails on any finding, so no `${{ }}` is written into a `run:` line, whatever its value; a planted `${{ github.event.issue.title }}` in a `run:` line failed it (measured). It stops no writer who means harm, who can add `# zizmor: ignore[...]` or turn an audit off in the same PR, and `--offline` skips the audits that need GitHub's API (a pinned hash not on the action's repository, an action version with a known advisory) | `tools/lint_workflows.py` |
-| A step or an applet that should work offline sends a person's data somewhere: our code, a dependency, or a package's program calling home | us, a dependency's author, or a package's author | A step's or an applet's `network = "none"`, which the runner or the gateway enforces with `sandbox-exec` (macOS) or a seccomp filter (Linux) that allows that process and its children only unix sockets, and reports the refusals it sees in the step's problems or the server's log (on macOS, not a first refusal by a program that is not Apple's). It holds only what a person asks for: it does not hold an entry that says `"any"` or nothing, which is every one Datalib writes, nor the server and the runner themselves, nor, on Linux, a name lookup through a unix socket such as systemd-resolved's | [`config_model.md`](config_model.md) §"What a step may reach: `network`", `datalib/backend/step_sandbox/src/lib.rs`, `step_sandbox_unittests` |
+| A step or an applet that should work offline sends a person's data somewhere: our code or a dependency calling home by mistake | us, or a dependency's author who did not set out to get round the hold | A step's or an applet's `network = "none"`, which the runner or the gateway enforces with `sandbox-exec` (macOS) or a seccomp filter (Linux) that allows that process and its children only unix sockets, refuses on Linux the calls that act on another process, and reports the refusals it sees in the step's problems or the server's log (on macOS, not a first refusal by a program that is not Apple's). It holds only what a person asks for: it does not hold an entry that says `"any"` or nothing, which is every one Datalib writes, nor the server and the runner themselves, nor, on Linux, a name lookup through a unix socket such as systemd-resolved's. **It does not stop a program set on getting out**, so it is no guard against a package's author or a dependency's that means harm: the held process can write `config.toml` (an `[[applets]]` entry the server starts with the network), connect to any unix socket (the session bus, which can start a process outside the hold), and on macOS have `open` or `launchctl` start one. Holding those would need the process kept from writing outside its own folder, which nothing does yet (read from source; none of these has been tried) | [`config_model.md`](config_model.md) §"What a step may reach: `network`", `datalib/backend/step_sandbox/src/lib.rs`, `step_sandbox_unittests` |
 | A person's data lands in this public repo | us, by accident | A rule, not a check | AGENTS.md §"Real data stays out of the repo" |
 
 **A PDF is the one file served without the sandbox.** `set_data_headers`

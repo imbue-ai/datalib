@@ -48,6 +48,11 @@ url = "2"
 # registers the scheme in the bundle's Info.plist on macOS.
 tauri-plugin-deep-link = "2"
 
+# `account_home` reads the account database for the home directory, which
+# whoever launches the app cannot choose. Already in the lock under tauri.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Which app the OS would open a raw store with (`src/raw_store.rs`), and
 # the protected folder (`src/protected.rs`). Both are already in the lock
 # under tauri-plugin-opener, which turns on the same features bar

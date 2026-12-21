@@ -92,7 +92,9 @@ word resolves via `PATH`, with the runner's `--binary-dir` (default:
 the directory `datalib-pipeline` itself lives in; also settable as
 `binary_dir` in the config, above the first `[[steps]]`) first and the
 library's own `<data_root>/system/bin/` second, both ahead of the
-inherited `PATH`. The first is how a program shipped beside the runner
+inherited `PATH`. The desktop app hands the server its login shell's
+`PATH`, or `/usr/bin:/bin:/usr/sbin:/sbin` once the person has a
+protected folder (`datalib/tauri/README.md` §"A protected library"). The first is how a program shipped beside the runner
 is found without an absolute path; the second is where a library's own programs go, so
 they travel with it. (At boot the server copies into `system/bin/` any
 program the config runs that only `~/.datalib/bin`, a directory shared
@@ -1022,7 +1024,7 @@ see a change. It reads three knobs a config sets in `[env]`:
 | --- | --- |
 | `DATALIB_STEP_CHECKPOINT_CADENCE` | how many seconds to let pass before a run's first checkpoint; it doubles the wait after each one (the next comes once the run is twice as old as at the last), since every commit keeps the pages it touched; `0` means every consistent point and never grows |
 | `DATALIB_STEP_RENDER_PAGES` | `<render_units>,<blob_mb>`, either side empty for its default: how many render units a render reads together and how many MB of their blobs it loads at once |
-| `DATALIB_STEP_MODAL_MAX_SANDBOXES` | the most Modal Sandboxes an `embed` step that sends its chunks to Modal runs at once (default 100) |
+| `DATALIB_STEP_MODAL_MAX_SANDBOXES` | the most Modal Sandboxes an `embed` or `embed_images` step that sends its work to Modal runs at once (default 100; an `embed_images` never runs more than 8) |
 
 Use it as the reference implementation.
 

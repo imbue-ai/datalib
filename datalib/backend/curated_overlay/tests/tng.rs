@@ -100,8 +100,7 @@ impl Version {
 /// Guards what `curate_tng.py` makes through this build's routes: every
 /// store and table it should write, a link to a handle the corpus does not
 /// have, a label, a star, a thumb or a comment the search does not find,
-/// a mute of a problem the corpus does not have, a link under Home to
-/// nothing.
+/// a mute of a problem the corpus does not have, a bookmark of nothing.
 #[test]
 fn the_curated_stores_this_build_makes_fit_the_tng_root() {
     let tmp = tempfile::tempdir().expect("tempdir");

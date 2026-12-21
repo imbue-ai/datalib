@@ -13,9 +13,10 @@ annotation:
 3. **A pick**: thumbs up or thumbs down.
 4. **A comment**: text. A reply is a comment on a comment.
 
-The app starts with three labels: *Bookmarks*, an ordinary label a
-person may rename or remove, and two it finds by a role, `real`
-(§"`real`") and `muted` (§"`muted`").
+The app starts with three labels, each found by a role whatever a
+person renames it to: `real` (§"`real`"), `muted` (§"`muted`") and
+`bookmarks`, first called *Bookmarks*, which the app's ☆ files what a
+pane shows under. A label with a role is not removed.
 
 What a source says itself stays the source's: a Gmail label, an IMAP
 mailbox, a Lightroom keyword, star rating or pick flag. Search finds a

@@ -19,6 +19,7 @@ cc_library(
     deps = [
         "@llama_cpp//:llama",
         "@llama_cpp//:mtmd",
+        "@llama_cpp//:vendor_headers",
     ],
 )
 
@@ -35,6 +36,7 @@ rust_library(
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/image_decode:datalib_image_decode",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:blake3",
     ],
 )
 
@@ -45,6 +47,7 @@ header_check_test(
     name = "ffi_matches_header",
     c_names = {
         "Embedder": "dl_embedder",
+        "RawImage": "dl_image",
         "Tokenizer": "dl_tokenizer",
     },
     headers = [
@@ -140,7 +143,6 @@ rust_test(
     tags = ["cpu:2"],
     deps = [
         ":datalib_embedder",
-        "//datalib/backend/image_decode:datalib_image_decode",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",

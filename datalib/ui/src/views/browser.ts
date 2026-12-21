@@ -1,32 +1,45 @@
 // The app as a browser, as a value: tabs, each a history of steps, and a
-// step is the card the view shows beside the card the list column shows.
-// A card opened from the list keeps the list. Every open is a new step,
-// but a pick from the list or the tree after another pick from the same
-// one, which replaces it, so arrowing down a list leaves one step. The decisions are pure functions here, tested in
-// tests/browser.test.ts; BrowserView applies them.
+// step is a row of panes, each showing one card. A pane may feed another:
+// what is opened from it goes there. Which pane feeds which is kept, never
+// read off where they stand. The decisions are pure functions here, tested
+// in tests/browser.test.ts; BrowserView applies them.
 
 import type { LibraryChild } from "@/api";
 import { parseCardSource } from "@/cards/cardCall";
 import { cardType } from "@/cards/cardId";
-import { docOf, paneSource, treeNameOf } from "@/cards/library";
+import { docOf, paneSource } from "@/cards/library";
 import { routeOfLink, type NameRoute } from "@/router/names";
 
 /// A card in a tab: what it runs, the state it keeps, and what it last
 /// called itself, so a tab not shown has a name.
 export type Card = { id: string; source: string; state: string; title: string | null };
 
-/// One step of a tab's history. `pickedBy` is the list or the tree the
-/// step was picked from, by its card's id: picking again from it
-/// replaces the step.
-export type Step = { view: Card | null; list: Card | null; pickedBy: string | null };
+/// A place on screen for a card, which keeps its id and its size as the
+/// cards in it come and go.
+export type Pane = {
+  id: string;
+  card: Card;
+  /// The pane what is opened here goes to; null for this one.
+  feeds: string | null;
+  /// Whether the card is what the pane that feeds this one sent, rather
+  /// than something followed to from it since.
+  sent: boolean;
+  /// Its share of the row's width.
+  grow: number;
+};
+
+/// One step of a tab's history: the panes, left to right, never none.
+/// `pickedBy` is the pane or the tree the step was picked from: picking
+/// again from it replaces the step, so arrowing down a list leaves one.
+export type Step = { panes: Pane[]; pickedBy: string | null };
 
 export type Tab = {
   id: string;
   steps: Step[];
   at: number;
-  /// A card shown beside the view, opened with ⌥.
-  beside: Card | null;
-  listShown: boolean;
+  /// The pane in use: whose chain the sidebar replaces, and which names
+  /// the tab. One that is gone stands for the last.
+  focus: string;
 };
 
 export type Browser = {
@@ -36,45 +49,55 @@ export type Browser = {
   tree: Card;
   sidebarShown: boolean;
   sidebarWidth: number;
-  listWidth: number;
 };
 
-/// Where an open lands: this tab, a new tab behind or in front, or
-/// beside the view.
-export type How = "here" | "tab" | "front" | "beside";
+/// Where an open lands: where it would on a plain click, a new tab behind
+/// or in front, or a pane of its own beside the one it was asked from.
+/// `self` is the pane that asked, whatever it feeds.
+export type How = "here" | "tab" | "front" | "beside" | "self";
 
-/// Which part of a tab a card that asks for an open is in.
-export type From = "list" | "view" | "beside" | "tree" | "elsewhere";
+/// What asks for an open: a pane, the tree, or the chrome around them.
+export type From = { pane: string } | "tree" | "elsewhere";
 
 /// How many steps a tab keeps; Back goes no further.
 export const MAX_STEPS = 50;
 
 export const SIDEBAR_WIDTH = 280;
-export const LIST_WIDTH = 380;
 
-/// The cards that go in the list column: a list of things, each of which
-/// opens beside it — a place's contents, a search, a log and its lines.
-const LIST_CARDS = new Set(["nodeView", "searchView", "logView"]);
+/// How much wider than the list that feeds it a pane opened beside is.
+const FED_GROW = 1.8;
 
-export function isListSource(source: string): boolean {
-  return LIST_CARDS.has(cardType(source));
+/// The cards that are a collection: what is opened beside one is fed by
+/// it, so the next pick goes there too. Beside any other card it stands
+/// on its own.
+const COLLECTIONS = new Set([
+  "nodeView",
+  "searchView",
+  "logView",
+  "tableView",
+  "contactsView",
+  "annotationsView",
+  "sourcesView",
+  "placesView",
+]);
+
+export function isCollection(source: string): boolean {
+  return COLLECTIONS.has(cardType(source));
 }
 
 export function makeCard(id: string, source: string, state = ""): Card {
   return { id, source, state, title: null };
 }
 
-/// A tab whose one step shows `card` where it goes.
-export function makeTab(id: string, card: Card): Tab {
-  return { id, steps: [stepOf(card, null, null, null)], at: 0, beside: null, listShown: true };
+export function makePane(id: string, card: Card, grow = 1): Pane {
+  return { id, card, feeds: null, sent: false, grow };
 }
 
-/// A step showing `card` where it goes. A list opens with `lead` in the
-/// view, the document a place is, when it is one.
-function stepOf(card: Card, list: Card | null, pickedBy: string | null, lead: Card | null): Step {
-  return isListSource(card.source)
-    ? { view: lead, list: card, pickedBy }
-    : { view: card, list, pickedBy };
+/// A tab whose one step shows `card` alone. The pane takes the card's id,
+/// which is as unique.
+export function makeTab(id: string, card: Card): Tab {
+  const pane = makePane(card.id, card);
+  return { id, steps: [{ panes: [pane], pickedBy: null }], at: 0, focus: pane.id };
 }
 
 export function makeBrowser(tab: Tab, tree: Card): Browser {
@@ -84,7 +107,6 @@ export function makeBrowser(tab: Tab, tree: Card): Browser {
     tree,
     sidebarShown: true,
     sidebarWidth: SIDEBAR_WIDTH,
-    listWidth: LIST_WIDTH,
   };
 }
 
@@ -100,36 +122,66 @@ function withTab(b: Browser, id: string, f: (t: Tab) => Tab): Browser {
   return { ...b, tabs: b.tabs.map((t) => (t.id === id ? f(t) : t)) };
 }
 
-/// Which part of `tab` the card `cardId` is in.
-export function partOf(tab: Tab, cardId: string): From {
-  const s = step(tab);
-  if (s.list?.id === cardId) return "list";
-  if (s.view?.id === cardId) return "view";
-  if (tab.beside?.id === cardId) return "beside";
-  return "elsewhere";
+export function focused(tab: Tab): Pane {
+  const { panes } = step(tab);
+  return panes.find((p) => p.id === tab.focus) ?? panes[panes.length - 1];
 }
 
-/// The list or the tree an open from `from` is a pick from, by its card's
-/// id; null for an open that is no pick. A place or a search opened from
-/// the list is a step into it, not a pick.
-function pickerOf(b: Browser, now: Step, from: From, card: Card): string | null {
-  if (from === "tree") return b.tree.id;
-  if (from === "list" && !isListSource(card.source)) return now.list?.id ?? null;
-  return null;
+/// The pane of `tab` that shows `cardId` now.
+export function paneOf(tab: Tab, cardId: string): Pane | undefined {
+  return step(tab).panes.find((p) => p.card.id === cardId);
 }
 
-/// The tab whose current step or pane beside shows `cardId`.
+/// The tab that shows `cardId` now.
 export function tabOf(b: Browser, cardId: string): Tab | undefined {
-  return b.tabs.find((t) => partOf(t, cardId) !== "elsewhere");
+  return b.tabs.find((t) => paneOf(t, cardId));
 }
 
-function pushed(tab: Tab, next: Step): Tab {
-  const steps = [...tab.steps.slice(0, tab.at + 1), next].slice(-MAX_STEPS);
+/// The pane that feeds `id`.
+export function feederOf(panes: readonly Pane[], id: string): Pane | undefined {
+  return panes.find((p) => p.feeds === id);
+}
+
+/// `id`, the pane it feeds, the one that feeds, and so on.
+function fedFrom(panes: readonly Pane[], id: string): string[] {
+  const out: string[] = [];
+  let next: string | null = id;
+  while (next !== null && !out.includes(next)) {
+    out.push(next);
+    next = panes.find((p) => p.id === next)?.feeds ?? null;
+  }
+  return out;
+}
+
+/// The whole chain `id` is in, from the pane nothing feeds.
+function chainOf(panes: readonly Pane[], id: string): string[] {
+  let top = id;
+  for (let up = feederOf(panes, top); up && up.id !== id; up = feederOf(panes, top)) top = up.id;
+  return fedFrom(panes, top);
+}
+
+/// `card` in the pane `id`, and what that pane fed gone with what it
+/// showed before.
+function replaced(panes: readonly Pane[], id: string, card: Card, sent: boolean): Pane[] {
+  const gone = new Set(fedFrom(panes, id).slice(1));
+  return panes
+    .filter((p) => !gone.has(p.id))
+    .map((p) => (p.id === id ? { ...p, card, feeds: null, sent } : p));
+}
+
+function inserted(panes: readonly Pane[], after: string, pane: Pane): Pane[] {
+  const i = panes.findIndex((p) => p.id === after);
+  return [...panes.slice(0, i + 1), pane, ...panes.slice(i + 1)];
+}
+
+function pushed(tab: Tab, next: Step, own = false): Tab {
+  const now = step(tab);
+  const again = !own && next.pickedBy !== null && next.pickedBy === now.pickedBy;
+  const steps = [...tab.steps.slice(0, again ? tab.at : tab.at + 1), next].slice(-MAX_STEPS);
   return { ...tab, steps, at: steps.length - 1 };
 }
 
-/// `card` opened from the `from` part of `tabId`, as `how` asks; `lead`
-/// is what a list opens with in the view.
+/// `card` opened from `from` in `tabId`, as `how` asks.
 export function open(
   b: Browser,
   tabId: string,
@@ -137,38 +189,124 @@ export function open(
   card: Card,
   how: How,
   freshTabId: () => string,
-  lead: Card | null = null,
 ): Browser {
   const tab = b.tabs.find((t) => t.id === tabId) ?? activeTab(b);
   if (how === "tab" || how === "front") {
-    const fresh = { ...makeTab(freshTabId(), card), steps: [stepOf(card, null, null, lead)] };
+    const fresh = makeTab(freshTabId(), card);
     const i = b.tabs.indexOf(tab);
     const tabs = [...b.tabs.slice(0, i + 1), fresh, ...b.tabs.slice(i + 1)];
     return { ...b, tabs, active: how === "front" ? fresh.id : b.active };
   }
-  if (how === "beside" || from === "beside") {
-    return withTab(b, tab.id, (t) => ({ ...t, beside: card }));
+  return withTab(b, tab.id, (t) => opened(t, from, card, how));
+}
+
+function opened(tab: Tab, from: From, card: Card, how: "here" | "beside" | "self"): Tab {
+  const { panes } = step(tab);
+  const asker = typeof from === "object" ? panes.find((p) => p.id === from.pane) : undefined;
+  if (how === "beside") return openedBeside(tab, asker, card);
+  if (!asker) {
+    const [top, ...rest] = chainOf(panes, focused(tab).id);
+    const left = panes.filter((p) => !rest.includes(p.id));
+    const next = {
+      panes: replaced(left, top, card, false),
+      pickedBy: from === "tree" ? "tree" : null,
+    };
+    return { ...pushed(tab, next), focus: top };
   }
-  const now = step(tab);
-  const picker = pickerOf(b, now, from, card);
-  const next = stepOf(card, now.list, picker, lead);
-  return withTab(b, tab.id, (t) => {
-    if (picker === null || now.pickedBy !== picker) return { ...pushed(t, next), listShown: true };
-    const steps = [...t.steps.slice(0, t.at), next];
-    return { ...t, steps, at: steps.length - 1, listShown: true };
+  const to = how === "here" && asker.feeds !== null ? asker.feeds : asker.id;
+  const sent = to !== asker.id;
+  return pushed(tab, {
+    panes: replaced(panes, to, card, sent),
+    pickedBy: sent ? asker.id : null,
   });
 }
 
-/// Every step whose view is the card `viewId` with `list` beside it: the
-/// place the view's card lives, found once it was opened; null for none.
-export function setList(b: Browser, viewId: string, list: Card | null): Browser {
-  return {
-    ...b,
-    tabs: b.tabs.map((t) => ({
-      ...t,
-      steps: t.steps.map((s) => (s.view?.id === viewId ? { ...s, list } : s)),
-    })),
-  };
+/// `card`, another view of what the pane `id` shows, in its place. One that
+/// is a collection too goes on feeding what the last one fed.
+export function switchView(b: Browser, tabId: string, id: string, card: Card): Browser {
+  return withTab(b, tabId, (t) => {
+    const { panes } = step(t);
+    const was = panes.find((p) => p.id === id);
+    if (!was) return t;
+    const next = isCollection(card.source)
+      ? panes.map((p) => (p === was ? { ...p, card } : p))
+      : replaced(panes, id, card, was.sent);
+    return pushed(t, { panes: next, pickedBy: null });
+  });
+}
+
+/// A pane of its own for `card`: right after a collection, which feeds it
+/// from now on, and one it fed before stands alone; after the whole chain
+/// of any other asker; last when the chrome asks, and then in use.
+function openedBeside(tab: Tab, asker: Pane | undefined, card: Card): Tab {
+  const { panes } = step(tab);
+  if (!asker) {
+    const pane = makePane(card.id, card);
+    return { ...pushed(tab, { panes: [...panes, pane], pickedBy: null }), focus: pane.id };
+  }
+  if (!isCollection(asker.card.source)) {
+    const after = fedFrom(panes, asker.id).at(-1)!;
+    const pane = makePane(card.id, card, asker.grow);
+    return pushed(tab, { panes: inserted(panes, after, pane), pickedBy: null });
+  }
+  const pane = { ...makePane(card.id, card, asker.grow * FED_GROW), sent: true };
+  const fed = inserted(panes, asker.id, pane).map((p) =>
+    p.id === asker.id ? { ...p, feeds: pane.id } : p,
+  );
+  // The next pick replaces this step, as a pick after a pick does.
+  return pushed(tab, { panes: fed, pickedBy: asker.id }, true);
+}
+
+/// Without the pane `id`. What fed it and what it fed stay, on their own.
+/// The last pane is the tab's to close.
+export function closePane(b: Browser, tabId: string, id: string): Browser {
+  return withTab(b, tabId, (t) => {
+    const { panes } = step(t);
+    if (panes.length < 2) return t;
+    const left = panes
+      .filter((p) => p.id !== id)
+      .map((p) => (p.feeds === id ? { ...p, feeds: null } : p));
+    return pushed(t, { panes: left, pickedBy: null });
+  });
+}
+
+/// The pane `id` alone in the tab.
+export function expandPane(b: Browser, tabId: string, id: string): Browser {
+  return withTab(b, tabId, (t) => {
+    const pane = step(t).panes.find((p) => p.id === id);
+    if (!pane) return t;
+    const alone = { ...pane, feeds: null, sent: false, grow: 1 };
+    return { ...pushed(t, { panes: [alone], pickedBy: null }), focus: id };
+  });
+}
+
+/// Whether the pane `id` feeds the one after it, turned the other way. No
+/// step of its own: it moves nothing on screen.
+export function toggleFeed(b: Browser, tabId: string, id: string): Browser {
+  return withPanes(b, tabId, (panes) => {
+    const next = panes[panes.findIndex((p) => p.id === id) + 1];
+    return panes.map((p) =>
+      p.id === id && next ? { ...p, feeds: p.feeds === next.id ? null : next.id } : p,
+    );
+  });
+}
+
+/// The share each of two panes side by side has of the row.
+export function resizePanes(b: Browser, tabId: string, grow: ReadonlyMap<string, number>): Browser {
+  return withPanes(b, tabId, (panes) =>
+    panes.map((p) => ({ ...p, grow: grow.get(p.id) ?? p.grow })),
+  );
+}
+
+function withPanes(b: Browser, tabId: string, f: (panes: Pane[]) => Pane[]): Browser {
+  return withTab(b, tabId, (t) => ({
+    ...t,
+    steps: t.steps.map((s, i) => (i === t.at ? { ...s, panes: f(s.panes) } : s)),
+  }));
+}
+
+export function focusPane(b: Browser, tabId: string, id: string): Browser {
+  return withTab(b, tabId, (t) => (t.focus === id ? t : { ...t, focus: id }));
 }
 
 export function go(b: Browser, tabId: string, delta: -1 | 1): Browser {
@@ -202,25 +340,18 @@ export function reopenTab(b: Browser, tab: Tab, index: number): Browser {
   return { ...b, tabs: [...b.tabs.slice(0, i), tab, ...b.tabs.slice(i)], active: tab.id };
 }
 
-export function closeBeside(b: Browser, tabId: string): Browser {
-  return withTab(b, tabId, (t) => ({ ...t, beside: null }));
-}
-
-export function setListShown(b: Browser, tabId: string, shown: boolean): Browser {
-  return withTab(b, tabId, (t) => ({ ...t, listShown: shown }));
-}
-
-/// Every card of `b` called `cardId`, changed by `f`. A list kept across
+/// Every card of `b` called `cardId`, changed by `f`. A card kept across
 /// steps is one card in each of them.
 export function updateCard(b: Browser, cardId: string, f: (c: Card) => Card): Browser {
-  const on = (c: Card | null) => (c && c.id === cardId ? f(c) : c);
   return {
     ...b,
     tree: b.tree.id === cardId ? f(b.tree) : b.tree,
     tabs: b.tabs.map((t) => ({
       ...t,
-      beside: on(t.beside),
-      steps: t.steps.map((s) => ({ ...s, view: on(s.view), list: on(s.list) })),
+      steps: t.steps.map((s) => ({
+        ...s,
+        panes: s.panes.map((p) => (p.card.id === cardId ? { ...p, card: f(p.card) } : p)),
+      })),
     })),
   };
 }
@@ -228,20 +359,17 @@ export function updateCard(b: Browser, cardId: string, f: (c: Card) => Card): Br
 /// Every card `b` holds, in any step of any tab, by id.
 export function cardsOf(b: Browser): Map<string, Card> {
   const out = new Map<string, Card>([[b.tree.id, b.tree]]);
-  for (const t of b.tabs) {
-    if (t.beside) out.set(t.beside.id, t.beside);
-    for (const s of t.steps) {
-      if (s.view) out.set(s.view.id, s.view);
-      if (s.list) out.set(s.list.id, s.list);
-    }
-  }
+  for (const t of b.tabs)
+    for (const s of t.steps) for (const p of s.panes) out.set(p.card.id, p.card);
   return out;
 }
 
-/// The card a tab is named for: its view's, else its list's.
+/// The card a tab is named for: what the chain in use comes to, so a list
+/// names its tab only while nothing is open from it.
 export function shownCard(tab: Tab): Card {
-  const s = step(tab);
-  return (s.view ?? s.list) as Card;
+  const { panes } = step(tab);
+  const last = fedFrom(panes, focused(tab).id).at(-1);
+  return (panes.find((p) => p.id === last) ?? focused(tab)).card;
 }
 
 function isCard(v: unknown): v is Card {
@@ -255,12 +383,26 @@ function isCard(v: unknown): v is Card {
   );
 }
 
+function isPane(v: unknown): v is Pane {
+  const p = v as Pane;
+  return (
+    !!p &&
+    typeof p.id === "string" &&
+    isCard(p.card) &&
+    (p.feeds === null || typeof p.feeds === "string") &&
+    typeof p.sent === "boolean" &&
+    typeof p.grow === "number" &&
+    p.grow > 0
+  );
+}
+
 function isStep(v: unknown): v is Step {
   const s = v as Step;
   return (
     !!s &&
-    (s.view === null || isCard(s.view)) &&
-    (s.list === null || isCard(s.list)) &&
+    Array.isArray(s.panes) &&
+    s.panes.length > 0 &&
+    s.panes.every(isPane) &&
     (s.pickedBy === null || typeof s.pickedBy === "string")
   );
 }
@@ -276,9 +418,32 @@ function isTab(v: unknown): v is Tab {
     Number.isInteger(t.at) &&
     t.at >= 0 &&
     t.at < t.steps.length &&
-    (t.beside === null || isCard(t.beside)) &&
-    typeof t.listShown === "boolean"
+    typeof t.focus === "string"
   );
+}
+
+/// A tab kept before tabs had panes, its list column feeding its view and
+/// the card beside them on its own; anything else as it is.
+function withPanesOf(v: unknown): unknown {
+  const t = v as { steps?: unknown; beside?: unknown; listShown?: unknown };
+  if (!t || !Array.isArray(t.steps) || !("listShown" in t)) return v;
+  const beside = isCard(t.beside) ? [makePane(t.beside.id, t.beside)] : [];
+  const steps = t.steps.flatMap((s: { view?: unknown; list?: unknown }) => {
+    const view = isCard(s?.view) ? makePane(s.view.id, s.view, FED_GROW) : null;
+    const list = isCard(s?.list) && (t.listShown || !view) ? makePane(s.list.id, s.list) : null;
+    if (list && view) {
+      const fed = [
+        { ...list, feeds: view.id },
+        { ...view, sent: true },
+      ];
+      return [{ panes: [...fed, ...beside], pickedBy: null }];
+    }
+    const only = view ?? list;
+    return only ? [{ panes: [{ ...only, grow: 1 }, ...beside], pickedBy: null }] : [];
+  });
+  const { beside: _b, listShown: _l, ...rest } = t;
+  const focus = steps.at(-1)?.panes[0].id ?? "";
+  return { ...rest, steps, focus };
 }
 
 /// What a kept browser reads back as: its tabs in this shape, and how many
@@ -291,24 +456,23 @@ export type Kept = { browser: Browser | null; dropped: number };
 export function parseBrowser(v: unknown, tree: Card): Kept {
   const b = v as Browser;
   if (!b || !Array.isArray(b.tabs)) return { browser: null, dropped: 0 };
-  const tabs = b.tabs.filter(isTab);
+  const tabs = (b.tabs as unknown[]).map(withPanesOf).filter(isTab);
   const dropped = b.tabs.length - tabs.length;
   if (tabs.length === 0) return { browser: null, dropped };
-  const width = (w: unknown, d: number) => (typeof w === "number" && w > 0 ? w : d);
   const browser = {
     tabs,
     active: tabs.some((t) => t.id === b.active) ? b.active : tabs[0].id,
     tree: isCard(b.tree) ? b.tree : tree,
     sidebarShown: b.sidebarShown !== false,
-    sidebarWidth: width(b.sidebarWidth, SIDEBAR_WIDTH),
-    listWidth: width(b.listWidth, LIST_WIDTH),
+    sidebarWidth:
+      typeof b.sidebarWidth === "number" && b.sidebarWidth > 0 ? b.sidebarWidth : SIDEBAR_WIDTH,
   };
   return { browser, dropped };
 }
 
 // ---- where a card lives ----
 
-/// A node of the Library on the way down to what a tab shows, with the
+/// A node of the Library on the way down to what a pane shows, with the
 /// group or step of the config it is, and the node as the tree read it,
 /// which its chip is drawn from.
 export type Crumb = {
@@ -319,13 +483,6 @@ export type Crumb = {
   child?: LibraryChild;
 };
 
-/// The document a heading's crumb opens, at it; nothing for a crumb that
-/// is a document itself, which shows what is under it.
-function headingOf(c: Crumb): ReturnType<typeof docOf> {
-  const at = docOf(c.name, c.child?.doc);
-  return at.section === undefined ? {} : at;
-}
-
 /// What the pane shows for a crumb.
 export function crumbPane(c: Crumb): string | null {
   return paneSource({
@@ -333,37 +490,24 @@ export function crumbPane(c: Crumb): string | null {
     name: c.label,
     ...(c.group !== undefined ? { group: c.group } : {}),
     ...(c.step !== undefined ? { step: c.step } : {}),
-    ...headingOf(c),
+    source: c.child?.source,
+    hasChildren: c.child?.has_children,
+    ...docOf(c.name, c.child?.doc),
   });
 }
 
-/// The list column's card for the place the tree says a card lives in:
-/// what picking the place in the tree shows, when that is a list.
-export function listOfPlace(place: Crumb | null): string | null {
-  const source = place ? crumbPane(place) : null;
-  return source && isListSource(source) ? source : null;
-}
-
-/// What a step's list becomes once the tree says where its view lives:
-/// `place`, the list of that place or null for none, unless the list it
-/// has already shows that place, when it stays (undefined).
-export function listOnceFound(list: Card | null, place: string | null): string | null | undefined {
-  if (list && place && treeNameOf(list.source) === treeNameOf(place)) return undefined;
-  return place;
-}
-
-/// The breadcrumbs over what a tab shows: the nodes down to it, the last
+/// The breadcrumbs over what a pane shows: the nodes down to it, the last
 /// marked `here`; and after them its title when the tree does not list
 /// the card itself (a document, a search).
 export function trailOf(
   crumbs: readonly Crumb[],
-  shown: { source: string; title: string } | null,
+  shown: { name: string | null; title: string },
 ): (Crumb & { here: boolean })[] {
   const out = crumbs.map((c) => ({ ...c, here: false }));
   const last = out.at(-1);
-  if (shown && (!last || last.name !== treeNameOf(shown.source))) {
+  if (!last || last.name !== shown.name) {
     out.push({ name: "", label: shown.title, here: true });
-  } else if (last) {
+  } else {
     last.here = true;
   }
   return out;

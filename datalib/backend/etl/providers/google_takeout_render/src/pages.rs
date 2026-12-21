@@ -51,7 +51,11 @@ pub fn my_maps(source_id: &str, rows: &[FileRow]) -> Vec<NormalizedChat> {
             let name = str_of(map, "name").unwrap_or("My Maps map").to_string();
             let mut items = Vec::new();
             if let Some(d) = str_of(map, "description") {
-                items.push(feeds::description_item(source_id, &chat_id, feeds::html(d)));
+                let mut problems = Vec::new();
+                let text = feeds::html(d, &mut problems);
+                let mut item = feeds::description_item(source_id, &chat_id, text);
+                item.problems.extend(problems);
+                items.push(item);
             }
             for (i, r) in rows.iter().enumerate() {
                 inputs.read(MyMapsPlacemarkRow::TABLE, &r.row.id);
@@ -82,7 +86,7 @@ fn placemark_item(source_id: &str, row: &Row) -> NormalizedChatItem {
         parts.push(Block::Para(vec![strong(name)]));
     }
     if let Some(d) = str_of(pm, "description") {
-        parts.extend(feeds::html(d));
+        parts.extend(feeds::html(d, &mut problems));
     }
     let (kind_label, drawn) = geometry(pm, &mut problems);
     let place = match drawn {

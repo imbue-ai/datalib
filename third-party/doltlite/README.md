@@ -188,6 +188,7 @@ What the recent pins were taken for, newest first:
 
 | version | what it brought us |
 |---|---|
+| 0.51.19 | writes about 15% faster: a bulk load, 40 one-commit runs that each touch 1% of 200k rows, and an FTS5 build each took 14–18% less time than on 0.51.16, reads and `dolt_gc` the same (3 runs each, CLIs at `-O2`). An FTS5 query on a store another process commits to no longer reads half of a newer commit and fails `fts5: corruption found` (dolthub/doltlite#6494); our pinned readers were not exposed. `dolt_merge('--squash', b)` no longer commits, as in git; `draft.rs` passes `--no-commit` and is unchanged |
 | 0.51.16 | a read-only open replays the store without holding its read lock (dolthub/doltlite#5257), so a writer's commit does not wait for a reader to finish opening a large store. Its PyPI wheel's `import doltlite` raises `DoltliteLoadError` where it did not take over the `sqlite3` module |
 | 0.51.13 | the amalgamation compiles BLAKE3's SIMD kernels itself (dolthub/doltlite#4956) |
 | 0.51.12 | a plain SQLite file in WAL mode is checkpointed by itself (dolthub/doltlite#4402), and a writer waiting on one gets in between another process's transactions |

@@ -115,29 +115,32 @@ PNG and a GIF), rather than by `embedding_facts`.
 
 - **An image needs the projector beside the model.** `open_images` reads
   `mmproj-embeddinggemma-2-Q8_0.gguf` (`datalib_runtime::models::
-  IMAGE_PROJECTOR`, 555 MB) onto the embedder's device; `embed_image`
-  then takes an image's encoded bytes. A text embed never loads it.
+  IMAGE_PROJECTOR`, 555 MB) onto the embedder's device. A text embed never
+  loads it.
+- **The model is handed pixels and nothing else** (`embed_picture`). A
+  `ModelPicture` (`src/picture.rs`) is a picture's pixels decoded, turned
+  as it is shown and scaled, made without loading a model. Its vector
+  depends on them alone, so it is kept under their BLAKE3
+  (`ModelPicture::hash`): two files that decode to the same pixels are one
+  picture, and one sent to another machine as a lossless WebP gives the
+  vector it gives here.
 - **JPEG, PNG, GIF and BMP are decoded by llama.cpp's bundled
   stb_image; WebP, and on a mac HEIC and AVIF, by
-  `datalib_image_decode`** (`DECODES` names them), whose pixels go to
-  the shim's `dl_embedder_embed_rgb`. A WebP gives the vector of its
-  pixels as a BMP, to the bit. Anything else, HEIC and AVIF on Linux
-  among it, comes back as `Image::NotDecoded`, with nothing run to try
-  (llama.cpp would hand WebP to ffmpeg, which this build leaves out).
-  ImageIO turns a HEIC or an AVIF as it is shown, so its orientation is
-  not applied again.
+  `datalib_image_decode`** (`DECODES` names them). Anything else, HEIC and
+  AVIF on Linux among it, is refused with why. ImageIO turns a HEIC or an
+  AVIF as it is shown, so its orientation is not applied again.
 - **Every image is scaled, up or down, to fill 280 tokens**
   (`datalib_runtime::models::IMAGE_TOKENS`, the reference processor's
-  `max_soft_tokens`, which a caller passes to `open_images`), its
-  sides kept in proportion and cut to multiples of 48 pixels: 480×300
-  becomes 273 image tokens, 200×120 becomes 252. With the four that
-  frame it (BOS, the image's begin and end, EOS) the input is the
-  reference's to the token. Upstream llama.cpp sizes it otherwise;
-  `third-party/llama_cpp/README.md` has the patch.
-- **An image is embedded as it is shown**: `embed_image` takes EXIF's
+  `max_soft_tokens`), its sides kept in proportion and cut to multiples of
+  48 pixels: 480×300 becomes 273 image tokens, 200×120 becomes 252. With
+  the four that frame it (BOS, the image's begin and end, EOS) the input is
+  the reference's to the token. The scaling is a function of its own
+  (`third-party/llama_cpp/README.md` has the patch) and is done once: more
+  than a quarter of the sizes it gives would be scaled again by the same
+  rule.
+- **An image is embedded as it is shown**: `ModelPicture::of` takes EXIF's
   orientation, 1 to 8, and turns the decoded pixels so (`turn_rgb`),
-  since the decoder reads no EXIF. The same picture stored on its side
-  and shown upright gives the vector of its upright pixels, to the bit.
+  since the decoder reads no EXIF.
 - **The image and its framing are one call**, as a text's tokens are:
   the model attends both ways, so the framing pooled apart from the
   image would give another vector.

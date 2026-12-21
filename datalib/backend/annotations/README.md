@@ -52,10 +52,33 @@ are two:
   contacts card's *Not in contacts* hides the senders filed out.
 - `muted`: a problem filed in counts toward nothing (§"Muting a
   problem"). It is first called *Muted problems*.
+- `bookmarks`: what a person keeps to come back to (§"Bookmarks"). It is
+  first called *Bookmarks*.
 
-The first open also makes the label *Bookmarks*, an ordinary label a person may rename
-or remove; the `once` table records that it was made, so it is never
-made again.
+## Bookmarks
+
+A bookmark is a filing under the label with the role `bookmarks`, or
+under a label a person made inside it. The app's ☆ in a pane's header
+files what the pane shows there and ★ takes the filing away
+(`datalib/ui/src/views/bookmarks.ts`); anything a filing may be about
+may be bookmarked.
+
+Releases up to 0.63 kept bookmarks apart, as folders and links in
+`datalib_curated/datalib_home/home.doltlite_db`
+([`home/README.md`](../home/README.md)), and made *Bookmarks* as an
+ordinary label. Two things bring such a library forward:
+
+1. Rung 4 of the ladder gives the top-level label called *Bookmarks*
+   the role, if the store recorded making it. Where a person removed or
+   renamed it, the open makes a new one, as for any role.
+2. The first open copies the old store, once (`bookmarks.rs`, and the
+   `once` table records it): a folder becomes a label inside *Bookmarks*
+   with the folder's uuid, so a pin or a filing naming the folder names
+   the label; a link becomes a filing of what it named under its
+   folder's label, with the link's name as `shown_as`. Two folders in
+   one place whose names differ only by case get a number, and a name
+   longer than a label's is cut. The old file is left where it is and
+   never read again.
 
 ## Muting a problem
 

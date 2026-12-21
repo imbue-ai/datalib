@@ -6,6 +6,7 @@ pub mod blobs;
 pub mod branches;
 pub mod changed;
 pub mod findings;
+pub mod html;
 pub mod kinds;
 pub mod marks;
 pub mod mrkdwn;

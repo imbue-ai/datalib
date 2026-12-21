@@ -1,36 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
   activeTab,
-  cardsOf,
-  closeTab,
+  closePane,
+  crumbPane,
+  expandPane,
   go,
   makeBrowser,
-  crumbPane,
   makeCard,
   makeTab,
   open,
-  listOfPlace,
-  listOnceFound,
   parseBrowser,
   readAddress,
-  trailOf,
-  partOf,
-  reopenTab,
-  setList,
   shownCard,
   step,
-  updateCard,
-  MAX_STEPS,
+  switchView,
+  toggleFeed,
+  trailOf,
   type Browser,
+  type How,
 } from "@/views/browser";
-import { parseCardSource } from "@/cards/cardCall";
-import { documentSource, nodeSource } from "@/cards/cardSources";
+import { documentSource } from "@/cards/cardSources";
 
 const PLACE = 'nodeView({"node":"datalib:node/bridge"})';
 const SEARCH = 'searchView({"q":"warbird"})';
 const DOC_A = 'documentView("a")';
 const DOC_B = 'documentView("b")';
-const PERSON = 'personView("contact:picard")';
+const DOC_C = 'documentView("c")';
 
 let n = 0;
 const fresh = () => `id${++n}`;
@@ -40,166 +35,91 @@ function start(source: string): Browser {
   return makeBrowser(makeTab("t1", card(source)), card("libraryTreeView()"));
 }
 
-function tab(b: Browser) {
-  return activeTab(b);
+const panesOf = (b: Browser) => step(activeTab(b)).panes;
+const shows = (b: Browser) => panesOf(b).map((p) => p.card.source);
+
+/// `source` opened from the pane at `at`, or from the tree.
+function pick(b: Browser, at: number | "tree", source: string, how: How = "here"): Browser {
+  const from = at === "tree" ? at : { pane: panesOf(b)[at].id };
+  return open(b, "t1", from, card(source), how, fresh);
 }
 
 describe("where an open lands", () => {
-  it("puts a place or a search in the list column, with nothing in the view yet", () => {
-    const b = start(PLACE);
-    expect(step(tab(b)).list?.source).toBe(PLACE);
-    expect(step(tab(b)).view).toBeNull();
+  it("takes the place of the pane it was asked from, when that feeds none", () => {
+    const b = pick(start(PLACE), 0, DOC_A);
+    expect(shows(b)).toEqual([DOC_A]);
+    expect(shows(go(b, "t1", -1))).toEqual([PLACE]);
   });
 
-  /// A line picked in a log opened in the view and took the log's place, so
-  /// the log was gone while its line was read.
-  it("puts a log in the list column, so a line picked in it opens beside it", () => {
-    let b = start("logView()");
-    b = open(b, "t1", "list", card('logLineView({"id":1})'), "here", fresh);
-    expect(step(tab(b)).list?.source).toBe("logView()");
-    expect(step(tab(b)).view?.source).toBe('logLineView({"id":1})');
+  it("goes to the pane a list feeds once one was opened beside it", () => {
+    let b = pick(start(PLACE), 0, DOC_A, "beside");
+    expect(shows(b)).toEqual([PLACE, DOC_A]);
+    b = pick(b, 0, DOC_B);
+    expect(shows(b)).toEqual([PLACE, DOC_B]);
+    expect(activeTab(b).steps).toHaveLength(2);
+    expect(shownCard(activeTab(b)).source).toBe(DOC_B);
   });
 
-  it("keeps the list when a row of it is picked, and the first pick is a step of history", () => {
-    let b = start(PLACE);
-    const list = step(tab(b)).list!;
-    b = open(b, "t1", "list", card(DOC_A), "here", fresh);
-    expect(tab(b).steps).toHaveLength(2);
-    expect(step(tab(b)).list?.id).toBe(list.id);
-    expect(step(tab(b)).view?.source).toBe(DOC_A);
+  it("links nothing beside a document, and leaves the others where they are", () => {
+    let b = pick(start(DOC_A), 0, DOC_B, "beside");
+    b = pick(b, 0, DOC_C);
+    expect(shows(b)).toEqual([DOC_C, DOC_B]);
   });
 
-  it("replaces the step on a second pick from the same list, so Back leaves the list", () => {
-    let b = start(PLACE);
-    b = open(b, "t1", "list", card(DOC_A), "here", fresh);
-    b = open(b, "t1", "list", card(DOC_B), "here", fresh);
-    expect(tab(b).steps).toHaveLength(2);
-    expect(step(tab(b)).view?.source).toBe(DOC_B);
-    b = go(b, "t1", -1);
-    expect(step(tab(b)).view).toBeNull();
+  it("closes what a pane fed when the pane itself shows something else", () => {
+    let b = pick(start(PLACE), 0, SEARCH, "beside");
+    b = pick(b, 1, DOC_A, "beside");
+    expect(shows(b)).toEqual([PLACE, SEARCH, DOC_A]);
+    expect(shows(pick(b, 0, SEARCH))).toEqual([PLACE, SEARCH]);
+    expect(shows(pick(b, 0, SEARCH, "self"))).toEqual([SEARCH]);
   });
 
-  it("makes a step of a link followed from the view, keeping the list until a better one is found", () => {
-    let b = start(PLACE);
-    b = open(b, "t1", "list", card(DOC_A), "here", fresh);
-    const list = step(tab(b)).list!;
-    b = open(b, "t1", "view", card(PERSON), "here", fresh);
-    expect(tab(b).steps).toHaveLength(3);
-    expect(step(tab(b)).pickedBy).toBeNull();
-    expect(step(tab(b)).list?.id).toBe(list.id);
-    const contacts = card('nodeView({"node":"datalib:applet/datalib_contacts"})');
-    b = setList(b, step(tab(b)).view!.id, contacts);
-    expect(step(tab(b)).list?.id).toBe(contacts.id);
-    b = go(b, "t1", -1);
-    expect(step(tab(b)).list?.id).toBe(list.id);
-  });
-
-  it("opens a place that is a document with the document in the view", () => {
-    let b = start(DOC_A);
-    const lead = card(DOC_B);
-    b = open(b, "t1", "tree", card(PLACE), "here", fresh, lead);
-    expect(step(tab(b)).list?.source).toBe(PLACE);
-    expect(step(tab(b)).view?.id).toBe(lead.id);
-  });
-
-  it("starts a new list when a search is opened from the view", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "view", card(SEARCH), "here", fresh);
-    expect(step(tab(b)).list?.source).toBe(SEARCH);
-    expect(step(tab(b)).view).toBeNull();
-  });
-
-  it("replaces a pick from the tree with the next pick from the tree, as arrowing down it does", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "tree", card(PLACE), "here", fresh);
-    b = open(b, "t1", "tree", card(SEARCH), "here", fresh);
-    expect(tab(b).steps.map((s) => s.list?.source ?? null)).toEqual([null, SEARCH]);
-    b = open(b, "t1", "list", card(DOC_B), "here", fresh);
-    b = open(b, "t1", "tree", card(PLACE), "here", fresh);
-    expect(tab(b).steps).toHaveLength(4);
-  });
-
-  it("steps into a place opened from the list, after a pick from it", () => {
-    let b = start(PLACE);
-    b = open(b, "t1", "list", card(DOC_A), "here", fresh);
-    b = open(b, "t1", "list", card('nodeView({"node":"datalib:node/deck"})'), "here", fresh);
-    expect(tab(b).steps).toHaveLength(3);
-    expect(step(tab(b)).view).toBeNull();
-  });
-
-  it("drops what was ahead of the step it opens from", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "view", card(DOC_B), "here", fresh);
-    b = go(b, "t1", -1);
-    b = open(b, "t1", "view", card(PERSON), "here", fresh);
-    expect(tab(b).steps.map((s) => s.view?.source)).toEqual([DOC_A, PERSON]);
-  });
-
-  it("keeps no more than MAX_STEPS steps", () => {
-    let b = start(DOC_A);
-    for (let i = 0; i < MAX_STEPS + 5; i++) b = open(b, "t1", "view", card(DOC_B), "here", fresh);
-    expect(tab(b).steps).toHaveLength(MAX_STEPS);
-    expect(tab(b).at).toBe(MAX_STEPS - 1);
-  });
-
-  it("opens a tab after this one, shown only when asked to come to the front", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "view", card(DOC_B), "tab", () => "t2");
-    expect(b.tabs.map((t) => t.id)).toEqual(["t1", "t2"]);
-    expect(b.active).toBe("t1");
-    b = open(b, "t1", "view", card(PERSON), "front", () => "t3");
-    expect(b.tabs.map((t) => t.id)).toEqual(["t1", "t3", "t2"]);
-    expect(b.active).toBe("t3");
-  });
-
-  it("puts a card beside the view, and what that card opens stays beside", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "view", card(DOC_B), "beside", fresh);
-    const beside = tab(b).beside!;
-    expect(beside.source).toBe(DOC_B);
-    expect(partOf(tab(b), beside.id)).toBe("beside");
-    b = open(b, "t1", "beside", card(PERSON), "here", fresh);
-    expect(tab(b).beside?.source).toBe(PERSON);
-    expect(tab(b).steps).toHaveLength(1);
+  it("replaces the whole chain in use from the tree, and nothing beside it", () => {
+    let b = pick(start(PLACE), 0, DOC_A, "beside");
+    b = pick(b, 1, DOC_B, "beside");
+    expect(shows(pick(b, "tree", SEARCH))).toEqual([SEARCH, DOC_B]);
   });
 });
 
-describe("tabs", () => {
-  it("closes to the next tab, and a closed last tab leaves a fresh one", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "view", card(DOC_B), "front", () => "t2");
-    b = closeTab(b, "t2", () => makeTab("t9", card(DOC_A)));
-    expect(b.active).toBe("t1");
-    b = closeTab(b, "t1", () => makeTab("t9", card(DOC_A)));
-    expect(b.tabs.map((t) => t.id)).toEqual(["t9"]);
+describe("another view of what a pane shows", () => {
+  const TABLE = 'nodeView({"node":"datalib:node/bridge","view":"table"})';
+  const SYNC = 'sourceView({"group":"slack"})';
+  const viewed = (b: Browser, source: string) =>
+    switchView(b, "t1", panesOf(b)[0].id, card(source));
+
+  it("keeps the pane a list feeds when the other view lists the same things", () => {
+    const b = viewed(pick(start(PLACE), 0, DOC_A, "beside"), TABLE);
+    expect(shows(b)).toEqual([TABLE, DOC_A]);
+    expect(shows(pick(b, 0, DOC_B))).toEqual([TABLE, DOC_B]);
   });
 
-  it("reopens a closed tab where it was", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "view", card(DOC_B), "front", () => "t2");
-    const closed = tab(b);
-    b = closeTab(b, "t2", () => makeTab("t9", card(DOC_A)));
-    b = reopenTab(b, closed, 1);
-    expect(b.tabs.map((t) => t.id)).toEqual(["t1", "t2"]);
-    expect(b.active).toBe("t2");
-  });
-
-  it("is named for its view, else its list", () => {
-    let b = start(PLACE);
-    expect(shownCard(tab(b)).source).toBe(PLACE);
-    b = open(b, "t1", "list", card(DOC_A), "here", fresh);
-    expect(shownCard(tab(b)).source).toBe(DOC_A);
+  it("closes what the pane fed when the other view is no list, and Back restores it", () => {
+    const b = viewed(pick(start(PLACE), 0, DOC_A, "beside"), SYNC);
+    expect(shows(b)).toEqual([SYNC]);
+    expect(shows(go(b, "t1", -1))).toEqual([PLACE, DOC_A]);
   });
 });
 
-describe("cards", () => {
-  it("changes a list kept across steps in every step", () => {
-    let b = start(PLACE);
-    const list = step(tab(b)).list!;
-    b = open(b, "t1", "list", card(DOC_A), "here", fresh);
-    b = updateCard(b, list.id, (c) => ({ ...c, state: "q=warp" }));
-    expect(tab(b).steps.map((s) => s.list?.state)).toEqual(["q=warp", "q=warp"]);
-    expect(cardsOf(b).get(list.id)?.state).toBe("q=warp");
+describe("closing and linking", () => {
+  it("closes one pane, unlinks what fed it, and comes back with Back", () => {
+    const b = pick(start(PLACE), 0, DOC_A, "beside");
+    const closed = closePane(b, "t1", panesOf(b)[1].id);
+    expect(shows(closed)).toEqual([PLACE]);
+    expect(panesOf(closed)[0].feeds).toBeNull();
+    expect(shows(go(closed, "t1", -1))).toEqual([PLACE, DOC_A]);
+    expect(closePane(closed, "t1", panesOf(closed)[0].id)).toEqual(closed);
+  });
+
+  it("opens in the list's own pane once unlinked", () => {
+    const b = pick(start(PLACE), 0, DOC_A, "beside");
+    const off = toggleFeed(b, "t1", panesOf(b)[0].id);
+    expect(shows(pick(off, 0, DOC_B))).toEqual([DOC_B, DOC_A]);
+    expect(panesOf(toggleFeed(off, "t1", panesOf(off)[0].id))[0].feeds).toBe(panesOf(b)[1].id);
+  });
+
+  it("shows one pane alone", () => {
+    const b = pick(start(PLACE), 0, DOC_A, "beside");
+    expect(shows(expandPane(b, "t1", panesOf(b)[1].id))).toEqual([DOC_A]);
   });
 });
 
@@ -207,33 +127,30 @@ describe("parseBrowser", () => {
   const tree = card("libraryTreeView()");
 
   it("reads back what it kept", () => {
-    let b = start(PLACE);
-    b = open(b, "t1", "list", card(DOC_A), "here", fresh);
+    const b = pick(start(PLACE), 0, DOC_A, "beside");
     expect(parseBrowser(JSON.parse(JSON.stringify(b)), tree)).toEqual({ browser: b, dropped: 0 });
   });
 
-  it("refuses another shape, such as the retired containers layout", () => {
-    expect(parseBrowser({ kind: "box", layout: "tabs", children: [] }, tree).browser).toBeNull();
-    expect(parseBrowser(null, tree)).toEqual({ browser: null, dropped: 0 });
+  it("gives a tab kept with a list column its panes", () => {
+    const [list, view, beside] = [card(PLACE), card(DOC_A), card(DOC_B)];
+    const old = {
+      id: "t1",
+      steps: [{ view, list, pickedBy: null }],
+      at: 0,
+      beside,
+      listShown: true,
+    };
+    const { browser, dropped } = parseBrowser({ tabs: [old], active: "t1", tree }, tree);
+    expect(dropped).toBe(0);
+    expect(shows(browser!)).toEqual([PLACE, DOC_A, DOC_B]);
+    expect(panesOf(browser!)[0].feeds).toBe(view.id);
   });
 
-  /** One tab in another shape cost every tab, and said nothing. */
   it("drops only a tab in another shape, and counts it", () => {
-    let b = start(DOC_A);
-    b = open(b, "t1", "elsewhere", card(SEARCH), "tab", () => "t2");
+    const b = open(start(DOC_A), "t1", "elsewhere", card(SEARCH), "tab", () => "t2");
     const kept = parseBrowser({ ...b, tabs: [{ ...b.tabs[0], at: 3 }, b.tabs[1]] }, tree);
     expect(kept.dropped).toBe(1);
-    expect(kept.browser?.tabs.map((t) => t.id)).toEqual(["t2"]);
     expect(kept.browser?.active).toBe("t2");
-    expect(parseBrowser({ ...b, tabs: [{ ...b.tabs[0], at: 3 }] }, tree)).toEqual({
-      browser: null,
-      dropped: 1,
-    });
-  });
-
-  it("keeps the tabs when the tree's card is in another shape", () => {
-    const b = start(DOC_A);
-    expect(parseBrowser({ ...b, tree: { id: 1 } }, tree).browser?.tree).toBe(tree);
   });
 });
 
@@ -241,16 +158,7 @@ describe("where a card lives", () => {
   const BRIDGE = "datalib:node/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10";
   const place = { name: BRIDGE, label: "bridge" };
 
-  it("lists the place the tree says a card lives in", () => {
-    expect(parseCardSource(listOfPlace(place)!)).toMatchObject({
-      name: "nodeView",
-      args: [{ node: BRIDGE, name: "bridge" }],
-    });
-    expect(listOfPlace(null)).toBeNull();
-    expect(listOfPlace({ name: "datalib:area/manage", label: "Manage" })).toBeNull();
-  });
-
-  it("opens a heading's crumb as its document, and a document's as what is under it", () => {
+  it("opens a heading's crumb and a document's as the page", () => {
     const doc = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b11";
     const at = (id: string) => {
       const name = `datalib:node/${id}`;
@@ -262,14 +170,7 @@ describe("where a card lives", () => {
     };
     const heading = BRIDGE.slice("datalib:node/".length);
     expect(at(heading)).toBe(documentSource(doc, heading));
-    expect(parseCardSource(at(doc)!).name).toBe("nodeView");
-  });
-
-  it("keeps a list that already shows the place", () => {
-    const list = listOfPlace(place)!;
-    expect(listOnceFound(card(list), list)).toBeUndefined();
-    expect(listOnceFound(card(SEARCH), list)).toBe(list);
-    expect(listOnceFound(card(list), null)).toBeNull();
+    expect(at(doc)).toBe(documentSource(doc));
   });
 
   it("ends the crumbs at what is shown, or its title where the tree lists none", () => {
@@ -281,11 +182,11 @@ describe("where a card lives", () => {
       },
       place,
     ];
-    expect(trailOf(crumbs, { source: nodeSource({ node: BRIDGE }), title: "bridge" })).toEqual([
+    expect(trailOf(crumbs, { name: BRIDGE, title: "bridge" })).toEqual([
       { ...crumbs[0], here: false },
       { ...place, here: true },
     ]);
-    expect(trailOf(crumbs, { source: DOC_A, title: "Shields up" }).at(-1)).toEqual({
+    expect(trailOf(crumbs, { name: null, title: "Shields up" }).at(-1)).toEqual({
       name: "",
       label: "Shields up",
       here: true,

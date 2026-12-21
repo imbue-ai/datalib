@@ -317,6 +317,12 @@ fn describe(data: &libc::seccomp_data) -> String {
     if i64::from(data.nr) == libc::SYS_io_uring_setup {
         return "io_uring_setup".to_string();
     }
+    if let Some((_, name)) = OTHER_PROCESSES
+        .iter()
+        .find(|(nr, _)| *nr == libc::c_long::from(data.nr))
+    {
+        return (*name).to_string();
+    }
     let family = match data.args[0] as i32 {
         libc::AF_INET => "AF_INET".to_string(),
         libc::AF_INET6 => "AF_INET6".to_string(),
@@ -371,11 +377,23 @@ fn jump(code: u16, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
     libc::sock_filter { code, jt, jf, k }
 }
 
+/// The calls that act on another process: trace it, read or write its
+/// memory, take one of its descriptors. Through any of them a held
+/// process could use the network of one that is not held, such as the
+/// runner or the server.
+const OTHER_PROCESSES: [(libc::c_long, &str); 4] = [
+    (libc::SYS_ptrace, "ptrace"),
+    (libc::SYS_process_vm_readv, "process_vm_readv"),
+    (libc::SYS_process_vm_writev, "process_vm_writev"),
+    (libc::SYS_pidfd_getfd, "pidfd_getfd"),
+];
+
 /// Allow every call but these, each stopped for the listener: any call
 /// made in another architecture's convention (a 32-bit one, x32),
-/// `io_uring_setup`, and `socket` for any family but `AF_UNIX`.
+/// `io_uring_setup`, the [`OTHER_PROCESSES`] calls, and `socket` for any
+/// family but `AF_UNIX`.
 fn filter() -> Vec<libc::sock_filter> {
-    vec![
+    let mut filter = vec![
         stmt(BPF_LD_W_ABS, ARCH),
         jump(BPF_JMP_JEQ_K, AUDIT_ARCH, 1, 0),
         stmt(BPF_RET_K, STOP),
@@ -384,10 +402,17 @@ fn filter() -> Vec<libc::sock_filter> {
         stmt(BPF_RET_K, STOP),
         jump(BPF_JMP_JEQ_K, libc::SYS_io_uring_setup as u32, 0, 1),
         stmt(BPF_RET_K, STOP),
+    ];
+    for (nr, _) in OTHER_PROCESSES {
+        filter.push(jump(BPF_JMP_JEQ_K, nr as u32, 0, 1));
+        filter.push(stmt(BPF_RET_K, STOP));
+    }
+    filter.extend([
         jump(BPF_JMP_JEQ_K, libc::SYS_socket as u32, 0, 3),
         stmt(BPF_LD_W_ABS, ARG0),
         jump(BPF_JMP_JEQ_K, libc::AF_UNIX as u32, 1, 0),
         stmt(BPF_RET_K, STOP),
         stmt(BPF_RET_K, ALLOW),
-    ]
+    ]);
+    filter
 }

@@ -62,7 +62,7 @@ const props = withDefaults(
     /// and the column it landed on.
     menu?: (anchor: T, targets: T[], column: string) => MenuMake;
     /// What a row is by name, for a table whose selected rows can be
-    /// dragged onto a label or a folder of Home.
+    /// dragged onto a label.
     subject?: (row: T) => Subject;
     selectable?: boolean;
     /// Whether rows outside the viewport are left unrendered. Off, every

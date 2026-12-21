@@ -722,12 +722,12 @@ is the recipe in code.
   column of that row is lost. To keep it, write the cells you want
   from `their_<col>` into the table and `DELETE FROM
   dolt_conflicts_<table>`; the commit then holds both sides' changes.
-- **`dolt_merge('--squash', b)` commits at once when the branch it
-  lands on has moved since `b` was cut**, one commit whose one parent
-  is the old head; the branch's own commits never reach the log. When
-  it has not moved, the squash stops with the rows applied and
-  uncommitted. With `'--no-commit'` it stops uncommitted either way, so
-  the commit that follows carries the caller's message.
+- **`dolt_merge('--squash', b)` never commits**, as in git: it returns
+  `0` with the rows applied and staged and HEAD where it was, and the
+  `dolt_commit` after it makes one commit whose one parent is the old
+  head, with the caller's message. The branch's own commits never reach
+  the log. `'--no-commit'` beside it changes nothing; `'--commit'`
+  beside it is refused (`cannot be used together`).
 - **A branch name may hold a slash** (`draft/riker`).
 - **A merge commit and a squash both revert** with `dolt_revert`.
 - **`dolt_branch('-d', b)` refuses a branch with unmerged commits**
@@ -853,7 +853,7 @@ Creating and dropping a table in one open still appends chunks, though
 - **Doltlite does not compress chunks** (dolthub/doltlite#655, open).
 - **A store's file can be up to 1 MiB larger than what it holds, and
   shrink while it gains rows.** After two small commits in a row (each
-  under 64 KB) that grow the file, doltlite writes zeros out to 1 MiB
+  under 128 KB) that grow the file, doltlite writes zeros out to 1 MiB
   past the commit's start, so the commits after it overwrite blocks
   instead of growing the file. A writer's close gives the zeros back:
   four small commits read 1,050,662 bytes open and 8,671 closed, and a

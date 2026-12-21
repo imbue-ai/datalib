@@ -18,11 +18,13 @@ TNG_NOW = "2369-04-15T00:00:00+00:00"
 # `lay_tng_root.sh` and `quiet.sh` are exported for the genrule that
 # makes the curated stores, `//tests/fixtures/curated:tng`;
 # `library_sync_test.py` for the example libraries' tests under //examples;
-# `tng_applets.toml` for `//datalib/backend/dag:copy_restore_test`.
+# `tng_applets.toml` for `//datalib/backend/dag:copy_restore_test`;
+# `picture_vectors.tsv` for `//datalib/backend/datalib_step:step_tests`.
 exports_files([
     "filter_eval_tng.json",
     "lay_tng_root.sh",
     "library_sync_test.py",
+    "picture_vectors.tsv",
     "quiet.sh",
     "tng_applets.toml",
 ])

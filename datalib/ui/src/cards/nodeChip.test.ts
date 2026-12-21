@@ -87,8 +87,8 @@ describe("a node chip", () => {
   });
 
   /** A page opens as itself, one of its rows as the page at that row, a
-   *  page with pages below it as its node card on the page, a place of a
-   *  source's tree as its node card; a node only the Library makes opens
+   *  page with pages below it as itself too, a place of a source's tree as
+   *  its node card; a node only the Library makes opens
    *  nothing. */
   it("opens what its node is", () => {
     const at = (id: string) => `datalib:node/${id}`;
@@ -97,7 +97,7 @@ describe("a node chip", () => {
     );
     expect(nodeCardOf(URI, { label: "Entry", doc: PAGE }, "Entry")).toBe(documentSource(PAGE, ID));
     expect(nodeCardOf(URI, { label: "Roster", doc: ID, has_children: true }, "Roster")).toBe(
-      nodeSource({ node: URI, name: "Roster", doc: ID }),
+      documentSource(ID),
     );
     expect(nodeCardOf(URI, { label: "#bridge", indexed: true }, "#bridge")).toBe(
       nodeSource({ node: URI, name: "#bridge" }),
