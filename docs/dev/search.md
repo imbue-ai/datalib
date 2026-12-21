@@ -101,14 +101,17 @@ what upstream names. So `kind:` takes the kinds the library holds and
 those every library can hold, and a source's kind no row has yet is
 refused.
 
-Three kinds of term are not read against the library, so a miss on
+Four kinds of term are not read against the library, so a miss on
 them finds nothing rather than being refused:
 
 1. a person key's (`from:`, `to:`, `with:`, …), which also reaches the
    handles the contacts store and the names seen beside them give it;
 2. a key that finds what a person said in the Annotations app
    (`label:`, `rating:`, `pick:`, `comment:`);
-3. a cell a place key reads as a range of the map.
+3. a cell a place key reads as a range of the map;
+4. an id (`under:`, `id:`), which names one thing: the Library opens a
+   source on `under:` its data before a sync has given the index a node
+   for it.
 
 ## What a search does
 

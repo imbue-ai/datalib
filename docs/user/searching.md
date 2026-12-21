@@ -355,7 +355,8 @@ no problems, `source:` a source that has not synced yet, `step:` a
 configured step, `code:` any problem reason. A person (`from:`, `to:`,
 `with:`, …) and what you said in the Annotations app (`label:`,
 `rating:`, `pick:`, `comment:`) are never refused: a name nobody has
-there finds nothing. A value can still find nothing beside the rest of
+there finds nothing. Nor is an id (`under:`, `id:`): one your library
+does not have finds nothing. A value can still find nothing beside the rest of
 a search; that is an answer, not a refusal.
 
 ## People

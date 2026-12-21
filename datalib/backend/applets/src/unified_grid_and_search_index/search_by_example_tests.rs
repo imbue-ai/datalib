@@ -704,16 +704,21 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
     }
 
-    // A value no row holds is refused, naming the values there are.
+    // An id is matched whole, never in part, and one no row has finds
+    // nothing.
     for q in [
-        // A column key is the whole value, never part of it.
         "under:riker",
-        // `id:` is an id whole, never part of one.
         "id:ncc1701",
         "id:1701d000-abcd",
         // Only a uuid is read in another spelling; any other id is exact.
         "id:m-ncc1701-0042",
         "id:Mncc17010042",
+    ] {
+        assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
+    }
+
+    // A value no row holds is refused, naming the values there are.
+    for q in [
         // `channel:` finds a channel's node: a chat named for one is
         // none, nor is an address book.
         "channel:#bridge",
@@ -929,16 +934,21 @@ async fn a_number_is_found_however_it_is_written() {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
     }
 
-    // A value no row holds is refused, naming the values there are.
+    // An id is matched whole, never in part, and one no row has finds
+    // nothing.
     for q in [
-        // A column key is the whole value, never part of it.
         "under:riker",
-        // `id:` is an id whole, never part of one.
         "id:ncc1701",
         "id:1701d000-abcd",
         // Only a uuid is read in another spelling; any other id is exact.
         "id:m-ncc1701-0042",
         "id:Mncc17010042",
+    ] {
+        assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
+    }
+
+    // A value no row holds is refused, naming the values there are.
+    for q in [
         // `channel:` finds a channel's node: a chat named for one is
         // none, nor is an address book.
         "channel:#bridge",

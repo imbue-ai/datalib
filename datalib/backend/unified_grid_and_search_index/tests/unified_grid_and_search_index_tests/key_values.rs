@@ -168,3 +168,30 @@ async fn a_value_the_build_or_the_config_defines_finds_nothing_until_a_row_has_i
         "`change:` takes one of added, removed, modified, unchanged, not `moved`"
     );
 }
+
+/// An id names one thing, so one the index does not hold finds nothing and
+/// is not refused: the Library lists a source before its first sync and
+/// opens it on `under:` its data, and a link to a thing since deleted is
+/// still a link.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_id_the_library_does_not_hold_finds_nothing() {
+    let library = configured().await;
+    let unsynced = datalib_uri::library::source_data_uuid("notion");
+    for query in [
+        format!("under:{unsynced} is:document"),
+        format!("under:{unsynced} shields"),
+        format!("id:{unsynced}"),
+        "id:M-ncc1701-0042".to_string(),
+    ] {
+        assert_eq!(found(&library, &query).await, Ok(Vec::new()), "{query}");
+    }
+    assert_eq!(
+        found(&library, &format!("-under:{unsynced} kind:message")).await,
+        Ok(["m1", "m2"].map(String::from).to_vec()),
+        "leaving out what is not there leaves everything"
+    );
+    assert_eq!(
+        found(&library, "under:t1").await,
+        Ok(["m1", "m2", "t1"].map(String::from).to_vec())
+    );
+}

@@ -27,8 +27,8 @@ pub enum Read {
 }
 
 /// How `term` on `key` is read against the library; `None` when it is
-/// not: a value the parse read (a word, a time, a box), `*`, a cell a
-/// place key reads as a range of the map, or a value on a key whose
+/// not: a value the parse read (a word, a time, a box), an id, `*`, a
+/// cell a place key reads as a range of the map, or a value on a key whose
 /// matches are not all in the index: a person key's, which also reaches
 /// the handles the contacts store and the names beside them give it, and
 /// one that finds what a person said in the Annotations app.

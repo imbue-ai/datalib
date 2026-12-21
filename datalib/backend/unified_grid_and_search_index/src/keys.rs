@@ -31,13 +31,14 @@ pub struct Key<C: 'static> {
     pub closed: Option<Closed>,
 }
 
-/// A set a key's values are drawn from that the build or the config
-/// defines, not the library.
+/// What a key's values are drawn from, where that is not the library.
 #[derive(Debug, Clone, Copy)]
 pub enum Closed {
     /// A closed list in the code, checked as the query is parsed.
     Words(fn() -> Vec<&'static str>),
     Defined(Defined),
+    /// Every id there could be ([`Values::Id`]).
+    Id,
 }
 
 /// A set read when the search runs, beside the values the library holds:
@@ -124,6 +125,10 @@ pub enum Values {
     Held,
     /// What the library holds and a set the build or the config defines.
     Defined(Defined),
+    /// One thing's id. One the library does not hold finds nothing: the
+    /// Library lists a source, and opens it by its data's id, before a
+    /// sync has given the index a node for it.
+    Id,
 }
 
 impl<C: Column> Key<C> {
@@ -131,6 +136,7 @@ impl<C: Column> Key<C> {
         match self.closed {
             Some(Closed::Words(words)) => return Values::Words(words()),
             Some(Closed::Defined(set)) => return Values::Defined(set),
+            Some(Closed::Id) => return Values::Id,
             None => {}
         }
         match self.reads {
@@ -179,10 +185,10 @@ impl<C: Column> Key<C> {
         match self.values() {
             // A node is named one way however its uuid, or the link to it,
             // was written.
-            Values::Held if self.reads == Reads::Under(Under::Id) => {
+            Values::Id if self.reads == Reads::Under(Under::Id) => {
                 Ok(datalib_uuid_text::at_end(value).unwrap_or_else(|| value.to_string()))
             }
-            Values::Held | Values::Defined(_) => Ok(value.to_string()),
+            Values::Held | Values::Defined(_) | Values::Id => Ok(value.to_string()),
             Values::Words(words) => {
                 let held = words.iter().find(|w| self.case.same(w, value));
                 match held {
@@ -367,6 +373,8 @@ impl Keys<DatalibNodeColumn> {
                     Some(Closed::Defined(Defined::Groups))
                 }
                 Reads::Column(c) if c.column == G::DiffStatus => Some(Closed::Words(changes)),
+                Reads::Column(c) if c.column == G::UpstreamId => Some(Closed::Id),
+                Reads::Under(Under::Id) => Some(Closed::Id),
                 Reads::OfKind(c) if *c == kind_columns::STEP => {
                     Some(Closed::Defined(Defined::Steps))
                 }
