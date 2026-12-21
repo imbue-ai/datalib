@@ -392,9 +392,16 @@ The plan it follows, with what was measured and what is not yet:
   (`kTCCServiceSystemPolicyAppData`) for the path, and the volume carries
   none of the container's records that say it is Datalib's. The form
   warns when both boxes are ticked (`both-note`). An Allow lets Datalib
-  and all it runs into every app's data. Options and what is still to
-  measure: #2631. **Not measured:** whether macOS makes another app ask
-  before it reads the attached volume.
+  and all it runs into every app's data. Neither answer outlasts the
+  app: macOS asked again at a launch 10 seconds after a Don't Allow, and
+  a run of the app that had been open for two days was refused with no
+  dialog (`EPERM`, nothing from `tccd`). So before the server starts,
+  the shell writes a file in the library's `system/tmp`
+  (`protected::reach`). That write brings up the dialog, and an `EPERM`
+  from it becomes the dialog that offers Quit and Reopen
+  (`macos_refused`) instead of the raw error. Options and what is still
+  to measure: #2631. **Not measured:** whether macOS makes another app
+  ask before it reads the attached volume.
 
 ## Behaviour worth knowing
 

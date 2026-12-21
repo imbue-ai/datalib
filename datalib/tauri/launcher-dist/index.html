@@ -522,9 +522,10 @@
             </label>
             <p class="both-note" id="both-note" hidden>
               With both, macOS can't tell that the encrypted disk belongs to Datalib, so
-              opening the library asks to let Datalib "access data from other apps". If you
-              allow it, Datalib and what it runs can read other apps' data too, not only this
-              library's.
+              macOS asks to let Datalib "access data from other apps" each time Datalib
+              starts. If you don't allow it, the library won't open until you quit and reopen
+              Datalib. If you allow it, Datalib and what it runs can read other apps' data too,
+              not only this library's.
               <a href="https://github.com/imbue-ai/datalib/issues/2631">More</a>
             </p>
             <button class="btn primary" id="create">Create and open</button>
