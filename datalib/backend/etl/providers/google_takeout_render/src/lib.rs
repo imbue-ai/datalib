@@ -2,6 +2,8 @@
 //! and `datalib_nodes`. The download half is [`datalib_etl_google_takeout`].
 
 pub mod chat;
+pub mod documents;
+pub mod exports;
 pub mod feeds;
 pub mod gemini;
 pub mod ids;

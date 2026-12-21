@@ -70,10 +70,11 @@ pub async fn ingest(
                     .map(str::to_string);
                 let when_str = mdl_html::last_timestamp_chunk(cell);
                 let occurred_at = when_str.as_deref().and_then(time_parser::parse_mdl_grid);
-                let iso_for_id = occurred_at
-                    .clone()
-                    .unwrap_or_else(|| when_str.clone().unwrap_or_default());
-                let id = ns_id(&format!("youtube:watch:{video_id}:{iso_for_id}"));
+                let at = time_parser::instant_key(
+                    occurred_at.as_deref(),
+                    when_str.as_deref().unwrap_or_default(),
+                );
+                let id = ns_id(&format!("youtube:watch:{video_id}:{at}"));
                 let payload = json!({
                     "videoUrl": video_url,
                     "videoId": video_id,

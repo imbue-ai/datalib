@@ -48,9 +48,9 @@ impl SourceRender for GoogleTakeoutRender {
             VoiceAttachmentRow, VoiceMessageRow,
         };
         use datalib_etl_google_takeout::ingest::schema_raw::{
-            ChatAttachmentRow, ChatMessageRow, GeminiActivityRow, GeminiAttachmentRow,
-            MapsPhotoRow, MapsReviewRow, MapsSavedListRow, MapsSavedPlaceRow,
-            YoutubeSubscriptionRow, YoutubeWatchRow,
+            ChatAttachmentRow, ChatMessageRow, ExportRecordRow, GeminiActivityRow,
+            GeminiAttachmentRow, KeepAttachmentRow, MapsPhotoRow, MapsReviewRow, MapsSavedListRow,
+            MapsSavedPlaceRow, YoutubeSubscriptionRow, YoutubeWatchRow,
         };
         let named = match table {
             t if t == ChatMessageRow::TABLE => (KIND_MESSAGE, Some(id)),
@@ -71,6 +71,10 @@ impl SourceRender for GoogleTakeoutRender {
             t if t == MapsSavedPlaceRow::TABLE => (KIND_MAPS_SAVED_PLACE, Some(id)),
             t if t == MapsSavedListRow::TABLE => (KIND_SAVED_LIST_ITEM, Some(id)),
             t if t == MapsPhotoRow::TABLE => (KIND_MAPS_PHOTO, Some(id)),
+            t if t == ExportRecordRow::TABLE => (KIND_EXPORT_RECORD, Some(id)),
+            t if t == KeepAttachmentRow::TABLE => {
+                (KIND_EXPORT_RECORD, KeepAttachmentRow::owner_id_of(id))
+            }
             _ => return Vec::new(),
         };
         let (kind, record) = named;

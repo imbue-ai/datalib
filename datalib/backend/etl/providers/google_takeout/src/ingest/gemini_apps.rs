@@ -89,7 +89,9 @@ pub async fn ingest(
             });
             continue;
         };
-        let id_seed = format!("{}\0{}", cell.prompt, cell.when);
+        let occurred_at = time_parser::parse_mdl_grid(&cell.when);
+        let at = time_parser::instant_key(occurred_at.as_deref(), &cell.when);
+        let id_seed = format!("{}\0{at}", cell.prompt);
         let id = ns_id(&format!("gemini:{}", blake3_hex(id_seed.as_bytes())));
         for file in cell.files() {
             n_attachments += 1;
@@ -111,7 +113,7 @@ pub async fn ingest(
                 id,
                 payload: payload.to_string(),
             },
-            occurred_at: time_parser::parse_mdl_grid(&cell.when),
+            occurred_at,
         });
     }
     super::require_some_read(FILE_REL, cells.len(), rows.len())?;
@@ -308,11 +310,11 @@ fn attach(acc: &mut CasEdgeAccumulator, cell_dir: &Path, owning: &str, file_name
     }
 }
 
-/// Where the file a page names is. Google has written a generated image
+/// Where the file a page or a Keep note names is. Google has written a generated image
 /// under another extension than the one its page names it by (`….jpeg`
 /// on the page, `….png` on disk, JPEG inside), so a name with no file of
 /// its own takes the one file that shares its stem.
-fn on_disk(dir: &Path, file_name: &str) -> Option<PathBuf> {
+pub(super) fn on_disk(dir: &Path, file_name: &str) -> Option<PathBuf> {
     let exact = dir.join(file_name);
     if is_regular_file(&exact) {
         return Some(exact);
@@ -330,7 +332,7 @@ fn on_disk(dir: &Path, file_name: &str) -> Option<PathBuf> {
     tracing::info!(
         named = file_name,
         found = %only.display(),
-        "a Gemini file is on disk under another extension than its page names",
+        "a file is on disk under another extension than its page names",
     );
     Some(only)
 }

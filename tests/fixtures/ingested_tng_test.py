@@ -1401,6 +1401,24 @@ class IngestedTngPipelineTest(unittest.TestCase):
         result.check_returncode()
         return result
 
+    def _assert_a_later_takeout_export_keeps_every_id(self) -> None:
+        """The second sync read `Takeout_v2`, which holds every record of
+        the first export with its dates in winter time: what it holds more
+        is added, and nothing leaves the raw store."""
+        store = self.workspace / "google-takeout" / "ingest" / "entities.doltlite_db"
+        added = {"youtube_watch_history": 4, "gemini_activity": 3, "export_records": 20}
+        for table, n in added.items():
+            self.assertEqual(
+                self._query(
+                    store,
+                    "SELECT diff_type || '|' || count(*) "
+                    f"FROM dolt_diff_{table} WHERE diff_type <> 'modified' "
+                    "GROUP BY diff_type;",
+                ),
+                [f"added|{n}"],
+                f"every row {table} has held, from both exports",
+            )
+
     def test_pipeline_resume_and_reset(self) -> None:
         self.maxDiff = None
         # --- Run 1: fresh workspace. Full ingest.
@@ -2034,6 +2052,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             },
             "the contacts diff between the two fixture commits",
         )
+        self._assert_a_later_takeout_export_keeps_every_id()
         # #898: the second sync deleted `Maquis.vcf`, and its contacts left
         # the source with it; `Borg.vcf`, untouched, kept all four.
         self.assertEqual(

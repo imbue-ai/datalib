@@ -28,6 +28,12 @@ my_maps = true                     # My Maps maps: pins, lines, shapes and their
 play_books = true                  # Play Books highlights, notes, bookmarks, listening positions
 youtube_watch_history = true       # every video you watched
 youtube_subscriptions = true       # the channels you subscribe to
+keep = true                        # Keep notes and lists, with the pictures on them
+tasks = true                       # Google Tasks lists
+my_activity = true                 # My Activity pages: searches, files opened (Gemini has its own feed)
+notebooklm = true                  # NotebookLM chats, and what each notebook's sources are
+play_store = true                  # what you installed, acquired and bought on Google Play
+google_meet = true                 # the Meet calls you were on
 
 [[steps]]
 id = "google_takeout/render_markdown"

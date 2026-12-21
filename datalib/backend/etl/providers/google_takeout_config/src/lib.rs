@@ -69,6 +69,19 @@ pub struct GoogleTakeoutSync {
     pub my_maps: bool,
     /// Play Books highlights, notes, bookmarks and listening positions.
     pub play_books: bool,
+    /// Keep notes and lists, with the pictures and recordings on them.
+    pub keep: bool,
+    /// Google Tasks lists.
+    pub tasks: bool,
+    /// My Activity's page for each product but Gemini: searches, files opened,
+    /// videos watched.
+    pub my_activity: bool,
+    /// NotebookLM notebooks: their chats, and what their sources are.
+    pub notebooklm: bool,
+    /// What was installed, acquired and bought on Google Play.
+    pub play_store: bool,
+    /// Google Meet's history of calls.
+    pub google_meet: bool,
 }
 
 impl GoogleTakeoutSync {

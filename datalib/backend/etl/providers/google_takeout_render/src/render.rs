@@ -2,7 +2,8 @@
 //! document per Google Chat space, Google Voice conversation and activity
 //! feed (Gemini, YouTube, Maps photos: [`crate::feeds`]), and per My Maps
 //! map and Play Books book ([`crate::pages`]); as documents of their own
-//! shape, the Maps reviews, starred places and lists ([`crate::maps`]).
+//! shape, the Maps reviews, starred places and lists ([`crate::maps`]) and
+//! what `export_records` holds ([`crate::exports`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -25,6 +26,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::problems::Problem;
 use serde_json::Value;
 
+use crate::exports::{self, Held};
 use crate::feeds::{self, FileRow, Row};
 use crate::maps::{self, MapsRows};
 use crate::{chat, gemini, ids, maps_photos, pages, youtube};
@@ -36,7 +38,7 @@ use datalib_sql::{sql_id, Sql};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 21;
+pub const RENDER_VERSION: u32 = 22;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -107,9 +109,11 @@ struct Loaded {
     placemarks: Vec<FileRow>,
     book_entries: Vec<FileRow>,
     scan: datalib_etl::doltlite_raw::DiffScan,
-    /// The rows of [`maps::TABLES`] that changed since the cursor; `None`
-    /// when nothing can say.
-    maps_changed: Option<HashMap<String, HashSet<String>>>,
+    exports: Vec<FileRow>,
+    keep_files: Vec<Held>,
+    /// The rows of [`maps::TABLES`] and [`exports::TABLES`] that changed
+    /// since the cursor; `None` when nothing can say.
+    changed: Option<HashMap<String, HashSet<String>>>,
 }
 
 /// What one render pass did: the render units to declare and the commit read.
@@ -141,6 +145,7 @@ pub const PRODUCTS_READ: &[&str] = &[
     "maps_saved_lists",
     "my_maps_placemarks",
     "play_books_annotations",
+    "export_records",
 ];
 
 /// One of Google's products, as the export's folders are: a place a
@@ -200,7 +205,7 @@ fn render_open(
     blob_bytes: u64,
 ) -> Result<RenderOutcome> {
     let pin = db.pin().expect("a reader is pinned at open").clone();
-    let (all_chats, maps_docs, scan) = {
+    let (all_chats, maps_docs, export_docs, scan) = {
         let l = block_on(load(db, range, &pin))?;
         let mut all_chats = chat::build(source_id, &l.messages, &l.groups, &l.users);
         all_chats.extend(build_voice_chats(source_id, &l.voice_messages));
@@ -218,7 +223,7 @@ fn render_open(
         let render = range.narrow(l.scan.render.as_ref());
         // A list reads a review or a starred place by its Google id, so
         // which list a new one belongs in is known once the list is built.
-        let wanted = |unit: &RenderUnit| match (&render, &l.maps_changed) {
+        let wanted = |unit: &RenderUnit| match (&render, &l.changed) {
             (Some(keys), Some(changed)) => {
                 keys.contains(&unit.key)
                     || !keys_reading(changed, [(unit.key.as_str(), unit.inputs.as_slice())])
@@ -228,7 +233,12 @@ fn render_open(
         };
         let maps_docs =
             (!maps_rows.is_empty()).then(|| maps::documents(source_id, maps_rows, &wanted));
-        (all_chats, maps_docs, l.scan)
+        let held = exports::Files {
+            step: blob_step,
+            held: &l.keep_files,
+        };
+        let export_docs = exports::documents(source_id, &l.exports, held, &wanted);
+        (all_chats, maps_docs, export_docs, l.scan)
     };
     let mut products: Vec<DataNodeRow> = all_chats
         .iter()
@@ -237,6 +247,12 @@ fn render_open(
             maps_docs
                 .as_ref()
                 .map(|_| product_node(source_id, maps::PRODUCT)),
+        )
+        .chain(
+            export_docs
+                .products
+                .iter()
+                .map(|product| product_node(source_id, product)),
         )
         .collect();
     products.sort_by(|a, b| a.uuid.cmp(&b.uuid));
@@ -276,7 +292,7 @@ fn render_open(
     for feed in feed_chats {
         render_as(&feeds::profile(&feed.id), std::slice::from_ref(&feed))?;
     }
-    for (render_unit, document) in maps_docs.into_iter().flatten() {
+    for (render_unit, document) in maps_docs.into_iter().flatten().chain(export_docs.rendered) {
         on_doc_complete(document)?;
         outcome.render_units.push(render_unit);
     }
@@ -315,7 +331,15 @@ async fn load(db: &RawDb, range: RawRange<'_>, pin: &datalib_etl::pin::Pin) -> R
         placemarks: load_file_rows(db, "my_maps_placemarks", Dated::No).await?,
         book_entries: load_file_rows(db, "play_books_annotations", Dated::Yes).await?,
         scan: scan_diff(db.pool(), range.cursor, pin).await?,
-        maps_changed: changed_rows(db.pool(), range, pin, maps::TABLES).await?,
+        exports: load_file_rows(db, "export_records", Dated::Yes).await?,
+        keep_files: exports::load_held(db).await?,
+        changed: changed_rows(
+            db.pool(),
+            range,
+            pin,
+            &[maps::TABLES, exports::TABLES].concat(),
+        )
+        .await?,
     })
 }
 
@@ -388,7 +412,8 @@ fn is_voice(chat_id: &str) -> bool {
 /// message names its space (the first segment of its id), a group's
 /// members the spaces of the messages filed under it, a Google Voice
 /// message or attachment its conversation, an activity row its feed.
-/// Maps' reviews, starred places and lists are [`Loaded::maps_changed`]'s.
+/// Maps' reviews, starred places and lists and the export's records are
+/// [`Loaded::changed`]'s.
 /// Everything a rendered conversation read is declared, so this only has
 /// to catch what the declarations cannot — rows that were not there to
 /// declare.
@@ -416,7 +441,7 @@ async fn scan_diff(
                                 THEN substr(m.id, 1, instr(m.id, '/') - 1)
                                 ELSE m.id END
                       FROM dolt_diff_chat_groups g
-                      JOIN chat_messages m ON m.group_id = coalesce(g.to_id, g.from_id)
+                      JOIN chat_messages m INDEXED BY chat_messages_by_group ON m.group_id = coalesce(g.to_id, g.from_id)
                      WHERE g.from_ref = ?1 AND g.to_ref = ?2 AND g.diff_type != 'unchanged'
                     UNION
                     SELECT CASE WHEN instr(m.id, '/') > 0
