@@ -180,6 +180,10 @@ Data  [area]
     Google Chat  [Google Product]
       - Jean-Luc Picard, William Riker  (Google Chat)
       Ten Forward regulars  [Google Chat Space] · document
+    Google Keep  [Google Product]
+      - Away team  (Google Keep Note)
+      - Main engineering  (Google Keep Note)
+      - Untitled note  (Google Keep Note)
     Google Maps  [Google Product]
       - Away team favourites  (Google Maps List)
       - Shore leave  (Google Maps List)
@@ -188,6 +192,14 @@ Data  [area]
       - Resort Lounge  (Google Maps Review)
       - Ten Forward  (Google Maps Review)
       - Unnamed place  (Google Maps Review)
+    Google Meet  [Google Product]
+      - Google Meet calls  (Google Meet History)
+    Google Play  [Google Product]
+      - Apps installed  (Google Play List)
+      - Google Play library  (Google Play List)
+      - Google Play purchases  (Google Play List)
+    Google Tasks  [Google Product]
+      - Bridge duties  (Google Task List)
     Google Voice  [Google Product]
       - +12025550147  (Google Voice Conversation)
       - +12025550190  (Google Voice Conversation)
@@ -197,8 +209,14 @@ Data  [area]
       - Lieutenant Worf, Son of Mogh, Chief of Security  (Google Voice Conversation)
       - Reginald E Barclay  (Google Voice Conversation)
       - Wesley Crusher  (Google Voice Conversation)
+    My Activity  [Google Product]
+      - Drive activity  (Google Activity)
+      - Search activity  (Google Activity)
+      - YouTube activity  (Google Activity)
     My Maps  [Google Product]
       - Away missions  (My Maps Map)
+    NotebookLM  [Google Product]
+      - 🚀 Warp theory  (NotebookLM Notebook)
     Play Books  [Google Product]
       - Tales of the Picard Maneuver  (Play Books Book)
       - The Art of Diplomacy  (Play Books Book)

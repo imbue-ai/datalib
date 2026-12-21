@@ -1922,6 +1922,30 @@ impl Export {
     }
 }
 
+/// A problem is a thing a person can look at, so it keeps its key too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_of_the_same_records_keeps_the_problems_about_them() {
+    let e = Export::new();
+    let keys = || async {
+        let db = RawDb::open(&e.db_path).await.unwrap();
+        let keys: Vec<String> = test_sql!(
+            "SELECT scope_key FROM problems WHERE scope_key LIKE 'skipped:youtube%' ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        keys
+    };
+    e.sync().await;
+    let first = keys().await;
+    assert!(!first.is_empty());
+    e.export_again();
+    e.sync().await;
+    assert_eq!(keys().await, first);
+}
+
 impl Export {
     /// Put `Takeout_v2`, the same account's next export, in place of the
     /// products it holds.

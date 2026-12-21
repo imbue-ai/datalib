@@ -44,12 +44,20 @@ pub async fn ingest(
                     no_link += 1;
                     continue;
                 };
+                let when_str = mdl_html::last_timestamp_chunk(cell);
+                let occurred_at = when_str.as_deref().and_then(time_parser::parse_mdl_grid);
                 let video_id = video_id_from_url(&video_url).unwrap_or_default();
                 if video_id.is_empty() {
                     // A community post, an ad's redirect link, an account
                     // page: entries the history lists that are not videos.
                     skipped.push(SkippedRecord {
-                        entry: cell.to_string(),
+                        entry: format!(
+                            "{video_url} {}",
+                            time_parser::instant_key(
+                                occurred_at.as_deref(),
+                                when_str.as_deref().unwrap_or_default()
+                            )
+                        ),
                         severity: Severity::Warning,
                         problem: Problem::lossy(
                             "youtube_watch_not_a_video",
@@ -68,8 +76,6 @@ pub async fn ingest(
                     .as_deref()
                     .and_then(channel_id_from_url)
                     .map(str::to_string);
-                let when_str = mdl_html::last_timestamp_chunk(cell);
-                let occurred_at = when_str.as_deref().and_then(time_parser::parse_mdl_grid);
                 let at = time_parser::instant_key(
                     occurred_at.as_deref(),
                     when_str.as_deref().unwrap_or_default(),

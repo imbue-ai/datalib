@@ -1195,7 +1195,7 @@ pub enum Since<'a> {
     /// over what an older build stored, and a store's first seal.
     Everything,
     /// Only the edges that changed between two commits of the raw store:
-    /// what one seal published.
+    /// what one seal published, and the keys it left no row naming.
     Between { from: &'a str, to: &'a str },
 }
 
@@ -1247,6 +1247,7 @@ pub async fn sync_refs(
                 for chunk in changed.chunks(REFS_CHUNK) {
                     moved += upsert_refs(cas, edge, chunk).await?;
                 }
+                moved += drop_refs_let_go(raw, cas, edge, from, to).await?;
             }
         }
     }
@@ -1326,6 +1327,52 @@ async fn drop_unnamed_refs(raw: &SqlitePool, cas: &SqlitePool, edge: &Edge) -> R
             None => return Ok(dropped),
         }
     }
+}
+
+/// Drops each key of `edge` whose last row went between two commits, as
+/// when a record is deleted, or read again under another id.
+async fn drop_refs_let_go(
+    raw: &SqlitePool,
+    cas: &SqlitePool,
+    edge: &Edge,
+    from: &str,
+    to: &str,
+) -> Result<u64> {
+    // Audited: the table is the store's own, read from its schema by
+    // `edges_of`, and quoted.
+    let let_go: Vec<String> = Sql::dynamic(
+        sql_id!("etl.blob_cas.list_refs_let_go"),
+        format!(
+            "SELECT DISTINCT d.from_name FROM {diff} d
+              WHERE d.from_ref = ? AND d.to_ref = ? AND d.from_name IS NOT d.to_name
+                AND d.from_name IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM {t} INDEXED BY {i} WHERE name = d.from_name)",
+            diff = quote_ident(&format!("dolt_diff_{}", edge.table)),
+            t = quote_ident(&edge.table),
+            i = quote_ident(&format!("{}_by_name", edge.table)),
+        ),
+    )
+    .query_scalar()
+    .bind(from)
+    .bind(to)
+    .fetch_all(raw)
+    .await
+    .with_context(|| format!("list the refs {} let go", edge.table))?;
+    let mut dropped = 0;
+    for chunk in let_go.chunks(REFS_CHUNK) {
+        dropped += sql!(
+            "etl.blob_cas.drop_refs_let_go",
+            "DELETE FROM refs WHERE edge = ? AND ref IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(&edge.table)
+        .bind(serde_json::to_string(chunk)?)
+        .execute(cas)
+        .await
+        .with_context(|| format!("drop the keys {} let go", edge.table))?
+        .rows_affected();
+    }
+    Ok(dropped)
 }
 
 async fn upsert_refs(cas: &SqlitePool, edge: &Edge, pairs: &[(String, String)]) -> Result<u64> {
@@ -2730,6 +2777,72 @@ mod tests {
                 key("file_edges", "new")
             ]
         );
+        cas.close().await;
+        raw.close().await;
+    }
+
+    /// A record deleted, or read again under another id, left its old key
+    /// answering until the next build's `--prepare`. A seal drops a key
+    /// whose last row went, and keeps one another row still names.
+    #[tokio::test]
+    async fn a_seal_drops_the_keys_it_left_no_row_naming() {
+        let dir = tempdir().unwrap();
+        let raw = crate::doltlite_raw::open(
+            &dir.path().join("x.doltlite_db"),
+            &[
+                "CREATE TABLE IF NOT EXISTS file_edges \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
+            ],
+        )
+        .await
+        .unwrap();
+        let edges = edges_of(&raw).await.unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = BlobCas::open(&cas_path).await.unwrap();
+        let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
+        for (id, file) in [
+            ("1", "gone"),
+            ("2", "moved"),
+            ("3", "shared"),
+            ("4", "shared"),
+        ] {
+            test_sql!("INSERT INTO file_edges (id, owner_id, name, blake3) VALUES (?, 'm', ?, ?)")
+                .query()
+                .bind(id)
+                .bind(file)
+                .bind(&tea)
+                .execute(&raw)
+                .await
+                .unwrap();
+        }
+        let from = crate::doltlite_raw::commit_run(&raw, "first")
+            .await
+            .unwrap();
+        sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+            .await
+            .unwrap();
+        for change in [
+            test_sql!("DELETE FROM file_edges WHERE id IN ('1', '3')"),
+            test_sql!("UPDATE file_edges SET name = 'renamed' WHERE id = '2'"),
+        ] {
+            change.query().execute(&raw).await.unwrap();
+        }
+        let to = crate::doltlite_raw::commit_run(&raw, "second")
+            .await
+            .unwrap();
+        let since = Since::Between {
+            from: from.as_deref().unwrap(),
+            to: to.as_deref().unwrap(),
+        };
+        sync_refs(&raw, cas.pool(), &edges, since).await.unwrap();
+        let keys: Vec<String> = test_sql!("SELECT ref FROM refs ORDER BY ref")
+            .query_scalar()
+            .fetch_all(cas.pool())
+            .await
+            .unwrap();
+        assert_eq!(keys, ["renamed", "shared"]);
         cas.close().await;
         raw.close().await;
     }
