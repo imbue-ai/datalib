@@ -1849,3 +1849,8 @@ why = "Once per index pass, as list_problems_filed_here: the node of each, found
 statement = "/* sql:etl.render.grid.read_problem_nodes_filed_here */ SELECT p.* FROM problems_filed_here f CROSS JOIN problem_nodes p INDEXED BY sqlite_autoindex_problem_nodes_1 ON p.uuid = f.uuid"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass, as list_problems_filed_here: what only a problem has, found by its id."
+
+[[index_unread]]
+store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
+index = "sections_by_node|edges_by_src_anchor"
+why = "Read when a renderer hands a document update (etl.render.store.read_sections_of_nodes, delete_edges_of_nodes_gone), the nodes of a held document that changed. No provider emits one yet, and the fixture renders each source once."

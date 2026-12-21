@@ -20,7 +20,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl::progress::Progress;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 
-use crate::grid_index::{RenderedDocument, RenderedNode};
+use crate::grid_index::{DocumentUpdate, RenderedDocument, RenderedNode};
 pub use crate::indexed_markdown::Input;
 use crate::inputs::{RawRange, RenderUnit};
 use crate::pages::PageSize;
@@ -149,11 +149,18 @@ pub struct Containers<'a> {
 pub enum Emitted {
     Document(RenderedDocument),
     Node(RenderedNode),
+    Update(DocumentUpdate),
 }
 
 impl From<RenderedDocument> for Emitted {
     fn from(md: RenderedDocument) -> Self {
         Emitted::Document(md)
+    }
+}
+
+impl From<DocumentUpdate> for Emitted {
+    fn from(update: DocumentUpdate) -> Self {
+        Emitted::Update(update)
     }
 }
 
@@ -169,6 +176,7 @@ impl Emitted {
         match self {
             Emitted::Document(md) => &md.document_uuid,
             Emitted::Node(n) => n.uuid(),
+            Emitted::Update(u) => &u.document.document_uuid,
         }
     }
 
@@ -176,6 +184,7 @@ impl Emitted {
         match self {
             Emitted::Document(md) => md.render_unit_key.as_deref(),
             Emitted::Node(n) => Some(&n.render_unit_key),
+            Emitted::Update(u) => u.document.render_unit_key.as_deref(),
         }
     }
 }
@@ -464,6 +473,13 @@ impl<'a> RenderCtx<'a> {
     pub fn emit_doc(&self, md: RenderedDocument) -> Result<()> {
         let mut cb = self.emit.cb.lock().unwrap();
         (cb)(Emitted::Document(md))
+    }
+
+    /// The nodes of a document the store holds that changed, in place of
+    /// the whole document ([`DocumentUpdate`]).
+    pub fn emit_update(&self, update: DocumentUpdate) -> Result<()> {
+        let mut cb = self.emit.cb.lock().unwrap();
+        (cb)(Emitted::Update(update))
     }
 
     /// A data node that is no document, under its render unit: what the

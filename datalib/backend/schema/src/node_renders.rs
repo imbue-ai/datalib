@@ -35,10 +35,11 @@ pub struct RenderedNodeRow {
     /// render unit for, which only tests do.
     #[col(sql = "TEXT")]
     pub render_unit_key: Option<String>,
-    /// A document's text, its sections end to end, as blake3 hex: what the
-    /// search index compares to learn whether it holds this rendering.
-    /// NULL on a node in no document, and from a renderer that declares no
-    /// sections.
+    /// What the store holds of a document, its rows, pieces, folds and
+    /// heading, as an order-free digest in hex
+    /// (`datalib_etl_render::document_key`): what the search index compares
+    /// to learn whether it holds this rendering. NULL on a node in no
+    /// document.
     #[col(sql = "TEXT")]
     pub text_hash_blake3: Option<String>,
     /// A document's front matter as its renderer handed it, as JSON: its

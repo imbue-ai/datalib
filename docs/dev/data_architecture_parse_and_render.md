@@ -77,6 +77,17 @@ What the store promises whoever reads it:
   ([AGENTS.md](/AGENTS.md) §"Rendered markdown is never parsed back").
 - **A document whose every row was dropped is not stored**: its
   problems are the whole record of it.
+- **A document can be changed a node at a time.** A `DocumentUpdate`
+  hands the nodes that changed, each with its piece, the edges from it,
+  its filings, images and problems, and names the nodes that are gone;
+  the store reads and replaces only what it holds of those, and moves the
+  document's key by what it replaced
+  (`datalib_etl_render::document_key`). The store then holds what
+  writing the whole document would have left, so appending a message to
+  a long chat costs what one message costs. Only a document the store
+  holds, from the same renderer version, takes an update, and each piece
+  in it names its order key; anything else is refused. A diff group
+  renders whole documents and refuses one.
 
 **Front matter says what the document is, never where it sits.** It is
 handed over as facts in order (`front_matter::Front`): its `name`, its
@@ -237,8 +248,9 @@ A record has three shapes in turn:
    vocabulary. Keeping them apart from any shared type keeps a provider's
    oddities in one file.
 3. **The rows**: nodes, edges and sections, handed back through
-   `ctx.emit_doc` as a `RenderedDocument`, or through
-   `ctx.emit_containers` for a node in no document.
+   `ctx.emit_doc` as a `RenderedDocument`, through `ctx.emit_update` as
+   a `DocumentUpdate` (the nodes of a held document that changed), or
+   through `ctx.emit_containers` for a node in no document.
 
 ### Identity and backpointers are first-class in the projection
 

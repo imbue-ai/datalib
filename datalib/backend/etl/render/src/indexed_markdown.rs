@@ -33,7 +33,7 @@ use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDE
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::blocks;
-use crate::grid_index::{PieceSizes, RenderedDocument, WriteLock};
+use crate::grid_index::{DocumentUpdate, PieceFacts, RenderedDocument, WriteLock};
 use crate::order_key::OrderKey;
 use crate::problem::{self, ProblemRows, Severity};
 use crate::processor::Emitted;
@@ -301,36 +301,45 @@ const SEARCH_DIFF: datalib_etl::doltlite_raw::DiffScanSpec<'static> =
         ",
     };
 
-/// Part of a page, all documents or all nodes, that names each uuid once.
+/// Part of a page, all of one kind, that names each uuid once.
 enum Run<'a> {
     Documents(Vec<&'a RenderedDocument>),
     Nodes(Vec<&'a crate::grid_index::RenderedNode>),
+    Updates(Vec<&'a DocumentUpdate>),
 }
 
 /// `page` cut, in order, where the kind changes or a uuid comes again.
 fn runs(page: &[Emitted]) -> Vec<Run<'_>> {
-    let is_document = |e: &Emitted| matches!(e, Emitted::Document(_));
     let mut out = Vec::new();
     for named_once in crate::grid_index::runs_named_once(page, Emitted::owner) {
-        for run in named_once.chunk_by(|a, b| is_document(a) == is_document(b)) {
-            out.push(if is_document(&run[0]) {
-                Run::Documents(
+        for run in
+            named_once.chunk_by(|a, b| std::mem::discriminant(a) == std::mem::discriminant(b))
+        {
+            out.push(match &run[0] {
+                Emitted::Document(_) => Run::Documents(
                     run.iter()
                         .filter_map(|e| match e {
                             Emitted::Document(md) => Some(md),
-                            Emitted::Node(_) => None,
+                            _ => None,
                         })
                         .collect(),
-                )
-            } else {
-                Run::Nodes(
+                ),
+                Emitted::Node(_) => Run::Nodes(
                     run.iter()
                         .filter_map(|e| match e {
                             Emitted::Node(n) => Some(n),
-                            Emitted::Document(_) => None,
+                            _ => None,
                         })
                         .collect(),
-                )
+                ),
+                Emitted::Update(_) => Run::Updates(
+                    run.iter()
+                        .filter_map(|e| match e {
+                            Emitted::Update(u) => Some(u),
+                            _ => None,
+                        })
+                        .collect(),
+                ),
             });
         }
     }
@@ -350,7 +359,7 @@ struct Pieces<'a> {
 impl<'a> Pieces<'a> {
     /// The pieces of `page`, and the size of each node they name, which
     /// its row carries: worked out once for both.
-    fn of(page: &[&'a RenderedDocument]) -> Result<(Self, PieceSizes)> {
+    fn of(page: &[&'a RenderedDocument]) -> Result<(Self, PieceFacts)> {
         let replaced: Vec<&RenderedDocument> = page
             .iter()
             .copied()
@@ -358,7 +367,7 @@ impl<'a> Pieces<'a> {
             .collect();
         let mut sections = Vec::new();
         let mut folds = Vec::new();
-        let mut sizes = PieceSizes::default();
+        let mut facts = PieceFacts::default();
         for md in replaced.iter().filter(|md| !md.rows.is_empty()) {
             let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
             let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
@@ -370,19 +379,11 @@ impl<'a> Pieces<'a> {
                 strays.join("; ")
             );
             let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
-            folds.extend(crate::section::folds(
-                &md.document_uuid,
-                &md.sections,
-                &keys,
-            ));
+            let marks = crate::section::folds(&md.document_uuid, &md.sections, &keys);
             let stored = crate::section::stored(&md.document_uuid, &md.sections, &keys);
-            sizes.add(
-                &md.document_uuid,
-                stored
-                    .iter()
-                    .filter_map(|row| Some((row.uuid.as_deref()?, row.text.as_str()))),
-            );
+            facts.add(&md.document_uuid, &stored, &marks);
             sections.extend(stored);
+            folds.extend(marks);
         }
         Ok((
             Pieces {
@@ -390,7 +391,7 @@ impl<'a> Pieces<'a> {
                 sections,
                 folds,
             },
-            sizes,
+            facts,
         ))
     }
 }
@@ -444,6 +445,15 @@ async fn put_sections(write_lock: &WriteLock, pieces: Pieces<'_>) -> Result<()> 
             .await
             .context("delete the pieces these documents no longer have")?;
     }
+    upsert_folds(conn, &folds).await?;
+    upsert_sections(conn, &sections).await
+}
+
+/// Writes `folds`, each where it differs from what the store holds.
+async fn upsert_folds(
+    conn: &mut sqlx::SqliteConnection,
+    folds: &[datalib_schema::folds::FoldRow],
+) -> Result<()> {
     let (head, tail) = crate::grid_index::upsert_where_differs(
         "folds",
         &["document_uuid", "order_key"],
@@ -455,7 +465,7 @@ async fn put_sections(write_lock: &WriteLock, pieces: Pieces<'_>) -> Result<()> 
         &head,
         4,
         &tail,
-        &folds,
+        folds,
         |q, r| {
             q.bind(&r.document_uuid)
                 .bind(&r.order_key)
@@ -465,6 +475,14 @@ async fn put_sections(write_lock: &WriteLock, pieces: Pieces<'_>) -> Result<()> 
     )
     .await
     .context("store folds")?;
+    Ok(())
+}
+
+/// Writes `sections`, each where it differs from what the store holds.
+async fn upsert_sections(
+    conn: &mut sqlx::SqliteConnection,
+    sections: &[datalib_schema::sections::SectionRow],
+) -> Result<()> {
     let (head, tail) = crate::grid_index::upsert_where_differs(
         "sections",
         &["document_uuid", "order_key"],
@@ -476,7 +494,7 @@ async fn put_sections(write_lock: &WriteLock, pieces: Pieces<'_>) -> Result<()> 
         &head,
         SECTION_COLUMNS.len(),
         &tail,
-        &sections,
+        sections,
         |q, row| {
             q.bind(&row.document_uuid)
                 .bind(&row.order_key)
@@ -969,6 +987,11 @@ fn every_table() -> impl Iterator<Item = (&'static str, &'static str)> {
         .copied()
 }
 
+const SECTIONS_BY_NODE: &str =
+    "CREATE INDEX IF NOT EXISTS sections_by_node ON sections (document_uuid, uuid)";
+const EDGES_BY_SRC_ANCHOR: &str = "CREATE INDEX IF NOT EXISTS edges_by_src_anchor \
+     ON edges (src_document_uuid, src_anchor_uuid)";
+
 /// Indexes that change no row, so they stay out of [`schema_hash`] and
 /// are recorded apart ([`shape`]): adding one must not re-render every
 /// source. `open` creates them.
@@ -984,6 +1007,10 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             // Every render pass asks it once per download problem.
             "CREATE INDEX IF NOT EXISTS nodes_by_upstream_key \
              ON datalib_nodes (upstream_entity_kind, upstream_id)",
+            // A document update reads and replaces the pieces of the
+            // nodes it names, and the edges from them (`update`).
+            SECTIONS_BY_NODE,
+            EDGES_BY_SRC_ANCHOR,
         ])
 }
 
@@ -1513,7 +1540,11 @@ impl IndexedMarkdownStore {
 
     fn write_runs(&self, runs: &[Run<'_>]) -> Result<()> {
         for run in runs {
-            let Run::Documents(docs) = run else { continue };
+            let docs: Vec<&RenderedDocument> = match run {
+                Run::Documents(docs) => docs.clone(),
+                Run::Updates(updates) => updates.iter().map(|u| &u.document).collect(),
+                Run::Nodes(_) => continue,
+            };
             for md in docs {
                 if let Some(row) = md
                     .rows
@@ -1535,6 +1566,13 @@ impl IndexedMarkdownStore {
                     match run {
                         Run::Documents(docs) => self.write_documents(docs).await?,
                         Run::Nodes(nodes) => self.write_nodes(nodes).await?,
+                        Run::Updates(updates) => {
+                            for u in updates {
+                                self.write_update(u).await.with_context(|| {
+                                    format!("update {}", u.document.document_uuid)
+                                })?;
+                            }
+                        }
                     }
                 }
                 Ok(())
@@ -3331,6 +3369,9 @@ impl IndexedMarkdownStore {
     }
 }
 
+#[path = "indexed_markdown_update.rs"]
+mod update;
+
 #[cfg(test)]
 #[path = "indexed_markdown_cost_tests.rs"]
 mod cost_tests;
@@ -3559,6 +3600,39 @@ mod tests {
 
     fn doc(document_uuid: &str, label: &str) -> RenderedDocument {
         doc_with(document_uuid, label, Vec::new())
+    }
+
+    /// A document's key moves with anything the store holds of it, a
+    /// row's author too, which its pieces are drawn with, and comes back
+    /// when it does.
+    #[test]
+    fn a_documents_key_moves_with_its_rows_and_comes_back_with_them() {
+        let td = tempfile::tempdir().unwrap();
+        let s = store(td.path());
+        let key = |s: &IndexedMarkdownStore| -> String {
+            blocking(
+                test_sql!("SELECT text_hash_blake3 FROM node_renders WHERE uuid = 'md-1'")
+                    .query_scalar()
+                    .fetch_one(&s.pool),
+            )
+            .unwrap()
+        };
+        let mut d = with_pieces(
+            doc("md-1", ""),
+            vec![crate::section::Section::says(
+                Some("m1"),
+                crate::blocks::markdown("Engage."),
+            )],
+        );
+        s.put_document(&d).unwrap();
+        let first = key(&s);
+        d.rows[1].author = Some("William Riker".into());
+        s.put_document(&d).unwrap();
+        assert_ne!(key(&s), first, "the author its piece is drawn with moved");
+        d.rows[1].author = None;
+        s.put_document(&d).unwrap();
+        assert_eq!(key(&s), first);
+        s.close();
     }
 
     fn doc_with(document_uuid: &str, _label: &str, problems: Vec<ProblemRow>) -> RenderedDocument {
