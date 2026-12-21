@@ -449,9 +449,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: the mirror keeps no index on `mx_room_messages.roomID`, so SQLite builds an automatic one, one read of the messages per pass."
 
 [[scan]]
-statement = "/* sql:email.mbox.list_other_accounts */ SELECT account_id FROM emails WHERE account_id <> ?1 UNION SELECT account_id FROM threads WHERE account_id <> ?1 UNION SELECT account_id FROM mailboxes WHERE account_id <> ?1 UNION SELECT id FROM accounts WHERE id <> ?1"
+statement = "/* sql:email.mbox.list_stored_accounts */ SELECT account_id FROM emails WHERE account_id <> '' UNION SELECT account_id FROM threads WHERE account_id <> '' UNION SELECT account_id FROM mailboxes WHERE account_id <> '' UNION SELECT id FROM accounts"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Suspect: once per run this reads every email, thread and mailbox to find other accounts' rows; a table of accounts would answer it."
+why = "Suspect: at most twice per run this reads every email, thread and mailbox to find the accounts rows are filed under; a table of accounts would answer it."
 
 [[scan]]
 statement = "/* sql:beeper_render.list_cas_objects */ SELECT blake3, content_type, size_bytes FROM cas_objects"

@@ -75,6 +75,19 @@ expression: source.render()
 0b75aa96-5ca0-8bfe-b8e7-f894df0be99b  Facebook Message
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
+00000000-0000-86a5-989f-dfad99a29905  Facebook Album
+  title: Ten Forward Nights
+  author: Jean-Luc Picard
+  participant: facebook:name/Jean-Luc Picard
+00000000-0000-8183-8a02-3ac7e52082b7  Facebook Album Message
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+0b7574a1-30c0-869b-9530-d95880c92e1e  Facebook Photo
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
+0b7574a3-0580-82aa-ba7a-a2cd08676b0c  Facebook Photo
+  from: facebook:name/Jean-Luc Picard
+  author: Jean-Luc Picard
 00000000-0000-8709-9b9f-6daf23a20dfe  Facebook Post
   title: Away team to Risa. Bring the horga'hn, Number One.
   author: Jean-Luc Picard
@@ -207,21 +220,6 @@ expression: source.render()
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
 0b75770b-2be0-8c1b-84b2-0eacd016df5e  Facebook Reaction
-  from: facebook:name/Jean-Luc Picard
-  author: Jean-Luc Picard
-00000000-0000-8d5b-9ccc-4069d9d92992  Facebook Album
-  title: Ten Forward Nights
-  author: Jean-Luc Picard
-  participant: facebook:name/Jean-Luc Picard
-  upstream_id: e958c886-776c-50b3-b7a8-08610553ad2b
-0b7574a1-30c0-81cf-8ff9-c592d6aff132  Facebook Album Message
-  from: facebook:name/Jean-Luc Picard
-  author: Jean-Luc Picard
-  upstream_id: e958c886-776c-50b3-b7a8-08610553ad2b
-0b7574a1-30c0-83d2-959f-e96abe351f0f  Facebook Photo
-  from: facebook:name/Jean-Luc Picard
-  author: Jean-Luc Picard
-0b7574a3-0580-8e3d-8a8e-02920d2e9d3c  Facebook Photo
   from: facebook:name/Jean-Luc Picard
   author: Jean-Luc Picard
 00000000-0000-8dca-8614-69a1a3d92c28  Facebook Post

@@ -50,6 +50,10 @@ Facebook Inbox "Messenger · requests"  00000000-0000-85a3-9915-c5e6beb8d809 [pl
   Facebook Conversation "Lwaxana Troi"  00000000-0000-840e-933b-7e3c0a96ee52 [document]
     Facebook Message  0b75aad2-7b40-8083-8869-7d21b7e58885
 Problem "3 rows in 3 tables are stored, but no page shows them and search cannot find them: ads_information_story_views_in_past_7_days, logged_information_search_your_search_history, your_facebook_activity_posts_your_videos"  00000000-0000-85bc-89b7-94cd8230867f
+Facebook Album "Ten Forward Nights"  00000000-0000-86a5-989f-dfad99a29905 [document] [place]
+  Facebook Album Message  00000000-0000-8183-8a02-3ac7e52082b7
+  Facebook Photo  0b7574a1-30c0-869b-9530-d95880c92e1e
+  Facebook Photo  0b7574a3-0580-82aa-ba7a-a2cd08676b0c
 Facebook Post "Away team to Risa. Bring the horga'hn, Number One."  00000000-0000-8709-9b9f-6daf23a20dfe [document] [place]
   Facebook Post Version  0b758cb8-cb00-8cdb-9093-e1e57b64491b
 People "People"  00000000-0000-8838-b699-727ad66cb76e [place]
@@ -72,10 +76,6 @@ Facebook Post "Jean-Luc Picard added a life event from January 5, 2364: Took com
 Facebook Reactions "Reactions"  00000000-0000-8cc5-baf1-845294bad07e [document] [place]
   Facebook Reaction  0b752b2c-4240-8fed-b7ba-2a2e745b3546
   Facebook Reaction  0b75770b-2be0-8c1b-84b2-0eacd016df5e
-Facebook Album "Ten Forward Nights"  00000000-0000-8d5b-9ccc-4069d9d92992 [document] [place]
-  Facebook Album Message  0b7574a1-30c0-81cf-8ff9-c592d6aff132
-  Facebook Photo  0b7574a1-30c0-83d2-959f-e96abe351f0f
-  Facebook Photo  0b7574a3-0580-8e3d-8a8e-02920d2e9d3c
 Problem "A record of media_blobs is not there upstream: media file not in the export (459de207-00ca-5ade-a05e-095a6835da4d#your_facebook_activity/posts/media/videos/600000000000001.mp4)"  00000000-0000-8d82-8d58-d0d660a619e6
 Facebook Post "Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff."  00000000-0000-8dca-8614-69a1a3d92c28 [document] [place]
   Facebook Post Version  0b751ce7-4e00-813b-a3e3-ef94b9216c94
