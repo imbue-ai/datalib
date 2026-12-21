@@ -271,7 +271,17 @@ library's own folder, and is not in the keychain.
 
 You can tick **Encrypt it** together with **Keep it in a protected
 folder**. Its sign-ins and temp files are then inside the encrypted
-volume, and deleting it is permanent, as for any protected library. It
-is not yet known whether macOS makes other apps ask before they read
+volume, and deleting it is permanent, as for any protected library.
+
+**Opening one asks to let Datalib "access data from other apps".** macOS
+can't tell that the encrypted disk, attached inside the protected
+folder, belongs to Datalib, so it treats what is on it as another app's
+data. The form says so when both boxes are ticked. If you say **Don't
+Allow**, the library does not open. If you say **Allow**, Datalib and
+every program it runs, the steps of your sources included, can read
+other apps' data too, not only this library's. What could be done about it:
+[issue #2631](https://github.com/imbue-ai/datalib/issues/2631).
+
+It is not yet known whether macOS makes other apps ask before they read
 such a library while it is open, so treat it as no better protected
 while open than an encrypted library alone.
