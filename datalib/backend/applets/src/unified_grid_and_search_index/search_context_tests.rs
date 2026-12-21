@@ -158,11 +158,9 @@ async fn a_chats_people_are_with_each_message_listed() {
     );
 }
 
-/// "Starbase" is in an email of the thread called "Mission Briefing": the
-/// words are looked for in one message and its title only when it is the
-/// first.
+/// "Starbase" is in an email of the thread called "Mission Briefing": every
+/// message is indexed with its thread's subject beside it.
 #[tokio::test]
-#[should_panic(expected = "a word of the subject and a word of a reply")]
 async fn a_subjects_word_and_an_emails_are_found_together() {
     let root = fixture_root();
     let s = index_over(root.path()).await;

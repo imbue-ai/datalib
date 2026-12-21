@@ -90,7 +90,7 @@ struct Body {
 fn place_of(
     marked: Option<Result<(f64, f64), String>>,
     source_id: &str,
-    note: &MarkdownFileRow,
+    document_uuid: &str,
     uuid: &str,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<(f64, f64)> {
@@ -100,7 +100,7 @@ fn place_of(
             problems.push(ProblemRow::new(
                 source_id,
                 Stage::Render,
-                Scope::Markdown(&note.id),
+                Scope::Markdown(document_uuid),
                 Some(uuid),
                 Severity::Warning,
                 Problem::field("location", Reason::CoercionFailed, &written),
@@ -153,7 +153,7 @@ fn cut_body(
         };
         problems.push(repeated_id(
             source_id,
-            note,
+            &in_library.node.uuid,
             &node.uuid,
             &format!(
                 "the id `{}` is also the heading `{}`'s, above; this heading is known by its text",
@@ -204,7 +204,13 @@ fn cut_body(
                 continue;
             }
             Some(node) => {
-                let place = place_of(marked.place, source_id, note, &node.uuid, problems);
+                let place = place_of(
+                    marked.place,
+                    source_id,
+                    &in_library.node.uuid,
+                    &node.uuid,
+                    problems,
+                );
                 out.headings.extend(
                     DatalibNode::builder()
                         .node(node)
@@ -214,7 +220,7 @@ fn cut_body(
                         .geo(place)
                         .words(words(&says).text)
                         .document_uuid(in_library.inside.parent_uuid.clone())
-                        .build_or_record(source_id, &note.id, problems),
+                        .build_or_record(source_id, &in_library.node.uuid, problems),
                 );
                 Section::in_box(&node.uuid, msg_class(PROVIDER, &[PAGE_PART]), says)
             }
@@ -261,13 +267,53 @@ pub fn split_properties(text: &str) -> (Option<&str>, &str) {
     (None, text)
 }
 
+/// What a top-level key of a note's properties says: the first line
+/// `key: value` with no indent and a value, the value unquoted. Nothing
+/// else of the block is read as YAML.
+pub fn property<'p>(properties: &'p str, key: &str) -> Option<&'p str> {
+    properties.lines().find_map(|line| {
+        let value = line.strip_prefix(key)?.strip_prefix(':')?.trim();
+        let value = ['"', '\'']
+            .iter()
+            .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
+            .unwrap_or(value);
+        (!value.is_empty()).then_some(value)
+    })
+}
+
+/// The properties that may say when a note was created, the first with a
+/// value counting: `created` (Obsidian's templates) means it; `date`
+/// (Jekyll, Hugo) usually does; `published` is no earlier.
+const CREATED_KEYS: [&str; 3] = ["created", "date", "published"];
+
+/// When a note's properties say it was created, as a row stores a stamp
+/// ([`markers::stamp`]), whatever the file's mtime says: that is the
+/// copy's. `Err` names the key and what it says when that is no date.
+fn created_in(properties: &str) -> Result<Option<String>, Box<Problem>> {
+    let Some((key, written)) = CREATED_KEYS
+        .iter()
+        .find_map(|key| Some((*key, property(properties, key)?)))
+    else {
+        return Ok(None);
+    };
+    let stamp = markers::stamp(written);
+    if datalib_time::validate_iso_offset(&stamp).is_err() {
+        return Err(Box::new(Problem::field(
+            key,
+            Reason::CoercionFailed,
+            written,
+        )));
+    }
+    Ok(Some(stamp))
+}
+
 /// A problem saying an id is not used because something else has it, so
 /// `uuid`'s row is known by its path or its text.
-fn repeated_id(source_id: &str, note: &MarkdownFileRow, uuid: &str, why: &str) -> ProblemRow {
+fn repeated_id(source_id: &str, document_uuid: &str, uuid: &str, why: &str) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Render,
-        Scope::Markdown(&note.id),
+        Scope::Markdown(document_uuid),
         Some(uuid),
         Severity::Warning,
         Problem::explained(Reason::Ignored, Some("id".to_string()), why),
@@ -286,6 +332,22 @@ pub fn render_note(
     let title = title_of(&note.id);
     let url = root.and_then(|r| file_link(&r.join(&note.id)));
     let (properties, body) = split_properties(&note.text);
+    let mut problems: Vec<ProblemRow> = Vec::new();
+    let created = properties
+        .map_or(Ok(None), created_in)
+        .unwrap_or_else(|problem| {
+            // Scoped by the document, which is what the render store clears
+            // a document's problems and files them as nodes by.
+            problems.push(ProblemRow::new(
+                source_id,
+                Stage::Render,
+                Scope::Markdown(&id.uuid),
+                Some(&id.uuid),
+                Severity::Warning,
+                *problem,
+            ));
+            None
+        });
 
     let front = Front::new()
         .name("name", &title)
@@ -293,6 +355,7 @@ pub fn render_note(
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &id.uuid)
         .text("source_path", &note.id)
+        .text_if("created_at", created.as_deref())
         .text_if("modified_at", note.modified_at.as_deref());
     let head = Title {
         text: &title,
@@ -306,12 +369,11 @@ pub fn render_note(
     // open reaches past it.
     let mut own = vec![head.block()];
     own.extend(blocks::code("yaml", properties.unwrap_or("")));
-    let mut problems: Vec<ProblemRow> = Vec::new();
     if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
         let holder = vault.holder_of(given).unwrap_or_default();
         problems.push(repeated_id(
             source_id,
-            note,
+            &id.uuid,
             &id.uuid,
             &format!("the id `{given}` is also `{holder}`'s; this note is known by its path"),
         ));
@@ -352,11 +414,13 @@ pub fn render_note(
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(1))
+        .created_at(created.clone())
         .modified_at(note.modified_at.clone())
+        .touched_at(created)
         .words(words(&said).text)
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &note.id, &mut problems);
+        .build_or_record(source_id, &id.uuid, &mut problems);
 
     RenderedDocument {
         heading: None,
@@ -801,8 +865,102 @@ mod tests {
         assert!(log.rows[1].h3.is_none());
     }
 
+    /// A date in the note's properties is when the note was created, by
+    /// `created`, else `date`, else `published`, even one after the file's
+    /// mtime, which is its copy's, and it is what the note sorts by; the
+    /// mtime stays when it was modified, and the note's id does not move
+    /// with either.
+    #[test]
+    fn a_date_in_the_properties_is_when_the_note_was_created() {
+        let undated = render_note(
+            "notes",
+            &note("Log.md", "Arrived.\n"),
+            None,
+            &Vault::default(),
+        );
+        assert_eq!(undated.rows[0].created_at, None);
+        for (properties, created) in [
+            ("date: 2364-04-12", "2364-04-12T00:00:00Z"),
+            (
+                "tags: [log]\ncreated: \"2364-04-12T09:00+01:00\"",
+                "2364-04-12T09:00:00+01:00",
+            ),
+            ("published: '2364-04-11 08:30'", "2364-04-11T08:30:00Z"),
+            (
+                "published: 2364-04-12\ndate: 2364-04-11\ncreated: 2364-04-10",
+                "2364-04-10T00:00:00Z",
+            ),
+            (
+                "published: 2364-04-12\ndate: 2364-04-11",
+                "2364-04-11T00:00:00Z",
+            ),
+            ("date:\npublished: 2364-04-12", "2364-04-12T00:00:00Z"),
+            ("date: 2364-04-13T15:45:00Z", "2364-04-13T15:45:00Z"),
+            ("created: 2364-05-01", "2364-05-01T00:00:00Z"),
+        ] {
+            let log = render_note(
+                "notes",
+                &note("Log.md", &format!("---\n{properties}\n---\nArrived.\n")),
+                None,
+                &Vault::default(),
+            );
+            let row = &log.rows[0];
+            assert_eq!(row.created_at.as_deref(), Some(created), "{properties}");
+            assert_eq!(row.modified_at.as_deref(), Some("2364-04-13T15:45:00Z"));
+            assert_eq!(row.touched_at.as_deref(), Some(created), "{properties}");
+            assert_eq!(log.document_uuid, undated.document_uuid);
+            assert!(log.problems.is_empty(), "{:?}", log.problems);
+            let front = log.front.draw();
+            assert!(
+                front.contains(&format!("created_at: \"{created}\"\n")),
+                "{front}"
+            );
+        }
+    }
+
+    /// A date in the properties that is no date is a problem naming the
+    /// key and what it says, and the note renders with no `created_at`; a
+    /// later key is not read in its place.
+    #[test]
+    fn a_date_in_the_properties_that_is_no_date_is_a_problem() {
+        for (properties, key, said) in [
+            (
+                "created: stardate 41153.7\ndate: 2364-04-13",
+                "created",
+                "stardate 41153.7",
+            ),
+            ("date: 2364-13-01", "date", "2364-13-01"),
+        ] {
+            let log = render_note(
+                "notes",
+                &note("Log.md", &format!("---\n{properties}\n---\nArrived.\n")),
+                None,
+                &Vault::default(),
+            );
+            assert_eq!(log.rows[0].created_at, None, "{properties}");
+            assert!(join(&log.sections).contains("Arrived."));
+            assert!(!log.front.draw().contains("created_at"));
+            let found: Vec<_> = log
+                .problems
+                .iter()
+                .map(|p| {
+                    (
+                        p.field.as_deref(),
+                        p.sample.as_str(),
+                        p.scope_key.as_str(),
+                        p.item_uuid.as_deref(),
+                    )
+                })
+                .collect();
+            let doc = log.document_uuid.as_str();
+            assert_eq!(found, vec![(Some(key), said, doc, Some(doc))]);
+        }
+    }
+
     /// A date or a place that is none is a problem naming what was
-    /// written, and the row keeps no date or place.
+    /// written, and the row keeps no date or place. The problem is the
+    /// note's, about the heading: keyed by the note's path, the store
+    /// filed it under no node and never cleared it.
     #[test]
     fn a_marker_that_is_no_date_or_place_is_a_problem() {
         let log = render_note(
@@ -816,6 +974,10 @@ mod tests {
         );
         assert_eq!(log.rows[1].created_at, None);
         assert_eq!(log.rows[1].h3, None);
+        for p in &log.problems {
+            assert_eq!(p.scope_key, log.document_uuid, "{p:?}");
+            assert_eq!(p.item_uuid.as_deref(), Some(log.rows[1].uuid.as_str()));
+        }
         let mut said: Vec<_> = log
             .problems
             .iter()
@@ -896,6 +1058,7 @@ mod tests {
                 .collect();
             assert_eq!(repeated.len(), 1, "{:?}", doc.problems);
             assert_eq!(repeated[0].item_uuid.as_deref(), Some(nacelles.as_str()));
+            assert_eq!(repeated[0].scope_key, doc.document_uuid);
             assert!(repeated[0].sample.contains(name), "{:?}", repeated[0]);
         }
     }

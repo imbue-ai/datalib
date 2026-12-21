@@ -438,7 +438,7 @@ async fn index_head(root: &Path) -> anyhow::Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(&path).await?;
+    let pool = datalib_pin::open_reader_on_main(&path).await?;
     let generation = datalib_pin::generation(&pool).await;
     pool.close().await;
     Ok(generation?)
@@ -458,7 +458,7 @@ async fn store_head(path: &Path) -> anyhow::Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(path).await?;
+    let pool = datalib_pin::open_reader_on_main(path).await?;
     let head = datalib_pin::head(&pool).await;
     pool.close().await;
     Ok(head?.map(|pin| pin.commit().to_string()))
@@ -483,7 +483,7 @@ async fn curated_heads(root: &Path) -> BTreeMap<PathBuf, String> {
                 continue;
             }
             let head = async {
-                let pool = datalib_pin::open_reader(&path).await?;
+                let pool = datalib_pin::open_reader_on_main(&path).await?;
                 let head = datalib_pin::head(&pool).await;
                 pool.close().await;
                 anyhow::Ok(head?.map(|pin| pin.commit().to_string()))

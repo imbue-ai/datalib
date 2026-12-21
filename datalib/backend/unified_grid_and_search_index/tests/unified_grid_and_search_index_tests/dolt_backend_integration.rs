@@ -14,6 +14,7 @@ use datalib_unified_grid_and_search_index::db::{
 use datalib_unified_grid_and_search_index::dolt_repo::{groups_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
+use datalib_unified_grid_and_search_index::keys::{self, Configured, Key, Reads, Values};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
@@ -453,16 +454,33 @@ async fn a_key_suggests_its_values_most_rows_first() {
     .await;
     commit(&writer, "rows").await;
     let repo = DoltRepo::open(root.clone()).await.unwrap();
+    // A key on the author column, which the grid's search reads through
+    // `from:` instead, so its values are the column's alone.
+    static AUTHOR: datalib_query::table::SearchKey<DatalibNodeColumn> =
+        datalib_query::table::SearchKey {
+            key: "author",
+            aliases: &[],
+            column: DatalibNodeColumn::Author,
+            vocabulary: None,
+            case: datalib_query::table::Case::Folded,
+        };
+    let author = Key {
+        key: "author",
+        aliases: &[],
+        reads: Reads::Column(&AUTHOR),
+        case: datalib_query::table::Case::Folded,
+        closed: None,
+    };
     let values = |q: &'static str, typed: &'static str| {
-        let repo = &repo;
+        let (repo, author) = (&repo, &author);
         async move {
-            repo.value_counts(&parse_query(q), DatalibNodeColumn::Author, typed)
+            repo.key_values(&parse_query(q), author, typed, &Configured::default())
                 .await
                 .unwrap()
         }
     };
-    let pairs = |v: &[(&str, u64)]| -> Vec<(String, u64)> {
-        v.iter().map(|(s, n)| (s.to_string(), *n)).collect()
+    let pairs = |v: &[(&str, u64)]| -> Vec<(String, Option<u64>)> {
+        v.iter().map(|(s, n)| (s.to_string(), Some(*n))).collect()
     };
 
     assert_eq!(
@@ -777,7 +795,7 @@ async fn every_filter_key_is_served_by_an_index() {
     let key_queries: Vec<(String, bool)> = DatalibNode::KEYS
         .iter()
         .filter(|k| !FEW.contains(&k.key))
-        .map(|k| (format!("{}:x", k.key), SCANS.contains(&k.key)))
+        .map(|k| (format!("{}:{}", k.key, x(k.key)), SCANS.contains(&k.key)))
         .collect();
     let queries = key_queries
         .iter()
@@ -787,7 +805,10 @@ async fn every_filter_key_is_served_by_an_index() {
     let mut unserved: Vec<String> = Vec::new();
     let mut used: std::collections::BTreeSet<String> = Default::default();
     for key in FEW {
-        for q in [format!("{key}:x"), format!("{key}:x is:document")] {
+        for q in [
+            format!("{key}:{}", x(key)),
+            format!("{key}:{} is:document", x(key)),
+        ] {
             let plan = plan_of(&writer, &q).await;
             if plan.iter().any(|d| d.starts_with("SCAN datalib_nodes")) {
                 unserved.push(format!("{q:?} (reads every row): {plan:?}"));
@@ -1035,7 +1056,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             if key.column == DatalibNodeColumn::SourceId || SCANS.contains(&key.key) {
                 continue;
             }
-            let alone = plan_of(&writer, &format!("{}:x", key.key)).await;
+            let alone = plan_of(&writer, &format!("{}:{}", key.key, x(key.key))).await;
             let index = searched_index(&alone).expect("served alone").to_string();
             let covered = !NAMES_ONE_THING.contains(&key.key);
             let held = |column| Within {
@@ -1046,9 +1067,12 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                 // The source and the key as typed, and as the groups of a
                 // grouped grid that have been opened.
                 for (q, within) in [
-                    (format!("source:x {}:x{beside}", key.key), vec![]),
                     (
-                        format!("{}:x{beside}", key.key),
+                        format!("source:x {}:{}{beside}", key.key, x(key.key)),
+                        vec![],
+                    ),
+                    (
+                        format!("{}:{}{beside}", key.key, x(key.key)),
                         vec![held(DatalibNodeColumn::SourceId)],
                     ),
                     (format!("source:x{beside}"), vec![held(key.column)]),
@@ -1144,6 +1168,14 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             wrong.len(),
             wrong.join("\n")
         );
+    }
+}
+
+/// A value `key` takes: its first word where its words are closed.
+fn x(key: &str) -> &'static str {
+    match keys::grid().find(key).map(|k| k.values()) {
+        Some(Values::Words(words)) => words[0],
+        _ => "x",
     }
 }
 

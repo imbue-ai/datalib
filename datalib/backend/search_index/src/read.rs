@@ -1098,12 +1098,56 @@ pub enum Kept {
 /// What a search's filters keep, by document: one not here is left out.
 pub type KeptDocuments = HashMap<String, Kept>;
 
-/// Words as the two FTS5 queries each statement asks: in a piece's title or
-/// text, and in the title alone.
+/// Words as the two FTS5 queries each statement asks: in a piece's own
+/// words, and in its document's own row's, which are the title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WordsQuery {
     pub anywhere: String,
     pub title: String,
+}
+
+impl WordsQuery {
+    /// A piece holding every one of `terms`, each an FTS5 phrase or group
+    /// as typed, in its title, its body or its context (its document's
+    /// title and the names above it), and at least one of them in its own
+    /// title or body: a piece found by its context alone is the place
+    /// above it that the words name, which is found by its own title.
+    /// One term is asked of the piece's own words alone. `None` with no
+    /// term.
+    pub fn every(terms: &[String]) -> Option<WordsQuery> {
+        let ask = |own: &str, with_context: &str| match terms {
+            [] => None,
+            [one] => Some(format!("{{{own}}} : ({one})")),
+            _ => Some(format!(
+                "{{{with_context}}} : ({}) AND {{{own}}} : ({})",
+                terms.join(" AND "),
+                terms.join(" OR ")
+            )),
+        };
+        Some(WordsQuery {
+            anywhere: ask("title body", "title body context")?,
+            title: ask("title", "title context")?,
+        })
+    }
+
+    /// One term of a page's, which may be in any of its pieces' context;
+    /// [`WordsQuery::any_own`] then asks that one of the page's terms is
+    /// in its own words.
+    fn with_context(term: &str) -> WordsQuery {
+        WordsQuery {
+            anywhere: format!("{{title body context}} : ({term})"),
+            title: format!("{{title context}} : ({term})"),
+        }
+    }
+
+    /// A piece holding any of `terms` in its own title or body.
+    fn any_own(terms: &[String]) -> WordsQuery {
+        let any = terms.join(" OR ");
+        WordsQuery {
+            anywhere: format!("{{title body}} : ({any})"),
+            title: format!("{{title}} : ({any})"),
+        }
+    }
 }
 
 /// A piece holding a [`WordsQuery`], of those a search keeps.
@@ -1194,27 +1238,30 @@ impl Reader {
     }
 
     /// Pages (documents that are no conversation) holding every one of
-    /// `terms` somewhere among the pieces `kept`
-    /// keeps, of `sources` (all when `None`): a page's pieces are parts of
-    /// one thing, where a conversation's messages are each said on their
-    /// own. Best first by the sum of each term's best piece's BM25, each
-    /// landing on the piece holding the most of the terms, an item before
-    /// the text above them.
+    /// `terms`, each an FTS5 phrase or group as typed, somewhere among the
+    /// pieces `kept` keeps, of `sources` (all when `None`): a page's pieces
+    /// are parts of one thing, where a conversation's messages are each
+    /// said on their own. A term may be in the pieces' context, as long as
+    /// one of them is in the page's own words ([`WordsQuery::every`]).
+    /// Best first by the sum of each term's best piece's BM25, each landing
+    /// on the piece holding the most of the terms, an item before the text
+    /// above them.
     pub async fn page_words(
         &self,
-        terms: &[WordsQuery],
+        terms: &[String],
         sources: Option<&[String]>,
         kept: Option<&KeptDocuments>,
     ) -> Result<Vec<MessageHit>> {
         let mut pages: HashMap<i64, Page> = HashMap::new();
         for (i, term) in terms.iter().enumerate() {
+            let term = WordsQuery::with_context(term);
             let candidates: Vec<i64> = pages.keys().copied().collect();
             let among = match i {
                 0 => Among::Pages,
                 _ => Among::ThesePages(&candidates),
             };
             let mut next: HashMap<i64, Page> = HashMap::new();
-            self.each_piece(term, sources, kept, among, |piece| {
+            self.each_piece(&term, sources, kept, among, |piece| {
                 let page = match pages.get(&piece.doc_id) {
                     Some(held) if i > 0 => next.entry(piece.doc_id).or_insert_with(|| held.clone()),
                     None if i == 0 => next.entry(piece.doc_id).or_insert_with(|| Page {
@@ -1240,6 +1287,14 @@ impl Reader {
                 return Ok(Vec::new());
             }
         }
+        let candidates: Vec<i64> = pages.keys().copied().collect();
+        let mut own: HashSet<i64> = HashSet::new();
+        let among = Among::ThesePages(&candidates);
+        self.each_piece(&WordsQuery::any_own(terms), sources, kept, among, |piece| {
+            own.insert(piece.doc_id);
+        })
+        .await?;
+        pages.retain(|doc_id, _| own.contains(doc_id));
         let hits = pages
             .into_values()
             .map(|p| {
@@ -1285,10 +1340,10 @@ impl Reader {
         let mut rows = sql!(
             "search_index.read.list_matches_by_document",
             "WITH m AS MATERIALIZED ( \
-                 SELECT rowid AS section_id, 0 AS titled, -bm25(search_fts, 2.0, 1.0) AS score \
+                 SELECT rowid AS section_id, 0 AS titled, -bm25(search_fts, 2.0, 1.0, 0.3) AS score \
                    FROM search_fts WHERE search_fts MATCH ?1 \
                  UNION ALL \
-                 SELECT rowid, 1, -bm25(search_fts, 2.0, 1.0) \
+                 SELECT rowid, 1, -bm25(search_fts, 2.0, 1.0, 0.3) \
                    FROM search_fts WHERE ?3 AND search_fts MATCH ?2) \
              SELECT d.doc_id, d.document_uuid, \
                     json_group_array(json_array(s.section_id, s.uuid, m.titled, m.score)) \

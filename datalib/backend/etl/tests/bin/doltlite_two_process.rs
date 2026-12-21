@@ -491,7 +491,7 @@ async fn reopen(args: &Args) -> Result<Value> {
 /// What a fresh process sees once everyone else has let go.
 async fn probe(args: &Args) -> Result<Value> {
     let db = args.path("db")?;
-    let pool = datalib_pin::open_reader(&db)
+    let pool = datalib_pin::open_reader_on_main(&db)
         .await
         .context("open read-only")?;
     let head = doltlite_raw::head_commit(&pool).await?;
@@ -610,7 +610,7 @@ async fn watch(args: &Args) -> Result<Value> {
     let db = args.path("db")?;
     // Unpinned on purpose: the working-set count is one of the things
     // measured.
-    let pool = datalib_pin::open_reader(&db)
+    let pool = datalib_pin::open_reader_on_main(&db)
         .await
         .context("open read-only")?;
     write_atomic(&args.path("ready-out")?, b"ready")?;
@@ -697,7 +697,7 @@ async fn txn_read(args: &Args) -> Result<Value> {
     let until = args.path("until")?;
     let hold = Duration::from_millis(args.num("hold-ms", 200));
     let interval = Duration::from_millis(args.num("interval-ms", 5));
-    let pool = datalib_pin::open_reader(&db)
+    let pool = datalib_pin::open_reader_on_main(&db)
         .await
         .context("open read-only")?;
     let mut conn = pool.acquire().await.context("acquire")?;
@@ -1193,7 +1193,7 @@ fn guarded_reads(reader: &mut datalib_sql_guard::Reader) -> Result<()> {
 }
 
 async fn main_tip(db: &Path) -> Result<String> {
-    let pool = datalib_pin::open_reader(db).await?;
+    let pool = datalib_pin::open_reader_on_main(db).await?;
     let tip = sql!(
         "etl.two_process.read_main_tip",
         "SELECT hash FROM dolt_branches WHERE name = 'main'"
