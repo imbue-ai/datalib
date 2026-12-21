@@ -63,8 +63,8 @@ need_runfile() {
 # Under `bazel test` the parent *is* TEST_TMPDIR, which bazel wipes on
 # the target's next run, so only the `bazel run` case prunes here.
 RUNS_KEPT=3
-# A run dir can hold directories without u+w — `rsync -a` below carries
-# bazel's output modes into `stage/dist/` — and `rm -rf` cannot empty those.
+# `rm -rf` cannot empty a directory without u+w, and what a run copies out
+# of bazel's read-only outputs can keep their modes.
 remove_tree() { chmod -R u+w "$1" 2>/dev/null; rm -rf "$1"; }
 SCRATCH_PARENT="${TEST_TMPDIR:-${TMPDIR:-/tmp}}"
 # `date -u`: the prune below sorts on this name, and a local clock runs
@@ -129,52 +129,41 @@ if [[ -n "$WORKSPACE" ]]; then
   PLAYWRIGHT_CMD=(pnpm exec playwright test)
 else
   # ─── `bazel test` mode ───────────────────────────────────────────────
-  # The runfile entry for our own package.json is the canonical anchor.
-  # Resolving its parent directory in the runfiles tree gives us a
-  # spot where node_modules (from :node_modules), playwright.config.ts,
-  # tsconfig.json, and tests/e2e/ all sit side-by-side — exactly what
-  # Playwright expects under `cwd`.
-  PKG_RUNFILE="$(need_runfile _main/datalib/ui/package.json)"
-  UI_DIR="$(dirname "$PKG_RUNFILE")"
-  if [[ ! -d "$UI_DIR/node_modules" ]]; then
-    echo "ERROR: bazel-linked node_modules not present at $UI_DIR/node_modules" >&2
-    echo "Did :node_modules drop out of e2e_test's data?" >&2
-    exit 1
-  fi
+  # Playwright's spec-file walker skips symlinks (Node's `fs.readdir`
+  # with `withFileTypes:true` reports a symlink-to-file as
+  # `!isFile()`, so the walker excludes it — "Error: No tests found"
+  # even though the targets resolve fine for `node` itself), and a
+  # runfiles tree is symlinks, so the test inputs are copied into a
+  # tempdir as real files.
+  #
+  # One declared file at a time, never a directory: `rlocation` answers
+  # from the runfiles manifest, which names a file where it was built, so
+  # the directory around it is all of `bazel-bin/datalib/ui` — other
+  # targets' outputs, and specs since deleted from the repo.
+  UI_DIR="$DATALIB_TEST_E2E_RUN_DIR/stage"
+  for rloc in ${DATALIB_TEST_E2E_INPUTS_RLOCS:?}; do
+    input="$(need_runfile "$rloc" -f)"
+    staged="$UI_DIR/${rloc#_main/datalib/ui/}"
+    mkdir -p "${staged%/*}"
+    cp "$input" "$staged"
+  done
 
-  # The runfile dir contains symlinks back to source-tree files for
-  # package.json / playwright.config.ts / tests/, plus a bazel-managed
-  # `node_modules`. rules_js doesn't materialize the pnpm-style
-  # `node_modules/.bin/` shims — packages live at their canonical
+  # node_modules has to stay where rules_js put it (its packages
+  # reference each other by relative path across `node_modules`),
+  # so we link it in rather than copy.
+  PKG_RUNFILE="$(need_runfile _main/datalib/ui/package.json)"
+  ln -s "$(dirname "$PKG_RUNFILE")/node_modules" "$UI_DIR/node_modules"
+
+  # rules_js doesn't materialize the pnpm-style `node_modules/.bin/`
+  # shims — packages live at their canonical
   # `node_modules/<scope>/<name>/` path. Invoke the playwright cli
   # JavaScript directly via `node`.
   PLAYWRIGHT_CLI="$UI_DIR/node_modules/@playwright/test/cli.js"
   if [[ ! -f "$PLAYWRIGHT_CLI" ]]; then
     echo "ERROR: playwright cli not found at $PLAYWRIGHT_CLI" >&2
+    echo "Did :node_modules drop out of _E2E_DATA in datalib/ui/BUILD.bazel?" >&2
     exit 1
   fi
-
-  # Playwright's spec-file walker skips symlinks (Node's `fs.readdir`
-  # with `withFileTypes:true` reports a symlink-to-file as
-  # `!isFile()`, so the walker excludes it — "Error: No tests found"
-  # even though the targets resolve fine for `node` itself). The
-  # runfiles tree has the specs and configs as symlinks back to
-  # bazel-out / source, so we rehome the test inputs into a tempdir
-  # as real files (rsync -L resolves symlinks during the copy).
-  STAGE_DIR="$DATALIB_TEST_E2E_RUN_DIR/stage"
-  mkdir -p "$STAGE_DIR"
-  rsync -aL \
-    --exclude node_modules \
-    --exclude e2e_test \
-    --exclude run_e2e.sh \
-    --exclude test-results \
-    "$UI_DIR/" "$STAGE_DIR/"
-  # node_modules has to stay where rules_js put it (its packages
-  # reference each other by relative path across `node_modules`),
-  # so we link it in rather than copy.
-  ln -s "$UI_DIR/node_modules" "$STAGE_DIR/node_modules"
-  UI_DIR="$STAGE_DIR"
-  PLAYWRIGHT_CLI="$STAGE_DIR/node_modules/@playwright/test/cli.js"
 
   # Browser binaries are not a bazel input — they come from the host's
   # ~/Library/Caches/ms-playwright via env_inherit=HOME (see the
