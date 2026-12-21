@@ -160,9 +160,9 @@ PDF_THAT_WILL_NOT_IDENTIFY = (
     "|||fetch_failed|classify: Invalid PDF structure"
 )
 TAKEOUT_POST_NOT_A_VIDEO = (
-    "50d82e65-dc5d-522f-afdd-0ded04b3d8f0"
+    "160793f0-0f9b-58b5-a945-5ac745ea3b71"
     "|warning|ingest|entity"
-    "|skipped:youtube_watch_history:e81888464c90ec04"
+    "|skipped:youtube_watch_history:577bf1fb9a7c70d8"
     "||videoUrl|deliberate_loss|www.youtube.com/post"
 )
 TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
@@ -184,19 +184,9 @@ TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS = (
 # only said in the log.
 TAKEOUT_UNREAD_FILES = [
     (
-        "4d7311bb-8751-593b-a3e2-80c298e0ae3b|warning|ingest|entity"
-        "|skipped:unread_files:cdda41ed1b897705||file|uncovered_type"
-        "|Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"
-    ),
-    (
         "e348beb8-1f24-5da7-b962-193299a74a22|warning|ingest|entity"
         "|skipped:unread_files:0bf544a34be30f8f||file|uncovered_type"
         "|Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"
-    ),
-    (
-        "e9c2e034-ddb1-5a2a-871d-79455adc1169|warning|ingest|entity"
-        "|skipped:unread_files:b46675de73f27a2b||file|uncovered_type"
-        "|Keep/<name>.json: 1 file (419 bytes) that no feed reads"
     ),
     (
         "eb0f0733-b37b-504e-80a5-d90d38997842|warning|ingest|entity"
@@ -263,7 +253,7 @@ EXPECTED_DOWNLOAD_FILINGS = {
         "error|Source Data|google-takeout|",
         "warning|Google Chat Message||TNG-BRIDGE/T2/T2",
         "warning|Google Chat Message||TNG-BRIDGE/T3/T3",
-        *["warning|Source Data|google-takeout|"] * 5,
+        *["warning|Source Data|google-takeout|"] * 3,
     ],
     "tng_notes": ["warning|Note|Medical log|Sickbay/Medical log.md"],
     "tng_pdfs": ["error|Folder|holodeck|holodeck", "warning|Source Data|tng_pdfs|"],
@@ -321,7 +311,7 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
         ),
     ],
     # Riker's message whose two photos carry a key render does not read (one
-    # problem, found twice); the tables no feed reads; his video chat; and the
+    # problem, found twice); the browser cookie no page shows; his video chat; and the
     # post in a group the account has left.
     "facebook": [
         (
@@ -333,10 +323,8 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
         (
             "00000000-0000-85bc-89b7-94cd8230867f|warning|deliberate_loss"
             "|unrendered_tables:all|00000000-0000-8995-aa3b-f611f03c5942"
-            "|3 rows in 3 tables are stored, but no page shows them and search "
-            "cannot find them: ads_information_story_views_in_past_7_days, "
-            "logged_information_search_your_search_history, "
-            "your_facebook_activity_posts_your_videos"
+            "|1 row in 1 table is stored, but no page shows it and search "
+            "cannot find it: security_and_login_information_device_login_cookies"
         ),
         (
             "00000000-0000-85cb-8186-ad3111e24690|warning|uncovered_type"
@@ -344,8 +332,8 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
             "|call_duration has a type Datalib does not read and was left empty: int"
         ),
         (
-            "00000000-0000-87a6-94c2-08a825693c12|warning|not_found"
-            "|00000000-0000-8f4d-b0a7-cfeb302ede83|0b754b28-2000-83b2-9916-69a95bb3c612"
+            "00000000-0000-8f5a-9355-d5b92e381ac1|warning|not_found"
+            "|00000000-0000-8564-b689-38aea5a850f0|0b754b28-2000-827c-82a8-0f6f7a861820"
             "|group is not there upstream: the post names a group the export's list "
             "of groups lacks, so it is in no group here"
         ),
@@ -1401,6 +1389,24 @@ class IngestedTngPipelineTest(unittest.TestCase):
         result.check_returncode()
         return result
 
+    def _assert_a_later_takeout_export_keeps_every_id(self) -> None:
+        """The second sync read `Takeout_v2`, which holds every record of
+        the first export with its dates in winter time: what it holds more
+        is added, and nothing leaves the raw store."""
+        store = self.workspace / "google-takeout" / "ingest" / "entities.doltlite_db"
+        added = {"youtube_watch_history": 4, "gemini_activity": 3, "export_records": 20}
+        for table, n in added.items():
+            self.assertEqual(
+                self._query(
+                    store,
+                    "SELECT diff_type || '|' || count(*) "
+                    f"FROM dolt_diff_{table} WHERE diff_type <> 'modified' "
+                    "GROUP BY diff_type;",
+                ),
+                [f"added|{n}"],
+                f"every row {table} has held, from both exports",
+            )
+
     def test_pipeline_resume_and_reset(self) -> None:
         self.maxDiff = None
         # --- Run 1: fresh workspace. Full ingest.
@@ -2034,6 +2040,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             },
             "the contacts diff between the two fixture commits",
         )
+        self._assert_a_later_takeout_export_keeps_every_id()
         # #898: the second sync deleted `Maquis.vcf`, and its contacts left
         # the source with it; `Borg.vcf`, untouched, kept all four.
         self.assertEqual(

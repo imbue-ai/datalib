@@ -8,7 +8,7 @@
 # What the build needs from the host is short, because Bazel brings its
 # own Node, Python, Rust, doltlite and models: a C/C++ toolchain
 # and the libraries two build scripts link, `python3` for the fixture
-# scripts, `rsync` for the e2e wrapper, the stock `sqlite3` CLI for the
+# scripts, `rsync` for the runtime staging, the stock `sqlite3` CLI for the
 # beeper extract, and Playwright's browsers with their OS libraries.
 # Node and latchkey are here for the person, not the build: a checkout
 # build runs latchkey from a staged runtime (docs/dev/first_time_dev.md),
@@ -50,8 +50,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # git               workspace_status.sh, crate fetches that vendor from git.
 # gdb               a `datalib-step` whose exit stalls prints every thread's
 #                   stack through it (datalib_step/lib/src/exit_watchdog.rs).
-# rsync             `//datalib/ui:e2e_test`'s wrapper stages the spec
-#                   tree with `rsync -aL`.
+# rsync             `scripts/stage_runtime.sh`, which
+#                   `//tools:stage_runtime_test` runs.
 # sqlite3           the beeper extract shells out to the *stock* CLI
 #                   (doltlite misreads stock type codes); libsqlite3-0
 #                   alone does not carry it.

@@ -1,0 +1,20 @@
+{
+  "friends_v2": [
+    {
+      "name": "Reginald Barclay",
+      "timestamp": 12599400000
+    },
+    {
+      "name": "William Riker",
+      "timestamp": 12433860000
+    },
+    {
+      "name": "Data",
+      "timestamp": 12433860300
+    },
+    {
+      "name": "Beverly Howard",
+      "timestamp": 12437260200
+    }
+  ]
+}

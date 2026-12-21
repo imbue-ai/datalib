@@ -329,7 +329,7 @@
   },
   "facebook": {
     "schema_hash": "c5e55e15a075eeef0ca463b21f6389e2d4b62479d0d66b5bac6abad808b9706e",
-    "schema_version": 1,
+    "schema_version": 3,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
@@ -522,8 +522,8 @@
     ]
   },
   "google_takeout": {
-    "schema_hash": "be01032ff2bab4cfd15f0cff8e3a242a49475bee51a220be0047df10d8e68f6e",
-    "schema_version": 7,
+    "schema_hash": "c8d1b62ac669593ba255303c3018c68cd551fcd7b3ec655b2a84e45748025e41",
+    "schema_version": 8,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE chat_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
@@ -537,6 +537,9 @@
       "CREATE INDEX chat_messages_by_group ON chat_messages(group_id)",
       "CREATE TABLE chat_users( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE chat_users_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE export_records( id TEXT PRIMARY KEY, payload BLOB NULL, feed TEXT NOT NULL, file TEXT NOT NULL, occurred_at TEXT NULL)",
+      "CREATE TABLE export_records_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX export_records_by_file ON export_records(file)",
       "CREATE TABLE gemini_activity( id TEXT PRIMARY KEY, payload BLOB NULL, occurred_at TEXT NULL)",
       "CREATE TABLE gemini_activity_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE gemini_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
@@ -544,6 +547,10 @@
       "CREATE INDEX gemini_attachments_by_name ON gemini_attachments(name, blake3)",
       "CREATE INDEX gemini_attachments_by_owner_id ON gemini_attachments(owner_id)",
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
+      "CREATE TABLE keep_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE keep_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX keep_attachments_by_name ON keep_attachments(name, blake3)",
+      "CREATE INDEX keep_attachments_by_owner_id ON keep_attachments(owner_id)",
       "CREATE TABLE maps_photo_files( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE maps_photo_files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX maps_photo_files_by_name ON maps_photo_files(name, blake3)",
@@ -656,7 +663,7 @@
   },
   "linkedin": {
     "schema_hash": "ab4780dc31cde132c028cc019752a6ab1daaaca5504874bda79fdfeebac2d3c0",
-    "schema_version": 0,
+    "schema_version": 1,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",

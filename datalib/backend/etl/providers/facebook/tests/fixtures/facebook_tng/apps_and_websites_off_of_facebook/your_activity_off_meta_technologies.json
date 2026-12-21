@@ -1,0 +1,51 @@
+[
+  {
+    "media": [],
+    "label_values": [
+      {
+        "label": "Name",
+        "value": "risa.example"
+      },
+      {
+        "title": "Events",
+        "dict": [
+          {
+            "title": "",
+            "dict": [
+              {
+                "label": "ID",
+                "value": "600000000000011"
+              },
+              {
+                "label": "Event",
+                "value": "PAGE_VIEW"
+              },
+              {
+                "label": "Received on",
+                "timestamp_value": 12599300000
+              }
+            ]
+          },
+          {
+            "title": "",
+            "dict": [
+              {
+                "label": "ID",
+                "value": "600000000000011"
+              },
+              {
+                "label": "Event",
+                "value": "PURCHASE"
+              },
+              {
+                "label": "Received on",
+                "timestamp_value": 12599300060
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "fbid": "170100000000405"
+  }
+]

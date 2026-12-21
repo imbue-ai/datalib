@@ -1,0 +1,24 @@
+{
+  "discoverSourcesJob": {
+    "projectId": "0b5c1d2e-1701-4d00-8000-00000000000d",
+    "query": "dilithium recrystallization",
+    "discoverSourcesResults": {
+      "discoveredSources": [
+        {
+          "sourceUrl": "https://memory-alpha.example/wiki/Dilithium",
+          "title": "Dilithium",
+          "explanation": "What it is and how it regulates the reaction.",
+          "isImported": true
+        },
+        {
+          "sourceUrl": "https://memory-alpha.example/wiki/Rura_Penthe",
+          "title": "Rura Penthe",
+          "explanation": "Where the Klingons mine it."
+        }
+      ],
+      "overview": "Two pages on dilithium and its recrystallization."
+    }
+  },
+  "createdAt": "2026-04-10T08:10:05.500005Z",
+  "lastUpdateTime": "2026-04-10T08:10:06.600006Z"
+}

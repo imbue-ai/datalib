@@ -3,25 +3,33 @@
 pub mod attachment_path;
 pub mod coverage;
 pub mod db;
+pub mod export_records;
 pub mod gemini_apps;
 pub mod google_chat;
+pub mod google_meet;
 pub mod google_voice;
+pub mod keep;
 pub mod maps_photos;
 pub mod maps_reviews;
 pub mod maps_saved_places;
 pub mod mdl_html;
+pub mod my_activity;
 pub mod my_maps;
+pub mod notebooklm;
 pub mod per_file;
 pub mod play_books;
+pub mod play_store;
 pub mod saved_lists;
 pub mod schema_raw;
 pub mod shape;
+pub mod tasks;
 pub mod time;
 pub mod unpack;
 pub mod youtube_subscriptions;
 pub mod youtube_watch_history;
 
 pub use db::{db_path_for, RawDb};
+use export_records::ExportFeed;
 
 use datalib_etl::download_problems::RunProblemKind;
 use datalib_etl_files::fingerprint_cache::{abs_key, canonical_root, FingerprintCache};
@@ -34,6 +42,7 @@ use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
 use serde::{Deserialize, Serialize};
+use strum::VariantArray as _;
 use tracing::{info, warn};
 
 /// One switch per Takeout feed. Defaults are all `false` — a fresh
@@ -61,6 +70,19 @@ pub struct SyncFlags {
     pub my_maps: bool,
     /// Play Books highlights, notes, bookmarks and listening positions.
     pub play_books: bool,
+    /// Keep notes and lists, with the pictures and recordings on them.
+    pub keep: bool,
+    /// Google Tasks lists.
+    pub tasks: bool,
+    /// My Activity's page for each product but Gemini: searches, files opened,
+    /// videos watched.
+    pub my_activity: bool,
+    /// NotebookLM notebooks: their chats, and what their sources are.
+    pub notebooklm: bool,
+    /// What was installed, acquired and bought on Google Play.
+    pub play_store: bool,
+    /// Google Meet's history of calls.
+    pub google_meet: bool,
 }
 
 impl SyncFlags {
@@ -78,6 +100,12 @@ impl SyncFlags {
             maps_saved_lists: true,
             my_maps: true,
             play_books: true,
+            keep: true,
+            tasks: true,
+            my_activity: true,
+            notebooklm: true,
+            play_store: true,
+            google_meet: true,
         }
     }
 }
@@ -126,6 +154,8 @@ pub struct FetchSummary {
     pub maps_saved_lists: usize,
     pub my_maps_placemarks: usize,
     pub play_books_annotations: usize,
+    /// Rows of `export_records`, whichever feed they are of.
+    pub export_records: usize,
     pub blobs_stored: usize,
     /// Feeds that failed as a whole, each a `phase:<feed>` problem row.
     pub feeds_failed: usize,
@@ -421,6 +451,22 @@ async fn read_tree(
         if let Some(n) = found.run_phase("play_books", feed).await {
             summary.play_books_annotations = n.written;
             summary.removed += n.removed;
+        }
+    }
+    for &feed in ExportFeed::VARIANTS {
+        if !feed.is_on(&opts.sync) {
+            continue;
+        }
+        let read = export_records::ingest(&db, scan, feed, progress, found);
+        if let Some(n) = found.run_phase(feed.as_str(), read).await {
+            summary.export_records += n.written;
+            summary.removed += n.removed;
+        }
+    }
+    if opts.sync.keep {
+        let files = keep::ingest_attachments(&db, scan, found);
+        if let Some(stored) = found.run_phase("keep_attachments", files).await {
+            summary.blobs_stored += stored;
         }
     }
     summary.feeds_failed = found.count(RunProblemKind::Phase);

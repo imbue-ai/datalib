@@ -1,8 +1,8 @@
 # Facebook render
 
 What the tables of a mirrored export
-([`../facebook/INGEST.md`](../facebook/INGEST.md)) become, in six feeds
-(`src/processor.rs`):
+([`../facebook/INGEST.md`](../facebook/INGEST.md)) become: six feeds
+(`src/processor.rs`), and a page for every other file (`src/pages.rs`).
 
 | feed | table | one document per |
 |---|---|---|
@@ -12,6 +12,10 @@ What the tables of a mirrored export
 | reactions | `…comments_and_reactions_likes_and_reactions` | the whole feed: `👍 X liked Y's post.`, with the post's URL |
 | friends | `connections_friends_your_friends` | friend, as a contact in one "Friends" group with a "Friends since" field, and their name as their handle |
 | Messenger | `messenger_threads` + `messenger_messages` | conversation: each message with its photos, sticker, shared link (`🔗`) and reactions; an unsent one as a note. It sits under the inbox Facebook filed it in, a `Facebook Inbox` node |
+
+A photo of an album is keyed by the album's id and its own, the name of
+its file without the extension, so renaming the album, which renames the
+folder in every photo's `uri`, keeps it.
 
 Comments and reactions are each one feed, oldest first, because the
 export does not say which post they were left on in any form we can
@@ -23,11 +27,43 @@ Reactions come in two shapes at once: `likes_and_reactions.json` is
 `likes_and_reactions_1.json` is `data[].reaction` rows (reaction, actor,
 a `title` sentence). Both files describe the same events, so they are
 merged on `(timestamp, reaction)`, taking what each has: the sentence
-from one, the URL from the other.
+from one, the URL from the other. The node is keyed on that pair too, so
+an export with only one of the files keeps it.
 
 Every post, comment and reaction is written under the profile's full
 name, and every document declares the profile row beside its own, so a
 name change renders them all again.
+
+## A page for every other file
+
+A file no feed draws, and the profile and the groups joined, which the
+feeds read only for names, is a page (`Facebook Export Page`) through
+doc-common's `record_page`, under a node for its top folder
+(`Facebook Export Folder`). The page says what the file holds, where its
+name does not (`EXPLAINED`), how many records there are and the file's
+path in the export. Each record is a node on it, newest first:
+
+- **Its name** is a field that says what it is (`title`, `text`,
+  `action`, a `Name` label, the place it is of), or nothing.
+- **Its time** is its `timestamp`, else a label such as `Visit time`.
+- **Its photo or video** is drawn, and a file the export left out is
+  named with "(not in the export)".
+- **Every other field** is beside its name in a table (`facts.rs`). The
+  walk knows the shapes the export is made of and no file's own fields,
+  so a file or a field Facebook adds shows at once. A list of records is
+  a table, a list or table of more than 12 is folded under its name, and
+  a section of more than 6 fields is a table of its own. A field with no
+  value is left out, and the page says so.
+
+**A page is made only of the folders `schema_raw::EXPORT_FOLDERS` names
+and, in the security folder, the files `pages.rs` names**, since
+`security_and_login_information/` also holds the cookies that sign in to
+the account. A file it does not name is in the `unrendered_tables:all`
+warning. A field whose name has "cookie" in it is never drawn on any
+page: it reads "kept in the raw store, not shown here".
+
+A record has no id of its own, so its node is keyed by its table, time
+and name, and its place among those alike in all three.
 
 ## Who is who
 
@@ -49,7 +85,9 @@ moment it was posted and the last the text it has now — in the
 `label_values` shape, with the text under `Text`. Neither names the post
 or comment it is a version of. `edits.rs` ties each version to the most
 alike post or comment made no later than it (`similar`'s ratio at least
-0.6), keeping versions that share an `fbid` together. A post's text, for
+0.6), keeping versions that share an `fbid` together. A newer export
+gives them none: versions tied to one post are that post's, and versions
+that match no post are together where each reads like the one before it. A post's text, for
 this, is what it says and a life event's description; a mention counts
 the same with its `@[…]` markup or without, since an edit writes it one
 way and the post the other. The earlier versions fold into one "✎
@@ -81,8 +119,8 @@ shape plus a `group`, and joins the comments feed.
 
 Facebook adds fields without notice, and a field this crate does not read
 would otherwise vanish without a word. So every Messenger
-message and conversation, every post (both shapes) and every comment
-is checked against the keys read, and each other key is a warning
+message and conversation, post (both shapes), comment, reaction, album
+and friend is checked against the keys read, and each other key is a warning
 on the document, under the item's own node, with the field, its JSON pointer and — never the value —
 its shape: `int`, `string(12 chars)`, `object{a,b}`. A `label_values`
 entry whose label is not used is `label_values:<label>`; a
@@ -96,8 +134,8 @@ is read. Beside those:
 | `content`, `NotFound` | warning | the export withholds the message (`is_geoblocked_for_viewer`, `is_unsent_image_by_messenger_kid_parent`) |
 | `group`, `NotFound` | warning | a group post whose group the membership file does not name |
 
-Every table no feed reads (photos and videos outside posts and albums,
-places, search history and more) is counted in one
+Every table neither a feed nor a page reads (the cookie files, and any
+file outside `schema_raw::EXPORT_FOLDERS`) is counted in one
 `unrendered_tables:all` warning, naming a few.
 
 Counting them over a real export says what to build next:

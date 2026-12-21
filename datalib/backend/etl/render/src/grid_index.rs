@@ -49,6 +49,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use tokio::sync::Mutex;
 
+use crate::indexed_markdown::Changes;
 use crate::section::Section;
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -2296,60 +2297,58 @@ fn read_open_store(
     indexed: Option<&HashSet<String>>,
     pass: &mut PassCounts,
 ) -> Result<ToRead> {
-    let pin = store.pin().expect("a reader is pinned at open").clone();
-    let from = match cursor {
-        Some(c) => store
-            .resolve_commit(&c.commit, c.tree.as_deref())
-            .with_context(|| format!("resolve {stanza}'s cursor"))?
-            // Neither is there: the diff below fails on it and says so.
-            .or_else(|| Some(c.commit.clone())),
-        None => None,
-    };
-    let cursor = from.as_deref();
-    let scan = store
-        .changed_since(cursor, &pin)
+    let head = store
+        .pin()
+        .expect("a reader is pinned at open")
+        .commit()
+        .to_string();
+    let changes = store
+        .changes_since(cursor.map(|c| (c.commit.as_str(), c.tree.as_deref())))
         .with_context(|| format!("diff render store for {stanza}"))?;
     // Say which path was taken: a cold start that fires silently on every
     // run looks exactly like a fast one from the outside — it just does
     // more work and still gets the right answer.
-    match (&scan.render, cursor) {
-        (None, None) => {
+    let changed = match changes {
+        Changes::Whole => {
             pass.read_whole += 1;
-            tracing::info!(
-                source = %stanza,
-                "no cursor for this source; reading its whole render store"
-            )
+            match cursor {
+                None => tracing::info!(
+                    source = %stanza,
+                    "no cursor for this source; reading its whole render store"
+                ),
+                Some(c) => tracing::warn!(
+                    source = %stanza,
+                    from = c.commit,
+                    "cursor unusable against this render store; reading it whole"
+                ),
+            }
+            None
         }
-        (None, Some(from)) => {
-            pass.read_whole += 1;
-            tracing::warn!(
-                source = %stanza,
-                from,
-                "cursor unusable against this render store (reset, rebuilt, or \
-                 no dolt_diff); falling back to reading it whole"
-            )
-        }
-        (Some(changed), _) if changed.is_empty() => tracing::debug!(
-            source = %stanza,
-            scan_ms = scan.scan_elapsed.map(|d| d.as_millis() as u64),
-            "no documents changed since the last index"
-        ),
-        (Some(changed), _) => {
+        Changes::Since(changed) => Some(changed),
+    };
+    let touched = changed
+        .as_ref()
+        .map(crate::indexed_markdown::Changed::documents_touched);
+    if let (Some(changed), Some(touched)) = (&changed, &touched) {
+        let scan_ms = changed.took.as_millis() as u64;
+        if touched.is_empty() {
+            tracing::debug!(source = %stanza, scan_ms, "no documents changed since the last index")
+        } else {
             pass.sources_changed += 1;
-            pass.documents_changed += changed.len();
+            pass.documents_changed += touched.len();
             tracing::info!(
                 source = %stanza,
-                changed = changed.len(),
-                scan_ms = scan.scan_elapsed.map(|d| d.as_millis() as u64),
+                changed = touched.len(),
+                scan_ms,
                 "documents changed since the last index"
             )
         }
     }
     // Only the documents' ids here; the load reads them a page at a time.
-    let mut present: Vec<String> = match &scan.render {
-        Some(changed) if changed.is_empty() => Vec::new(),
-        Some(changed) => store
-            .owners_in(&changed.iter().cloned().collect::<Vec<_>>())
+    let mut present: Vec<String> = match &touched {
+        Some(touched) if touched.is_empty() => Vec::new(),
+        Some(touched) => store
+            .owners_in(&touched.iter().cloned().collect::<Vec<_>>())
             .with_context(|| format!("read which changed documents {stanza} holds"))?,
         None => store
             .all_owners()
@@ -2357,9 +2356,9 @@ fn read_open_store(
     };
     present.sort_unstable();
     let held: HashSet<&str> = present.iter().map(String::as_str).collect();
-    let mut removed: Vec<String> = match &scan.render {
+    let mut removed: Vec<String> = match &touched {
         // An id the diff named that the store no longer has is a deletion.
-        Some(changed) => changed
+        Some(touched) => touched
             .iter()
             .filter(|u| !held.contains(u.as_str()))
             .cloned()
@@ -2377,24 +2376,15 @@ fn read_open_store(
             .collect(),
     };
     removed.sort_unstable();
-    let head = match scan.new_head {
-        Some(commit) => {
-            let tree = store
-                .tree_of(&commit)
-                .with_context(|| format!("read the tree of {stanza}'s render store"))?;
-            Some((commit, tree))
-        }
-        None => None,
+    let tree = store
+        .tree_of(&head)
+        .with_context(|| format!("read the tree of {stanza}'s render store"))?;
+    let whole = changed.is_none();
+    let problems = match changed {
+        Some(changed) => page::ProblemsRead::Of(changed.problems),
+        None => page::ProblemsRead::Whole,
     };
-    let problems = match (&scan.render, cursor) {
-        (Some(_), Some(from)) => page::ProblemsRead::Of(
-            store
-                .problem_nodes_changed(from, &pin)
-                .with_context(|| format!("diff the problems of {stanza}"))?,
-        ),
-        _ => page::ProblemsRead::Whole,
-    };
-    Ok((present, removed, problems, head, scan.render.is_none()))
+    Ok((present, removed, problems, Some((head, tree)), whole))
 }
 
 /// Write one source's changes, problems and cursor in one transaction
@@ -5942,8 +5932,7 @@ mod source_cursor_tests {
         let store = IndexedMarkdownStore::open_for_reading(&rendered_root(root, "src"), None)
             .unwrap()
             .expect("the store has commits");
-        let pin = store.pin().unwrap().clone();
-        let head = store.changed_since(None, &pin).unwrap().new_head.unwrap();
+        let head = store.pin().unwrap().commit().to_string();
         let tree = store.tree_of(&head).unwrap();
         store.close();
         assert_eq!(recorded.commit, head, "the cursor is the store's HEAD");

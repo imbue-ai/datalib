@@ -14,6 +14,7 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
         "//datalib/backend/etl/doc-common:datalib_etl_doc_common",
         "//datalib/backend/etl/providers/google_takeout:datalib_etl_google_takeout",
@@ -29,6 +30,7 @@ rust_library(
         "@datalib_crates//:htmd",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
+        "@datalib_crates//:strum",
         "@datalib_crates//:tokio",
         "@datalib_crates//:url",
     ],

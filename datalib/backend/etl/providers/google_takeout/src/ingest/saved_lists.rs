@@ -20,6 +20,7 @@ pub const FEED: Feed = Feed {
     name: "maps_saved_lists",
     dir: "Saved",
     reads: |rel| rel.ends_with(".csv") && rel.matches('/').count() == 1,
+    products_inside: false,
 };
 
 impl FromFile for MapsSavedListRow {

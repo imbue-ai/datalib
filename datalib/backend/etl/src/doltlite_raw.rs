@@ -539,7 +539,7 @@ async fn rekey_problems_of_any_stage(
 
 /// Gives each problem about a record of `table` the key `new_key` makes of
 /// the record's id, its own id minted again; `None` leaves it as it is.
-pub(crate) async fn rekey_problems_of(
+pub async fn rekey_problems_of(
     conn: &mut sqlx::SqliteConnection,
     table: &str,
     new_key: impl Fn(&str) -> Option<crate::download_problems::ProblemKey>,

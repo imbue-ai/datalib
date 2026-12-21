@@ -395,10 +395,13 @@ const OTHER_PAGE_LABELS: &[&str] = &[
     "App used at creation time",
     "Third-party app used at creation time",
     "Translation should be skipped",
+    "Location tag",
+    "Profile type at creation",
+    "Text effects disabled",
+    "Number of times you saw the recommendations opt-out prompt",
 ];
 
-/// A post on someone else's page or profile: the `label_values` shape,
-/// keyed by Facebook's own `fbid`.
+/// A post on someone else's page or profile: the `label_values` shape.
 fn other_page_post(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
     let inputs = Inputs::default();
     inputs.read(OTHER_POSTS_TABLE, row_id);
@@ -427,6 +430,9 @@ fn other_page_post(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
         body.line(vec![text(format!("— {feeling}"))]);
     }
     let date_ms = ts_ms(v, "timestamp");
+    for place in tagged_places(v) {
+        body.line(place.line());
+    }
     if let Some(edited) = label_value(v, "Last modified")
         .and_then(|lv| lv.get("timestamp_value"))
         .and_then(Value::as_i64)
@@ -442,6 +448,40 @@ fn other_page_post(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
     item.problems = unread_keys(v, &["fbid", "label_values", "media", "timestamp"], "");
     item.problems.extend(unread_labels(v, OTHER_PAGE_LABELS));
     one_item_chat(row_id, inputs, display, None, item, owner)
+}
+
+/// The places a post on another page is tagged with: a `Location tag`
+/// section with one entry a place, its name and what else is known of it
+/// each under a label.
+fn tagged_places(v: &Value) -> Vec<Place> {
+    let entries = |v: &Value| {
+        let dict = v.get("dict").and_then(Value::as_array);
+        dict.cloned().unwrap_or_default()
+    };
+    let sections = v.get("label_values").and_then(Value::as_array);
+    let tagged = sections
+        .into_iter()
+        .flatten()
+        .filter(|lv| str_field(lv, "title") == Some("Location tag"));
+    tagged
+        .flat_map(entries)
+        .filter_map(|place| {
+            let said = entries(&place);
+            let (name, rest): (Vec<&Value>, Vec<&Value>) = said
+                .iter()
+                .partition(|lv| str_field(lv, "label") == Some("Name"));
+            let values = |of: Vec<&Value>| {
+                let values = of.into_iter().filter_map(|lv| str_field(lv, "value"));
+                values.collect::<Vec<_>>().join(", ")
+            };
+            let (name, address) = (values(name), values(rest));
+            (!name.is_empty()).then_some(Place {
+                name,
+                url: None,
+                address: (!address.is_empty()).then_some(address),
+            })
+        })
+        .collect()
 }
 
 /// Where a post says it was.

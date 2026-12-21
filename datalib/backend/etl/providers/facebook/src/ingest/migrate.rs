@@ -10,8 +10,12 @@ use serde_json::Value;
 use sqlx::SqliteConnection;
 
 use super::messenger::ThreadFile;
-use super::schema_raw::{MediaBlobRow, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE};
-use super::{collect_uris, upsert_rows, Record};
+use super::schema_raw::{
+    MediaBlobRow, ALBUMS_TABLE, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, NEVER_BY_FBID,
+};
+use super::{collect_uris, content_id, key_rows, row_id, upsert_rows, Record};
+use datalib_etl::doltlite_raw as dr;
+use datalib_etl::download_problems::ProblemKey;
 use datalib_sql::{sql, sql_id, Sql};
 
 /// A build before the Messenger tables gave every conversation a table
@@ -90,6 +94,86 @@ pub async fn messenger_tables(conn: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
+/// A build before this rung keyed an album by a hash of its whole record,
+/// so a photo added to it made it another album.
+pub async fn rekey_albums(conn: &mut SqliteConnection) -> Result<()> {
+    rekey(conn, ALBUMS_TABLE).await
+}
+
+/// A build before this rung keyed these by `fbid` or by a hash of the
+/// whole record, so an edit made a post another post, and so did an
+/// export with no `fbid`s.
+pub async fn rekey_without_fbid(conn: &mut SqliteConnection) -> Result<()> {
+    for table in NEVER_BY_FBID {
+        rekey(conn, table).await?;
+    }
+    Ok(())
+}
+
+/// Gives each row of `table`, a constant of this crate, the key this build
+/// gives its record, with its media edges and their problems.
+async fn rekey(conn: &mut SqliteConnection, table: &str) -> Result<()> {
+    if !table_exists(conn, table).await? {
+        return Ok(());
+    }
+    // Audited: `table` is a constant of this crate.
+    let stored: Vec<(String, String)> = Sql::dynamic(
+        sql_id!("facebook.migrate.read_records"),
+        format!("SELECT id, json(payload) FROM {table} WHERE payload IS NOT NULL"),
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("read {table}"))?;
+    let records = stored
+        .into_iter()
+        .map(|(old, payload)| Ok((old, serde_json::from_str(&payload)?)))
+        .collect::<Result<Vec<(String, Value)>>>()?;
+    let keyed = key_rows(
+        table,
+        records
+            .iter()
+            .map(|(_, record)| (row_id(table, record), record.clone()))
+            .collect(),
+    );
+
+    let mut moved: BTreeMap<String, String> = BTreeMap::new();
+    for (old, payload) in records {
+        let own = row_id(table, &payload);
+        let new = if keyed.get(&own) == Some(&payload) {
+            own
+        } else {
+            content_id(table, &payload)
+        };
+        if new == old {
+            continue;
+        }
+        Sql::dynamic(
+            sql_id!("facebook.migrate.rekey_record"),
+            format!("UPDATE {table} SET id = ? WHERE id = ?"),
+        )
+        .query()
+        .bind(&new)
+        .bind(&old)
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rekey {table} {old}"))?;
+        let record = Record {
+            table: table.to_string(),
+            id: new.clone(),
+            payload,
+        };
+        move_edges(conn, &old, &[record]).await?;
+        moved.insert(old, new);
+    }
+    dr::rekey_problems_of(conn, MediaBlobRow::TABLE, |edge| {
+        let (owner, uri) = edge.rsplit_once('#')?;
+        let new = MediaBlobRow::pk_recipe(moved.get(owner)?, uri);
+        Some(ProblemKey::record(MediaBlobRow::TABLE, &new))
+    })
+    .await
+}
+
 /// The tables an older build made for conversation files: named for a
 /// path under `messages/` ending in `message_<n>.json`, with its chunk
 /// index dropped.
@@ -122,9 +206,8 @@ async fn table_exists(conn: &mut SqliteConnection, table: &str) -> Result<bool> 
     Ok(n > 0)
 }
 
-/// Re-own the edges of one old conversation row: each goes to every
-/// message that names its `uri`, with its bookkeeping, and one that no
-/// message names goes.
+/// Re-own the edges of one old row: each goes to every new row that names
+/// its `uri`, with its bookkeeping, and one that no row names goes.
 async fn move_edges(
     conn: &mut SqliteConnection,
     old_owner: &str,

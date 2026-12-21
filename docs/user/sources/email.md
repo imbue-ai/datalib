@@ -101,10 +101,14 @@ for these two: write the table in the config editor.
 Point an `mbox` table's `path` at the folder holding the export's
 `.zip` or `.tgz` parts as Google sent them (no need to unpack them), or,
 unpacked, at the `.mbox`. No credentials. The rest of the `mbox` table
-names the account the mail is filed under: `account_id` (default the
-last part of `path` without its extension, lowercase with underscores;
-`takeout` for one `.zip` or `.tgz`), `display_name` (default the
-`account_id`), `email_address` (unset) and `is_personal` (true).
+names the account the mail is filed under: `account_id`, `display_name`
+(default the `account_id`), `email_address` (unset) and `is_personal`
+(true). With no `account_id`, the first sync makes one from the last part
+of `path` without its extension, lowercase with underscores (`takeout`
+for one `.zip` or `.tgz`), and later syncs keep it, so `path` can move to
+a newer export in another folder. The account is part of every email's
+id: set `account_id` to have it survive a reset of the ingest step too,
+or when `path` moves to another person's mail.
 
 **Another JMAP server.** Any RFC 8620/8621 server works the way
 Fastmail does. Register its host as a latchkey service and store the
@@ -710,7 +714,7 @@ One row per mail account the source mirrors.
 
 | column | what it holds |
 |---|---|
-| `id` | JMAP's account id; for Gmail the configured `account_id`, by default the address Gmail reports; for mbox the configured `account_id`, by default the last part of `mbox.path` without its extension, lowercase with underscores (`takeout` for one `.zip` or `.tgz`); for Apple Mail `apple_mail_` and the start of Mail's account UUID, unless `apple_mail.account_id` is set |
+| `id` | JMAP's account id; for Gmail the configured `account_id`, by default the address Gmail reports; for mbox the configured `account_id`, by default the one the store already holds, else the last part of `mbox.path` without its extension, lowercase with underscores (`takeout` for one `.zip` or `.tgz`); for Apple Mail `apple_mail_` and the start of Mail's account UUID, unless `apple_mail.account_id` is set |
 | `payload` | the account object (JMAP's; for Gmail `{id, name, email, isPersonal, _source}`, where `_source` names the API it came from) |
 | `name` | its display name |
 | `email_address` | the address it signs in as: Gmail's, a JMAP server's sign-in name on the personal account when that is an address, the one mbox's or Apple Mail's config sets; NULL when none is known |
