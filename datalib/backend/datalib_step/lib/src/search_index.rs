@@ -6,7 +6,7 @@
 //! opens the tokenizer only when a document needs cutting, and the model
 //! only when a chunk needs a vector.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -18,13 +18,15 @@ use anyhow::{anyhow, Context, Result};
 use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::indexed_markdown::{self, IndexKeys, IndexedMarkdownStore};
+use datalib_etl_render::grid_index;
+use datalib_etl_render::indexed_markdown::{self, Changes, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece};
 use datalib_search_index::{
     ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, OwedChunk, ReadAt,
 };
+use sqlx::SqlitePool;
 
 /// Documents read and indexed together, one transaction each.
 const DOCUMENT_BATCH: usize = 200;
@@ -107,18 +109,30 @@ enum Rendered {
     /// A source in the config whose render has not run yet has no file; it
     /// is read as a store with nothing in it, like the grid pass does.
     NotYet,
+    /// At the commit the grid index copied its rows from, so the words
+    /// indexed are those rows', and what the index says is under a node
+    /// is what this store says.
     Store(Arc<IndexedMarkdownStore>),
     /// Another build's, which its source's next render rewrites.
     InAnotherShape(anyhow::Error),
+    /// The grid pass could not copy it.
+    NotCopied,
 }
 
-async fn open_rendered(root: &Path, group: &str) -> Result<Rendered> {
+async fn open_rendered(root: &Path, group: &str, grid: &SqlitePool) -> Result<Rendered> {
     let render_root = datalib_etl::layout::render_markdown_root(root, group);
     if !indexed_markdown::path_for(&render_root).is_file() {
         return Ok(Rendered::NotYet);
     }
+    let Some(cursor) = grid_index::load_source_cursors(grid).await?.remove(group) else {
+        return Ok(Rendered::NotCopied);
+    };
     let opened = tokio::task::spawn_blocking(move || {
-        IndexedMarkdownStore::open_for_reading(&render_root, None)
+        IndexedMarkdownStore::open_at_index_cursor(
+            &render_root,
+            &cursor.commit,
+            cursor.tree.as_deref(),
+        )
     })
     .await
     .context("render store open panicked")?;
@@ -146,16 +160,26 @@ async fn close_rendered(store: Arc<IndexedMarkdownStore>) -> Result<()> {
 /// would stay that way, so while there is one nothing is emptied. Whether
 /// it emptied the index.
 pub(crate) async fn empty_if_all_owed(root: &Path, searched: &[String]) -> Result<bool> {
-    let index = Index::open(&layout::grid_index_db(root)).await?;
+    let path = layout::grid_index_db(root);
+    let Some(grid) = grid_index::open_for_reading(&path).await? else {
+        return Ok(false);
+    };
+    let index = match Index::open(&path).await {
+        Ok(index) => index,
+        Err(e) => {
+            grid.close().await;
+            return Err(e);
+        }
+    };
     let out = async {
         if !index.every_document_drawn_otherwise().await? {
             return Ok(false);
         }
         for source in searched {
-            match open_rendered(root, source).await? {
+            match open_rendered(root, source, &grid).await? {
                 Rendered::NotYet => {}
                 Rendered::Store(store) => close_rendered(store).await?,
-                Rendered::InAnotherShape(_) => return Ok(false),
+                Rendered::InAnotherShape(_) | Rendered::NotCopied => return Ok(false),
             }
         }
         index.empty().await?;
@@ -163,12 +187,14 @@ pub(crate) async fn empty_if_all_owed(root: &Path, searched: &[String]) -> Resul
     }
     .await;
     index.close().await;
+    grid.close().await;
     out
 }
 
 /// One source's documents in the search index, brought in line with its
-/// render store: the `unified_grid_and_search_index` step's keyword pass, once per searched source.
-/// The store is read at one commit for the whole pass, and a source whose
+/// render store: the `unified_grid_and_search_index` step's keyword pass,
+/// once per searched source, after the grid pass. The store is read at the
+/// commit the grid pass copied for the whole pass, and a source whose
 /// store and text version are where its last finished pass left them is
 /// not read at all. A source not rendered yet has no store, and nothing
 /// of it is indexed.
@@ -178,7 +204,22 @@ pub(crate) async fn update_keywords(
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<Done> {
-    let store = match open_rendered(root, group).await? {
+    let Some(grid) = grid_index::open_for_reading(&layout::grid_index_db(root)).await? else {
+        return Ok(Done::default());
+    };
+    let out = update_keywords_beside(&grid, root, group, progress, stop).await;
+    grid.close().await;
+    out
+}
+
+async fn update_keywords_beside(
+    grid: &SqlitePool,
+    root: &Path,
+    group: &str,
+    progress: &Progress,
+    stop: &StopFlag,
+) -> Result<Done> {
+    let store = match open_rendered(root, group, grid).await? {
         Rendered::NotYet => None,
         Rendered::Store(store) => Some(store),
         // The grid pass files it as the source's problem, saying what
@@ -187,11 +228,15 @@ pub(crate) async fn update_keywords(
             tracing::debug!(group, error = %format!("{e:#}"), "left as the search had it");
             return Ok(Done::default());
         }
+        Rendered::NotCopied => {
+            tracing::debug!(group, "not in the grid index; left as the search had it");
+            return Ok(Done::default());
+        }
     };
     let index = Index::open(&layout::grid_index_db(root)).await;
     let out = match index {
         Ok(index) => {
-            let out = keyword_pass(&index, group, store.clone(), progress, stop).await;
+            let out = keyword_pass(&index, grid, group, store.clone(), progress, stop).await;
             index.close().await;
             out
         }
@@ -218,8 +263,37 @@ fn read_at(store: Option<&IndexedMarkdownStore>) -> Result<Option<ReadAt>> {
     }))
 }
 
+/// The documents whose words may not be what they were at `since`: the
+/// ones the store's change list names, and every one under a node whose
+/// name or place its own words are found by ([`grid_index::nodes_under`]).
+/// Some are not documents, or are gone. `None` for all of them, with no
+/// commit to read from.
+async fn named_since(
+    store: &Arc<IndexedMarkdownStore>,
+    grid: &SqlitePool,
+    since: Option<ReadAt>,
+) -> Result<Option<BTreeSet<String>>> {
+    let store = Arc::clone(store);
+    let changes = tokio::task::spawn_blocking(move || {
+        store.changes_since(
+            since
+                .as_ref()
+                .map(|at| (at.commit.as_str(), at.tree.as_deref())),
+        )
+    })
+    .await
+    .context("render store read panicked")??;
+    let Changes::Since(changed) = changes else {
+        return Ok(None);
+    };
+    let mut named = changed.documents_touched();
+    named.extend(grid_index::nodes_under(grid, &changed.look_under()).await?);
+    Ok(Some(named))
+}
+
 async fn keyword_pass(
     index: &Index,
+    grid: &SqlitePool,
     group: &str,
     store: Option<Arc<IndexedMarkdownStore>>,
     progress: &Progress,
@@ -242,19 +316,17 @@ async fn keyword_pass(
     // From the commit the last finished pass read, when it drew the text
     // as this build does: only the documents the diff since names.
     let since = last.filter(|at| at.text_version == datalib_search_index::text::INDEX_TEXT_VERSION);
-    let IndexKeys { named, keys } = match &store {
-        None => IndexKeys {
-            named: None,
-            keys: BTreeMap::new(),
-        },
+    let named = match &store {
+        None => None,
+        Some(store) => named_since(store, grid, since).await?,
+    };
+    let keys = match &store {
+        None => BTreeMap::new(),
         Some(store) => {
-            let store = Arc::clone(store);
-            tokio::task::spawn_blocking(move || {
-                store.index_keys_since(
-                    since
-                        .as_ref()
-                        .map(|at| (at.commit.as_str(), at.tree.as_deref())),
-                )
+            let (store, named) = (Arc::clone(store), named.clone());
+            tokio::task::spawn_blocking(move || match named {
+                None => store.index_keys(),
+                Some(named) => store.index_keys_in(&named),
             })
             .await
             .context("render store read panicked")??
@@ -905,15 +977,21 @@ mod tests {
         update_of(root, GROUP).await
     }
 
-    /// The keyword pass, in the grid index's file as the step opens it
-    /// first.
+    /// The step's half before its keyword passes: every source's rows
+    /// copied into the grid index.
+    async fn copy_to_the_grid(root: &Path) {
+        let grid = grid_index::open_index(&layout::grid_index_db(root))
+            .await
+            .unwrap();
+        grid_index::build_grid_index(&grid, root, |_: &str| {}, None)
+            .await
+            .unwrap();
+        grid_index::close_index(grid).await.unwrap();
+    }
+
+    /// The grid pass, then the keyword pass, as the step runs them.
     async fn update_of(root: &Path, group: &str) -> Done {
-        let grid = datalib_etl_render::grid_index::open_index(&layout::grid_index_db(root))
-            .await
-            .unwrap();
-        datalib_etl_render::grid_index::close_index(grid)
-            .await
-            .unwrap();
+        copy_to_the_grid(root).await;
         update_keywords(root, group, &Progress::noop(), &StopFlag::new())
             .await
             .unwrap()
@@ -1037,6 +1115,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         one_doc(root, GROUP, "d-tea", "Tea, Earl Grey");
+        copy_to_the_grid(root).await;
         let stop = StopFlag::new();
         stop.request();
         let done = update_keywords(root, GROUP, &Progress::noop(), &stop)
@@ -1062,6 +1141,7 @@ mod tests {
         commit(root, &docs, &[]);
         let bar = Recorder::default();
         let stop = StopFlag::new();
+        copy_to_the_grid(root).await;
         update_keywords(root, GROUP, &bar.progress(), &stop)
             .await
             .unwrap();
@@ -1076,12 +1156,14 @@ mod tests {
             .sum();
         assert_eq!(filled, 2, "{events:?}");
 
+        copy_to_the_grid(root).await;
         update_keywords(root, GROUP, &bar.progress(), &stop)
             .await
             .unwrap();
         assert_eq!(bar.take(), [], "the store has not moved");
 
         one_doc(root, GROUP, "d-quarters", "Captain's quarters");
+        copy_to_the_grid(root).await;
         update_keywords(root, GROUP, &bar.progress(), &stop)
             .await
             .unwrap();
@@ -1425,18 +1507,20 @@ mod tests {
             &[rendered_doc("d7", thread("d7", "Log entry 7, amended"))],
             &["d3".to_string()],
         );
-        let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+        copy_to_the_grid(root).await;
+        let store = Arc::new(
+            IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+                .unwrap()
+                .unwrap(),
+        );
+        let grid = grid_index::open_for_reading(&layout::grid_index_db(root))
+            .await
             .unwrap()
             .unwrap();
-        let since = store
-            .index_keys_since(Some((last.commit.as_str(), last.tree.as_deref())))
-            .unwrap();
-        store.close();
-        assert_eq!(
-            since.named,
-            Some(HashSet::from(["d7".to_string(), "d3".to_string()]))
-        );
-        assert_eq!(since.keys.keys().collect::<Vec<_>>(), ["d7"], "d3 is gone");
+        let named = named_since(&store, &grid, Some(last)).await.unwrap();
+        grid.close().await;
+        close_rendered(store).await.unwrap();
+        assert_eq!(named, Some(["d3", "d7"].map(String::from).into()));
         assert_eq!(
             update(root).await,
             Done {
@@ -1538,6 +1622,147 @@ mod tests {
             }
         );
         assert_ne!(indexed(root).await["d-tea"], on_bridge);
+        assert_eq!(update(root).await, Done::default(), "nothing changed");
+    }
+
+    /// A place of `GROUP`'s, under `parent` where one is named.
+    fn put_place(root: &Path, uuid: &str, name: &str, parent: Option<&str>) {
+        let store = IndexedMarkdownStore::open(&render_root(root), Provider::Test).unwrap();
+        let mut row = datalib_schema::data_nodes::DataNodeRow::new(
+            uuid,
+            GROUP,
+            datalib_schema::kinds::Kind::new("Folder"),
+        )
+        .named(Some(name.to_string()))
+        .place();
+        row.parent_uuid = parent.map(str::to_string);
+        row.place_uuid = parent.map(str::to_string);
+        store
+            .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
+                row,
+                Provider::Test,
+                "Test",
+                "folders",
+                1,
+            )
+            .into()])
+            .unwrap();
+        store.commit("test").unwrap();
+        store.close();
+    }
+
+    /// `uuid`, saying `text`, in the folder `at`.
+    fn doc_in(at: &str, uuid: &str, text: &str) -> RenderedDocument {
+        let mut doc = rendered_doc(uuid, thread(uuid, text));
+        doc.rows[0].parent_uuid = Some(at.into());
+        doc.rows[0].place_uuid = Some(at.into());
+        doc
+    }
+
+    /// What each statement of the keyword pass that follows a renamed
+    /// folder of two documents answered and walked, in a source with
+    /// `others` more documents in another folder.
+    async fn renaming_beside(others: usize) -> BTreeMap<String, (u64, u64)> {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let recording = datalib_sql_work::record_under(root);
+        put_place(root, "bridge", "Bridge", None);
+        put_place(root, "hold", "Cargo hold", None);
+        let docs: Vec<RenderedDocument> = ["d-tea", "d-hush"]
+            .into_iter()
+            .map(|uuid| doc_in("bridge", uuid, "Shields up"))
+            .chain((0..others).map(|i| doc_in("hold", &format!("d{i}"), "Crate")))
+            .collect();
+        commit(root, &docs, &[]);
+        update(root).await;
+
+        put_place(root, "bridge", "Battle bridge", None);
+        copy_to_the_grid(root).await;
+        recording.take();
+        let done = update_keywords(root, GROUP, &Progress::noop(), &StopFlag::new())
+            .await
+            .unwrap();
+        assert_eq!(done.put, 2, "the two documents in the folder");
+        let mut by_name = BTreeMap::new();
+        for ran in recording.take() {
+            let Some(name) = ran
+                .sql
+                .strip_prefix("/* sql:")
+                .and_then(|rest| rest.split_once(" */"))
+                .map(|(name, _)| name.to_string())
+            else {
+                continue;
+            };
+            let (rows, walked): &mut (u64, u64) = by_name.entry(name).or_default();
+            *rows += ran.work.rows;
+            *walked += ran.work.fullscan_steps;
+        }
+        by_name
+    }
+
+    /// Guards the reason for `node_descendants` here: a renamed folder
+    /// once had every document of its source looked at.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_renamed_folder_reads_only_the_documents_under_it() {
+        let few = renaming_beside(5).await;
+        let many = renaming_beside(300).await;
+        assert!(!few.is_empty(), "nothing was recorded");
+        assert_eq!(many, few, "(rows answered, rows walked) by statement");
+    }
+
+    /// Every way the names above a document change without its own row or
+    /// its pieces changing: each is found by the new names and not the old.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_is_found_by_the_names_above_it_however_they_change() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let found = |word: &'static str| async move {
+            found_by(root, &[word, "shields"])
+                .await
+                .into_iter()
+                .map(|(document, _)| document)
+                .collect::<Vec<_>>()
+        };
+        put_place(root, "ship", "Enterprise", None);
+        put_place(root, "station", "Farpoint", None);
+        put_place(root, "deck", "Saucer", Some("ship"));
+        put_place(root, "bridge", "Bridge", Some("deck"));
+        // `d-report` is a page under the page `d-log`, and `d-lost` sits
+        // under a folder its source has not named.
+        let mut report = doc_in("bridge", "d-report", "Shields down");
+        report.rows[0].parent_uuid = Some("d-log".into());
+        let docs = [
+            doc_in("bridge", "d-log", "Shields up"),
+            report,
+            doc_in("holodeck", "d-lost", "Shields off"),
+        ];
+        commit(root, &docs, &[]);
+        update(root).await;
+        assert_eq!(found("saucer").await, ["d-log", "d-report"]);
+
+        put_place(root, "ship", "Defiant", None);
+        assert_eq!(update(root).await.put, 2, "a place three above, renamed");
+        assert_eq!(found("defiant").await, ["d-log", "d-report"]);
+        assert_eq!(found("enterprise").await, Vec::<String>::new());
+
+        put_place(root, "deck", "Saucer", Some("station"));
+        assert_eq!(update(root).await.put, 2, "a place moved");
+        assert_eq!(found("farpoint").await, ["d-log", "d-report"]);
+        assert_eq!(found("defiant").await, Vec::<String>::new());
+
+        put_place(root, "holodeck", "Sherwood", None);
+        assert_eq!(update(root).await.put, 1, "a place that came");
+        assert_eq!(found("sherwood").await, ["d-lost"]);
+
+        let mut log = docs[0].clone();
+        log.rows[0].name = Some("Stardate".into());
+        commit(root, &[log], &[]);
+        assert_eq!(update(root).await.put, 2, "a page over a page, renamed");
+        assert_eq!(found("stardate").await, ["d-log", "d-report"]);
+
+        commit(root, &[], &["holodeck".to_string()]);
+        assert_eq!(update(root).await.put, 1, "a place that went");
+        assert_eq!(found("sherwood").await, Vec::<String>::new());
         assert_eq!(update(root).await, Done::default(), "nothing changed");
     }
 
@@ -1653,8 +1878,22 @@ mod tests {
         assert_eq!(found_by(root, &["away", "hot"]).await, []);
     }
 
-    /// The render store at `render_root` as an older build left it.
-    async fn into_an_older_shape(render_root: &Path) {
+    async fn on_the_grid(root: &Path, statement: datalib_sql::Sql, bound: &[&str]) {
+        let grid = grid_index::open_index(&layout::grid_index_db(root))
+            .await
+            .unwrap();
+        let mut query = statement.query();
+        for value in bound {
+            query = query.bind(*value);
+        }
+        query.execute(&grid).await.unwrap();
+        grid_index::close_index(grid).await.unwrap();
+    }
+
+    /// `group`'s render store as an older build left it, its rows copied
+    /// into the grid index by that build.
+    async fn into_an_older_shape(root: &Path, group: &str) {
+        let render_root = &render_root_of(root, group);
         let writer = datalib_etl::doltlite_raw::open_derived(
             &datalib_etl_render::indexed_markdown::path_for(render_root),
             &[],
@@ -1670,10 +1909,19 @@ mod tests {
         ] {
             sql.query().execute(&writer).await.unwrap();
         }
-        datalib_etl::doltlite_raw::commit_run(&writer, "an older build's shape")
+        let commit = datalib_etl::doltlite_raw::commit_run(&writer, "an older build's shape")
             .await
-            .unwrap();
+            .unwrap()
+            .expect("a commit");
         writer.close().await;
+        on_the_grid(
+            root,
+            test_sql!(
+                "UPDATE source_cursors SET store_commit = ?, store_tree = NULL WHERE source_id = ?"
+            ),
+            &[&commit, group],
+        )
+        .await;
     }
 
     /// A render store an older build wrote has neither a document's hash
@@ -1684,15 +1932,44 @@ mod tests {
     async fn a_render_store_in_an_older_shape_is_left_until_it_is_rendered_again() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
-        let rr = render_root(root);
         let tea = rendered_doc("d-tea", thread("d-tea", "Tea, Earl Grey"));
         commit(root, &[tea], &[]);
         assert_eq!(update(root).await.put, 1);
 
-        into_an_older_shape(&rr).await;
+        into_an_older_shape(root, GROUP).await;
 
         assert_eq!(update(root).await, Done::default());
         assert_eq!(indexed(root).await.keys().collect::<Vec<_>>(), ["d-tea"]);
+    }
+
+    /// The words indexed are those of the rows the grid holds: a render
+    /// that lands between the two passes waits for the next, and a source
+    /// the grid could not copy keeps the words it had.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_keyword_pass_reads_the_commit_the_grid_copied() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let keywords = || async {
+            update_keywords(root, GROUP, &Progress::noop(), &StopFlag::new())
+                .await
+                .unwrap()
+        };
+        one_doc(root, GROUP, "d-tea", "Tea, Earl Grey");
+        update(root).await;
+        one_doc(root, GROUP, "d-hush", "Shields up");
+        assert_eq!(keywords().await, Done::default());
+        copy_to_the_grid(root).await;
+        assert_eq!(keywords().await.put, 1);
+
+        one_doc(root, GROUP, "d-tea", "Tea, iced");
+        on_the_grid(
+            root,
+            test_sql!("DELETE FROM source_cursors WHERE source_id = ?"),
+            &[GROUP],
+        )
+        .await;
+        assert_eq!(keywords().await, Done::default());
+        assert_eq!(indexed(root).await.len(), 2);
     }
 
     /// Every document in the index as an earlier build drew it: another
@@ -1891,7 +2168,7 @@ mod tests {
         one_doc(root, OTHER, "d-hypo", "a hypospray");
         index_step(root, &[GROUP, OTHER]).await.unwrap();
         age_the_index(root).await;
-        into_an_older_shape(&render_root_of(root, OTHER)).await;
+        into_an_older_shape(root, OTHER).await;
 
         let searched = [GROUP.to_string(), OTHER.to_string()];
         assert!(!empty_if_all_owed(root, &searched).await.unwrap());

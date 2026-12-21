@@ -67,21 +67,31 @@ up to the number a reader last saw.
 
 **A keyword pass reads what moved since the last one.** `search_sources`
 keeps, per source, the render store commit its last finished pass read,
-that commit's tree and the text version it drew with. The next pass
-reads the render store's change list since that commit
-(`IndexedMarkdownStore::changes_since`, the one the grid copy reads too)
-and looks only at the documents it names: a document one of whose
-nodes, pieces, edges, filings, images or photos changed, or whose own
-render row or contact record did. It reads every document's key instead when there is no
-commit to diff from (the first pass, a new text version, a cut-short
-pass), or when a place that documents sit under was renamed or moved,
-since that moves the `In:` line and the context (§"Words") of every
-document below it and the render store keeps no index to find them by. The tree names the commit
-again after a compaction folds the store's history, as the grid
-index's cursor does. A pass writes a source in many short transactions,
-so it deletes the source's `search_sources` row before it writes
-anything of the source and writes it again once every document is in
-(`keyword_pass` in `datalib_step/lib/src/search_index.rs`): a pass that
+that commit's tree and the text version it drew with. A pass runs after
+the grid copy and reads each render store at the commit that copy read
+(`source_cursors`), so the words indexed are those of the rows beside
+them. A source the grid could not copy keeps the words it had.
+
+The pass reads the render store's change list since the commit its last
+one read (`IndexedMarkdownStore::changes_since`, the one the grid copy
+reads too) and looks only at these documents:
+
+1. Each one the list names: one of its nodes, pieces, edges, filings,
+   images or photos changed, or its own render row or contact record did.
+2. Each one under a node that was renamed or moved, or that came or went.
+   Nothing of the document's own changed, but the names above it did, and
+   its `In:` line and context (§"Words") hold them. The render store keeps
+   no index to find these by, so they are read from `node_descendants`
+   (`grid_index::nodes_under`): a renamed folder costs what is in it, not
+   what is in its source.
+
+It reads every document's key only when there is no commit to diff from:
+the first pass, a new text version, or a pass after one cut short. The
+tree names the commit again after a compaction folds the store's history,
+as the grid index's cursor does. A pass writes a source in many short
+transactions, so it deletes the source's `search_sources` row before it
+writes anything of the source and writes it again once every document is
+in (`keyword_pass` in `datalib_step/lib/src/search_index.rs`): a pass that
 stops halfway leaves no row, and the next one compares each of the
 source's documents with what the index holds.
 

@@ -346,15 +346,15 @@ fn the_change_list_reads_the_same_for_a_message_appended_to_a_long_chat() {
         let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
         assert_eq!(named, [CHAT, message_uuid(n).as_str()], "{n} messages");
         assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
-        assert!(!changes.relocates());
+        assert_eq!(changes.look_under(), [message_uuid(n)], "{n} messages");
     }
 }
 
 /// A deleted message is named gone, under the chat it was in; a chat
-/// renamed is a place renamed, which moves what is said of every node
-/// under it.
+/// renamed is a place renamed, which changes what is said of every node
+/// under it, and an edited message is not.
 #[test]
-fn the_change_list_names_a_deleted_message_gone_and_a_renamed_chat_relocated() {
+fn the_change_list_names_a_deleted_message_gone_and_what_to_look_under() {
     let mut after = chat(5);
     let gone = message_uuid(2);
     after.rows.retain(|r| r.uuid != gone);
@@ -367,7 +367,7 @@ fn the_change_list_names_a_deleted_message_gone_and_a_renamed_chat_relocated() {
     let deleted = &changes.nodes[&gone];
     assert!(deleted.gone);
     assert_eq!(deleted.documents, [CHAT.to_string()].into());
-    assert!(!changes.relocates(), "nothing was renamed");
+    assert_eq!(changes.look_under(), [gone], "nothing was renamed");
     // The edge from message 3 to message 2 went with it.
     assert!(!changes.nodes[&message_uuid(3)].gone);
 
@@ -375,8 +375,14 @@ fn the_change_list_names_a_deleted_message_gone_and_a_renamed_chat_relocated() {
     renamed.rows[0].name = Some("Ten Forward, after hours".into());
     let (changes, _) = listing(&chat(5), &renamed);
     let changes = since(changes);
-    assert!(changes.relocates());
-    assert!(changes.nodes[CHAT].relocated);
+    assert_eq!(changes.look_under(), [CHAT]);
+
+    let mut edited = chat(5);
+    edited.rows[3].name = Some("Not a place".into());
+    let (changes, _) = listing(&chat(5), &edited);
+    let changes = since(changes);
+    assert!(changes.nodes.contains_key(&message_uuid(2)));
+    assert_eq!(changes.look_under(), Vec::<String>::new());
 }
 
 /// The grid copy takes a document's images and photos with it, so one

@@ -239,6 +239,15 @@ pub(crate) async fn run_with_config(
         if stop.requested() {
             break;
         }
+        // Its rows stay as they were, and so do its words; the step fails
+        // for it once the other sources are done.
+        if summary
+            .sources_failed
+            .iter()
+            .any(|(failed, _)| failed == source)
+        {
+            continue;
+        }
         let done = crate::search_index::update_keywords(data_root, source, &progress, stop)
             .await
             .with_context(|| format!("keyword-index {source}"))?;

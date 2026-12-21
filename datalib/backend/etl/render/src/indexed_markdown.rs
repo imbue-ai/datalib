@@ -259,15 +259,6 @@ fn index_key(
     })
 }
 
-/// What a keyword pass reads of a render store ([`IndexedMarkdownStore::index_keys_since`]).
-pub struct IndexKeys {
-    /// The documents whose key may have moved: those still in the store
-    /// are in `keys`, and one that is not has gone. `None` when `keys`
-    /// holds every document's.
-    pub named: Option<HashSet<String>>,
-    pub keys: BTreeMap<String, Option<datalib_search_index::IndexKey>>,
-}
-
 /// Part of a page, all documents or all nodes, that names each uuid once.
 enum Run<'a> {
     Documents(Vec<&'a RenderedDocument>),
@@ -1991,21 +1982,11 @@ impl IndexedMarkdownStore {
         self.keys_of(self.document_rows()?)
     }
 
-    /// [`Self::index_keys`] of the documents whose key may have moved since
-    /// the keyword pass read `since` (its commit and tree): those the
-    /// change list names. Every document's, with no commit, or when a
-    /// place was renamed or moved, which moves the `In:` line of every
-    /// document below it.
-    pub fn index_keys_since(&self, since: Option<(&str, Option<&str>)>) -> Result<IndexKeys> {
-        let named = match self.changes_since(since)? {
-            Changes::Since(changed) if !changed.relocates() => changed.documents_touched(),
-            _ => {
-                return Ok(IndexKeys {
-                    named: None,
-                    keys: self.index_keys()?,
-                })
-            }
-        };
+    /// [`Self::index_keys`] of those of `uuids` that are documents here.
+    pub fn index_keys_in(
+        &self,
+        uuids: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
         let rows = blocking(async {
             sql!(
                 "etl.render.store.list_documents_rows_in_set",
@@ -2016,15 +1997,12 @@ impl IndexedMarkdownStore {
                 )
             )
             .query_as()
-            .bind(serde_json::to_string(&named)?)
+            .bind(serde_json::to_string(uuids)?)
             .fetch_all(&self.pool)
             .await
             .context("read documents")
         })?;
-        Ok(IndexKeys {
-            named: Some(named.into_iter().collect()),
-            keys: self.keys_of(rows)?,
-        })
+        self.keys_of(rows)
     }
 
     fn keys_of(
