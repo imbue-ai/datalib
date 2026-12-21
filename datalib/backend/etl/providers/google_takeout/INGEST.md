@@ -31,9 +31,8 @@ Each run hashes the parts through the fingerprint cache, so an unchanged
 part costs a `stat`. The `google_takeout/archives` cursor holds the
 parts each feed last finished reading, keyed `<feed>/<part>`. If every
 feed that is on finished reading these very parts, the run reads
-nothing. Otherwise the files those feeds read, and nothing else (no
-Drive, no Photos, no YouTube uploads, no `Voice/Spam/` unless asked
-for), are unpacked into a temporary directory, which is walked like an
+nothing. Otherwise the files those feeds read, and nothing else (never
+Drive, Mail's messages, Google Photos or YouTube uploads), are unpacked into a temporary directory, which is walked like an
 unpacked export and deleted at the end of the run, its paths deleted
 from the fingerprint cache. The feeds' own cursors are keyed by the path
 under `Takeout/`, so a feed whose file is unchanged reads nothing, and
@@ -149,12 +148,47 @@ gives it:
   (`time::parse_play_books_stamp`), with that place's daylight rules
   however far ahead the date is.
 
+## What no row holds is kept whole
+
+A person should be able to delete an export once it is read. So every
+file is either held in rows or kept as it is, but for four kinds
+(`other_files::left_to`): Drive's files, Mail's `.mbox`, Google Photos,
+and the videos uploaded to YouTube. They would be most of the export over
+again, and the first two have sources of their own.
+
+**A file is held in rows only when its rows are compared with it**
+(`src/ingest/held.rs`), in the read that made them: every value of a
+JSON file, every cell of a CSV, and every entry of an activity page must
+be in some row. The file is then stamped in the `google_takeout/held_in_rows`
+scope, in the transaction that writes its rows. A file whose reader
+passed over an entry, or left out a field, is not stamped. Neither is a
+file of any other kind: a Voice record, a My Maps map, a Play Books page
+and a NotebookLM chat are read into rows that say less than the file.
+
+**The last feed, `other_files`, keeps every file with no such stamp**
+(`src/ingest/other_files.rs`): its bytes in the blob store, under an
+`export_files` row named by its path. So a file is kept twice where the
+comparison is wrong, and never lost. A picture an entry names is a row
+here too, and its bytes are stored once. A file whose rows come to hold it
+all, because its feed was turned on or its reader fixed, loses its
+`export_files` row.
+
+An entry of an activity page (Gemini, YouTube, My Activity) keeps the
+page's own HTML as `html`, beside the fields read out of it. A reader that
+is fixed can then read the entry again from the store.
+
+**An export that is gone deletes nothing.** A folder that is missing or
+empty is a `listing:export` warning, to a store that holds records; to one
+that holds none it is an error, since it is the config that is wrong.
+
 ## What no feed reads is a problem row
 
 `src/ingest/coverage.rs`. Every run that reads the export compares its
 files with what the feeds read (`feed_of`), and files a
 `skipped:unread_files:<hash>` warning for each kind of file no feed reads
-at all: what a run over a new export says is still missing. A kind is the file's path with every name that might be the
+at all: what a run over a new export says is still missing. With
+`other_files` on, that is only what it leaves out and no other source
+reads. A kind is the file's path with every name that might be the
 account's replaced (`shape_rel`): `Drive/<name>.json`,
 `Google Chat/Groups/DM <id>/<name>.png`,
 `Voice/Calls/<name> - Text - <stamp>-N-N.jpg`. Product folders and
@@ -205,10 +239,9 @@ or stamped with its problem. Each kind is a `problems` row:
 - **An entry read but not stored** — a review with no place id or
   date, a saved place with no date or nothing to key it on (a place id,
   a `cid`, or for a pin dropped on an address, its `q=` query), a
-  subscription row short of columns or with no channel id, a
-  watch-history entry that is not a video, a Gemini entry with no date
-  line — is a `skipped:<feed>:<hash>` row (`RunProblems::skipped`). Watch-history
-  entries with no link, as for a video since removed, share one row with a count.
+  subscription row short of columns or with no channel id, a Gemini
+  entry with no date line — is a `skipped:<feed>:<hash>` row
+  (`RunProblems::skipped`), and its file is kept whole.
   A feed replaces only its own rows, and only when it read its file, so
   an unchanged file keeps last run's rows. A single-file feed's file in
   a layout the reader does not know (a Maps file with no `features`
@@ -250,6 +283,8 @@ or stamped with its problem. Each kind is a `problems` row:
   them.
 - **A file that will not open** is `files:<path>`. It is there,
   so a Maps photo whose sidecar will not open keeps its row.
+- **A file to be kept whole that will not open**, or is too large for
+  SQLite to hold (990 MB), is a `skipped:other_files:<hash>` error.
 - **Nothing is deleted** when a walk had errors (`listing:files`)
   or, for Voice, when files were removed or rewritten but one could not
   be read or would not open (`listing:removed_records`). A rewritten Voice file keeps its

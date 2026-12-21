@@ -8,6 +8,7 @@ pub mod gemini_apps;
 pub mod google_chat;
 pub mod google_meet;
 pub mod google_voice;
+pub mod held;
 pub mod keep;
 pub mod maps_photos;
 pub mod maps_reviews;
@@ -16,6 +17,7 @@ pub mod mdl_html;
 pub mod my_activity;
 pub mod my_maps;
 pub mod notebooklm;
+pub mod other_files;
 pub mod per_file;
 pub mod play_books;
 pub mod play_store;
@@ -31,7 +33,7 @@ pub mod youtube_watch_history;
 pub use db::{db_path_for, RawDb};
 use export_records::ExportFeed;
 
-use datalib_etl::download_problems::RunProblemKind;
+use datalib_etl::download_problems::{RunProblem, RunProblemKind};
 use datalib_etl_files::fingerprint_cache::{abs_key, canonical_root, FingerprintCache};
 use datalib_etl_files::{file_changes_scan, file_checkpoint};
 use std::collections::BTreeSet;
@@ -41,6 +43,8 @@ use anyhow::{bail, Context, Result};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
+use datalib_problems::{Reason, Severity};
+use datalib_sql::{sql_id, Sql};
 use serde::{Deserialize, Serialize};
 use strum::VariantArray as _;
 use tracing::{info, warn};
@@ -83,6 +87,9 @@ pub struct SyncFlags {
     pub play_store: bool,
     /// Google Meet's history of calls.
     pub google_meet: bool,
+    /// Every file the feeds above do not keep all of, whole
+    /// ([`other_files`]).
+    pub other_files: bool,
 }
 
 impl SyncFlags {
@@ -106,6 +113,7 @@ impl SyncFlags {
             notebooklm: true,
             play_store: true,
             google_meet: true,
+            other_files: true,
         }
     }
 }
@@ -157,6 +165,10 @@ pub struct FetchSummary {
     /// Rows of `export_records`, whichever feed they are of.
     pub export_records: usize,
     pub blobs_stored: usize,
+    /// Files kept whole that were not before.
+    pub other_files: usize,
+    /// Files kept whole that the export no longer has.
+    pub other_files_removed: usize,
     /// Feeds that failed as a whole, each a `phase:<feed>` problem row.
     pub feeds_failed: usize,
     /// Records deleted because the export no longer holds them.
@@ -176,10 +188,58 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     run_problems::collecting(&pool, &stop, &now, |found| read_export(opts, found)).await
 }
 
+/// A person may delete an export once it is read, so one that is not there,
+/// or has nothing in it, is only a warning to a store that has read one: it
+/// lists nothing, so nothing is deleted.
+fn export_not_there(path: &Path) -> RunProblem {
+    RunProblem {
+        kind: RunProblemKind::Listing,
+        name: "export".to_string(),
+        detail: format!(
+            "{} holds no export; what was read from it before is kept",
+            path.display()
+        ),
+        reason: Reason::NotFound,
+        severity: Severity::Warning,
+    }
+}
+
+async fn holds_records(db: &RawDb) -> Result<bool> {
+    for table in schema_raw::DATA_TABLES
+        .iter()
+        .chain(schema_raw::EDGE_TABLES)
+    {
+        // Audited: `table` is one of this source's own.
+        let any: bool = Sql::dynamic(
+            sql_id!("google_takeout.find_any_record"),
+            format!("SELECT EXISTS(SELECT 1 FROM {table})"),
+        )
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .with_context(|| format!("look for a row of {table}"))?;
+        if any {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
+    if !opts.input_path.exists() && holds_records(&opts.db).await? {
+        found.push(export_not_there(&opts.input_path));
+        return Ok(FetchSummary::default());
+    }
     let parts = datalib_etl_files::archive::parts_in(&opts.input_path)?;
     if parts.is_empty() {
         let (summary, scan) = read_tree(&opts, &opts.input_path, &found).await?;
+        let nothing_there = scan
+            .files
+            .iter()
+            .all(|f| other_files::is_the_computers(&f.rel));
+        if nothing_there && holds_records(&opts.db).await? {
+            found.push(export_not_there(&opts.input_path));
+        }
         let files = scan.files.iter().map(|f| (f.rel.as_str(), f.size));
         found.skipped(
             coverage::PART,
@@ -467,6 +527,14 @@ async fn read_tree(
         let files = keep::ingest_attachments(&db, scan, found);
         if let Some(stored) = found.run_phase("keep_attachments", files).await {
             summary.blobs_stored += stored;
+        }
+    }
+    // Last: a feed that ran says which files its rows hold all of.
+    if opts.sync.other_files {
+        let files = other_files::ingest(&db, scan, progress, found);
+        if let Some(s) = found.run_phase(other_files::NAME, files).await {
+            summary.other_files = s.stored;
+            summary.other_files_removed = s.removed;
         }
     }
     summary.feeds_failed = found.count(RunProblemKind::Phase);

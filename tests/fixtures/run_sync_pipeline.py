@@ -1005,6 +1005,7 @@ def _source_config(
             "notebooklm": True,
             "play_store": True,
             "google_meet": True,
+            "other_files": True,
         }
     elif type_str == "sms_backup_restore":
         source["backup"] = {"path": str(input_path)}

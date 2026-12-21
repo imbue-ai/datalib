@@ -466,10 +466,7 @@ fn activity_entry(ctx: &Ctx<'_>, row: &Row) -> Node {
             None => lines.push(when.into()),
         }
     }
-    node.url = list(&row.payload, "lines")
-        .flat_map(|line| line.as_array().into_iter().flatten())
-        .find_map(|run| str_at(run, "/href"))
-        .map(str::to_string);
+    node.url = first_link(&row.payload).map(str::to_string);
     node.says = lines.into_iter().map(Block::Para).collect();
     let captions = list(&row.payload, "caption").filter_map(|c| {
         let label = str_at(c, "/label").filter(|l| !SAME_ON_EVERY_ENTRY.contains(l))?;
@@ -484,6 +481,13 @@ fn activity_entry(ctx: &Ctx<'_>, row: &Row) -> Node {
     });
     node.says.extend(table(captions.collect()));
     node
+}
+
+/// The first link in an activity entry's lines.
+pub fn first_link(payload: &Value) -> Option<&str> {
+    list(payload, "lines")
+        .flat_map(|line| line.as_array().into_iter().flatten())
+        .find_map(|run| str_at(run, "/href"))
 }
 
 /// A line the ingest kept as runs of text and links.
@@ -802,7 +806,7 @@ fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{s}")
 }
 
-fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+pub fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     v.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 

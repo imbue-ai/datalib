@@ -4,7 +4,8 @@
 //!
 //! An entry is a cell of lines ending in its date (`Searched for
 //! <a>…</a>`), over a caption of labelled lines (`Products:`, `Details:`).
-//! Each line is kept as its runs of text, a link with its address.
+//! Each line is kept as its runs of text, a link with its address, beside
+//! the entry's own HTML.
 
 use anyhow::{Context, Result};
 use datalib_html_entities::decode;
@@ -31,7 +32,7 @@ pub fn product_of(rel: &str) -> Option<&str> {
     (file == PAGE).then_some(product)
 }
 
-const BODY_CELL: &str = "mdl-typography--body-1\">";
+pub(super) const BODY_CELL: &str = "mdl-typography--body-1\">";
 const CAPTION_CELL: &str = "mdl-typography--caption\">";
 
 pub fn parse(rel: &str, bytes: &[u8]) -> Result<Vec<Record>> {
@@ -47,14 +48,7 @@ pub fn parse(rel: &str, bytes: &[u8]) -> Result<Vec<Record>> {
         .map(|cell| {
             let body = mdl_html::div_contents(cell, BODY_CELL)
                 .ok_or_else(|| super::unknown_layout(rel, "has an entry with no text"))?;
-            let mut lines = lines(body);
-            let when = lines
-                .last()
-                .map(|line| text_of(line))
-                .filter(|s| mdl_html::last_timestamp_chunk(s).as_deref() == Some(s));
-            if when.is_some() {
-                lines.pop();
-            }
+            let (lines, when) = lines_and_date(body);
             let occurred_at = when.as_deref().and_then(time::parse_mdl_grid);
             let at = time::instant_key(occurred_at.as_deref(), when.as_deref().unwrap_or_default());
             let said: Vec<String> = lines.iter().map(|line| text_of(line)).collect();
@@ -69,6 +63,7 @@ pub fn parse(rel: &str, bytes: &[u8]) -> Result<Vec<Record>> {
                     "lines": lines,
                     "whenStr": when,
                     "caption": labelled(caption),
+                    "html": cell,
                 }),
             })
         })
@@ -76,6 +71,19 @@ pub fn parse(rel: &str, bytes: &[u8]) -> Result<Vec<Record>> {
 }
 
 type Line = Vec<Value>;
+
+/// An entry's lines, and its date where the last of them is one.
+pub(super) fn lines_and_date(body: &str) -> (Vec<Line>, Option<String>) {
+    let mut lines = lines(body);
+    let when = lines
+        .last()
+        .map(|line| text_of(line))
+        .filter(|s| mdl_html::last_timestamp_chunk(s).as_deref() == Some(s));
+    if when.is_some() {
+        lines.pop();
+    }
+    (lines, when)
+}
 
 fn lines(html: &str) -> Vec<Line> {
     html.split("<br>")

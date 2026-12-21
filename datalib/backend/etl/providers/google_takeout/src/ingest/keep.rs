@@ -14,7 +14,7 @@ use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::prune;
 use datalib_etl::run_problems::RunProblems;
-use datalib_etl_files::file_changes_scan;
+use datalib_etl_files::{file_changes_scan, file_checkpoint};
 use datalib_problems::{Problem, Reason, Severity};
 use datalib_sql::sql;
 use datalib_time::{record_stamp_from_unix_millis_at, RecordStampPrecision};
@@ -24,6 +24,7 @@ use super::attachment_path::is_plain_file_name;
 use super::db::RawDb;
 use super::export_records::Record;
 use super::gemini_apps::on_disk;
+use super::held;
 use super::per_file::Feed;
 use super::schema_raw::KeepAttachmentRow;
 use super::shape::shape_name;
@@ -126,6 +127,13 @@ async fn report_notes_made_at_once(db: &RawDb, found: &RunProblems) -> Result<()
     .fetch_all(db.pool())
     .await
     .context("list the Keep files no note is held from")?;
+    if !files.is_empty() {
+        let mut tx = db.pool().begin().await.context("begin keep_notes tx")?;
+        for (file,) in &files {
+            file_checkpoint::delete_file_stamp(&mut tx, held::SCOPE, file).await?;
+        }
+        tx.commit().await.context("commit keep_notes tx")?;
+    }
     let lost: Vec<SkippedRecord> = files
         .into_iter()
         .map(|(file,)| SkippedRecord {

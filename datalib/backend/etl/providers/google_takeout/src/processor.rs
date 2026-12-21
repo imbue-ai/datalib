@@ -59,6 +59,7 @@ fn sync_flags(s: GoogleTakeoutSync) -> ingest::SyncFlags {
         notebooklm: s.notebooklm,
         play_store: s.play_store,
         google_meet: s.google_meet,
+        other_files: s.other_files,
     }
 }
 
@@ -93,7 +94,7 @@ impl DataProcessor for GoogleTakeoutIngest {
             Ok(format!(
                 "maps(reviews={} saved={} photos={}) youtube(watch={} subs={}) \
                      chat(groups={} users={} messages={}) gemini(activity={}) export_records={} \
-                     blobs={} removed={} files_removed={} feeds_failed={} \
+                     other_files={} blobs={} removed={} files_removed={} feeds_failed={} \
                      archives={} unpacked={}",
                 s.maps_reviews,
                 s.maps_saved_places,
@@ -105,6 +106,7 @@ impl DataProcessor for GoogleTakeoutIngest {
                 s.chat_messages,
                 s.gemini_activity,
                 s.export_records,
+                s.other_files,
                 s.blobs_stored,
                 s.removed,
                 s.files_removed,

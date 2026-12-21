@@ -159,12 +159,6 @@ PDF_THAT_WILL_NOT_IDENTIFY = (
     "|pdf_paths:holodeck/corrupt.pdf"
     "|||fetch_failed|classify: Invalid PDF structure"
 )
-TAKEOUT_POST_NOT_A_VIDEO = (
-    "160793f0-0f9b-58b5-a945-5ac745ea3b71"
-    "|warning|ingest|entity"
-    "|skipped:youtube_watch_history:577bf1fb9a7c70d8"
-    "||videoUrl|deliberate_loss|www.youtube.com/post"
-)
 TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT = (
     "4cb0e56c-1c2a-5434-99d0-ae3c9838b39e"
     "|warning|ingest|entity"
@@ -179,21 +173,6 @@ TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS = (
     "|chat_attachments:TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan"
     "|||not_found|<name> could be any of 2 files in the export"
 )
-# Every kind of file no feed reads is a row, named by the shape of its
-# path. One left out on purpose (a book's PDF, the browser history) is
-# only said in the log.
-TAKEOUT_UNREAD_FILES = [
-    (
-        "e348beb8-1f24-5da7-b962-193299a74a22|warning|ingest|entity"
-        "|skipped:unread_files:0bf544a34be30f8f||file|uncovered_type"
-        "|Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"
-    ),
-    (
-        "eb0f0733-b37b-504e-80a5-d90d38997842|warning|ingest|entity"
-        "|skipped:unread_files:e7e2c6623c092428||file|uncovered_type"
-        "|Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"
-    ),
-]
 TAKEOUT_SAVED_PLACE_WITHOUT_KEY = (
     "5e4f794e-967e-5d6e-ac01-3e5031ebe907"
     "|error|ingest|entity"
@@ -253,7 +232,6 @@ EXPECTED_DOWNLOAD_FILINGS = {
         "error|Source Data|google-takeout|",
         "warning|Google Chat Message||TNG-BRIDGE/T2/T2",
         "warning|Google Chat Message||TNG-BRIDGE/T3/T3",
-        *["warning|Source Data|google-takeout|"] * 3,
     ],
     "tng_notes": ["warning|Note|Medical log|Sickbay/Medical log.md"],
     "tng_pdfs": ["error|Folder|holodeck|holodeck", "warning|Source Data|tng_pdfs|"],
@@ -278,11 +256,9 @@ EXPECTED_PROBLEMS = {
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
     "google-takeout": sorted(
         [
-            TAKEOUT_POST_NOT_A_VIDEO,
             TAKEOUT_SAVED_PLACE_WITHOUT_KEY,
             TAKEOUT_CHAT_ATTACHMENT_NOT_IN_EXPORT,
             TAKEOUT_CHAT_ATTACHMENT_AMBIGUOUS,
-            *TAKEOUT_UNREAD_FILES,
         ]
     ),
 }
@@ -1394,7 +1370,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         the first export with its dates in winter time: what it holds more
         is added, and nothing leaves the raw store."""
         store = self.workspace / "google-takeout" / "ingest" / "entities.doltlite_db"
-        added = {"youtube_watch_history": 4, "gemini_activity": 3, "export_records": 20}
+        added = {"youtube_watch_history": 5, "gemini_activity": 3, "export_records": 20}
         for table, n in added.items():
             self.assertEqual(
                 self._query(

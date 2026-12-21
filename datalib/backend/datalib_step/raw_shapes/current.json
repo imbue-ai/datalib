@@ -522,8 +522,8 @@
     ]
   },
   "google_takeout": {
-    "schema_hash": "c8d1b62ac669593ba255303c3018c68cd551fcd7b3ec655b2a84e45748025e41",
-    "schema_version": 8,
+    "schema_hash": "af8646bf8127abad9a6b0a3621f89b873b4a71edaa8c702237e2f024415bb2eb",
+    "schema_version": 9,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE chat_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
@@ -537,6 +537,9 @@
       "CREATE INDEX chat_messages_by_group ON chat_messages(group_id)",
       "CREATE TABLE chat_users( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE chat_users_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE export_files( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE export_files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX export_files_by_name ON export_files(name, blake3)",
       "CREATE TABLE export_records( id TEXT PRIMARY KEY, payload BLOB NULL, feed TEXT NOT NULL, file TEXT NOT NULL, occurred_at TEXT NULL)",
       "CREATE TABLE export_records_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX export_records_by_file ON export_records(file)",
