@@ -84,6 +84,36 @@ const FEEDS: &[Feed] = &[
         dir: "Google Play Books",
     },
     Feed {
+        name: "keep",
+        on: |s| s.keep,
+        dir: super::keep::FEED.dir,
+    },
+    Feed {
+        name: "tasks",
+        on: |s| s.tasks,
+        dir: super::tasks::FEED.dir,
+    },
+    Feed {
+        name: "my_activity",
+        on: |s| s.my_activity,
+        dir: super::my_activity::FEED.dir,
+    },
+    Feed {
+        name: "notebooklm",
+        on: |s| s.notebooklm,
+        dir: super::notebooklm::FEED.dir,
+    },
+    Feed {
+        name: "play_store",
+        on: |s| s.play_store,
+        dir: super::play_store::FEED.dir,
+    },
+    Feed {
+        name: "google_meet",
+        on: |s| s.google_meet,
+        dir: super::google_meet::FEED.dir,
+    },
+    Feed {
         name: "google_voice_include_spam",
         on: |s| s.google_voice && s.google_voice_include_spam,
         dir: "Voice/Spam",
@@ -247,6 +277,12 @@ mod tests {
             "Voice/Calls/x.html",
             "Voice/Spam/x.html",
             "Voice/Bills.html",
+            "Keep/Away team.json",
+            "Tasks/Tasks.json",
+            "My Activity/Search/MyActivity.html",
+            "NotebookLM/Warp theory/Warp theory metadata.json",
+            "Google Play Store/Installs.json",
+            "Google Meet/ConferenceHistory/conference_history_records.csv",
         ] {
             assert!(admits(&all, rel), "{rel}");
         }

@@ -20,11 +20,26 @@ pub struct Feed {
     pub name: &'static str,
     pub dir: &'static str,
     pub reads: fn(&str) -> bool,
+    /// Each folder in `dir` is a product of its own (`My Activity/Search`),
+    /// so an export may hold some and leave out others.
+    pub products_inside: bool,
 }
 
 impl Feed {
     fn scope(&self) -> String {
         format!("google_takeout/{}", self.name)
+    }
+
+    /// The product folder `rel` is in.
+    fn product_of<'a>(&self, rel: &'a str) -> &'a str {
+        let inside = match self.products_inside {
+            true => rel.get(self.dir.len() + 1..).unwrap_or_default(),
+            false => "",
+        };
+        match inside.split_once('/') {
+            Some((product, _)) => &rel[..self.dir.len() + 1 + product.len()],
+            None => &rel[..self.dir.len()],
+        }
     }
 }
 
@@ -115,21 +130,22 @@ pub async fn ingest<T: FromFile>(
     // A file that is gone takes its rows, unless the whole product is
     // missing: then it was left out of this export, not emptied.
     let read_rels: BTreeSet<&str> = read.iter().map(|f| f.rel.as_str()).collect();
-    if scan.any_under(feed.dir) {
-        for rel in changes.gone_by_path(&read_rels) {
-            if !file_changes_scan::is_under(rel, feed.dir) || !(feed.reads)(rel) {
-                continue;
-            }
-            counts.removed += prune::prune_scope_in_tx(
-                &mut tx,
-                T::TABLE,
-                prune::Scope::by(T::BY_FILE_INDEX, &[("file", rel)]),
-                &HashSet::new(),
-            )
-            .await?
-            .len();
-            file_checkpoint::delete_file_stamp(&mut tx, &scope, rel).await?;
+    for rel in changes.gone_by_path(&read_rels) {
+        if !file_changes_scan::is_under(rel, feed.dir)
+            || !(feed.reads)(rel)
+            || !scan.any_under(feed.product_of(rel))
+        {
+            continue;
         }
+        counts.removed += prune::prune_scope_in_tx(
+            &mut tx,
+            T::TABLE,
+            prune::Scope::by(T::BY_FILE_INDEX, &[("file", rel)]),
+            &HashSet::new(),
+        )
+        .await?
+        .len();
+        file_checkpoint::delete_file_stamp(&mut tx, &scope, rel).await?;
     }
     tx.commit()
         .await

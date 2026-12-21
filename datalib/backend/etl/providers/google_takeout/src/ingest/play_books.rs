@@ -26,6 +26,7 @@ pub const FEED: Feed = Feed {
     name: "play_books",
     dir: "Google Play Books",
     reads: |rel| rel.to_ascii_lowercase().ends_with(".html"),
+    products_inside: false,
 };
 
 impl FromFile for PlayBooksAnnotationRow {
@@ -241,13 +242,14 @@ pub fn parse(rel: &str, html: &str) -> Result<Vec<PlayBooksAnnotationRow>> {
             let get = |k: &str| fields.get(k).and_then(Value::as_str).unwrap_or("");
             let when_raw = get("last-modified-date");
             let occurred_at = time::parse_play_books_stamp(when_raw);
+            let when = time::instant_key(occurred_at.as_deref(), when_raw);
             let natural = [
                 section.as_str(),
                 kind.as_str(),
                 get("book-text"),
                 get("annotation-text"),
                 get("document-position-text"),
-                when_raw,
+                when.as_str(),
             ]
             .join("\u{1f}");
             let n = seen.next(&natural);

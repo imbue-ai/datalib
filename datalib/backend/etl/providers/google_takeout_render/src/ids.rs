@@ -29,6 +29,10 @@ pub const KIND_MAPS_PHOTO: &str = "maps_photo";
 pub const KIND_SAVED_LIST_ITEM: &str = "saved_list_item";
 pub const KIND_MY_MAPS_PLACEMARK: &str = "my_maps_placemark";
 pub const KIND_PLAY_BOOKS_ENTRY: &str = "play_books_entry";
+pub const KIND_EXPORT_RECORD: &str = "export_record";
+/// One of the things an `export_records` row holds: a task of a list, a
+/// turn of a chat.
+pub const KIND_EXPORT_RECORD_PART: &str = "export_record_part";
 /// The note at the top of a page, keyed by the page.
 pub const KIND_FEED_NOTE: &str = "feed_note";
 
@@ -101,6 +105,16 @@ pub fn feed_item(
     IDS.mint(source_id, kind, row_id.to_string(), date_ms)
 }
 
+/// The part `part` names of the row `row_id`.
+pub fn export_record_part(source_id: &str, row_id: &str, part: &str) -> Identity {
+    IDS.mint(
+        source_id,
+        KIND_EXPORT_RECORD_PART,
+        composite_key(&[row_id, part]),
+        None,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +133,7 @@ mod tests {
             voice_message("src", "r1", MS),
             feed("src", "gemini"),
             feed_item("src", KIND_GEMINI_PROMPT, "r1", MS),
+            export_record_part("src", "r1", "t1"),
         ] {
             assert_eq!(
                 got.uuid,

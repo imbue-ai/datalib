@@ -1944,3 +1944,28 @@ why = "Once per index pass, as list_problems_filed_here: the node of each, found
 statement = "/* sql:etl.render.grid.read_problem_nodes_filed_here */ SELECT p.* FROM problems_filed_here f CROSS JOIN problem_nodes p INDEXED BY sqlite_autoindex_problem_nodes_1 ON p.uuid = f.uuid"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass, as list_problems_filed_here: what only a problem has, found by its id."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_changed_render_units */ SELECT DISTINCT render_unit FROM ( SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END AS render_unit FROM (SELECT coalesce(to_id, from_id) AS id FROM dolt_diff_chat_messages WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged') m UNION SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END FROM dolt_diff_chat_groups g JOIN chat_messages m INDEXED BY chat_messages_by_group ON m.group_id = coalesce(g.to_id, g.from_id) WHERE g.from_ref = ?1 AND g.to_ref = ?2 AND g.diff_type != 'unchanged' UNION SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END FROM dolt_diff_chat_attachments a JOIN chat_messages m ON m.id = coalesce(a.to_owner_id, a.from_owner_id) WHERE a.from_ref = ?1 AND a.to_ref = ?2 AND a.diff_type != 'unchanged' UNION SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END FROM chat_messages m WHERE EXISTS (SELECT 1 FROM dolt_diff_chat_users WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged') UNION SELECT 'voice:' || coalesce(to_conversation_key, from_conversation_key) FROM dolt_diff_voice_messages WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'voice:' || m.conversation_key FROM dolt_diff_voice_attachments d JOIN voice_messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id) WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged' UNION SELECT 'feed:gemini' FROM dolt_diff_gemini_activity WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:gemini' FROM dolt_diff_gemini_attachments WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:youtube_history' FROM dolt_diff_youtube_watch_history WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:youtube_subscriptions' FROM dolt_diff_youtube_subscriptions WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:maps' FROM dolt_diff_maps_photos WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:maps' FROM dolt_diff_maps_photo_files WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:my_map:' || coalesce(to_file, from_file) FROM dolt_diff_my_maps_placemarks WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:play_book:' || coalesce(to_file, from_file) FROM dolt_diff_play_books_annotations WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' ) WHERE render_unit IS NOT NULL AND render_unit != '' AND render_unit != 'voice:'"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Walks chat_messages only when the account's own Chat record changed, which every message's page may show; otherwise the EXISTS is false and no row is read."
+
+[[scan]]
+statement = "/* sql:google_takeout.list_keep_attachments_owed */ SELECT DISTINCT r.id, a.value ->> '$.filePath', a.value ->> '$.mimetype' FROM export_records r, json_each(r.payload, '$.attachments') a WHERE r.feed = 'keep' AND a.value ->> '$.filePath' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM keep_attachments e WHERE e.id = r.id || '#' || (a.value ->> '$.filePath') AND e.blake3 IS NOT NULL)"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: the download reads every Keep note's files to work out which bytes it owes, as chat's attachments are."
+
+[[scan]]
+statement = "/* sql:google_takeout.list_keep_attachments_unnamed */ SELECT e.owner_id, e.name FROM keep_attachments e WHERE NOT EXISTS (SELECT 1 FROM export_records r, json_each(r.payload, '$.attachments') a WHERE r.id = e.owner_id AND a.value ->> '$.filePath' = e.name)"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run that read a Keep file, by design: every file held is checked against its note, and a person's notes hold few."
+
+[[scan]]
+statement = "/* sql:google_takeout_render.list_file_rows */ SELECT id, json(payload), occurred_at, file FROM export_records ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:google_takeout_render.list_keep_files */ SELECT id, blake3 FROM keep_attachments WHERE blake3 IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every held file of every Keep note by design, once per render pass."
