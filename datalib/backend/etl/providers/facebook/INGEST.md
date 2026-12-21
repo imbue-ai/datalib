@@ -78,7 +78,9 @@ Four record shapes recur across the files:
 Every `media` object names its file by an export-relative `uri`
 (`your_facebook_activity/posts/media/…`) and carries a
 `creation_timestamp`, an optional `title` (an album photo's title is the
-album's name) and an optional `description` (the caption).
+album's name) and an optional `description` (the caption). The JSON
+gives an album and its photos no id, and the paths do: an album's folder
+is `<album name>_<album id>` and a photo's file `<photo id>.<ext>`.
 
 Three things every file does that a reader has to know:
 
@@ -100,7 +102,9 @@ each file a table, by the naming and keying rule on the page. The
 trailing `_<digits>` it drops is the chunk index Facebook splits a long
 file on. An `fbid` is not always one record's alone — two saved
 versions of one post can share it — hence the content key where they
-differ. `schema_raw.rs` names the tables something reads and pins each
+differ. An album is keyed by the id its media folder ends in
+(`ingest/albums.rs`), since its record changes with every photo added
+to it. `schema_raw.rs` names the tables something reads and pins each
 to the path it comes from.
 
 An export can be made by anyone (`etl/files/README.md` § "An export can

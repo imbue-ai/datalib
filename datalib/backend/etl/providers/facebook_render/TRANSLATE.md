@@ -13,6 +13,10 @@ What the tables of a mirrored export
 | friends | `connections_friends_your_friends` | friend, as a contact in one "Friends" group with a "Friends since" field, and their name as their handle |
 | Messenger | `messenger_threads` + `messenger_messages` | conversation: each message with its photos, sticker, shared link (`🔗`) and reactions; an unsent one as a note. It sits under the inbox Facebook filed it in, a `Facebook Inbox` node |
 
+A photo of an album is keyed by the album's id and its own, the name of
+its file without the extension, so renaming the album, which renames the
+folder in every photo's `uri`, keeps it.
+
 Comments and reactions are each one feed, oldest first, because the
 export does not say which post they were left on in any form we can
 resolve: a comment record has a `title` sentence and no link, a reaction

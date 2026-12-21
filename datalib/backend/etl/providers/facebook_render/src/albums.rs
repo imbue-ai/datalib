@@ -3,6 +3,7 @@
 
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{NormalizedChat, NormalizedChatItem, NormalizedDoc};
+use datalib_etl_facebook::ingest::albums::photo_id;
 use datalib_etl_facebook::ingest::schema_raw::ALBUMS_TABLE;
 use datalib_etl_render::blocks::typed;
 
@@ -46,7 +47,7 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
     let mut items = Vec::with_capacity(photos.len() + 1);
     if let Some(description) = str_field(v, "description") {
         let date_ms = first_photo_ms.or_else(|| ts_ms(v, "last_modified_timestamp"));
-        let item_id = ids::album_description(&owner.source_id, row_id, date_ms);
+        let item_id = ids::album_description(&owner.source_id, row_id);
         items.push(chat_item(
             item_id,
             owner.author(),
@@ -55,13 +56,13 @@ fn album(row_id: &str, v: &Value, owner: &Owner) -> NormalizedChat {
             Vec::new(),
         ));
     }
-    for (i, photo) in photos.iter().enumerate() {
+    for photo in &photos {
         let Some(att) = media_attachment(photo, row_id, &inputs) else {
             continue;
         };
-        let uri = att.ref_id.clone().unwrap_or_else(|| i.to_string());
+        let uri = str_field(photo, "uri").unwrap_or_default();
         let date_ms = ts_ms(photo, "creation_timestamp");
-        let item_id = ids::photo(&owner.source_id, row_id, &uri, date_ms);
+        let item_id = ids::photo(&owner.source_id, row_id, photo_id(uri), date_ms);
         items.push(NormalizedChatItem {
             kind_label: Some(crate::kinds::FACEBOOK_PHOTO),
             ..chat_item(

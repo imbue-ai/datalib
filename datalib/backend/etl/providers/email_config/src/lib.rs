@@ -290,8 +290,9 @@ pub struct EmailSync {
 /// The mbox download path: a `.mbox` file or a directory holding one, or
 /// a Google Takeout's `.zip`/`.tgz` or the folder of its parts, plus
 /// account-row data so the synthesized `accounts` row matches JMAP's
-/// shape. The row fields are optional (defaults: `account_id` ← mbox
-/// file stem, `display_name` ← `account_id`, `is_personal` ← true).
+/// shape. The row fields are optional (defaults: `account_id` ← the one
+/// the store holds, else the mbox file stem, `display_name` ←
+/// `account_id`, `is_personal` ← true).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MboxSync {
@@ -299,9 +300,10 @@ pub struct MboxSync {
     /// Takeout as it was sent, its `.zip` or `.tgz`, or the folder holding
     /// every part of it, which need not be unpacked.
     pub path: PathBuf,
-    /// Id of the account the mailbox is filed under. Defaults to the last
-    /// part of `path`, without its extension, in lowercase with underscores;
-    /// `takeout` when `path` is one `.zip` or `.tgz`.
+    /// Id of the account the mailbox is filed under. Defaults to the one
+    /// the last sync used; for the first, the last part of `path`, without
+    /// its extension, in lowercase with underscores, or `takeout` when
+    /// `path` is one `.zip` or `.tgz`.
     #[serde(default)]
     pub account_id: Option<String>,
     /// The account's display name. Defaults to `account_id`.

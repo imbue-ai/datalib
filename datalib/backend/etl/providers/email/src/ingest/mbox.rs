@@ -51,8 +51,8 @@ const FLUSH_BATCH: usize = 2000;
 /// Account-row data from the source's `mbox` block.
 #[derive(Debug, Clone, Default)]
 pub struct MboxAccountConfig {
-    /// The account every email is filed under; with none, one is made
-    /// from the input's name.
+    /// The account every email is filed under; with none, the one the
+    /// store holds, else one made from the input's name.
     pub account_id: Option<String>,
     pub display_name: Option<String>,
     pub email_address: Option<String>,
@@ -143,11 +143,10 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
     let db = opts.db.clone();
     let (input, walk_errors) = resolve(&opts.input_path)?;
     found.extend(walk_problem(&opts.input_path, &walk_errors));
-    let account_id = opts
-        .account_config
-        .account_id
-        .clone()
-        .unwrap_or_else(|| default_account_id(&opts.input_path));
+    let account_id = match &opts.account_config.account_id {
+        Some(id) => id.clone(),
+        None => unnamed_account_id(stored_accounts(&db).await?, &opts.input_path),
+    };
     let settings = serde_json::json!({
         "path": opts.input_path,
         "account_id": account_id,
@@ -314,7 +313,10 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         // `seen` is every message id the read met, before the label
         // filter, so narrowing `only_labels` never deletes.
         summary.emails_removed = db.prune_emails_to(&account_id, seen).await?;
-        for was in other_accounts(&db, &account_id).await? {
+        for was in stored_accounts(&db).await? {
+            if was == account_id {
+                continue;
+            }
             summary.emails_removed += retire_account(&db, &was, found.now()).await?;
         }
         // Every message was read and refiled, so a label this run's
@@ -879,22 +881,21 @@ fn walk_problem(input: &Path, errors: &[fswalk::WalkError]) -> Option<RunProblem
     ))
 }
 
-/// The accounts the store files rows under other than `account_id`: ids
-/// the config named before. Once every file has been read under the one
-/// it names now, what is left under them is no file's.
-async fn other_accounts(db: &RawDb, account_id: &str) -> Result<Vec<String>> {
+/// Every account the store files a row under. Once every file has been
+/// read under the one this run uses, what is left under another, which
+/// the config named before, is no file's.
+async fn stored_accounts(db: &RawDb) -> Result<Vec<String>> {
     sql!(
-        "email.mbox.list_other_accounts",
-        "SELECT account_id FROM emails WHERE account_id <> ?1 \
-         UNION SELECT account_id FROM threads WHERE account_id <> ?1 \
-         UNION SELECT account_id FROM mailboxes WHERE account_id <> ?1 \
-         UNION SELECT id FROM accounts WHERE id <> ?1"
+        "email.mbox.list_stored_accounts",
+        "SELECT account_id FROM emails WHERE account_id <> '' \
+         UNION SELECT account_id FROM threads WHERE account_id <> '' \
+         UNION SELECT account_id FROM mailboxes WHERE account_id <> '' \
+         UNION SELECT id FROM accounts"
     )
     .query_scalar()
-    .bind(account_id)
     .fetch_all(db.pool())
     .await
-    .context("list the accounts the config no longer names")
+    .context("list the accounts the store holds")
 }
 
 /// How many stored emails a clean read would have deleted: under another
@@ -1841,6 +1842,16 @@ pub(super) async fn bulk_insert_threads(
 
 // Path + hash helpers
 
+/// The account to file mail under when the config names none. It is part
+/// of every email's, thread's and label's id, and the input's name moves
+/// with a newer export, so an account the store already holds stays.
+fn unnamed_account_id(stored: Vec<String>, input_path: &Path) -> String {
+    match <[String; 1]>::try_from(stored) {
+        Ok([held]) => held,
+        Err(_) => default_account_id(input_path),
+    }
+}
+
 /// A Takeout's part is named for the day it was made, so one sent later
 /// would name another account; a part read on its own is `takeout`.
 fn default_account_id(input_path: &Path) -> String {
@@ -2505,6 +2516,59 @@ mod tests {
         db.close().await;
     }
 
+    async fn accounts_and_mail(db_path: &Path) -> Vec<(String, String)> {
+        let db = RawDb::open(db_path).await.unwrap();
+        let rows = test_sql!(
+            "SELECT 'account', id FROM accounts \
+             UNION ALL SELECT 'thread', account_id || ' ' || id FROM threads \
+             UNION ALL SELECT 'mailbox', account_id || ' ' || id FROM mailboxes \
+             UNION ALL SELECT 'email', account_id || ' ' || id FROM emails \
+             ORDER BY 1, 2"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        rows
+    }
+
+    /// With no `account_id`, the account is named for the input, and it is
+    /// part of every email's, thread's and label's id: a newer export
+    /// unpacked into a folder named for its own day gave all of the mail
+    /// other ids. The account the store holds stays.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_newer_export_in_another_folder_keeps_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = |day: &str, body: &str| {
+            let folder = dir.path().join(format!("mail-{day}"));
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("trek.mbox"), body).unwrap();
+            folder
+        };
+        let db_path = dir.path().join("e.doltlite_db");
+        run_once(
+            &db_path,
+            &export("2364-03-01", TWO_MSG_MBOX),
+            FetchOptions::new,
+        )
+        .await;
+        let first = accounts_and_mail(&db_path).await;
+        assert!(first.contains(&("account".into(), "mail_2364_03_01".into())));
+
+        let s = run_once(
+            &db_path,
+            &export("2364-06-01", &format!("{TWO_MSG_MBOX}{MSG_THREE}")),
+            FetchOptions::new,
+        )
+        .await;
+        assert_eq!(s.emails_removed, 0);
+        let second = accounts_and_mail(&db_path).await;
+        let gone: Vec<_> = first.iter().filter(|r| !second.contains(r)).collect();
+        assert!(gone.is_empty(), "{gone:#?}");
+        assert_eq!(second.iter().filter(|r| r.0 == "email").count(), 3);
+    }
+
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_walk_error_deletes_nothing() {
@@ -2977,6 +3041,17 @@ mod tests {
         assert_eq!(default_account_id(&zip), "takeout");
         let (_d, mbox) = write_tmp_mbox(TWO_MSG_MBOX);
         assert_eq!(default_account_id(&mbox), "trek");
+    }
+
+    #[test]
+    fn with_no_account_named_the_only_one_stored_stays() {
+        let of = |stored: &[&str]| {
+            let stored = stored.iter().map(|s| s.to_string()).collect();
+            unnamed_account_id(stored, Path::new("/mail/trek.mbox"))
+        };
+        assert_eq!(of(&["enterprise"]), "enterprise");
+        assert_eq!(of(&[]), "trek");
+        assert_eq!(of(&["defiant", "enterprise"]), "trek");
     }
 
     /// An input whose bytes and settings are what the last clean read saw
