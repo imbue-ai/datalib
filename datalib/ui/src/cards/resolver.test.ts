@@ -105,6 +105,40 @@ describe("Resolver", () => {
     expect(r.get("a")).toBe("who:a");
   });
 
+  /** A name of nothing in this library: the server has answered, so the key
+   *  is not asked about again on every draw, and a surface is told once so
+   *  it can say so. A revalidate asks again. */
+  it("keeps a key the answer named nothing for absent until revalidated", async () => {
+    const calls: string[][] = [];
+    const held = new Set<string>();
+    const r = new Resolver<string>(
+      async (keys) => {
+        calls.push([...keys]);
+        return new Map(keys.filter((k) => held.has(k)).map((k) => [k, `who:${k}`]));
+      },
+      () => {},
+    );
+    const told: string[][] = [];
+    r.subscribe((keys) => told.push([...keys]));
+    expect(r.isAbsent("a")).toBe(false);
+    await r.ask(["a"]);
+    expect(r.isAbsent("a")).toBe(true);
+    expect(told).toEqual([["a"]]);
+    expect(r.lookup("a")).toBeUndefined();
+    await tick();
+    expect(calls).toEqual([["a"]]);
+    r.revalidate();
+    await r.ask(["a"]);
+    expect(calls).toHaveLength(2);
+    expect(told).toEqual([["a"]]);
+    held.add("a");
+    r.revalidate();
+    await r.ask(["a"]);
+    expect(r.get("a")).toBe("who:a");
+    expect(r.isAbsent("a")).toBe(false);
+    expect(told).toEqual([["a"], ["a"]]);
+  });
+
   /** A step's status moves while a sync runs: the chip keeps its answer
    *  on screen while it is asked again, and is redrawn only if it moved. */
   it("revalidates without dropping an answer, and tells only of changes", async () => {

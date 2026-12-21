@@ -173,9 +173,13 @@ and grid in the page shares it:
 - **`dropAnswers(keys)`** drops answers after an edit made in this
   page, so every surface draws them again. An answer to a question asked before
   the edit is thrown away when it lands.
-- **`revalidate()`** asks again about everything held, keeping each
-  old answer drawn until its new one arrives, and tells subscribers
-  only about answers that changed or vanished. That is how a chip
+- **`isAbsent(key)`** says the server answered with nothing for the
+  key: it names nothing in this library. Such a key is not asked about
+  again on the next draw, only on a `revalidate`, and subscribers are
+  told when a key becomes absent, so a chip can say so.
+- **`revalidate()`** asks again about everything held, absent keys
+  included, keeping each old answer drawn until its new one arrives,
+  and tells subscribers only about answers that changed or vanished. That is how a chip
   follows something that moves on its own without flickering. A question
   already out may have been answered before whatever prompted this, so
   it is asked once more when it lands; `ask` waits for that answer too.
@@ -201,9 +205,10 @@ the name.
 (`from:contact:<id>`), asks the contacts app's `GET /contact/{id}`, and
 revalidates after every contact edit and whenever `people` does. `contactPages` (`contactPages.ts`)
 is keyed by a contact source's page and asks `POST /people`'s `pages`
-([A contact's page](#a-contacts-page)). It never revalidates: what its
-chip shows moves with `people`'s answers about the card's numbers
-(`movesPages`).
+([A contact's page](#a-contacts-page)). What its chip shows moves with
+`people`'s answers about the card's numbers (`movesPages`), and it
+revalidates on the frames `people` does, so a page with no card yet is
+asked about again once a sync can have written one.
 
 Why the viewer joins this itself rather than the producer sending
 finished chips: a contact a person linked and a step's status are live
@@ -323,7 +328,10 @@ chip, one that names a contact (`from:contact:<id>`) as the
 contact's, and an `at:` or `under:` value that ends in a uuid
 (`queryText.ts::chipFor`, reading it as the search does) as that node's
 chip, in the text where it was typed; its menu draws the values it
-offers the same way. The chip is a CodeMirror widget, resolved as any
+offers the same way. A uuid no node of this library has (`nodes` says
+it is absent) is drawn as typed and struck through, "Not in this
+library" on hover (`absentNodeLook`): the search finds nothing under
+it, and the chip is what says why. The chip is a CodeMirror widget, resolved as any
 other; the query text under it is unchanged.
 
 Its clicks are a text field's: a click selects the chip whole, and a

@@ -335,3 +335,32 @@ test("on a document the box holds its term: words added search it, the box clear
     { timeout: SEARCH_TIMEOUT },
   );
 });
+
+/// An `under:` id is drawn as its node's chip, by the node's name; one no
+/// node of this library has is drawn as typed and struck through, so a
+/// search that finds nothing under it shows why.
+test("an under: id is its node's chip, struck through where no node has it", async ({
+  page,
+  request,
+}) => {
+  const r = await request.get(
+    "/applet/unified_grid_and_search_index/search?q=" +
+      encodeURIComponent('kind:"Slack Channel"') +
+      "&limit=1",
+  );
+  const [channel] = ((await r.json()) as { rows: { uuid: string }[] }).rows;
+  await page.goto(GRID);
+
+  await typeInto(field(page), `under:${channel!.uuid} `);
+  const named = field(page).locator(`a.chip[data-node="datalib:node/${channel!.uuid}"]`);
+  await expect(named).toBeVisible();
+  await expect(named).not.toHaveAttribute("data-label", channel!.uuid);
+  await expect(named).not.toHaveClass(/node-chip-absent/);
+
+  const nowhere = "00000000-0000-8000-a000-0000000000ff";
+  await typeInto(field(page), `under:${nowhere} `);
+  const absent = field(page).locator(`a.chip[data-node="datalib:node/${nowhere}"]`);
+  await expect(absent).toHaveClass(/node-chip-absent/);
+  await expect(absent).toHaveAttribute("data-label", nowhere);
+  await expect(absent).toHaveAttribute("title", /Not in this library/);
+});

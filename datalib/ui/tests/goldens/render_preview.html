@@ -1306,6 +1306,13 @@ a.chip {
   color: inherit;
   text-decoration: none;
 }
+/* A node chip naming no node of this library (`absentNodeLook`): what it
+   was written as, struck through. */
+a.chip.node-chip-absent .chip-text {
+  text-decoration: line-through;
+  color: var(--datalib-muted, #6e6e73);
+}
+
 /* A date (dates.ts): no fill, since there is nothing to link it to; the
    hover outline and the menu say it is a chip. */
 time.date-chip {
