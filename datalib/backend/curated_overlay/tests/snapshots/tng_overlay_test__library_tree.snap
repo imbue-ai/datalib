@@ -233,6 +233,15 @@ Data  [area]
   garmin  [data]
   ship-air  [data]
   facebook  [data]
+    Ads information  [Facebook Export Folder]
+      - Story views in past 7 days  (Facebook Export Page)
+    Apps and websites off of Facebook  [Facebook Export Folder]
+      - Your activity off Meta technologies  (Facebook Export Page)
+    Connections  [Facebook Export Folder]
+      - People you may know  (Facebook Export Page)
+    Logged information  [Facebook Export Folder]
+      - Notifications  (Facebook Export Page)
+      - Your search history  (Facebook Export Page)
     Messenger  [Facebook Inbox]
       - Facebook user · 1000000002  (Facebook Conversation)
       - Facebook user · 1000000003  (Facebook Conversation)
@@ -248,10 +257,21 @@ Data  [area]
       - Beverly Crusher  (Contact)
       - Data  (Contact)
       - William Riker  (Contact)
+    Personal information  [Facebook Export Folder]
+      - Profile information  (Facebook Export Page)
+    Preferences  [Facebook Export Folder]
+      - Privacy settings  (Facebook Export Page)
+    Security and login information  [Facebook Export Folder]
+      - Account activity  (Facebook Export Page)
     Starfleet Academy Alumni  [Facebook Group]
       - Class of 2327: reunion at Boothby's garden. Bring your own trowel.  (Facebook Post)
     Ten Forward Regulars  [Facebook Group]
       - Guinan's new menu — try the Saurian brandy.  (Facebook Post)
+    Your Facebook activity  [Facebook Export Folder]
+      - Places you have been tagged in  (Facebook Export Page)
+      - Your group membership activity  (Facebook Export Page)
+      - Your uncategorized photos  (Facebook Export Page)
+      - Your videos  (Facebook Export Page)
     Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff.  [Facebook Post] · document
     Two views of the bridge before alpha shift.  [Facebook Post] · document
     Comments  [Facebook Comments] · document
