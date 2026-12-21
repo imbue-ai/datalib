@@ -3,6 +3,7 @@
 //! record points at goes into the CAS. The HTML flavour of the export is
 //! not read — ask Facebook for JSON.
 
+pub mod albums;
 pub mod messenger;
 mod migrate;
 pub mod mojibake;
@@ -36,7 +37,7 @@ use uuid::Uuid;
 use datalib_sql::{sql, sql_id, Sql};
 use messenger::ThreadFile;
 use schema_raw::{
-    canonical_table, facebook_ns, store_ddl, MediaBlobRow, MESSENGER_MESSAGES_TABLE,
+    canonical_table, facebook_ns, store_ddl, MediaBlobRow, ALBUMS_TABLE, MESSENGER_MESSAGES_TABLE,
     MESSENGER_THREADS_TABLE,
 };
 
@@ -600,29 +601,37 @@ fn split_records(v: Value) -> Vec<Value> {
     }
 }
 
-/// A record's row id: Facebook's own `fbid` when the record carries one,
-/// else a uuidv5 over the table and the record's canonical JSON. Most
-/// records — posts, comments, the profile — have no id of their own.
+/// A record's row id: its own key, else a uuidv5 over the table and the
+/// record's canonical JSON. Most records — posts, comments, the profile —
+/// have no id of their own.
 fn row_id(table: &str, record: &Value) -> String {
-    if let Some(fbid) = record
-        .get("fbid")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        return fbid.to_string();
-    }
-    content_id(table, record)
+    own_key(table, record).unwrap_or_else(|| content_id(table, record))
 }
 
-/// One table's rows by id. Facebook's `fbid` is the key where a record
-/// has one, but an `fbid` is not always one record's alone: where it
-/// names two that differ, each is keyed by its content instead, so
-/// neither overwrites the other. The same record read twice is one row.
+/// What a record says it is, whatever else in it changes: Facebook's
+/// `fbid`, or an album's key.
+fn own_key(table: &str, record: &Value) -> Option<String> {
+    let fbid = record
+        .get("fbid")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    match fbid {
+        Some(fbid) => Some(fbid.to_string()),
+        None if table == ALBUMS_TABLE => albums::album_key(table, record),
+        None => None,
+    }
+}
+
+/// One table's rows by id. An `fbid` is not always one record's alone, nor
+/// is an album's name: where a record's own key names two that differ,
+/// each is keyed by its content instead, so neither overwrites the other.
+/// The same record read twice is one row.
 fn key_rows(table: &str, rows: Vec<(String, Value)>) -> BTreeMap<String, Value> {
-    let mut by_fbid: HashMap<String, HashSet<String>> = HashMap::new();
+    let is_own_key = |id: &str, record: &Value| own_key(table, record).as_deref() == Some(id);
+    let mut by_own_key: HashMap<String, HashSet<String>> = HashMap::new();
     for (id, record) in &rows {
-        if is_fbid_key(id, record) {
-            by_fbid
+        if is_own_key(id, record) {
+            by_own_key
                 .entry(id.clone())
                 .or_default()
                 .insert(record.to_string());
@@ -630,7 +639,8 @@ fn key_rows(table: &str, rows: Vec<(String, Value)>) -> BTreeMap<String, Value> 
     }
     rows.into_iter()
         .map(|(id, record)| {
-            let shared = is_fbid_key(&id, &record) && by_fbid.get(&id).is_some_and(|v| v.len() > 1);
+            let shared =
+                is_own_key(&id, &record) && by_own_key.get(&id).is_some_and(|v| v.len() > 1);
             let id = if shared {
                 content_id(table, &record)
             } else {
@@ -641,8 +651,13 @@ fn key_rows(table: &str, rows: Vec<(String, Value)>) -> BTreeMap<String, Value> 
         .collect()
 }
 
-fn is_fbid_key(id: &str, record: &Value) -> bool {
-    record.get("fbid").and_then(Value::as_str) == Some(id)
+/// The id Facebook ends a directory's name with, after the name of what
+/// it holds (`tenforward_1000000004`), or the whole name when that is the
+/// id alone.
+fn trailing_digits(dir: &str) -> Option<&str> {
+    dir.rsplit('_')
+        .next()
+        .filter(|tail| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn content_id(table: &str, record: &Value) -> String {
@@ -730,6 +745,18 @@ mod tests {
         assert_eq!(rows.get("8"), Some(&c), "a lone fbid is still the key");
         assert!(rows.values().any(|v| v == &a) && rows.values().any(|v| v == &b));
         assert!(!rows.contains_key("9"));
+    }
+
+    /// Two albums of one name, neither with a photo to tell it by.
+    #[test]
+    fn two_empty_albums_of_one_name_are_both_kept() {
+        let rows = [
+            json!({"name": "Risa", "description": "a"}),
+            json!({"name": "Risa"}),
+        ]
+        .map(|album| (row_id(ALBUMS_TABLE, &album), album));
+        assert_eq!(rows[0].0, rows[1].0);
+        assert_eq!(key_rows(ALBUMS_TABLE, rows.to_vec()).len(), 2);
     }
 
     #[test]

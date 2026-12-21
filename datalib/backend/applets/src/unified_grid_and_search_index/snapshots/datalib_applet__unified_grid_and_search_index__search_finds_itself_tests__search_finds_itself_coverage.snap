@@ -84,7 +84,7 @@ pasted: to
   checked: granola 8, sms-backup-restore 3, tng_email 12
   never: (none), beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-chat, google-drive, google-takeout, linkedin, notion, ship-air, signal, slack, slack-diff, tng_calendar, tng_contacts, tng_contacts-diff, tng_notes, tng_pdfs, tng_photos, unified_grid_and_search_index, unified_time_series_index, whatsapp, yolink
 pasted: upstream_id
-  checked: claude-api 45, claude-code 13, codex 4, facebook 24, google-takeout 60, linkedin 3, notion 12, sms-backup-restore 10, tng_photos 15
+  checked: claude-api 45, claude-code 13, codex 4, facebook 22, google-takeout 60, linkedin 3, notion 12, sms-backup-restore 10, tng_photos 15
   never: (none), beeper, chatgpt-api, discord, garmin, github, gitlab, google-calendar, google-chat, google-drive, granola, ship-air, signal, slack, slack-diff, tng_calendar, tng_contacts, tng_contacts-diff, tng_email, tng_notes, tng_pdfs, unified_grid_and_search_index, unified_time_series_index, whatsapp, yolink
 size_bytes:
   checked: beeper 22, chatgpt-api 32, claude-api 73, claude-code 28, codex 38, discord 129, facebook 48, garmin 22, github 23, gitlab 18, google-calendar 3, google-chat 30, google-drive 26, google-takeout 93, granola 18, linkedin 15, notion 21, ship-air 5, signal 21, slack 23, slack-diff 6, sms-backup-restore 10, tng_calendar 10, tng_contacts 12, tng_contacts-diff 5, tng_email 12, tng_notes 13, tng_pdfs 10, tng_photos 7, whatsapp 37, yolink 7

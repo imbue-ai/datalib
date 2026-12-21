@@ -2,6 +2,7 @@
 //! checked-in TNG export, commit, render every feed, and read back what
 //! landed — the tables, the CAS'd media, the documents.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -662,6 +663,168 @@ async fn a_table_missing_one_of_its_chunks_deletes_nothing() {
     let keys: Vec<String> = e.problems().await.into_iter().map(|r| r.0).collect();
     assert!(keys.iter().all(|k| !k.starts_with("listing:")), "{keys:?}");
     e.db.clone().close().await;
+}
+
+// ── the next export of the same account ────────────────────────────
+
+impl Export {
+    /// Put `facebook_tng_v2`, the same account's next export, in place of
+    /// the albums and the album's media folder.
+    fn export_again(&self) {
+        let posts = self.root.join("your_facebook_activity/posts");
+        fs::remove_dir_all(posts.join("album")).unwrap();
+        fs::remove_dir_all(posts.join("media/TenForwardNights_100000000000001")).unwrap();
+        copy_tree(&fixture().with_file_name("facebook_tng_v2"), &self.root);
+    }
+
+    /// The uuid of every row of every album's document, with its kind.
+    async fn album_nodes(&mut self) -> BTreeSet<(String, String)> {
+        datalib_etl::store_handle::RawStoreHandle::commit_all(&self.db, "test")
+            .await
+            .unwrap();
+        // The render opens the file itself, and it takes one connection.
+        self.db.clone().close().await;
+        let raw_dir = self._tmp.path().join("raw");
+        let source = Source {
+            raw_dir: &raw_dir,
+            name: "facebook",
+            range: RawRange::cold(),
+            blob_bytes: 1,
+        };
+        let mut nodes = BTreeSet::new();
+        render_source(&source, &Progress::noop(), &mut |d: RenderedDocument| {
+            if d.rows.iter().any(|r| r.kind == "Facebook Album") {
+                nodes.extend(d.rows.iter().map(|r| (r.kind.clone(), r.uuid.clone())));
+            }
+            Ok(())
+        })
+        .unwrap();
+        self.db = RawDb::open(&db_path_for(&raw_dir)).await.unwrap();
+        nodes
+    }
+}
+
+/// An album was keyed by a hash of its whole record, so one more photo,
+/// a caption, an edited description or a new name deleted the album and
+/// every photo in it and added them again under other ids. The next
+/// export has all four, and an album with no photos whose description
+/// and modified time moved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_keeps_the_ids_of_albums_and_their_photos() {
+    let mut e = Export::new().await;
+    e.sync().await;
+    let first = e.album_nodes().await;
+    assert_eq!(first.len(), 6, "two albums, their descriptions, two photos");
+
+    e.export_again();
+    let s = e.sync().await;
+    assert_eq!(s.removed, 0, "{s:?}");
+    let second = e.album_nodes().await;
+    let gone: Vec<_> = first.difference(&second).collect();
+    assert!(gone.is_empty(), "{gone:#?}");
+    let new: Vec<&str> = second.difference(&first).map(|n| n.0.as_str()).collect();
+    assert_eq!(new, ["Facebook Photo"], "the photo added since");
+    e.db.clone().close().await;
+}
+
+type Edge = (String, String, Option<String>);
+
+/// The album rows' ids, every media edge, its sidecar's ids, and every
+/// problem with its own id.
+async fn album_state(db: &RawDb) -> (Vec<String>, Vec<Edge>, Vec<String>, Vec<(String, String)>) {
+    let albums = Sql::dynamic(
+        test_sql_id!(),
+        format!("SELECT id FROM {ALBUMS_TABLE} ORDER BY id"),
+    )
+    .query_scalar()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    let edges = test_sql!("SELECT id, owner_id, blake3 FROM media_blobs ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    let stamps = test_sql!("SELECT id FROM media_blobs_bookkeeping ORDER BY id")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    let problems = test_sql!("SELECT scope_key, problem_uuid FROM problems ORDER BY scope_key")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    (albums, edges, stamps, problems)
+}
+
+/// Rung 2 of the ladder gives an album stored under a hash of its record
+/// the key a sync of the same export gives it, and brings its photos'
+/// edges and the problem of the one the export left out.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_album_stored_by_its_hash_is_rekeyed_on_open() {
+    use datalib_etl::doltlite_raw as dr;
+    use datalib_etl::store_handle::RawStoreHandle as _;
+
+    const OLD_ID: &str = "0b4e2f1a-0000-5000-8000-000000000002";
+    const NEW_ID: &str = "100000000000001";
+    const LEFT_OUT: &str = "TenForwardNights_100000000000001/200000000000002.png";
+    let e = Export::new().await;
+    let media = e.root.join("your_facebook_activity/posts/media");
+    fs::remove_file(media.join(LEFT_OUT)).unwrap();
+    e.sync().await;
+    let synced = album_state(&e.db).await;
+    assert!(synced.0.contains(&NEW_ID.to_string()), "{:?}", synced.0);
+    assert!(
+        synced.3.iter().any(|(key, _)| {
+            key.starts_with(&format!("media_blobs:{NEW_ID}#")) && key.ends_with(LEFT_OUT)
+        }),
+        "{:?}",
+        synced.3
+    );
+
+    // The store as an older build left it: the album under its hash.
+    let mut conn = e.db.pool().acquire().await.unwrap();
+    for sql in [
+        format!("UPDATE {ALBUMS_TABLE} SET id = ?1 WHERE id = ?2"),
+        "UPDATE media_blobs SET owner_id = ?1, id = ?1 || '#' || name WHERE owner_id = ?2".into(),
+        "UPDATE media_blobs_bookkeeping SET id = replace(id, ?2 || '#', ?1 || '#') \
+         WHERE id LIKE ?2 || '#%'"
+            .into(),
+    ] {
+        Sql::dynamic(test_sql_id!(), sql)
+            .query()
+            .bind(OLD_ID)
+            .bind(NEW_ID)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    dr::rekey_problems_of(&mut conn, "media_blobs", |edge| {
+        let uri = edge.strip_prefix(NEW_ID)?;
+        Some(datalib_etl::download_problems::ProblemKey::record(
+            "media_blobs",
+            &format!("{OLD_ID}{uri}"),
+        ))
+    })
+    .await
+    .unwrap();
+    test_sql!("UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'")
+        .query()
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    let older = album_state(&e.db).await;
+    assert!(older.0.contains(&OLD_ID.to_string()), "{:?}", older.0);
+    e.db.commit_all("an earlier build").await.unwrap();
+    e.db.clone().close().await;
+
+    let db = RawDb::open(&db_path_for(&e._tmp.path().join("raw")))
+        .await
+        .expect("the rung carries it");
+    assert_eq!(album_state(&db).await, synced);
+    db.close().await;
 }
 
 // ── media edges follow their records ───────────────────────────────

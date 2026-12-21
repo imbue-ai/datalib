@@ -10,8 +10,12 @@ use serde_json::Value;
 use sqlx::SqliteConnection;
 
 use super::messenger::ThreadFile;
-use super::schema_raw::{MediaBlobRow, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE};
-use super::{collect_uris, upsert_rows, Record};
+use super::schema_raw::{
+    MediaBlobRow, ALBUMS_TABLE, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE,
+};
+use super::{collect_uris, content_id, key_rows, row_id, upsert_rows, Record};
+use datalib_etl::doltlite_raw as dr;
+use datalib_etl::download_problems::ProblemKey;
 use datalib_sql::{sql, sql_id, Sql};
 
 /// A build before the Messenger tables gave every conversation a table
@@ -90,6 +94,71 @@ pub async fn messenger_tables(conn: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
+/// A build before this rung keyed an album by a hash of its whole record,
+/// so a photo added to it made it another album. Each album takes the key
+/// this build gives it, with its media edges and their problems.
+pub async fn rekey_albums(conn: &mut SqliteConnection) -> Result<()> {
+    if !table_exists(conn, ALBUMS_TABLE).await? {
+        return Ok(());
+    }
+    // Audited: `ALBUMS_TABLE` is a constant of this crate.
+    let stored: Vec<(String, String)> = Sql::dynamic(
+        sql_id!("facebook.migrate.read_albums"),
+        format!("SELECT id, json(payload) FROM {ALBUMS_TABLE} WHERE payload IS NOT NULL"),
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the albums")?;
+    let albums = stored
+        .into_iter()
+        .map(|(old, payload)| Ok((old, serde_json::from_str(&payload)?)))
+        .collect::<Result<Vec<(String, Value)>>>()?;
+    let keyed = key_rows(
+        ALBUMS_TABLE,
+        albums
+            .iter()
+            .map(|(_, album)| (row_id(ALBUMS_TABLE, album), album.clone()))
+            .collect(),
+    );
+
+    let mut moved: BTreeMap<String, String> = BTreeMap::new();
+    for (old, album) in albums {
+        let own = row_id(ALBUMS_TABLE, &album);
+        let new = if keyed.get(&own) == Some(&album) {
+            own
+        } else {
+            content_id(ALBUMS_TABLE, &album)
+        };
+        if new == old {
+            continue;
+        }
+        Sql::dynamic(
+            sql_id!("facebook.migrate.rekey_album"),
+            format!("UPDATE {ALBUMS_TABLE} SET id = ? WHERE id = ?"),
+        )
+        .query()
+        .bind(&new)
+        .bind(&old)
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rekey album {old}"))?;
+        let record = Record {
+            table: ALBUMS_TABLE.to_string(),
+            id: new.clone(),
+            payload: album,
+        };
+        move_edges(conn, &old, &[record]).await?;
+        moved.insert(old, new);
+    }
+    dr::rekey_problems_of(conn, MediaBlobRow::TABLE, |edge| {
+        let (owner, uri) = edge.rsplit_once('#')?;
+        let new = MediaBlobRow::pk_recipe(moved.get(owner)?, uri);
+        Some(ProblemKey::record(MediaBlobRow::TABLE, &new))
+    })
+    .await
+}
+
 /// The tables an older build made for conversation files: named for a
 /// path under `messages/` ending in `message_<n>.json`, with its chunk
 /// index dropped.
@@ -122,9 +191,8 @@ async fn table_exists(conn: &mut SqliteConnection, table: &str) -> Result<bool> 
     Ok(n > 0)
 }
 
-/// Re-own the edges of one old conversation row: each goes to every
-/// message that names its `uri`, with its bookkeeping, and one that no
-/// message names goes.
+/// Re-own the edges of one old row: each goes to every new row that names
+/// its `uri`, with its bookkeeping, and one that no row names goes.
 async fn move_edges(
     conn: &mut SqliteConnection,
     old_owner: &str,

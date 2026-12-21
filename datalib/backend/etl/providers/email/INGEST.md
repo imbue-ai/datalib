@@ -293,8 +293,11 @@ gets one stores what it read and deletes every email no file holds,
 every name-keyed label no message carries (when no label filter is
 set), and everything filed under an account other than the configured
 one: its emails, threads and name-keyed labels, then its row. That is
-how a changed `account_id` (configured, or made from the input's name)
-moves the mail. A changed `only_extract_labels` changes the stamp, so
+how a changed `account_id` moves the mail. With none configured, a store
+that holds one account keeps it, and only a store that holds none, or
+several, takes one made from the input's name: the account is part of
+every email's, thread's and label's id, and a newer export often has
+another name. A changed `only_extract_labels` changes the stamp, so
 the next run reads everything, and the prune counts every message it
 met, filtered or not, so narrowing the filter deletes nothing.
 

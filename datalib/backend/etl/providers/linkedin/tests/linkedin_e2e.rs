@@ -1,7 +1,8 @@
 //! End-to-end test for the LinkedIn export ingester.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
@@ -635,6 +636,103 @@ async fn only_a_well_formed_csv_empties_its_table() -> Result<()> {
     )?;
     fetch().await?;
     assert!(rows(&db, "connections").await.is_empty());
+    db.close().await;
+    Ok(())
+}
+
+/// A message was keyed by a hash of its whole row, so archiving the
+/// conversation, naming it, or a person changing their name or profile
+/// link deleted every message of it and added it again under another id.
+/// The next export has all four, one message more, and another order.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_keeps_the_ids_of_its_messages() -> Result<()> {
+    let first_export = PathBuf::from(std::env::var("LINKEDIN_TNG_FIXTURE")?);
+    let tmp = tempfile::tempdir()?;
+    let export = tmp.path().join("export");
+    fs::create_dir_all(&export)?;
+    let sync = async |from: &Path| -> Result<BTreeSet<String>> {
+        fs::write(
+            export.join("messages.csv"),
+            fs::read(from.join("messages.csv"))?,
+        )?;
+        let db = RawDb::open(&db_path_for(tmp.path())).await?;
+        ingest::fetch(FetchOptions {
+            db: db.clone(),
+            input_path: export.clone(),
+            progress: Progress::noop(),
+            control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
+        })
+        .await?;
+        datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test").await?;
+        db.close().await;
+        let source = Source {
+            raw_dir: tmp.path(),
+            name: "linkedin",
+            account: None,
+            owner: None,
+            account_inputs: &[],
+            range: RawRange::cold(),
+        };
+        let mut nodes = BTreeSet::new();
+        render::render(&source, &Progress::noop(), &mut |d: RenderedDocument| {
+            nodes.extend(d.rows.iter().map(|r| r.uuid.clone()));
+            Ok(())
+        })?;
+        Ok(nodes)
+    };
+    let first = sync(&first_export).await?;
+    assert_eq!(first.len(), 4, "a conversation and three messages");
+    let second = sync(&first_export.with_file_name("linkedin_tng_v2")).await?;
+    let gone: Vec<&String> = first.difference(&second).collect();
+    assert!(gone.is_empty(), "{gone:#?}");
+    assert_eq!(second.len(), 5, "and the message since");
+    Ok(())
+}
+
+/// A store from before the message keys holds each message under a hash
+/// of its whole row. The first rung of the ladder gives each the key a
+/// sync of the same export would, with no export to read.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_stored_by_their_hash_are_rekeyed_on_open() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let export = tmp.path().join("export");
+    fs::create_dir_all(&export)?;
+    build_export(&export)?;
+    let path = db_path_for(tmp.path());
+    let db = RawDb::open(&path).await?;
+    ingest::fetch(FetchOptions {
+        db: db.clone(),
+        input_path: export,
+        progress: Progress::noop(),
+        control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
+    })
+    .await?;
+    let stored = async |db: &RawDb| -> Result<Vec<(String, String)>> {
+        Ok(test_sql!(
+            "SELECT id, json(payload) FROM messages \
+             UNION ALL SELECT id, json(payload) FROM guide_messages \
+             UNION ALL SELECT id, json(payload) FROM comments ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await?)
+    };
+    let synced = stored(&db).await?;
+    for older in [
+        test_sql!("UPDATE messages SET id = 'hash of ' || id"),
+        test_sql!("UPDATE guide_messages SET id = 'hash of ' || id"),
+        test_sql!("UPDATE _datalib_meta SET value = '0' WHERE key = 'schema_version'"),
+    ] {
+        older.query().execute(db.pool()).await?;
+    }
+    assert_ne!(stored(&db).await?, synced);
+    datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "an earlier build").await?;
+    db.close().await;
+
+    let db = RawDb::open(&path).await?;
+    assert_eq!(stored(&db).await?, synced);
     db.close().await;
     Ok(())
 }
