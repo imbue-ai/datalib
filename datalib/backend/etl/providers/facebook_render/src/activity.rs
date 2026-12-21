@@ -207,7 +207,6 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
         url: Option<String>,
         target: Option<String>,
         title: Option<String>,
-        row_ids: Vec<String>,
     }
     let inputs = Inputs::default();
     let mut by_key: BTreeMap<(i64, String), Reaction> = BTreeMap::new();
@@ -226,7 +225,6 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
             .unwrap_or_else(|| "reaction".to_string());
         let r = by_key.entry((ms, kind.clone())).or_default();
         r.kind = kind;
-        r.row_ids.push(row_id.clone());
         if let Some(url) = label_value(v, "URL").and_then(|lv| str_field(lv, "value")) {
             r.url.get_or_insert_with(|| url.to_string());
         }
@@ -250,8 +248,7 @@ pub fn build_reactions(reactions: &[(String, Value)], owner: &Owner) -> Vec<Norm
             // The URL rides on `source_url` alone: the message header
             // draws it as the `↗` link, so the body need not repeat it.
             let text = format!("{emoji} {what}");
-            let row_ids: Vec<&str> = r.row_ids.iter().map(String::as_str).collect();
-            let item_id = ids::reaction(&owner.source_id, &row_ids, Some(ms));
+            let item_id = ids::reaction(&owner.source_id, &r.kind, ms);
             NormalizedChatItem {
                 source_url: r.url.clone(),
                 ..chat_item(item_id, owner.author(), Some(ms), typed(&text), Vec::new())

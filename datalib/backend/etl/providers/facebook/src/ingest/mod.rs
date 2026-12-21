@@ -30,15 +30,15 @@ use datalib_etl_macros::RawStoreHandle;
 use datalib_problems::Reason;
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::sqlite::SqlitePool;
 use uuid::Uuid;
 
 use datalib_sql::{sql, sql_id, Sql};
 use messenger::ThreadFile;
 use schema_raw::{
-    canonical_table, facebook_ns, store_ddl, MediaBlobRow, ALBUMS_TABLE, MESSENGER_MESSAGES_TABLE,
-    MESSENGER_THREADS_TABLE,
+    canonical_table, facebook_ns, store_ddl, MediaBlobRow, ALBUMS_TABLE, CHUNK_SCOPE,
+    MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, NEVER_BY_FBID, REACTIONS_TABLE,
 };
 
 pub use datalib_etl::doltlite_raw::db_path_for;
@@ -404,7 +404,7 @@ async fn upsert_rows(
 
 /// The `ingested_files` scope naming the chunk files a table was read from.
 fn chunk_scope(table: &str) -> String {
-    format!("facebook/{table}")
+    format!("{CHUNK_SCOPE}{table}")
 }
 
 /// Every `uri` in every record, read off disk into the CAS once. A `uri`
@@ -601,16 +601,23 @@ fn split_records(v: Value) -> Vec<Value> {
     }
 }
 
-/// A record's row id: its own key, else a uuidv5 over the table and the
-/// record's canonical JSON. Most records — posts, comments, the profile —
-/// have no id of their own.
+/// A record's row id: its own key, else a hash of the record.
 fn row_id(table: &str, record: &Value) -> String {
     own_key(table, record).unwrap_or_else(|| content_id(table, record))
 }
 
-/// What a record says it is, whatever else in it changes: Facebook's
-/// `fbid`, or an album's key.
+/// What a record says it is, whatever else in it changes: when it was
+/// made, Facebook's `fbid`, or an album's key ([`NEVER_BY_FBID`] says
+/// which has which).
 fn own_key(table: &str, record: &Value) -> Option<String> {
+    if table == REACTIONS_TABLE {
+        return None;
+    }
+    if NEVER_BY_FBID.contains(&table) {
+        let at = record.get("timestamp").and_then(Value::as_i64);
+        let at = at.filter(|at| *at > 0)?;
+        return Some(hashed(table, &json!({ "timestamp": at })));
+    }
     let fbid = record
         .get("fbid")
         .and_then(Value::as_str)
@@ -622,10 +629,10 @@ fn own_key(table: &str, record: &Value) -> Option<String> {
     }
 }
 
-/// One table's rows by id. An `fbid` is not always one record's alone, nor
-/// is an album's name: where a record's own key names two that differ,
-/// each is keyed by its content instead, so neither overwrites the other.
-/// The same record read twice is one row.
+/// One table's rows by id. An own key is not always one record's alone (two
+/// comments made in one second, two albums of one name): where it names two
+/// that differ, each is keyed by its content instead, so neither overwrites
+/// the other. The same record read twice is one row.
 fn key_rows(table: &str, rows: Vec<(String, Value)>) -> BTreeMap<String, Value> {
     let is_own_key = |id: &str, record: &Value| own_key(table, record).as_deref() == Some(id);
     let mut by_own_key: HashMap<String, HashSet<String>> = HashMap::new();
@@ -661,6 +668,14 @@ fn trailing_digits(dir: &str) -> Option<&str> {
 }
 
 fn content_id(table: &str, record: &Value) -> String {
+    let mut record = record.clone();
+    if let (true, Some(fields)) = (NEVER_BY_FBID.contains(&table), record.as_object_mut()) {
+        fields.remove("fbid");
+    }
+    hashed(table, &record)
+}
+
+fn hashed(table: &str, record: &Value) -> String {
     let recipe = format!("{table}\u{0}{record}");
     Uuid::new_v5(&facebook_ns(), recipe.as_bytes())
         .as_hyphenated()
@@ -696,7 +711,7 @@ fn guess_content_type(uri: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use schema_raw::{COMMENTS_TABLE, POSTS_TABLE};
 
     #[test]
     fn splits_the_three_file_shapes() {
@@ -745,6 +760,47 @@ mod tests {
         assert_eq!(rows.get("8"), Some(&c), "a lone fbid is still the key");
         assert!(rows.values().any(|v| v == &a) && rows.values().any(|v| v == &b));
         assert!(!rows.contains_key("9"));
+    }
+
+    /// An edit, a field Facebook adds and the `fbid` it stopped writing
+    /// each used to make a post another post.
+    #[test]
+    fn a_post_is_keyed_by_when_it_was_made() {
+        let first = json!({"timestamp": 7, "fbid": "9", "data": [{"post": "Engage"}]});
+        let later = json!({"timestamp": 7, "data": [{"post": "Engage."}], "tags": []});
+        let id = row_id(POSTS_TABLE, &first);
+        assert_eq!(row_id(POSTS_TABLE, &later), id);
+        assert_ne!(row_id(COMMENTS_TABLE, &first), id);
+        assert_ne!(row_id(POSTS_TABLE, &json!({"timestamp": 8})), id);
+    }
+
+    /// Both records of a reaction are of one second, and either file may
+    /// fail to read, so neither's key may depend on the other.
+    #[test]
+    fn a_reaction_is_keyed_by_what_it_says_but_its_fbid() {
+        let like = json!({"timestamp": 7, "fbid": "9", "title": "Riker liked it."});
+        let later = json!({"timestamp": 7, "title": "Riker liked it."});
+        let id = row_id(REACTIONS_TABLE, &like);
+        assert_eq!(row_id(REACTIONS_TABLE, &later), id);
+        assert_ne!(row_id(REACTIONS_TABLE, &json!({"timestamp": 7})), id);
+    }
+
+    #[test]
+    fn two_comments_made_in_one_second_are_both_kept() {
+        let keyed = |fbid: Option<&str>| {
+            let rows = ["Aye", "Nay"].map(|said| {
+                let mut c = json!({"timestamp": 7, "data": [{"comment": {"comment": said}}]});
+                if let Some(fbid) = fbid {
+                    c["fbid"] = fbid.into();
+                }
+                (row_id(COMMENTS_TABLE, &c), c)
+            });
+            assert_eq!(rows[0].0, rows[1].0);
+            let ids = key_rows(COMMENTS_TABLE, rows.to_vec()).into_keys();
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(keyed(None).len(), 2);
+        assert_eq!(keyed(Some("9")), keyed(None), "an older export's `fbid`");
     }
 
     /// Two albums of one name, neither with a photo to tell it by.

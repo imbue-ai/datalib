@@ -156,7 +156,9 @@ that were not obvious:
 - **signal**: who a chat is with and who wrote a message, never the
   backup's own numbering, which a new phone changes.
 - **facebook**: an album's id from its media folder's name and a photo's
-  from its file's, since their JSON gives neither one.
+  from its file's, since their JSON gives neither one. A post, a comment
+  or a friend by the second it was made in: an older export gives some
+  records an `fbid`, and a newer one gives none.
 - **linkedin**: a message's conversation, time and text, and its place
   among those alike in all three.
 - **pdf**: the file's BLAKE3, so two copies within a source are one node.

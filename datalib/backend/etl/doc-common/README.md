@@ -38,6 +38,15 @@ reads into runs with `pulldown-cmark`. Besides text, a run is a person
 the one `<time>` every page writes), a task item's box (`Check`), or
 a page's own run (`Page`, a video's player).
 
+## A page of records
+
+`record_page` makes the `RenderedDocument` of a page that lists records:
+the page is a node, and each record on it a node under it, drawn as its
+name over what it says, in a box of its own (`Page`, `Node`,
+`rendered`). The source says what each record is called, when it was made
+and what blocks it says. Facebook's pages of export files are drawn this
+way (`facebook_render/src/pages.rs`).
+
 ## Headings as nodes
 
 `outline` reads a document's headings, and `HeadingNodes` makes each

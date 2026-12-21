@@ -28,6 +28,23 @@ pub const POST_EDITS_TABLE: &str = "your_facebook_activity_posts_edits_you_made_
 pub const COMMENT_EDITS_TABLE: &str =
     "your_facebook_activity_comments_and_reactions_your_comment_edits";
 
+/// What the account wrote or reacted to, and who it befriended. An older
+/// export gives some of these records an `fbid` and a newer one none, so
+/// none is ever keyed by it. Each is known by the second it was made in,
+/// the one field an edit, a rename or a new format leaves alone; but for a
+/// reaction, which comes as two records of one second.
+pub const NEVER_BY_FBID: &[&str] = &[
+    POSTS_TABLE,
+    OTHER_POSTS_TABLE,
+    GROUP_POSTS_TABLE,
+    COMMENTS_TABLE,
+    GROUP_COMMENTS_TABLE,
+    POST_EDITS_TABLE,
+    COMMENT_EDITS_TABLE,
+    FRIENDS_TABLE,
+    REACTIONS_TABLE,
+];
+
 /// One row per Messenger conversation, keyed by its id; and one per
 /// message, keyed `<thread id>:<timestamp_ms>:<n>`. No export path names
 /// these, so no `canonical_table` can collide with them.
@@ -47,6 +64,11 @@ pub const LADDER: &[Migration] = &[
         name: "albums are keyed by their media folder's id",
         apply: |conn| Box::pin(super::migrate::rekey_albums(conn)),
     },
+    Migration {
+        version: 3,
+        name: "posts, comments, edits, reactions and friends are not keyed by fbid",
+        apply: |conn| Box::pin(super::migrate::rekey_without_fbid(conn)),
+    },
 ];
 
 /// `media_blobs` — the CAS edge from a record (`owner_id`, its row id)
@@ -60,6 +82,10 @@ pub struct MediaBlobRow {
     pub name: String,
     pub blake3: Option<String>,
 }
+
+/// What the `ingested_files` scope of a record table starts with; the
+/// table's name follows.
+pub const CHUNK_SCOPE: &str = "facebook/";
 
 /// The tables every store has: the media edge, and `ingested_files`,
 /// which names the chunk files each record table was last read from.

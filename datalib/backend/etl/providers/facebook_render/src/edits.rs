@@ -3,8 +3,7 @@
 //! comment's saved versions — the first at the moment it was posted, the
 //! last the text it has now — and name neither the post nor the comment.
 //! A version is tied to what it is a version of by its text: the most
-//! alike post or comment made no later than it. Versions sharing an
-//! `fbid` are one thing's versions, and go together.
+//! alike post or comment made no later than it ([`histories`]).
 
 use std::collections::BTreeMap;
 
@@ -97,7 +96,10 @@ fn words(text: &str) -> String {
 }
 
 /// Every edit record, grouped into one history per thing edited and
-/// tied to its target where one is alike enough.
+/// tied to its target where one is alike enough. Versions sharing an
+/// `fbid` are one thing's; a newer export gives none, so versions tied to
+/// one target are too, and so are versions of something gone that read
+/// alike.
 pub fn histories(versions: Vec<Version>, targets: &[Target<'_>]) -> Vec<History> {
     let target_words: Vec<String> = targets.iter().map(|t| words(t.text)).collect();
     let mut groups: BTreeMap<String, Vec<Version>> = BTreeMap::new();
@@ -108,18 +110,39 @@ pub fn histories(versions: Vec<Version>, targets: &[Target<'_>]) -> Vec<History>
             .unwrap_or_else(|| format!("row:{}", v.row_id));
         groups.entry(key).or_default().push(v);
     }
-    groups
-        .into_values()
-        .map(|mut versions| {
-            versions.sort_by_key(|v| v.date_ms);
-            let target = versions
-                .iter()
-                .filter_map(|v| best_target(v, targets, &target_words))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(i, _)| i);
-            History { target, versions }
-        })
-        .collect()
+    let mut groups: Vec<Vec<Version>> = groups.into_values().collect();
+    for group in &mut groups {
+        group.sort_by_key(|v| v.date_ms);
+    }
+    groups.sort_by_key(|group| group[0].date_ms);
+    let mut out: Vec<History> = Vec::new();
+    for versions in groups {
+        let target = versions
+            .iter()
+            .filter_map(|v| best_target(v, targets, &target_words))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
+        let same = |h: &&mut History| {
+            h.target == target && (target.is_some() || read_alike(&h.versions, &versions))
+        };
+        match out.iter_mut().find(same) {
+            Some(history) => {
+                history.versions.extend(versions);
+                history.versions.sort_by_key(|v| v.date_ms);
+            }
+            None => out.push(History { target, versions }),
+        }
+    }
+    out
+}
+
+/// Whether two runs of versions, neither with an `fbid` to say otherwise,
+/// are of one text.
+fn read_alike(earlier: &[Version], later: &[Version]) -> bool {
+    let (Some(a), Some(b)) = (earlier.last(), later.first()) else {
+        return false;
+    };
+    a.fbid.is_none() && b.fbid.is_none() && ratio(&words(&a.text), &words(&b.text)) >= MIN_RATIO
 }
 
 /// Earlier versions as items of their own, oldest first, folded
@@ -236,6 +259,39 @@ mod tests {
         assert!(
             got.iter().any(|h| h.target.is_none()),
             "an edit of nothing in the export"
+        );
+    }
+
+    /// A newer export's edits carry no `fbid`, so each version came out as
+    /// a history of its own: two folds over one post, and a document per
+    /// version of a post gone.
+    #[test]
+    fn versions_with_no_fbid_are_grouped_by_what_they_are_versions_of() {
+        let targets = [Target {
+            text: "Tea, Earl Grey, hot. Evening in Ten Forward.",
+            date_ms: Some(1_000),
+        }];
+        let got = histories(
+            vec![
+                version("b", None, "Tea, Earl Grey, hot. Evening in Ten Fwd.", 1_020),
+                version("a", None, "Tea, Earl Grey, hot. Evening in Ten", 1_010),
+                version("d", None, "Set a course for Risa, warp six.", 1_040),
+                version("c", None, "Set a course for Risa, warp five", 1_030),
+                version("e", None, "Shields up", 1_050),
+            ],
+            &targets,
+        );
+        let rows: Vec<(Option<usize>, Vec<&str>)> = got
+            .iter()
+            .map(|h| (h.target, h.versions.iter().map(|v| &*v.row_id).collect()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (Some(0), vec!["a", "b"]),
+                (None, vec!["c", "d"]),
+                (None, vec!["e"]),
+            ]
         );
     }
 
