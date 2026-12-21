@@ -11,6 +11,7 @@ fn doc(uuid: &str, hash: &str, title: &str, sections: &[(Option<&str>, &str)]) -
         key: crate::IndexKey::drawn_now(hash),
         title: title.into(),
         head: None,
+        context: String::new(),
         sections: sections
             .iter()
             .map(|(uuid, text)| IndexSection {

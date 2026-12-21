@@ -1,8 +1,10 @@
 //! `datalib-step index-text`: what the search index draws of each document,
 //! by the call the keyword and embed passes make
 //! (`IndexedMarkdownStore::index_docs`), so what it prints is what is
-//! indexed. Read-only; for a person, an agent, and the goldens that watch
-//! the index text for drift.
+//! indexed: each document's context (its title and the places above it),
+//! then its sections; with `--chunks`, what the model embeds. Read-only;
+//! for a person, an agent, and the goldens that watch the index text for
+//! drift.
 
 use std::io::Write;
 use std::path::Path;
@@ -102,6 +104,7 @@ fn write_source(
                     writeln!(out, "--- chunk {n} {}\n{}", p.hash, p.prompt)?;
                 }
             } else {
+                writeln!(out, "--- context\n{}", doc.context)?;
                 for s in &doc.sections {
                     writeln!(out, "--- {}", s.uuid.as_deref().unwrap_or("-"))?;
                     out.write_all(s.text.as_bytes())?;

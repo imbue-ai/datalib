@@ -844,6 +844,15 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
             store
                 .keep_inputs_of_only(&declared)
                 .context("forget the inputs of render units this source no longer has")?;
+            let dropped = store
+                .drop_problems_not_found_again(&kept_documents)
+                .context("drop the problems this walk did not find again")?;
+            if dropped > 0 {
+                tracing::info!(
+                    problems = dropped,
+                    "this walk did not find these problems again; dropped them"
+                );
+            }
         }
         // A swept render unit produces exactly what it emitted; a document the
         // store still holds for it is from a period that emptied or a
@@ -1499,6 +1508,18 @@ mod plan_tests {
     fn write_doc_in(root: &Path, uuid: &str, render_unit_key: Option<&str>) {
         let store =
             IndexedMarkdownStore::open(root, datalib_schema::providers::Provider::Test).unwrap();
+        store
+            .put_document(&doc_of(uuid, render_unit_key, Vec::new()))
+            .unwrap();
+        store.commit("fixture").unwrap();
+        store.close();
+    }
+
+    fn doc_of(
+        uuid: &str,
+        render_unit_key: Option<&str>,
+        problems: Vec<ProblemRow>,
+    ) -> RenderedDocument {
         let row = datalib_schema::datalib_nodes::DatalibNode::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Test)
@@ -1510,27 +1531,116 @@ mod plan_tests {
             .item_count(Some(1))
             .build()
             .unwrap();
+        RenderedDocument {
+            heading: None,
+            text_hash_blake3: None,
+            document_uuid: uuid.to_string(),
+            source_id: "src".into(),
+            render_unit_key: render_unit_key.map(String::from),
+            render_version: 5,
+            rows: vec![row],
+            sections: Vec::new(),
+            front: Default::default(),
+            edges: Vec::new(),
+            contact: None,
+            filings: Vec::new(),
+            photos: Vec::new(),
+            images: Vec::new(),
+            problems,
+        }
+    }
+
+    /// A walk that renders everything drops the problems this render filed
+    /// that it did not find again, but for those of a document whose last
+    /// render stands. Each document's render sweeps the problems keyed by
+    /// its uuid; an earlier markdown build keyed a note's by its path,
+    /// which none sweeps.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_walk_drops_the_problems_it_did_not_find_again() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path().join("src/render_markdown");
+        let warn = |key: &str, field: &str| {
+            ProblemRow::new(
+                "src",
+                Stage::Render,
+                Scope::Markdown(key),
+                None,
+                Severity::Warning,
+                Problem::field(field, Reason::CoercionFailed, "the next day"),
+            )
+        };
+        let earlier =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
+        for (uuid, problems) in [
+            (
+                "again",
+                vec![warn("Log.md", "location"), warn("again", "created_at")],
+            ),
+            ("kept", vec![warn("kept", "created_at")]),
+        ] {
+            earlier
+                .put_document(&doc_of(uuid, Some(&format!("{uuid}.md")), problems))
+                .unwrap();
+        }
+        earlier.commit("an earlier run").unwrap();
+        earlier.close();
+
+        let store =
+            IndexedMarkdownStore::open(&root, datalib_schema::providers::Provider::Test).unwrap();
         store
-            .put_document(&RenderedDocument {
-                heading: None,
-                text_hash_blake3: None,
-                document_uuid: uuid.to_string(),
-                source_id: "src".into(),
-                render_unit_key: render_unit_key.map(String::from),
-                render_version: 5,
-                rows: vec![row],
-                sections: Vec::new(),
-                front: Default::default(),
-                edges: Vec::new(),
-                contact: None,
-                filings: Vec::new(),
-                photos: Vec::new(),
-                images: Vec::new(),
-                problems: Vec::new(),
-            })
+            .put_document(&doc_of(
+                "again",
+                Some("again.md"),
+                vec![warn("again", "created_at"), warn("again", "location")],
+            ))
             .unwrap();
-        store.commit("fixture").unwrap();
+        let keep: BTreeSet<String> = ["again".to_string()].into_iter().collect();
+        let render_units: BTreeMap<String, Ending> = [
+            ("again.md", Fate::Swept),
+            (
+                "kept.md",
+                Fate::Kept(Kept::Failed("the parser panicked".into())),
+            ),
+        ]
+        .into_iter()
+        .map(|(unit, fate)| {
+            (
+                unit.to_string(),
+                Ending {
+                    fate,
+                    inputs_unwritten: false,
+                },
+            )
+        })
+        .collect();
+        seal_run(
+            &store,
+            RunEnd {
+                source_id: "src",
+                sweep: true,
+                keep: &keep,
+                render_units: &render_units,
+                cursor: None,
+            },
+        )
+        .unwrap();
+        let mut held: Vec<String> = store
+            .problem_nodes(None)
+            .unwrap()
+            .into_iter()
+            .map(|p| format!("{} {}", p.scope_key, p.code))
+            .collect();
         store.close();
+        held.sort();
+        assert_eq!(
+            held,
+            [
+                "again coercion_failed",
+                "again coercion_failed",
+                "kept coercion_failed",
+                "kept render_failed",
+            ]
+        );
     }
 
     /// Knows the rows of one raw table, each keyed by its raw id.

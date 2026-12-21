@@ -12,14 +12,15 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use crate::at_node::Arms;
-use crate::db::{among_rows, matching_sql, vals_holding, ChatMeta, Matched};
+use crate::db::{among_rows, build_where, matching_sql, vals_holding, ChatMeta, Matched};
 use crate::group::{
     group_sql, like_pattern, values_sql, where_within, GroupCount, Grouping, Within, MAX_GROUPS,
     MAX_VALUES,
 };
-use crate::kind_columns::{KindColumn, RowValue};
+use crate::keys::{self, Reads, Values};
+use crate::kind_columns::RowValue;
 use crate::places::{self, Key, Place, PlacesPage};
-use crate::query::ParsedQuery;
+use crate::query::{parse_query, FilterTerm, ParsedQuery};
 use crate::repo::{
     DocRow, DocumentProblem, DocumentStore, EdgeRowOut, IndexRepo, Listing, MapDocRow, MatchingRows,
 };
@@ -28,8 +29,8 @@ use crate::sort::{default_order, order_by, Sort, SortBy};
 use datalib_contact_schema::{ContactKind, NormalizedContact, Seen};
 use datalib_core::repo::RepoError;
 use datalib_handle::Handle;
-use datalib_pin::open_reader;
-use datalib_query::table::{Column, SearchTable};
+use datalib_pin::open_reader_on_main;
+use datalib_query::table::SearchTable;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
@@ -698,7 +699,7 @@ impl DoltRepo {
             stale.pool.close().await;
         }
         if slot.is_none() {
-            let pool = open_reader(&self.db_path)
+            let pool = open_reader_on_main(&self.db_path)
                 .await
                 .map_err(|e| internal("open the grid index read-only", e))?;
             *slot = Some(Reader { pool, grid });
@@ -1041,37 +1042,172 @@ impl At {
         Ok((groups, truncated))
     }
 
-    /// The values `column` takes among the rows `where_sql` keeps in
-    /// `table` that hold `typed`, most rows first.
-    async fn value_counts<C: Column>(
+    /// The values `reads` holds that hold `typed`, among the rows `q`
+    /// keeps, with how many rows hold each, most first.
+    async fn held_values(
         &mut self,
-        table: &str,
-        where_sql: &str,
-        params: &[String],
-        column: C,
+        q: &ParsedQuery,
+        reads: Reads<DatalibNodeColumn>,
         typed: &str,
     ) -> Result<Vec<(String, u64)>, RepoError> {
-        let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.count_column_values"),
-            values_sql(table, where_sql, column),
-        );
-        // Audited: as `listed`; the column is a `&'static str`.
+        let (where_sql, params) = where_within(q, &[]);
+        let (sql, binds) = match reads {
+            Reads::Column(k) => (
+                Sql::dynamic(
+                    sql_id!("unified_grid_and_search_index.count_column_values"),
+                    values_sql(self.datalib_nodes, &where_sql, k.column),
+                ),
+                // Audited: as `listed`; the column is a `&'static str`.
+                params.into_iter().chain([like_pattern(typed)]).collect(),
+            ),
+            Reads::OfKind(column) => (
+                // Audited: the tables and columns are `&'static str`, and
+                // every value is bound.
+                Sql::dynamic(
+                    sql_id!("unified_grid_and_search_index.count_values_of_kind"),
+                    crate::kind_columns::values_sql(self.datalib_nodes, &where_sql, column),
+                ),
+                std::iter::once(like_pattern(typed)).chain(params).collect(),
+            ),
+            Reads::Under(under) => {
+                let Some(sql) = crate::under_node::names_sql(under) else {
+                    return Ok(Vec::new());
+                };
+                let key = match under {
+                    crate::under_node::Under::Key(key) => Some(key.as_str().to_string()),
+                    _ => None,
+                };
+                (sql, key.into_iter().chain([like_pattern(typed)]).collect())
+            }
+            Reads::Terms(key) => {
+                let kinds: Vec<u8> = key.kinds().iter().map(|k| k.code()).collect();
+                if kinds.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let (held, needle) = vals_holding("v.val_id", typed);
+                // Audited: the kinds are the enum's codes, the table names
+                // are `&'static str`, and every value is bound.
+                let sql = Sql::dynamic(
+                    sql_id!("unified_grid_and_search_index.count_term_values"),
+                    term_values_sql(self.datalib_nodes, &where_sql, &kinds, &held, key.person),
+                );
+                let by_name = key.person.then(|| like_pattern(typed));
+                (
+                    sql,
+                    std::iter::once(needle)
+                        .chain(by_name)
+                        .chain(params)
+                        .collect::<Vec<String>>(),
+                )
+            }
+            Reads::At
+            | Reads::Muted
+            | Reads::Before
+            | Reads::After
+            | Reads::Is
+            | Reads::Semantic => return Ok(Vec::new()),
+        };
         let mut query = sql.query();
-        for p in params {
-            query = query.bind(p);
+        for b in &binds {
+            query = query.bind(b);
         }
-        let rows = match query
-            .bind(like_pattern(typed))
+        let rows = query
             .fetch_all(&mut *self.tx)
             .await
-        {
-            Ok(rows) => rows,
-            Err(e) => return Err(RepoError::Internal(e.to_string())),
-        };
+            .map_err(|e| RepoError::Internal(format!("read the values of a key: {e}")))?;
         Ok(rows
             .iter()
             .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
             .collect())
+    }
+
+    /// The spellings of `value` that `reads` holds, ignoring case.
+    async fn spellings(
+        &mut self,
+        reads: Reads<DatalibNodeColumn>,
+        value: &str,
+    ) -> Result<Vec<String>, RepoError> {
+        let (upper, lower) = (value.to_ascii_uppercase(), value.to_ascii_lowercase());
+        let (sql, binds) = match reads {
+            Reads::Column(k) => {
+                let index = crate::held::index_of(k.column).ok_or_else(|| {
+                    RepoError::Internal(format!(
+                        "`{}:` folds case, and no index starts with {}",
+                        k.key,
+                        k.column.as_str()
+                    ))
+                })?;
+                // Audited: the table, the column and the index are
+                // `&'static str`; the value is bound.
+                let sql = Sql::dynamic(
+                    sql_id!("unified_grid_and_search_index.fold_column_value"),
+                    crate::held::column_spellings_sql(self.datalib_nodes, k.column.as_str(), index),
+                );
+                (sql, vec![upper, lower, value.to_string()])
+            }
+            Reads::OfKind(column) => {
+                // Audited: as for a column.
+                let sql = Sql::dynamic(
+                    sql_id!("unified_grid_and_search_index.fold_value_of_kind"),
+                    column.spellings_sql(),
+                );
+                (sql, vec![upper, lower, value.to_string()])
+            }
+            Reads::Under(under) => {
+                let ranges = serde_json::to_string(&crate::held::case_ranges(value))
+                    .map_err(|e| RepoError::Internal(format!("encode ranges: {e}")))?;
+                match under {
+                    crate::under_node::Under::Key(key) => (
+                        crate::held::NODE_NAME_SPELLINGS,
+                        vec![ranges, value.to_string(), key.as_str().to_string()],
+                    ),
+                    crate::under_node::Under::Subject => (
+                        crate::held::DOCUMENT_NAME_SPELLINGS,
+                        vec![ranges, value.to_string()],
+                    ),
+                    crate::under_node::Under::Id => return Ok(vec![value.to_string()]),
+                }
+            }
+            Reads::Terms(_)
+            | Reads::At
+            | Reads::Muted
+            | Reads::Before
+            | Reads::After
+            | Reads::Is
+            | Reads::Semantic => return Ok(vec![value.to_string()]),
+        };
+        let mut query = sql.query_scalar::<String>();
+        for b in &binds {
+            query = query.bind(b);
+        }
+        query
+            .fetch_all(&mut *self.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("read how {value:?} is spelled: {e}")))
+    }
+
+    /// Whether `term`'s clause alone, without its `-`, keeps a row.
+    async fn any_row(&mut self, term: &FilterTerm<DatalibNodeColumn>) -> Result<bool, RepoError> {
+        let mut alone = parse_query("");
+        alone.terms = vec![FilterTerm {
+            negate: false,
+            ..term.clone()
+        }];
+        let (where_sql, params) = build_where(&alone);
+        // Audited: built by `build_where`, which binds every value.
+        let sql = Sql::dynamic(
+            sql_id!("unified_grid_and_search_index.any_row_of_term"),
+            format!("SELECT 1 FROM {}{where_sql} LIMIT 1", self.datalib_nodes),
+        );
+        let mut query = sql.query();
+        for p in &params {
+            query = query.bind(p);
+        }
+        let row = query
+            .fetch_optional(&mut *self.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("look for a row of a term: {e}")))?;
+        Ok(row.is_some())
     }
 
     /// The nodes above each of `starts` that has any, top first.
@@ -1418,113 +1554,80 @@ impl IndexRepo for DoltRepo {
         Ok(grouping(keys, samples, truncated, at.commit))
     }
 
-    async fn value_counts(
+    async fn key_values(
         &self,
         q: &ParsedQuery,
-        column: DatalibNodeColumn,
+        key: &keys::Key<DatalibNodeColumn>,
         typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
+        configured: &keys::Configured,
+    ) -> Result<Vec<(String, Option<u64>)>, RepoError> {
+        if let Values::Words(words) = key.values() {
+            let typed = typed.to_lowercase();
+            return Ok(words
+                .into_iter()
+                .filter(|w| w.to_lowercase().contains(&typed))
+                .map(|w| (w.to_string(), None))
+                .collect());
+        }
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
         let q = at.read_at(q).await?;
-        let (where_sql, params) = where_within(&q, &[]);
-        at.value_counts(at.datalib_nodes, &where_sql, &params, column, typed)
-            .await
+        let counted = at.held_values(&q, key.reads, typed).await?;
+        let defined = match key.values() {
+            Values::Defined(set) => set.values(configured),
+            _ => Vec::new(),
+        };
+        Ok(crate::held::beside(counted, defined, typed))
     }
 
-    async fn kind_value_counts(
+    async fn read_values(
         &self,
-        q: &ParsedQuery,
-        column: &'static KindColumn,
-        typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
+        q: ParsedQuery,
+        configured: &keys::Configured,
+    ) -> Result<ParsedQuery, RepoError> {
+        let reads = |t: &FilterTerm<DatalibNodeColumn>| {
+            let key = t.key.and_then(|k| keys::grid().find(k));
+            key.and_then(|key| crate::held::read_of(key, t)).is_some()
+        };
+        if q.refusal().is_some() || !q.terms.iter().any(reads) {
+            return Ok(q);
+        }
         let Some(mut at) = self.pinned().await? else {
-            return Ok(Vec::new());
+            return Ok(q);
         };
-        let q = at.read_at(q).await?;
-        let (where_sql, params) = where_within(&q, &[]);
-        let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.count_values_of_kind"),
-            crate::kind_columns::values_sql(at.datalib_nodes, &where_sql, column),
-        );
-        // Audited: the tables and columns are `&'static str`, and every
-        // value is bound.
-        let mut query = sql.query().bind(like_pattern(typed));
-        for p in &params {
-            query = query.bind(p);
+        let q = at.read_at(&q).await?.into_owned();
+        let mut read = q.clone();
+        for (i, term) in q.terms.iter().enumerate() {
+            let Some(key) = term.key.and_then(|k| keys::grid().find(k)) else {
+                continue;
+            };
+            let held = match crate::held::read_of(key, term) {
+                None => continue,
+                Some(crate::held::Read::Spellings) => {
+                    let spellings = at.spellings(key.reads, &term.value).await?;
+                    let held = !spellings.is_empty();
+                    read.terms[i].held = Some(spellings);
+                    held
+                }
+                Some(crate::held::Read::AnyRow) => at.any_row(term).await?,
+            };
+            if held {
+                continue;
+            }
+            let defined = match key.values() {
+                Values::Defined(set) => set.values(configured),
+                _ => Vec::new(),
+            };
+            if let Some(v) = defined.iter().find(|v| key.case.same(v, &term.value)) {
+                read.terms[i].held = Some(vec![v.clone()]);
+                continue;
+            }
+            let there = at.held_values(&parse_query(""), key.reads, "").await?;
+            let there = crate::held::beside(there, defined, "");
+            return Ok(read.refused(crate::held::not_held(key, term, &there)));
         }
-        let rows = query
-            .fetch_all(&mut *at.tx)
-            .await
-            .map_err(|e| RepoError::Internal(e.to_string()))?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
-            .collect())
-    }
-
-    async fn node_name_counts(
-        &self,
-        under: crate::under_node::Under,
-        typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
-        let (Some(mut at), Some(sql)) = (self.pinned().await?, crate::under_node::names_sql(under))
-        else {
-            return Ok(Vec::new());
-        };
-        let mut query = sql.query();
-        if let crate::under_node::Under::Key(key) = under {
-            query = query.bind(key.as_str());
-        }
-        let rows = query
-            .bind(crate::group::like_pattern(typed))
-            .fetch_all(&mut *at.tx)
-            .await
-            .map_err(|e| RepoError::Internal(e.to_string()))?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
-            .collect())
-    }
-
-    async fn term_value_counts(
-        &self,
-        q: &ParsedQuery,
-        kinds: &[u8],
-        typed: &str,
-        by_name: bool,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(Vec::new());
-        };
-        if kinds.is_empty() {
-            return Ok(Vec::new());
-        }
-        let q = at.read_at(q).await?;
-        let (where_sql, params) = where_within(&q, &[]);
-        let (held, needle) = vals_holding("v.val_id", typed);
-        let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.count_term_values"),
-            term_values_sql(at.datalib_nodes, &where_sql, kinds, &held, by_name),
-        );
-        // Audited: the kinds are the enum's codes, the table names are
-        // `&'static str`, and every value is bound.
-        let mut query = sql.query().bind(needle);
-        if by_name {
-            query = query.bind(like_pattern(typed));
-        }
-        for p in &params {
-            query = query.bind(p);
-        }
-        let rows = query
-            .fetch_all(&mut *at.tx)
-            .await
-            .map_err(|e| RepoError::Internal(e.to_string()))?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
-            .collect())
+        Ok(read)
     }
 
     async fn cell_counts(

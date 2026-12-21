@@ -63,7 +63,9 @@ impl ProgressSink for Lengths {
 /// The test's own store, read back bare after its own run: unpinned is
 /// fine here, and what the literal table names in the SQL expect.
 async fn count(raw: &Path, sql: Sql) -> i64 {
-    let pool = datalib_pin::open_reader(&db_path_for(raw)).await.unwrap();
+    let pool = datalib_pin::open_reader_on_main(&db_path_for(raw))
+        .await
+        .unwrap();
     let n: i64 = sql.query_scalar().fetch_one(&pool).await.unwrap();
     pool.close().await;
     n
@@ -222,7 +224,9 @@ async fn garmin_synth_playback_ingest_roundtrip() {
         )
         .await
         .unwrap();
-        let pool = datalib_pin::open_reader(&db_path_for(&raw)).await.unwrap();
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(&raw))
+            .await
+            .unwrap();
         let row =
             test_sql!("SELECT blake3 FROM garmin_activity_files WHERE owner_id = '17010414002'")
                 .query()

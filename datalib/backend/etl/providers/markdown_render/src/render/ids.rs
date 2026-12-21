@@ -5,7 +5,7 @@
 //! place of the note's path or the heading's text (`TRANSLATE.md` §"Ids").
 
 use super::headings;
-use super::note::split_properties;
+use super::note::{property, split_properties};
 
 /// What a text holds if it holds any id: every spelling above holds one
 /// of these. The raw store's `markdown.list_notes_with_ids` reads only the
@@ -58,17 +58,9 @@ fn attributes(text: &str) -> Option<(&str, Option<&str>)> {
     Some((before.trim_end(), id))
 }
 
-/// The `id:` a note's properties give it: a top-level key, its value
-/// unquoted. `None` for an empty one.
+/// The `id:` a note's properties give it.
 pub fn of_properties(properties: &str) -> Option<&str> {
-    properties.lines().find_map(|line| {
-        let value = line.strip_prefix("id:")?.trim();
-        let value = ['"', '\'']
-            .iter()
-            .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
-            .unwrap_or(value);
-        (!value.is_empty()).then_some(value)
-    })
+    property(properties, "id")
 }
 
 /// One heading of a note, by its piece in [`headings::cut`].

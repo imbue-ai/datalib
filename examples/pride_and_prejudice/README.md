@@ -231,7 +231,10 @@ turns its plain text into Markdown. It leaves out Project Gutenberg's
 header and license, the illustration captions and the printer's
 colophon. The first edition's three volumes (chapters 1–23, 24–42 and
 43–61) become three notes, one heading per chapter, and the letters
-quoted in the text become blockquotes. Rerunning the script on the same
+quoted in the text become blockquotes. Each volume's properties say it
+was `published: 1813-01-28`, the day the first edition came out, which
+is the note's creation date in the library; it was last modified when
+the build wrote its file. Rerunning the script on the same
 text gives the same files:
 
 ```bash

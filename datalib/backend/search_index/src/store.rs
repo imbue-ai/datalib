@@ -58,9 +58,10 @@ pub const DDL: [&str; 7] = [
     // One row per section, rowid = section_id. Contentless: the postings
     // and no copy of the text (fts_facts_test). Each word as written, case
     // and accents folded, so a quoted phrase is exact: another form of a
-    // word is meaning's to find, not a stemmer's.
+    // word is meaning's to find, not a stemmer's. `context` is on every
+    // section: its document's title and the names above it.
     "CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
-        title, body,
+        title, body, context,
         content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2'
     )",
     // Raised by every write, so a reader holding what it read can tell
@@ -531,6 +532,7 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
                     ""
                 },
                 text: &section.text,
+                context: n.node.context,
             });
         }
     }
@@ -559,11 +561,11 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     datalib_sql::values::fetch(
         conn,
         sql_id!("search_index.store.insert_fts_texts"),
-        "INSERT INTO search_fts (rowid, title, body)",
-        3,
+        "INSERT INTO search_fts (rowid, title, body, context)",
+        4,
         "",
         &texts,
-        |q, (id, s)| q.bind(*id).bind(s.title).bind(s.text),
+        |q, (id, s)| q.bind(*id).bind(s.title).bind(s.text).bind(s.context),
     )
     .await?;
     Ok(true)
@@ -584,6 +586,7 @@ struct Placed<'a> {
     uuid: Option<&'a str>,
     title: &'a str,
     text: &'a str,
+    context: &'a str,
 }
 
 async fn moved(conn: &mut SqliteConnection) -> Result<()> {
