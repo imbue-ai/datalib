@@ -1162,10 +1162,13 @@ async fn held_problems_of(
         .collect())
 }
 
-/// What a problem's rows say of the step that found it.
+/// What a problem's rows say of the step that found it, and which of its
+/// problems this handle has written.
 struct Finder {
     step_id: String,
     provider: Provider,
+    /// For [`IndexedMarkdownStore::drop_problems_not_found_again`].
+    found: std::sync::Mutex<HashSet<String>>,
 }
 
 /// Run a future to completion from a synchronous caller.
@@ -1221,7 +1224,11 @@ impl IndexedMarkdownStore {
             path,
             now: datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs(),
             pin: None,
-            finder: Some(Finder { step_id, provider }),
+            finder: Some(Finder {
+                step_id,
+                provider,
+                found: Default::default(),
+            }),
         };
         store.drop_tables_of_earlier_builds()?;
         Ok(store)
@@ -2749,7 +2756,47 @@ impl IndexedMarkdownStore {
             wanted.push(rows);
         }
         datalib_schema::problems::note_recorded(news);
+        finder
+            .found
+            .lock()
+            .expect("the set of problems found is poisoned")
+            .extend(wanted.iter().map(|p| p.own.uuid.clone()));
         self.make_problems_be(conn, uuids, &earlier, &wanted).await
+    }
+
+    /// After a walk that rendered every document, drop the problems this
+    /// render filed that the walk did not find again, but for those about
+    /// `kept`, the documents whose last render stands. Each document's
+    /// render sweeps its own, by its uuid; this takes what no document
+    /// names, such as a note's problems an earlier build keyed by its
+    /// path. How many it dropped.
+    pub fn drop_problems_not_found_again(&self, kept: &BTreeSet<&str>) -> Result<usize> {
+        blocking(async {
+            let finder = self.finder()?;
+            let mut guard = self.write_lock.acquire().await?;
+            let conn = guard.conn();
+            let filed: Vec<ProblemNodeRow> = PROBLEM_NODES_OF_STEP
+                .query_as()
+                .bind(&finder.step_id)
+                .fetch_all(&mut **conn)
+                .await
+                .context("read the render's problems filed before")?;
+            let gone: BTreeSet<String> = {
+                let found = finder
+                    .found
+                    .lock()
+                    .expect("the set of problems found is poisoned");
+                filed
+                    .into_iter()
+                    .filter(|p| !found.contains(&p.uuid) && !kept.contains(p.scope_key.as_str()))
+                    .map(|p| p.uuid)
+                    .collect()
+            };
+            let dropped = gone.len();
+            self.make_problems_be(conn, gone, &HashMap::new(), &[])
+                .await?;
+            Ok(dropped)
+        })
     }
 
     /// Write those of `wanted` that differ from `held`, and delete what is

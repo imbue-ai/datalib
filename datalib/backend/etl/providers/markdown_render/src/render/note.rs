@@ -90,7 +90,7 @@ struct Body {
 fn place_of(
     marked: Option<Result<(f64, f64), String>>,
     source_id: &str,
-    note: &MarkdownFileRow,
+    document_uuid: &str,
     uuid: &str,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<(f64, f64)> {
@@ -100,7 +100,7 @@ fn place_of(
             problems.push(ProblemRow::new(
                 source_id,
                 Stage::Render,
-                Scope::Markdown(&note.id),
+                Scope::Markdown(document_uuid),
                 Some(uuid),
                 Severity::Warning,
                 Problem::field("location", Reason::CoercionFailed, &written),
@@ -153,7 +153,7 @@ fn cut_body(
         };
         problems.push(repeated_id(
             source_id,
-            note,
+            &in_library.node.uuid,
             &node.uuid,
             &format!(
                 "the id `{}` is also the heading `{}`'s, above; this heading is known by its text",
@@ -204,7 +204,13 @@ fn cut_body(
                 continue;
             }
             Some(node) => {
-                let place = place_of(marked.place, source_id, note, &node.uuid, problems);
+                let place = place_of(
+                    marked.place,
+                    source_id,
+                    &in_library.node.uuid,
+                    &node.uuid,
+                    problems,
+                );
                 out.headings.extend(
                     DatalibNode::builder()
                         .node(node)
@@ -214,7 +220,7 @@ fn cut_body(
                         .geo(place)
                         .words(words(&says).text)
                         .document_uuid(in_library.inside.parent_uuid.clone())
-                        .build_or_record(source_id, &note.id, problems),
+                        .build_or_record(source_id, &in_library.node.uuid, problems),
                 );
                 Section::in_box(&node.uuid, msg_class(PROVIDER, &[PAGE_PART]), says)
             }
@@ -303,11 +309,11 @@ fn created_in(properties: &str) -> Result<Option<String>, Box<Problem>> {
 
 /// A problem saying an id is not used because something else has it, so
 /// `uuid`'s row is known by its path or its text.
-fn repeated_id(source_id: &str, note: &MarkdownFileRow, uuid: &str, why: &str) -> ProblemRow {
+fn repeated_id(source_id: &str, document_uuid: &str, uuid: &str, why: &str) -> ProblemRow {
     ProblemRow::new(
         source_id,
         Stage::Render,
-        Scope::Markdown(&note.id),
+        Scope::Markdown(document_uuid),
         Some(uuid),
         Severity::Warning,
         Problem::explained(Reason::Ignored, Some("id".to_string()), why),
@@ -367,7 +373,7 @@ pub fn render_note(
         let holder = vault.holder_of(given).unwrap_or_default();
         problems.push(repeated_id(
             source_id,
-            note,
+            &id.uuid,
             &id.uuid,
             &format!("the id `{given}` is also `{holder}`'s; this note is known by its path"),
         ));
@@ -414,7 +420,7 @@ pub fn render_note(
         .words(words(&said).text)
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &note.id, &mut problems);
+        .build_or_record(source_id, &id.uuid, &mut problems);
 
     RenderedDocument {
         heading: None,
@@ -952,7 +958,9 @@ mod tests {
     }
 
     /// A date or a place that is none is a problem naming what was
-    /// written, and the row keeps no date or place.
+    /// written, and the row keeps no date or place. The problem is the
+    /// note's, about the heading: keyed by the note's path, the store
+    /// filed it under no node and never cleared it.
     #[test]
     fn a_marker_that_is_no_date_or_place_is_a_problem() {
         let log = render_note(
@@ -966,6 +974,10 @@ mod tests {
         );
         assert_eq!(log.rows[1].created_at, None);
         assert_eq!(log.rows[1].h3, None);
+        for p in &log.problems {
+            assert_eq!(p.scope_key, log.document_uuid, "{p:?}");
+            assert_eq!(p.item_uuid.as_deref(), Some(log.rows[1].uuid.as_str()));
+        }
         let mut said: Vec<_> = log
             .problems
             .iter()
@@ -1046,6 +1058,7 @@ mod tests {
                 .collect();
             assert_eq!(repeated.len(), 1, "{:?}", doc.problems);
             assert_eq!(repeated[0].item_uuid.as_deref(), Some(nacelles.as_str()));
+            assert_eq!(repeated[0].scope_key, doc.document_uuid);
             assert!(repeated[0].sample.contains(name), "{:?}", repeated[0]);
         }
     }

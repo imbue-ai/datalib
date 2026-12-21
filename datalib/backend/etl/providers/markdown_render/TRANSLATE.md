@@ -105,7 +105,9 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   (`docs/user/rendered_documents.md` § "A place"). A date the node cannot
   store is a `created_at` problem; a `geo:` link that is not a latitude
   and a longitude on the globe is a `location` problem, and the node has
-  no place.
+  no place. Every problem a note's render finds is the note's, keyed by
+  its uuid, about the node it names (the heading here), so the document
+  view shows it and the note's next clean render clears it.
 
 ## Ids
 
