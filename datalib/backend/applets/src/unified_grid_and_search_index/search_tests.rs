@@ -1099,14 +1099,20 @@ async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
         (paris, &follow_up),
         (city(paris), &follow_up),
     ] {
-        for key in ["place", "near"] {
-            let q = format!("source:tng_notes {key}:{:x}", u64::from(cell));
-            assert_eq!(
-                found(&search(&s, &q, None, 100, None).await),
-                only(section),
-                "{q}"
-            );
-        }
+        let q = format!("source:tng_notes h3:{:x}", u64::from(cell));
+        assert_eq!(
+            found(&search(&s, &q, None, 100, None).await),
+            only(section),
+            "{q}"
+        );
+    }
+    for (point, section) in [("37.8022,-122.4486", &log), ("48.8566,2.3522", &follow_up)] {
+        let q = format!("source:tng_notes near:{point},1km");
+        assert_eq!(
+            found(&search(&s, &q, None, 100, None).await),
+            only(section),
+            "{q}"
+        );
     }
 
     let q = "source:tng_notes kind:Note subject:\"Medical log\"";

@@ -42,15 +42,6 @@ pub fn finest_range(cell: CellIndex) -> RangeInclusive<i64> {
     stored(first)..=stored(last)
 }
 
-/// The stored finest cells inside `cell` or any of its six neighbours, in
-/// order: what holds every point that lies in `cell` on the map, which
-/// [`finest_range`] alone misses near the edge (README §"Inside a cell").
-pub fn neighbourhood_ranges(cell: CellIndex) -> Vec<RangeInclusive<i64>> {
-    let mut disk: Vec<CellIndex> = cell.grid_disk(1);
-    disk.sort_by_key(|c| stored(*c));
-    disk.into_iter().map(finest_range).collect()
-}
-
 /// The cell holding `cell` at `resolution`, by H3's parent links. A coarse
 /// cell is always found this way, never by locating the point again at
 /// that resolution: the two disagree near a cell's edge, and only this one
@@ -197,6 +188,72 @@ pub fn box_ranges(area: &LatLngBox) -> Vec<RangeInclusive<i64>> {
     }
 }
 
+/// A circle on the globe, as `near:` reads it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Circle {
+    pub centre: LatLng,
+    pub radius_km: f64,
+}
+
+/// A circle as `near:` reads it: `lat,lng,radius` in degrees, or
+/// `cell,radius` around the cell's centre, the radius in `m` or `km`.
+/// Latitude comes first, as a map app copies a point.
+pub fn parse_circle(text: &str) -> Option<Circle> {
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    let (centre, radius) = match parts[..] {
+        [lat, lng, radius] => {
+            let (lat, lng) = (number(lat)?, number(lng)?);
+            let on_the_globe = (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lng);
+            (on_the_globe.then(|| LatLng::new(lat, lng).ok())??, radius)
+        }
+        [cell, radius] => (LatLng::from(parse(cell)?), radius),
+        _ => return None,
+    };
+    let radius = radius.to_ascii_lowercase();
+    let radius_km = match radius.strip_suffix("km") {
+        Some(km) => number(km)?,
+        None => number(radius.strip_suffix('m')?)? / 1000.0,
+    };
+    (radius_km > 0.0).then_some(Circle { centre, radius_km })
+}
+
+fn number(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|f| f.is_finite())
+}
+
+/// How finely a `near:` is covered: cells small enough that about this
+/// many fit in the circle, so the rim [`circle_ranges`] adds is about a
+/// tenth of the radius. That is a thousand-odd ranges, each one index
+/// seek of a few microseconds.
+const CIRCLE_CELLS: f64 = 2000.0;
+
+/// How far from a cell's centre a point whose finest cell descends from
+/// it can lie, in average edges at its resolution: the point lies on the
+/// map in the cell or a neighbour (README, fact 4), whose centre is
+/// `√3` edges away and whose corners one edge further, with room for
+/// cells larger than the average.
+const DESCENDANTS_REACH: f64 = 3.5;
+
+/// The stored finest cells in the cells that cover `circle`: every row
+/// within its radius, and some in a rim just outside it.
+pub fn circle_ranges(circle: &Circle) -> Vec<RangeInclusive<i64>> {
+    let area = std::f64::consts::PI * circle.radius_km * circle.radius_km;
+    let r = resolution_for(area, CIRCLE_CELLS);
+    let edge = r.edge_length_km();
+    let reach = circle.radius_km + DESCENDANTS_REACH * edge;
+    // Ring k's nearest centres are 1.5·k edges out, and an edge may be
+    // shorter than the average.
+    let rings = (reach / (1.2 * edge)).ceil() as u32 + 1;
+    let cells: Vec<CellIndex> = circle
+        .centre
+        .to_cell(r)
+        .grid_disk::<Vec<_>>(rings)
+        .into_iter()
+        .filter(|c| LatLng::from(*c).distance_km(circle.centre) <= reach)
+        .collect();
+    merged_ranges(&cells)
+}
+
 /// The stored finest cells inside any of `cells`, as few ranges as
 /// there are runs of them: siblings' ranges meet end to end.
 pub fn merged_ranges(cells: &[CellIndex]) -> Vec<RangeInclusive<i64>> {
@@ -239,18 +296,6 @@ mod tests {
         assert_eq!(from_stored(stored(cell)), Some(cell));
         assert_eq!(from_stored(-1), None);
         assert_eq!(from_stored(0), None);
-    }
-
-    /// A pentagon has five neighbours, every other cell six.
-    #[test]
-    fn a_neighbourhood_is_the_cell_and_its_ring() {
-        let cell = ancestor(locate(37.8199, -122.4783).unwrap(), Resolution::Six).unwrap();
-        let ranges = neighbourhood_ranges(cell);
-        assert_eq!(ranges.len(), 7);
-        assert!(ranges.contains(&finest_range(cell)));
-        assert!(ranges.windows(2).all(|w| w[0].end() < w[1].start()));
-        let pentagon = Resolution::Six.pentagons().next().unwrap();
-        assert_eq!(neighbourhood_ranges(pentagon).len(), 6);
     }
 
     #[test]
@@ -326,8 +371,6 @@ mod tests {
         }
     }
 
-    /// `place:` reads a value as a cell only when it is one, so a place
-    /// name made of hex letters ("Cafe") stays a name.
     #[test]
     fn only_a_cell_parses_as_one() {
         let cell = locate(37.8199, -122.4783).unwrap();
@@ -335,5 +378,74 @@ mod tests {
         assert_eq!(parse("cafe"), None);
         assert_eq!(parse("Golden Gate"), None);
         assert_eq!(parse("fffffffffffffff"), None);
+    }
+
+    /// The point `km` from `from` on a bearing, on a sphere of H3's radius.
+    fn travel(from: LatLng, bearing: f64, km: f64) -> LatLng {
+        let d = km / EARTH_RADIUS_KM;
+        let (lat, lng) = (from.lat_radians(), from.lng_radians());
+        let lat2 = (lat.sin() * d.cos() + lat.cos() * d.sin() * bearing.cos()).asin();
+        let lng2 =
+            lng + (bearing.sin() * d.sin() * lat.cos()).atan2(d.cos() - lat.sin() * lat2.sin());
+        LatLng::from_radians(
+            lat2,
+            (lng2 + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI,
+        )
+        .unwrap()
+    }
+
+    /// Every point within the radius is in a range, wherever the circle
+    /// is: on a pentagon, across the antimeridian, over a pole, and from
+    /// a metre across to half the globe.
+    #[test]
+    fn a_circle_holds_every_point_within_it() {
+        let pentagon = LatLng::from(Resolution::Seven.pentagons().next().unwrap());
+        let centres = [
+            LatLng::new(48.8566, 2.3522).unwrap(),
+            LatLng::new(-16.5, 179.99).unwrap(),
+            LatLng::new(89.9, 10.0).unwrap(),
+            LatLng::new(-0.0001, -0.0001).unwrap(),
+            pentagon,
+        ];
+        for centre in centres {
+            for radius_km in [0.001, 0.05, 2.0, 37.0, 800.0, 9000.0] {
+                let ranges = circle_ranges(&Circle { centre, radius_km });
+                for i in 0..36 {
+                    for step in 0..=10 {
+                        let bearing = (i as f64 * 10.0).to_radians();
+                        let p = travel(centre, bearing, radius_km * step as f64 / 10.0);
+                        let at = stored(p.to_cell(FINEST));
+                        assert!(
+                            ranges.iter().any(|r| r.contains(&at)),
+                            "{centre} {radius_km} km: {p}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_circle_is_a_point_or_a_cell_and_a_radius() {
+        let at = |text: &str| parse_circle(text).map(|c| (c.centre, c.radius_km));
+        let paris = LatLng::new(48.8566, 2.3522).unwrap();
+        assert_eq!(at("48.8566,2.3522,2km"), Some((paris, 2.0)));
+        assert_eq!(at("48.8566, 2.3522, 500M"), Some((paris, 0.5)));
+        let cell = locate(48.8566, 2.3522).unwrap();
+        let centre = LatLng::from(cell);
+        assert_eq!(at(&format!("{cell},1.5km")), Some((centre, 1.5)));
+        for refused in [
+            "48.8566,2.3522",
+            "48.8566,2.3522,2",
+            "48.8566,2.3522,0km",
+            "48.8566,2.3522,-1km",
+            "91,2.3522,2km",
+            "48.8566,181,2km",
+            "Paris,2km",
+            "48.8566,2.3522,2mi",
+            &cell.to_string(),
+        ] {
+            assert_eq!(parse_circle(refused), None, "{refused}");
+        }
     }
 }

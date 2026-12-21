@@ -726,7 +726,18 @@ export type SearchKeySpec = {
 /// `datalib_columns::KeyValues`: what decides how a value is offered and
 /// drawn. A source, group or step is drawn as its chip.
 export type KeyValues = {
-  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person" | "node" | "box";
+  kind:
+    | "text"
+    | "words"
+    | "source"
+    | "group"
+    | "step"
+    | "stamp"
+    | "person"
+    | "node"
+    | "cell"
+    | "circle"
+    | "box";
   words?: string[];
 };
 

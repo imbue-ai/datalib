@@ -726,9 +726,33 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<()> {
 /// The words beside the numbers `edges.kind` and `terms.kind` store, one
 /// row per variant of [`EdgeKind`] and `SearchTermKind`, so a person
 /// reading the index can join a number to what it means. Written from
-/// the enums on every open: a variant added is in the table at once.
+/// the enums on every open: a variant added is in the table at once, and
+/// one retired is gone.
 async fn write_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     use strum::VariantArray;
+    let edge_codes: Vec<i64> = EdgeKind::VARIANTS.iter().map(|k| k.as_i64()).collect();
+    sql!(
+        "etl.render.grid.delete_retired_edge_kind_names",
+        "DELETE FROM edge_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(serde_json::to_string(&edge_codes)?)
+    .execute(&mut *conn)
+    .await
+    .context("delete the names of retired edge kinds")?;
+    let term_codes: Vec<u8> = datalib_schema::search_terms::SearchTermKind::VARIANTS
+        .iter()
+        .map(|k| k.code())
+        .collect();
+    sql!(
+        "etl.render.grid.delete_retired_term_kind_names",
+        "DELETE FROM term_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(serde_json::to_string(&term_codes)?)
+    .execute(&mut *conn)
+    .await
+    .context("delete the names of retired term kinds")?;
     for kind in EdgeKind::VARIANTS {
         sql!(
             "etl.render.grid.write_edge_kind_name",
@@ -3249,6 +3273,40 @@ mod kind_names_tests {
         want.sort();
         assert_eq!(terms, want);
         assert!(terms.contains(&(3, "from".to_string())), "{terms:?}");
+
+        // A kind an older build wrote and this one retired is gone at the
+        // next open, so an upgraded index names what a fresh one does.
+        test_sql!("INSERT INTO term_kinds (kind, name) VALUES (16, 'place')")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        test_sql!("INSERT INTO edge_kinds (kind, name) VALUES (250, 'retired')")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let pool = open_index(&td.path().join("db.sqlite"))
+            .await
+            .expect("open_index again");
+        let read_again = |sql: Sql| {
+            let pool = pool.clone();
+            async move {
+                sql.query_as::<(i64, String)>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(
+            read_again(test_sql!("SELECT kind, name FROM term_kinds ORDER BY kind")).await,
+            terms
+        );
+        assert_eq!(
+            read_again(test_sql!("SELECT kind, name FROM edge_kinds ORDER BY kind")).await,
+            edges
+        );
         pool.close().await;
     }
 }

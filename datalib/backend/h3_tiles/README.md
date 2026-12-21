@@ -21,7 +21,7 @@ request.
 ## What a tile holds
 
 Two layers, each feature carrying `cell` (the cell's 15 hex digits, as
-`place:` takes it) and `count`:
+`h3:` takes it) and `count`:
 
 - **`cells`**: each cell's outline, a polygon. A cell that crosses a
   tile's edge is in both tiles, whole, with its full count; MapLibre

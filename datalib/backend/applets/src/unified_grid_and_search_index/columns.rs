@@ -165,13 +165,18 @@ pub fn grid_keys() -> Vec<SearchKeySpec> {
                 // Every table that files its rows under a source names
                 // the column so (AGENTS.md, "A source's id is not its name").
                 (_, Reads::Column(c)) if c.column.as_str() == "source_id" => KeyValues::Source,
-                (_, Reads::Terms(t)) if t.person => KeyValues::Person,
-                (_, Reads::Terms(t)) if t.cells == Cells::Box => KeyValues::Box,
+                (_, Reads::Terms(t)) => match t.cells {
+                    Cells::Inside => KeyValues::Cell,
+                    Cells::Circle => KeyValues::Circle,
+                    Cells::Box => KeyValues::Box,
+                    Cells::AsTerm if t.person => KeyValues::Person,
+                    Cells::AsTerm => KeyValues::Text,
+                },
                 (_, Reads::Before | Reads::After) => KeyValues::Stamp,
                 (_, Reads::At | Reads::Under(Under::Id)) => KeyValues::Node,
                 _ => KeyValues::Text,
             },
-            partial: matches!(k.reads, Reads::Terms(_)),
+            partial: matches!(k.reads, Reads::Terms(t) if t.cells == Cells::AsTerm),
         })
         .collect()
 }
@@ -786,6 +791,8 @@ mod tests {
             let value = match &k.values {
                 KeyValues::Words { words } => words[0],
                 KeyValues::Stamp => "2026-11-01",
+                KeyValues::Cell => "8a1fb46622dffff",
+                KeyValues::Circle => "51.5,-0.12,2km",
                 KeyValues::Box => "-122.52,37.70,-122.35,37.83",
                 KeyValues::Node => "00000000-0000-4000-8000-000000000001",
                 _ => "x",

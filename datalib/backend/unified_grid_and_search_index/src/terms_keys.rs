@@ -61,18 +61,20 @@ pub enum Said {
     Comment,
 }
 
-/// What a key makes of a value that is an H3 cell (`datalib_h3`).
+/// Where a key's value says a node is, read from its location column
+/// (`datalib_h3`) rather than its terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cells {
-    /// Nothing special: it is a term like any other.
+    /// Nothing: it reads terms.
     AsTerm,
-    /// The rows located inside the cell, by H3's parent links.
+    /// An H3 cell at any resolution: the nodes whose finest cell descends
+    /// from it.
     Inside,
-    /// The rows inside the cell or one of its neighbours: every row that
-    /// lies in the cell on the map, and some just outside it.
-    Near,
+    /// A circle, `lat,lng,radius` or `cell,radius`: the nodes in the H3
+    /// cells that cover it, so a few just outside it too.
+    Circle,
     /// A box of longitude and latitude, `west,south,east,north` as
-    /// GeoJSON orders it: the rows in the H3 cells that cover it, so a
+    /// GeoJSON orders it: the nodes in the H3 cells that cover it, so a
     /// few just outside it too.
     Box,
 }
@@ -141,15 +143,15 @@ pub static LABEL: TermsKey = TermsKey {
     said: Some(Said::Label),
     ..plain(&[Kind::Label])
 };
-pub static PLACE: TermsKey = TermsKey {
+// A place is never a term: these read the location column alone.
+pub static H3: TermsKey = TermsKey {
     cells: Cells::Inside,
-    ..plain(&[Kind::Place])
+    ..plain(&[])
 };
 pub static NEAR: TermsKey = TermsKey {
-    cells: Cells::Near,
-    ..plain(&[Kind::Place])
+    cells: Cells::Circle,
+    ..plain(&[])
 };
-/// A box is never a term: it reads the location column alone.
 pub static BBOX: TermsKey = TermsKey {
     cells: Cells::Box,
     ..plain(&[])

@@ -281,7 +281,7 @@ about](../../docs/user/sources/markdown.md#when-and-where-a-heading-is-about)):
 each heading's node gets the date and the place, and each scene's sits under its chapter's. So a search with
 no words, sorted by date, puts each chapter and scene among the messages
 of its day, and the note still reads as one book from beginning to end.
-`place:` and `near:` find the chapters set at a place. `novel/` itself
+`near:`, `h3:` and `bbox:` find the chapters set at a place. `novel/` itself
 stays as the script wrote it from Project Gutenberg's text; the build
 stops if a scene's `starts` opens no paragraph of its chapter, or more
 than one.

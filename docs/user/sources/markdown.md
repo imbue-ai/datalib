@@ -38,8 +38,8 @@ The ball was a great success…
   key.
 
 The heading then sorts by that date in a search, beside messages
-and photos from the same moment, and a search for its place by H3 cell
-(`place:` or `near:`, see [searching](../searching.md)) finds it as it
+and photos from the same moment, and a search for its place
+(`near:`, `h3:` or `bbox:`, see [searching](../searching.md)) finds it as it
 finds a photo. A heading with no `date::` has no date of its own, not
 even the file's: when the file was last written says nothing about when
 the heading is about. The note itself takes no date from these lines,

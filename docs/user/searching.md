@@ -348,8 +348,8 @@ A key the search does not have is refused by name rather than ignored,
 so a typo never quietly matches everything. A value no row in the
 library matches is refused too, naming the values the key has (the
 ones `…/search/values` lists first), so a typo never quietly matches
-nothing: `kind:Emial`, `channel:` a name no channel has, `place:` in a
-library whose photos name no place. A value Datalib or your config
+nothing: `kind:Emial`, `channel:` a name no channel has, `camera:` in a
+library whose photos name no camera. A value Datalib or your config
 defines finds nothing instead while no row has it: `kind:Problem` with
 no problems, `source:` a source that has not synced yet, `step:` a
 configured step, `code:` any problem reason. A person (`from:`, `to:`,
@@ -399,12 +399,14 @@ The value can be:
 
 | key | finds rows |
 |---|---|
-| `place:` | where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
-| `near:` | given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
+| `h3:` | an [H3](https://h3geo.org) cell at any resolution, 15 hex digits (`h3:86283082fffffff`): every row whose location H3 files under that cell. H3's coarse cells do not exactly hold their finer ones, so a row just inside the hexagon's edge on the map can be filed under its neighbour, and one just outside under it. The places map counts a hexagon the same way, and double-clicking one writes this key, so what it finds is what the map counted |
+| `near:` | a circle: a point as latitude, longitude and a radius in `m` or `km` (`near:51.5,-0.12,2km`), or an H3 cell and a radius around its centre (`near:86283082fffffff,500m`). Every row within the radius, and some up to about a tenth of the radius further out, since the circle is covered by H3 cells. A place chip's "Everything within 1 km" and the photo card's "photos within 5 km" write one |
 | `bbox:` | a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and some outside it by up to about a quarter of its width, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
 
 What has a location is a photo whose camera recorded one, a message that
-shares one, and a note's section that names one. Everything else has
+shares one, and a note's section that names one. A place's name (a
+photo's city, a landmark) is no key: type it as a word, and it finds the
+photo's document, which names it. Everything else has
 none, so it is in no box, and `-bbox:` keeps it:
 `-bbox:-12,35,40,72` is everything but what was in Europe, most of it
 with no location at all. Add `source:` or `kind:` to ask about photos

@@ -138,9 +138,10 @@ export function withTerm(q: string, term: string): string {
   return base ? `${base} ${term}` : term;
 }
 
-/// The cell as a search term: the rows H3 puts in it.
-export function placeTerm(cell: string): string {
-  return `place:${cell}`;
+/// The cell as a search term: the rows H3 puts in it, which are what the
+/// map counted in it.
+export function cellTerm(cell: string): string {
+  return `h3:${cell}`;
 }
 
 /// The box as a search term, `west,south,east,north` as GeoJSON orders

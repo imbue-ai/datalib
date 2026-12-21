@@ -15,7 +15,6 @@ use datalib_sql::{sql, Sql};
 use crate::db::ANY_VALUE;
 use crate::keys::{Key, Values};
 use crate::query::{Field, FilterTerm};
-use crate::terms_keys::Cells;
 
 /// How a term is read against the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,8 +26,8 @@ pub enum Read {
 }
 
 /// How `term` on `key` is read against the library; `None` when it is
-/// not: a value the parse read (a word, a time, a box), an id, `*`, a
-/// cell a place key reads as a range of the map, or a value on a key whose
+/// not: a value the parse read (a word, a time, a place), an id, `*`, or
+/// a value on a key whose
 /// matches are not all in the index: a person key's, which also reaches
 /// the handles the contacts store and the names beside them give it, and
 /// one that finds what a person said in the Annotations app.
@@ -40,8 +39,7 @@ where
         return None;
     }
     if let Field::Terms(k) = term.field {
-        let cell = k.cells != Cells::AsTerm && datalib_h3::parse(&term.value).is_some();
-        if cell || k.person || k.said.is_some() {
+        if k.person || k.said.is_some() {
             return None;
         }
     }

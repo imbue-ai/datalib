@@ -169,6 +169,16 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
 
 [[scan]]
+statement = "/* sql:etl.render.grid.delete_retired_edge_kind_names */ DELETE FROM edge_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per open of the index: `edge_kinds` holds one row per edge kind, a dozen or so."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.delete_retired_term_kind_names */ DELETE FROM term_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per open of the index: `term_kinds` holds one row per search term kind, a few dozen."
+
+[[scan]]
 statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now, was_bytes, now_bytes) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END, coalesce(c.own_bytes, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN coalesce(n.size_bytes, 0) WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT coalesce(sum(d.size_bytes), 0) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid OR c.own > 0"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads this follow's own staging table, `temp.counts_candidates`, whole by design; each row's node and count are seeks."
