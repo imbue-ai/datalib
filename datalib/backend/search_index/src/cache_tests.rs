@@ -895,3 +895,103 @@ async fn a_cache_from_before_nodes_keeps_its_vectors_and_pictures() {
     assert_eq!(meta.shape(), shape());
     cache.close().await;
 }
+
+/// The indexes a cache that counts no discards records: were this to
+/// drift, a library's cache would lose its chunks and pictures, and every
+/// document would be cut and every picture read again.
+#[test]
+fn the_shape_before_discards_is_the_one_libraries_hold() {
+    assert_eq!(before_discards().tables, shape().tables);
+    assert_eq!(
+        before_discards().indexes.as_deref(),
+        Some("4967d7da22f5ed5f69c87efeea3c4c225f8af79e5cbc840851ad3c47451b6586")
+    );
+}
+
+/// A cache at `path` as a build that counted no discards left it, holding
+/// one cut document and one vector.
+async fn before_it_counted_discards(path: &Path, model: &str) {
+    let pool = crate::file::open(path, &[], WAIT).await.unwrap();
+    let ddl: Vec<&str> = DDL
+        .iter()
+        .chain(&crate::chunked::DDL)
+        .chain(&crate::images::DDL)
+        .copied()
+        .collect();
+    crate::file::keep_in_shape(
+        &pool,
+        path,
+        StoreKind::InferenceCache,
+        &before_discards(),
+        &ddl,
+        &["search_chunked", "search_cut_nodes", "search_chunks"],
+    )
+    .await
+    .unwrap();
+    test_sql!(
+        "INSERT INTO search_chunked (doc_id, model, source_id, document_uuid, \
+         text_hash_blake3, text_version) VALUES (1, ?, 'mail', 'd', 'h', 1)"
+    )
+    .query()
+    .bind(model)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_cache_that_counted_no_discards_keeps_everything_filed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let model = crate::model_key();
+    before_it_counted_discards(&path, &model).await;
+    let cache = InferenceCache::open(&path).await.unwrap();
+    assert_eq!(cache.chunked(&model, "mail").await.unwrap().len(), 1);
+    let meta = datalib_store_meta::read(&cache.pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(meta.shape(), shape());
+    cache.close().await;
+}
+
+/// An upgrade that empties the chunk tables leaves every vector unnamed
+/// until its source is cut again. A sweep once one source was cut, as a
+/// sync stopped part way leaves it, deleted every other source's vectors.
+#[tokio::test]
+async fn a_library_part_cut_again_keeps_the_vectors_it_has_not_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    let model = crate::model_key();
+    let not_reached = h("chat's");
+    cache
+        .put(&model, &[(not_reached.clone(), vec![1.0])])
+        .await
+        .unwrap();
+    let doc = crate::IndexDoc {
+        source_id: "mail".into(),
+        document_uuid: "d".into(),
+        key: crate::IndexKey::drawn_now("h"),
+        title: "Planning".into(),
+        head: None,
+        context: String::new(),
+        sections: vec![crate::IndexSection {
+            parts: Vec::new(),
+            uuid: Some("m".into()),
+            text: "lunch on friday".into(),
+            lead: None,
+        }],
+    };
+    let cut = crate::ChunkedDoc::cut(&doc, &crate::chunk::four_bytes_a_token).unwrap();
+    cache.file_chunks(&model, &[cut]).await.unwrap();
+    assert_eq!(cache.sweep(std::slice::from_ref(&model)).await.unwrap(), 0);
+    assert!(cache
+        .missing(&model, &[not_reached])
+        .await
+        .unwrap()
+        .is_empty());
+    cache.close().await;
+}

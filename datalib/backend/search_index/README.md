@@ -18,7 +18,7 @@ file per model, is a migration (§"Meaning").
 | file | tables | written by |
 |---|---|---|
 | the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_nodes`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
-| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_cut_nodes`, `search_chunks` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
+| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_cut_nodes`, `search_chunks`, `search_discarded` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
 | a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
 **The keyword tables sit beside `datalib_nodes`** so that one query can
@@ -107,7 +107,7 @@ Until a source's pass has put its documents back, search finds none of
 them, by words or by meaning. A pass stopped part way leaves documents
 in this build's drawing, so the next step keeps them and puts the rest.
 `search_sources` is emptied in the same transaction: an `embed` deletes
-the chunks of documents a finished pass left out, and the sweep then
+the chunks of documents a finished pass left out, and a later sweep
 their vectors. Nothing is emptied while a searched source's render store
 is in a shape this build cannot read, since no pass would put that
 source back.
@@ -318,12 +318,19 @@ one, its image key, and any listed in
 `datalib_runtime::models::KEPT_EMBED_MODELS`, which nothing embeds with
 any more but whose vectors are kept so the two can be compared on one
 library. It deletes every vector, chunk, image and vectors file of a
-model off the list, and every vector of a listed model that none of
-that model's chunks or images names; a listed model with nothing filed
-keeps all its vectors. A model leaves the list when its
+model off the list. A model leaves the list when its
 comparison is done, and the next sweep deletes what it held. The cache
 is a file of its own so that rebuilding the keyword index, or the grid
 index, never throws embedding work away.
+
+**A vector nothing names is deleted in time, not at once.** Finding
+them reads every chunk and every vector, and one left behind costs only
+its bytes. So each write that deletes or replaces filed chunks or images
+adds how many to `search_discarded`, and the sweep looks for unnamed
+vectors once that count reaches a quarter of the slots the vectors files
+hold, then starts it from nothing. It deletes every vector of a listed
+model that none of that model's chunks or images names; a listed model
+with nothing filed keeps all its vectors.
 
 **A cache in another shape is emptied; one a newer line wrote is
 refused.** Opening the cache as its writer (`InferenceCache::open`)

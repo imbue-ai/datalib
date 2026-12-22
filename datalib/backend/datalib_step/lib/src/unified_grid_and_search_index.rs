@@ -34,7 +34,6 @@ pub fn out_rel() -> String {
 /// The step's status during each pass after the sources' keywords.
 const REMOVING: &str = "search index: removing sources no longer searched";
 const SWEEPING: &str = "search index: deleting vectors no longer used";
-const COUNTING: &str = "search index: counting each source's documents";
 
 /// What a config may say to `unified_grid_and_search_index`.
 #[derive(Debug, Default, Deserialize)]
@@ -285,24 +284,9 @@ pub(crate) async fn run_with_config(
             took_ms = started.elapsed().as_millis() as u64,
             "vectors no chunk names left the inference cache"
         );
-        let started = Instant::now();
-        progress.set_message(COUNTING);
-        let held = datalib_search_index::holdings(data_root, &searched).await?;
-        tracing::info!(
-            sources = held.len(),
-            took_ms = started.elapsed().as_millis() as u64,
-            "counted what search holds of each source"
-        );
-        for h in &held {
-            let labels = [("source", h.source.as_str())];
-            progress.metric("search_documents", &labels, h.documents as i64);
-            progress.metric(
-                "search_documents_not_embedded",
-                &labels,
-                h.not_embedded as i64,
-            );
-        }
-        progress.set_message(&holdings_summary(&held));
+        let documents = crate::search_index::documents(data_root).await?;
+        progress.metric("search_documents", &[], documents as i64);
+        progress.set_message(&summary_line(documents, searched.len()));
     }
 
     // The version, whether or not this pass changed anything: a pass that
@@ -336,13 +320,9 @@ pub(crate) async fn run_with_config(
 }
 
 /// The step's one-line account of what search holds.
-fn holdings_summary(held: &[datalib_search_index::Holding]) -> String {
-    let documents: usize = held.iter().map(|h| h.documents).sum();
-    let left: usize = held.iter().map(|h| h.not_embedded).sum();
-    format!(
-        "{documents} documents in {} searched sources; {left} not embedded",
-        held.len()
-    )
+/// How many are embedded is each `embed`'s to say: they run after this.
+fn summary_line(documents: usize, sources: usize) -> String {
+    format!("{documents} documents in {sources} searched sources")
 }
 
 /// What the step has published: the grid's generation, which the builder
@@ -383,20 +363,6 @@ pub async fn version(data_root: &Path) -> Result<Option<String>> {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-
-    /// What the step's Manage row says about the whole search index.
-    #[test]
-    fn the_summary_adds_up_every_source() {
-        let h = |source: &str, documents, not_embedded| datalib_search_index::Holding {
-            source: source.to_string(),
-            documents,
-            not_embedded,
-        };
-        assert_eq!(
-            holdings_summary(&[h("mail", 12, 0), h("notes", 3, 7)]),
-            "15 documents in 2 searched sources; 7 not embedded"
-        );
-    }
 
     #[derive(Clone, Default)]
     struct Printed(Arc<Mutex<Vec<u8>>>);
@@ -453,12 +419,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no keyword pass in {said:#?}"));
         assert_eq!(
             said[keywords + 1..],
-            [
-                REMOVING,
-                SWEEPING,
-                COUNTING,
-                "0 documents in 2 searched sources; 0 not embedded"
-            ]
+            [REMOVING, SWEEPING, "0 documents in 2 searched sources"]
         );
     }
 }

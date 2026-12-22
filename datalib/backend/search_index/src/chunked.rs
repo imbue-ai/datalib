@@ -18,7 +18,12 @@ use crate::{IndexKey, InferenceCache};
 use datalib_sql::{sql, Sql};
 
 /// The tables [`DDL`] makes, which a cache whose chunk shape moved drops.
-pub(crate) const TABLES: &[&str] = &["search_chunked", "search_cut_nodes", "search_chunks"];
+pub(crate) const TABLES: &[&str] = &[
+    "search_chunked",
+    "search_cut_nodes",
+    "search_chunks",
+    "search_discarded",
+];
 
 /// `UNIQUE (document_uuid, model)` serves a lookup by document alone, as
 /// deleting a document from every model's chunks makes, and by both. A
@@ -46,6 +51,14 @@ pub(crate) const DDL: [&str; 4] = [
         PRIMARY KEY (node_id, seq)
     ) WITHOUT ROWID",
 ];
+
+/// How many filed chunks and images have been deleted or replaced since
+/// the last whole sweep: at most this many vectors can have lost their
+/// last name ([`InferenceCache::sweep`]).
+pub(crate) const DISCARDED_DDL: &str = "CREATE TABLE IF NOT EXISTS search_discarded (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        n INTEGER NOT NULL
+    )";
 
 const SEARCH_CHUNKED_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunked (
         doc_id INTEGER PRIMARY KEY,
@@ -93,6 +106,11 @@ const SEARCH_CHUNKS_DDL_BEFORE_NODES: &str = "CREATE TABLE IF NOT EXISTS search_
 
 /// How many documents one bound JSON array names.
 const BATCH: usize = 5_000;
+
+/// A sweep reads the whole cache once one filing in this many has been
+/// discarded. A vector left until then costs its bytes and nothing else,
+/// and its file is not rewritten until half of it is unnamed anyway.
+const SWEEP_ONE_IN: i64 = 4;
 
 /// A filed chunk's columns after its document's: its node, then where it
 /// falls in the node and its hash. Every reader of filed chunks takes this
@@ -244,14 +262,20 @@ impl InferenceCache {
         for batch in document_uuids.chunks(BATCH) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let uuids = serde_json::to_string(batch)?;
+            let chunks = sql!(
+                "search_index.chunks.delete_chunks_of_forgotten",
+                "DELETE FROM search_chunks WHERE node_id IN ( \
+                   SELECT n.node_id FROM search_chunked d \
+                     JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
+                    WHERE d.document_uuid IN (SELECT value FROM json_each(?)))"
+            )
+            .query()
+            .bind(&uuids)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            discarded(&mut tx, chunks).await?;
             for sql in [
-                sql!(
-                    "search_index.chunks.delete_chunks_of_forgotten",
-                    "DELETE FROM search_chunks WHERE node_id IN ( \
-                       SELECT n.node_id FROM search_chunked d \
-                         JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
-                        WHERE d.document_uuid IN (SELECT value FROM json_each(?)))"
-                ),
                 sql!(
                     "search_index.chunks.delete_nodes_of_forgotten",
                     "DELETE FROM search_cut_nodes WHERE doc_id IN (SELECT doc_id FROM search_chunked \
@@ -310,10 +334,12 @@ impl InferenceCache {
     }
 
     /// Deletes every vector, chunk, image and vectors file of a model not
-    /// in `models`, and every vector of the others whose hash none of its
-    /// model's filed chunks or images names, then compacts each kept
-    /// model's vectors file when fewer than half its slots are still named
-    /// ([`InferenceCache::compact`]). Returns how many vectors went. A
+    /// in `models`. Then, once enough filings have been discarded to be
+    /// worth reading the whole cache for ([`SWEEP_ONE_IN`]), every vector
+    /// of the others whose hash none of its model's filed chunks or images
+    /// names, and compacts each kept model's vectors file when fewer than
+    /// half its slots are still named ([`InferenceCache::compact`]).
+    /// Returns how many vectors went. A
     /// model with nothing filed keeps every vector, and until anything is
     /// filed, so does every model: a cache this build has not filled
     /// chunks or images into yet would otherwise lose all its vectors.
@@ -342,8 +368,29 @@ impl InferenceCache {
             }
             return Ok(0);
         }
+        let dropped = self.drop_other_models(models).await?;
+        Ok(dropped + self.sweep_unnamed(models).await?)
+    }
+
+    async fn drop_other_models(&self, models: &[String]) -> Result<u64> {
         let kept = serde_json::to_string(models)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let other: Option<String> = sql!(
+            "search_index.chunks.find_unkept_model",
+            "SELECT model FROM (SELECT model FROM vector_file \
+               UNION SELECT DISTINCT model FROM search_chunked INDEXED BY search_chunked_by_source \
+               UNION SELECT DISTINCT model FROM search_images INDEXED BY search_images_by_source) \
+              WHERE model NOT IN (SELECT value FROM json_each(?)) LIMIT 1"
+        )
+        .query_scalar()
+        .bind(&kept)
+        .fetch_optional(&mut *tx)
+        .await
+        .context("look for a model no longer kept")?;
+        if other.is_none() {
+            tx.rollback().await?;
+            return Ok(0);
+        }
         for sql in [
             sql!(
                 "search_index.chunks.delete_chunks_of_unkept_models",
@@ -368,16 +415,52 @@ impl InferenceCache {
         ] {
             sql.query().bind(&kept).execute(&mut *tx).await?;
         }
+        let gone = sql!(
+            "search_index.chunks.delete_vectors_of_unkept_models",
+            "DELETE FROM vectors WHERE model NOT IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(&kept)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        crate::vector_file::forget_others(&mut tx, models).await?;
+        tx.commit()
+            .await
+            .context("commit the models no longer kept")?;
+        crate::cache::remove_unnamed_files(&self.pool, &self.path).await?;
+        Ok(gone)
+    }
+
+    async fn sweep_unnamed(&self, models: &[String]) -> Result<u64> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let (discarded, slots): (i64, i64) = sql!(
+            "search_index.chunks.read_discarded",
+            "SELECT coalesce((SELECT n FROM search_discarded), 0), \
+                    (SELECT coalesce(sum(committed_slots), 0) FROM vector_file)"
+        )
+        .query_as()
+        .fetch_one(&mut *tx)
+        .await
+        .context("read how much was discarded since the last sweep")?;
+        if discarded == 0 || discarded * SWEEP_ONE_IN < slots {
+            tx.rollback().await?;
+            return Ok(0);
+        }
         let gone = SWEEP_SQL
             .query()
-            .bind(&kept)
             .execute(&mut *tx)
             .await
             .context("sweep the vectors no chunk names")?
             .rows_affected();
-        crate::vector_file::forget_others(&mut tx, models).await?;
+        sql!(
+            "search_index.chunks.forget_discarded",
+            "DELETE FROM search_discarded"
+        )
+        .query()
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await.context("commit the sweep")?;
-        crate::cache::remove_unnamed_files(&self.pool, &self.path).await?;
         for model in models {
             self.compact(model).await?;
         }
@@ -385,15 +468,33 @@ impl InferenceCache {
     }
 }
 
-/// The vectors of a model not kept, and of a model with anything filed,
-/// those no filed chunk or image of their model names. Their slots in the
+/// Notes that `n` filings were deleted or replaced, in the transaction
+/// that did it.
+pub(crate) async fn discarded(conn: &mut SqliteConnection, n: u64) -> Result<()> {
+    if n == 0 {
+        return Ok(());
+    }
+    sql!(
+        "search_index.chunks.count_discarded",
+        "INSERT INTO search_discarded (id, n) VALUES (1, ?) \
+         ON CONFLICT (id) DO UPDATE SET n = n + excluded.n"
+    )
+    .query()
+    .bind(i64::try_from(n)?)
+    .execute(&mut *conn)
+    .await
+    .context("count what was discarded")?;
+    Ok(())
+}
+
+/// The vectors of a model with anything filed that no filed chunk or
+/// image of their model names. Their slots in the
 /// vectors file go unused until it is compacted. It lists the unnamed with
 /// `EXCEPT` because `(a, b) NOT IN (…)` reads the whole list again, looking
 /// for a NULL, for every pair the list does not hold.
 pub(crate) const SWEEP_SQL: Sql = sql!(
     "search_index.chunks.delete_unnamed_vectors",
-    "DELETE FROM vectors WHERE model NOT IN (SELECT value FROM json_each(?1)) \
-        OR (model, hash) IN ( \
+    "DELETE FROM vectors WHERE (model, hash) IN ( \
              SELECT model, hash FROM vectors \
               WHERE model IN (SELECT model FROM search_chunked) \
                  OR model IN (SELECT model FROM search_images) \
@@ -507,18 +608,24 @@ async fn file_one(conn: &mut SqliteConnection, model: &str, doc: &ChunkedDoc) ->
         anyhow::bail!("node {uuid} was neither cut nor filed");
     }
     let gone = serde_json::to_string(&gone)?;
-    for sql in [
-        sql!(
-            "search_index.chunks.delete_chunks_of_nodes",
-            "DELETE FROM search_chunks WHERE node_id IN (SELECT value FROM json_each(?))"
-        ),
-        sql!(
-            "search_index.chunks.delete_cut_nodes",
-            "DELETE FROM search_cut_nodes WHERE node_id IN (SELECT value FROM json_each(?))"
-        ),
-    ] {
-        sql.query().bind(&gone).execute(&mut *conn).await?;
-    }
+    let chunks = sql!(
+        "search_index.chunks.delete_chunks_of_nodes",
+        "DELETE FROM search_chunks WHERE node_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(&gone)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    discarded(conn, chunks).await?;
+    sql!(
+        "search_index.chunks.delete_cut_nodes",
+        "DELETE FROM search_cut_nodes WHERE node_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(&gone)
+    .execute(&mut *conn)
+    .await?;
     if doc.cut.is_empty() {
         return Ok(());
     }
@@ -983,10 +1090,16 @@ mod tests {
                 .await
                 .unwrap();
         }
+        let forgotten = cut(&doc_of("mail", "d8", "h8", "deleted since"));
         cache
-            .put("old", &[("only old's".into(), vec![1.0])])
+            .file_chunks("old", std::slice::from_ref(&forgotten))
             .await
             .unwrap();
+        cache
+            .put("old", &[(forgotten.chunks[0].hash.clone(), vec![1.0])])
+            .await
+            .unwrap();
+        cache.delete_chunked(&["d8".to_string()]).await.unwrap();
         cache
             .file_chunks(MODEL, &[cut(&doc_of("mail", "d9", "h9", "new's alone"))])
             .await
@@ -1024,6 +1137,41 @@ mod tests {
         assert!(
             crate::vector_file::path(&path, "old", 2).exists(),
             "compacted, a third of its slots named"
+        );
+    }
+
+    /// A sweep reads the whole cache, minutes of it over a few syncs of a
+    /// large library, so a vector that lost its last name waits until a
+    /// quarter as much as the cache holds has been discarded.
+    #[tokio::test]
+    async fn a_sweep_waits_until_a_quarter_is_discarded() {
+        let (_dir, cache) = open().await;
+        let docs: Vec<ChunkedDoc> = (0..8)
+            .map(|i| cut(&doc_of("mail", &format!("d{i}"), "h", &format!("note {i}"))))
+            .collect();
+        let hashes: Vec<String> = docs.iter().map(|d| d.chunks[0].hash.clone()).collect();
+        cache.file_chunks(MODEL, &docs).await.unwrap();
+        let vectors: Vec<(String, Vec<f32>)> =
+            hashes.iter().map(|h| (h.clone(), vec![1.0])).collect();
+        cache.put(MODEL, &vectors).await.unwrap();
+        let kept = [MODEL.to_string()];
+
+        cache
+            .file_chunks(MODEL, &[cut(&doc_of("mail", "d0", "h2", "note 0, edited"))])
+            .await
+            .unwrap();
+        assert_eq!(cache.sweep(&kept).await.unwrap(), 0, "one of eight");
+        assert!(cache.missing(MODEL, &hashes).await.unwrap().is_empty());
+
+        cache.delete_chunked(&["d1".to_string()]).await.unwrap();
+        assert_eq!(cache.sweep(&kept).await.unwrap(), 2, "two of eight");
+        assert_eq!(cache.missing(MODEL, &hashes).await.unwrap(), hashes[..2]);
+
+        cache.delete_chunked(&["d2".to_string()]).await.unwrap();
+        assert_eq!(
+            cache.sweep(&kept).await.unwrap(),
+            0,
+            "counted again from nothing"
         );
     }
 

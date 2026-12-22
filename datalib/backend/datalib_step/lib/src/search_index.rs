@@ -832,8 +832,9 @@ async fn embed_batch<E: EmbedPrompt>(
 /// The `unified_grid_and_search_index` step's sweep, after its keyword
 /// passes: deletes the filed chunks and images of every source it does
 /// not search, then every vector, chunk, image and vectors file of a
-/// model not kept (`datalib_search_index::kept_models`) and every vector
-/// nothing filed for its model names. Returns how many vectors went.
+/// model not kept (`datalib_search_index::kept_models`) and, once enough has
+/// been discarded, every vector nothing filed for its model names
+/// (`InferenceCache::sweep`). Returns how many vectors went.
 /// Touches nothing that does not exist yet.
 pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache_path = layout::inference_cache_db(root);
@@ -859,6 +860,17 @@ pub(crate) async fn keep_searched(root: &Path, searched: &[String]) -> Result<us
     let out = index.keep_sources(searched).await;
     index.close().await;
     out
+}
+
+/// How many documents the keyword index holds.
+pub(crate) async fn documents(root: &Path) -> Result<usize> {
+    let Some(reader) = datalib_unified_grid_and_search_index::search_index::open(root).await?
+    else {
+        return Ok(0);
+    };
+    let documents = reader.documents().await;
+    reader.close().await;
+    documents
 }
 
 /// Where the pinned embedding model is, once provisioned.
@@ -1055,7 +1067,7 @@ mod tests {
     }
 
     /// How many of `group`'s documents Meaning does not find yet: not cut,
-    /// or a chunk with no vector. What the index step reports.
+    /// or a chunk with no vector.
     async fn unembedded(root: &Path, group: &str) -> usize {
         let held = datalib_search_index::holdings(root, &[group.to_string()])
             .await
@@ -1708,6 +1720,98 @@ mod tests {
         let many = renaming_beside(300).await;
         assert!(!few.is_empty(), "nothing was recorded");
         assert_eq!(many, few, "(rows answered, rows walked) by statement");
+    }
+
+    /// The steps SQLite took for each statement of the index step that
+    /// follows one message added to `GROUP`'s chat, in an embedded library
+    /// holding `n` more documents in each of two sources.
+    async fn indexing_one_message_beside(n: usize) -> BTreeMap<String, u64> {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let recording = datalib_sql_work::record_under(root);
+        for group in [GROUP, OTHER] {
+            let docs: Vec<RenderedDocument> = (0..n)
+                .map(|i| {
+                    let uuid = format!("{group}-{i:05}");
+                    rendered_doc_of(group, &uuid, thread(&uuid, &format!("Log entry {i}")))
+                })
+                .collect();
+            commit_of(root, group, &docs, &[]);
+        }
+        let chat = |messages: usize| {
+            let mut sections = thread("d-chat", "Tea, Earl Grey");
+            sections.extend((1..messages).map(|i| {
+                Section::in_box(
+                    &format!("d-chat-m{}", i + 1),
+                    "msg".into(),
+                    blocks::markdown("Hot"),
+                )
+            }));
+            rendered_doc("d-chat", sections)
+        };
+        commit(root, &[chat(1)], &[]);
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        for group in [GROUP, OTHER] {
+            embed_with(
+                root,
+                group,
+                four_bytes,
+                || Ok(Fixed(Arc::default())),
+                None,
+                &Progress::noop(),
+                &StopFlag::new(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(unembedded(root, group).await, 0);
+        }
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+
+        commit(root, &[chat(2)], &[]);
+        recording.take();
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        let mut by_name = BTreeMap::new();
+        for ran in recording.take() {
+            let name = ran
+                .sql
+                .strip_prefix("/* sql:")
+                .and_then(|rest| rest.split_once(" */"))
+                .map_or(ran.sql.as_str(), |(name, _)| name);
+            *by_name.entry(name.to_string()).or_default() += ran.work.vm_steps;
+        }
+        by_name
+    }
+
+    /// The statements of the index step that walk an index entry for each
+    /// document of the library, to find which sources have any.
+    const WALK_THE_DOCUMENTS: [&str; 4] = [
+        "etl.render.grid.list_documents_by_source",
+        "search_index.chunks.find_unkept_model",
+        "search_index.chunks.list_cut_of_dropped_sources",
+        "search_index.store.list_documents_of_dropped_sources",
+    ];
+
+    /// Two passes at the end of the step read every chunk of the library
+    /// after every sync, 8 to 18 seconds of one of 2 million chunks, and
+    /// no test ran the whole step beside enough of a library to show it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_message_costs_the_index_step_the_same_in_a_large_library() {
+        let mut small = indexing_one_message_beside(20).await;
+        let mut large = indexing_one_message_beside(1_000).await;
+        for name in WALK_THE_DOCUMENTS {
+            let grew = large.remove(name).unwrap() - small.remove(name).unwrap();
+            assert!(
+                grew <= 2 * 980 * 12,
+                "{name} took {grew} more steps for 1,960 more documents"
+            );
+        }
+        for name in [
+            "search_index.chunks.read_discarded",
+            "search_index.store.insert_fts_texts",
+        ] {
+            assert!(small.contains_key(name), "{name} did not run: {small:#?}");
+        }
+        assert_eq!(large, small, "SQLite's steps by statement");
     }
 
     /// Every way the names above a document change without its own row or

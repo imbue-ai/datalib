@@ -317,11 +317,12 @@ says `where the render's time went`, in `load_ms` (the store's answer),
 `write_ms`, with a `debug` line for each page.
 
 **The index step says which pass it is in.** After each source's
-keywords, `unified_grid_and_search_index` makes three passes over the
-whole search index: it removes the sources no longer searched, deletes
-the vectors no chunk names, and counts what search holds. Each is the
-step's status while it runs, and each ends with a line of its own with
-its `took_ms`, whether or not it changed anything.
+keywords, `unified_grid_and_search_index` makes two passes over the
+whole search index: it removes the sources no longer searched, then
+deletes the vectors no chunk names, once enough chunks have been
+discarded to be worth looking. Each is the step's status while it runs,
+and each ends with a line of its own with its `took_ms`, whether or not
+it changed anything.
 
 ## What is not a log line
 
