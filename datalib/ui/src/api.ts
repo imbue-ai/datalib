@@ -425,6 +425,11 @@ export type LibraryChild = {
   /// The bytes of the text of its subtree, itself included. Absent where
   /// `items` is.
   bytes?: number;
+  /// How many pieces of its subtree's documents search holds (each
+  /// message, and each document's text before its first), and how many of
+  /// those are embedded. Absent where `items` is.
+  searched?: number;
+  embedded?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;

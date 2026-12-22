@@ -435,8 +435,6 @@ async fn embed_with<E: EmbedPrompt>(
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<Done> {
-    // Read-only: an embed writes only the cache, and a writer of the
-    // index's file (a keyword pass, the grid's load) must not hold it up.
     let Some(reader) = datalib_unified_grid_and_search_index::search_index::open(root).await?
     else {
         return Ok(Done::default());
@@ -449,9 +447,16 @@ async fn embed_with<E: EmbedPrompt>(
     // Documents cut and chunks embedded on one bar: the runner keeps one
     // total and one count per step (`dag/README.md` § "One bar per step").
     let bar = RunBar::new(progress, 0);
-    let out = async {
+    let out: Result<Done> = async {
+        let filed = cache
+            .chunked(&datalib_search_index::model_key(), group)
+            .await?;
+        let owed = datalib_search_index::owed(&indexed, &filed);
+        // A model or a cache begun anew holds none of them, however long
+        // this embed then takes.
+        mark_embedded(&cache, root, &owed.put).await?;
         let cut = cut_owed(
-            &cache, root, group, &indexed, finished, cutter, progress, &bar, stop,
+            &cache, root, group, &indexed, &owed, finished, cutter, progress, &bar, stop,
         )
         .await?;
         if stop.requested() {
@@ -467,13 +472,68 @@ async fn embed_with<E: EmbedPrompt>(
         })
     }
     .await;
+    // An embed that failed or was stopped embedded some of it too.
+    let marked = mark_source_embedded(&cache, root, group).await;
+    cache.close().await;
+    let done = out?;
+    marked?;
+    Ok(done)
+}
+
+/// Marks in the search index which nodes of these documents the cache holds
+/// whole, and counts them up the tree (`node_counts`).
+async fn mark_embedded(cache: &InferenceCache, root: &Path, documents: &[String]) -> Result<()> {
+    if documents.is_empty() {
+        return Ok(());
+    }
+    let embedded = cache
+        .embedded_nodes(&datalib_search_index::model_key(), documents)
+        .await?;
+    let index = Index::open(&layout::grid_index_db(root)).await?;
+    let out = async {
+        index.mark_embedded(documents, &embedded).await?;
+        grid_index::count_searched(index.pool()).await
+    }
+    .await;
+    index.close().await;
+    out
+}
+
+/// [`mark_embedded`] of every document of `group` that is not marked whole,
+/// so what an embed that was killed did is marked by the next.
+async fn mark_source_embedded(cache: &InferenceCache, root: &Path, group: &str) -> Result<()> {
+    let Some(reader) = datalib_unified_grid_and_search_index::search_index::open(root).await?
+    else {
+        return Ok(());
+    };
+    let unmarked = reader.not_embedded(group).await;
+    reader.close().await;
+    mark_embedded(cache, root, &unmarked?).await
+}
+
+/// Marks what the cache holds of every source, for a library whose vectors
+/// no `embed` filed: a fixture's.
+pub async fn mark_every_source_embedded(root: &Path) -> Result<()> {
+    let Some(grid) = grid_index::open_for_reading(&layout::grid_index_db(root)).await? else {
+        return Ok(());
+    };
+    let sources = grid_index::load_source_cursors(&grid).await;
+    grid.close().await;
+    let cache = InferenceCache::open(&layout::inference_cache_db(root)).await?;
+    let out = async {
+        for source in sources?.keys() {
+            mark_source_embedded(&cache, root, source).await?;
+        }
+        Ok(())
+    }
+    .await;
     cache.close().await;
     out
 }
 
 /// Cuts into chunks, and files, every document of `group` the keyword
-/// index holds (`indexed`, `document_uuid → key`) that was not
-/// cut from the rendering it holds, and deletes the filed chunks of the
+/// index holds (`indexed`, `document_uuid → key`) that is `owed`: not
+/// cut from the rendering it holds. And deletes the filed chunks of the
 /// ones it no longer holds once its keyword pass has `finished`: a pass
 /// cut short, over an index emptied for a new shape, has not put back
 /// what it will, and deleting those would cost their vectors at the next
@@ -484,6 +544,7 @@ async fn cut_owed(
     root: &Path,
     group: &str,
     indexed: &BTreeMap<String, IndexKey>,
+    owed: &datalib_search_index::Owed,
     finished: bool,
     cutter: impl FnOnce() -> Result<Cutter> + Send + 'static,
     progress: &Progress,
@@ -492,7 +553,6 @@ async fn cut_owed(
 ) -> Result<Done> {
     let mut done = Done::default();
     let model = datalib_search_index::model_key();
-    let owed = datalib_search_index::owed(indexed, &cache.chunked(&model, group).await?);
     if finished {
         cache.delete_chunked(&owed.remove).await?;
         done.removed = owed.remove.len();
@@ -854,10 +914,16 @@ pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
 
 /// The `unified_grid_and_search_index` step's half after its keyword passes: every document of a
 /// source it does not search goes, whether the source left the config or
-/// was put in `not_searched`. Returns how many went.
+/// was put in `not_searched`. Then the tree's counts take in what the
+/// passes wrote. Returns how many went.
 pub(crate) async fn keep_searched(root: &Path, searched: &[String]) -> Result<usize> {
     let index = Index::open(&layout::grid_index_db(root)).await?;
-    let out = index.keep_sources(searched).await;
+    let out = async {
+        let gone = index.keep_sources(searched).await?;
+        grid_index::count_searched(index.pool()).await?;
+        Ok(gone)
+    }
+    .await;
     index.close().await;
     out
 }
@@ -1782,6 +1848,93 @@ mod tests {
         by_name
     }
 
+    /// `node_counts`' `(searched, embedded)` of `group`'s data.
+    async fn counted(root: &Path, group: &str) -> (i64, i64) {
+        let grid = grid_index::open_for_reading(&layout::grid_index_db(root))
+            .await
+            .unwrap()
+            .unwrap();
+        let out = test_sql!("SELECT searched, embedded FROM node_counts WHERE node_uuid = ?")
+            .query_as()
+            .bind(datalib_uri::library::source_data_uuid(group))
+            .fetch_optional(&grid)
+            .await
+            .unwrap();
+        grid.close().await;
+        out.unwrap_or_default()
+    }
+
+    /// The Library says how much of what is under a node meaning finds:
+    /// nothing until its source's `embed`, all of it after, and all but a
+    /// new message until the next one. An embed that fails before a cache
+    /// begun anew holds anything leaves nothing counted as embedded.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_tree_counts_what_is_embedded() {
+        struct Fails;
+        impl EmbedPrompt for Fails {
+            fn embed_fitted_many(&mut self, _: &[String]) -> Result<Vec<(Vec<f32>, bool)>> {
+                anyhow::bail!("the model failed")
+            }
+        }
+        async fn embed<E: EmbedPrompt>(root: &Path, model: E) -> Result<Done> {
+            let (progress, stop) = (Progress::noop(), StopFlag::new());
+            embed_with(
+                root,
+                GROUP,
+                four_bytes,
+                move || Ok(model),
+                None,
+                &progress,
+                &stop,
+            )
+            .await
+        }
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        // Each message with its author, so search files each on its own.
+        let chat = |messages: &[&str]| {
+            let items = messages.iter().enumerate().map(|(i, text)| {
+                let item = datalib_etl_render::item::Item::new(
+                    datalib_schema::sections::ItemForm::Chat,
+                    blocks::typed(text),
+                );
+                Section::item(&format!("d-tea-m{i}"), "msg".into(), item)
+            });
+            let mut doc = rendered_doc("d-tea", items.collect());
+            for row in &mut doc.rows[1..] {
+                row.author = Some("Picard".into());
+            }
+            doc
+        };
+        commit(root, &[chat(&["Tea", "Earl Grey"])], &[]);
+        one_doc(root, OTHER, "d-hypo", "a hypospray");
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        let (tea, none) = counted(root, GROUP).await;
+        assert!(tea > 0);
+        assert_eq!(none, 0);
+        let (hypo, _) = counted(root, OTHER).await;
+
+        embed(root, Fixed(Arc::default())).await.unwrap();
+        assert_eq!(counted(root, GROUP).await, (tea, tea));
+        assert_eq!(counted(root, OTHER).await, (hypo, 0), "not its source");
+
+        commit(root, &[chat(&["Tea", "Earl Grey", "Hot"])], &[]);
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        assert_eq!(counted(root, GROUP).await, (tea + 1, tea));
+        embed(root, Fails).await.unwrap_err();
+        assert_eq!(counted(root, GROUP).await, (tea + 1, tea));
+        embed(root, Fixed(Arc::default())).await.unwrap();
+        assert_eq!(counted(root, GROUP).await, (tea + 1, tea + 1));
+
+        let cache = layout::inference_cache_db(root);
+        std::fs::remove_dir_all(cache.parent().unwrap()).unwrap();
+        embed(root, Fails).await.unwrap_err();
+        assert_eq!(counted(root, GROUP).await, (tea + 1, 0));
+
+        index_step(root, &[GROUP]).await.unwrap();
+        assert_eq!(counted(root, OTHER).await, (0, 0), "no longer searched");
+    }
+
     /// The statements of the index step that walk an index entry for each
     /// document of the library, to find which sources have any.
     const WALK_THE_DOCUMENTS: [&str; 4] = [
@@ -1808,6 +1961,7 @@ mod tests {
         for name in [
             "search_index.chunks.read_discarded",
             "search_index.store.insert_fts_texts",
+            "etl.render.counts.take_uncounted",
         ] {
             assert!(small.contains_key(name), "{name} did not run: {small:#?}");
         }

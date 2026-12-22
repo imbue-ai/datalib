@@ -1396,16 +1396,21 @@ impl IndexRepo for DoltRepo {
             return Ok(std::collections::HashMap::new());
         };
         let nodes = serde_json::to_string(nodes).map_err(|e| RepoError::Internal(e.to_string()))?;
-        let rows: Vec<(String, i64, i64)> = places::BELOW_SQL
-            .query_as()
+        let rows = places::BELOW_SQL
+            .query()
             .bind(nodes)
             .fetch_all(&mut *at.tx)
             .await
             .map_err(|e| RepoError::Internal(format!("count the rows below the nodes: {e}")))?;
-        Ok(rows
-            .into_iter()
-            .map(|(uuid, items, bytes)| (uuid, places::Below { items, bytes }))
-            .collect())
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("node_uuid")?,
+                    <places::Below as sqlx::FromRow<_>>::from_row(row)?,
+                ))
+            })
+            .collect::<Result<_, sqlx::Error>>()
+            .map_err(|e| RepoError::Internal(format!("read a node's counts: {e}")))
     }
 
     async fn source_ids(&self) -> Result<Vec<String>, RepoError> {

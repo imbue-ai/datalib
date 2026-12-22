@@ -60,6 +60,8 @@ export type TreeNode = {
   /// How many rows are below it, at any depth: what `under:` it finds
   /// besides itself. Drawn at the row's right edge.
   count?: number;
+  /// What the count says when pointed at: how much of it meaning finds.
+  countTitle?: string;
   hasChildren: boolean;
   /// The document the place is, when it is one: a Notion page, a contact
   /// group's card.
@@ -90,6 +92,14 @@ export const CONTACTS_APPLET = writeApplet("datalib_contacts");
 /// The Annotations applet's node, under which it places a person's labels.
 export const ANNOTATIONS_NODE = writeApplet("datalib_annotations");
 
+/// How much of what search holds under a node is embedded. Whole percents,
+/// and 100% only for all of it.
+function embeddedOf(embedded: number, searched: number): string {
+  const percent = Math.floor((100 * embedded) / searched);
+  const [e, s] = [embedded, searched].map((n) => n.toLocaleString("en-US"));
+  return `${e} of ${s} messages and texts embedded (${percent}%)`;
+}
+
 /// A node as the tree route answers it under `parent`, as `<vs-tree>`
 /// draws it. What each level holds and its order are the route's
 /// (`library.rs` in the `unified_grid_and_search_index` applet).
@@ -102,6 +112,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     ...(c.kind ? { nodeKind: c.kind } : {}),
     ...(c.description ? { description: c.description } : {}),
     ...(c.items !== undefined ? { count: c.items } : {}),
+    ...(c.searched ? { countTitle: embeddedOf(c.embedded ?? 0, c.searched) } : {}),
     ...(c.doc ? { doc: c.doc } : {}),
     ...(c.mark ? { mark: c.mark } : {}),
     ...(c.source ? { source: c.source } : {}),

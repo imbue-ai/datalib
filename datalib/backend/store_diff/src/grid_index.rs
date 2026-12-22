@@ -12,13 +12,15 @@ use anyhow::{bail, Result};
 use serde_json::{Map, Value};
 
 /// Tables of the index's own bookkeeping: its record of itself, of the
-/// commit of each store it read, and its counter of rebuilds.
+/// commit of each store it read, its counter of rebuilds, and the documents
+/// its tree has yet to count.
 const BOOKKEEPING: &[&str] = &[
     "store_generation",
     "source_cursors",
     "contact_cursors",
     "search_sources",
     "search_state",
+    "search_uncounted",
     "step_problem_reads",
     // SQLite's planner statistics, which `ANALYZE` writes.
     "sqlite_stat1",

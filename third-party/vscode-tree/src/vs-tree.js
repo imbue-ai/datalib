@@ -1,7 +1,7 @@
 // <vs-tree>: VS Code's AsyncDataTree, built from VS Code's own source, as a
 // custom element with its own shadow root. The page hands it a data
-// source of plain nodes, `{ id, label, icon?, kind?, description?, count?, hasChildren }`;
-// the element keeps VS Code's renderer and delegate plumbing to itself and
+// source of plain nodes, `{ id, label, icon?, kind?, description?, count?,
+// countTitle?, hasChildren }`; the element keeps VS Code's renderer and delegate plumbing to itself and
 // says what is open by id, so a page can save and restore it. It fires
 // `select` as the selection moves, `open` on a double-click or Enter and
 // `menu` on a right-click. A page may draw a row's label itself
@@ -110,6 +110,7 @@ class Renderer {
     template.kind.textContent = node.kind ?? '';
     template.desc.textContent = node.description ?? '';
     template.count.textContent = node.count === undefined ? '' : node.count.toLocaleString();
+    template.count.title = node.countTitle ?? '';
   }
   disposeTemplate() {}
 }

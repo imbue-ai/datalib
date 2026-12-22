@@ -409,6 +409,11 @@ test("the top ends in Manage, and Manage shows the Sources table", async ({ page
   expect(labels).not.toContain("Applets");
   expect(labels).not.toContain("Bookmarks");
   await expect(data.locator(".count")).toHaveText(/^[\d,]+$/);
+  // The fixture embeds everything it indexes.
+  await expect(data.locator(".count")).toHaveAttribute(
+    "title",
+    /^([\d,]+) of \1 messages and texts embedded \(100%\)$/,
+  );
   await setTreeOpen(data, true);
 
   // A source's data opens on its places alone, and shows what the source

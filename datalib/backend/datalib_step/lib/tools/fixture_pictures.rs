@@ -4,7 +4,8 @@
 //! groups named with the real model, through the step's own code, and
 //! writes a `picture_vectors.tsv` that is checked in beside the build;
 //! `replay` files those vectors in the root's inference cache through the
-//! same code, and fails on a picture the file does not hold; `check` embeds
+//! same code, fails on a picture the file does not hold, and marks in the
+//! search index what the cache then holds, as an `embed` does; `check` embeds
 //! again and compares with the file.
 //!
 //! The file's first line is `# <image key>`; then one line per picture,
@@ -169,14 +170,14 @@ async fn replay(root: &Path, path: &str, groups: &[String]) -> Result<()> {
         update: update(path),
     };
     each_group(root, groups, Shared(Arc::new(Mutex::new(replay)))).await?;
-    let asked = asked.lock().unwrap();
+    let asked = asked.lock().unwrap().clone();
     let unasked: Vec<&String> = answers.keys().filter(|h| !asked.contains(*h)).collect();
     ensure!(
         unasked.is_empty(),
         "{path} holds pictures the library no longer has, {unasked:?}; run `{}`",
         update(path)
     );
-    Ok(())
+    datalib_step_lib::search_index::mark_every_source_embedded(root).await
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
