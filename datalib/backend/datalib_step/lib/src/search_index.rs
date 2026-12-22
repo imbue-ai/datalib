@@ -832,8 +832,9 @@ async fn embed_batch<E: EmbedPrompt>(
 /// The `unified_grid_and_search_index` step's sweep, after its keyword
 /// passes: deletes the filed chunks and images of every source it does
 /// not search, then every vector, chunk, image and vectors file of a
-/// model not kept (`datalib_search_index::kept_models`) and every vector
-/// nothing filed for its model names. Returns how many vectors went.
+/// model not kept (`datalib_search_index::kept_models`) and, once enough has
+/// been discarded, every vector nothing filed for its model names
+/// (`InferenceCache::sweep`). Returns how many vectors went.
 /// Touches nothing that does not exist yet.
 pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache_path = layout::inference_cache_db(root);
@@ -859,6 +860,17 @@ pub(crate) async fn keep_searched(root: &Path, searched: &[String]) -> Result<us
     let out = index.keep_sources(searched).await;
     index.close().await;
     out
+}
+
+/// How many documents the keyword index holds.
+pub(crate) async fn documents(root: &Path) -> Result<usize> {
+    let Some(reader) = datalib_unified_grid_and_search_index::search_index::open(root).await?
+    else {
+        return Ok(0);
+    };
+    let documents = reader.documents().await;
+    reader.close().await;
+    documents
 }
 
 /// Where the pinned embedding model is, once provisioned.
@@ -1055,7 +1067,7 @@ mod tests {
     }
 
     /// How many of `group`'s documents Meaning does not find yet: not cut,
-    /// or a chunk with no vector. What the index step reports.
+    /// or a chunk with no vector.
     async fn unembedded(root: &Path, group: &str) -> usize {
         let held = datalib_search_index::holdings(root, &[group.to_string()])
             .await
