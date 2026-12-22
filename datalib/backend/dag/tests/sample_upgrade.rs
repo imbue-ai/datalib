@@ -296,6 +296,25 @@ const INFERENCE_CACHE: &str = "unified_grid_and_search_index/search_index/infere
 /// what it says last changed, and the offset of the clock that read them.
 const PROBLEM_STAMPS: &[&str] = &["first_seen_at_utc", "changed_at_utc", "tz_offset"];
 
+/// Takes out what only an `embed` writes in the grid index: neither library
+/// runs one ([`drop_embeds`]), and the sample was made by a sync that did.
+fn drop_marks_of_embeds(view: &mut Value) {
+    for (table, columns) in [
+        ("search_nodes", &["embedded"][..]),
+        ("node_counts", &["own_embedded", "embedded"][..]),
+    ] {
+        let rows = view[table].as_array_mut().expect("a table's rows");
+        for row in rows.iter_mut() {
+            let row = row.as_object_mut().expect("a row");
+            for column in columns {
+                row.remove(*column).expect("an embed's column");
+            }
+        }
+        // The view sorted them by every column.
+        rows.sort_by_cached_key(Value::to_string);
+    }
+}
+
 /// How the store at `rel` differs between the upgraded library and the
 /// fresh one. A carried raw store is the same file in both and is not
 /// compared here.
@@ -305,8 +324,10 @@ fn compare(upgraded: &Path, fresh: &Path, rel: &str, carried: &BTreeSet<String>)
     }
     if rel == GRID_INDEX {
         let view = |root: &Path| {
-            block_on(grid_index::view(&root.join(rel)))
-                .unwrap_or_else(|e| panic!("read {rel}: {e:#}"))
+            let mut view = block_on(grid_index::view(&root.join(rel)))
+                .unwrap_or_else(|e| panic!("read {rel}: {e:#}"));
+            drop_marks_of_embeds(&mut view);
+            view
         };
         return plain::differences(rel, &view(upgraded), &view(fresh));
     }
