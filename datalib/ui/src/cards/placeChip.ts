@@ -6,7 +6,6 @@
 // DOM.
 import { placesSource } from "./cardSources";
 import { drawChip, type ChipLook } from "./contacts";
-import { bboxTerm } from "./placesMap";
 
 /** Where a `geo:` URI says, in degrees. */
 export type Geo = { lat: number; lon: number };
@@ -52,21 +51,12 @@ export function placeLook(name: string, g: Geo): ChipLook {
   };
 }
 
-/** How far "near" a place reaches, each way, in kilometres. */
+/** How far "near" a place reaches, in kilometres. */
 export const NEAR_KM = 1;
 
-/** The search for everything within `km` of the place: a box of
- *  longitude and latitude, as the places map's "Search this area"
- *  writes one. The UI has no H3 to write a `near:` cell with. */
+/** The search for everything within `km` of the place. */
 export function nearQuery(g: Geo, km = NEAR_KM): string {
-  const dLat = km / 111.32;
-  const dLon = km / (111.32 * Math.max(Math.cos((g.lat * Math.PI) / 180), 0.01));
-  return bboxTerm({
-    west: g.lon - dLon,
-    south: g.lat - dLat,
-    east: g.lon + dLon,
-    north: g.lat + dLat,
-  });
+  return `near:${g.lat},${g.lon},${km}km`;
 }
 
 /** The places map, centred on the place and marking it. */

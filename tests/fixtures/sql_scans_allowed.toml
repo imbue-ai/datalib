@@ -23,16 +23,12 @@ like = "(DELETE FROM|INSERT INTO|REPLACE INTO|SELECT .* FROM) 'main'\\.'\\w+_(da
 why = "SQLite's FTS5 keeping a full-text index's shadow tables, inside our write to the index."
 
 [[unnamed]]
-like = "SELECT sql FROM main\\.sqlite_master WHERE type='table' AND name='\\w+'"
+like = "SELECT sql FROM main\\.sqlite_master WHERE type='table' AND name='\\w+' COLLATE NOCASE"
 why = "Doltlite reading one table's schema from the catalog."
 
 [[unnamed]]
-like = "SELECT name, rootpage, sql FROM \"main\"\\.sqlite_master WHERE type IN \\('table','index'\\) AND sql IS NOT NULL AND rootpage>0"
-why = "Doltlite reading the catalog as it opens a store."
-
-[[unnamed]]
-like = "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'dolt_%' LIMIT 1"
-why = "Doltlite asking whether a store holds any table of ours."
+like = "SELECT 1 FROM main\\.sqlite_master WHERE type IN \\('table','view','trigger'\\) AND substr\\(lower\\(name\\),1,7\\)!='sqlite_' LIMIT 1"
+why = "Doltlite asking whether a store with no commit yet holds any table, view or trigger."
 
 [[unnamed]]
 like = "SELECT pattern, ignored=1 FROM main\\.dolt_ignore"
@@ -171,6 +167,16 @@ why = "Each step's newest invocation, for the Manage screen: it walks `invocatio
 statement = "/* sql:search_index.store.delete_passes_of_dropped_sources */ DELETE FROM search_sources WHERE source_id NOT IN (SELECT value FROM json_each(?))"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.delete_retired_edge_kind_names */ DELETE FROM edge_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per open of the index: `edge_kinds` holds one row per edge kind, a dozen or so."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.delete_retired_term_kind_names */ DELETE FROM term_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per open of the index: `term_kinds` holds one row per search term kind, a few dozen."
 
 [[scan]]
 statement = "/* sql:etl.render.counts.count_own */ INSERT INTO temp.counts_own (uuid, was, now, was_bytes, now_bytes) SELECT k.uuid, coalesce(c.own, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN 1 WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END, coalesce(c.own_bytes, 0), CASE WHEN n.uuid IS NULL THEN 0 WHEN n.document_uuid IS NULL THEN coalesce(n.size_bytes, 0) WHEN n.document_uuid <> n.uuid THEN 0 ELSE (SELECT coalesce(sum(d.size_bytes), 0) FROM datalib_nodes d INDEXED BY nodes_by_document WHERE d.document_uuid = n.uuid) END FROM temp.counts_candidates k LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = k.uuid LEFT JOIN node_counts c ON c.node_uuid = k.uuid WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid OR c.own > 0"
@@ -318,7 +324,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Only at the seal of a full walk, which has just written the inputs of every render unit it declared: it reads every row of render_inputs to drop those of units the walk no longer has."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.render_unit_key, r.text_hash_blake3, r.front, r.heading FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
+statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.render_unit_key, r.text_hash_blake3, r.front, r.heading, g.name FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -453,9 +459,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: the mirror keeps no index on `mx_room_messages.roomID`, so SQLite builds an automatic one, one read of the messages per pass."
 
 [[scan]]
-statement = "/* sql:email.mbox.list_other_accounts */ SELECT account_id FROM emails WHERE account_id <> ?1 UNION SELECT account_id FROM threads WHERE account_id <> ?1 UNION SELECT account_id FROM mailboxes WHERE account_id <> ?1 UNION SELECT id FROM accounts WHERE id <> ?1"
+statement = "/* sql:email.mbox.list_stored_accounts */ SELECT account_id FROM emails WHERE account_id <> '' UNION SELECT account_id FROM threads WHERE account_id <> '' UNION SELECT account_id FROM mailboxes WHERE account_id <> '' UNION SELECT id FROM accounts"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Suspect: once per run this reads every email, thread and mailbox to find other accounts' rows; a table of accounts would answer it."
+why = "Suspect: at most twice per run this reads every email, thread and mailbox to find the accounts rows are filed under; a table of accounts would answer it."
 
 [[scan]]
 statement = "/* sql:beeper_render.list_cas_objects */ SELECT blake3, content_type, size_bytes FROM cas_objects"
@@ -533,6 +539,16 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM apps_and_websites_off_of_facebook_your_activity_off_meta_technologies"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM connections_friends_people_you_may_know"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
 statement = "/* sql:facebook.list_table_ids */ SELECT id FROM connections_friends_your_friends"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -549,6 +565,11 @@ why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:etl.prune.list_ids_in_scope */ SELECT id FROM maps_saved_places"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM logged_information_notifications_notifications"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -598,6 +619,21 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM preferences_preferences_privacy_settings"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM security_and_login_information_account_activity"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM security_and_login_information_device_login_cookies"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
 statement = "/* sql:facebook.list_table_ids */ SELECT id FROM your_facebook_activity_comments_and_reactions_comments"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -624,6 +660,11 @@ why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:facebook.list_table_ids */ SELECT id FROM your_facebook_activity_posts_edits_you_made_to_posts"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM your_facebook_activity_posts_places_you_have_been_tagged_in"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1320,6 +1361,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:facebook.list_table_ids */ SELECT id FROM your_facebook_activity_posts_your_uncategorized_photos"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
 statement = "/* sql:facebook.list_table_ids */ SELECT id FROM your_facebook_activity_posts_your_videos"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -1406,6 +1452,61 @@ why = "A render reads every Cowork session's small row each pass and lets the di
 
 [[scan]]
 statement = "/* sql:facebook.list_media_edges */ SELECT id, owner_id FROM media_blobs"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:facebook_render.list_export_files */ SELECT scope, min(rel_path) FROM ingested_files GROUP BY scope ORDER BY scope"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM ads_information_story_views_in_past_7_days WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM apps_and_websites_off_of_facebook_your_activity_off_meta_technologies WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM connections_friends_people_you_may_know WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM logged_information_notifications_notifications WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM logged_information_search_your_search_history WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM preferences_preferences_privacy_settings WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM security_and_login_information_account_activity WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_places_you_have_been_tagged_in WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_your_uncategorized_photos WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_your_videos WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1790,9 +1891,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "One row, or two as another account signs in."
 
 [[scan]]
-statement = "/* sql:email.remote_images.list_unread_emls */ SELECT b.owner_id, b.blake3 FROM email_blobs b WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3) ORDER BY b.owner_id LIMIT ?"
+statement = "/* sql:email.remote_images.count_unread_emls */ SELECT count(*) FROM email_blobs b INDEXED BY email_blobs_by_owner_id WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3)"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Each email run finds the stored `.eml`s not yet read for remote images. It walks `email_blobs` by email id, one row per email, and stops at the batch size; once every email is read, a run walks the table once and finds none. Each row's check is a primary-key lookup in `email_remote_scans`."
+why = "Once per email run, the count of stored `.eml`s not yet read for remote images, which the step's status line counts down. It has to look at every email to count them: one walk of `email_blobs` by email id, each row's check a primary-key lookup in `email_remote_scans`. The batches that then read them (`list_unread_emls`) each start after the last email of the one before, so none walks the table."
 
 [[scan]]
 statement = "/* sql:markdown.list_image_paths */ SELECT name, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_name ORDER BY name"
@@ -1853,3 +1954,33 @@ why = "Once per index pass, as list_problems_filed_here: the node of each, found
 statement = "/* sql:etl.render.grid.read_problem_nodes_filed_here */ SELECT p.* FROM problems_filed_here f CROSS JOIN problem_nodes p INDEXED BY sqlite_autoindex_problem_nodes_1 ON p.uuid = f.uuid"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass, as list_problems_filed_here: what only a problem has, found by its id."
+
+[[scan]]
+statement = "/* sql:etl.doltlite_raw.list_changed_render_units */ SELECT DISTINCT render_unit FROM ( SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END AS render_unit FROM (SELECT coalesce(to_id, from_id) AS id FROM dolt_diff_chat_messages WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged') m UNION SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END FROM dolt_diff_chat_groups g JOIN chat_messages m INDEXED BY chat_messages_by_group ON m.group_id = coalesce(g.to_id, g.from_id) WHERE g.from_ref = ?1 AND g.to_ref = ?2 AND g.diff_type != 'unchanged' UNION SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END FROM dolt_diff_chat_attachments a JOIN chat_messages m ON m.id = coalesce(a.to_owner_id, a.from_owner_id) WHERE a.from_ref = ?1 AND a.to_ref = ?2 AND a.diff_type != 'unchanged' UNION SELECT CASE WHEN instr(m.id, '/') > 0 THEN substr(m.id, 1, instr(m.id, '/') - 1) ELSE m.id END FROM chat_messages m WHERE EXISTS (SELECT 1 FROM dolt_diff_chat_users WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged') UNION SELECT 'voice:' || coalesce(to_conversation_key, from_conversation_key) FROM dolt_diff_voice_messages WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'voice:' || m.conversation_key FROM dolt_diff_voice_attachments d JOIN voice_messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id) WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged' UNION SELECT 'feed:gemini' FROM dolt_diff_gemini_activity WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:gemini' FROM dolt_diff_gemini_attachments WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:youtube_history' FROM dolt_diff_youtube_watch_history WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:youtube_subscriptions' FROM dolt_diff_youtube_subscriptions WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:maps' FROM dolt_diff_maps_photos WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:maps' FROM dolt_diff_maps_photo_files WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:my_map:' || coalesce(to_file, from_file) FROM dolt_diff_my_maps_placemarks WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' UNION SELECT 'feed:play_book:' || coalesce(to_file, from_file) FROM dolt_diff_play_books_annotations WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' ) WHERE render_unit IS NOT NULL AND render_unit != '' AND render_unit != 'voice:'"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Walks chat_messages only when the account's own Chat record changed, which every message's page may show; otherwise the EXISTS is false and no row is read."
+
+[[scan]]
+statement = "/* sql:google_takeout.list_export_files */ SELECT id, name FROM export_files"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: every file kept whole is checked against the export for one that is gone, and an export holds a few hundred."
+
+[[scan]]
+statement = "/* sql:google_takeout.list_keep_attachments_owed */ SELECT DISTINCT r.id, a.value ->> '$.filePath', a.value ->> '$.mimetype' FROM export_records r, json_each(r.payload, '$.attachments') a WHERE r.feed = 'keep' AND a.value ->> '$.filePath' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM keep_attachments e WHERE e.id = r.id || '#' || (a.value ->> '$.filePath') AND e.blake3 IS NOT NULL)"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: the download reads every Keep note's files to work out which bytes it owes, as chat's attachments are."
+
+[[scan]]
+statement = "/* sql:google_takeout.list_keep_attachments_unnamed */ SELECT e.owner_id, e.name FROM keep_attachments e WHERE NOT EXISTS (SELECT 1 FROM export_records r, json_each(r.payload, '$.attachments') a WHERE r.id = e.owner_id AND a.value ->> '$.filePath' = e.name)"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run that read a Keep file, by design: every file held is checked against its note, and a person's notes hold few."
+
+[[scan]]
+statement = "/* sql:google_takeout_render.list_file_rows */ SELECT id, json(payload), occurred_at, file FROM export_records ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:google_takeout_render.list_keep_files */ SELECT id, blake3 FROM keep_attachments WHERE blake3 IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Reads every held file of every Keep note by design, once per render pass."

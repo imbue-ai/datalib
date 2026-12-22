@@ -13,7 +13,8 @@ use std::sync::Arc;
 use datalib_query::table::SearchTable;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::search_terms::SearchTermKind;
-use datalib_unified_grid_and_search_index::terms_keys::{self, TermsValue, TERMS_KEYS};
+use datalib_unified_grid_and_search_index::keys::{self, Reads};
+use datalib_unified_grid_and_search_index::terms_keys::{self, TermsKey, TermsValue};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection, SqliteConnection};
 
@@ -376,10 +377,10 @@ async fn every_row_is_found_by_what_it_holds() {
 
 /// The same check over Lightroom, synced on its own
 /// (`//tests/fixtures:ingested_lightroom`): every photo key (`rating:`,
-/// `keyword:`, `pictured:`, `collection:`, `place:`, `camera:`, `with:`)
-/// finds exactly the photos holding the value, each caption typed as a
-/// phrase finds its photo's document, and a photo's own H3 cell finds it by `place:`
-/// and `near:`. Its root holds the grid index alone: there are no vectors
+/// `keyword:`, `pictured:`, `collection:`, `camera:`, `with:`) finds
+/// exactly the photos holding the value, each caption typed as a phrase
+/// finds its photo's document, and a photo's own H3 cell finds it by `h3:`
+/// and by `near:` with a metre's radius. Its root holds the grid index alone: there are no vectors
 /// to search by meaning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_lightroom_row_is_found_by_what_it_holds() {
@@ -469,14 +470,14 @@ async fn by_its_caption_on_the_words(f: Arc<Fixture>) -> Findings {
 }
 
 /// A row with a location is found by its own cell, the finest H3 cell
-/// holding it, through `place:` and `near:`.
+/// holding it, through `h3:` and through `near:` with a metre's radius.
 async fn by_its_own_cell(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for (cell, holding) in values_of(&f.root, "h3").await {
         let cell: u64 = cell.parse().expect("an H3 cell is stored as its index");
-        for key in ["place", "near"] {
-            let q = format!("{key}:{cell:x}");
+        for (key, radius) in [("h3", ""), ("near", ",1m")] {
+            let q = format!("{key}:{cell:x}{radius}");
             let got: HashSet<String> = every_uuid(&s, &q, None)
                 .await
                 .into_iter()
@@ -502,14 +503,24 @@ async fn by_its_own_cell(f: Arc<Fixture>) -> Findings {
     found
 }
 
-/// A key compares its column exactly, so it finds exactly the rows
-/// holding the value: none missing, none extra.
+/// A key compares its column whole, so it finds exactly the rows
+/// holding the value, in any case where the key folds it: none missing,
+/// none extra.
 async fn by_each_key(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for key in DatalibNode::KEYS {
-        for (value, holding) in values_of(&f.root, key.column.as_str()).await {
-            let q = datalib_query::term(key.key, &value, false);
+        let values = values_of(&f.root, key.column.as_str()).await;
+        for value in values.keys() {
+            let holding: BTreeSet<String> = values
+                .iter()
+                .filter(|(v, _)| match key.case {
+                    datalib_query::table::Case::Exact => *v == value,
+                    datalib_query::table::Case::Folded => v.eq_ignore_ascii_case(value),
+                })
+                .flat_map(|(_, rows)| rows.iter().cloned())
+                .collect();
+            let q = datalib_query::term(key.key, value, false);
             let got: BTreeSet<String> = every_uuid(&s, &q, None)
                 .await
                 .into_iter()
@@ -534,6 +545,17 @@ async fn by_each_key(f: Arc<Fixture>) -> Findings {
     found
 }
 
+/// Each key that reads the search terms, by its name.
+fn terms_keys_by_name() -> Vec<(&'static str, &'static TermsKey)> {
+    keys::grid()
+        .iter()
+        .filter_map(|k| match k.reads {
+            Reads::Terms(t) => Some((k.key, t)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A key that reads the search terms, given a value quoted, finds
 /// exactly the rows holding its words in order in one of its kinds,
 /// case-blind; a handle-shaped value its handle's rows (`+1701…` shown
@@ -546,7 +568,7 @@ async fn by_each_terms_key(f: Arc<Fixture>) -> Findings {
     let mut found = Findings::default();
     let terms = terms_of(&f.root).await;
     let names = names_of(&f.root).await;
-    for key in TERMS_KEYS {
+    for (name, key) in terms_keys_by_name() {
         let kinds: Vec<&str> = key.kinds().iter().map(|k| k.as_str()).collect();
         let mut by_value: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for ((kind, value), holding) in &terms {
@@ -558,7 +580,7 @@ async fn by_each_terms_key(f: Arc<Fixture>) -> Findings {
             }
         }
         for (value, holding) in &by_value {
-            let q = datalib_query::exact_term(key.key, value, false);
+            let q = datalib_query::exact_term(name, value, false);
             let got: BTreeSet<String> = every_uuid(&s, &q, None)
                 .await
                 .into_iter()
@@ -609,7 +631,7 @@ async fn by_each_terms_key(f: Arc<Fixture>) -> Findings {
             for uuid in holding {
                 found
                     .coverage
-                    .checked(&format!("terms: {}:", key.key), &f.source_of(uuid));
+                    .checked(&format!("terms: {name}:"), &f.source_of(uuid));
             }
         }
     }
@@ -624,9 +646,9 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     let terms = terms_of(&f.root).await;
-    for key in TERMS_KEYS
-        .iter()
-        .filter(|k| ["from", "to", "with"].contains(&k.key))
+    for (name, key) in terms_keys_by_name()
+        .into_iter()
+        .filter(|(name, _)| ["from", "to", "with"].contains(name))
     {
         let kinds: Vec<&str> = key.kinds().iter().map(|k| k.as_str()).collect();
         let mut by_digits: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
@@ -651,7 +673,7 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
                 format!("1-{area}-{exchange}-{line}"),
                 digits.to_string(),
             ] {
-                let q = datalib_query::term(key.key, &written, false);
+                let q = datalib_query::term(name, &written, false);
                 let got: BTreeSet<String> = every_uuid(&s, &q, None)
                     .await
                     .into_iter()
@@ -667,7 +689,7 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
             }
             for uuid in &expected {
                 found.coverage.checked(
-                    &format!("a number however written: {}:", key.key),
+                    &format!("a number however written: {name}:"),
                     &f.source_of(uuid),
                 );
             }

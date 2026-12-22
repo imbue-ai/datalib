@@ -28,3 +28,20 @@ pub const SOURCE_DATA: Kind = Kind::new("Source Data");
 /// A named part of a document that is no record of the source's own
 /// (`crate::parts`).
 pub const PART: Kind = Kind::new("Part");
+
+/// The kinds of a group's node: what the config's groups are.
+pub const GROUPS: &[Kind] = &[SOURCE, COMPARISON, INDEX];
+
+/// Every kind this crate defines.
+pub const ALL: &[Kind] = &[
+    FOLDER,
+    HEADING,
+    PROBLEM,
+    AREA,
+    SOURCE,
+    COMPARISON,
+    INDEX,
+    STEP,
+    SOURCE_DATA,
+    PART,
+];

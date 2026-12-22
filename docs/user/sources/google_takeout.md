@@ -52,11 +52,16 @@ feed of. The Add source form ticks it; in a hand-written config, set
 `type = "google_takeout"` — an unpacked Takeout tree on disk
 (`export`). Mirrors Google Chat and Voice messages; Maps reviews, saved
 places, saved lists and photos, and My Maps maps; YouTube watch history
-and subscriptions; Play Books highlights, notes and bookmarks; and
+and subscriptions; Play Books highlights, notes and bookmarks;
 Gemini Apps activity, each prompt with Gemini's response and the files
-and images either one carried. Everything is rendered to markdown: a
+and images either one carried; Keep notes with their pictures; Tasks;
+NotebookLM notebooks with their sources, web searches and chat; the
+other products of My Activity (searches, videos, files opened); what
+Google Play installed and sold; and Google Meet calls. Everything is rendered to markdown: a
 conversation, and each of Gemini and YouTube, as one page
-(subscriptions are one list); each Maps review, each saved list, My
+(subscriptions are one list); each product of My Activity, each Google
+Play list and all Meet calls as one page too; each Keep note, task list
+and notebook, each Maps review, each saved list, My
 Maps map and Play Books book as a page of its own; and the starred
 places as one list. Voice bills and greetings
 are kept in the raw store only.
@@ -69,19 +74,39 @@ An export you have already unpacked works too: point the source at its
 `Takeout` folder.
 
 Useful products: **Chat**, **Voice**, **Maps**, **Saved** (Maps'
-lists), **My Maps**, **YouTube history**, **Play Books** and
-**Gemini** (read by this source), and **Mail**
+lists), **My Maps**, **YouTube history**, **Play Books**,
+**Gemini**, **Keep**, **Tasks**, **NotebookLM**, **My Activity**,
+**Google Play Store** and **Google Meet** (read by this source), and **Mail**
 (a single `.mbox`, read by the [email](email.md#email-mbox-or-jmap) source instead). The
 Add source form ticks every product, spam included; untick what you
 want left out. In a hand-written config every feed is off until its
 flag beside `export.path` turns it on: `google_chat`, `google_voice`,
 `gemini_apps`, `maps_reviews`, `maps_saved_places`, `maps_saved_lists`,
 `maps_photos`, `my_maps`, `play_books`, `youtube_watch_history`,
-`youtube_subscriptions`, and `google_voice_include_spam`, each `false`
+`youtube_subscriptions`, `keep`, `tasks`, `notebooklm`, `my_activity`,
+`play_store`, `google_meet`, `other_files`, and `google_voice_include_spam`, each `false`
 unless set. [Google Chat](#google-chat-takeout) and
 [Google Voice](#google-voice-takeout) have sections of their own. A
 Takeout is a complete snapshot, so putting a newer export in its place
 is also the way to notice what Google has deleted since the last one.
+
+**Deleting the export once it is read.** With `other_files` on
+("Keep every other file" in the form), the copy holds everything in the
+export but four things, each of which you have to keep yourself or get
+another way:
+
+- **Drive**: the `google_drive` source copies Google Docs, Sheets and
+  Slides from Google itself, but not your other files.
+- **Mail**: the messages (`Mail/*.mbox`), which the
+  [email](email.md#email-mbox-or-jmap) source reads.
+- **Google Photos**.
+- **The videos you uploaded to YouTube**.
+
+First see that the sync reported nothing missing but Google Photos and
+uploaded videos ([Is the copy complete?](#is-the-copy-complete)). Then delete the whole
+folder, not some of its parts: a part missing from an export that is there
+takes the records only it held. A sync with the export gone deletes
+nothing and says so (`listing:export`).
 
 ### Limitations
 
@@ -94,18 +119,28 @@ is also the way to notice what Google has deleted since the last one.
 - **A hand-written config reads nothing until each product is turned
   on.** Cause: Datalib's own choice, so a missing key never reads a
   product. Change it by setting the product's switch to `true`.
-- **Much of a Takeout is never read.** Google Keep, Drive, Google
-  Photos, Tasks, Chrome, every `My Activity` product except Gemini Apps,
-  YouTube comments, playlists and uploads, the Gemini Gems and scheduled
-  actions under `Gemini/`, the other folders under `Maps/` (questions
-  and answers, followed places, vehicle settings), Voice's
-  `Phones.vcf`, and the books themselves (the PDF or EPUB) beside Play
-  Books' notes. Mail, Calendar and Contacts are left to the `email`,
-  `calendar` and `contacts` sources. Each kind of file no feed of this
-  source can read is a `skipped:unread_files:…` warning in `problems`;
-  what a feed that is off would read, or the source leaves out on
-  purpose, is in the download's log (`google_takeout_files_left_out`). Cause: Datalib's implementation (no reader
-  exists for those products). Nothing in the config changes it.
+- **Much of a Takeout is kept but not shown.** Of the products below,
+  the copy holds each file as it is, in `export_files`, when
+  `other_files` is on, and nothing of them when it is off. None is a
+  page and none is searched. They are Chrome, Timeline, payments,
+  health, the text NotebookLM drew from each source (its title and dates
+  are read), Google Play's devices and settings, YouTube comments,
+  playlists and uploads, the Gemini Gems and scheduled actions under
+  `Gemini/`, the other folders under `Maps/` (questions and answers,
+  followed places, vehicle settings), Voice's `Phones.vcf`, and the
+  books themselves (the PDF or EPUB) beside Play Books' notes. Calendar
+  and Contacts are read by the `calendar` and `contacts` sources. Cause:
+  Datalib's implementation (no reader exists for those products).
+  Nothing in the config changes it.
+- **Drive, Mail's messages, Google Photos and uploaded YouTube videos are
+  never copied by this source.** Google Photos and the videos are a
+  `skipped:unread_files:…` warning in `problems`, as is any kind of file
+  no feed reads while `other_files` is off. What another source or a feed
+  that is off would read is in the download's log
+  (`google_takeout_files_left_out`). Cause: Datalib's own choice: they are
+  most of an export's size. Nothing in the config changes it.
+- **A file over 990 MB is not kept.** It is a `skipped:other_files:…`
+  error. Cause: SQLite's limit on one value.
 - **There is no `since`.** Everything in the export is read, as far
   back as Google put it in the export; nothing older is held back and
   nothing newer can be added. Cause: Datalib's implementation (the
@@ -156,6 +191,19 @@ is also the way to notice what Google has deleted since the last one.
   `My Activity/Gemini Apps/MyActivity.html`, …) and parses English
   month names. Cause: Datalib's implementation. Request the export with
   the Google account set to English.
+- **My Activity repeats what other products hold.** A video watched is
+  in YouTube's own history and in My Activity's YouTube page, so with
+  both feeds on it is two nodes. Gemini Apps is left to its own feed.
+  Cause: the export format. Turn `my_activity` off to have each once.
+- **My Activity shows no picture or map, and a NotebookLM chat has no
+  dates.** An activity's words, links, time and details are shown, not
+  its preview picture, which the export only links to. NotebookLM writes no time beside a question or an
+  answer. Cause: Datalib's implementation for the first, the export
+  format for the second.
+- **A Keep note made in the same millisecond as another has no page.** A note has no id in the export, and its file is renamed with
+  its title, so it is keyed by when it was made. The one left out is a
+  `skipped:keep_notes:…` problem, and its file is kept whole. Cause: the
+  export format.
 - **Edits show only as a changed record, and some edits replace the
   record.** A Play Books note whose text changed, a Gemini entry, a My
   Maps placemark that moved or was renamed, and a Saved list place whose
@@ -174,9 +222,10 @@ is also the way to notice what Google has deleted since the last one.
   same parts. A failed feed (`phase:` row) does keep the parts unmarked.
   Cause: Datalib's implementation. Unpack the export into a `Takeout/`
   folder to have every run retry such a file.
-- **A Maps review whose link has no place id is not stored.** Reviews
+- **A Maps review whose link has no place id has no page.** Reviews
   are keyed by the `!1s…` place id in `google_maps_url` and the date;
-  one without either is a `skipped:maps_reviews:…` row. Saved places
+  one without either is a `skipped:maps_reviews:…` row, and
+  `Reviews.json` is then kept whole. Saved places
   also accept a `cid=` or, for a dropped pin, the `q=` query. Cause:
   Datalib's implementation.
 - **A place in a saved list may be shown only roughly where it is, and
@@ -199,8 +248,9 @@ is also the way to notice what Google has deleted since the last one.
 
 One rendered document per Google Chat space or DM, per Google Voice
 conversation, per Maps review, per Saved list, per My Maps map and per
-Play Books book, and one each for all of Gemini, all of YouTube watch
-history, all of YouTube subscriptions, all starred places and all Maps
+Play Books book, per Keep note, per task list, per notebook, per
+product of My Activity and per Google Play list, and one each for all
+Meet calls, all of Gemini, all of YouTube watch history, all of YouTube subscriptions, all starred places and all Maps
 photos. A review, a list's place, a starred place, a photo and a My
 Maps pin carry where they are, so `near:` and the places map find them.
 A review's date is when it was made. Grid `kind` values, document first:
@@ -218,10 +268,21 @@ A review's date is when it was made. Grid `kind` values, document first:
 | `Google Maps Photos` | `Google Maps Photo` |
 | `My Maps Map` | `My Maps Pin`, `My Maps Line`, `My Maps Shape`, `My Maps Placemark`, plus a `Note` or `Description` |
 | `Play Books Book` | `Play Books Note`, `Play Books Highlight`, `Play Books Bookmark`, `Play Books Listening Position`, `Play Books Entry`, plus a `Note` |
+| `Google Keep Note` | |
+| `Google Task List` | `Google Task` |
+| `NotebookLM Notebook` | `NotebookLM Source`, `NotebookLM Source Search`, `NotebookLM Question`, `NotebookLM Answer` |
+| `Google Activity` (one per product) | `Google Activity Entry` |
+| `Google Play List` (installs, library, purchases) | `Google Play Item` |
+| `Google Meet History` | `Google Meet Call` |
+
+A field of a Keep note, task, notebook, app or call that its page has no
+place for is shown as a row of a small table, under the name Google gives
+it.
 
 Each document sits under its product, a node of kind `Google Product`
 named `Google Chat`, `Google Voice`, `Gemini`, `YouTube`, `Google Maps`,
-`My Maps` or `Play Books`, which `project:` finds by that name
+`My Maps`, `Play Books`, `Google Keep`, `Google Tasks`, `NotebookLM`,
+`My Activity`, `Google Play` or `Google Meet`, which `project:` finds by that name
 (`project:"Google Chat"`).
 
 It renders no time series.
@@ -274,19 +335,28 @@ CSV. Chat's `payload` is the message object from `messages.json`, the
 reviews and saved places are one GeoJSON `Feature` each; a Maps photo is
 its `.json` sidecar. Voice, YouTube, Gemini, Saved lists, My Maps and
 Play Books are read from HTML, CSV or KML into small JSON objects,
-described per table below. Attachment bytes (Chat files, Voice pictures
-and recordings, Gemini files, Maps photos, greetings) are in
-`blobs.sqlite`'s `cas_objects`, by `blake3`.
+described per table below; an entry of a Gemini, YouTube or My Activity
+page keeps the page's own HTML beside them, as `html`. Attachment bytes
+(Chat files, Voice pictures and recordings, Gemini files, Maps photos,
+greetings) are in `blobs.sqlite`'s `cas_objects`, by `blake3`, and so is
+each file of the export that the rows do not hold all of, named in
+`export_files`.
 
 Each feed writes its own tables: `google_chat` the four `chat_*`,
 `google_voice` the four `voice_*`, `gemini_apps` `gemini_activity` and
 `gemini_attachments`, `maps_photos` `maps_photos` and
 `maps_photo_files`, `my_maps` `my_maps_placemarks`, `play_books`
-`play_books_annotations`, and each other feed the table of its name.
+`play_books_annotations`; `keep`, `tasks`, `notebooklm`, `my_activity`,
+`play_store` and `google_meet` share `export_records`, and `keep` writes
+`keep_attachments` too; `other_files` writes `export_files`; and each
+other feed the table of its name.
 
 Most ids are minted by the ingest, as a uuidv5 of what the record says,
 because the export gives most records no id. A record that changes what
-it is keyed by gets a new id.
+it is keyed by gets a new id. Google writes the dates of YouTube, Gemini,
+Play Books and My Activity in the time zone the account is in on the day
+of the export, so an id is minted from the moment a date names, not from
+its text: an export made in winter keeps the ids of one made in summer.
 
 **Which id is which:**
 
@@ -337,6 +407,16 @@ SELECT occurred_at, kind,
  ORDER BY datetime(occurred_at);
 ```
 
+The files kept whole, by product, with their size:
+
+```sh
+datalib-doltlite -readonly google_takeout/ingest/entities.doltlite_db \
+  "ATTACH 'file:google_takeout/ingest/blobs.sqlite?mode=ro' AS cas;
+   SELECT f.owner_id, count(*), sum(c.size_bytes)
+     FROM export_files f JOIN cas.cas_objects c ON c.blake3 = f.blake3
+    GROUP BY f.owner_id"
+```
+
 A Chat message's attachments with their bytes' size:
 
 ```sh
@@ -352,6 +432,7 @@ The channels watched most:
 ```sql
 SELECT channel_id, json_extract(payload, '$.channelTitle') AS channel, count(*) AS watches
   FROM youtube_watch_history
+ WHERE channel_id IS NOT NULL
  GROUP BY channel_id
  ORDER BY watches DESC
  LIMIT 10;
@@ -360,7 +441,9 @@ SELECT channel_id, json_extract(payload, '$.channelTitle') AS channel, count(*) 
 `ingested_files` keeps one scope per feed (`google_takeout/<feed>`) of
 the files that feed last read, and `google_takeout/archives`, the
 `.zip`/`.tgz` parts each feed last finished reading, keyed
-`<feed>/<part>`. This source writes no `sync_scope_state` rows.
+`<feed>/<part>`. The files whose every value is in a row are the scope
+`google_takeout/held_in_rows`; every other file of the export is in
+`export_files`. This source writes no `sync_scope_state` rows.
 
 ### Is the copy complete?
 
@@ -383,11 +466,13 @@ ended. Check three things.
    |---|---|
    | `phase:<feed>` | that whole feed failed this run (an error, or a file in a layout the reader does not know); nothing of it was stored, deleted or marked read |
    | `listing:files` | the export could not be walked in full (a link, an entry that would not list); nothing was deleted this run |
+   | `listing:export` | nothing: the export is not in its folder any more, and what was read from it is kept |
    | `listing:removed_records` | Voice files were removed or rewritten but one would not read; no Voice record was deleted |
    | `files:<path>` | a file of the export would not open |
    | `skipped:<feed>:<hash>` | an entry read and not stored, or a file that would not read or parse; `sample` says which |
-   | `skipped:unread_files:<hash>` | a kind of file no feed of this source reads |
-   | `chat_attachments:…`, `gemini_attachments:…` | an attachment the export does not hold (`not_found`; for Chat, also one whose name matches several numbered files, `x.jpg` and `x(1).jpg`, with nothing saying which is its) or that would not read |
+   | `skipped:other_files:<hash>` | a file to be kept whole that would not open, or is too large to store |
+   | `skipped:unread_files:<hash>` | a kind of file the copy does not hold and no other source reads |
+   | `chat_attachments:…`, `gemini_attachments:…`, `keep_attachments:…` | an attachment the export does not hold (`not_found`; for Chat, also one whose name matches several numbered files, `x.jpg` and `x(1).jpg`, with nothing saying which is its) or that would not read |
    | `maps_photos:<file>` | a Maps photo whose media is missing or would not read |
 
 2. **Attachments with no bytes**, the one thing a later sync can still
@@ -396,6 +481,7 @@ ended. Check three things.
    ```sql
    SELECT 'chat' AS feed, count(*) FROM chat_attachments WHERE blake3 IS NULL
    UNION ALL SELECT 'gemini', count(*) FROM gemini_attachments WHERE blake3 IS NULL
+   UNION ALL SELECT 'keep', count(*) FROM keep_attachments WHERE blake3 IS NULL
    UNION ALL SELECT 'maps_photos', count(*) FROM maps_photos p
               WHERE NOT EXISTS (SELECT 1 FROM maps_photo_files f
                                  WHERE f.owner_id = p.id AND f.blake3 IS NOT NULL);
@@ -462,6 +548,31 @@ whether or not it is held.
 | `name` | `<message id>/<export_name>`, the file's name as `attached_files[].export_name` gives it under the message that names it, since two groups' files can share a name |
 | `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold the file, its name matches several numbered files, or it would not read |
 
+### `export_files`
+
+One file of the export kept as it is, because no rows hold all of it.
+
+| column | what it holds |
+|---|---|
+| `id` | `<owner_id>#<name>` |
+| `owner_id` | the product folder it is in (`Calendar`, `Keep`); under `Maps`, `My Activity` and `YouTube and YouTube Music`, the folder inside that too. While that folder is in the export, a file gone from it is deleted here |
+| `name` | its path under `Takeout/` |
+| `blake3` | the key of its bytes in `blobs.sqlite` |
+
+### `export_records`
+
+One record of a product whose files each hold the whole of their
+records: a Keep note, a task list, an entry of My Activity, a piece of a
+notebook, an app or a purchase, a Meet call.
+
+| column | what it holds |
+|---|---|
+| `id` | a uuid minted from the feed and what tells the record from the others: when a Keep note or a notebook was made (to the millisecond), a task list's id, an activity's product, time and words, a Google Play entry's date (and its title, where two share a date), a Meet call's ids; a notebook's source is keyed by its file |
+| `payload` | the record as Google wrote it, where the export is JSON; a Meet call by its CSV header; an activity's `product`, `lines` and `caption` (each line a list of `text` and `href`) `whenStr` (the date as written) and `html` (the entry's own HTML); a chat's `turns`, oldest first, each `speaker` (`USER`, `MODEL`) and `html` |
+| `feed` | `keep`, `tasks`, `my_activity`, `notebooklm`, `play_store` or `google_meet` |
+| `file` | the file it is from, by its path under `Takeout/` |
+| `occurred_at` | when it was made or happened, with its offset; NULL for a chat |
+
 ### `gemini_activity`
 
 One entry of Gemini Apps activity (`My Activity/Gemini Apps/MyActivity.html`): a prompt and Gemini's response.
@@ -469,7 +580,7 @@ One entry of Gemini Apps activity (`My Activity/Gemini Apps/MyActivity.html`): a
 | column | what it holds |
 |---|---|
 | `id` | a uuid minted from the prompt and its date line |
-| `payload` | `promptText`, `responseHtml` (the response as the page's HTML), `attachedFiles` (each `file`, the name in the export, and `name`, as uploaded), `generatedImages`, `whenStr` (the date as written) |
+| `payload` | `promptText`, `responseHtml` (the response as the page's HTML), `attachedFiles` (each `file`, the name in the export, and `name`, as uploaded), `generatedImages`, `whenStr` (the date as written), `html` (the entry's own HTML) |
 | `occurred_at` | the date as an RFC 3339 time with its offset |
 
 ### `gemini_attachments`
@@ -482,6 +593,17 @@ One file a Gemini entry names: an attached file, a generated image, or a preview
 | `owner_id` | the entry, `gemini_activity.id` |
 | `name` | `<activity id>/<filename>`, the file's name in `My Activity/Gemini Apps/` under the entry that names it, since a later export can give the name to another file |
 | `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold it or it would not read |
+
+### `keep_attachments`
+
+A picture or recording on a Keep note.
+
+| column | what it holds |
+|---|---|
+| `id` | `<note>#<file>` |
+| `owner_id` | the note, `export_records.id` |
+| `name` | the file's name as the note gives it |
+| `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold it |
 
 ### `maps_photos`
 
@@ -551,7 +673,7 @@ One highlight, note, bookmark or listening position, from `Google Play Books/<bo
 
 | column | what it holds |
 |---|---|
-| `id` | a uuid minted from the file, the entry's section, kind, quoted text, note, position and date, and how many identical ones came before it |
+| `id` | a uuid minted from the file, the entry's section, kind, quoted text, note, position and the moment its date names, and how many identical ones came before it |
 | `payload` | `book` (title, author, narrator, links), `section` (`My notes`, `My bookmarks`, `Listening History`), `kind`, `fields` (the entry's parts by class name, `book-text`, `annotation-text`, `document-position-text`, `last-modified-date`, …), `position` |
 | `file` | the book page's path under `Takeout/` |
 | `occurred_at` | `last-modified-date` as an RFC 3339 time, read in the zone the page names; NULL when it did not read |
@@ -611,12 +733,13 @@ One channel the account subscribes to, from `subscriptions.csv`.
 
 ### `youtube_watch_history`
 
-One video watched, from `watch-history.html`.
+One entry of `watch-history.html`: a video watched, or an entry that names
+no video (one since removed, a community post, an ad).
 
 | column | what it holds |
 |---|---|
-| `id` | a uuid minted from the video id and the time |
-| `payload` | `videoUrl`, `videoId`, `videoTitle`, `channelUrl`, `channelId`, `channelTitle`, `whenStr` (the date as written) |
+| `id` | a uuid minted from the video id and the moment it was watched; from its words and that moment where it names no video |
+| `payload` | `videoUrl`, `videoId`, `videoTitle`, `channelUrl`, `channelId`, `channelTitle`, `whenStr` (the date as written), `html` (the entry's own HTML); an entry that names no video has `lines` (each a list of `text` and `href`) in place of the first six |
 | `occurred_at` | the date as an RFC 3339 time with its offset; NULL where its zone did not read |
-| `video_id` | the video's id |
+| `video_id` | the video's id; NULL when the entry names no video |
 | `channel_id` | the channel's id; NULL when the entry names no channel |

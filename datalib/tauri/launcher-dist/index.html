@@ -417,6 +417,16 @@
       .where.bad .what {
         color: var(--warn-fg);
       }
+      .pop .both-note {
+        margin: 0;
+        padding: 6px 8px;
+        border: 1px solid var(--warn-border);
+        border-radius: 6px;
+        background: var(--warn-soft);
+        color: var(--warn-fg);
+        font-size: 12px;
+        line-height: 1.5;
+      }
       .pop .primary {
         height: 32px;
         font-size: 13px;
@@ -510,6 +520,14 @@
                 recovery key to keep.
               </span>
             </label>
+            <p class="both-note" id="both-note" hidden>
+              With both, macOS can't tell that the encrypted disk belongs to Datalib, so
+              macOS asks to let Datalib "access data from other apps" each time Datalib
+              starts. If you don't allow it, the library won't open until you quit and reopen
+              Datalib. If you allow it, Datalib and what it runs can read other apps' data too,
+              not only this library's.
+              <a href="https://github.com/imbue-ai/datalib/issues/2631">More</a>
+            </p>
             <button class="btn primary" id="create">Create and open</button>
           </div>
         </div>
@@ -814,6 +832,11 @@
       $("new").addEventListener("click", () => setPopover($("pop").hidden));
       $("name").addEventListener("input", () => void resolveField());
       $("protect").addEventListener("change", () => void resolveField());
+      const showBothNote = () => {
+        $("both-note").hidden = !($("protect").checked && $("encrypt").checked);
+      };
+      $("protect").addEventListener("change", showBothNote);
+      $("encrypt").addEventListener("change", showBothNote);
       $("name").addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !$("create").disabled) $("create").click();
         if (e.key === "Escape") setPopover(false);

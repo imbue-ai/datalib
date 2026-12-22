@@ -1488,7 +1488,7 @@ whole_threads = true  # also keep the rest of the thread of a message the labels
 # Everything but `path` names the account row the mailbox is filed under.
 [steps.params.mbox]
 path = "~/Downloads/email-export/All mail Including Spam and Trash.mbox"  # the file, a folder holding one, or a Takeout's .zip or folder of parts
-account_id = "picard_gmail"           # the account's id; default made from the file's name
+account_id = "picard_gmail"           # the account's id; default made from the file's name at the first sync
 display_name = "Picard's Gmail"       # the account's name; default its account_id
 email_address = "picard@example.com"  # the account's address; unset by default
 is_personal = true                    # a personal (not work) account; default true
@@ -1950,6 +1950,13 @@ my_maps = true                     # My Maps maps: pins, lines, shapes and their
 play_books = true                  # Play Books highlights, notes, bookmarks, listening positions
 youtube_watch_history = true       # every video you watched
 youtube_subscriptions = true       # the channels you subscribe to
+keep = true                        # Keep notes and lists, with the pictures on them
+tasks = true                       # Google Tasks lists
+my_activity = true                 # My Activity pages: searches, files opened (Gemini has its own feed)
+notebooklm = true                  # NotebookLM chats, and what each notebook's sources are
+play_store = true                  # what you installed, acquired and bought on Google Play
+google_meet = true                 # the Meet calls you were on
+other_files = true                 # every other file, kept whole, so the export can be deleted
 
 [[steps]]
 id = "google_takeout/render_markdown"
@@ -2163,7 +2170,7 @@ reads = "pinned"
 
 # --- linkedin by `export` -----------------------------------------------
 
-# LinkedIn's "Get a copy of your data" export, unzipped, with every option
+# LinkedIn's "Download your data" export, unzipped, with every option
 # set, and searchable. Render emits the message threads, your posts and
 # comments, your skills, and your connections as contacts. Unzip each
 # newer export over the folder.

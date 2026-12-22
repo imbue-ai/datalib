@@ -13,9 +13,12 @@ rust_library(
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/etl/contact-common:datalib_etl_contact_common",
+        "//datalib/backend/etl/doc-common:datalib_etl_doc_common",
+        "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/providers/facebook:datalib_etl_facebook",
         "//datalib/backend/etl/providers/facebook_config:datalib_etl_facebook_config",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -23,10 +26,12 @@ rust_library(
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:similar",
+        "@datalib_crates//:sqlx",
         "@datalib_crates//:tokio",
     ],
 )
@@ -37,7 +42,6 @@ rust_test(
     crate = ":datalib_etl_facebook_render",
     edition = "2021",
     deps = [
-        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:tempfile",
     ],
 )

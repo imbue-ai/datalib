@@ -2,7 +2,8 @@
 
 The raw store is [`../google_takeout/INGEST.md`](../google_takeout/INGEST.md)'s.
 Every feed is drawn through chat-common, except Maps' reviews and
-places, which are doc-common documents. The kinds are in `src/kinds.rs`;
+places and what `export_records` holds, which are doc-common documents
+(`src/documents.rs`). The kinds are in `src/kinds.rs`;
 each document sits in a place of kind `Google Product`, one per product
 folder of the export (`render::product_node`).
 
@@ -10,13 +11,16 @@ folder of the export (`render::product_node`).
 |---|---|
 | Google Chat | one per space, titled by its `group_info.json` name; a direct message by its members (`src/chat.rs`) |
 | Google Voice | one per conversation; bills and greetings are not rendered |
-| Gemini, YouTube history | one activity feed each, oldest first (`src/feeds.rs`) |
+| Gemini, YouTube history | one activity feed each, oldest first (`src/feeds.rs`); a YouTube entry that names no video shows its lines |
 | YouTube subscriptions | one; they have no dates |
 | Maps reviews | one each, at the place and the time it was made (`src/maps.rs`) |
 | Maps starred places | one list, a node per place (`src/maps.rs`) |
 | a Maps Saved list | one each, a node per place (`src/maps.rs`) |
 | Maps photos | one feed (`src/maps_photos.rs`) |
 | a My Maps map, a Play Books book | one each (`src/pages.rs`) |
+| a Keep note, a task list, a notebook | one each (`src/exports.rs`) |
+| My Activity, Google Play | one per product, one per list, newest first (`src/exports.rs`) |
+| Google Meet | one, newest call first (`src/exports.rs`) |
 
 - **A Chat message** draws its text, whose thread it answers, the
   message it quotes, the links, Drive files, videos and Meet links its
@@ -30,6 +34,16 @@ folder of the export (`render::product_node`).
   response by Gemini, its HTML turned to markdown. The files the prompt
   attached are the prompt's attachments; the images Gemini generated are
   the response's.
+- **A record of `export_records`** draws what reads as words (a note's
+  text and checklist, a task's notes, an activity's sentence with its
+  links, a chat's turns), then every other field as a two-column table,
+  its name in words (`firstInstallationTime` as `First installation
+  time`). So a field Google adds shows with no change here, and none is
+  a warning. Left out are the `…Html` copies of a Keep note's text, the
+  ids nothing can be looked up by, and My Activity's product and "Why is
+  this here?", which say the same on every entry.
+- **A NotebookLM turn** is a question by the account or an answer by
+  NotebookLM. Its id is its place from the oldest, since it has none.
 - **A Maps review** draws the questions Maps asked after it, with the
   answers. A review's or saved place's `Comment` is the sentence Google
   writes where it has no location for the place, and is a note, not text.

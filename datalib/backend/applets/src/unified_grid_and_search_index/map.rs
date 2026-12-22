@@ -119,7 +119,7 @@ async fn matching(s: &Index, q: &str, errors: &mut Vec<String>) -> HashSet<Strin
         errors.push(why);
         return HashSet::new();
     }
-    let (parsed, q) = match super::with_people(&s.root, q, parsed).await {
+    let (parsed, q) = match super::with_people(s, q, parsed).await {
         Ok(read) => read,
         Err(why) => {
             errors.push(why);

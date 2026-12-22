@@ -2410,8 +2410,20 @@ export const CATALOG: CatalogEntry[] = [
   {
     type: "google_takeout",
     label: "Google Takeout",
-    blurb: "Google Chat, Voice, Gemini, Maps and YouTube from an export.",
-    keywords: ["google", "takeout", "chat", "voice", "youtube", "maps", "gemini"],
+    blurb: "Google Chat, Voice, Gemini, Keep, Maps and YouTube from an export.",
+    keywords: [
+      "google",
+      "takeout",
+      "chat",
+      "voice",
+      "youtube",
+      "maps",
+      "gemini",
+      "keep",
+      "tasks",
+      "notebooklm",
+      "meet",
+    ],
     kind: "export",
     icon: "google_takeout",
     defaultName: "google-takeout",
@@ -2436,12 +2448,20 @@ export const CATALOG: CatalogEntry[] = [
           "export.maps_saved_places",
           "export.maps_photos",
           "export.gemini_apps",
+          "export.my_activity",
+          "export.play_store",
+          "export.google_meet",
         ],
+      },
+      {
+        heading: "Notes and tasks",
+        fields: ["export.keep", "export.tasks", "export.notebooklm"],
       },
       {
         heading: "Lists, maps and books",
         fields: ["export.maps_saved_lists", "export.my_maps", "export.play_books"],
       },
+      { heading: "Everything else", fields: ["export.other_files"] },
     ],
     fields: [
       {
@@ -2535,6 +2555,58 @@ export const CATALOG: CatalogEntry[] = [
         default: true,
         help: "What you highlighted, noted and bookmarked, a page per book.",
       },
+      {
+        kind: "bool",
+        target: "export.keep",
+        label: "Keep notes",
+        default: true,
+        help: "Your notes and checklists, with the pictures and recordings on them.",
+      },
+      {
+        kind: "bool",
+        target: "export.tasks",
+        label: "Google Tasks",
+        default: true,
+        help: "Your task lists, with what is done and when it is due.",
+      },
+      {
+        kind: "bool",
+        target: "export.my_activity",
+        label: "My Activity",
+        default: true,
+        help: "What Google logged you doing: searches, videos, files opened. A page per product.",
+      },
+      {
+        kind: "bool",
+        target: "export.notebooklm",
+        label: "NotebookLM",
+        default: true,
+        help: "Your chats with each notebook, and which sources it has.",
+      },
+      {
+        kind: "bool",
+        target: "export.play_store",
+        label: "Google Play",
+        default: true,
+        help: "The apps you installed, the ones in your library, and what you bought.",
+      },
+      {
+        kind: "bool",
+        target: "export.google_meet",
+        label: "Google Meet",
+        default: true,
+        help: "The calls you were on, with when and how long.",
+      },
+      {
+        kind: "bool",
+        target: "export.other_files",
+        label: "Keep every other file",
+        default: true,
+        help:
+          "Copies the rest of the export as it is (Calendar, Contacts, Chrome, Timeline and so " +
+          "on), so you can delete the download. Not Drive, Mail, Google Photos or videos you " +
+          "uploaded to YouTube: keep those yourself.",
+      },
     ],
   },
   {
@@ -2583,7 +2655,7 @@ export const CATALOG: CatalogEntry[] = [
         target: "export.path",
         label: "Export folder",
         help:
-          'The unzipped "Get a copy of your data" export: the folder of CSV files, ~/Downloads/LinkedInDataExport say. Every CSV in' +
+          'The unzipped "Download your data" export: the folder of CSV files, ~/Downloads/LinkedInDataExport say. Every CSV in' +
           " it is read.",
       },
     ],

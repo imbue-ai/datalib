@@ -10,6 +10,7 @@ use std::process::Command;
 
 use datalib_store_diff::content::{content_drift, rows_moved, table_drift, Drift, RowsOf, StoreAt};
 use datalib_store_diff::{grid_index, plain};
+use serde_json::Value;
 
 /// The tables a rung renamed: each side's name, and an expression over
 /// its columns that reads the same for a row before and after.
@@ -309,6 +310,10 @@ fn compare(upgraded: &Path, fresh: &Path, rel: &str, carried: &BTreeSet<String>)
         };
         return plain::differences(rel, &view(upgraded), &view(fresh));
     }
+    if rel.ends_with("/blobs.sqlite") {
+        let view = |root: &Path| block_on(plain::view(&root.join(rel)));
+        return blobs_missing(rel, &view(upgraded), &view(fresh));
+    }
     if rel.ends_with(".sqlite") {
         let view = |root: &Path| block_on(plain::view(&root.join(rel)));
         return plain::differences(rel, &view(upgraded), &view(fresh));
@@ -325,6 +330,20 @@ fn compare(upgraded: &Path, fresh: &Path, rel: &str, carried: &BTreeSet<String>)
         found.extend(problems.map(|d| d.to_string()));
     }
     found
+}
+
+/// The blobs the fresh library holds and the upgraded one does not. It may
+/// hold more: the bytes of a file since replaced stay, because the store's
+/// history still names them.
+fn blobs_missing(rel: &str, upgraded: &Value, fresh: &Value) -> Vec<String> {
+    let held = |v: &Value| -> BTreeSet<String> {
+        let blobs = v["cas_objects"].as_array().expect("a blob store's blobs");
+        blobs.iter().map(ToString::to_string).collect()
+    };
+    held(fresh)
+        .difference(&held(upgraded))
+        .map(|blob| format!("{rel}: the upgraded library lacks {blob}"))
+        .collect()
 }
 
 /// Each sample the BUILD names, as `<what it is>=<runfiles path>`.
@@ -355,6 +374,14 @@ fn a_zip_entry_time_is_read_as_utc() {
     };
     assert_eq!(at(1980, 1, 1, 0, 0, 0), 315_532_800);
     assert_eq!(at(2000, 2, 29, 23, 59, 58), 951_868_798);
+}
+
+#[test]
+fn an_upgraded_blob_store_may_hold_more_and_never_less() {
+    let both = serde_json::json!({"cas_objects": [{"blake3": "a"}, {"blake3": "b"}]});
+    let one = serde_json::json!({"cas_objects": [{"blake3": "a"}]});
+    assert!(blobs_missing("x", &both, &one).is_empty());
+    assert_eq!(blobs_missing("x", &one, &both).len(), 1);
 }
 
 /// Guards an upgrade that changes what a library holds: a rung that

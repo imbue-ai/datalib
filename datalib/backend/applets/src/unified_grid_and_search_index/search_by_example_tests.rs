@@ -638,9 +638,10 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
                 "riker-thread",
             ],
         ),
-        // A column key is the whole value as stored, case and all: unlike
-        // the terms keys, never in part and never case-blind.
+        // A column key is the whole value, never in part; `kind:` matches
+        // it in any case.
         ("kind:Email", vec!["riker-email"]),
+        ("kind:email", vec!["riker-email"]),
         (r#"kind:"Email Thread""#, vec!["riker-thread"]),
         // A chat is a document: `subject:` finds it by name, its rows
         // and the thread's own.
@@ -694,19 +695,6 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         "to:troi",
         // A quoted label is whole words of it.
         r#"label:"Miss""#,
-        // Column keys: the whole value, case and all.
-        "kind:email",
-        "under:riker",
-        // `id:` is an id whole, never part of one.
-        "id:ncc1701",
-        "id:1701d000-abcd",
-        // Only a uuid is read in another spelling; any other id is exact.
-        "id:m-ncc1701-0042",
-        "id:Mncc17010042",
-        // `channel:` finds a channel's node: a chat named for one is
-        // none, nor is an address book.
-        "channel:#bridge",
-        r#"channel:"Address Book""#,
         // Troi's one role on the email is Cc.
         "with:troi kind:Email -cc:troi",
         // Nobody mentioned Picard, and a label is never a person.
@@ -714,6 +702,37 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         "label:me",
     ] {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
+    }
+
+    // An id is matched whole, never in part, and one no row has finds
+    // nothing.
+    for q in [
+        "under:riker",
+        "id:ncc1701",
+        "id:1701d000-abcd",
+        // Only a uuid is read in another spelling; any other id is exact.
+        "id:m-ncc1701-0042",
+        "id:Mncc17010042",
+    ] {
+        assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
+    }
+
+    // A value no row holds is refused, naming the values there are.
+    for q in [
+        // `channel:` finds a channel's node: a chat named for one is
+        // none, nor is an address book.
+        "channel:#bridge",
+        r#"channel:"Address Book""#,
+    ] {
+        let r = search(&s, q, None, 50, None).await;
+        assert!(r.rows.is_empty(), "{q}: {:?}", uuids(&r));
+        assert!(
+            r.refused
+                .iter()
+                .any(|why| why.starts_with(&format!("`{q}` matches nothing"))),
+            "{q}: {:?}",
+            r.refused
+        );
     }
 
     // `convo:`, `datalib_node_id:`, `datalib_document_id:`,
@@ -913,5 +932,36 @@ async fn a_number_is_found_however_it_is_written() {
         r#"to:"(701) 555-0101""#,
     ] {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
+    }
+
+    // An id is matched whole, never in part, and one no row has finds
+    // nothing.
+    for q in [
+        "under:riker",
+        "id:ncc1701",
+        "id:1701d000-abcd",
+        // Only a uuid is read in another spelling; any other id is exact.
+        "id:m-ncc1701-0042",
+        "id:Mncc17010042",
+    ] {
+        assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
+    }
+
+    // A value no row holds is refused, naming the values there are.
+    for q in [
+        // `channel:` finds a channel's node: a chat named for one is
+        // none, nor is an address book.
+        "channel:#bridge",
+        r#"channel:"Address Book""#,
+    ] {
+        let r = search(&s, q, None, 50, None).await;
+        assert!(r.rows.is_empty(), "{q}: {:?}", uuids(&r));
+        assert!(
+            r.refused
+                .iter()
+                .any(|why| why.starts_with(&format!("`{q}` matches nothing"))),
+            "{q}: {:?}",
+            r.refused
+        );
     }
 }

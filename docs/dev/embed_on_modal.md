@@ -228,6 +228,13 @@ the SDK where it does is in its comments.
   sign-in is `~/.modal.toml`. Naming the token's variables in
   `DATALIB_CHILD_ENV` would get them to the step, and to every other
   child of the sync too: custom and package steps, applets and latchkey.
+- **The driver asks for image builder version 2025.06**
+  (`MODAL_IMAGE_BUILDER_VERSION` on its process, pinned as
+  `node_runtime::MODAL_IMAGE_BUILDER_VERSION` beside the SDK's version),
+  over the profile's `image_builder_version` and the workspace's
+  default. The SDK refuses an older workspace's 2023.12 when it looks up
+  the image, before any Sandbox starts, so a run left to that default
+  fails on every slice.
 - **`DATALIB_MODAL_IMAGE`, `DATALIB_MODAL_GPU` and
   `DATALIB_MODAL_SANDBOXES`** change the image, the GPU and how many
   Sandboxes run at once, for measuring; the last wins over the
@@ -258,13 +265,17 @@ What an `embed_images` step does on Modal that an `embed` does not
   `-cuda` image holds the image projector beside the model.
 - **A picture that does not decode is never sent.** It is filed with why
   before anything starts on Modal.
-- **It reads every picture before it decides.** The cache knows how long
-  a chunk is but not which pictures are owed: an icon is never filed, so
-  every run lists it again, and a picture may be held already under
-  another message. So where enough are listed to reach the threshold,
-  the step reads them all once, files what needs no model, and counts the
-  rest. It reads each again to send it, since the pictures a run owes may
-  be more than memory holds.
+- **It reads pictures until it has enough to decide, and reads each one
+  once.** The cache knows how long a chunk is but not which pictures are
+  owed: an icon is never filed, so every run lists it again, and a
+  picture may be held already under another message. So where enough are
+  listed to reach the threshold, the step reads them in order, files what
+  needs no model, and holds the rest, each as the line a Sandbox is sent,
+  in a temporary file deleted when the run ends: a photo's line is about
+  a megabyte. Once it holds as many as the threshold it starts the
+  driver, sends what it holds, and sends each picture after as it reads
+  it. If the listing runs out first, it embeds what it holds here, from
+  those same lines.
 - **A slice holds at most 80 MB**, at least thirty pictures, and one to
   five minutes of expected work at a second each
   (`modal::Slicing::PICTURES`). The driver holds every slice it has out in
@@ -280,8 +291,8 @@ run's speed: 10 Mbit/s sends about one photo a second, slower than an
 M-series Mac's Metal embeds them, and 100 Mbit/s about ten. The run's
 estimate of its cost counts the time a Sandbox waits for its slice. The
 decoding is not what holds a run up: a 12-megapixel JPEG takes such a Mac
-70 ms to decode and scale and 4 ms to encode, the first of them twice,
-since a picture is read once to be counted and again to be sent.
+70 ms to decode and scale and 4 ms to encode, and 4 pictures are decoded
+at once.
 
 ### What a run reports it spent
 

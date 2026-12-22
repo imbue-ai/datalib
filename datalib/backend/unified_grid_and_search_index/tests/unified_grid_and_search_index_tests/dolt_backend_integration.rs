@@ -14,6 +14,7 @@ use datalib_unified_grid_and_search_index::db::{
 use datalib_unified_grid_and_search_index::dolt_repo::{groups_sql, listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
+use datalib_unified_grid_and_search_index::keys::{self, Configured, Key, Reads, Values};
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery};
 use datalib_unified_grid_and_search_index::repo::{DocumentStore, IndexRepo};
@@ -453,16 +454,33 @@ async fn a_key_suggests_its_values_most_rows_first() {
     .await;
     commit(&writer, "rows").await;
     let repo = DoltRepo::open(root.clone()).await.unwrap();
+    // A key on the author column, which the grid's search reads through
+    // `from:` instead, so its values are the column's alone.
+    static AUTHOR: datalib_query::table::SearchKey<DatalibNodeColumn> =
+        datalib_query::table::SearchKey {
+            key: "author",
+            aliases: &[],
+            column: DatalibNodeColumn::Author,
+            vocabulary: None,
+            case: datalib_query::table::Case::Folded,
+        };
+    let author = Key {
+        key: "author",
+        aliases: &[],
+        reads: Reads::Column(&AUTHOR),
+        case: datalib_query::table::Case::Folded,
+        closed: None,
+    };
     let values = |q: &'static str, typed: &'static str| {
-        let repo = &repo;
+        let (repo, author) = (&repo, &author);
         async move {
-            repo.value_counts(&parse_query(q), DatalibNodeColumn::Author, typed)
+            repo.key_values(&parse_query(q), author, typed, &Configured::default())
                 .await
                 .unwrap()
         }
     };
-    let pairs = |v: &[(&str, u64)]| -> Vec<(String, u64)> {
-        v.iter().map(|(s, n)| (s.to_string(), *n)).collect()
+    let pairs = |v: &[(&str, u64)]| -> Vec<(String, Option<u64>)> {
+        v.iter().map(|(s, n)| (s.to_string(), Some(*n))).collect()
     };
 
     assert_eq!(
@@ -777,7 +795,7 @@ async fn every_filter_key_is_served_by_an_index() {
     let key_queries: Vec<(String, bool)> = DatalibNode::KEYS
         .iter()
         .filter(|k| !FEW.contains(&k.key))
-        .map(|k| (format!("{}:x", k.key), SCANS.contains(&k.key)))
+        .map(|k| (format!("{}:{}", k.key, x(k.key)), SCANS.contains(&k.key)))
         .collect();
     let queries = key_queries
         .iter()
@@ -787,7 +805,10 @@ async fn every_filter_key_is_served_by_an_index() {
     let mut unserved: Vec<String> = Vec::new();
     let mut used: std::collections::BTreeSet<String> = Default::default();
     for key in FEW {
-        for q in [format!("{key}:x"), format!("{key}:x is:document")] {
+        for q in [
+            format!("{key}:{}", x(key)),
+            format!("{key}:{} is:document", x(key)),
+        ] {
             let plan = plan_of(&writer, &q).await;
             if plan.iter().any(|d| d.starts_with("SCAN datalib_nodes")) {
                 unserved.push(format!("{q:?} (reads every row): {plan:?}"));
@@ -852,8 +873,10 @@ async fn every_filter_key_is_served_by_an_index() {
     // priced above a walk of every row by date, and took 38 s.
     let cell = "86283082fffffff";
     for q in [
-        format!("place:{cell}"),
-        format!("near:{cell}"),
+        format!("h3:{cell}"),
+        format!("near:{cell},2km"),
+        "near:37.8,-122.4,800m".to_string(),
+        "near:10,0,5000km after:1900".to_string(),
         "bbox:-122.6,37.7,-122.3,37.9".to_string(),
         "bbox:120,-50,-120,70".to_string(),
         "bbox:120,-50,-120,70 after:1900".to_string(),
@@ -1035,7 +1058,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             if key.column == DatalibNodeColumn::SourceId || SCANS.contains(&key.key) {
                 continue;
             }
-            let alone = plan_of(&writer, &format!("{}:x", key.key)).await;
+            let alone = plan_of(&writer, &format!("{}:{}", key.key, x(key.key))).await;
             let index = searched_index(&alone).expect("served alone").to_string();
             let covered = !NAMES_ONE_THING.contains(&key.key);
             let held = |column| Within {
@@ -1046,9 +1069,12 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                 // The source and the key as typed, and as the groups of a
                 // grouped grid that have been opened.
                 for (q, within) in [
-                    (format!("source:x {}:x{beside}", key.key), vec![]),
                     (
-                        format!("{}:x{beside}", key.key),
+                        format!("source:x {}:{}{beside}", key.key, x(key.key)),
+                        vec![],
+                    ),
+                    (
+                        format!("{}:{}{beside}", key.key, x(key.key)),
                         vec![held(DatalibNodeColumn::SourceId)],
                     ),
                     (format!("source:x{beside}"), vec![held(key.column)]),
@@ -1144,6 +1170,14 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             wrong.len(),
             wrong.join("\n")
         );
+    }
+}
+
+/// A value `key` takes: its first word where its words are closed.
+fn x(key: &str) -> &'static str {
+    match keys::grid().find(key).map(|k| k.values()) {
+        Some(Values::Words(words)) => words[0],
+        _ => "x",
     }
 }
 
@@ -1360,11 +1394,11 @@ async fn groups_of_a_date_range_read_no_row_of_the_table() {
     }
 }
 
-/// `place:<cell>` finds the rows located in a cell by H3's parent links;
-/// `near:<cell>` also finds one that lies in the cell on the map but
-/// descends from a neighbour (datalib/backend/h3/README.md § "Inside a
-/// cell"); `-place:<cell>` keeps everything else, rows with no location
-/// included.
+/// `h3:<cell>` finds the rows located in a cell by H3's parent links, so
+/// not one that lies in the cell on the map but descends from a neighbour
+/// (datalib/backend/h3/README.md § "Inside a cell"); `-h3:<cell>` keeps
+/// everything else, rows with no location included. `near:` finds what is
+/// within its radius of a point or of a cell's centre.
 #[tokio::test]
 async fn a_cell_finds_the_rows_located_in_it() {
     use datalib_h3::{ancestor, locate, Resolution};
@@ -1377,7 +1411,7 @@ async fn a_cell_finds_the_rows_located_in_it() {
     let (lat, lng) = (37.8199, -122.4783);
     let cell = ancestor(locate(lat, lng).unwrap(), town).unwrap();
     // A point in `cell` on the map whose finest cell descends from a
-    // neighbour: the edge case `near:` is for.
+    // neighbour: the edge case `h3:` leaves out.
     let edge = (0..400)
         .flat_map(|i| {
             (0..400).map(move |j| (lat - 0.2 + i as f64 * 0.001, lng - 0.2 + j as f64 * 0.001))
@@ -1424,14 +1458,29 @@ async fn a_cell_finds_the_rows_located_in_it() {
             uuids
         }
     };
-    assert_eq!(found(format!("place:{cell}")).await, ["bridge"]);
-    assert_eq!(found(format!("near:{cell}")).await, ["bridge", "edge"]);
+    assert_eq!(found(format!("h3:{cell}")).await, ["bridge"]);
     assert_eq!(
-        found(format!("-place:{cell}")).await,
+        found(format!("-h3:{cell}")).await,
         ["edge", "nowhere", "risa"]
     );
     let region = ancestor(cell, Resolution::Two).unwrap();
-    assert_eq!(found(format!("place:{region}")).await, ["bridge", "edge"]);
+    assert_eq!(found(format!("h3:{region}")).await, ["bridge", "edge"]);
+
+    // A circle is lat,lng,radius or cell,radius.
+    let bridge = h3o::LatLng::new(lat, lng).unwrap();
+    let to_edge = bridge.distance_km(h3o::LatLng::new(edge.0, edge.1).unwrap());
+    let reach = |km: f64| format!("{lat},{lng},{km}km");
+    assert_eq!(
+        found(format!("near:{}", reach(to_edge + 0.05))).await,
+        ["bridge", "edge"]
+    );
+    assert_eq!(found(format!("near:{lat},{lng},10m")).await, ["bridge"]);
+    assert_eq!(found("near:-33.86,151.21,1km".into()).await, ["risa"]);
+    assert_eq!(found(format!("near:{cell},30km")).await, ["bridge", "edge"]);
+    assert_eq!(
+        found(format!("-near:{}", reach(to_edge + 0.05))).await,
+        ["nowhere", "risa"]
+    );
 
     // A box is west,south,east,north, and holds what lies inside it.
     let bay = format!(
@@ -1498,7 +1547,7 @@ async fn a_cell_finds_the_rows_located_in_it() {
 
     let counts = repo
         .cell_counts(
-            &parse_query(&format!("place:{cell}")),
+            &parse_query(&format!("h3:{cell}")),
             Resolution::Two,
             None,
             None,

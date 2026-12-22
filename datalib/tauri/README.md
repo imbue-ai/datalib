@@ -387,10 +387,21 @@ The plan it follows, with what was measured and what is not yet:
   the disk image, is in the protected folder, and the volume is attached
   at `data/` there. Its latchkey store and temp files are then on the
   volume (`data/system/`), and its keychain item is still named for the
-  library's folder. **Not measured:** whether macOS makes another app
-  ask before it reads the attached volume. The volume calls itself a
-  removable disk, so macOS's "Removable Volumes" permission may apply
-  instead.
+  library's folder. **macOS makes Datalib itself ask** before its server
+  reads the attached volume (macOS 26.7.3): `sandboxd` checks App Data
+  (`kTCCServiceSystemPolicyAppData`) for the path, and the volume carries
+  none of the container's records that say it is Datalib's. The form
+  warns when both boxes are ticked (`both-note`). An Allow lets Datalib
+  and all it runs into every app's data. Neither answer outlasts the
+  app: macOS asked again at a launch 10 seconds after a Don't Allow, and
+  a run of the app that had been open for two days was refused with no
+  dialog (`EPERM`, nothing from `tccd`). So before the server starts,
+  the shell writes a file in the library's `system/tmp`
+  (`protected::reach`). That write brings up the dialog, and an `EPERM`
+  from it becomes the dialog that offers Quit and Reopen
+  (`macos_refused`) instead of the raw error. Options and what is still
+  to measure: #2631. **Not measured:** whether macOS makes another app
+  ask before it reads the attached volume.
 
 ## Behaviour worth knowing
 

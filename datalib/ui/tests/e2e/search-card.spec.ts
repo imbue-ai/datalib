@@ -63,15 +63,15 @@ test("the list and the table are two views of one query", async ({ page }) => {
   // A list draws no table.
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toHaveCount(0);
 
-  await runSearch(page, "is:document -kind:nothing");
-  await expect(listShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
+  await runSearch(page, "is:document -kind:Problem");
+  await expect(listShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:Problem");
 
   // The table is the same search in the same pane, and a step of the tab.
   await viewTab(page, "Table").click();
-  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
+  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:Problem");
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toBeVisible();
   await expect(results(page)).toHaveCount(0);
-  await expect(input(page)).toHaveAttribute("data-query", "is:document -kind:nothing");
+  await expect(input(page)).toHaveAttribute("data-query", "is:document -kind:Problem");
   await expect(viewTab(page, "Table")).toHaveAttribute("aria-selected", "true");
 
   await backButton(page).click();

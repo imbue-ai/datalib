@@ -192,6 +192,10 @@ pub enum KeyValues {
     Node,
     /// A date or a moment, `before:` and `after:`.
     Stamp,
+    /// An H3 cell at any resolution: `h3:`.
+    Cell,
+    /// A point or an H3 cell, and a radius: `near:`.
+    Circle,
     /// A box of longitude and latitude, `west,south,east,north`: `bbox:`.
     Box,
 }

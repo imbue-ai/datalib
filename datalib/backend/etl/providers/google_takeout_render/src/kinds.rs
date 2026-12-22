@@ -44,5 +44,20 @@ pub const PLAY_BOOKS_HIGHLIGHT: Kind = Kind::new("Play Books Highlight");
 pub const PLAY_BOOKS_BOOKMARK: Kind = Kind::new("Play Books Bookmark");
 pub const PLAY_BOOKS_LISTENING_POSITION: Kind = Kind::new("Play Books Listening Position");
 
+pub const GOOGLE_KEEP_NOTE: Kind = Kind::new("Google Keep Note");
+pub const GOOGLE_TASK_LIST: Kind = Kind::new("Google Task List");
+pub const GOOGLE_TASK: Kind = Kind::new("Google Task");
+pub const GOOGLE_ACTIVITY: Kind = Kind::new("Google Activity");
+pub const GOOGLE_ACTIVITY_ENTRY: Kind = Kind::new("Google Activity Entry");
+pub const NOTEBOOKLM_NOTEBOOK: Kind = Kind::new("NotebookLM Notebook");
+pub const NOTEBOOKLM_SOURCE: Kind = Kind::new("NotebookLM Source");
+pub const NOTEBOOKLM_SOURCE_SEARCH: Kind = Kind::new("NotebookLM Source Search");
+pub const NOTEBOOKLM_QUESTION: Kind = Kind::new("NotebookLM Question");
+pub const NOTEBOOKLM_ANSWER: Kind = Kind::new("NotebookLM Answer");
+pub const GOOGLE_PLAY_LIST: Kind = Kind::new("Google Play List");
+pub const GOOGLE_PLAY_ITEM: Kind = Kind::new("Google Play Item");
+pub const GOOGLE_MEET_HISTORY: Kind = Kind::new("Google Meet History");
+pub const GOOGLE_MEET_CALL: Kind = Kind::new("Google Meet Call");
+
 pub const GOOGLE_MAPS_REVIEW: Kind = Kind::new("Google Maps Review");
 pub const GOOGLE_MAPS_SAVED_PLACE: Kind = Kind::new("Google Maps Saved Place");

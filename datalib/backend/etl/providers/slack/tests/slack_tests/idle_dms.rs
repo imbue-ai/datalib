@@ -94,7 +94,9 @@ async fn sync(api: &Path, out: &Path, adjust: impl FnOnce(FetchOptions) -> Fetch
 }
 
 async fn history_scopes(out: &Path) -> BTreeSet<String> {
-    let reader = datalib_pin::open_reader(&db_path_for(out)).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(out))
+        .await
+        .unwrap();
     let scopes: Vec<String> =
         test_sql!("SELECT DISTINCT scope FROM coverage WHERE scope LIKE 'history:%'")
             .query_scalar()
@@ -182,7 +184,9 @@ async fn a_closed_dm_is_checked_again_a_day_after_its_last_walk() {
 
 /// The coverage rows of `scope`, as `(lo, hi)`.
 async fn spans(out: &Path, scope: &str) -> Vec<(String, String)> {
-    let reader = datalib_pin::open_reader(&db_path_for(out)).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(out))
+        .await
+        .unwrap();
     let rows: Vec<(String, String)> =
         test_sql!("SELECT lo, hi FROM coverage WHERE scope = ? ORDER BY lo")
             .query_as()

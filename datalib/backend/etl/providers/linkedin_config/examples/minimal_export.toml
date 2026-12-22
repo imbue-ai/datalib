@@ -1,5 +1,6 @@
-# LinkedIn's "Get a copy of your data" export, unzipped: the folder of CSVs.
-# No sign-in; request the export under Settings & Privacy → Data privacy.
+# LinkedIn's "Download your data" export, unzipped: the folder of CSVs.
+# No sign-in; request the export under your avatar → Settings & Privacy →
+# Data privacy → Download your data.
 [[groups]]
 id = "linkedin"
 name = "LinkedIn"

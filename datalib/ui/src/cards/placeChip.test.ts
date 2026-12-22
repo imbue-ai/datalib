@@ -52,11 +52,9 @@ describe("a place chip", () => {
     expect(placeMenu("", g).map((e) => e.id)).toEqual(["open", "copy-id", "search"]);
   });
 
-  /** About a kilometre each way, wider in longitude away from the equator. */
-  it("searches a box around it", () => {
-    const [w, s, e, n] = nearQuery({ lat: 60, lon: 10 }).slice(5).split(",").map(Number);
-    expect(n! - s!).toBeCloseTo(2 / 111.32, 4);
-    expect(e! - w!).toBeCloseTo((n! - s!) * 2, 3);
+  it("searches a circle around it", () => {
+    expect(nearQuery({ lat: 60, lon: -10.5 })).toBe("near:60,-10.5,1km");
+    expect(nearQuery({ lat: 60, lon: 10 }, 2.5)).toBe("near:60,10,2.5km");
   });
 
   it("draws every geo: link, and leaves one that names no place", () => {

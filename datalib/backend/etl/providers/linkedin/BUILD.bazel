@@ -7,6 +7,13 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# The same account's next export: only the files that differ, for a test
+# to lay over the first.
+filegroup(
+    name = "tng_fixture_v2",
+    srcs = glob(["tests/fixtures/linkedin_tng_v2/**/*"]),
+)
+
 rust_library(
     name = "datalib_etl_linkedin",
     srcs = glob(["src/**/*.rs"]),
@@ -22,6 +29,7 @@ rust_library(
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/providers/linkedin_config:datalib_etl_linkedin_config",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/store_meta:datalib_store_meta",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:csv",
         "@datalib_crates//:serde",
@@ -43,13 +51,18 @@ rust_test(
 # End-to-end test: writes a synthetic export tree (Notes: preamble,
 # member-id-suffixed filename, Articles HTML, two message feeds, an
 # unmanifested CSV) into a tempdir, runs extract + render, and asserts
-# the landed raw tables and rendered chats. Self-contained — the fixture
-# is built in-code, so there's nothing to stage via `data`.
+# the landed raw tables and rendered chats. The two TNG exports are for the
+# test that syncs one after the other.
 rust_test(
     name = "linkedin_e2e",
     srcs = ["tests/linkedin_e2e.rs"],
     crate_root = "tests/linkedin_e2e.rs",
+    data = [
+        ":tng_fixture",
+        ":tng_fixture_v2",
+    ],
     edition = "2021",
+    env = {"LINKEDIN_TNG_FIXTURE": "datalib/backend/etl/providers/linkedin/tests/fixtures/linkedin_tng"},
     deps = [
         ":datalib_etl_linkedin",
         "//datalib/backend/etl/providers/linkedin_render:datalib_etl_linkedin_render",

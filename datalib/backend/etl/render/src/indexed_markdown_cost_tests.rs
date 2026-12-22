@@ -3,17 +3,20 @@
 //! one of 10 does, and one put mid-chat writes one piece where the chat's
 //! pieces are keyed. Counted by `datalib_sql_work`, each statement by its
 //! name. And what it writes in place is what a store written from nothing
-//! holds.
+//! holds. The change list a pass reads of the store follows the message
+//! too.
 
+use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::{EdgeKind, EdgeRow};
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::providers::Provider;
+use datalib_schema::row_images::RowImage;
 use datalib_schema::sections::ItemForm;
 use datalib_sql_work::ByTag;
 
-use super::{IndexedMarkdownStore, Input};
+use super::{Changed, Changes, IndexedMarkdownStore, Input};
 use crate::blocks::Block;
 use crate::grid_index::RenderedDocument;
 use crate::item::Item;
@@ -290,4 +293,138 @@ fn a_chat_written_in_place_holds_what_one_written_from_nothing_does() {
     let (got, want) = (dump(dirs.0.path()), dump(dirs.1.path()));
     assert_eq!(got["sections"].as_array().unwrap().len(), 19);
     assert_eq!(got, want);
+}
+
+/// The change list from a store holding `before` to one holding `after`,
+/// and what its statements did, by name.
+fn listing(before: &RenderedDocument, after: &RenderedDocument) -> (Changes, ByTag) {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
+    store.put_document(before).unwrap();
+    let from = store.commit("before").unwrap().expect("a commit");
+    store.put_document(after).unwrap();
+    store.commit("after").unwrap().expect("a commit");
+    store.close();
+    let reader = IndexedMarkdownStore::open_for_reading(dir.path(), None)
+        .unwrap()
+        .expect("the store has commits");
+    let (changes, counted) =
+        datalib_sql_work::counted_blocking(|| reader.changes_since(Some((&from, None))).unwrap());
+    reader.close();
+    (changes, counted.expect("this test counts").statements)
+}
+
+fn since(changes: Changes) -> Changed {
+    match changes {
+        Changes::Since(changed) => changed,
+        Changes::Whole => panic!("the store was to be diffed, not read whole"),
+    }
+}
+
+/// The rows each statement answered and walked.
+fn read(by: &ByTag) -> Vec<(String, u64, u64)> {
+    by.iter()
+        .map(|(name, w)| (name.clone(), w.rows, w.rows_scanned))
+        .collect()
+}
+
+#[test]
+fn the_change_list_reads_the_same_for_a_message_appended_to_a_long_chat() {
+    let (short, short_work) = listing(&chat(10), &chat(11));
+    let (long, long_work) = listing(&chat(1_000), &chat(1_001));
+    assert!(!short_work.is_empty(), "nothing was counted");
+    assert_eq!(
+        read(&long_work),
+        read(&short_work),
+        "\n10 messages:\n{}\n1,000 messages:\n{}",
+        datalib_sql_work::budget::table(&short_work),
+        datalib_sql_work::budget::table(&long_work)
+    );
+    for (changes, n) in [(short, 10), (long, 1_000)] {
+        let changes = since(changes);
+        let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
+        assert_eq!(named, [CHAT, message_uuid(n).as_str()], "{n} messages");
+        assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
+        assert_eq!(changes.look_under(), [message_uuid(n)], "{n} messages");
+    }
+}
+
+/// A deleted message is named gone, under the chat it was in; a chat
+/// renamed is a place renamed, which changes what is said of every node
+/// under it, and an edited message is not.
+#[test]
+fn the_change_list_names_a_deleted_message_gone_and_what_to_look_under() {
+    let mut after = chat(5);
+    let gone = message_uuid(2);
+    after.rows.retain(|r| r.uuid != gone);
+    after.sections.retain(|s| s.uuid.as_ref() != Some(&gone));
+    after.edges.retain(|e| {
+        e.src_anchor_uuid.as_ref() != Some(&gone) && e.dst_anchor_uuid.as_ref() != Some(&gone)
+    });
+    let (changes, _) = listing(&chat(5), &after);
+    let changes = since(changes);
+    let deleted = &changes.nodes[&gone];
+    assert!(deleted.gone);
+    assert_eq!(deleted.documents, [CHAT.to_string()].into());
+    assert_eq!(changes.look_under(), [gone], "nothing was renamed");
+    // The edge from message 3 to message 2 went with it.
+    assert!(!changes.nodes[&message_uuid(3)].gone);
+
+    let mut renamed = chat(5);
+    renamed.rows[0].name = Some("Ten Forward, after hours".into());
+    let (changes, _) = listing(&chat(5), &renamed);
+    let changes = since(changes);
+    assert_eq!(changes.look_under(), [CHAT]);
+
+    let mut edited = chat(5);
+    edited.rows[3].name = Some("Not a place".into());
+    let (changes, _) = listing(&chat(5), &edited);
+    let changes = since(changes);
+    assert!(changes.nodes.contains_key(&message_uuid(2)));
+    assert_eq!(changes.look_under(), Vec::<String>::new());
+}
+
+/// The grid copy takes a document's images and photos with it, so one
+/// that changed alone, on a node whose row and piece did not, is a
+/// change to that node.
+#[test]
+fn the_change_list_names_a_node_whose_photo_alone_changed() {
+    let photographed = |pick| {
+        let mut md = chat(5);
+        md.photos = vec![NormalizedPhoto {
+            uuid: message_uuid(2),
+            pick,
+            ..crate::names::tests::photo()
+        }];
+        md
+    };
+    let (changes, _) = listing(&photographed(None), &photographed(Some(1)));
+    let changes = since(changes);
+    let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
+    assert_eq!(named, [message_uuid(2).as_str()]);
+    assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
+}
+
+#[test]
+fn the_change_list_names_the_message_whose_image_alone_changed() {
+    let mut pictured = chat(5);
+    pictured.images = vec![RowImage {
+        row_uuid: message_uuid(2),
+        blake3: "ab".repeat(32),
+        blob_step: "src/download".into(),
+        part_of: None,
+    }];
+    let (changes, _) = listing(&chat(5), &pictured);
+    let changes = since(changes);
+    let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
+    assert_eq!(named, [message_uuid(2).as_str()]);
+    assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
+
+    let (changes, _) = listing(&pictured, &chat(5));
+    assert_eq!(
+        since(changes).documents_touched(),
+        [CHAT.to_string()].into(),
+        "an image taken away is a change too"
+    );
 }

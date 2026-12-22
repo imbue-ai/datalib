@@ -66,7 +66,7 @@ pub fn where_within<C: Column>(q: &ParsedQuery<C>, within: &[Within<C>]) -> (Str
                 params.push(v.clone());
             }
             (Some(v), RowValue::OfKind(k)) => {
-                let (clause, bound) = kind_columns::clause(k, v, false);
+                let (clause, bound) = kind_columns::clause(k, std::slice::from_ref(v), false);
                 clauses.push(clause);
                 params.extend(bound);
             }

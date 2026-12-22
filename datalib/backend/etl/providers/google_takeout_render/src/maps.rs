@@ -6,31 +6,22 @@ use std::collections::HashMap;
 
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl_chat_common::findings::{shape_of, unread_keys};
-use datalib_etl_doc_common::{drawn, Block, Inline, Marks};
+use datalib_etl_doc_common::{Block, Inline};
 use datalib_etl_google_takeout::ingest::schema_raw::{
     MapsReviewRow, MapsSavedListRow, MapsSavedPlaceRow,
 };
 use datalib_etl_render::blocks::{self, strong, text, typed};
-use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
-use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
-use datalib_etl_render::title::Title;
-use datalib_handle::Handle;
 use datalib_id::Identity;
-use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::kinds::Kind;
-use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
-use datalib_schema::providers::Provider;
-use datalib_time::record_stamp_from_unix_millis_at;
+use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
-use crate::feeds::{self, str_at, FileRow, Row, ME};
+use crate::documents::{self, dated, linked_text, Document, Node};
+use crate::feeds::{self, str_at, FileRow, Row};
 use crate::ids;
 use crate::kinds;
 use crate::places::{Linked, Spot, NEAR_WITHIN_METRES};
-use crate::render::RENDER_VERSION;
 
 /// The folder of the export the reviews, the starred places and the lists
 /// are from, and the node their documents are under.
@@ -78,14 +69,14 @@ pub fn documents(
         let inputs = inputs.declared();
         let unit = RenderUnit { key, inputs };
         if wanted(&unit) {
-            let document = rendered(source_id, &unit.key, document);
+            let document = documents::rendered(source_id, PRODUCT, &unit.key, document);
             out.push((unit, document));
         }
     };
     for row in rows.reviews {
         add(format!("{REVIEW}{}", row.id), &|inputs| Document {
             itself: review(source_id, row, inputs),
-            places: Vec::new(),
+            parts: Vec::new(),
         });
     }
     if !rows.starred.is_empty() {
@@ -102,28 +93,6 @@ pub fn documents(
         });
     }
     out
-}
-
-/// A document as its node and, for a list, a node for each of its places.
-struct Document {
-    itself: Node,
-    places: Vec<Node>,
-}
-
-struct Node {
-    id: Identity,
-    kind: Kind,
-    name: Option<String>,
-    /// What opens it on Maps.
-    url: Option<String>,
-    spot: Option<Spot>,
-    created_at: Option<String>,
-    modified_at: Option<String>,
-    /// Where it comes among nodes that have no time of their own.
-    position: Option<usize>,
-    /// What it says under its name.
-    says: Vec<Block>,
-    problems: Vec<Problem>,
 }
 
 // ── Reviews ─────────────────────────────────────────────────────────
@@ -151,16 +120,13 @@ fn review(source_id: &str, row: &Row, inputs: &Inputs) -> Node {
     says.extend(answers(props, &mut problems).map(Block::Page));
     says.extend(comment);
     Node {
-        id,
-        kind: kinds::GOOGLE_MAPS_REVIEW,
         name: Some(place.name.unwrap_or_else(|| "Unnamed place".to_string())),
         url: place.url,
         spot: place.spot,
         created_at: reviewed,
-        modified_at: None,
-        position: None,
         says,
         problems,
+        ..Node::new(id, kinds::GOOGLE_MAPS_REVIEW)
     }
 }
 
@@ -190,7 +156,10 @@ fn starred_places(source_id: &str, rows: &[Row], inputs: &Inputs) -> Document {
             Vec::new(),
         )
     };
-    Document { itself, places }
+    Document {
+        itself,
+        parts: places,
+    }
 }
 
 fn starred_place(source_id: &str, row: &Row, inputs: &Inputs) -> Node {
@@ -203,16 +172,13 @@ fn starred_place(source_id: &str, row: &Row, inputs: &Inputs) -> Node {
     says.extend(starred.as_deref().map(starred_line));
     says.extend(comment);
     Node {
-        id,
-        kind: kinds::GOOGLE_MAPS_SAVED_PLACE,
         name: place.name,
         url: place.url,
         spot: place.spot,
         created_at: starred,
-        modified_at: None,
-        position: None,
         says,
         problems,
+        ..Node::new(id, kinds::GOOGLE_MAPS_SAVED_PLACE)
     }
 }
 
@@ -247,7 +213,10 @@ fn saved_list(
         .enumerate()
         .map(|(nth, entry)| list_entry(source_id, nth, &entry.row, known, inputs))
         .collect();
-    Document { itself, places }
+    Document {
+        itself,
+        parts: places,
+    }
 }
 
 /// Google's export says nothing of when a place was put on a list, so an
@@ -280,17 +249,15 @@ fn list_entry(source_id: &str, nth: usize, row: &Row, known: &Known<'_>, inputs:
         says.push(para(format!("Tags: {tags}")));
     }
     says.extend(same_place.iter().filter_map(|p| p.line(source_id)));
+    let id = ids::feed_item(source_id, ids::KIND_SAVED_LIST_ITEM, &row.id, None);
     Node {
-        id: ids::feed_item(source_id, ids::KIND_SAVED_LIST_ITEM, &row.id, None),
-        kind: kinds::GOOGLE_MAPS_SAVED_ITEM,
         name: place.name,
         url: place.url,
         spot: place.spot,
-        created_at: None,
-        modified_at: None,
         position: Some(nth),
         says,
         problems,
+        ..Node::new(id, kinds::GOOGLE_MAPS_SAVED_ITEM)
     }
 }
 
@@ -426,14 +393,6 @@ fn para(s: impl AsRef<str>) -> Block {
     Block::Para(vec![Inline::plain(s.as_ref())])
 }
 
-fn linked_text(s: &str, href: &str) -> Inline {
-    let marks = Marks {
-        link: Some(href.to_string()),
-        ..Marks::default()
-    };
-    Inline::Text(s.to_string(), marks)
-}
-
 /// Text as a person typed it, or nothing.
 fn words(value: Option<&str>) -> Vec<Block> {
     let said = value.map(typed).unwrap_or_default();
@@ -442,156 +401,9 @@ fn words(value: Option<&str>) -> Vec<Block> {
 
 fn list_node(id: Identity, name: String, says: Vec<Block>) -> Node {
     Node {
-        id,
-        kind: kinds::GOOGLE_MAPS_LIST,
         name: Some(name),
-        url: None,
-        spot: None,
-        created_at: None,
-        modified_at: None,
-        position: None,
         says,
-        problems: Vec::new(),
-    }
-}
-
-/// The node of `row`, whose uuid carries its date, and that date.
-fn dated(
-    source_id: &str,
-    kind: &'static str,
-    row: &Row,
-    problems: &mut Vec<Problem>,
-) -> (Identity, Option<String>) {
-    let ms = feeds::stamp_ms(row, problems);
-    let at = record_stamp_from_unix_millis_at(ms, None, ids::STAMP_PRECISION);
-    (ids::feed_item(source_id, kind, &row.id, ms), at)
-}
-
-impl Node {
-    fn node(&self, source_id: &str, under: &Lineage) -> DataNodeRow {
-        DataNodeRow::new(&self.id.uuid, source_id, self.kind)
-            .named(self.name.clone())
-            .upstream(self.id.entity_kind, self.id.natural_key.clone(), None)
-            .sort_key(self.position.map(|n| format!("{n:08}")))
-            .under(under)
-    }
-
-    /// A list's entry: its name, opening it on Maps, over what it says.
-    fn drawn_in_list(&self) -> Vec<blocks::Block> {
-        let heading = self.name.as_deref().map(|name| Block::Heading {
-            level: 2,
-            content: vec![match &self.url {
-                Some(url) => linked_text(name, url),
-                None => Inline::plain(name),
-            }],
-            id: None,
-        });
-        let all: Vec<Block> = heading
-            .into_iter()
-            .chain(self.says.iter().cloned())
-            .collect();
-        drawn(&all)
-    }
-}
-
-fn rendered(source_id: &str, key: &str, document: Document) -> RenderedDocument {
-    let Document { itself, places } = document;
-    let uuid = itself.id.uuid.clone();
-    let name = itself.name.clone().unwrap_or_default();
-    let product = crate::render::product_node(source_id, PRODUCT);
-    let node = itself.node(source_id, &Lineage::top().below(&product));
-    let inside = Lineage::top().below(&product).below(&node);
-
-    let says = drawn(&itself.says);
-    let title = Title {
-        text: &name,
-        suffix: None,
-        document_uuid: Some(&uuid),
-        source_url: itself.url.as_deref(),
-    };
-    let head: Vec<blocks::Block> = std::iter::once(title.block())
-        .chain(says.iter().cloned())
-        .collect();
-    let mut sections = vec![Section::says(Some(&uuid), head)];
-    let mut problems: Vec<ProblemRow> = Vec::new();
-    let row = |n: &Node, node: &DataNodeRow, words: String| {
-        DatalibNode::builder()
-            .node(node)
-            .provider(Provider::GoogleTakeout)
-            .source_label(PRODUCT)
-            .created_at(n.created_at.clone())
-            .modified_at(n.modified_at.clone())
-            .author(Some(ME.to_string()))
-            .author_handle(Some(Handle::me().as_str().to_string()))
-            .source_url(n.url.clone())
-            .geo(n.spot.map(|s| s.coordinates()))
-            .words(words)
-            .document_uuid(Some(uuid.clone()))
-    };
-    let mut rows: Vec<DatalibNode> = Vec::new();
-    rows.extend(
-        row(
-            &itself,
-            &node,
-            format!("{name}\n{}", blocks::row_words(&says)),
-        )
-        .is_document(true)
-        .item_count(Some(places.len().max(1) as i64))
-        .build_or_record(source_id, &uuid, &mut problems),
-    );
-    for place in places.iter() {
-        let says = place.drawn_in_list();
-        rows.extend(
-            row(
-                place,
-                &place.node(source_id, &inside),
-                blocks::row_words(&says),
-            )
-            .item_count(Some(1))
-            .build_or_record(source_id, &uuid, &mut problems),
-        );
-        sections.push(Section::in_box(
-            &place.id.uuid,
-            msg_class(Provider::GoogleTakeout, &[PAGE_PART]),
-            says,
-        ));
-    }
-    for n in std::iter::once(&itself).chain(&places) {
-        problems.extend(n.problems.iter().map(|p| {
-            ProblemRow::new(
-                source_id,
-                Stage::Parse,
-                Scope::Markdown(&uuid),
-                Some(&n.id.uuid),
-                Severity::Warning,
-                p.clone(),
-            )
-        }));
-    }
-
-    RenderedDocument {
-        heading: None,
-        text_hash_blake3: None,
-        document_uuid: uuid.clone(),
-        source_id: source_id.to_string(),
-        render_unit_key: Some(key.to_string()),
-        render_version: RENDER_VERSION,
-        rows,
-        front: Front::new()
-            .name("name", &name)
-            .plain("provider", Provider::GoogleTakeout)
-            .text("source_label", PRODUCT)
-            .plain("document_uuid", &uuid)
-            .text_if("created_at", itself.created_at.as_deref())
-            .text_if("modified_at", itself.modified_at.as_deref())
-            .text_if("source_url", itself.url.as_deref()),
-        sections,
-        edges: Vec::new(),
-        contact: None,
-        filings: Vec::new(),
-        photos: Vec::new(),
-        images: Vec::new(),
-        problems,
+        ..Node::new(id, kinds::GOOGLE_MAPS_LIST)
     }
 }
 

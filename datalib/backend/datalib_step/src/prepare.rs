@@ -2255,6 +2255,7 @@ mod tests {
                     key,
                     title: "Ten Forward".into(),
                     head: None,
+                    context: String::new(),
                     sections: Vec::new(),
                 }])
                 .await

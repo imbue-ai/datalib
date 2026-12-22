@@ -105,7 +105,7 @@ pub struct StoreAt {
 impl StoreAt {
     /// The store at `path` as its `main` stands now.
     pub async fn head(name: &str, path: &Path) -> Result<Self> {
-        let pool = datalib_pin::open_reader(path)
+        let pool = datalib_pin::open_reader_on_main(path)
             .await
             .with_context(|| format!("open {} read-only", path.display()))?;
         let commit = scratch::resolve_ref(&pool, "HEAD").await;
@@ -136,7 +136,7 @@ async fn tables(pool: &SqlitePool) -> Result<Vec<String>> {
 /// one, else a scratch store in `tmp` both are fetched into.
 async fn pool_for(before: &StoreAt, after: &StoreAt, tmp: &Path) -> Result<SqlitePool> {
     match before.path == after.path {
-        true => datalib_pin::open_reader(&before.path)
+        true => datalib_pin::open_reader_on_main(&before.path)
             .await
             .with_context(|| format!("open {} read-only", before.path.display())),
         false => scratch::unify(&tmp.join("scratch.doltlite_db"), &before.path, &after.path).await,

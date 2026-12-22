@@ -20,6 +20,7 @@ pub const DATA_TABLES: &[&str] = &[
     "maps_saved_lists",
     "my_maps_placemarks",
     "play_books_annotations",
+    "export_records",
     // Google Voice feed (own `schema_raw`); see `google_voice::schema_raw`.
     "voice_messages",
     "voice_bills",
@@ -32,6 +33,8 @@ pub const EDGE_TABLES: &[&str] = &[
     "gemini_attachments",
     "voice_attachments",
     "maps_photo_files",
+    "keep_attachments",
+    "export_files",
 ];
 
 /// Per-provider uuidv5 namespace constant. Recipes are kebab-ish
@@ -253,6 +256,46 @@ impl GeminiAttachmentRow {
     }
 }
 
+// ── Products read a file at a time ──────────────────────────────────
+
+/// `export_records` — one row per record of the products whose files
+/// each hold the whole of their records and need no columns of their
+/// own: a Keep note, a task list, a My Activity entry
+/// ([`super::export_records::ExportFeed`] lists them).
+#[derive(Debug, Clone, WirePayloadRow)]
+#[wire_payload_row(table = "export_records")]
+pub struct ExportRecordRow {
+    pub id_and_payload: WirePayload,
+    /// An [`super::export_records::ExportFeed`].
+    pub feed: String,
+    pub file: String,
+    pub occurred_at: Option<String>,
+}
+
+/// `keep_attachments` — per-provider CAS edge for a picture or recording
+/// on a Keep note. `owner_id` is the note's row and `name` the file's
+/// name in `Keep/`, as the note's `attachments[].filePath` gives it.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "keep_attachments")]
+pub struct KeepAttachmentRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
+/// `export_files` — the CAS edge of each export file the other tables do
+/// not hold all of ([`super::other_files`]). `name` is its path under
+/// `Takeout/` and `owner_id` the folder it leaves the export with.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "export_files", owner_index = false)]
+pub struct ExportFileRow {
+    pub id: String,
+    pub owner_id: String,
+    pub name: String,
+    pub blake3: Option<String>,
+}
+
 // ── DDL composition ────────────────────────────────────────────────
 
 /// What a read prunes by: a re-read file's rows (`per_file`), a re-read
@@ -267,6 +310,7 @@ pub const SCOPE_INDEXES: &[(&str, &str, &str)] = &[
         "file",
         PLAY_BOOKS_ANNOTATIONS_BY_FILE,
     ),
+    ("export_records", "file", EXPORT_RECORDS_BY_FILE),
     ("voice_messages", "folder", VOICE_MESSAGES_BY_FOLDER),
 ];
 
@@ -274,6 +318,7 @@ pub const CHAT_MESSAGES_BY_GROUP: &str = "chat_messages_by_group";
 pub const MAPS_SAVED_LISTS_BY_FILE: &str = "maps_saved_lists_by_file";
 pub const MY_MAPS_PLACEMARKS_BY_FILE: &str = "my_maps_placemarks_by_file";
 pub const PLAY_BOOKS_ANNOTATIONS_BY_FILE: &str = "play_books_annotations_by_file";
+pub const EXPORT_RECORDS_BY_FILE: &str = "export_records_by_file";
 pub const VOICE_MESSAGES_BY_FOLDER: &str = "voice_messages_by_folder";
 
 fn scope_index_ddl((table, column, index): &(&str, &str, &str)) -> String {
@@ -295,6 +340,7 @@ pub fn full_ddl() -> Vec<String> {
         MapsSavedListRow::ddl(),
         MyMapsPlacemarkRow::ddl(),
         PlayBooksAnnotationRow::ddl(),
+        ExportRecordRow::ddl(),
         // Shared file-cursor table; we own one or more
         // `google_takeout/<feed>` scopes inside it.
         datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string(),
@@ -302,6 +348,8 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(ChatAttachmentRow::all_ddl());
     out.extend(GeminiAttachmentRow::all_ddl());
     out.extend(MapsPhotoFileRow::all_ddl());
+    out.extend(KeepAttachmentRow::all_ddl());
+    out.extend(ExportFileRow::all_ddl());
     // Google Voice feed's own tables (entity + CAS edge DDL); the
     // bookkeeping loop below covers its `_bookkeeping` sidecars.
     out.extend(super::google_voice::schema_raw::voice_table_ddl());
@@ -352,6 +400,18 @@ pub const LADDER: &[Migration] = &[
         version: 7,
         name: "a record's own time is occurred_at, and a Maps photo's is RFC 9557",
         apply: |conn| Box::pin(occurred_at(conn)),
+    },
+    Migration {
+        version: 8,
+        name: "the YouTube history, Gemini and Play Books files are read again: an entry's id \
+               is the same in an export dated in summer time and one dated in winter time",
+        apply: |conn| Box::pin(read_again(conn, REREAD_V8)),
+    },
+    Migration {
+        version: 9,
+        name: "every file but the Voice ones is read again: an entry of a web page keeps the \
+               page's own HTML, and a file is said to be held in rows once compared with them",
+        apply: |conn| Box::pin(read_again(conn, REREAD_V9)),
     },
 ];
 
@@ -558,6 +618,35 @@ pub const REREAD_V4: &[&str] = &["google_takeout/google_voice"];
 /// with blake3. The feed deletes what its files no longer hold, so reading
 /// every file writes each under its new id and deletes it under the old.
 pub const REREAD_V5: &[&str] = &["google_takeout/google_voice"];
+
+/// A YouTube watch's, a Gemini entry's and a Play Books entry's id say when it was as an
+/// instant, no longer as the export wrote it, whose zone changes twice a
+/// year. Each feed deletes what its file no longer lists, so one read
+/// writes every entry under its new id and deletes it under the old.
+pub const REREAD_V8: &[&str] = &[
+    "google_takeout/youtube_watch_history",
+    "google_takeout/gemini_apps",
+    "google_takeout/play_books",
+];
+
+/// The feeds whose files can be held in rows whole, which only a read of
+/// the file can say, and the three whose entries now keep their HTML.
+pub const REREAD_V9: &[&str] = &[
+    "google_takeout/gemini_apps",
+    "google_takeout/google_chat",
+    "google_takeout/google_meet",
+    "google_takeout/keep",
+    "google_takeout/maps_photos",
+    "google_takeout/maps_reviews",
+    "google_takeout/maps_saved_lists",
+    "google_takeout/maps_saved_places",
+    "google_takeout/my_activity",
+    "google_takeout/notebooklm",
+    "google_takeout/play_store",
+    "google_takeout/tasks",
+    "google_takeout/youtube_subscriptions",
+    "google_takeout/youtube_watch_history",
+];
 
 /// Delete these feeds' stamps from `ingested_files`, so the next sync
 /// reads their files whole, as if new. The `google_takeout/archives`

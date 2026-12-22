@@ -13,7 +13,8 @@ measure it. The query language is in
 | what | where |
 |---|---|
 | the search box's grammar, with no table in it | `query/` (`datalib_query`) |
-| the keys a grid takes, the SQL they become, the repo that runs it | `unified_grid_and_search_index/` |
+| every key a grid takes, in one table | `unified_grid_and_search_index/src/keys.rs` |
+| the SQL the keys become, the repo that runs it | `unified_grid_and_search_index/` |
 | the keyword index, the chunks and the vectors | `search_index/` |
 | text and images to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
 | a request, from its query to its answer | `applets/src/unified_grid_and_search_index/` |
@@ -59,6 +60,59 @@ A reader requires the shape this build writes, checked inside each read
 and reads inside one transaction, so one answer is of one state of the
 index.
 
+## The keys
+
+Every key is a row of one table (`keys::grid()`): the name it is typed
+by, its aliases, what it reads (a column, the search terms, the tree,
+what only one kind of row has) and whether its value folds case
+(`Case`). A term is parsed, checked and suggested by that row alone:
+
+1. **Parsed**: a key not in the table is refused, naming the ones there
+   are. A value whose key takes a closed set of words (`severity:`,
+   `change:`, `is:`, `muted:`) or a form (a time, a box, a node's id) is
+   checked here, and a folded word is read as the word's own spelling.
+2. **Read against the library** (`IndexRepo::read_values`, after
+   `with_people` has read the person's stores): a key that matches a
+   value whole and folds it (`kind:`, `source:`, `channel:` and the
+   other names, `subject:`, `code:`, `step:`) is read as the spellings
+   the index holds, so `kind:photo` is `kind:Photo` and the key's own
+   index still answers it (`held.rs` says how they are read). Any other
+   key's term is tried alone.
+3. **Checked against what the key can hold**: a value no row matches
+   finds nothing if it is in the set the build or the config defines
+   for the key (`keys::Defined`), and refuses the search otherwise,
+   naming the values the key holds and then the rest of that set. The
+   sets are the kinds `datalib_etl_render` defines for `kind:`, the ids
+   of the groups and steps in `config.toml` for `source:` and `step:`
+   (the applet reads the file on every search: the index has a node for
+   each only once a sync has run since the config changed), and every
+   problem `Reason` for `code:`. So `kind:Problem` in a library with no
+   problem, or `source:<id>` before that source's first sync, answers
+   empty. A key with no such set
+   (`channel:`, `subject:`, `camera:`, …) takes only what the library
+   holds.
+4. **Suggested** (`IndexRepo::key_values`): the values the key holds,
+   among the rows the rest of the query keeps, then the rest of its
+   set: the same ones a refusal names.
+
+No list names every kind: a source's kinds are in its render crate,
+which the applet does not link, and Beeper composes its kinds from
+what upstream names. So `kind:` takes the kinds the library holds and
+those every library can hold, and a source's kind no row has yet is
+refused.
+
+Four kinds of term are not read against the library, so a miss on
+them finds nothing rather than being refused:
+
+1. a person key's (`from:`, `to:`, `with:`, …), which also reaches the
+   handles the contacts store and the names seen beside them give it;
+2. a key that finds what a person said in the Annotations app
+   (`label:`, `rating:`, `pick:`, `comment:`);
+3. a cell a place key reads as a range of the map;
+4. an id (`under:`, `id:`), which names one thing: the Library opens a
+   source on `under:` its data before a sync has given the index a node
+   for it.
+
 ## What a search does
 
 `answer_search` in the applet. A query is parsed into **terms** (the keys,
@@ -87,7 +141,10 @@ some twenty rows.
    subject. `-word` drops both kinds.
 2. **Words rank documents** (`word_hits`): BM25 over the pieces holding
    every word, each document at its best piece, a conversation's
-   message holding them itself
+   message holding them itself. A piece holds a word its document's
+   title or a place above it names, as long as it says one of the words
+   itself, so `netherfield darcy` finds the reply saying "Darcy" in the
+   thread titled "Netherfield ball"
    ([`search_index/README.md`](../../datalib/backend/search_index/README.md)
    §"Words").
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:
@@ -147,7 +204,7 @@ is stored twice:
 
 | Fact | Handed to | Where |
 |---|---|---|
-| the title | every row | `text_clause`; for the words ranked by, `kept_on` in `search_index` |
+| the title | every row | `text_clause`; for the words ranked by, each section's `context` column and `kept_on` in `search_index` |
 | the author | a row with none | `Handed::WhereUnsaid` on `from:` |
 | the time | a row with none | `time_clause` |
 | the people in it | every row | `Handed::Always` on `with:` |
@@ -156,16 +213,14 @@ is stored twice:
 **A listing (no words) tests a row's own facts**, which are what it shows:
 `from:picard` would otherwise list every heading he wrote.
 
-Four searches still find too little. Each is a test expected to panic in
+Three searches still find too little. Each is a test expected to panic in
 `applets/src/unified_grid_and_search_index/search_context_tests.rs`, which
 fails once the search works:
 
 1. `from:A with:B` with no words, for what A said in a chat B is in: no one
    row is both.
-2. A word of a subject and a word of a reply, typed together: a
-   conversation's words are looked for in one message.
-3. A channel by a word of its name: the keyword index holds documents.
-4. A problem by a word of what went wrong, for the same reason.
+2. A channel by a word of its name: the keyword index holds documents.
+3. A problem by a word of what went wrong, for the same reason.
 
 ## How the rankings are fused
 
@@ -287,7 +342,7 @@ Two things statistics cannot say:
   starts with it is tested instead, with a `+` (`db::set_of`); alone, a
   search starts from it.
 - **A range** has no figure either, so a place is not asked for as ranges
-  (`near:` is seven, a large `bbox:` a hundred) but as the set of row ids
+  (a large `bbox:` is a hundred, a `near:` a thousand) but as the set of row ids
   they hold, read off the location index. As one `OR` a range, SQLite
   added up a price for them that walking every row by date beat: half the
   globe beside `after:1900` took 38 s on a library of 1.4M rows, and 0.03
@@ -347,10 +402,12 @@ searches the ranks answer in milliseconds took seconds or over 30 s
 
 ### Adding a key or an index
 
-A key is declared on its column, `#[col(…, search = "…")]` on
-`DatalibNode` (`etl/macros/README.md` §"Searched tables"), so a key,
-its column and the SQL that reads it cannot drift apart; a new column is
-[`datalib_nodes.md`](datalib_nodes.md) §"Adding a column". Then:
+A key on a column is declared on it, `#[col(…, search = "…")]` on
+`DatalibNode` (`etl/macros/README.md` §"Searched tables"), with `fold`
+when its value matches in any case, so a key, its column and the SQL
+that reads it cannot drift apart; a new column is
+[`datalib_nodes.md`](datalib_nodes.md) §"Adding a column". Any other key
+is a row of `keys.rs`. Then:
 
 1. Give the key an index of the shape above, or put it in `SCANS` in the
    test and say why people rarely narrow by it.

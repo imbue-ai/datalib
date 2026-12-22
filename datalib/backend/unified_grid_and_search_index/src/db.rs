@@ -75,13 +75,26 @@ fn walks_by_date<C: Column>(q: &ParsedQuery<C>) -> bool {
 
 fn starts_an_index<C: Column>(column: C) -> bool {
     DATALIB_NODES_INDEXES.iter().any(|(table, ddl)| {
-        *table == <C::Table as SearchTable>::TABLE
-            && ddl
-                .rsplit('(')
-                .next()
-                .and_then(|columns| columns.split([',', ')']).next())
-                == Some(column.as_str())
+        *table == <C::Table as SearchTable>::TABLE && first_column(ddl) == Some(column.as_str())
     })
+}
+
+/// The column an index's `CREATE INDEX` statement starts with.
+fn first_column(ddl: &str) -> Option<&str> {
+    ddl.rsplit('(')
+        .next()
+        .and_then(|columns| columns.split([',', ')']).next())
+}
+
+/// The name of the index of `datalib_nodes` that starts with `column`.
+pub fn index_starting_with(column: DatalibNodeColumn) -> Option<&'static str> {
+    DATALIB_NODES_INDEXES
+        .iter()
+        .find(|(table, ddl)| {
+            *table == "datalib_nodes" && first_column(ddl) == Some(column.as_str())
+        })
+        .and_then(|(_, ddl)| ddl.strip_prefix("CREATE INDEX IF NOT EXISTS "))
+        .and_then(|rest| rest.split_whitespace().next())
 }
 
 /// Which of a node's facts a term tests.
@@ -126,10 +139,12 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
             Field::Text => text_clause(set, term),
             Field::At => crate::at_node::clause(&term.value, term.arms, term.negate),
             Field::Under(under) if by_date && term.negate => {
-                crate::under_node::left_out_of_a_walk(under, &term.value)
+                crate::under_node::left_out_of_a_walk(under, &term.values())
             }
-            Field::Under(under) => crate::under_node::clause(under, &term.value, term.negate),
-            Field::OfKind(column) => crate::kind_columns::clause(column, &term.value, term.negate),
+            Field::Under(under) => crate::under_node::clause(under, &term.values(), term.negate),
+            Field::OfKind(column) => {
+                crate::kind_columns::clause(column, &term.values(), term.negate)
+            }
             Field::Muted => crate::query::muted_clause(pk, term),
             Field::Before | Field::After | Field::Is(_) | Field::Column(_) => {
                 (String::new(), Vec::new())
@@ -190,15 +205,25 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
             params.extend([value.clone(), value]);
             continue;
         }
+        let values = term.held.clone().unwrap_or_else(|| vec![value]);
         if term.negate {
             // Nullable columns: NULL would pass `col != ?` as unknown
             // and be dropped, which surprises users who didn't ask to
             // exclude unset values. Explicitly keep nulls.
-            clauses.push(format!("({col} IS NULL OR {col} != ?)"));
+            let (is_not, bound) = match values.as_slice() {
+                [one] => (format!("{col} != ?"), vec![one.clone()]),
+                _ => (
+                    format!("{col} NOT IN (SELECT value FROM json_each(?))"),
+                    vec![json_array(&values)],
+                ),
+            };
+            clauses.push(format!("({col} IS NULL OR {is_not})"));
+            params.extend(bound);
         } else {
-            clauses.push(format!("{col} = ?"));
+            let (is, bound) = is_one_of(col, &values);
+            clauses.push(is);
+            params.extend(bound);
         }
-        params.push(value);
     }
 
     // The range column is a UTC stamp, the one the grid sorts on, so
@@ -221,6 +246,23 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
         format!(" WHERE {}", clauses.join(" AND "))
     };
     (where_sql, params)
+}
+
+/// `column` is one of `values`, and what it binds: `= ?` for one, else
+/// `IN` over one bound JSON array.
+pub(crate) fn is_one_of(column: &str, values: &[String]) -> (String, Vec<String>) {
+    match values {
+        [one] => (format!("{column} = ?"), vec![one.clone()]),
+        _ => (
+            format!("{column} IN (SELECT value FROM json_each(?))"),
+            vec![json_array(values)],
+        ),
+    }
+}
+
+/// `values` as the one JSON array a `json_each(?)` reads.
+pub(crate) fn json_array(values: &[String]) -> String {
+    serde_json::to_string(values).expect("a list of strings is JSON")
 }
 
 /// `before:` and `after:` as one clause over the stamp `col`, and what it
@@ -666,8 +708,7 @@ fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
         bound.extend(std::iter::repeat_n(json(&rows.nodes), 4));
     }
     if !rows.handles.is_empty() {
-        let people: Vec<SearchTermKind> =
-            terms_keys::key("with").map_or_else(Vec::new, |k| k.kinds());
+        let people: Vec<SearchTermKind> = terms_keys::WITH.kinds();
         arms.push(format!(
             "{set}rowid IN (SELECT t.row_id FROM terms t WHERE t.kind IN ({}) \
              AND t.val_id IN (SELECT val_id FROM vals \
@@ -831,21 +872,20 @@ pub(crate) fn vals_holding(val_id: &str, typed: &str) -> (String, String) {
     }
 }
 
-/// A value that names an H3 cell, on a key that reads cells: the rows
-/// whose location is in its ranges (datalib/backend/h3/README.md), as a
-/// set of row ids. A large `bbox:` is a hundred ranges, and written as one
-/// `OR` each SQLite adds up a price for them that a walk of every row by
-/// date beats.
+/// A value on a key that reads the location column (`h3:`, `near:`,
+/// `bbox:`): the rows whose location is in its ranges
+/// (datalib/backend/h3/README.md), as a set of row ids. A `bbox:` or a
+/// `near:` is hundreds of ranges, and written as one `OR` each SQLite
+/// adds up a price for them that a walk of every row by date beats.
 fn cell_clause<C>(
     set: &str,
     key: &TermsKey,
     term: &FilterTerm<C>,
 ) -> Option<(String, Vec<String>)> {
-    let cell = || datalib_h3::parse(&term.value);
     let ranges = match key.cells {
         Cells::AsTerm => return None,
-        Cells::Inside => vec![datalib_h3::finest_range(cell()?)],
-        Cells::Near => datalib_h3::neighbourhood_ranges(cell()?),
+        Cells::Inside => vec![datalib_h3::finest_range(datalib_h3::parse(&term.value)?)],
+        Cells::Circle => datalib_h3::circle_ranges(&datalib_h3::parse_circle(&term.value)?),
         Cells::Box => datalib_h3::box_ranges(&datalib_h3::parse_box(&term.value)?),
     };
     let not = if term.negate { "NOT " } else { "" };

@@ -17,7 +17,7 @@ set -euo pipefail
 apt-get update
 # perl, pkg-config, libssl-dev: native crates' build scripts (ring, onig_sys).
 # lld: rustc on Linux opts into it. gdb: datalib-step's exit watchdog.
-# rsync: the e2e wrapper. sqlite3: the beeper extract runs the stock CLI.
+# rsync: scripts/stage_runtime.sh. sqlite3: the beeper extract runs the stock CLI.
 apt-get install -y --no-install-recommends \
     gdb libssl-dev lld perl pkg-config rsync sqlite3 unzip zip
 

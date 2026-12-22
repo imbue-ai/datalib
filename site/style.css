@@ -34,8 +34,8 @@ a { color: inherit; text-underline-offset: 3px; }
 a:focus-visible { outline: 3px solid var(--rust); outline-offset: 3px; border-radius: 4px; }
 h1, h2, h3, p, ul, figure { margin: 0; }
 h1, h2, h3 { font-family: var(--serif); font-weight: 300; letter-spacing: -0.01em; text-wrap: balance; }
-h1 { font-size: clamp(36px, 5.2vw, 62px); line-height: 1.1; color: var(--head); }
-h1 span { display: block; margin-top: 0.06em; font-size: clamp(58px, 11vw, 136px); line-height: 1; letter-spacing: -0.03em; color: var(--rust); }
+h1 { font-size: clamp(36px, 6.4vw, 84px); line-height: 1.1; color: var(--head); }
+h1 span { display: block; color: var(--rust); }
 h2 { font-size: clamp(29px, 3.6vw, 42px); line-height: 1.15; color: var(--head); text-align: center; }
 h3 { font-size: 21px; line-height: 1.28; }
 

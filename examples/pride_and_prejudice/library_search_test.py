@@ -50,8 +50,9 @@ SEARCHES = [
         only=True,
     ),
     Search(
-        # The few miles of coast Brighton is on, as the photo card links it.
-        "near:86194a0d7ffffff",
+        # Five kilometres round Lydia's photo, as its card's "photos within
+        # 5 km" searches: the camp and the Steyne, and nothing else.
+        "near:50.8285,-0.1135,5km",
         {
             "photos": ["From Lydia: the camp at Brighton"],
             "whatsapp": ["The Steyne, Brighton"],

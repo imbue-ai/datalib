@@ -146,6 +146,22 @@ describe("a node chip", () => {
     expect(titleOfNode(URI, "+447700900102")).toBe("Jane");
   });
 
+  /** An id no node of this library has (one deleted since, a link from
+   *  another library, a mistyped id) is marked once the index has said so,
+   *  where a chip still waiting on it draws its producer's name. */
+  it("is marked as naming nothing here once the index answers with nothing", async () => {
+    const id = "00000000-0000-8000-a000-0000000000ff";
+    const gone = `datalib:node/${id}`;
+    const waiting = nodeCell(gone, id)!;
+    expect(waiting.classList.contains("node-chip-absent")).toBe(false);
+    await nodes.ask([gone]);
+    const marked = nodeCell(gone, id)!;
+    expect(marked.classList.contains("node-chip-absent")).toBe(true);
+    expect(marked.textContent).toBe(id);
+    expect(marked.title.split("\n")).toEqual([id, "Not in this library", gone]);
+    expect(marked.getAttribute("aria-label")).toBe(`${id}, not in this library`);
+  });
+
   /** A Messages chat with no name of its own is stored under the number it
    *  is with; its chip says who that is, by the name your contact gives
    *  them, else the name a source knows them by. */

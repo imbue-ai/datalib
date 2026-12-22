@@ -157,6 +157,22 @@ export function nodeLook(uri: string, facts: NodeFacts, said: Said = {}): ChipLo
   };
 }
 
+/** How a chip naming no node of this library looks: `shown`, what it was
+ *  written as, marked as naming nothing here (a node deleted since, a link
+ *  from another library, a mistyped id), so a search `under:` it is seen
+ *  to find nothing for that reason. */
+export function absentNodeLook(uri: string, shown: string): ChipLook {
+  return {
+    text: shown,
+    ariaLabel: `${shown}, not in this library`,
+    classes: ["handle-chip", "node-chip", "node-chip-absent"],
+    initial: null,
+    icon: null,
+    photo: null,
+    title: [shown, "Not in this library", uri].join("\n"),
+  };
+}
+
 /** The card a node opens: a row of a page as the page at that row, a group
  *  or a step as its card, and any other node of a source's tree as the
  *  first of its views (nodeViews.ts). Null for
@@ -204,9 +220,10 @@ export function nodeCopyHtml(uri: string, title: string): string {
 }
 
 /** A node's chip, named by `uri`, drawn from what is known now: `known`,
- *  else what `nodes` says (asking it), else `shown`, the producer's name.
- *  A group or a step is drawn as its own chip. Anything that is no node's
- *  name draws no chip. */
+ *  else what `nodes` says (asking it), else `shown`, the producer's name,
+ *  marked once `nodes` has said there is no such node. A group or a step
+ *  is drawn as its own chip. Anything that is no node's name draws no
+ *  chip. */
 export function nodeCell(
   uri: string,
   shown: string,
@@ -218,7 +235,10 @@ export function nodeCell(
   if (facts && (facts.group !== undefined || facts.step !== undefined)) {
     return entityCell(uri, facts.label || shown, entities.lookup(uri), facts.mark ?? null);
   }
-  const look = nodeLook(key, facts ?? { label: shown }, opts);
+  const look =
+    !facts && nodes.isAbsent(key)
+      ? absentNodeLook(key, shown)
+      : nodeLook(key, facts ?? { label: shown }, opts);
   const a = document.createElement("a");
   a.className = "chip";
   a.href = key;

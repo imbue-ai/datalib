@@ -357,12 +357,14 @@ A Takeout feed draws the unit at what the request form lets a person
 leave out. A product missing from the export entirely (no `Google
 Chat/`, no `Voice/`, no `Maps/Photos and videos/`) deletes nothing and
 keeps its cursor, because an export requested without it looks the
-same as one whose product was emptied; inside a product that is there,
-what is missing was deleted. A feed read from one file (Maps reviews
-and saved places, YouTube, Gemini) has that file as its unit, not its
-folder, since YouTube's `history/` can hold search history without
-watch history when only one was ticked: re-read, the file replaces the
-table (`file_checkpoint::ingest_snapshot`), and a missing file deletes
+same as one whose product was emptied. An export whose whole folder is
+gone deletes nothing either, since a person may delete it once it is
+read. Inside a product that is there, what is missing was deleted. A
+feed read from one file (Maps reviews and saved places, YouTube,
+Gemini) has that file as its unit, not its folder, since YouTube's
+`history/` can hold search history without watch history when only one
+was ticked: re-read, the file replaces the table
+(`file_checkpoint::ingest_snapshot`), and a missing file deletes
 nothing. What this cannot see is a product split across the zips of a
 large Takeout and unpacked from only some of them; a source pointed at
 the zips themselves reads every part in the folder.

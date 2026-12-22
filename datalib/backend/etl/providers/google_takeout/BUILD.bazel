@@ -1,9 +1,13 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# TNG-themed fictional Takeout tree used by the integration tests.
+# TNG-themed fictional Takeout tree used by the integration tests, and a
+# later export of the same account.
 filegroup(
     name = "tng_fixture",
-    srcs = glob(["tests/fixtures/Takeout/**/*"]),
+    srcs = glob([
+        "tests/fixtures/Takeout/**/*",
+        "tests/fixtures/Takeout_v2/**/*",
+    ]),
     visibility = ["//visibility:public"],
 )
 
@@ -33,6 +37,7 @@ rust_library(
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
+        "@datalib_crates//:strum",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",

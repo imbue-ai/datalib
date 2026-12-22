@@ -128,7 +128,8 @@ on the run where the input shrank.
 A feed whose one file is its whole table (Takeout's Maps reviews, YouTube
 subscriptions, …) goes through `file_checkpoint::ingest_snapshot`: a
 changed file is upserted and the table pruned to what it lists, in one
-transaction. A file the parser cannot read as a whole list — no list at
+transaction. The caller also says whether the rows hold all of the file,
+which is stamped with them. A file the parser cannot read as a whole list — no list at
 all, or entries none of which it could read — is an error: nothing is
 stored or deleted, and the file is not marked read. A file missing from
 the scan deletes nothing either: for an export,

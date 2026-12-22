@@ -192,7 +192,7 @@ fn strip(s: &mut String) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use datalib_contact_schema::{ContactHandle, ContactKind};
     use datalib_photo_schema::{Exposure, MediaKind, Original, Person, Pictures, Place};
     use datalib_schema::datalib_nodes::DatalibNodeBuilder;
@@ -257,7 +257,7 @@ mod tests {
             .item_count(Some(1))
     }
 
-    fn photo() -> NormalizedPhoto {
+    pub(crate) fn photo() -> NormalizedPhoto {
         NormalizedPhoto {
             uuid: "row-1".into(),
             source_id: "src".into(),

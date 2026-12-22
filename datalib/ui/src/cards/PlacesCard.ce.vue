@@ -28,7 +28,7 @@ import {
   outlineCorners,
   PIN_ZOOM,
   pinGeoJson,
-  placeTerm,
+  cellTerm,
   popupBox,
   shortCount,
   withTerm,
@@ -101,7 +101,7 @@ fetches nothing; the switch holds for every map in this library.</p>
 Hover a hexagon to see what is in it, and click it to see the cards of
 the things there, over the map: swipe sideways through them, or use the
 arrows. <b>Esc</b> closes them. Double-click a hexagon to open the search
-narrowed to it (<code>place:&lt;cell&gt;</code>), with a modifier key in a
+narrowed to it (<code>h3:&lt;cell&gt;</code>), with a modifier key in a
 new tab. <b>Search this area</b> opens the search narrowed to what the map
 shows (<code>bbox:west,south,east,north</code>).</p>
 <p>Opened from a place in a document (its <b>Show on the map</b>), the map
@@ -557,7 +557,7 @@ function onClick(e: MapMouseEvent) {
   popup.value = null;
   const box = f && boxAt(e.lngLat);
   if (!box) return;
-  const q = withTerm(applied.value, placeTerm(String(f.properties.cell)));
+  const q = withTerm(applied.value, cellTerm(String(f.properties.cell)));
   popup.value = { q, spot: e.lngLat, box };
 }
 
@@ -579,7 +579,7 @@ function onDblClick(e: MapLayerMouseEvent) {
   if (!f) return;
   e.preventDefault();
   popup.value = null;
-  openSearch(withTerm(applied.value, placeTerm(String(f.properties.cell))), e.originalEvent);
+  openSearch(withTerm(applied.value, cellTerm(String(f.properties.cell))), e.originalEvent);
 }
 
 let sampleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -590,7 +590,7 @@ function loadSample(cell: string) {
   if (samples.has(key)) return;
   sampleTimer = setTimeout(async () => {
     try {
-      const r = await api.fetchSearch(withTerm(applied.value, placeTerm(cell)), 4, undefined, {
+      const r = await api.fetchSearch(withTerm(applied.value, cellTerm(cell)), 4, undefined, {
         toast: false,
       });
       samples.set(

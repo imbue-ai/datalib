@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
     // Its source and document are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
     index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid,kind",
-    // `place:<cell>` and `near:<cell>` are ranges of this column
+    // `h3:`, `near:` and `bbox:` are ranges of this column
     // (datalib/backend/h3/README.md).
     index = "nodes_by_h3:h3",
     // The search bar's keys are on the columns they filter.
@@ -63,7 +63,7 @@ pub struct DatalibNode {
     pub provider: String,
     /// Display label for the Kind column; drives the row-type filter and the
     /// icon. Not the same thing as `upstream_entity_kind`.
-    #[col(sql = "TEXT", search)]
+    #[col(sql = "TEXT", search, fold)]
     pub kind: String,
     /// Human-friendly provider name for the Source column.
     #[col(sql = "TEXT")]
@@ -178,7 +178,7 @@ pub struct DatalibNode {
     /// it. Set when the row is written
     /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
     /// compares it.
-    #[col(sql = "TEXT", search = "source")]
+    #[col(sql = "TEXT", search = "source", fold)]
     pub source_id: Option<String>,
     /// Canonical link back to the provider's own web UI. Null for providers
     /// with no stable public link.
@@ -254,7 +254,7 @@ pub struct DatalibNode {
     /// compares — a `DiffStatus` spelling, bound as text. **NULL on
     /// every real source's row**; non-NULL is what marks a row as
     /// coming from a diff tree. See `docs/dev/datalib_nodes.md`.
-    #[col(sql = "TEXT", search = "change")]
+    #[col(sql = "TEXT", search = "change", fold)]
     pub diff_status: Option<String>,
     /// For a `modified` row: the names of the columns whose value
     /// differs between the two sides, sorted, joined with

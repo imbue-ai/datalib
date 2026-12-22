@@ -45,12 +45,13 @@ Two consequences, and what we do about them:
 - **Every coarse cell we show is found by parent** (`ancestor`), never by
   locating the point again at that resolution. Then a photo shown "in"
   a cell is always found by searching that cell.
-- **A search that must not miss anything near the edge adds the
-  neighbours.** The parent is always the cell the point lies in on the
-  map or one of its six neighbours, so the seven ranges of
-  `neighbourhood_ranges` hold every point that lies in the cell on the
-  map, plus some just outside it. `near:<cell>` searches that way;
-  `place:<cell>` searches by parent alone.
+- **`h3:<cell>` searches by parent alone**, so it finds what the map
+  counted in the cell.
+- **A search that must not miss anything near an edge reaches past
+  it.** The parent is always the cell the point lies in on the map or
+  one of its six neighbours (fact 4), so a cell can hold points up to
+  about two and a half edges from its centre. `near:` keeps every cell
+  whose centre is within its radius plus three and a half edges.
 
 ## A coarser cell by bits
 
@@ -73,6 +74,16 @@ merges the cells' ranges. It holds every node in the box and some in a
 thin rim outside it. The places map reads one map tile at a time the
 same way, with `cover` over the tile
 (`datalib/backend/h3_tiles/README.md`).
+
+## A circle: covered by cells
+
+`near:lat,lng,radius` (or `near:cell,radius`, around the cell's centre)
+is answered the same way: `circle_ranges` picks the resolution at which
+about 2,000 cells fit in the circle, keeps the cells of a disk around
+the centre whose centres are close enough (above), and merges their
+ranges. It holds every node within the radius and some in a rim about a
+tenth of the radius wide. That is a thousand-odd ranges; each is one
+seek of the index, a few microseconds, and the rows found cost more.
 
 ## The facts
 

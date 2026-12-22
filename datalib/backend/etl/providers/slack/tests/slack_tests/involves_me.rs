@@ -197,7 +197,9 @@ async fn sync(
 }
 
 async fn history_scopes(out: &Path) -> BTreeSet<String> {
-    let reader = datalib_pin::open_reader(&db_path_for(out)).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(out))
+        .await
+        .unwrap();
     let scopes: Vec<String> =
         test_sql!("SELECT DISTINCT scope FROM coverage WHERE scope LIKE 'history:%'")
             .query_scalar()

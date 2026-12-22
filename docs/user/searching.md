@@ -46,6 +46,13 @@ that drops that row, the messages the filter keeps:
 leave", though the email does not say it. `-"shore leave"` drops the
 thread and every email in it.
 
+Words to rank by find a message by what it says together with the name
+of the thread or page it is in and the names of the places above it (a
+channel, a folder, a label), as long as it says one of the words itself:
+`briefing starbase` finds La Forge's reply saying "starbase" in a thread
+called "Mission Briefing". A place's name alone finds the place, not
+everything in it.
+
 In a search with words to rank by, a filter also takes what a page or a
 chat says for the rows in it:
 
@@ -194,10 +201,13 @@ directly in a place, below), `org:` (an organization: a Claude org, a
 Slack workspace, a Discord server), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
 and phone: `with:` finds a card by any of those (below). These match the
-whole value as stored, case and all: `kind:Email`, not `kind:email`. A
-uuid is the one exception: 32 hex digits, with or without the four
-dashes, match the same uuid however it is written and however its
-source stored it, dashed or not, in capitals or not.
+whole value. `source:`, `kind:`, `subject:` and the keys that find a
+thing by its name (`channel:`, `project:`, `org:`, `account:`,
+`calendar:`) match it in any case: `kind:email` is `kind:Email`. `id:`,
+`under:` and a column's id match it as stored, case and all. A uuid
+matches however it is written: 32 hex digits, with or without the four
+dashes, match the same uuid however its source stored it, dashed or not,
+in capitals or not.
 
 A problem, something Datalib could not fully fetch or show, is a node
 under what it is about, and four keys are its alone: `severity:`
@@ -335,7 +345,19 @@ window alone, and it opens at one of them.
 `GET …/search/keys` lists every key a root has, and
 `…/search/values?key=…&typed=…` the values one takes, most rows first.
 A key the search does not have is refused by name rather than ignored,
-so a typo never quietly matches everything.
+so a typo never quietly matches everything. A value no row in the
+library matches is refused too, naming the values the key has (the
+ones `…/search/values` lists first), so a typo never quietly matches
+nothing: `kind:Emial`, `channel:` a name no channel has, `camera:` in a
+library whose photos name no camera. A value Datalib or your config
+defines finds nothing instead while no row has it: `kind:Problem` with
+no problems, `source:` a source that has not synced yet, `step:` a
+configured step, `code:` any problem reason. A person (`from:`, `to:`,
+`with:`, …) and what you said in the Annotations app (`label:`,
+`rating:`, `pick:`, `comment:`) are never refused: a name nobody has
+there finds nothing. Nor is an id (`under:`, `id:`): one your library
+does not have finds nothing. A value can still find nothing beside the rest of
+a search; that is an answer, not a refusal.
 
 ## People
 
@@ -377,12 +399,14 @@ The value can be:
 
 | key | finds rows |
 |---|---|
-| `place:` | where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
-| `near:` | given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
+| `h3:` | an [H3](https://h3geo.org) cell at any resolution, 15 hex digits (`h3:86283082fffffff`): every row whose location H3 files under that cell. H3's coarse cells do not exactly hold their finer ones, so a row just inside the hexagon's edge on the map can be filed under its neighbour, and one just outside under it. The places map counts a hexagon the same way, and double-clicking one writes this key, so what it finds is what the map counted |
+| `near:` | a circle: a point as latitude, longitude and a radius in `m` or `km` (`near:51.5,-0.12,2km`), or an H3 cell and a radius around its centre (`near:86283082fffffff,500m`). Every row within the radius, and some up to about a tenth of the radius further out, since the circle is covered by H3 cells. A place chip's "Everything within 1 km" and the photo card's "photos within 5 km" write one |
 | `bbox:` | a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and some outside it by up to about a quarter of its width, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
 
 What has a location is a photo whose camera recorded one, a message that
-shares one, and a note's section that names one. Everything else has
+shares one, and a note's section that names one. A place's name (a
+photo's city, a landmark) is no key: type it as a word, and it finds the
+photo's document, which names it. Everything else has
 none, so it is in no box, and `-bbox:` keeps it:
 `-bbox:-12,35,40,72` is everything but what was in Europe, most of it
 with no location at all. Add `source:` or `kind:` to ask about photos
@@ -539,7 +563,8 @@ meaning downloads it), you still get what your words match, with a line above th
 `query_echo.partial`.
 
 The answer's `refused` says why a query was not run: a key the search
-does not have, `is:` with a word it does not know, a `contact:` on a
+does not have, `is:` with a word it does not know, a value no row in the
+library matches, a `contact:` on a
 root without the contacts app, `me` on a root whose index has not
 synced since it learned which handles are yours, or `tab=` / `--tab`
 (a search has one answer, every way of matching merged).
