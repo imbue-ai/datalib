@@ -12,6 +12,7 @@ mod raw_store;
 mod read_access;
 #[cfg(target_os = "macos")]
 mod secure_enclave;
+mod trust;
 mod zoom;
 
 use std::path::{Path, PathBuf};
@@ -35,6 +36,11 @@ struct HttpChild(Mutex<Option<Child>>);
 
 /// The data root the backend was started on; `None` until boot succeeds.
 struct DataRoot(Mutex<Option<PathBuf>>);
+
+/// A library the person asked to open and has not said they trust: the
+/// libraries screen shows what it would run and asks (`src/trust.rs`).
+/// Only `launcher_trust` opens it, so the page cannot name another.
+struct PendingTrust(Mutex<Option<(PathBuf, Option<deep_link::Link>)>>);
 
 /// Held while an encrypted library's volume is attached or detached, so a
 /// library opened again while it is being locked waits for the lock.
@@ -199,8 +205,34 @@ fn launcher_state(app: AppHandle) -> serde_json::Value {
             "to": launcher::tilde(&dir, &home),
         })
     });
+    let trust = pending_trust(&app).map(|(root, _)| {
+        let server_root = launcher::server_root(&root);
+        let review =
+            if launcher::is_encrypted_library(&root) && !encrypted::is_attached(&server_root) {
+                trust::Review {
+                    unreadable: Some(
+                        "It is encrypted, and its settings can't be read until it is unlocked, \
+                     which happens as it opens."
+                            .into(),
+                    ),
+                    ..trust::Review::default()
+                }
+            } else {
+                trust::review(&server_root)
+            };
+        serde_json::json!({
+            "name": launcher::display_name(&root),
+            "path": launcher::tilde(&root, &home),
+            "real_path": root.to_string_lossy(),
+            "reads_protected": container
+                .as_deref()
+                .is_some_and(|c| c.is_dir() && !protected::is_protected(&root, c)),
+            "review": review.to_json(),
+        })
+    });
     serde_json::json!({
         "libraries": libraries,
+        "trust": trust,
         "libraries_dir": launcher::tilde(&dir, &home),
         "move_from_documents": move_from,
         "suggested_name": launcher::suggested_name(&dir),
@@ -304,12 +336,11 @@ async fn launcher_create(
     let root = resolve_new_in(&app, &input, protect, &parent).ok_or(refused)?;
     let shown = launcher::tilde(&root, &home);
     match launcher::classify(&root) {
-        launcher::Target::Library => {
-            tauri::async_runtime::spawn(boot(app, root, false, None));
-        }
+        launcher::Target::Library => open_trusted(&app, root, None),
         launcher::Target::New if encrypt => {
             launcher::create_library_dir(&root, &parent)
                 .map_err(|e| format!("Could not create {shown}: {e}"))?;
+            trust_made_here(&app, &root);
             let made = tauri::async_runtime::spawn_blocking({
                 let app = app.clone();
                 let root = root.clone();
@@ -326,6 +357,7 @@ async fn launcher_create(
         launcher::Target::New => {
             launcher::create_library_dir(&root, &parent)
                 .map_err(|e| format!("Could not create {shown}: {e}"))?;
+            trust_made_here(&app, &root);
             tauri::async_runtime::spawn(boot(app, root, true, None));
         }
         launcher::Target::Occupied => {
@@ -380,7 +412,7 @@ fn launcher_open(app: AppHandle, path: String) -> Result<(), String> {
             root.display()
         ));
     }
-    tauri::async_runtime::spawn(boot(app, root, false, None));
+    open_trusted(&app, root, None);
     Ok(())
 }
 
@@ -396,7 +428,12 @@ async fn launcher_pick(app: AppHandle) -> Result<bool, String> {
     if launcher::opening(&root, None) == launcher::Opening::NotAFolder {
         return Err(format!("{} is a file, not a library.", root.display()));
     }
-    tauri::async_runtime::spawn(boot(app, root, false, None));
+    // A folder that is not a library yet runs nothing until the person
+    // chooses its sources here.
+    if !launcher::is_library(&root) {
+        trust_made_here(&app, &root);
+    }
+    open_trusted(&app, root, None);
     Ok(true)
 }
 
@@ -445,7 +482,8 @@ fn launcher_forget(app: AppHandle, path: String) -> Result<(), String> {
     }
     let home = home_dir(&app).ok_or("No home directory.")?;
     launcher::forget_recent(&launcher::recents_file(&home), Path::new(&path))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    untrust(&app, Path::new(&path))
 }
 
 /// Move a library in the libraries folder to the Trash, and take it off
@@ -506,6 +544,7 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
     }
     let home = home_dir(&app).ok_or("No home directory.")?;
     let recents = launcher::recents_file(&home);
+    untrust(&app, &root)?;
     if is_protected {
         let real_root = root
             .canonicalize()
@@ -613,7 +652,7 @@ fn library_switch(app: AppHandle, path: String) -> Result<(), String> {
         return Err(format!("{} is not a library the menu lists.", root.display()));
     }
     leave_library(&app).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn(boot(app, root, false, None));
+    open_trusted(&app, root, None);
     Ok(())
 }
 
@@ -1132,6 +1171,8 @@ fn main() {
             launcher_delete,
             launcher_open_folder,
             launcher_move_from_documents,
+            launcher_trust,
+            launcher_trust_cancel,
             library_menu,
             library_switch,
             libraries_show,
@@ -1140,6 +1181,7 @@ fn main() {
         ])
         .manage(HttpChild(Mutex::new(None)))
         .manage(DataRoot(Mutex::new(None)))
+        .manage(PendingTrust(Mutex::new(None)))
         .manage(VolumeOps(Mutex::new(())))
         .manage(AppOrigin(Mutex::new(None)))
         .manage(PageZoom(Mutex::new(zoom::ACTUAL)))
@@ -1169,6 +1211,7 @@ fn main() {
             // A data root named on the command line or in
             // `$DATALIB_DATA_ROOT` opens as one double-clicked in Finder
             // would: whoever launched the app chose it, maybe not the person.
+            seed_trust(&handle);
             show_launcher(&handle)?;
             if let Some(root) = explicit_data_root() {
                 open_folder(&handle, root);
@@ -1337,6 +1380,7 @@ fn resolve_bundled(app: &AppHandle, name: &str, env: &str) -> Option<PathBuf> {
 /// library just created.
 async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link::Link>) {
     remember(&app, &root);
+    let opened = root.clone();
     let name = launcher::display_name(&root);
     let url = match tauri::async_runtime::spawn_blocking({
         let app = app.clone();
@@ -1350,6 +1394,7 @@ async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link:
         Ok(Err(e)) => return boot_failed(&app, format!("could not start the backend: {e:#}")),
         Err(e) => return boot_failed(&app, format!("backend startup task panicked: {e}")),
     };
+    keep_trust(&app, &opened);
     let Ok(launch) = url.parse::<Url>() else {
         return boot_failed(&app, format!("backend produced an unusable URL: {url}"));
     };
@@ -1446,7 +1491,7 @@ fn show_link(app: &AppHandle, link: &deep_link::Link) {
 
 /// Open `folder`, a library double-clicked in Finder or named to `open`
 /// by another program. One library is open at a time, so closing another
-/// asks first, and so does a library the screen does not list.
+/// asks first.
 fn open_folder(app: &AppHandle, folder: PathBuf) {
     let open = app
         .state::<DataRoot>()
@@ -1460,9 +1505,7 @@ fn open_folder(app: &AppHandle, folder: PathBuf) {
                 let _ = window.set_focus();
             }
         }
-        launcher::Opening::Open if open.is_none() && opens_unasked(app, &folder) => {
-            tauri::async_runtime::spawn(boot(app.clone(), folder, false, None));
-        }
+        launcher::Opening::Open if open.is_none() => open_trusted(app, folder, None),
         launcher::Opening::Open => ask_to_open(app, folder, open, None),
         launcher::Opening::NotAFolder => tell(
             app,
@@ -1494,11 +1537,11 @@ fn ask_to_open(
             )
         })
         .unwrap_or_default();
-    let caution = match opens_unasked(app, &root) {
-        true => String::new(),
-        false => caution(app, &root),
+    let review = match is_trusted(app, &root) {
+        true => "",
+        false => "You haven't said you trust it, so first Datalib shows what it would run.",
     };
-    let message = format!("{from}{closes}{caution}").trim_end().to_string();
+    let message = format!("{from}{closes}{review}").trim_end().to_string();
     let app = app.clone();
     app.dialog()
         .message(message)
@@ -1520,39 +1563,120 @@ fn ask_to_open(
                     );
                 }
             }
-            tauri::async_runtime::spawn(boot(app, root, false, link));
+            open_trusted(&app, root, link);
         });
 }
 
-/// Whether `folder` may open without a question
-/// (`launcher::opens_unasked`).
-fn opens_unasked(app: &AppHandle, folder: &Path) -> bool {
-    let home = home_dir(app).unwrap_or_default();
-    let protected = protected_container()
-        .filter(|c| c.is_dir())
-        .map(|c| protected::libraries_dir(&c));
-    launcher::opens_unasked(
-        folder,
-        &launcher::recents_file(&home),
-        &libraries_dirs(app),
-        protected.as_deref(),
-    )
+// --- Library trust (src/trust.rs) -------------------------------------------
+
+fn trust_file(app: &AppHandle) -> Option<PathBuf> {
+    let home = home_dir(app)?;
+    let container = protected_container().filter(|c| c.is_dir());
+    Some(trust::trust_file(&home, container.as_deref()))
 }
 
-/// What the dialog says about a library that does not open unasked.
-fn caution(app: &AppHandle, root: &Path) -> String {
-    let home = home_dir(app).unwrap_or_default();
-    let reads_protected = match protected_container() {
-        Some(c) if c.is_dir() && !protected::is_protected(root, &c) => {
-            " Whatever it runs can read your protected libraries."
+fn is_trusted(app: &AppHandle, library: &Path) -> bool {
+    trust_file(app).is_some_and(|f| trust::is_trusted(&f, library))
+}
+
+/// Open `library` if the person trusts it; otherwise show the libraries
+/// screen, which shows what it would run and asks. No library is open.
+fn open_trusted(app: &AppHandle, library: PathBuf, link: Option<deep_link::Link>) {
+    if is_trusted(app, &library) {
+        tauri::async_runtime::spawn(boot(app.clone(), library, false, link));
+        return;
+    }
+    *app.state::<PendingTrust>()
+        .0
+        .lock()
+        .expect("pending trust lock") = Some((library, link));
+    if let Err(e) = show_launcher(app) {
+        boot_failed(app, format!("could not show the libraries screen: {e}"));
+    }
+}
+
+fn pending_trust(app: &AppHandle) -> Option<(PathBuf, Option<deep_link::Link>)> {
+    app.state::<PendingTrust>()
+        .0
+        .lock()
+        .expect("pending trust lock")
+        .clone()
+}
+
+/// The person said they trust the library the screen asked about: open it.
+#[tauri::command]
+fn launcher_trust(app: AppHandle) -> Result<(), String> {
+    let (library, link) = app
+        .state::<PendingTrust>()
+        .0
+        .lock()
+        .expect("pending trust lock")
+        .take()
+        .ok_or("No library is waiting to be trusted.")?;
+    let file = trust_file(&app).ok_or("No home directory.")?;
+    let name = launcher::display_name(&library);
+    trust::record(&file, &library).map_err(|e| format!("Could not trust {name}: {e}"))?;
+    tauri::async_runtime::spawn(boot(app, library, false, link));
+    Ok(())
+}
+
+#[tauri::command]
+fn launcher_trust_cancel(app: AppHandle) {
+    app.state::<PendingTrust>()
+        .0
+        .lock()
+        .expect("pending trust lock")
+        .take();
+}
+
+/// A library made here, from nothing, is the person's own. Best-effort:
+/// failing costs a question when it opens, never the library.
+fn trust_made_here(app: &AppHandle, library: &Path) {
+    if let Some(file) = trust_file(app) {
+        if let Err(e) = trust::record(&file, library) {
+            eprintln!("could not trust {}: {e}", library.display());
         }
-        _ => "",
+    }
+}
+
+/// A trusted library that has just opened is recorded again, with the id
+/// its server has now written (`trust::record`).
+fn keep_trust(app: &AppHandle, library: &Path) {
+    if is_trusted(app, library) {
+        trust_made_here(app, library);
+    }
+}
+
+fn untrust(app: &AppHandle, library: &Path) -> Result<(), String> {
+    let file = trust_file(app).ok_or("No home directory.")?;
+    trust::forget(&file, library).map_err(|e| e.to_string())
+}
+
+/// The first time this build runs, the libraries already opened here are
+/// trusted: they have run their programs already. With a protected
+/// folder, only the libraries in it: any program can write the recent
+/// list.
+fn seed_trust(app: &AppHandle) {
+    let (Some(file), Some(home)) = (trust_file(app), home_dir(app)) else {
+        return;
     };
-    format!(
-        "It is at {}. A library runs the programs its settings name, so open it only if \
-         you made it or trust whoever did.{reads_protected}",
-        launcher::tilde(root, &home)
-    )
+    let already = match protected_container().filter(|c| c.is_dir()) {
+        Some(container) => {
+            let protected = protected::libraries_dir(&container);
+            launcher::libraries(
+                &launcher::recents_file(&home),
+                std::slice::from_ref(&protected),
+            )
+            .into_iter()
+            .map(|l| l.path)
+            .filter(|p| launcher::directly_inside(p, &protected) && launcher::is_library(p))
+            .collect()
+        }
+        None => launcher::recents(&launcher::recents_file(&home)),
+    };
+    if let Err(e) = trust::seed(&file, &already) {
+        eprintln!("could not write {}: {e}", file.display());
+    }
 }
 
 /// Where `link` opens at the server `launch` started.

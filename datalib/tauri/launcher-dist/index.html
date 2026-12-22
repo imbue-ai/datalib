@@ -431,7 +431,8 @@
         height: 32px;
         font-size: 13px;
       }
-      .recovery {
+      .recovery,
+      .trust {
         background: var(--surface);
         border: 1px solid var(--border-soft);
         border-radius: 10px;
@@ -443,11 +444,13 @@
         font-size: 13px;
         line-height: 1.5;
       }
-      .recovery h2 {
+      .recovery h2,
+      .trust h2 {
         font-size: 15px;
         margin: 0;
       }
-      .recovery p {
+      .recovery p,
+      .trust p {
         margin: 0;
         color: var(--muted);
       }
@@ -462,16 +465,61 @@
         -webkit-user-select: all;
         overflow-wrap: anywhere;
       }
-      .recovery .row {
+      .recovery .row,
+      .trust .row {
         display: flex;
         align-items: center;
         gap: 10px;
       }
-      .recovery label {
+      .recovery label,
+      .trust label {
         flex: 1 1 auto;
         display: flex;
         align-items: center;
         gap: 8px;
+      }
+      .trust h3 {
+        font-size: 13px;
+        margin: 4px 0 0;
+      }
+      .trust p.warn {
+        color: var(--warn-fg);
+        font-weight: 600;
+      }
+      .trust table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      .trust td {
+        padding: 5px 8px 5px 0;
+        border-top: 1px solid var(--row-line);
+        vertical-align: top;
+      }
+      .trust td.entry {
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .trust td code {
+        overflow-wrap: anywhere;
+      }
+      .trust ul {
+        margin: 0;
+        padding-left: 18px;
+      }
+      .trust pre {
+        font-family: var(--mono);
+        font-size: 12px;
+        max-height: 320px;
+        overflow: auto;
+        margin: 8px 0 0;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .trust summary {
+        cursor: default;
       }
     </style>
   </head>
@@ -532,6 +580,50 @@
           </div>
         </div>
         <p class="error" id="error" role="alert" hidden></p>
+        <section class="trust" id="trust" role="dialog" aria-labelledby="trust-title" hidden>
+          <h2 id="trust-title"></h2>
+          <p id="trust-where"></p>
+          <p>
+            Opening a library runs the programs its settings name. They run as you, so
+            they can read and change your files, use what you're signed in to, and reach
+            the internet. Datalib asks before it opens any library you didn't make here:
+            one you downloaded or were sent, and also a copy or a move of your own, which
+            it can't tell apart from one that someone else changed.
+          </p>
+          <p class="warn" id="trust-protected" hidden>
+            This library is outside your protected folder, and whatever it runs can read
+            your protected libraries.
+          </p>
+          <h3>How to check it</h3>
+          <p>
+            Below is every program its <code>config.toml</code> names, read from the file
+            without running any of it. A command that starts with
+            <code>datalib-step</code> or <code>datalib-applet</code> runs one of Datalib's
+            own programs: <code>datalib-step</code> runs the built-in sources and the
+            search index, and <code>datalib-applet</code> the built-in views. They still
+            read the folders and accounts their settings point them at. Any other command
+            runs a program Datalib didn't ship: a script inside the library, a program it
+            carries, or one already on your computer. Read those, or ask whoever made the
+            library what they do, before you trust it.
+          </p>
+          <p id="trust-verdict"></p>
+          <table id="trust-runs"></table>
+          <div id="trust-more"></div>
+          <details id="trust-config-box">
+            <summary>Show its <code>config.toml</code></summary>
+            <pre id="trust-config"></pre>
+          </details>
+          <p>
+            Datalib remembers your answer for this library in this place. It doesn't ask
+            again if the library's settings change later.
+          </p>
+          <div class="row">
+            <label><input type="checkbox" id="trust-yes" /> I trust this library and whoever made it</label>
+            <button class="btn" id="trust-folder">Show the folder</button>
+            <button class="btn" id="trust-cancel">Cancel</button>
+            <button class="btn primary" id="trust-open" disabled>Open</button>
+          </div>
+        </section>
         <section class="recovery" id="recovery" hidden>
           <h2 id="recovery-title"></h2>
           <p>
@@ -923,6 +1015,138 @@
         setBusy(false);
       });
 
+      // A library the shell will open only once the person says they trust
+      // it (src/trust.rs). Everything shown is text from its files, so it
+      // goes in as text, never as markup.
+      let trusting = null;
+      function el(tag, text, cls) {
+        const e = document.createElement(tag);
+        if (text !== undefined) e.textContent = text;
+        if (cls) e.className = cls;
+        return e;
+      }
+      function listOf(title, note, items) {
+        const box = document.createElement("div");
+        const ul = document.createElement("ul");
+        for (const item of items) {
+          const li = document.createElement("li");
+          li.append(...(Array.isArray(item) ? item : [item]));
+          ul.append(li);
+        }
+        box.append(el("h3", title));
+        if (note) box.append(el("p", note));
+        box.append(ul);
+        return box;
+      }
+      function showTrust(t) {
+        trusting = t;
+        $("trust").hidden = !t;
+        if (!t) return;
+        const r = t.review;
+        setPopover(false);
+        for (const id of ["list", "empty", "moved"]) $(id).hidden = true;
+        $("trust-title").textContent = `Do you trust “${t.name}”?`;
+        $("trust-where").replaceChildren("It is at ", el("code", t.path), ".");
+        $("trust-protected").hidden = !t.reads_protected;
+        const outside = r.runs.filter((x) => !x.datalibs_own).length;
+        const verdict = $("trust-verdict");
+        verdict.className = r.only_datalibs_own ? "" : "warn";
+        if (r.unreadable) {
+          verdict.textContent = `Datalib can't show what it would run. ${r.unreadable}`;
+        } else if (r.only_datalibs_own) {
+          verdict.textContent =
+            "Every program it names is one of Datalib's own, and it carries no programs of its own.";
+        } else if (outside > 0) {
+          verdict.textContent =
+            outside === 1
+              ? "1 of its commands runs a program Datalib didn't ship."
+              : `${outside} of its commands run programs Datalib didn't ship.`;
+        } else {
+          verdict.textContent = "Its commands are Datalib's own, but read what else it sets, below.";
+        }
+        const rows = r.runs.map((x) => {
+          const tr = document.createElement("tr");
+          const tag = x.datalibs_own
+            ? el("span", "Datalib's own", "tag calm")
+            : el("span", "Not Datalib's", "tag");
+          const what = el("td");
+          what.append(el("code", x.command));
+          const mark = el("td");
+          mark.append(tag);
+          tr.append(el("td", x.entry, "entry"), what, mark);
+          return tr;
+        });
+        $("trust-runs").replaceChildren(...rows);
+        $("trust-runs").hidden = rows.length === 0;
+        const more = [];
+        if (r.binary_dir !== null) {
+          more.push(
+            listOf("Where it looks for programs", null, [
+              [
+                "It sets ",
+                el("code", `binary_dir = ${r.binary_dir}`),
+                ", so even datalib-step may not be Datalib's.",
+              ],
+            ]),
+          );
+        }
+        if (r.env.length) {
+          more.push(
+            listOf(
+              "Variables it sets",
+              "A variable such as PATH, NODE_OPTIONS or LD_PRELOAD can change which program runs, or load code into it.",
+              r.env.map((v) => [el("code", `${v.name} = ${v.value}`), ` (${v.entry})`]),
+            ),
+          );
+        }
+        if (r.packages.length) {
+          more.push(
+            listOf(
+              "Packages it fetches",
+              "Code from the web that its commands can run.",
+              r.packages.map((p) => el("code", p)),
+            ),
+          );
+        }
+        if (r.carried.length) {
+          const shown = r.carried.slice(0, 50).map((f) => el("code", f));
+          if (r.carried.length > 50) shown.push(`and ${r.carried.length - 50} more`);
+          more.push(
+            listOf(
+              "Files in its system folder",
+              "Programs a library carries are kept here, and a command can run them by name.",
+              shown,
+            ),
+          );
+        }
+        $("trust-more").replaceChildren(...more);
+        $("trust-config-box").hidden = r.config === null;
+        $("trust-config").textContent = r.config || "";
+        $("trust-yes").checked = false;
+        // Only this panel's own controls stay live.
+        setBusy(true);
+        for (const id of ["trust-yes", "trust-folder", "trust-cancel"]) $(id).disabled = false;
+        $("trust-open").disabled = true;
+      }
+      $("trust-yes").addEventListener("change", () => {
+        $("trust-open").disabled = !$("trust-yes").checked;
+      });
+      $("trust-open").addEventListener("click", () => run("launcher_trust"));
+      $("trust-folder").addEventListener("click", async () => {
+        try {
+          await invoke("launcher_open_folder", { path: trusting.real_path });
+        } catch (e) {
+          $("error").textContent = String((e && e.message) || e);
+          $("error").hidden = false;
+        }
+      });
+      $("trust-cancel").addEventListener("click", async () => {
+        await invoke("launcher_trust_cancel");
+        showTrust(null);
+        setBusy(false);
+        await render();
+      });
+
       let suggested = "";
       async function render() {
         const state = await invoke("launcher_state");
@@ -967,8 +1191,9 @@
           $("moved-what").replaceChildren(heading, body);
           $("moved-move").textContent = one ? "Move it" : "Move them";
         }
+        showTrust(state.trust);
         // The first time, the one thing to do is make a library.
-        if (none) setPopover(true);
+        if (none && !state.trust) setPopover(true);
       }
 
       render().catch(fail);
