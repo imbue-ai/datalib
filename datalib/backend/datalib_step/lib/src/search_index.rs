@@ -1722,6 +1722,98 @@ mod tests {
         assert_eq!(many, few, "(rows answered, rows walked) by statement");
     }
 
+    /// The steps SQLite took for each statement of the index step that
+    /// follows one message added to `GROUP`'s chat, in an embedded library
+    /// holding `n` more documents in each of two sources.
+    async fn indexing_one_message_beside(n: usize) -> BTreeMap<String, u64> {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let recording = datalib_sql_work::record_under(root);
+        for group in [GROUP, OTHER] {
+            let docs: Vec<RenderedDocument> = (0..n)
+                .map(|i| {
+                    let uuid = format!("{group}-{i:05}");
+                    rendered_doc_of(group, &uuid, thread(&uuid, &format!("Log entry {i}")))
+                })
+                .collect();
+            commit_of(root, group, &docs, &[]);
+        }
+        let chat = |messages: usize| {
+            let mut sections = thread("d-chat", "Tea, Earl Grey");
+            sections.extend((1..messages).map(|i| {
+                Section::in_box(
+                    &format!("d-chat-m{}", i + 1),
+                    "msg".into(),
+                    blocks::markdown("Hot"),
+                )
+            }));
+            rendered_doc("d-chat", sections)
+        };
+        commit(root, &[chat(1)], &[]);
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        for group in [GROUP, OTHER] {
+            embed_with(
+                root,
+                group,
+                four_bytes,
+                || Ok(Fixed(Arc::default())),
+                None,
+                &Progress::noop(),
+                &StopFlag::new(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(unembedded(root, group).await, 0);
+        }
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+
+        commit(root, &[chat(2)], &[]);
+        recording.take();
+        index_step(root, &[GROUP, OTHER]).await.unwrap();
+        let mut by_name = BTreeMap::new();
+        for ran in recording.take() {
+            let name = ran
+                .sql
+                .strip_prefix("/* sql:")
+                .and_then(|rest| rest.split_once(" */"))
+                .map_or(ran.sql.as_str(), |(name, _)| name);
+            *by_name.entry(name.to_string()).or_default() += ran.work.vm_steps;
+        }
+        by_name
+    }
+
+    /// The statements of the index step that walk an index entry for each
+    /// document of the library, to find which sources have any.
+    const WALK_THE_DOCUMENTS: [&str; 4] = [
+        "etl.render.grid.list_documents_by_source",
+        "search_index.chunks.find_unkept_model",
+        "search_index.chunks.list_cut_of_dropped_sources",
+        "search_index.store.list_documents_of_dropped_sources",
+    ];
+
+    /// Two passes at the end of the step read every chunk of the library
+    /// after every sync, 8 to 18 seconds of one of 2 million chunks, and
+    /// no test ran the whole step beside enough of a library to show it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_message_costs_the_index_step_the_same_in_a_large_library() {
+        let mut small = indexing_one_message_beside(20).await;
+        let mut large = indexing_one_message_beside(1_000).await;
+        for name in WALK_THE_DOCUMENTS {
+            let grew = large.remove(name).unwrap() - small.remove(name).unwrap();
+            assert!(
+                grew <= 2 * 980 * 12,
+                "{name} took {grew} more steps for 1,960 more documents"
+            );
+        }
+        for name in [
+            "search_index.chunks.read_discarded",
+            "search_index.store.insert_fts_texts",
+        ] {
+            assert!(small.contains_key(name), "{name} did not run: {small:#?}");
+        }
+        assert_eq!(large, small, "SQLite's steps by statement");
+    }
+
     /// Every way the names above a document change without its own row or
     /// its pieces changing: each is found by the new names and not the old.
     #[tokio::test(flavor = "multi_thread")]
