@@ -99,6 +99,35 @@ struct Checked<'a> {
     kept: Vec<&'a RenderedDocument>,
 }
 
+/// Whether the rows and filings of `md`, which has some, are one
+/// document's.
+pub(crate) fn document_is_sound(md: &RenderedDocument) -> Result<()> {
+    document_row(&md.rows, &md.document_uuid)?;
+    if let Some(why) = misfiled(md) {
+        bail!("{why}");
+    }
+    let uuids: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+    if let Some(twice) = first_repeated(&uuids) {
+        bail!(
+            "document {}: two of its rows have the uuid {twice}",
+            md.document_uuid
+        );
+    }
+    if let Some(f) = md
+        .filings
+        .iter()
+        .find(|f| f.document_uuid != md.document_uuid)
+    {
+        bail!(
+            "document {} carries a filing of {} under document {}",
+            md.document_uuid,
+            f.node_uuid,
+            f.document_uuid
+        );
+    }
+    Ok(())
+}
+
 fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
     let mut checked = Checked {
         empty: Vec::new(),
@@ -110,18 +139,8 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
             checked.empty.push(md.document_uuid.clone());
             continue;
         }
-        document_row(&md.rows, &md.document_uuid)?;
-        if let Some(why) = misfiled(md) {
-            bail!("{why}");
-        }
-        let uuids: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
-        if let Some(twice) = first_repeated(&uuids) {
-            bail!(
-                "document {}: two of its rows have the uuid {twice}",
-                md.document_uuid
-            );
-        }
-        for uuid in uuids {
+        document_is_sound(md)?;
+        for uuid in md.rows.iter().map(|r| r.uuid.as_str()) {
             if let Some(other) = holder.insert(uuid, &md.document_uuid) {
                 bail!(
                     "documents {other} and {} both hold a row with the uuid {uuid}; \
@@ -129,18 +148,6 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
                     md.document_uuid
                 );
             }
-        }
-        if let Some(f) = md
-            .filings
-            .iter()
-            .find(|f| f.document_uuid != md.document_uuid)
-        {
-            bail!(
-                "document {} carries a filing of {} under document {}",
-                md.document_uuid,
-                f.node_uuid,
-                f.document_uuid
-            );
         }
         checked.kept.push(md);
     }

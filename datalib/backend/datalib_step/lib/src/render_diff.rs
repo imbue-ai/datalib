@@ -9,6 +9,7 @@
 use futures::future::BoxFuture;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
@@ -25,10 +26,10 @@ use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
-use crate::planned_source::{PlannedSource, Processors};
+use crate::planned_source::{PlannedSource, Processors, Renders};
 use crate::render::{
-    declared_render_params, declared_render_versions, every_stored_version_must_be_declared,
-    seal_run, Ending, Fate, RenderReport, RenderSource, RunEnd,
+    declared_render_versions, every_stored_version_must_be_declared, seal_run, Ending, Fate,
+    RenderReport, RenderSource, RunEnd,
 };
 use crate::source::StepEnv;
 
@@ -180,11 +181,11 @@ async fn run_unboxed(
         source_type,
         ..
     } = planned;
-    let Processors::Render(processors) = processors else {
+    let Processors::Render(renders) = processors else {
         anyhow::bail!("the diff driver was handed source {name:?}'s download processors");
     };
     anyhow::ensure!(
-        !processors.is_empty(),
+        !renders.is_empty(),
         "diff group {name:?}: its source's type `{source_type}` renders nothing, so there \
          is nothing to compare"
     );
@@ -204,10 +205,9 @@ async fn run_unboxed(
         progress: progress.clone(),
     };
     let pair = pair.clone();
-    let report =
-        tokio::task::spawn_blocking(move || render_diff_source(&processors, source, &pair))
-            .await
-            .context("diff render task panicked")?;
+    let report = tokio::task::spawn_blocking(move || render_diff_source(&renders, source, &pair))
+        .await
+        .context("diff render task panicked")?;
     let report = match report {
         Ok(r) => r,
         Err(e) => {
@@ -243,6 +243,37 @@ struct Side {
     capped: bool,
 }
 
+impl Side {
+    /// Keep what one side made, unless that is a document past the cap.
+    fn keep(&mut self, out: Emitted, pin: &str, max_documents: usize) -> Result<()> {
+        if let Some(render_unit) = out.render_unit_key() {
+            self.render_units
+                .entry(render_unit.to_string())
+                .or_default();
+        }
+        let md = match out {
+            Emitted::Document(md) => md,
+            Emitted::Node(node) => {
+                self.nodes.insert(node.uuid().to_string(), node);
+                return Ok(());
+            }
+        };
+        let held = self.docs.contains_key(&md.document_uuid);
+        if self.capped || (self.docs.len() >= max_documents && !held) {
+            self.capped = true;
+            return Err(DiffTooLarge {
+                pin: pin.to_string(),
+                max_documents,
+            }
+            .into());
+        }
+        let sections = md.sections.clone();
+        let uuid = md.document_uuid.clone();
+        self.docs.insert(uuid, Collected { md, sections });
+        Ok(())
+    }
+}
+
 /// One emitted document with its markdown as sections, read off the
 /// file the renderer just wrote when it declared none.
 struct Collected {
@@ -251,7 +282,7 @@ struct Collected {
 }
 
 pub fn render_diff_source(
-    processors: &[Box<dyn RenderProcessor>],
+    renders: &Renders,
     source: RenderSource,
     pair: &DiffPair,
 ) -> Result<RenderReport> {
@@ -261,11 +292,11 @@ pub fn render_diff_source(
         data_root,
         rendered_root,
         now,
+        raw_db,
         progress,
         ..
     } = source;
-    let declared = declared_render_versions(processors);
-    let declared_params = declared_render_params(processors);
+    let declared_params = renders.declared_params();
     let store = IndexedMarkdownStore::open(&rendered_root, provider)
         .map(|s| s.with_now(&now))
         .with_context(|| format!("open diff render store for {}", name))?;
@@ -279,30 +310,29 @@ pub fn render_diff_source(
     // `to`. The stale set is empty rather than absent so the scan
     // decides alone: `None` would mean "render everything".
     let none_stale: HashSet<String> = HashSet::new();
-    let to_side = collect(
-        processors,
-        &name,
-        &data_root,
-        &now,
-        &progress,
-        Some(&pair.read_from),
-        &pair.read_to,
-        &none_stale,
-        pair.max_documents,
-    )
-    .context("render the `to` side")?;
-    let from_side = collect(
-        processors,
-        &name,
-        &data_root,
-        &now,
-        &progress,
-        Some(&pair.read_to),
-        &pair.read_from,
-        &none_stale,
-        pair.max_documents,
-    )
-    .context("render the `from` side")?;
+    let max = pair.max_documents;
+    let side = |pin: &str, since: &str| match renders {
+        Renders::Processors(processors) => collect(
+            processors,
+            &name,
+            &data_root,
+            &now,
+            &progress,
+            Some(since),
+            pin,
+            &none_stale,
+            max,
+        ),
+        Renders::Organize(source) => {
+            let raw_db = raw_db.as_deref().context("a diff has a raw store")?;
+            let mut side = Side::default();
+            let mut keep = |out| side.keep(out, pin, max);
+            crate::organize::emitted_at(source, raw_db, pin, since, &mut keep)?;
+            Ok(side)
+        }
+    };
+    let to_side = side(&pair.read_to, &pair.read_from).context("render the `to` side")?;
+    let from_side = side(&pair.read_from, &pair.read_to).context("render the `from` side")?;
     tracing::info!(
         source = %name,
         render_units = to_side.render_units.len(),
@@ -466,7 +496,10 @@ pub fn render_diff_source(
     let holdings = store.holdings()?;
     let head = store.content_version()?;
     store.close();
-    every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;
+    if let Renders::Processors(processors) = renders {
+        let declared = declared_render_versions(processors);
+        every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;
+    }
     Ok(RenderReport {
         docs,
         removed: sealed.removed,
@@ -497,44 +530,18 @@ fn collect(
     stale: &HashSet<String>,
     max_documents: usize,
 ) -> Result<Side> {
-    let mut side = Side::default();
-    let mut on_doc = |out: Emitted| -> Result<()> {
-        let md = match out {
-            Emitted::Document(md) => md,
-            Emitted::Node(node) => {
-                side.nodes.insert(node.uuid().to_string(), node);
-                return Ok(());
-            }
-        };
-        if side.capped
-            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.document_uuid))
-        {
-            side.capped = true;
-            return Err(DiffTooLarge {
-                pin: pin.to_string(),
-                max_documents,
-            }
-            .into());
-        }
-        let sections = md.sections.clone();
-        side.docs
-            .insert(md.document_uuid.clone(), Collected { md, sections });
-        Ok(())
-    };
+    let side = Mutex::new(Side::default());
+    let mut on_doc = |out: Emitted| side.lock().unwrap().keep(out, pin, max_documents);
     // A side that could not build a render unit has no document for it, and
     // the diff shows it gone on that side.
     let mut on_declare = |render_unit: &str, end: RenderUnitEnd<'_>| -> Result<()> {
-        match end {
-            RenderUnitEnd::Read(inputs) => {
-                side.render_units
-                    .insert(render_unit.to_string(), inputs.to_vec());
-            }
-            RenderUnitEnd::Excluded => {
-                side.render_units
-                    .insert(render_unit.to_string(), Vec::new());
-            }
-            RenderUnitEnd::Failed(_) => {}
-        }
+        let inputs = match end {
+            RenderUnitEnd::Read(inputs) => inputs.to_vec(),
+            RenderUnitEnd::Excluded => Vec::new(),
+            RenderUnitEnd::Failed(_) => return Ok(()),
+        };
+        let mut side = side.lock().unwrap();
+        side.render_units.insert(render_unit.to_string(), inputs);
         Ok(())
     };
     // A diff compares documents; what a side could not parse is not
@@ -560,6 +567,7 @@ fn collect(
         futures::executor::block_on(proc.run(&ctx))
             .with_context(|| format!("processor {} at {pin}", proc.id()))?;
     }
+    let side = side.into_inner().unwrap();
     if side.capped {
         return Err(DiffTooLarge {
             pin: pin.to_string(),

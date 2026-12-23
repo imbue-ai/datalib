@@ -40,7 +40,7 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 pub const RENDER_VERSION: u32 = 32;
 
 /// The title of a thread whose first email has no subject.
-const NO_SUBJECT: &str = "(no subject)";
+pub(crate) const NO_SUBJECT: &str = "(no subject)";
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this

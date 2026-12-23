@@ -1571,31 +1571,6 @@ files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT channel_id FROM messages INDEXED BY messages_by_channel WHERE channel_id IS NOT NULL ORDER BY channel_id LIMIT ?1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A full render pages through every conversation, by design; a narrowed pass names its conversations."
-
-[[scan]]
-statement = "/* sql:discord_render.list_payloads */ SELECT id, json(payload) FROM channels WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per channel, thread and direct message, few beside the messages."
-
-[[scan]]
-statement = "/* sql:discord_render.list_payloads */ SELECT id, json(payload) FROM guilds WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per server copied, few beside the messages."
-
-[[scan]]
-statement = "/* sql:discord_render.list_payloads */ SELECT id, json(payload) FROM roles WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per role of a server copied, few beside the messages."
-
-[[scan]]
-statement = "/* sql:discord_render.list_payloads */ SELECT id, json(payload) FROM users WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per person a message names, few beside the messages."
-
-[[scan]]
 statement = "/* sql:chatgpt_render.list_gizmos */ WITH RECURSIVE g(id) AS ( SELECT min(json_extract(payload, '$.gizmo_id')) FROM conversations INDEXED BY conversations_by_gizmo UNION ALL SELECT (SELECT min(json_extract(payload, '$.gizmo_id')) FROM conversations INDEXED BY conversations_by_gizmo WHERE json_extract(payload, '$.gizmo_id') > g.id) FROM g WHERE g.id IS NOT NULL) SELECT id FROM g WHERE id IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per project; each is found by a seek past the one before it in an expression index, which reads no payload (doltlite_facts plans::an_expression_index_lists_a_payload_fields_values_by_seeks)."
@@ -1609,11 +1584,6 @@ why = "What is walked is the recursion's own rows, one per project; each is foun
 statement = "/* sql:claude_render.list_conversation_orgs */ WITH RECURSIVE o(id) AS ( SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org UNION ALL SELECT (SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org WHERE org_uuid > o.id) FROM o WHERE o.id IS NOT NULL) SELECT id, (SELECT org_name FROM conversations INDEXED BY conversations_org WHERE org_uuid = o.id LIMIT 1) FROM o WHERE id IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per organization; each is found by a seek past the one before it in `conversations_org`, and its name is read off one of its conversations."
-
-[[scan]]
-statement = "/* sql:discord_render.list_conversations */ WITH RECURSIVE c(id) AS ( SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel UNION ALL SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel WHERE channel_id > c.id) FROM c WHERE c.id IS NOT NULL) SELECT id FROM c WHERE id IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "What is walked is the recursion's own rows, one per conversation; each is found by a seek past the one before it."
 
 [[scan]]
 statement = "/* sql:signal_render.count_messages_of_missing_chats */ WITH RECURSIVE named(chat_id) AS ( SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat UNION ALL SELECT (SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat WHERE chat_id > named.chat_id) FROM named WHERE named.chat_id IS NOT NULL ) SELECT n.chat_id, (SELECT COUNT(*) FROM chat_items INDEXED BY chat_items_by_chat WHERE chat_id = n.chat_id) FROM named n WHERE n.chat_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = n.chat_id) ORDER BY n.chat_id"
@@ -1984,3 +1954,58 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:google_takeout_render.list_keep_files */ SELECT id, blake3 FROM keep_attachments WHERE blake3 IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every held file of every Keep note by design, once per render pass."
+
+[[scan]]
+statement = "/* sql:etl.organize.check_any_row[users] */ SELECT EXISTS (SELECT 1 FROM \"users\")"
+files = ["*/ingest/entities.doltlite_db"]
+why = "EXISTS stops at the first row."
+
+[[scan]]
+statement = "/* sql:etl.organize.clear_retired_functions */ DELETE FROM organize_functions WHERE position = ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row per function a source is made of: under ten."
+
+[[scan]]
+statement = "/* sql:etl.organize.list_functions */ SELECT name, stamp FROM organize_functions WHERE position != ?"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row per function a source is made of: under ten."
+
+[[scan]]
+statement = "/* sql:etl.organize.list_units_named[messages] */ SELECT DISTINCT CAST(\"channel_id\" AS TEXT) FROM \"messages\" WHERE \"channel_id\" IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Only where every unit is to be built, which reads every message; after that the diff names them."
+
+[[scan]]
+statement = "/* sql:etl.organize.list_units_named[users] */ SELECT DISTINCT CAST(\"id\" AS TEXT) FROM \"users\" WHERE \"id\" IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Only where every unit is to be built, which reads every user; after that the diff names them."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_every_problem */ SELECT problem FROM organize_problems ORDER BY problem_uuid"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "What units found wrong with raw rows, listed whole to work out which problem stands for each row: a handful in a healthy source."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[account] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"account\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per signed-in account."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_shape */ SELECT ddl FROM organize_shape LIMIT 1"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_every_render_unit */ SELECT uuid, coalesce(render_unit_key, '') FROM node_renders WHERE uuid NOT IN (SELECT uuid FROM problem_nodes)"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Only where every unit is to be built: a store the engine has not written before, or a function that changed."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_problems_in_nothing_held */ SELECT uuid, scope_key FROM problem_nodes WHERE step_id = ? AND scope_key NOT IN (SELECT uuid FROM node_renders)"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row per problem the source has, each looked up by its key: a handful in a healthy source."

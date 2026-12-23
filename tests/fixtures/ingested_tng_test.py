@@ -1081,11 +1081,20 @@ class IngestedTngPipelineTest(unittest.TestCase):
             source = store.parent.parent.name
             if source in DIFF_GROUPS:
                 continue
+            # A source that is a list of `organize` functions keeps what
+            # each of their units read in a table of its own.
+            organized = self._query(
+                store, "SELECT name FROM sqlite_master WHERE name = 'organize_reads';"
+            )
+            units = (
+                "SELECT DISTINCT fn || ' ' || unit AS k FROM organize_reads"
+                if organized
+                else "SELECT DISTINCT render_unit_key AS k FROM render_inputs"
+            )
             for line in self._query(
                 store,
                 "SELECT k || '|' || EXISTS (SELECT 1 FROM node_renders n "
-                "WHERE n.render_unit_key = k) "
-                "FROM (SELECT DISTINCT render_unit_key AS k FROM render_inputs);",
+                f"WHERE n.render_unit_key = k) FROM ({units});",
             ):
                 unit, did = line.rsplit("|", 1)
                 key = (types[source], unit)

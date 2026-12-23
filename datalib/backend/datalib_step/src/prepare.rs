@@ -494,10 +494,10 @@ async fn another_version_rendered(
         tree.clone(),
         params,
     )?;
-    let crate::planned_source::Processors::Render(processors) = planned.processors else {
+    let crate::planned_source::Processors::Render(renders) = planned.processors else {
         return Ok(false);
     };
-    tokio::task::spawn_blocking(move || crate::render::another_version_rendered(&tree, &processors))
+    tokio::task::spawn_blocking(move || crate::render::another_version_rendered(&tree, &renders))
         .await
         .context("reading the render store's versions panicked")?
 }

@@ -112,7 +112,9 @@ pub fn plan(
                         // Rate-limit bounds are download-only machinery.
                         download_params: Default::default(),
                         params,
-                        processors: Processors::Render($rnp::processor::plan_render(ctx, cfg)?),
+                        processors: Processors::Render(
+                            $rnp::processor::plan_render(ctx, cfg)?.into(),
+                        ),
                     }
                 }
             }
@@ -161,7 +163,7 @@ pub fn plan(
                         reach: None,
                         download_params: Default::default(),
                         params,
-                        processors: Processors::Render(Vec::new()),
+                        processors: Processors::Render(Vec::new().into()),
                     }
                 }
             }
@@ -667,10 +669,10 @@ mod tests {
             params,
         )
         .unwrap();
-        let Processors::Render(processors) = planned.processors else {
+        let Processors::Render(renders) = planned.processors else {
             panic!("{source_type}: a render plan holds render processors");
         };
-        crate::render::declared_render_params(&processors)
+        renders.declared_params()
     }
 
     /// Every knob of every render config is a render param, so changing

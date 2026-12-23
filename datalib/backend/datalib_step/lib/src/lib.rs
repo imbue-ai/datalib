@@ -30,6 +30,7 @@ pub mod modal;
 #[cfg(test)]
 mod modal_fake;
 mod modal_run;
+mod organize;
 #[cfg(test)]
 mod picture_files;
 pub mod planned_source;

@@ -58,6 +58,7 @@ what each column holds:
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
+| `organize_*` | the same for a source that is a list of functions, which Discord is ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
 
 What the store promises whoever reads it:
 
@@ -306,6 +307,7 @@ what clears it:
 | parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the document |
 | parse, no document yet | `RenderCtx::report_unparsed` with a `ReadScope` | the tables the parse read whole |
 | render, whole document | `RenderCtx::report_document_failed` | the document, when it next renders |
+| drawing what is stored | a trial draw as each document is written (`etl/render/src/trial.rs`); the piece that will not draw says "This could not be shown." | the document |
 
 The download's are in its raw store, by its own rules
 ([ingestion § "Error handling"](data_architecture_ingestion.md#error-handling)),
@@ -358,6 +360,12 @@ rule both rest on:
 
 A document's absence from a run has three meanings (gone, not looked at,
 could not look), and reading it as "gone" deletes live data.
+
+There are two ways a source does this. **A source that is a list of
+functions** says what one unit is and what it reads, and
+[`etl/organize`](../../datalib/backend/etl/organize/README.md) works out
+the rest. Discord is the only one so far. **Every other source**
+does what the rest of this section says.
 
 ### What is recorded
 

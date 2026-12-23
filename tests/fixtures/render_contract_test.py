@@ -779,10 +779,13 @@ class RenderContractTest(unittest.TestCase):
         render_units: list[str] | None
         documents: int
         rendered: int | None
+        at_least: int | None = None
 
     def _readers_of(self, source_dir: Path, table: str, row_id: str) -> Readers:
         """One spawn for all three: this runs twice per one-row mutation."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
+        if self._is_organized(db):
+            return self._organized_readers_of(source_dir, table, row_id)
         render_units_sql = (
             "SELECT DISTINCT render_unit_key FROM render_inputs "
             f"WHERE input_table = '{table}' AND input_id IN ('{row_id}', '*')"
@@ -799,12 +802,98 @@ class RenderContractTest(unittest.TestCase):
                 "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1;",
             )
         )
-        log = got["log"]
-        m = re.match(r"render \S+: (\d+) document\(s\)", log[0]) if log else None
         return self.Readers(
             render_units=None if got["declared"][0] == "0" else got["render_units"],
             documents=int(got["documents"][0]),
-            rendered=int(m.group(1)) if m else None,
+            rendered=self._documents_written(got["log"]),
+        )
+
+    def _is_organized(self, db: Path) -> bool:
+        """Whether the source is a list of `organize` functions. Asked once
+        a source."""
+        source = db.parent.parent.name
+        known = self.__dict__.setdefault("_organized", {})
+        if source not in known:
+            sql = "SELECT 1 FROM sqlite_master WHERE name = 'organize_functions';"
+            known[source] = bool(self._rows(db, sql))
+        return known[source]
+
+    @staticmethod
+    def _documents_written(log: list[str]) -> int | None:
+        m = re.match(r"render \S+: (\d+) document\(s\)", log[0]) if log else None
+        return int(m.group(1)) if m else None
+
+    def _organized_readers_of(
+        self, source_dir: Path, table: str, row_id: str
+    ) -> Readers:
+        """The same of a source that is a list of `organize` functions. A
+        unit is recorded to have read a row by whichever column it asked
+        for it by, and the rows that name the unit, by the column its
+        function's stamp says, are not recorded. So the row is looked up by
+        what it says now and by what it said before the mutation."""
+        db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
+        naming = (
+            "SELECT f.name AS fn, u.value ->> 0 AS tbl, u.value ->> 1 AS col "
+            "FROM organize_functions f, json_each(f.stamp, '$.units') u"
+        )
+        asked = self._rows(
+            db,
+            f"SELECT DISTINCT col FROM organize_reads WHERE tbl = '{table}' "
+            f"UNION SELECT col FROM ({naming}) WHERE tbl = '{table}';",
+        )
+        raws = [
+            root / "ingest" / "entities.doltlite_db"
+            for root in (source_dir, self.workspace / source_dir.name)
+        ]
+        pk = self._rows(
+            raws[0], f"SELECT name FROM pragma_table_info('{table}') WHERE pk;"
+        )[0]
+        said = {
+            (column, value)
+            for column in asked
+            if column != "*"
+            for raw in raws
+            for value in self._rows(
+                raw, f"SELECT {column} FROM {table} WHERE {pk} = '{row_id}';"
+            )
+        }
+        whole = f"WHERE tbl = '{table}' AND col = '*'"
+        keys = [f"SELECT fn || ' ' || unit AS k FROM organize_reads {whole}"]
+        for column, value in sorted(said):
+            keys.append(
+                "SELECT fn || ' ' || unit FROM organize_reads WHERE "
+                f"tbl = '{table}' AND col = '{column}' AND value = '{value}'"
+            )
+            keys.append(
+                f"SELECT fn || ' {value}' FROM ({naming}) "
+                f"WHERE tbl = '{table}' AND col = '{column}'"
+            )
+        units_sql = " UNION ".join(keys)
+        got = self._split_by_sentinel(
+            self._rows(
+                db,
+                f"SELECT '#render_units'; {units_sql}; "
+                f"SELECT '#documents'; SELECT COUNT(*) FROM node_renders r "
+                "JOIN datalib_nodes g ON g.uuid = r.uuid AND g.is_document = 1 "
+                f"WHERE r.render_unit_key IN ({units_sql}); "
+                "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1; "
+                "SELECT '#runs'; SELECT COUNT(*) FROM dolt_log();",
+            )
+        )
+        # A run that owed nothing commits nothing, and the last commit is
+        # then the workspace's.
+        before = self._rows(
+            self.workspace / source_dir.name / db.relative_to(source_dir),
+            "SELECT COUNT(*) FROM dolt_log();",
+        )
+        return self.Readers(
+            render_units=got["render_units"] if asked else None,
+            documents=int(got["documents"][0]),
+            rendered=0
+            if got["runs"] == before
+            else self._documents_written(got["log"]),
+            # A column no function reads names nobody.
+            at_least=0,
         )
 
     def _check(
@@ -897,6 +986,8 @@ class RenderContractTest(unittest.TestCase):
                 readers_after = declared.render_units or []
                 after, rendered = declared.documents, declared.rendered
                 lo, hi = min(before, after), max(before, after)
+                if declared.at_least is not None:
+                    lo = declared.at_least
                 if rendered is None or not lo <= rendered <= hi:
                     failures.append(
                         f"{source}: {kind} {table}\n  one row changed; the store declared "

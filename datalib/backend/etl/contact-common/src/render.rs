@@ -90,6 +90,21 @@ pub fn render_all(
     Ok(summary)
 }
 
+/// `contacts` drawn.
+pub fn card_documents(
+    profile: &ContactRenderProfile,
+    contacts: &[ContactDoc],
+    source_id: &str,
+) -> Result<Vec<RenderedDocument>> {
+    let mut out = Vec::new();
+    let mut keep = |md| {
+        out.push(md);
+        Ok(())
+    };
+    render_all(profile, contacts, source_id, &Progress::noop(), &mut keep)?;
+    Ok(out)
+}
+
 /// [`render_all`]'s loop, for a provider that renders its contacts a
 /// batch at a time into one summary; it sets the progress length itself.
 pub fn render_into(

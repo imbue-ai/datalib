@@ -52,7 +52,8 @@ RAW_BOOKKEEPING = {
 
 # What two right renders of one commit may differ in: when each ran, which
 # commit a run that found nothing new left the cursor at, and the build.
-RENDER_IGNORED_TABLES = {"_datalib_meta"}
+# An organized source moves its cursor only when a change could matter to it.
+RENDER_IGNORED_TABLES = {"_datalib_meta", "organize_raw_cursor"}
 RENDER_IGNORED_COLUMNS = {
     "render_cursor": {"rendered_at_utc", "tz_offset", "raw_commit"},
 }
