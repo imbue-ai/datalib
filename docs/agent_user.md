@@ -660,8 +660,9 @@ document.
 - **On a mac, a step fails with "Operation not permitted" on a file**:
   every step and applet may write only its library, the temp folder and
   Datalib's cache folders, and not `config.toml`, `system/bin` or
-  `system/packages`. Each refused write is a `write_refused` row, as
-  above, naming the path
+  `system/packages`. A refused write the kernel reports (not every one
+  of a program that is not Apple's) is a `write_refused` row, as above,
+  naming the path
   ([`config_model.md`](dev/config_model.md#what-a-step-may-write-on-a-mac)).
 - **A sync stuck on `database is locked`**: something holds a write
   transaction on that store — usually a writable `doltlite` session;

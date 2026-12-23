@@ -679,9 +679,8 @@ mod tests {
     }
 
     /// On a mac a held process writes only the folders it is given, not a
-    /// file refused inside one, and cannot read a file it may not; each
-    /// refusal is reported with its path. With the network, it is held all
-    /// the same.
+    /// file refused inside one, and cannot read a file it may not. With the
+    /// network, it is held all the same.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_mac_holds_every_process_to_its_folders() {
@@ -702,14 +701,51 @@ mod tests {
         ] {
             assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);
         }
+    }
+
+    /// A refused write and a refused read are reported with the path, by
+    /// an Apple program: the kernel reports each of theirs, and only some
+    /// of anyone else's (`macos.rs`).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_reports_a_refused_write_and_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("allowed")).unwrap();
+        std::fs::write(dir.path().join("secret"), "s").unwrap();
+        let held = Limits {
+            network: Network::Any,
+            writes: held_writes(dir.path()),
+        };
         let outside = real_path(&dir.path().join("outside"));
+        let ran = run_held(
+            &held,
+            Holds::On,
+            Path::new("/usr/bin/touch"),
+            &[outside.to_str().unwrap()],
+        );
+        assert!(!ran.ok, "touch wrote {}", outside.display());
         let wanted = |a: &Attempt| {
             a.refused() == Refused::Write && a.what.ends_with(outside.to_str().unwrap())
         };
         let attempts = ran.attempts_once(wanted);
         let found = attempts.iter().find(|a| wanted(a)).expect("matched");
-        assert_eq!(found.pid, ran.pid, "{attempts:#?}");
-        ran.attempts_once(|a| a.refused() == Refused::Read);
+        assert_eq!(
+            (found.program.as_str(), found.pid),
+            ("touch", ran.pid),
+            "{attempts:#?}"
+        );
+
+        let secret = real_path(&dir.path().join("secret"));
+        let ran = run_held(
+            &held,
+            Holds::On,
+            Path::new("/bin/cat"),
+            &[secret.to_str().unwrap()],
+        );
+        assert!(!ran.ok, "cat read {}", secret.display());
+        ran.attempts_once(|a| {
+            a.refused() == Refused::Read && a.what.ends_with(secret.to_str().unwrap())
+        });
     }
 
     /// The holds off, the same child writes and reads what it likes.

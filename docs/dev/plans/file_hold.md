@@ -10,9 +10,10 @@ may write, on a mac"). What the measurement changed:
   A mac holds every step and applet to its whole library instead, less
   `config.toml`, `system/bin`, `system/packages` and the server's own
   files, so no `files.write` key was needed.
-- §6 was wrong about macOS: once `log stream` is reading, a single
-  refused write or connect by any program is reported (30 of 30 each on
-  macOS 26.7). A refusal is a `write_refused` or `read_refused` problem.
+- §6 holds for macOS: every refusal of an Apple program is reported, but
+  only some of another program's (of 20 single refused writes, 20 in one
+  run and 12 in the next). A reported refusal is a `write_refused` or
+  `read_refused` problem.
 
 Not built: Linux (Landlock), and reads (stages 2 to 4).
 

@@ -652,12 +652,14 @@ they have seen it. What each platform can say:
 - **macOS** reports what the kernel's log says, which `log stream`
   reads back by a tag each start's profile carries:
   `network-outbound remote:*:443` with the address left out, or
-  `file-write-create /Users/…/notes.txt`. The runner starts the step
-  once the stream is reading, and from then on a refusal of any program
-  reaches it (30 of 30 single refused writes, and 30 of 30 single
-  refused connects, by a program not Apple's, on macOS 26.7). Inside a
-  sandbox the runner was told of (`DATALIB_OUTER_SANDBOX`), nothing is
-  held, so nothing is reported.
+  `file-write-create /Users/…/notes.txt`. The log has every refusal of
+  an Apple program (`curl`, `touch`, `python3` under `/usr/bin`), but
+  only some of any other program's, Datalib's own included: on macOS
+  26.7, of 20 single refused writes by one program, one run reported all
+  20 and the next 12. A refusal that is not reported still fails its
+  call with "Operation not permitted", which the program's own error
+  names. Inside a sandbox the runner was told of
+  (`DATALIB_OUTER_SANDBOX`), nothing is held, so nothing is reported.
 
 An `[[applets]]` entry's `network` means the same, and the server's
 applet gateway starts the applet the same way. An applet listens on a
