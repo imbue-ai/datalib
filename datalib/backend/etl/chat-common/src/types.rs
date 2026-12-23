@@ -227,7 +227,9 @@ pub struct NormalizedChatItem {
     /// What the item says, in the form its text came in
     /// (`datalib_etl_render::blocks`): typed text, someone's markdown, or
     /// blocks the provider built. Text items always carry this; attachment
-    /// items use it as the caption; system items use it as the summary.
+    /// items use it as the caption. A system item with no `system_note` is
+    /// drawn as its one line: one paragraph, where the line names someone
+    /// by their chip.
     pub text: Vec<Block>,
     pub kind: ItemKind,
     pub attachments: Vec<NormalizedAttachment>,

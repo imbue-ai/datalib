@@ -35,7 +35,7 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 6;
+pub const RENDER_VERSION: u32 = 7;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -293,9 +293,17 @@ impl Building<'_> {
         let (author_display, author_kind, author_handle) = self.author(raw);
         let kind = raw.get("type").and_then(Value::as_i64).unwrap_or(0);
         let mut problems = Vec::new();
-        let note = match system_note(kind, raw, self) {
+        let note: Option<Vec<Inline>> = match system_note(kind, raw, self) {
             System::Said => None,
-            System::Note(note) => Some(format!("{author_display} {note}")),
+            System::Note(note) => {
+                let who = blocks::person(&author_display, author_handle.as_ref());
+                Some(
+                    vec![who, blocks::text(" ")]
+                        .into_iter()
+                        .chain(note)
+                        .collect(),
+                )
+            }
             System::Unknown => {
                 problems.push(Problem::explained(
                     Reason::UncoveredType,
@@ -307,18 +315,26 @@ impl Building<'_> {
         };
         let content = text(raw, "content").unwrap_or("");
         let reply = self.replied_to(raw, kind);
+        let mut mentions = mentioned(content);
+        if note.is_some() {
+            mentions.extend(moved(kind, raw).and_then(Handle::discord));
+        }
+        let is_event = note.is_some();
         let mut said: Vec<Block> = Vec::new();
-        if note.is_none() {
-            said.extend(reply.map(|r| self.reply_quote(r)));
-            said.extend(read(content, self.labels));
-            said.extend(embeds::draw(raw, self.labels));
+        match note {
+            Some(line) => said.push(Block::Para(line)),
+            None => {
+                said.extend(reply.map(|r| self.reply_quote(r)));
+                said.extend(read(content, self.labels));
+                said.extend(embeds::draw(raw, self.labels));
+            }
         }
         let attachments: Vec<NormalizedAttachment> =
             files_of(raw).into_iter().map(attachment).collect();
-        let item_kind = match (&note, attachments.is_empty()) {
-            (Some(_), _) => ItemKind::System,
-            (None, true) => ItemKind::Text,
-            (None, false) => ItemKind::Attachment,
+        let item_kind = match (is_event, attachments.is_empty()) {
+            (true, _) => ItemKind::System,
+            (false, true) => ItemKind::Text,
+            (false, false) => ItemKind::Attachment,
         };
         let guild = self.channel.and_then(|c| c.guild_id.as_deref());
         NormalizedChatItem {
@@ -326,7 +342,7 @@ impl Building<'_> {
             message_uuid: id.uuid.clone(),
             reply_to: reply.map(|r| ids::message(self.source_id, &r.id).uuid),
             recipients: Vec::new(),
-            mentions: mentioned(content),
+            mentions,
             author_handle,
             author_display,
             author_kind,
@@ -338,7 +354,7 @@ impl Building<'_> {
             attachments,
             reactions: self.reactions(m),
             labels: Vec::new(),
-            system_note: note,
+            system_note: None,
             source_url: Some(link(guild, self.channel_id, Some(&m.id))),
             kind_label: None,
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
@@ -543,30 +559,35 @@ enum System {
     /// Something a person or an app said.
     Said,
     /// What happened, after the name of who did it.
-    Note(String),
+    Note(Vec<Inline>),
     Unknown,
+}
+
+/// Who a message of `kind` says was added to a group or removed from it by
+/// someone else.
+fn moved(kind: i64, raw: &Value) -> Option<&str> {
+    let first = raw.get("mentions").and_then(Value::as_array)?.first()?;
+    let who = text(first, "id")?;
+    let author = raw.get("author").and_then(|a| text(a, "id"));
+    (kind == 1 || (kind == 2 && author != Some(who))).then_some(who)
 }
 
 /// What each of Discord's message types is (its API reference, "Message
 /// Types").
 fn system_note(kind: i64, raw: &Value, b: &Building<'_>) -> System {
     let content = text(raw, "content").unwrap_or("");
-    let named = |id: Option<&str>| id.map(|id| b.label(id)).unwrap_or_default();
-    let mention = || {
-        let first = raw.get("mentions").and_then(Value::as_array)?.first()?;
-        text(first, "id")
+    let did = |what: &str| match moved(kind, raw) {
+        Some(id) => vec![
+            blocks::text(what),
+            blocks::person(&b.label(id), Handle::discord(id).as_ref()),
+        ],
+        None => vec![blocks::text(format!("{what}someone"))],
     };
     let note = match kind {
         0 | 19 | 20 | 23 | 24 | 46 => return System::Said,
-        1 => format!("added {}", named(mention())),
-        2 => {
-            let who = mention();
-            let author = raw.get("author").and_then(|a| text(a, "id"));
-            match who == author {
-                true => "left".to_string(),
-                false => format!("removed {}", named(who)),
-            }
-        }
+        1 => return System::Note(did("added ")),
+        2 if moved(kind, raw).is_some() => return System::Note(did("removed ")),
+        2 => "left".to_string(),
         3 => "started a call".to_string(),
         4 => format!("renamed the conversation to {content}"),
         5 => "changed the conversation's icon".to_string(),
@@ -588,7 +609,7 @@ fn system_note(kind: i64, raw: &Value, b: &Building<'_>) -> System {
         44 => "noted a purchase".to_string(),
         _ => return System::Unknown,
     };
-    System::Note(note)
+    System::Note(vec![blocks::text(note)])
 }
 
 #[cfg(test)]
@@ -778,16 +799,31 @@ mod tests {
         thread["type"] = json!(18);
         let mut new = message("3", RIKER, "from the future");
         new["type"] = json!(99);
-        let got = items("71", vec![joined, thread, new]);
+        let mut added = message("4", RIKER, "");
+        added["type"] = json!(1);
+        added["mentions"] = json!([{"id": PICARD}]);
+        let mut left = message("5", RIKER, "");
+        left["type"] = json!(2);
+        left["mentions"] = json!([{"id": RIKER}]);
+        let got = items("71", vec![joined, thread, new, added, left]);
+        let line = |i: usize| {
+            datalib_etl_render::blocks::draw(&got[i].text)
+                .trim_end()
+                .to_string()
+        };
+        let chip = |name: &str, id: &str| {
+            datalib_etl_render::message::chip_link(name, &Handle::discord(id).unwrap())
+        };
+        let riker = chip("Will Riker", RIKER);
+        assert!(riker.starts_with("[Will Riker]("), "{riker}");
         assert_eq!(got[0].kind, ItemKind::System);
-        assert_eq!(
-            got[0].system_note.as_deref(),
-            Some("Will Riker joined the server")
-        );
-        assert_eq!(
-            got[1].system_note.as_deref(),
-            Some("Will Riker started a thread: Warp core")
-        );
+        assert_eq!(line(0), format!("{riker} joined the server"));
+        assert_eq!(line(1), format!("{riker} started a thread: Warp core"));
+        let picard = chip("Jean-Luc Picard", PICARD);
+        assert_eq!(line(3), format!("{riker} added {picard}"));
+        assert_eq!(got[3].mentions, [Handle::discord(PICARD).unwrap()]);
+        assert_eq!(line(4), format!("{riker} left"));
+        assert!(got[4].mentions.is_empty());
         assert_eq!(
             datalib_etl_render::blocks::draw(&got[2].text).trim_end(),
             "from the future"

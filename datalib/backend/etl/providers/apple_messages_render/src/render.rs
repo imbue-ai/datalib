@@ -9,7 +9,7 @@
 //! database. Attachments are named, not copied (INGEST.md says why), so
 //! each renders as a placeholder carrying its path.
 
-use datalib_etl_render::blocks::typed;
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -39,7 +39,7 @@ use datalib_sql::{sql, sql_id, Sql};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 11;
+pub const RENDER_VERSION: u32 = 12;
 
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
@@ -329,7 +329,7 @@ impl Pass<'_> {
             format!(
                 // Safe: the one interpolation is one of two literals in `Chats::load`.
                 "SELECT ROWID, guid, text, attributedBody, date, is_from_me, is_read, handle_id, \
-                    item_type, group_action_type, group_title, associated_message_guid, \
+                    item_type, other_handle, group_action_type, group_title, associated_message_guid, \
                     associated_message_type, associated_message_emoji, {thread_originator} \
                FROM message WHERE ROWID IN (SELECT value FROM json_each(?1)) \
               ORDER BY date, ROWID"
@@ -687,12 +687,7 @@ impl ChatBuild {
             (None, "Me".to_string(), AuthorKind::Account)
         } else {
             match handles.get(&handle_id).or(self.identifier.as_ref()) {
-                // A Messages handle is a phone number or an Apple ID email.
-                Some(id) => (
-                    Handle::tel(id).or_else(|| Handle::email(id)),
-                    id.clone(),
-                    AuthorKind::Named,
-                ),
+                Some(id) => (handle_of(id), id.clone(), AuthorKind::Named),
                 None => (None, "?".to_string(), AuthorKind::Unknown),
             }
         };
@@ -722,8 +717,27 @@ impl ChatBuild {
         }
         let attachments = attachments.unwrap_or_default();
         let item_type: i64 = r.get("item_type");
-        let system_note = (item_type != 0)
-            .then(|| group_event(item_type, r.get("group_action_type"), r.get("group_title")));
+        let mut mentions = Vec::new();
+        let event = (item_type != 0).then(|| {
+            let actor = match &author_kind {
+                AuthorKind::Account => blocks::text("You"),
+                AuthorKind::Unknown => blocks::text("Someone"),
+                _ => blocks::person(&author_display, author_handle.as_ref()),
+            };
+            let other: i64 = r.get("other_handle");
+            if other > 0 {
+                self.inputs.read("handle", &other.to_string());
+            }
+            let other = handles.get(&other).map(String::as_str);
+            mentions.extend(other.and_then(handle_of));
+            group_event(
+                item_type,
+                r.get("group_action_type"),
+                r.get("group_title"),
+                actor,
+                other,
+            )
+        });
         let read_mark = r
             .get::<Option<i64>, _>("is_read")
             .map(|read| ReadMark::Read(read != 0));
@@ -736,15 +750,17 @@ impl ChatBuild {
             },
             integer_order,
         );
-        let kind = match (&system_note, attachments.is_empty()) {
+        let kind = match (&event, attachments.is_empty()) {
             (Some(_), _) => ItemKind::System,
             (None, false) => ItemKind::Attachment,
             (None, true) => ItemKind::Text,
         };
         let mut problems = Vec::new();
-        let text = body_text(r.get("text"), r.get("attributedBody"), &mut problems)
-            .map(|t| typed(&t))
-            .unwrap_or_default();
+        let said = body_text(r.get("text"), r.get("attributedBody"), &mut problems);
+        let text = match event {
+            Some(line) => vec![Block::Para(line)],
+            None => said.map(|t| typed(&t)).unwrap_or_default(),
+        };
         if let Some(target) = r.get::<Option<String>, _>("thread_originator_guid") {
             self.replies.push((self.items.len(), target));
         }
@@ -762,7 +778,7 @@ impl ChatBuild {
             attachments,
             reactions: Vec::new(),
             labels: Vec::new(),
-            system_note,
+            system_note: None,
             source_url: None,
             kind_label: None,
             source_ref: Some(UpstreamRef::new(KIND_MESSAGE, guid)),
@@ -775,7 +791,7 @@ impl ChatBuild {
                 .then(Recipient::the_account)
                 .into_iter()
                 .collect(),
-            mentions: Vec::new(),
+            mentions,
             problems,
         });
     }
@@ -826,7 +842,7 @@ impl ChatBuild {
                 .iter()
                 .map(|id| NamedPerson {
                     shown: id.clone(),
-                    handle: Handle::tel(id).or_else(|| Handle::email(id)),
+                    handle: handle_of(id),
                 })
                 .collect(),
         };
@@ -912,14 +928,40 @@ fn tapback_emoji(kind: i64, custom: Option<String>) -> String {
     .to_string()
 }
 
-fn group_event(item_type: i64, action: i64, title: Option<String>) -> String {
-    match (item_type, action) {
-        (1, 0) => "Added someone to the group".to_string(),
-        (1, 1) => "Removed someone from the group".to_string(),
-        (2, _) => format!("Named the group “{}”", title.unwrap_or_default()),
-        (3, _) => "Left the group".to_string(),
-        _ => format!("Messages event (item_type {item_type})"),
-    }
+/// A Messages handle is a phone number or an Apple ID's address.
+fn handle_of(id: &str) -> Option<Handle> {
+    Handle::tel(id).or_else(|| Handle::email(id))
+}
+
+/// `actor` did it, to `other` where it was done to someone.
+fn group_event(
+    item_type: i64,
+    action: i64,
+    title: Option<String>,
+    actor: Inline,
+    other: Option<&str>,
+) -> Vec<Inline> {
+    let other = other.map_or_else(
+        || blocks::text("someone"),
+        |id| blocks::person(id, handle_of(id).as_ref()),
+    );
+    let plain = |did: &str| vec![blocks::text(did)];
+    let did = match (item_type, action) {
+        (1, 0) => vec![
+            blocks::text(" added "),
+            other,
+            blocks::text(" to the group"),
+        ],
+        (1, 1) => vec![
+            blocks::text(" removed "),
+            other,
+            blocks::text(" from the group"),
+        ],
+        (2, _) => plain(&format!(" named the group “{}”", title.unwrap_or_default())),
+        (3, _) => plain(" left the group"),
+        _ => return plain(&format!("Messages event (item_type {item_type})")),
+    };
+    std::iter::once(actor).chain(did).collect()
 }
 
 #[cfg(test)]
@@ -936,6 +978,28 @@ mod tests {
         assert_eq!(apple_date_ms(Some(797_073_300)), Some(1_775_380_500_000));
         assert_eq!(apple_date_ms(Some(0)), None);
         assert_eq!(apple_date_ms(None), None);
+    }
+
+    #[test]
+    fn a_group_event_names_who_did_it_and_to_whom() {
+        let worf = || blocks::person("+12025550102", handle_of("+12025550102").as_ref());
+        let drawn = |item_type, action, other| {
+            let line = group_event(item_type, action, None, worf(), other);
+            blocks::draw(&[Block::Para(line)]).trim_end().to_string()
+        };
+        let chip = "[+12025550102](tel:+12025550102 \"+12025550102\")";
+        assert_eq!(drawn(3, 0, None), format!("{chip} left the group"));
+        assert_eq!(
+            drawn(1, 0, Some("q@continuum.test")),
+            format!(
+                "{chip} added [q@continuum.test](mailto:q@continuum.test \"q@continuum.test\") \
+                 to the group"
+            )
+        );
+        assert_eq!(
+            drawn(1, 1, None),
+            format!("{chip} removed someone from the group")
+        );
     }
 
     #[test]

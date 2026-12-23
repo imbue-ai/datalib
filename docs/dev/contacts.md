@@ -197,13 +197,13 @@ for a person (`NormalizedChatItem::author_handle`, `Recipient::handle`,
 |---|---|---|
 | email | the From address | To, Cc and Bcc (the sender's copy); an `@` or `+` mention, a `mailto:` link in the fresh part of an HTML body |
 | Slack | `slack:<team>/<user>` | a `<@U…>` mention; each reaction's user; the profile's email, on the user's card |
-| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention; the account's own reactions, since Discord names nobody else's |
+| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention; who a system message says was added or removed; the account's own reactions, since Discord names nobody else's |
 | Google Chat | the address of the sender's membership, in that space or another; else the account's id (`google:id/<number>`), for a guest, an app or a deleted account | a `<users/…>` mention, by the same |
 | WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself | each reaction's sender |
 | Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI. An ACI that will not read is a problem on the recipient (`aci`, `CoercionFailed`) |
-| Messages | the number or Apple ID address; the account's own messages by `me:self`, tied to the Apple ID or number the chat's `account_login` names | each tapback's |
+| Messages | the number or Apple ID address; the account's own messages by `me:self`, tied to the Apple ID or number the chat's `account_login` names | each tapback's; who a group event says was added or removed |
 | Google Takeout's Chat and Voice | the address or number | |
-| SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137); a call by the other side's number | the numbers a text the account sent went to; every number the account sent an MMS from, as the account, tied to `me:self` |
+| SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137); a call by the other side's number | who the conversation is with, each member of a group no contact names; the numbers a text the account sent went to; every number the account sent an MMS from, as the account, tied to `me:self` |
 | LinkedIn | a message's sender, by `SENDER PROFILE URL`; the account's owner, by their primary address, on every post and comment | a connection's profile and email address, on their card |
 | Google Drive | a comment's author, by name; the account's own comments by its address, where the file names the account | a person chip in a Doc, by address |
 | Facebook | by name; a deleted account by its conversation, where it is that conversation's only one; a store with no profile knows the owner only as "Me", and gives them none | each Messenger reaction's |
@@ -215,6 +215,11 @@ for a person (`NormalizedChatItem::author_handle`, `Recipient::handle`,
 | Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page |
 | Todoist | a task's adder and a comment's author, by the address the account or its collaborators list gives | a task's assignee |
 | Baby Connect | whoever logged an entry, by the address the account's users list gives | |
+
+**A system line names people by their chips**: "Missed call — Worf",
+"Riker added Data to the group". A provider builds the line as one
+paragraph of `text` ([`blocks::person`](../../datalib/backend/etl/render/src/blocks.rs)),
+since a `system_note` is plain text and loses the handle.
 
 An AI chat's answers are by their model, `ai_model:<id>`, where the
 record names one.

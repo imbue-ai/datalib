@@ -8,7 +8,7 @@
 //! `(chat_jid, key_id, from_me)`. Rowids are stable between backups of one
 //! phone, but they are still not identity.
 
-use datalib_etl_render::blocks::typed;
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -738,13 +738,14 @@ fn build_item(
         names.handle(sender_jid.as_deref().unwrap_or(&key.chat_jid))
     };
 
-    let peer = match detail {
-        Some(Detail::Call(call)) if !call.in_group => call
-            .peer_jid
-            .as_deref()
-            .map(|j| names.label(j, inputs))
-            .unwrap_or_else(|| chat_display.to_string()),
-        _ => chat_display.to_string(),
+    let peer_jid = match detail {
+        Some(Detail::Call(call)) if !call.in_group => call.peer_jid.as_deref(),
+        _ => None,
+    };
+    // A group is no one's handle.
+    let peer = match peer_jid {
+        Some(j) => blocks::person(&names.label(j, inputs), names.handle(j).as_ref()),
+        None => blocks::person(chat_display, names.handle(&key.chat_jid).as_ref()),
     };
     let body = body_of(
         message_type.unwrap_or(0),
@@ -753,8 +754,8 @@ fn build_item(
         detail,
         Who {
             from_me: key.from_me == 1,
-            author: &author_display,
-            peer: &peer,
+            author: blocks::person(&author_display, author_handle.as_ref()),
+            peer,
         },
     );
 
@@ -777,12 +778,12 @@ fn build_item(
         // `docs/dev/data_architecture_parse_and_render.md` §6.
         date_ms: timestamp,
         date_offset_secs: None,
-        text: body.text.map(|t| typed(&t)).unwrap_or_default(),
+        text: body.text,
         kind: body.kind,
         attachments,
         reactions,
         labels: Vec::new(),
-        system_note: body.system_note,
+        system_note: None,
         source_url: None,
         kind_label: None,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
@@ -878,19 +879,18 @@ impl Detail {
 
 /// Who a line about a message names: the account, the author, and the
 /// other side of a call the account made.
-struct Who<'a> {
+struct Who {
     from_me: bool,
-    author: &'a str,
-    peer: &'a str,
+    author: Inline,
+    peer: Inline,
 }
 
-/// How a message draws: its kind, its text or system line, and the problem
+/// How a message draws: its kind, what it says, and the problem
 /// when render cannot show it.
 #[derive(Debug, PartialEq)]
 struct Body {
     kind: ItemKind,
-    text: Option<String>,
-    system_note: Option<String>,
+    text: Vec<Block>,
     place: Option<SharedPlace>,
     problem: Option<Problem>,
 }
@@ -899,18 +899,16 @@ impl Body {
     fn text(text: String) -> Self {
         Body {
             kind: ItemKind::Text,
-            text: Some(text),
-            system_note: None,
+            text: typed(&text),
             place: None,
             problem: None,
         }
     }
 
-    fn system(note: String) -> Self {
+    fn system(line: Vec<Inline>) -> Self {
         Body {
             kind: ItemKind::System,
-            text: None,
-            system_note: Some(note),
+            text: vec![Block::Para(line)],
             place: None,
             problem: None,
         }
@@ -925,13 +923,12 @@ fn body_of(
     text_data: Option<String>,
     has_attachments: bool,
     detail: Option<&Detail>,
-    who: Who<'_>,
+    who: Who,
 ) -> Body {
     let text = text_data.filter(|t| !t.trim().is_empty());
     let as_is = |kind| Body {
         kind,
-        text: text.clone(),
-        system_note: None,
+        text: text.as_deref().map(typed).unwrap_or_default(),
         place: None,
         problem: None,
     };
@@ -940,19 +937,19 @@ fn body_of(
     }
     // A call or a place is known by its own table's row, whatever its type.
     match detail {
-        Some(Detail::Call(call)) => return Body::system(call_note(call, &who)),
+        Some(Detail::Call(call)) => return Body::system(call_line(call, who)),
         Some(Detail::Location(at)) => return location_body(message_type == LIVE_LOCATION, at),
         None => {}
     }
     match message_type {
         TEXT => as_is(ItemKind::Text),
         SYSTEM_NOTICE => as_is(ItemKind::System),
-        CALL if who.from_me => Body::system(format!("Call to {}", who.peer)),
-        CALL => Body::system(format!("Call from {}", who.author)),
-        ALBUM if who.from_me => Body::system("You sent an album".to_string()),
-        ALBUM => Body::system(format!("{} sent an album", who.author)),
-        DELETED if who.from_me => Body::system("You deleted a message".to_string()),
-        DELETED => Body::system(format!("{} deleted a message", who.author)),
+        CALL if who.from_me => Body::system(vec![blocks::text("Call to "), who.peer]),
+        CALL => Body::system(vec![blocks::text("Call from "), who.author]),
+        ALBUM if who.from_me => Body::system(vec![blocks::text("You sent an album")]),
+        ALBUM => Body::system(vec![who.author, blocks::text(" sent an album")]),
+        DELETED if who.from_me => Body::system(vec![blocks::text("You deleted a message")]),
+        DELETED => Body::system(vec![who.author, blocks::text(" deleted a message")]),
         IMAGE | AUDIO | VIDEO | CONTACT_CARD | DOCUMENT | GIF | STICKER | LOCATION
         | LIVE_LOCATION
             if text.is_none() =>
@@ -967,9 +964,9 @@ fn body_of(
                 Some("message_type".to_string()),
                 &format!("message_type {mt} with no text, which render does not know how to draw"),
             )),
-            ..Body::system(format!(
+            ..Body::system(vec![blocks::text(format!(
                 "A WhatsApp message of a kind Datalib cannot show yet (type {mt})"
-            ))
+            ))])
         },
     }
 }
@@ -991,19 +988,28 @@ fn media_label(message_type: i64) -> &'static str {
 
 /// "Missed voice call from Riker", "Video call to Riker, 4:12". A call
 /// with no duration was not picked up.
-fn call_note(call: &Call, who: &Who<'_>) -> String {
+fn call_line(call: &Call, who: Who) -> Vec<Inline> {
     let (medium, cap) = if call.video {
         ("video", "Video")
     } else {
         ("voice", "Voice")
     };
     let length = (call.duration_s > 0).then(|| clock(call.duration_s));
-    match (who.from_me, length) {
-        (false, None) => format!("Missed {medium} call from {}", who.author),
-        (false, Some(l)) => format!("{cap} call from {}, {l}", who.author),
-        (true, None) => format!("{cap} call to {}, not answered", who.peer),
-        (true, Some(l)) => format!("{cap} call to {}, {l}", who.peer),
-    }
+    let (before, person, after) = match (who.from_me, length) {
+        (false, None) => (format!("Missed {medium} call from "), who.author, None),
+        (false, Some(l)) => (format!("{cap} call from "), who.author, Some(l)),
+        (true, None) => (
+            format!("{cap} call to "),
+            who.peer,
+            Some("not answered".to_string()),
+        ),
+        (true, Some(l)) => (format!("{cap} call to "), who.peer, Some(l)),
+    };
+    let after = after.map(|a| blocks::text(format!(", {a}")));
+    [blocks::text(before), person]
+        .into_iter()
+        .chain(after)
+        .collect()
 }
 
 /// `m:ss`, or `h:mm:ss` from an hour.
@@ -1047,8 +1053,7 @@ fn location_body(live: bool, at: &Location) -> Body {
     };
     Body {
         kind: ItemKind::Text,
-        text: url.map(str::to_string),
-        system_note: None,
+        text: url.map(typed).unwrap_or_default(),
         place: Some(SharedPlace {
             name,
             lat,

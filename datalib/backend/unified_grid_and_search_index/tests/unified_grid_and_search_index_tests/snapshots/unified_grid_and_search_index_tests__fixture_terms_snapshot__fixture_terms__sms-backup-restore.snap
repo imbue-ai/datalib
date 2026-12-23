@@ -13,7 +13,7 @@ expression: source.render()
 00000000-0000-85d9-b5a3-420c27c71680  SMS Conversation
   title: Geordi La Forge
   participant: tel:+12025550104
-  subject: Geordi La Forge
+  subject: tel:+12025550104
 0b75ba9e-0f80-87ea-8195-0dd6f6b1a834  SMS Message
   from: me:self
   to: tel:+12025550104
@@ -21,7 +21,7 @@ expression: source.render()
   upstream_id: 4c71a778-d428-59ff-a928-500e7ecd1f40
 00000000-0000-8709-8732-c5f02579e8d6  SMS Conversation
   title: Deanna Troi
-  subject: Deanna Troi
+  subject: tel:+12025550103
 0b75b781-8d40-89bb-8299-ebbc766db091  SMS Message
   from: tel:+12025550103
   author: Deanna Troi
@@ -29,7 +29,7 @@ expression: source.render()
 00000000-0000-8a32-861f-a85bca667a83  SMS Conversation
   title: Worf
   participant: tel:+12025550102
-  subject: Worf
+  subject: tel:+12025550102
 0b75b74a-9ec0-83ec-af8b-969533e62bc5  SMS Message
   from: tel:+12025550102
   author: Worf
@@ -48,7 +48,7 @@ expression: source.render()
   title: Jean-Luc Picard
   participant: tel:+12025550100
   participant: tel:+12025550101
-  subject: Jean-Luc Picard
+  subject: tel:+12025550101
 0b75b713-b040-84e2-aa8e-c1c59f7a1ca4  SMS Message
   from: tel:+12025550101
   author: Jean-Luc Picard

@@ -53,7 +53,7 @@ fine: a message in several of them is stored once.
 
 ### Reading the copy
 
-One rendered document per conversation: every text, MMS and call with one number (or one group), its whole history in one document, oldest first. Calls appear in the conversation as notes ("Missed call", "Outgoing call · 1:35"). The nodes are kind `SMS Conversation` for the document and `SMS Message` for each text, MMS and call; the Source column says `SMS`. Your messages are by "Me". It renders no time series and no occurrences.
+One rendered document per conversation: every text, MMS and call with one number (or one group), its whole history in one document, oldest first. Calls appear in the conversation as notes ("Missed call — Worf", "Outgoing call — Deanna Troi (1:35)"), naming the other side as a chip. A number the phone recorded without its country code, as an outgoing call often is, stays plain text: Datalib does not guess the country. A group no contact names is called by its members' numbers. The nodes are kind `SMS Conversation` for the document and `SMS Message` for each text, MMS and call; the Source column says `SMS`. Your messages are by "Me". It renders no time series and no occurrences.
 
 ## The raw store
 

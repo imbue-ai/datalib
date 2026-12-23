@@ -38,7 +38,7 @@ use datalib_sql::{sql_id, Sql};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 23;
+pub const RENDER_VERSION: u32 = 24;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -717,22 +717,26 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 _ => "Call",
             };
             let (author_display, author_kind) = shown(party);
-            let system_note = Some(format!("{note} — {author_display}"));
+            let author_handle = party_handle(party);
+            let line = vec![
+                text(format!("{note} — ")),
+                blocks::person(&author_display, author_handle.as_ref()),
+            ];
             NormalizedChatItem {
                 place: None,
                 reply_to: None,
                 message_uuid,
-                author_handle: party_handle(party),
+                author_handle,
                 author_kind,
                 author_display,
                 date_ms,
                 date_offset_secs: None,
-                text: Vec::new(),
+                text: vec![Block::Para(line)],
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 labels: Vec::new(),
-                system_note,
+                system_note: None,
                 source_url: None,
                 kind_label: None,
                 source_ref: source_ref.clone(),
@@ -1126,15 +1130,18 @@ mod tests {
     }
 
     #[test]
-    fn missed_call_is_system_note() {
+    fn a_missed_call_names_the_caller_as_a_chip() {
         let messages = vec![json!({
-            "id":"c1","kind":"missed","conversation_key":"+1999","conversation_display":"Spammer",
-            "when":"2364-03-06T09:50:34.000-08:00","party":{"tel":"+1999","name":"Spammer"}
+            "id":"c1","kind":"missed","conversation_key":"+12025550199","conversation_display":"Q",
+            "when":"2364-03-06T09:50:34.000-08:00","party":{"tel":"+12025550199","name":"Q"}
         })];
         let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
         let item = &chats[0].render_units[0].items[0];
         assert_eq!(item.kind, ItemKind::System);
-        assert_eq!(item.system_note.as_deref(), Some("Missed call — Spammer"));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&item.text).trim_end(),
+            "Missed call — [Q](tel:+12025550199 \"Q (+12025550199)\")"
+        );
     }
 
     #[test]

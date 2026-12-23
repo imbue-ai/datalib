@@ -700,19 +700,9 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
     if item.kind == ItemKind::System {
         // Kept visible as one small line, without dominating the
         // transcript; left out of the node's text (build_datalib_nodes).
-        let summary = item
-            .system_note
-            .clone()
-            .unwrap_or_else(|| blocks::words(&item.text).text);
-        let summary = Some(summary)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "(system event)".to_string());
         let event = Item {
             at,
-            ..Item::new(
-                ItemForm::Event,
-                vec![Block::Para(vec![blocks::text(summary)])],
-            )
+            ..Item::new(ItemForm::Event, vec![Block::Para(event_line(item))])
         };
         return Section::item(&item.message_uuid, class, event).in_chat(facts);
     }
@@ -773,6 +763,22 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
         )
     };
     Section::item(&item.message_uuid, class, message).in_chat(facts)
+}
+
+/// What a system event's one line says: its note, or its text, which
+/// keeps its chips and links where it is already a single paragraph.
+fn event_line(item: &NormalizedChatItem) -> Vec<Inline> {
+    if let (None, [Block::Para(line)]) = (&item.system_note, item.text.as_slice()) {
+        return line.clone();
+    }
+    let summary = item
+        .system_note
+        .clone()
+        .unwrap_or_else(|| blocks::words(&item.text).text);
+    let summary = Some(summary)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "(system event)".to_string());
+    vec![blocks::text(summary)]
 }
 
 /// A shared place as its own line: `Live location: [name](geo:…)`.
@@ -2633,6 +2639,35 @@ mod tests {
                     &datalib_etl_render::words::of_markdown(typed).text
                 )),
             "the grid's words are the words of the text as typed"
+        );
+    }
+
+    /// A system line built as one paragraph keeps what is in it: a call's
+    /// line names who it was with by their chip.
+    #[test]
+    fn a_system_line_keeps_the_chip_in_it() {
+        let mut chat = mk_chat();
+        let item = &mut chat.render_units[0].items[0];
+        item.kind = ItemKind::System;
+        item.system_note = None;
+        item.text = vec![Block::Para(vec![
+            blocks::text("Missed call — "),
+            blocks::chip(
+                "Worf",
+                &datalib_handle::Handle::tel("+12025550102").unwrap(),
+            ),
+        ])];
+        let md = page(
+            &test_profile(),
+            &chat,
+            &chat.render_units[0],
+            "Test · Bridge Crew",
+        );
+        assert!(
+            md.contains(
+                "— system: Missed call — [Worf](tel:+12025550102 \"Worf (+12025550102)\")</small>*"
+            ),
+            "{md}"
         );
     }
 
