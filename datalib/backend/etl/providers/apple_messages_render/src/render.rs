@@ -364,7 +364,7 @@ impl Pass<'_> {
 fn account_handles(login: Option<&str>) -> Vec<Handle> {
     let own = login.and_then(|l| match l.split_once(':') {
         Some(("E" | "e", address)) => Handle::email(address),
-        Some(("P" | "p", number)) => Handle::tel(number),
+        Some(("P" | "p", number)) => Handle::phone(number),
         _ => None,
     });
     match own {
@@ -930,7 +930,7 @@ fn tapback_emoji(kind: i64, custom: Option<String>) -> String {
 
 /// A Messages handle is a phone number or an Apple ID's address.
 fn handle_of(id: &str) -> Option<Handle> {
-    Handle::tel(id).or_else(|| Handle::email(id))
+    Handle::phone(id).or_else(|| Handle::email(id))
 }
 
 /// `actor` did it, to `other` where it was done to someone.

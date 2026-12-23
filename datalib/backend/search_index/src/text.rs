@@ -327,7 +327,9 @@ fn person(name: &str, handle: Option<&str>) -> Option<String> {
         .filter(|h| {
             matches!(
                 h.kind(),
-                datalib_handle::HandleKind::Email | datalib_handle::HandleKind::Tel
+                datalib_handle::HandleKind::Email
+                    | datalib_handle::HandleKind::Tel
+                    | datalib_handle::HandleKind::TelLocal
             )
         })
         .map(|h| h.value().to_string());

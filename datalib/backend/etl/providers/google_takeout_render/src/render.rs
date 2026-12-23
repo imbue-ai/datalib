@@ -624,7 +624,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             let author_handle = sender
                 .and_then(|s| s.get("tel").and_then(Value::as_str))
                 .filter(|_| !is_me)
-                .and_then(Handle::tel);
+                .and_then(Handle::phone);
             let body = crate::feeds::words(m.get("body").and_then(Value::as_str));
             NormalizedChatItem {
                 place: None,
@@ -760,7 +760,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
 /// title, after nobody.
 fn voice_named_after(chat_id: &str, display: &str, msgs: &[&Value]) -> Vec<NamedPerson> {
     let key = chat_id.strip_prefix("voice:").unwrap_or(chat_id);
-    if let Some(handle) = Handle::tel(key) {
+    if let Some(handle) = Handle::phone(key) {
         return vec![NamedPerson {
             shown: display.to_string(),
             handle: Some(handle),
@@ -805,7 +805,7 @@ fn shown(who: Option<&Value>) -> (String, AuthorKind) {
 fn party_handle(party: Option<&Value>) -> Option<Handle> {
     party
         .and_then(|p| p.get("tel").and_then(Value::as_str))
-        .and_then(Handle::tel)
+        .and_then(Handle::phone)
 }
 
 /// Unix millis from the canonical `when` (RFC 3339), falling back to the

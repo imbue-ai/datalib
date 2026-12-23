@@ -254,13 +254,11 @@ fn build_chats(
             .unwrap_or(&id)
             .to_string();
         let key = id.strip_prefix(CHAT_ID_PREFIX).unwrap_or(&id);
+        let group = rows.iter().map(|v| numbers(v)).find(|n| n.len() > 1);
         // A group no contact names shows as its key, which runs its
         // members' numbers together.
-        let members = match display == key {
-            true => rows.iter().map(|v| numbers(v)).find(|n| n.len() > 1),
-            false => None,
-        };
-        let display = members.as_ref().map_or(display, |m| m.join(", "));
+        let unnamed_group = group.as_ref().filter(|_| display == key);
+        let display = unnamed_group.map_or(display, |m| m.join(", "));
         let mut items: Vec<NormalizedChatItem> =
             rows.iter().map(|v| item(source_id, v, marks)).collect();
         items.sort_by_key(|i| i.date_ms);
@@ -269,11 +267,16 @@ fn build_chats(
         // on the other end, by number where its key is one.
         let named = |shown: &str, number: &str| NamedPerson {
             shown: shown.to_string(),
-            handle: Handle::tel(number),
+            handle: Handle::phone(number),
         };
-        let named_after = match &members {
-            Some(members) => members.iter().map(|n| named(n, n)).collect(),
-            None => vec![named(&display, key)],
+        let named_after = match (unnamed_group, group.is_some()) {
+            (Some(members), _) => members.iter().map(|n| named(n, n)).collect(),
+            // A group's key is no one's number, whatever its digits.
+            (None, true) => vec![NamedPerson {
+                shown: display.clone(),
+                handle: None,
+            }],
+            (None, false) => vec![named(&display, key)],
         };
         let conversation = ids::conversation(source_id, &id);
         let whole = NormalizedDoc {
@@ -304,14 +307,13 @@ fn build_chats(
 }
 
 /// The number an MMS records as its sender. Android's
-/// `insert-address-token`, and a number without its country code, name
-/// no one.
+/// `insert-address-token` names no one.
 fn mms_sender(v: &Value) -> Option<Handle> {
     let addrs = v.get("addrs").and_then(Value::as_array)?;
     let from = addrs
         .iter()
         .find(|a| a.get("type").and_then(Value::as_i64) == Some(PDU_FROM))?;
-    Handle::tel(from.get("address")?.as_str()?)
+    Handle::phone(from.get("address")?.as_str()?)
 }
 
 /// The account, by the numbers it sent an MMS from: the sender of an MMS
@@ -358,7 +360,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
             let call_type = v.get("call_type").and_then(Value::as_str).unwrap_or("call");
             let duration = v.get("duration").and_then(Value::as_i64).unwrap_or(0);
             let number = v.get("number").and_then(Value::as_str).unwrap_or("");
-            let handle = Handle::tel(number);
+            let handle = Handle::phone(number);
             let line = call_line(call_type, duration, display, handle.as_ref());
             NormalizedChatItem {
                 place: None,
@@ -397,11 +399,11 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 .unwrap_or("Unknown");
             let sent_from = mms_sender(v);
             let address = v.get("address").and_then(Value::as_str).unwrap_or("");
-            let (author_handle, author_display) = match (is_me, Handle::tel(address)) {
+            let (author_handle, author_display) = match (is_me, Handle::phone(address)) {
                 (true, _) => (sent_from, "Me".to_string()),
                 (false, Some(theirs)) => (Some(theirs), display.to_string()),
-                // A group MMS joins its numbers with `~`, which `tel`
-                // refuses; its `addrs` say which one sent it.
+                // A group MMS joins its numbers with `~`, which is
+                // no number; its `addrs` say which one sent it.
                 (false, None) => match sent_from {
                     Some(sender) => {
                         let shown = sender.value().to_string();
@@ -509,7 +511,7 @@ fn sent_to(v: &Value, display: &str) -> Vec<Recipient> {
         .map(|number| Recipient {
             role: RecipientRole::To,
             display: shown(number),
-            handle: Handle::tel(number),
+            handle: Handle::phone(number),
             drawn: false,
         })
         .collect()
@@ -682,8 +684,9 @@ mod tests {
     }
 
     /// An incoming text names its sender's number as a `tel:` handle, so
-    /// a contact linked in WhatsApp or Messages reaches it too. Mine, a
-    /// number without its country code and a group MMS name nobody.
+    /// a contact linked in WhatsApp or Messages reaches it too. Mine and
+    /// a group MMS name nobody; a number without its country code is a
+    /// handle that says so.
     #[test]
     fn an_incoming_message_carries_its_senders_number() {
         let row = |id: &str, kind: &str, address: &str, is_me: bool| {
@@ -710,13 +713,14 @@ mod tests {
         };
         assert_eq!(handle_of("theirs").as_deref(), Some("tel:+15550123456"));
         assert_eq!(handle_of("mine"), None);
-        assert_eq!(handle_of("local"), None);
+        assert_eq!(handle_of("local").as_deref(), Some("tel_local:5550123456"));
         assert_eq!(handle_of("group"), None);
     }
 
     /// A call log names the other side's number as a `tel:` handle, so
-    /// `with:` them finds it as it finds their texts. A number without
-    /// its country code names nobody.
+    /// `with:` them finds it as it finds their texts. A number the
+    /// phone logged as it was dialled, without its country code, was no
+    /// handle at all.
     #[test]
     fn a_call_carries_the_other_sides_number() {
         let call = |id: &str, number: &str| {
@@ -740,7 +744,7 @@ mod tests {
                 .map(|h| h.as_str().to_string())
         };
         assert_eq!(handle_of("intl").as_deref(), Some("tel:+12025550103"));
-        assert_eq!(handle_of("local"), None);
+        assert_eq!(handle_of("local").as_deref(), Some("tel_local:2025550103"));
     }
 
     /// The account is every number it sent an MMS from, tied to its "Me";
@@ -864,7 +868,10 @@ mod tests {
             [to("Geordi La Forge", Some("tel:+12025550104"))]
         );
         assert_eq!(recipients_of("received"), [to("Me", Some("me:self"))]);
-        assert_eq!(recipients_of("local"), [to("Geordi La Forge", None)]);
+        assert_eq!(
+            recipients_of("local"),
+            [to("Geordi La Forge", Some("tel_local:2025550104"))]
+        );
         assert_eq!(
             recipients_of("group"),
             [
@@ -961,8 +968,7 @@ mod tests {
         );
         assert_eq!(
             drawn(call("c3", "2025550103", "2025550103", "outgoing", 0)),
-            "Outgoing call — 2025550103",
-            "a number without its country code is no handle"
+            "Outgoing call — [2025550103](datalib:handle/tel_local/2025550103 \"2025550103\")",
         );
     }
 
@@ -983,7 +989,11 @@ mod tests {
             }]
         );
         assert!(Handle::tel("+12025550103").is_some());
-        assert_eq!(named("2025550103")[0].handle, None);
+        assert_eq!(
+            named("2025550103")[0].handle,
+            Handle::tel_local("2025550103")
+        );
+        assert_eq!(named("VERIZON")[0].handle, None);
     }
 
     /// A group no contact names was called by its members' digits run
@@ -1008,6 +1018,13 @@ mod tests {
             [Some("tel:+12025550104"), Some("tel:+12025550105")]
         );
         assert_eq!(group("Geordi, Data").display, "Geordi, Data");
+
+        // Two seven-digit numbers run together read as one long number.
+        let short = json!({"id": "g", "kind": "mms", "conversation_key": "55501045550105",
+               "conversation_display": "Geordi, Data", "date": 1778277198761i64, "is_me": true,
+               "address": "5550104~5550105", "text": "Report", "attachments": []});
+        let chats = build_chats("sms", &with_ids(&[short]), &[], &BTreeMap::new());
+        assert_eq!(chats[0].named_after[0].handle, None);
     }
 
     #[test]

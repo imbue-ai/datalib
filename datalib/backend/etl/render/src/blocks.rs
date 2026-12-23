@@ -708,7 +708,7 @@ fn put_inline(runs: &[Inline], out: &mut Out) {
                 out.text(without_bidi_controls(shown).trim());
                 let scheme = |h: &Handle| match h.kind() {
                     HandleKind::Email => Some("mailto"),
-                    HandleKind::Tel => Some("tel"),
+                    HandleKind::Tel | HandleKind::TelLocal => Some("tel"),
                     _ => None,
                 };
                 if let Some(h) = Handle::parse(handle) {

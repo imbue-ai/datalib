@@ -747,9 +747,16 @@ fn build_item(
         Some(j) => blocks::person(&names.label(j, inputs), names.handle(j).as_ref()),
         None => blocks::person(chat_display, names.handle(&key.chat_jid).as_ref()),
     };
+    let (text, mentions) = match text_data.filter(|t| !t.trim().is_empty()) {
+        Some(t) => {
+            let (text, mentions) = names.with_mentions(&t, inputs);
+            (Some(text), mentions)
+        }
+        None => (None, Vec::new()),
+    };
     let body = body_of(
         message_type.unwrap_or(0),
-        text_data,
+        text,
         !attachments.is_empty(),
         detail,
         Who {
@@ -796,7 +803,7 @@ fn build_item(
             .then(Recipient::the_account)
             .into_iter()
             .collect(),
-        mentions: Vec::new(),
+        mentions,
         problems: body.problem.into_iter().collect(),
     }
 }
@@ -920,15 +927,15 @@ impl Body {
 /// to show is never an empty message.
 fn body_of(
     message_type: i64,
-    text_data: Option<String>,
+    text: Option<Vec<Block>>,
     has_attachments: bool,
     detail: Option<&Detail>,
     who: Who,
 ) -> Body {
-    let text = text_data.filter(|t| !t.trim().is_empty());
+    let has_text = text.is_some();
     let as_is = |kind| Body {
         kind,
-        text: text.as_deref().map(typed).unwrap_or_default(),
+        text: text.unwrap_or_default(),
         place: None,
         problem: None,
     };
@@ -952,12 +959,12 @@ fn body_of(
         DELETED => Body::system(vec![who.author, blocks::text(" deleted a message")]),
         IMAGE | AUDIO | VIDEO | CONTACT_CARD | DOCUMENT | GIF | STICKER | LOCATION
         | LIVE_LOCATION
-            if text.is_none() =>
+            if !has_text =>
         {
             Body::text(format!("{}, not in this backup", media_label(message_type)))
         }
-        mt if text.is_some() && mt >= FIRST_SYSTEM_EVENT => as_is(ItemKind::System),
-        _ if text.is_some() => as_is(ItemKind::Text),
+        mt if has_text && mt >= FIRST_SYSTEM_EVENT => as_is(ItemKind::System),
+        _ if has_text => as_is(ItemKind::Text),
         mt => Body {
             problem: Some(Problem::explained(
                 Reason::UncoveredType,
@@ -1309,6 +1316,39 @@ impl JidNames {
         out
     }
 
+    /// Typed text with each person it mentions as a chip, and who they are,
+    /// each once. WhatsApp writes a mention as `@` and the digits of the
+    /// person's jid, which the app draws as their name; digits no jid in
+    /// the backup has are left as typed.
+    fn with_mentions(&self, text: &str, inputs: &Inputs) -> (Vec<Block>, Vec<Handle>) {
+        let mut line: Vec<Inline> = Vec::new();
+        let mut mentioned: Vec<Handle> = Vec::new();
+        let mut typed_from = 0;
+        for (at, digits) in at_numbers(text) {
+            let jid = ["s.whatsapp.net", "lid"]
+                .into_iter()
+                .map(|server| format!("{digits}@{server}"))
+                .find_map(|jid| Some((*self.row_id.get(&jid)?, jid)));
+            let Some((rowid, jid)) = jid else { continue };
+            let Some(handle) = self.handle(&jid) else {
+                continue;
+            };
+            inputs.read("jid", &rowid.to_string());
+            line.extend(blocks::typed_runs(&text[typed_from..at]));
+            let shown = format!("@{}", self.label(&jid, inputs));
+            line.push(blocks::person(&shown, Some(&handle)));
+            typed_from = at + 1 + digits.len();
+            if !mentioned.contains(&handle) {
+                mentioned.push(handle);
+            }
+        }
+        if line.is_empty() {
+            return (typed(text), mentioned);
+        }
+        line.extend(blocks::typed_runs(&text[typed_from..]));
+        (vec![Block::Para(line)], mentioned)
+    }
+
     fn label(&self, jid: &str, inputs: &Inputs) -> String {
         if let Some(rowid) = self.row_id.get(jid) {
             let rowid = rowid.to_string();
@@ -1350,6 +1390,22 @@ impl JidNames {
     }
 }
 
+/// Each `@` that starts a word and is followed by a whole number, with
+/// where it is and the number's digits.
+fn at_numbers(text: &str) -> Vec<(usize, &str)> {
+    text.match_indices('@')
+        .filter(|(at, _)| !text[..*at].ends_with(char::is_alphanumeric))
+        .filter_map(|(at, _)| {
+            let rest = &text[at + 1..];
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let whole = end > 0 && !rest[end..].starts_with(char::is_alphanumeric);
+            whole.then(|| (at, &rest[..end]))
+        })
+        .collect()
+}
+
 /// WhatsApp's own account, which sends its feature tips.
 const WHATSAPP_ACCOUNT: &str = "0@s.whatsapp.net";
 
@@ -1376,7 +1432,7 @@ fn label_from_jid(jid: &str) -> String {
 
 #[cfg(test)]
 mod jid_names_tests {
-    use super::{Handle, Inputs, JidNames};
+    use super::{blocks, typed, Handle, Inputs, JidNames};
 
     /// The address book's account of a person: every name its entries
     /// give, keyed by the number, reached through a linked id too; a jid
@@ -1441,6 +1497,43 @@ mod jid_names_tests {
             [("tel:+17015550101".to_string(), 4)],
             "the number and its linked id are one card with every name; the group has none"
         );
+    }
+
+    /// A mention was drawn as the digits WhatsApp stores, and who it named
+    /// was not findable.
+    #[test]
+    fn a_mention_is_a_chip_for_whoever_the_backup_says_it_is() {
+        let mut names = JidNames::default();
+        let riker = "17015550101@s.whatsapp.net";
+        names.row_id.insert(riker.into(), 2);
+        names.row_id.insert("8@lid".into(), 8);
+        names.row_id.insert("9@lid".into(), 9);
+        names.phone_jid.insert("8@lid".into(), riker.into());
+        names.own_name.insert(riker.into(), "Will Riker".into());
+        let inputs = Inputs::default();
+        let drawn = |text: &str| {
+            let (text, mentioned) = names.with_mentions(text, &inputs);
+            let mentioned: Vec<String> = mentioned.iter().map(|h| h.as_str().to_string()).collect();
+            (blocks::draw(&text).trim_end().to_string(), mentioned)
+        };
+        let chip = "[@Will Riker](tel:+17015550101 \"@Will Riker (+17015550101)\")";
+        let number = vec!["tel:+17015550101".to_string()];
+        assert_eq!(
+            drawn("@17015550101, report. @8!"),
+            (format!("{chip}, report. {chip}!"), number),
+            "by number or by linked id, one person"
+        );
+        assert_eq!(drawn("Ask @9").1, ["whatsapp:9"]);
+        for plain in [
+            "@17015550199 is nobody here",
+            "riker@17015550101",
+            "@17015550101st",
+            "@ 17015550101",
+            "17015550101",
+        ] {
+            let (text, mentioned) = names.with_mentions(plain, &inputs);
+            assert_eq!((text, mentioned), (typed(plain), Vec::new()), "{plain}");
+        }
     }
 
     /// Most people in a current backup are a linked id, not a phone JID;

@@ -26,6 +26,13 @@ expression: source.render()
   from: tel:+12025550103
   author: Deanna Troi
   upstream_id: 33da403f-2337-5a40-a121-88f18a8bc0ba
+00000000-0000-884f-88ef-d40cce346890  SMS Conversation
+  title: Deanna Troi
+  subject: tel_local:2025550103
+0b75b79d-0480-8f38-a660-0998634a6f31  SMS Message
+  from: tel_local:2025550103
+  author: Deanna Troi
+  upstream_id: 1843f8fc-b23a-50aa-81de-81cd20a415dd
 00000000-0000-8a32-861f-a85bca667a83  SMS Conversation
   title: Worf
   participant: tel:+12025550102
