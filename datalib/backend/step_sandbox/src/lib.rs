@@ -57,7 +57,7 @@ pub struct Writes {
     pub allowed: Vec<PathBuf>,
     /// Files and folders it may not write even inside an allowed folder.
     pub refused: Vec<PathBuf>,
-    /// Files it may not read.
+    /// Files whose contents it may not read; it may still see they are there.
     pub unreadable: Vec<PathBuf>,
 }
 
@@ -307,6 +307,7 @@ mod tests {
                 write(dir.join("allowed").join("config.toml")),
             ),
             outcome("read-secret", std::fs::read(dir.join("secret")).is_ok()),
+            outcome("stat-secret", std::fs::metadata(dir.join("secret")).is_ok()),
         ]
     }
 
@@ -697,6 +698,8 @@ mod tests {
             "write-outside refused",
             "write-config refused",
             "read-secret refused",
+            // Listing a folder that holds it, as the index step does.
+            "stat-secret ok",
             "loopback-connect ok",
         ] {
             assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);

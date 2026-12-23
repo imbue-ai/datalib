@@ -90,7 +90,7 @@ pub(crate) fn profile(tag: &str, network: Network, writes: Option<&Writes>) -> P
         }
         if !unreadable.is_empty() {
             text.push_str(&format!(
-                "(deny file-read*{unreadable} (with message \"{tag}\"))\n"
+                "(deny file-read-data{unreadable} (with message \"{tag}\"))\n"
             ));
         }
     }
