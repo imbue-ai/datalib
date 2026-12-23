@@ -17,6 +17,7 @@ pub mod owed;
 pub mod prompt;
 pub mod read;
 mod store;
+mod symbols;
 pub mod text;
 pub mod vector_file;
 
@@ -30,6 +31,7 @@ pub use read::{
     WordsQuery,
 };
 pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
+pub use symbols::without_symbols;
 
 /// What every table of the index starts with. The index shares the grid
 /// index's file as one of its parts, and the grid index's writer knows its

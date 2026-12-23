@@ -250,6 +250,12 @@ stemmer would only strip regular English endings, would merge words that
 differ ("universe" and "university"), and would need a second keyword table
 for quoted phrases.
 
+**No symbol is indexed.** FTS5 drops the symbols it knows, and it knows
+Unicode as of 2012: it reads `🤣` as a letter, so `thanks🤣` was one word
+and `thanks` did not find it. `without_symbols` puts a space for every
+symbol and punctuation mark outside ASCII, in what is indexed and in what
+is asked for.
+
 ## Meaning
 
 **A chunk is what is embedded.** Each message starts a chunk of its own;
