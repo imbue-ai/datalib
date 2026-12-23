@@ -3,7 +3,7 @@
 One document per conversation: a channel, a thread, a forum post, a
 direct message. Discord's messages are not rooted in threads the way
 Slack's are, so a channel reads as one transcript, like a WhatsApp
-group's. A message that changes renders its whole conversation again.
+group's.
 
 ## Where it sits
 
@@ -81,8 +81,17 @@ A message's time is the one in its id, an instant with no clock (`Z`).
 
 ## Incrementality
 
-The forward scan is the conversations with a message or a file edge that
-changed. Everything else reaches a conversation through what it declared
-reading: each user, channel, role and server it looked up, its files'
-edges, and the account. A change to the account renders every
-conversation again, since each names it.
+[`organize.rs`](src/organize.rs) is five functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `conversation` | channel a stored message is in | the document, and which channel and server it sits in |
+| `channel` | channel something sits in | its place |
+| `server` | server something sits in | its place |
+| `people` | source | `People`, when there is anyone |
+| `user` | stored user | their card |
+
+A message that changes builds its conversation again, and so does any
+user, channel, role, server or file the conversation looked up. Nothing
+else does.

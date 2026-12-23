@@ -140,6 +140,11 @@ pub struct KeptSection {
     pub created_at: Option<String>,
 }
 
+/// What the name of every table `datalib_etl_organize` keeps here starts
+/// with. It makes and drops its own, so they are in no shape of this
+/// store's and no build of it retires them.
+pub const ORGANIZE_PREFIX: &str = "organize_";
+
 /// The columns of a [`KeptSection`], of the sections `$which` names.
 macro_rules! kept_section {
     ($which:literal) => {
@@ -157,7 +162,36 @@ macro_rules! kept_section {
 }
 
 impl KeptSection {
-    fn piece(self) -> Result<datalib_search_index::text::Piece> {
+    /// The pieces of a document as [`IndexedMarkdownStore::kept_sections`]
+    /// would read them once stored, but for who wrote each and when.
+    pub(crate) fn of(
+        stored: Vec<datalib_schema::sections::SectionRow>,
+        folds: Vec<datalib_schema::folds::FoldRow>,
+    ) -> Vec<Self> {
+        let mut summaries: HashMap<String, Option<String>> = folds
+            .into_iter()
+            .map(|f| (f.order_key, f.summary))
+            .collect();
+        stored
+            .into_iter()
+            .map(|row| KeptSection {
+                summary: summaries.remove(&row.order_key).flatten(),
+                document_uuid: row.document_uuid,
+                order_key: row.order_key,
+                uuid: row.uuid,
+                text: row.text,
+                text_form: row.text_form,
+                form: row.form,
+                addressed: row.addressed,
+                labels: row.labels,
+                author: None,
+                author_handle: None,
+                created_at: None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn piece(self) -> Result<datalib_search_index::text::Piece> {
         let addressed = self
             .addressed
             .as_deref()
@@ -295,6 +329,45 @@ fn runs(page: &[Emitted]) -> Vec<Run<'_>> {
     out
 }
 
+fn pieces_are_sound(md: &RenderedDocument) -> Result<()> {
+    let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+    let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
+    anyhow::ensure!(
+        strays.is_empty(),
+        "document {} (provider {}) has pieces that are not one node's body: {}",
+        md.document_uuid,
+        md.rows.first().map_or("", |r| r.provider.as_str()),
+        strays.join("; ")
+    );
+    Ok(())
+}
+
+fn says_how_many(md: &RenderedDocument) -> Result<()> {
+    let own =
+        |r: &&datalib_schema::datalib_nodes::DatalibNode| r.is_document && r.item_count.is_none();
+    if let Some(row) = md.rows.iter().find(own) {
+        bail!(
+            "document {}: its document row {} has no item_count; \
+             every renderer says how many things its document holds",
+            md.document_uuid,
+            row.uuid
+        );
+    }
+    Ok(())
+}
+
+/// Whether the store takes `md` as it is: everything about one document
+/// alone that a write of its page would refuse the whole page for.
+pub fn is_sound(md: &RenderedDocument) -> Result<()> {
+    says_how_many(md)?;
+    if md.rows.is_empty() {
+        return Ok(());
+    }
+    crate::grid_index::document_is_sound(md)?;
+    pieces_are_sound(md)?;
+    crate::section::order_keys(&md.document_uuid, &md.sections).map(drop)
+}
+
 /// The pieces of each document of a page that a renderer handed whole, as
 /// the store keeps them. A document read back from the store carries the
 /// hash of its text and no sections, and keeps the pieces it has.
@@ -318,15 +391,7 @@ impl<'a> Pieces<'a> {
         let mut folds = Vec::new();
         let mut sizes = PieceSizes::default();
         for md in replaced.iter().filter(|md| !md.rows.is_empty()) {
-            let nodes: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
-            let strays = crate::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
-            anyhow::ensure!(
-                strays.is_empty(),
-                "document {} (provider {}) has pieces that are not one node's body: {}",
-                md.document_uuid,
-                md.rows.first().map_or("", |r| r.provider.as_str()),
-                strays.join("; ")
-            );
+            pieces_are_sound(md)?;
             let keys = crate::section::order_keys(&md.document_uuid, &md.sections)?;
             folds.extend(crate::section::folds(
                 &md.document_uuid,
@@ -1202,7 +1267,7 @@ impl IndexedMarkdownStore {
         let ours: HashSet<&str> = store_tables().map(|(table, _)| table).collect();
         let old: Vec<String> = held
             .into_iter()
-            .filter(|table| !ours.contains(table.as_str()))
+            .filter(|table| !ours.contains(table.as_str()) && !table.starts_with(ORGANIZE_PREFIX))
             .collect();
         if old.is_empty() {
             return Ok(());
@@ -1386,6 +1451,12 @@ impl IndexedMarkdownStore {
         &self.path
     }
 
+    /// For `datalib_etl_organize`, whose own tables are written in the
+    /// batch that writes the documents.
+    pub fn write_lock(&self) -> &WriteLock {
+        &self.write_lock
+    }
+
     /// The renderer versions the provider's own documents carry.
     ///
     /// Not those of a document a run kept although it could not render it
@@ -1480,18 +1551,7 @@ impl IndexedMarkdownStore {
         for run in runs {
             let Run::Documents(docs) = run else { continue };
             for md in docs {
-                if let Some(row) = md
-                    .rows
-                    .iter()
-                    .find(|r| r.is_document && r.item_count.is_none())
-                {
-                    bail!(
-                        "document {}: its document row {} has no item_count; \
-                         every renderer says how many things its document holds",
-                        md.document_uuid,
-                        row.uuid
-                    );
-                }
+                says_how_many(md)?;
             }
         }
         self.transaction(|| {
@@ -1508,6 +1568,9 @@ impl IndexedMarkdownStore {
     }
 
     async fn write_documents(&self, docs: &[&RenderedDocument]) -> Result<()> {
+        let docs: Vec<_> = docs.iter().map(|md| crate::trial::drawable(md)).collect();
+        let docs: Vec<&RenderedDocument> = docs.iter().map(|md| &**md).collect();
+        let docs = docs.as_slice();
         let (pieces, sizes) = Pieces::of(docs)?;
         crate::grid_index::apply_page_sized(&self.write_lock, docs, &sizes)
             .await
@@ -1829,6 +1892,43 @@ impl IndexedMarkdownStore {
                 .fetch_all(&mut **guard.conn())
                 .await
                 .context("documents for render units")
+        })
+    }
+
+    /// Of `uuids`, each that the store holds a node for, with the document
+    /// it is in, or itself, and the render unit that was rendered under.
+    pub fn holders_of(&self, uuids: &[&str]) -> Result<Vec<(String, String, String)>> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            sql!(
+                "etl.render.store.list_holders_of_nodes",
+                "SELECT n.uuid, r.uuid, coalesce(r.render_unit_key, '') \
+                   FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+                   JOIN node_renders r ON r.uuid = coalesce(n.document_uuid, n.uuid) \
+                  WHERE n.uuid IN (SELECT value FROM json_each(?))"
+            )
+            .query_as()
+            .bind(serde_json::to_string(uuids)?)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("list what holds these nodes")
+        })
+    }
+
+    /// Every document and node a renderer put here, with its render unit:
+    /// all but the problems.
+    pub fn every_render_unit(&self) -> Result<Vec<(String, String)>> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            sql!(
+                "etl.render.store.list_every_render_unit",
+                "SELECT uuid, coalesce(render_unit_key, '') FROM node_renders \
+                  WHERE uuid NOT IN (SELECT uuid FROM problem_nodes)"
+            )
+            .query_as()
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("list what the store holds and the render unit of each")
         })
     }
 
@@ -2773,6 +2873,43 @@ impl IndexedMarkdownStore {
             let before = self.problems_of(conn, [document_uuid]).await?;
             self.put_problems(conn, before, rows).await?;
             mark_kept(conn, rows.iter().map(|r| r.scope_key.as_str())).await
+        })
+    }
+
+    /// Make the problems this step found in each of `scopes` exactly those
+    /// of `rows` that name it.
+    pub fn put_problems_in(&self, scopes: &[&str], rows: &[ProblemRow]) -> Result<()> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let conn = guard.conn();
+            let before = self.problems_of(conn, scopes.iter().copied()).await?;
+            self.put_problems(conn, before, rows).await
+        })
+    }
+
+    /// Drop the problems this step filed that are in none of `scopes` and
+    /// in no document or node the store holds.
+    pub fn drop_problems_in_no(&self, scopes: &BTreeSet<String>) -> Result<()> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let conn = guard.conn();
+            let gone: Vec<(String, String)> = sql!(
+                "etl.render.store.list_problems_in_nothing_held",
+                "SELECT uuid, scope_key FROM problem_nodes \
+                  WHERE step_id = ? AND scope_key NOT IN (SELECT uuid FROM node_renders)"
+            )
+            .query_as()
+            .bind(&self.finder()?.step_id)
+            .fetch_all(&mut **conn)
+            .await
+            .context("list the problems in nothing the store holds")?;
+            let gone = gone
+                .into_iter()
+                .filter(|(_, scope)| !scopes.contains(scope))
+                .map(|(uuid, _)| uuid)
+                .collect();
+            self.make_problems_be(conn, gone, &HashMap::new(), &[])
+                .await
         })
     }
 

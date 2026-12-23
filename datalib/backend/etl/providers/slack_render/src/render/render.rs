@@ -41,7 +41,7 @@ pub const RENDER_VERSION: u32 = 34;
 
 pub const SOURCE_LABEL: &str = "Slack";
 
-fn profile() -> RenderProfile {
+pub(crate) fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
         provider: Provider::Slack,
@@ -534,6 +534,25 @@ fn say_what_is_not_shown(item: &mut NormalizedChatItem, not_shown: &[String]) {
     let parts = not_shown.join(", ");
     item.text
         .push(blocks::note(format!("Not shown here: {parts}.")));
+}
+
+/// The words of `m`, as a thread takes its name from.
+pub(crate) fn words_of(m: &Message, labels: Labels<'_>) -> String {
+    blocks::words(&cards::says(&m.raw_json, &m.text, labels).0).text
+}
+
+/// `m` as an item, read with no other row: all its node needs, and none
+/// of the names its text would show.
+pub(crate) fn item_alone(source_id: &str, m: &Message) -> NormalizedChatItem {
+    let (inputs, none) = (Inputs::default(), BTreeMap::new());
+    let labels = Labels {
+        users: inputs.lookup("users", &none),
+        channels: inputs.lookup("channels", &none),
+        team_id: &m.team_id,
+        emoji: None,
+    };
+    let bots = inputs.lookup("bots", &none);
+    build_item(source_id, m, m, None, labels, bots, false).0
 }
 
 fn build_item(

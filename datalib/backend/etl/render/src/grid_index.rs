@@ -60,7 +60,9 @@ mod nodes;
 mod page;
 #[cfg(test)]
 pub(crate) use page::DELETE_PROBLEM_NODES;
-pub(crate) use page::{replace_problem_nodes, upsert_where_differs, PROBLEM_NODES_OF_SCOPES};
+pub(crate) use page::{
+    document_is_sound, replace_problem_nodes, upsert_where_differs, PROBLEM_NODES_OF_SCOPES,
+};
 mod planner_ranks;
 pub mod problem_filing;
 pub mod step_problems;
@@ -1534,6 +1536,11 @@ impl RenderedDocument {
     /// The document as its reader is sent it ([`crate::layout`]), from
     /// what the renderer handed: what the store would give back.
     pub fn drawn(&self) -> Vec<crate::layout::Node> {
+        self.try_drawn()
+            .expect("the pieces a renderer handed read back")
+    }
+
+    pub(crate) fn try_drawn(&self) -> Result<Vec<crate::layout::Node>> {
         let heading = self.heading.as_ref().map(|text| crate::layout::Heading {
             text: text.clone(),
             document_uuid: self.document_uuid.clone(),
@@ -1544,7 +1551,6 @@ impl RenderedDocument {
                 .and_then(|r| r.source_url.clone()),
         });
         crate::layout::lay_out(&self.document_uuid, heading.as_ref(), &self.sections)
-            .expect("the pieces a renderer handed read back")
     }
 
     /// Each row of the document as the node it is.

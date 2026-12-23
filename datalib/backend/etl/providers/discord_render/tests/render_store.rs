@@ -1,21 +1,22 @@
 //! A TNG account downloaded for real, over the synthesizer's tapes, then
-//! read back and rendered: the store reads (JSONB payloads, the diff that
-//! narrows a run, what each conversation declared reading) are what the
-//! unit tests cannot reach.
+//! organized into a render store: the raw reads (JSONB payloads, the diff
+//! that narrows a run, what each conversation is recorded to have read)
+//! are what the unit tests cannot reach.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use datalib_etl::doltlite_raw::commit_run;
-use datalib_etl::progress::Progress;
+use datalib_etl::blob_cas::open_cas_for_render;
+use datalib_etl::doltlite_raw::{self, commit_run};
 use datalib_etl_discord::ingest::{self, db_path_for, RawDb};
 use datalib_etl_discord::synthesize::write_world;
 use datalib_etl_discord_config::DiscordSync;
-use datalib_etl_discord_render::{ids, render, store};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::pages::PageSize;
+use datalib_etl_discord_render::{ids, organize};
+use datalib_etl_organize::{bring_up_to_date, Batch, Limits, Observer, Organized, Report};
+use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_etl_web::playback;
+use datalib_schema::providers::Provider;
+use datalib_sql::{test_sql_id, Sql};
 use serde_json::{json, Value};
 
 const PICARD: &str = "1701";
@@ -71,7 +72,7 @@ fn world(riker_is: &str, channel_is: &str) -> Value {
     })
 }
 
-async fn download(root: &Path, name: &str, world: &Value) -> String {
+async fn download(root: &Path, name: &str, world: &Value) {
     let tape = root.join(name);
     let link = "https://cdn.discordapp.com/attachments/1/5/core.txt?ex=7fffffff";
     let files = BTreeMap::from([(link.to_string(), b"Hot!".to_vec())]);
@@ -92,85 +93,87 @@ async fn download(root: &Path, name: &str, world: &Value) -> String {
     };
     let s = playback::scope(&tape, ingest::fetch(opts)).await.unwrap();
     assert_eq!(s.conversations, 3, "{s:?}");
-    let head = commit_run(db.pool(), name)
-        .await
-        .unwrap()
-        .expect("a commit");
+    let head = commit_run(db.pool(), name).await.unwrap();
+    head.expect("a commit");
     db.close().await;
-    head
 }
 
-struct Rendered {
-    docs: BTreeMap<String, RenderedDocument>,
-    /// The servers and channels, as `(name, parent's name)`.
-    containers: Vec<(Option<String>, Option<String>)>,
-    /// Each conversation's declared inputs, as `table id`.
-    inputs: BTreeMap<String, BTreeSet<String>>,
-    render: Option<HashSet<String>>,
-}
+struct Once;
 
-fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
-    let s = store::open(&root.join("discord/ingest"), range)
-        .unwrap()
-        .expect("a store");
-    assert!(s.unparsed.is_empty());
-    let mut docs = BTreeMap::new();
-    let mut inputs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    render::render_store(
-        &s,
-        "discord",
-        PageSize::DEFAULT,
-        &Progress::noop(),
-        &mut |md| {
-            docs.insert(md.document_uuid.clone(), md);
-            Ok(())
-        },
-        &mut |page| {
-            for unit in page.render_units {
-                let declared = unit
-                    .inputs
-                    .iter()
-                    .map(|i| format!("{} {}", i.table, i.id))
-                    .collect();
-                inputs.insert(unit.key, declared);
-            }
-            Ok(())
-        },
-    )
-    .unwrap();
-    let render = s.render.clone();
-    let nodes = render::containers("discord", &s.shared, &s.held);
-    let name_of = |uuid: &str| nodes.iter().find(|n| n.uuid == uuid)?.name.clone();
-    let containers = nodes
-        .iter()
-        .map(|n| (n.name.clone(), n.parent_uuid.as_deref().and_then(name_of)))
-        .collect();
-    s.close();
-    Rendered {
-        docs,
-        containers,
-        inputs,
-        render,
+#[async_trait::async_trait]
+impl Observer for Once {
+    fn batch(&mut self, _: Batch) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+    async fn seal(&mut self) -> anyhow::Result<()> {
+        Ok(())
     }
 }
 
-fn text(md: &RenderedDocument) -> String {
-    md.sections.iter().map(|s| s.md()).collect()
+/// Bring the render store up to date with the last download.
+async fn render(root: &Path) -> Report {
+    let db = db_path_for(&root.join("discord/ingest"));
+    let raw = doltlite_raw::open_reader(&db, None).await.unwrap().unwrap();
+    let files = open_cas_for_render(&db).await.unwrap();
+    let source = organize::source("discord", "discord/ingest");
+    let store = IndexedMarkdownStore::open(&root.join(TREE), Provider::Discord)
+        .unwrap()
+        .with_now("2024-05-02T00:00:00+00:00");
+    let organized = Organized::beside(&store, &source).await.unwrap();
+    let (limits, mut once) = (Limits::default(), Once);
+    let ran = bring_up_to_date(&source, &raw, files.as_ref(), &organized, limits, &mut once);
+    let ran = ran.await.unwrap();
+    store.commit("rendered").unwrap();
+    store.close();
+    raw.close().await;
+    if let Some(files) = files {
+        files.close().await;
+    }
+    assert_eq!(ran.failed, 0);
+    ran
 }
 
-fn doc<'a>(r: &'a Rendered, channel: &str) -> &'a RenderedDocument {
-    &r.docs[&ids::conversation("discord", channel).uuid]
+const TREE: &str = "discord/render_markdown";
+
+fn text(root: &Path, channel: &str) -> String {
+    let store = IndexedMarkdownStore::open_for_reading(&root.join(TREE), None);
+    let store = store.unwrap().unwrap();
+    let uuid = ids::conversation("discord", channel).uuid;
+    let text = store.document_text(&uuid).unwrap().unwrap();
+    store.close();
+    text
+}
+
+async fn rows(root: &Path, sql: &str) -> Vec<(String, Option<String>)> {
+    let db = path_for(&root.join(TREE));
+    let reader = doltlite_raw::open_reader(&db, None).await.unwrap().unwrap();
+    let rows = Sql::dynamic(test_sql_id!(), sql).query_as();
+    let rows = rows.fetch_all(reader.pool()).await.unwrap();
+    reader.close().await;
+    rows
+}
+
+/// Every place and document but the cards, as its name and its parent's.
+async fn tree(root: &Path) -> Vec<(String, Option<String>)> {
+    let sql = "SELECT n.name, p.name FROM datalib_nodes n \
+        LEFT JOIN datalib_nodes p ON p.uuid = n.parent_uuid \
+        WHERE (n.is_place OR n.is_document) AND n.kind LIKE 'Discord%' ORDER BY 1, 2";
+    rows(root, sql).await
+}
+
+fn named(name: &str, parent: Option<&str>) -> (String, Option<String>) {
+    (name.to_string(), parent.map(String::from))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn each_conversation_is_a_document_and_declares_what_it_read() {
+async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
     let d = tempfile::tempdir().unwrap();
     download(d.path(), "first", &world("Will Riker", "bridge")).await;
-    let r = render_now(d.path(), RawRange::cold());
-    assert_eq!((r.docs.len(), &r.render), (3, &None));
+    let ran = render(d.path()).await;
+    // Three conversations, and Picard's and Riker's cards.
+    assert_eq!(ran.documents, 5);
 
-    let bridge = doc(&r, BRIDGE);
-    let md = text(bridge);
+    let md = text(d.path(), BRIDGE);
     for wanted in [
         "The core is failing.",
         "/data/discord/ingest/ref/discord_attachments/",
@@ -180,85 +183,65 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
         assert!(md.contains(wanted), "no {wanted:?} in:\n{md}");
     }
     assert!(!md.contains("cdn.discordapp.com"), "a signed link: {md}");
-    let top = bridge.rows.iter().find(|r| r.is_document).unwrap();
-    assert_eq!(top.name.as_deref(), Some("bridge"));
-    assert_eq!(top.item_count, Some(2));
-    assert!(bridge.problems.is_empty(), "{:?}", bridge.problems);
 
-    // The thread sits in the channel, which sits in the server. Each is
-    // emitted once, and the thread's document carries only its own node.
-    let thread = doc(&r, THREAD);
-    let node = thread.own_node().unwrap();
-    assert_eq!(node.name.as_deref(), Some("Warp core"));
-    let bridge_uuid = ids::channel("discord", BRIDGE).uuid;
-    assert_eq!(node.parent_uuid.as_deref(), Some(bridge_uuid.as_str()));
-    let mut containers = r.containers.clone();
-    containers.sort();
-    assert_eq!(
-        containers,
-        [
-            (Some("USS Enterprise".to_string()), None),
-            (
-                Some("bridge".to_string()),
-                Some("USS Enterprise".to_string())
-            ),
-        ]
-    );
+    // The thread sits in the channel, which sits in the server, and a
+    // direct message in neither.
+    let mut want = [
+        named("USS Enterprise", None),
+        named("Will Riker", None),
+        named("Warp core", Some("bridge")),
+        named("bridge", Some("USS Enterprise")),
+        named("bridge", Some("bridge")),
+    ];
+    want.sort();
+    assert_eq!(tree(d.path()).await, want);
+    let problems = rows(d.path(), "SELECT uuid, NULL FROM problem_nodes").await;
+    assert_eq!(problems, []);
 
-    // A row a document reads and does not declare never renders it again.
-    let wanted = |channel: &str, rows: &[&str]| {
-        for row in rows {
-            assert!(r.inputs[channel].contains(*row), "{channel}: no {row}");
-        }
-    };
-    wanted(
-        BRIDGE,
-        &["users 1702", "channels 7001", "guilds 7000", "account 1701"],
-    );
-    wanted(
-        THREAD,
-        &["channels 7001", &format!("channels {THREAD}"), "users 1702"],
-    );
-    wanted(DM, &["users 1702", "channels 9001"]);
-    assert!(r.inputs[BRIDGE]
-        .iter()
-        .any(|i| i.starts_with("discord_attachments ")));
-}
-
-/// A person's new name moves no message, so the forward scan names
-/// nothing; it reaches the pages that declared reading them.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_rename_reaches_a_page_through_what_it_declared() {
-    let d = tempfile::tempdir().unwrap();
-    let first = download(d.path(), "first", &world("Will Riker", "bridge")).await;
-    download(
+    // A row a document reads and is not recorded to have never draws it
+    // again.
+    let read = rows(
         d.path(),
-        "second",
-        &world("William T. Riker", "main-bridge"),
+        "SELECT unit || ' ' || tbl || ' ' || value, NULL FROM organize_reads \
+          WHERE fn = 'conversation'",
     )
     .await;
-    let stale = HashSet::new();
-    let range = RawRange {
-        cursor: Some(&first),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let r = render_now(d.path(), range);
-    assert_eq!(r.render, Some(HashSet::new()), "no message changed");
-    assert!(r.docs.is_empty());
+    let read: Vec<&str> = read.iter().map(|(r, _)| r.as_str()).collect();
+    for wanted in [
+        format!("{BRIDGE} users 1702"),
+        format!("{BRIDGE} channels 7001"),
+        format!("{BRIDGE} guilds 7000"),
+        format!("{THREAD} channels 7001"),
+        format!("{THREAD} channels {THREAD}"),
+        format!("{THREAD} users 1702"),
+        format!("{DM} users 1702"),
+        format!("{DM} channels 9001"),
+    ] {
+        assert!(read.contains(&wanted.as_str()), "no {wanted}: {read:?}");
+    }
+    let file = format!("{BRIDGE} discord_attachments ");
+    assert!(read.iter().any(|r| r.starts_with(&file)), "{read:?}");
+}
 
-    let stale = HashSet::from([BRIDGE.to_string()]);
-    let range = RawRange {
-        cursor: Some(&first),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let r = render_now(d.path(), range);
-    assert_eq!(r.docs.len(), 1);
-    let md = text(doc(&r, BRIDGE));
+/// A person's new name moves no message; it reaches the documents that
+/// read it, and their card.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rename_reaches_whatever_read_the_name() {
+    let d = tempfile::tempdir().unwrap();
+    download(d.path(), "first", &world("Will Riker", "bridge")).await;
+    render(d.path()).await;
+    let renamed = world("William T. Riker", "main-bridge");
+    download(d.path(), "second", &renamed).await;
+    let ran = render(d.path()).await;
+    let built = [("conversation", 3), ("channel", 1), ("server", 0)];
+    assert_eq!(ran.built[..3], built);
+    // Whether there is anyone at all is asked again for any user's change.
+    assert_eq!(ran.built[3..], [("people", 1), ("user", 1)]);
+    let md = text(d.path(), BRIDGE);
     assert!(md.contains("William T. Riker"), "{md}");
-    let top = doc(&r, BRIDGE).rows.iter().find(|r| r.is_document).unwrap();
-    assert_eq!(top.name.as_deref(), Some("main-bridge"));
+    let tree = tree(d.path()).await;
+    assert!(tree.contains(&named("Warp core", Some("main-bridge"))));
+    assert!(tree.contains(&named("William T. Riker", None)), "{tree:?}");
 }
 
 /// A new message names its own conversation and no other.
@@ -266,7 +249,8 @@ async fn a_rename_reaches_a_page_through_what_it_declared() {
 async fn a_new_message_renders_its_conversation_alone() {
     let d = tempfile::tempdir().unwrap();
     let mut w = world("Will Riker", "bridge");
-    let first = download(d.path(), "first", &w).await;
+    download(d.path(), "first", &w).await;
+    render(d.path()).await;
     w["messages"][DM].as_array_mut().unwrap().push(message(
         DM,
         "1235000000000000900",
@@ -275,13 +259,7 @@ async fn a_new_message_renders_its_conversation_alone() {
     ));
     w["dms"][0]["last_message_id"] = json!("1235000000000000900");
     download(d.path(), "second", &w).await;
-    let stale = HashSet::new();
-    let range = RawRange {
-        cursor: Some(&first),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let r = render_now(d.path(), range);
-    assert_eq!(r.render, Some(HashSet::from([DM.to_string()])));
-    assert!(text(doc(&r, DM)).contains("Deal me in."));
+    let ran = render(d.path()).await;
+    assert_eq!(ran.units(), 1, "{:?}", ran.built);
+    assert!(text(d.path(), DM).contains("Deal me in."));
 }

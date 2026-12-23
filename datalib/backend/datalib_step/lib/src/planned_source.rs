@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use datalib_etl::processor::DataProcessor;
+use datalib_etl_organize::Source;
 use datalib_etl_render::processor::RenderProcessor;
 use datalib_source_common::{DownloadParams, Reach};
 
@@ -42,7 +43,49 @@ pub enum Processors {
     /// A download whose params say `common.download = false`: nothing to
     /// run, and the raw store it has is what it publishes.
     Kept,
-    Render(Vec<Box<dyn RenderProcessor>>),
+    Render(Renders),
+}
+
+/// What makes a source's documents and nodes: render processors, each
+/// deciding for itself what a change touches, or the `organize` functions
+/// that replace them, which leave that to `datalib_etl_organize`.
+pub enum Renders {
+    Processors(Vec<Box<dyn RenderProcessor>>),
+    Organize(Source),
+}
+
+impl From<Vec<Box<dyn RenderProcessor>>> for Renders {
+    fn from(processors: Vec<Box<dyn RenderProcessor>>) -> Self {
+        Renders::Processors(processors)
+    }
+}
+
+impl From<Source> for Renders {
+    fn from(source: Source) -> Self {
+        Renders::Organize(source)
+    }
+}
+
+impl Renders {
+    pub fn len(&self) -> usize {
+        match self {
+            Renders::Processors(p) => p.len(),
+            Renders::Organize(source) => source.functions.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// What the stored documents depend on besides the raw rows: a run
+    /// whose params are not the stored ones makes every document again.
+    pub fn declared_params(&self) -> serde_json::Value {
+        match self {
+            Renders::Processors(p) => crate::render::declared_render_params(p),
+            Renders::Organize(source) => crate::organize::declared_params(source),
+        }
+    }
 }
 
 impl Processors {

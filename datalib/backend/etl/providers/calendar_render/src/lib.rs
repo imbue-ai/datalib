@@ -3,5 +3,6 @@
 //! nodes.
 
 pub mod occurrences;
+pub mod organize;
 pub mod processor;
 pub mod render;

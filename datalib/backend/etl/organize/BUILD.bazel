@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Raw rows to nodes, and the one mechanism that keeps them right as the
+# raw rows change (README.md).
+rust_library(
+    name = "datalib_etl_organize",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_etl_organize",
+    edition = "2021",
+    proc_macro_deps = ["@datalib_crates//:async-trait"],
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/render:datalib_etl_render",
+        "//datalib/backend/id:datalib_id",
+        "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:futures",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+    ],
+)
+
+rust_test(
+    name = "organize_unittests",
+    size = "medium",
+    crate = ":datalib_etl_organize",
+    edition = "2021",
+    deps = [
+        "//datalib/backend/store_meta:datalib_store_meta",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)

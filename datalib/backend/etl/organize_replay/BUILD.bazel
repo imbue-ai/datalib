@@ -1,0 +1,47 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+# A developer's tool, never shipped: it links every source that has
+# `organize` functions.
+rust_binary(
+    name = "organize_replay",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2021",
+    proc_macro_deps = ["@datalib_crates//:async-trait"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
+        "//datalib/backend/etl/providers/baby_connect_render:datalib_etl_baby_connect_render",
+        "//datalib/backend/etl/providers/calendar_render:datalib_etl_calendar_render",
+        "//datalib/backend/etl/providers/slack_render:datalib_etl_slack_render",
+        "//datalib/backend/etl/providers/email_render:datalib_etl_email_render",
+        "//datalib/backend/etl/providers/discord_render:datalib_etl_discord_render",
+        "//datalib/backend/etl/providers/claude_code_render:datalib_etl_claude_code_render",
+        "//datalib/backend/etl/providers/markdown_render:datalib_etl_markdown_render",
+        "//datalib/backend/etl/render:datalib_etl_render",
+        "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:blake3",
+        "@datalib_crates//:clap",
+        "@datalib_crates//:futures",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "organize_replay_unittests",
+    size = "small",
+    crate = ":organize_replay",
+    edition = "2021",
+    deps = [
+        "//datalib/backend/etl/providers/baby_connect:datalib_etl_baby_connect",
+        "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
+        "//datalib/backend/etl/providers/claude_code:datalib_etl_claude_code",
+        "//datalib/backend/etl/providers/discord:datalib_etl_discord",
+        "//datalib/backend/etl/providers/email:datalib_etl_email",
+        "//datalib/backend/etl/providers/markdown:datalib_etl_markdown",
+        "//datalib/backend/etl/providers/slack:datalib_etl_slack",
+        "@datalib_crates//:tempfile",
+    ],
+)
