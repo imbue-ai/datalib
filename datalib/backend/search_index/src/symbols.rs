@@ -20,3 +20,26 @@ pub fn without_symbols(text: &str) -> Cow<'_, str> {
     }
     SYMBOL.replace_all(text, " ")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_letters_and_marks_of_every_script_are_kept() {
+        for text in [
+            "会議は明日です",
+            "ラーメン 時々 カ\u{3099}",
+            "𠮷野家",
+            "我们明天开会",
+            "안녕하세요 여러분",
+            "नमस्ते दुनिया",
+            "สวัสดีครับ",
+            "مرحبا بالعالم",
+            "cafe\u{301} naïve",
+        ] {
+            assert_eq!(without_symbols(text), text);
+        }
+        assert_eq!(without_symbols("会議🤣明日。"), "会議 明日 ");
+    }
+}
