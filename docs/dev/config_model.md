@@ -652,14 +652,32 @@ they have seen it. What each platform can say:
 - **macOS** reports what the kernel's log says, which `log stream`
   reads back by a tag each start's profile carries:
   `network-outbound remote:*:443` with the address left out, or
-  `file-write-create /Users/…/notes.txt`. The log has every refusal of
-  an Apple program (`curl`, `touch`, `python3` under `/usr/bin`), but
-  only some of any other program's, Datalib's own included: on macOS
-  26.7, of 20 single refused writes by one program, one run reported all
-  20 and the next 12. A refusal that is not reported still fails its
-  call with "Operation not permitted", which the program's own error
-  names. Inside a sandbox the runner was told of
-  (`DATALIB_OUTER_SANDBOX`), nothing is held, so nothing is reported.
+  `file-write-create /Users/…/notes.txt`. Inside a sandbox the runner
+  was told of (`DATALIB_OUTER_SANDBOX`), nothing is held, so nothing is
+  reported.
+
+**On macOS some refusals go unreported.** After a few minutes in which
+no sandboxed process was refused anything, macOS drops the reports of
+the next 8 refusals by programs that are not Apple's, Datalib's own
+included, and reports every one after that. An Apple program's (`touch`,
+`nc`, `/bin/sh`) are all reported. The refusal itself always happens: the
+call fails with "Operation not permitted", which the program's own error
+usually names. Measured on macOS 26.7 with single refused writes, each
+under its own tag:
+
+| what ran | reports missing |
+|---|---|
+| 3 programs, 12 each, with no idle gap: one run often, a copy of it at a new path, one built a minute before | none |
+| the same, after 5 idle minutes | the first 8 |
+| after 5 idle minutes, one refusal by `/usr/bin/touch`, then the same | the first 8 of ours; `touch`'s reported |
+| after 5 idle minutes, one of our programs refused until its report came back (the 9th, 0.98 s), then the same | none |
+
+`log show` over the same minutes is missing the same 8, so macOS never
+logged them; it is not `log stream` losing lines. Nothing Apple
+publishes describes it. A step that starts after an idle spell (the
+first steps of a sync) is the one most likely to have a refusal go
+unreported. Refusing a throwaway write until its report comes back
+would close the gap; Datalib does not, to keep the hold simple.
 
 An `[[applets]]` entry's `network` means the same, and the server's
 applet gateway starts the applet the same way. An applet listens on a

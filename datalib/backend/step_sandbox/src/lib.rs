@@ -707,8 +707,8 @@ mod tests {
     }
 
     /// A refused write and a refused read are reported with the path, by
-    /// an Apple program: the kernel reports each of theirs, and only some
-    /// of anyone else's (`macos.rs`).
+    /// an Apple program, whose reports macOS never drops; it drops some of
+    /// another program's (`macos.rs`).
     #[cfg(target_os = "macos")]
     #[test]
     fn a_mac_reports_a_refused_write_and_read() {

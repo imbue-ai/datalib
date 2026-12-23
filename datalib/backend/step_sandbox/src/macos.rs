@@ -7,12 +7,13 @@
 //! path for a file but no address for a socket:
 //! `network-outbound remote:*:443`, `file-write-create /private/tmp/a`.
 //! Repeats of one call come as "1 duplicate report for Sandbox: …".
-//! The kernel reports every refusal of an Apple program (`touch`, `nc`,
-//! `/bin/sh`) once the stream reads, which is why [`ensure_stream`] waits
-//! for it, but only some of anyone else's: on macOS 26.7, of 20 single
-//! refused writes by a program built with `clang`, one run reported all 20
-//! and the next 12, and none of the test binary's was reported in its run.
-//! A refusal still fails the call with `EPERM` either way.
+//! A refusal made before the stream reads is not reported, which is why
+//! [`ensure_stream`] waits for it. After a few minutes with no sandbox
+//! refusal, macOS also drops the reports of the next 8 refusals by
+//! programs that are not Apple's, ours included; an Apple program's are
+//! all reported. The refusal still fails the call with `EPERM`.
+//! `docs/dev/config_model.md` §"A refused attempt is reported" has the
+//! measurements.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
