@@ -90,7 +90,8 @@ Three ways in, from least to most hands-on:
    [**Download the `.dmg`**](https://github.com/imbue-ai/datalib/releases/latest/download/Datalib-aarch64-apple-darwin.dmg)
    of the latest release. It asks which folder to keep your data in,
    then opens the app; you add your first source with **Add source** on
-   the **Manage** tab.
+   the **Manage** tab. To update it later, open **Settings…** in the
+   Datalib menu and click **Check for Updates**.
 2. **The command-line tools** (macOS or Linux):
 
    ```sh
@@ -139,7 +140,10 @@ the browser. A package you add is fetched from the URL you gave it, and runs
 as you. The Places map draws the outlines it carries under your data. Its
 **OpenStreetMap** switch, off until you turn it on, draws OpenStreetMap's map
 there instead: opening the map then fetches the tiles for the area you look at
-from tile.openstreetmap.org, which learns that area and your IP address. The one exception is opt-in: a source you set to embed on Modal sends
+from tile.openstreetmap.org, which learns that area and your IP address. The Mac app can ask GitHub whether there is a newer Datalib, which
+shows GitHub your IP address: when you click **Check for Updates** in its
+Settings, or each time it starts if you tick the box there, which is off until
+you do. The one thing that sends your data elsewhere is opt-in: a source you set to embed on Modal sends
 its text, its pictures or both to your own Modal account, to be embedded there
 ([what leaves the machine for Modal](docs/dev/security_posture.md#what-leaves-the-machine-for-modal)).
 

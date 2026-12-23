@@ -13,6 +13,8 @@ mod read_access;
 #[cfg(target_os = "macos")]
 mod secure_enclave;
 mod trust;
+mod updater;
+mod updates;
 mod zoom;
 
 use std::path::{Path, PathBuf};
@@ -89,7 +91,7 @@ fn change_zoom(app: &AppHandle, step: impl Fn(f64) -> f64) {
 
 /// The app's menu: the platform's default, with Zoom In, Zoom Out and
 /// Actual Size at the top of its View menu (one is added where the
-/// default has none). Zoom In is ⌘=, the key ⌘+ is typed with, as in a
+/// default has none), and Settings… in the Datalib menu (updater.rs). Zoom In is ⌘=, the key ⌘+ is typed with, as in a
 /// browser. Close Window is ⇧⌘W, as in a browser, so ⌘W reaches the page,
 /// which closes the tab it shows.
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -99,6 +101,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             close_window_on_shift(app, &sub)?;
         }
     }
+    updater::add_settings_item(app, &menu)?;
     let zoom_in = MenuItem::with_id(app, ZOOM_IN, "Zoom In", true, Some("CmdOrCtrl+="))?;
     let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "Zoom Out", true, Some("CmdOrCtrl+-"))?;
     let actual = MenuItem::with_id(app, ZOOM_ACTUAL, "Actual Size", true, Some("CmdOrCtrl+0"))?;
@@ -667,7 +670,7 @@ fn libraries_show(app: AppHandle) -> Result<(), String> {
 fn leave_library(app: &AppHandle) -> tauri::Result<()> {
     show_launcher(app)?;
     for (label, window) in app.webview_windows() {
-        if label != MAIN_WINDOW {
+        if label != MAIN_WINDOW && label != updater::SETTINGS {
             let _ = window.destroy();
         }
     }
@@ -1177,8 +1180,14 @@ fn main() {
             library_switch,
             libraries_show,
             open_raw_store,
-            check_read_access
+            check_read_access,
+            updater::updates_state,
+            updater::updates_check,
+            updater::updates_download,
+            updater::updates_install,
+            updater::updates_set_on_startup
         ])
+        .manage(updater::Updater::default())
         .manage(HttpChild(Mutex::new(None)))
         .manage(DataRoot(Mutex::new(None)))
         .manage(PendingTrust(Mutex::new(None)))
@@ -1190,6 +1199,7 @@ fn main() {
             ZOOM_OUT => change_zoom(app, zoom::zoom_out),
             ZOOM_ACTUAL => change_zoom(app, |_| zoom::ACTUAL),
             CLOSE_WINDOW => close_focused_window(app),
+            updater::SETTINGS => updater::show_settings(app),
             _ => {}
         })
         .setup(|app| {
@@ -1219,6 +1229,7 @@ fn main() {
             for url in launched_with.unwrap_or_default() {
                 open_url(&handle, &url);
             }
+            updater::check_on_startup(&handle);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -1228,6 +1239,7 @@ fn main() {
         // The backend child must not outlive the window: an orphaned
         // server would keep the doltlite file open and hold the port.
         if let tauri::RunEvent::Exit = event {
+            updater::stop(app);
             let taken = app
                 .state::<HttpChild>()
                 .0
@@ -1801,10 +1813,18 @@ fn app_window<'a>(
     builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
     app: &AppHandle,
 ) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    keep_to_the_app(under_title_bar(builder), app)
+}
+
+/// Those rules, for a window that keeps the system's title bar.
+fn keep_to_the_app<'a>(
+    builder: WebviewWindowBuilder<'a, Wry, AppHandle>,
+    app: &AppHandle,
+) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
     let nav_app = app.clone();
     let new_app = app.clone();
     let zoom_app = app.clone();
-    under_title_bar(builder)
+    builder
         // Tauri's file-drop handler claims every drag over the webview,
         // so WebKit never fires a page's own dragover or drop: the grids'
         // drag-a-column-to-group bar (SortableJS) would do nothing. Nothing

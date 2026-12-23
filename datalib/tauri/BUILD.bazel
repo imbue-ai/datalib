@@ -58,6 +58,25 @@ rust_test(
     deps = ["@datalib_crates//:tempfile"],
 )
 
+# Same arrangement for `src/updates.rs`: which release is newer, what is
+# run to fetch one, and who must have signed it. Nothing in it may
+# reference `tauri`.
+rust_test(
+    name = "updates_test",
+    size = "small",
+    srcs = ["src/updates.rs"],
+    compile_data = [
+        "Cargo.toml",
+        "tauri.conf.json",
+    ],
+    crate_root = "src/updates.rs",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+    ],
+)
+
 # Same arrangement for `src/raw_store.rs`: what Browse may open a raw
 # store with, and the path check that keeps the page to stores inside
 # the data root. Nothing in it may reference `tauri`.
@@ -162,6 +181,7 @@ rust_test(
     compile_data = glob(["capabilities/*.json"]) + [
         "build.rs",
         "launcher-dist/index.html",
+        "launcher-dist/settings.html",
         "src/main.rs",
     ],
     crate_root = "tests/app_commands.rs",

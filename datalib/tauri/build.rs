@@ -82,7 +82,8 @@ fn main() {
     // command no capability names. Once declared, every app command is
     // checked, so each one here must be granted somewhere
     // (`capabilities/default.json`, `capabilities/open-raw-stores.json`,
-    // `capabilities/switch-libraries.json`, `capabilities/pick-local-paths.json`).
+    // `capabilities/switch-libraries.json`, `capabilities/pick-local-paths.json`,
+    // `capabilities/settings.json`).
     // A command registered in main.rs but missing here is refused too;
     // `tests/app_commands.rs` checks the three lists agree.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
@@ -106,6 +107,11 @@ fn main() {
             "libraries_show",
             "open_raw_store",
             "check_read_access",
+            "updates_state",
+            "updates_check",
+            "updates_download",
+            "updates_install",
+            "updates_set_on_startup",
         ]),
     ))
     .expect("failed to run tauri-build")
