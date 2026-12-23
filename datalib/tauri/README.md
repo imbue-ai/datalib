@@ -85,8 +85,8 @@ cargo build
 The window always points at the spawned backend serving its embedded
 UI, so Tauri's own dev-server (`devUrl` / `beforeDevCommand`) is unused —
 there is no `tauri dev` Vite workflow here, and `frontendDist` points at
-`launcher-dist/`, whose single page is the libraries screen — the one bundled
-page this shell has. The libraries screen opens first. A data root
+`launcher-dist/`, which holds the shell's two bundled pages: the libraries
+screen and the Settings window. The libraries screen opens first. A data root
 named as the first positional arg or in `$DATALIB_DATA_ROOT` then opens
 as one double-clicked in Finder would (below): at once if the screen
 lists it, else once the person clicks Open.
@@ -180,7 +180,8 @@ folder, below) for `//datalib/tauri:protected_test`,
 `//datalib/tauri:backend_output_test`, `src/deep_link.rs` (what a
 `datalib:` link from another app opens) for
 `//datalib/tauri:deep_link_test`, `src/navigation.rs` (where a window may go) for
-`//datalib/tauri:navigation_test`, and `src/zoom.rs` (the zoom level) for
+`//datalib/tauri:navigation_test`, `src/updates.rs` (the update check, below)
+for `//datalib/tauri:updates_test`, and `src/zoom.rs` (the zoom level) for
 `//datalib/tauri:zoom_test`. Those
 targets are the only way any of this crate's logic reaches `bazelisk
 test //...`, since the shell is a standalone cargo workspace Bazel does
@@ -217,6 +218,36 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
 `licenses/fluentui-emoji/`). `icons/` is generated from it with
 `pnpm exec tauri icon app-icon.png -o icons` (delete the `android/` and
 `ios/` folders it also writes).
+
+## Settings, and updating the app
+
+**Settings…** (⌘,) in the Datalib menu opens a small window of its own
+(`launcher-dist/settings.html`), over the libraries screen or an open
+library. It is for the app, not for a library, and only in the Apple
+Silicon app, the one a release carries. It checks for an update, downloads
+it, and holds the "Check for updates when Datalib starts" box, off until
+ticked and kept in `settings.json` in the app's config directory. With it
+ticked, the app checks once per launch and opens the window only when there
+is an update; a check that fails then goes to stderr alone.
+
+`src/updates.rs` holds the decisions and `src/updater.rs` runs them:
+
+1. **Check**: `/usr/bin/curl` asks GitHub's API for the latest release. Only
+   a later version than the app's own is offered. The request names no
+   version and no person.
+2. **Download**: the release's dmg, from a URL made from the version, never
+   one GitHub's answer gave, into `updates/` in the app's cache directory.
+   What an earlier update left there is removed first.
+3. **Verify**: the dmg must be signed by Imbue's Team ID, the app in it must
+   be Datalib, signed by the same and notarized, and its version must be the
+   one offered. The last keeps an old release, which is signed too, from
+   being offered again as new. Anything else is deleted.
+4. **Install**: the app opens the dmg in Finder and quits, and the person
+   drags the new copy into Applications. The app never replaces itself.
+
+A build from source has `tauri.conf.json`'s checked-in version, so it does
+not know which release it is: it never checks at startup, and a check from
+the window offers whatever release is latest.
 
 ## A protected library
 
