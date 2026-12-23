@@ -521,7 +521,7 @@ const INERT = new Set([
 ]);
 
 /// The download fields the render step is written too (`alsoRender`).
-function alsoRendered(entry: CatalogEntry): (Field & { alsoRender: string })[] {
+export function alsoRendered(entry: CatalogEntry): (Field & { alsoRender: string })[] {
   return fieldsFor(entry, "download").filter(
     (f): f is Field & { alsoRender: string } => f.alsoRender !== undefined,
   );
