@@ -181,10 +181,11 @@ impl ContactHandle {
         }
     }
 
-    /// The digits of a phone number written without its country code,
-    /// which makes no handle ([`datalib_handle::home_digits`]).
+    /// The digits of a phone number written without its country code
+    /// ([`datalib_handle::home_digits`]).
     pub fn home_digits(&self) -> Option<String> {
-        (self.medium == Medium::Phone && self.handle.is_none())
+        let full = |h: &Handle| h.kind() == HandleKind::Tel;
+        (self.medium == Medium::Phone && !self.handle.as_ref().is_some_and(full))
             .then(|| datalib_handle::home_digits(&self.value))
             .flatten()
     }
@@ -230,7 +231,7 @@ impl Medium {
     pub fn of_kind(kind: HandleKind) -> Self {
         match kind {
             HandleKind::Email => Medium::Email,
-            HandleKind::Tel => Medium::Phone,
+            HandleKind::Tel | HandleKind::TelLocal => Medium::Phone,
             HandleKind::Slack
             | HandleKind::Discord
             | HandleKind::SignalAci

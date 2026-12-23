@@ -173,7 +173,7 @@ Location: 51.5, -0.1
 --- chunk 0
 title: Lieutenant Commander Geordi La Forge, Chief Engineer | text: Lieutenant Commander Geordi La Forge, Chief Engineer <+12025550153> — Thu 5 Mar 2364 17:30
 
-Placed call — Lieutenant Commander Geordi La Forge, Chief Engineer
+Placed call — Lieutenant Commander Geordi La Forge, Chief Engineer <+12025550153>
 
 
 === google-takeout 00000000-0000-876d-b81f-5a6c8c368358 Google Play purchases
@@ -416,7 +416,7 @@ Labels: Patrol routes
 --- chunk 0
 title: Wesley Crusher | text: Wesley Crusher <+12025550142> — Tue 3 Mar 2364 19:00
 
-Missed call — Wesley Crusher
+Missed call — Wesley Crusher <+12025550142>
 
 
 === google-takeout 00000000-0000-8a5c-92c1-f761ed74e325 +12025550147
