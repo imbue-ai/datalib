@@ -483,7 +483,10 @@ The plan it follows, with what was measured and what is not yet:
   (`src/trust.rs`). A library runs the programs its config names, so
   every way into one (a row on the libraries screen, **Open…**, a typed
   name, Finder, `open`, the library menu, a `datalib:` link, a data
-  root named on the command line) goes through `open_trusted`. A
+  root named on the command line, and a library just made) goes through
+  `open_library`. It and `boot`, which starts a library's server, are
+  alone in main.rs's `opening` module, and `boot` is private to it, so
+  the compiler refuses any other way to start a library. A
   library that is not trusted is kept as the pending one, and the
   libraries screen shows a dialog instead: what opening a library
   risks, every command its `config.toml` names with Datalib's own

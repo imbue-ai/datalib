@@ -42,7 +42,14 @@ struct DataRoot(Mutex<Option<PathBuf>>);
 /// A library the person asked to open and has not said they trust: the
 /// libraries screen shows what it would run and asks (`src/trust.rs`).
 /// Only `launcher_trust` opens it, so the page cannot name another.
-struct PendingTrust(Mutex<Option<(PathBuf, Option<deep_link::Link>)>>);
+struct PendingTrust(Mutex<Option<Pending>>);
+
+#[derive(Clone)]
+struct Pending {
+    library: PathBuf,
+    init: bool,
+    link: Option<deep_link::Link>,
+}
 
 /// Held while an encrypted library's volume is attached or detached, so a
 /// library opened again while it is being locked waits for the lock.
@@ -208,7 +215,7 @@ fn launcher_state(app: AppHandle) -> serde_json::Value {
             "to": launcher::tilde(&dir, &home),
         })
     });
-    let trust = pending_trust(&app).map(|(root, _)| {
+    let trust = pending_trust(&app).map(|Pending { library: root, .. }| {
         let server_root = launcher::server_root(&root);
         let review =
             if launcher::is_encrypted_library(&root) && !encrypted::is_attached(&server_root) {
@@ -339,7 +346,7 @@ async fn launcher_create(
     let root = resolve_new_in(&app, &input, protect, &parent).ok_or(refused)?;
     let shown = launcher::tilde(&root, &home);
     match launcher::classify(&root) {
-        launcher::Target::Library => open_trusted(&app, root, None),
+        launcher::Target::Library => open_library(&app, root, false, None),
         launcher::Target::New if encrypt => {
             launcher::create_library_dir(&root, &parent)
                 .map_err(|e| format!("Could not create {shown}: {e}"))?;
@@ -361,7 +368,7 @@ async fn launcher_create(
             launcher::create_library_dir(&root, &parent)
                 .map_err(|e| format!("Could not create {shown}: {e}"))?;
             trust_made_here(&app, &root);
-            tauri::async_runtime::spawn(boot(app, root, true, None));
+            open_library(&app, root, true, None);
         }
         launcher::Target::Occupied => {
             return Err(format!(
@@ -386,7 +393,7 @@ fn launcher_open_new(app: AppHandle, path: String) -> Result<(), String> {
     if !just_made {
         return Err(format!("{} is not a new encrypted library.", root.display()));
     }
-    tauri::async_runtime::spawn(boot(app, root, true, None));
+    open_library(&app, root, true, None);
     Ok(())
 }
 
@@ -415,7 +422,7 @@ fn launcher_open(app: AppHandle, path: String) -> Result<(), String> {
             root.display()
         ));
     }
-    open_trusted(&app, root, None);
+    open_library(&app, root, false, None);
     Ok(())
 }
 
@@ -436,7 +443,7 @@ async fn launcher_pick(app: AppHandle) -> Result<bool, String> {
     if !launcher::is_library(&root) {
         trust_made_here(&app, &root);
     }
-    open_trusted(&app, root, None);
+    open_library(&app, root, false, None);
     Ok(true)
 }
 
@@ -655,7 +662,7 @@ fn library_switch(app: AppHandle, path: String) -> Result<(), String> {
         return Err(format!("{} is not a library the menu lists.", root.display()));
     }
     leave_library(&app).map_err(|e| e.to_string())?;
-    open_trusted(&app, root, None);
+    open_library(&app, root, false, None);
     Ok(())
 }
 
@@ -1387,41 +1394,77 @@ fn resolve_bundled(app: &AppHandle, name: &str, env: &str) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-/// Start `root`'s server and show it in the main window, at `then` when
-/// a link asked for it. `init` writes the starter config first, for a
-/// library just created.
-async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link::Link>) {
-    remember(&app, &root);
-    let opened = root.clone();
-    let name = launcher::display_name(&root);
-    let url = match tauri::async_runtime::spawn_blocking({
-        let app = app.clone();
-        move || start_backend(&app, root, init)
-    })
-    .await
-    {
-        Ok(Ok(url)) => url,
-        Ok(Err(e)) if e.is::<StillLocked>() => return still_locked(&app, &name),
-        Ok(Err(e)) if e.is::<MacosRefused>() => return macos_refused(&app, &name),
-        Ok(Err(e)) => return boot_failed(&app, format!("could not start the backend: {e:#}")),
-        Err(e) => return boot_failed(&app, format!("backend startup task panicked: {e}")),
-    };
-    keep_trust(&app, &opened);
-    let Ok(launch) = url.parse::<Url>() else {
-        return boot_failed(&app, format!("backend produced an unusable URL: {url}"));
-    };
-    *app.state::<AppOrigin>().0.lock().expect("app origin lock") = Some(launch.clone());
-    let url = then
-        .and_then(|link| link_address(&launch, &link))
-        .unwrap_or(launch);
-    let shown = match app.get_webview_window(MAIN_WINDOW) {
-        Some(window) => window.navigate(url),
-        None => main_window(&app, WebviewUrl::External(url))
-            .build()
-            .map(|_| ()),
-    };
-    if let Err(e) = shown {
-        boot_failed(&app, format!("could not open the library: {e}"));
+use opening::open_library;
+
+/// The one way a library opens. `boot` is private to this module, so
+/// nothing else in the shell can start a library's server without the
+/// trust check (`src/trust.rs`).
+mod opening {
+    use super::*;
+
+    /// Open `library` if the person trusts it; otherwise show the
+    /// libraries screen, which shows what it would run and asks. `init`
+    /// writes the starter config first, for a library just created; `link`
+    /// is where to go once it is open.
+    pub(super) fn open_library(
+        app: &AppHandle,
+        library: PathBuf,
+        init: bool,
+        link: Option<deep_link::Link>,
+    ) {
+        if is_trusted(app, &library) {
+            tauri::async_runtime::spawn(boot(app.clone(), library, init, link));
+            return;
+        }
+        *app.state::<PendingTrust>()
+            .0
+            .lock()
+            .expect("pending trust lock") = Some(Pending {
+            library,
+            init,
+            link,
+        });
+        if let Err(e) = show_launcher(app) {
+            boot_failed(app, format!("could not show the libraries screen: {e}"));
+        }
+    }
+
+    /// Start `root`'s server and show it in the main window, at `then` when
+    /// a link asked for it. `init` writes the starter config first, for a
+    /// library just created.
+    async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link::Link>) {
+        remember(&app, &root);
+        let opened = root.clone();
+        let name = launcher::display_name(&root);
+        let url = match tauri::async_runtime::spawn_blocking({
+            let app = app.clone();
+            move || start_backend(&app, root, init)
+        })
+        .await
+        {
+            Ok(Ok(url)) => url,
+            Ok(Err(e)) if e.is::<StillLocked>() => return still_locked(&app, &name),
+            Ok(Err(e)) if e.is::<MacosRefused>() => return macos_refused(&app, &name),
+            Ok(Err(e)) => return boot_failed(&app, format!("could not start the backend: {e:#}")),
+            Err(e) => return boot_failed(&app, format!("backend startup task panicked: {e}")),
+        };
+        keep_trust(&app, &opened);
+        let Ok(launch) = url.parse::<Url>() else {
+            return boot_failed(&app, format!("backend produced an unusable URL: {url}"));
+        };
+        *app.state::<AppOrigin>().0.lock().expect("app origin lock") = Some(launch.clone());
+        let url = then
+            .and_then(|link| link_address(&launch, &link))
+            .unwrap_or(launch);
+        let shown = match app.get_webview_window(MAIN_WINDOW) {
+            Some(window) => window.navigate(url),
+            None => main_window(&app, WebviewUrl::External(url))
+                .build()
+                .map(|_| ()),
+        };
+        if let Err(e) = shown {
+            boot_failed(&app, format!("could not open the library: {e}"));
+        }
     }
 }
 
@@ -1517,7 +1560,7 @@ fn open_folder(app: &AppHandle, folder: PathBuf) {
                 let _ = window.set_focus();
             }
         }
-        launcher::Opening::Open if open.is_none() => open_trusted(app, folder, None),
+        launcher::Opening::Open if open.is_none() => open_library(app, folder, false, None),
         launcher::Opening::Open => ask_to_open(app, folder, open, None),
         launcher::Opening::NotAFolder => tell(
             app,
@@ -1575,7 +1618,7 @@ fn ask_to_open(
                     );
                 }
             }
-            open_trusted(&app, root, link);
+            open_library(&app, root, false, link);
         });
 }
 
@@ -1591,23 +1634,7 @@ fn is_trusted(app: &AppHandle, library: &Path) -> bool {
     trust_file(app).is_some_and(|f| trust::is_trusted(&f, library))
 }
 
-/// Open `library` if the person trusts it; otherwise show the libraries
-/// screen, which shows what it would run and asks. No library is open.
-fn open_trusted(app: &AppHandle, library: PathBuf, link: Option<deep_link::Link>) {
-    if is_trusted(app, &library) {
-        tauri::async_runtime::spawn(boot(app.clone(), library, false, link));
-        return;
-    }
-    *app.state::<PendingTrust>()
-        .0
-        .lock()
-        .expect("pending trust lock") = Some((library, link));
-    if let Err(e) = show_launcher(app) {
-        boot_failed(app, format!("could not show the libraries screen: {e}"));
-    }
-}
-
-fn pending_trust(app: &AppHandle) -> Option<(PathBuf, Option<deep_link::Link>)> {
+fn pending_trust(app: &AppHandle) -> Option<Pending> {
     app.state::<PendingTrust>()
         .0
         .lock()
@@ -1618,7 +1645,11 @@ fn pending_trust(app: &AppHandle) -> Option<(PathBuf, Option<deep_link::Link>)> 
 /// The person said they trust the library the screen asked about: open it.
 #[tauri::command]
 fn launcher_trust(app: AppHandle) -> Result<(), String> {
-    let (library, link) = app
+    let Pending {
+        library,
+        init,
+        link,
+    } = app
         .state::<PendingTrust>()
         .0
         .lock()
@@ -1628,7 +1659,7 @@ fn launcher_trust(app: AppHandle) -> Result<(), String> {
     let file = trust_file(&app).ok_or("No home directory.")?;
     let name = launcher::display_name(&library);
     trust::record(&file, &library).map_err(|e| format!("Could not trust {name}: {e}"))?;
-    tauri::async_runtime::spawn(boot(app, library, false, link));
+    open_library(&app, library, init, link);
     Ok(())
 }
 
