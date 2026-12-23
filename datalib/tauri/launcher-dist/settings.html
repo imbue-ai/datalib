@@ -1,0 +1,239 @@
+<!doctype html>
+<!--
+  The Settings window (Datalib menu, Settings…): the update check, and
+  whether to run it when the app starts. The shell keeps where the check
+  stands (`src/updater.rs`); this page asks for it, draws it, and invokes
+  one command per control.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Settings</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ground: #ececee;
+        --surface: #ffffff;
+        --fg: #1d1d1f;
+        --muted: #55555a;
+        --border: #d0d0d5;
+        --accent: #1f5fd1;
+        --on-accent: #ffffff;
+        --error-fg: #b42318;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --ground: #1c1c1e;
+          --surface: #2a2a2d;
+          --fg: #ececf0;
+          --muted: #b0b0b8;
+          --border: #45454b;
+          --accent: #6ea0f5;
+          --on-accent: #0d1b33;
+          --error-fg: #ff8a80;
+        }
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        padding: 20px 24px;
+        background: var(--ground);
+        color: var(--fg);
+        font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      }
+      h1 {
+        margin: 0 0 12px;
+        font-size: 15px;
+      }
+      .row {
+        display: flex;
+        align-items: flex-start;
+        gap: 16px;
+        min-height: 66px;
+      }
+      .says {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .says p {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .error {
+        color: var(--error-fg);
+      }
+      a {
+        color: var(--accent);
+      }
+      progress {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+      button {
+        flex: none;
+        height: 30px;
+        padding: 0 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--fg);
+        font: inherit;
+        cursor: pointer;
+      }
+      button.primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      label {
+        display: flex;
+        gap: 8px;
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+      }
+      label span {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Updates</h1>
+    <div class="row">
+      <div class="says" aria-live="polite">
+        <p id="line"></p>
+        <p class="muted" id="detail"></p>
+        <progress id="progress" max="1" value="0" aria-label="Download" hidden></progress>
+        <a id="notes" hidden>What's new</a>
+        <p class="error" id="error" role="alert" hidden></p>
+      </div>
+      <button id="act"></button>
+    </div>
+    <label>
+      <input type="checkbox" id="on-startup" />
+      <span>
+        Check for updates when Datalib starts
+        <span class="muted">
+          Asks GitHub for the latest release, which shows GitHub your IP address. Nothing is
+          downloaded until you say so.
+        </span>
+      </span>
+    </label>
+
+    <script>
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const $ = (id) => document.getElementById(id);
+      const mb = (bytes) => `${Math.round(bytes / 1e6)} MB`;
+
+      const check = () => invoke("updates_check");
+      const download = () => invoke("updates_download");
+      const install = () => invoke("updates_install");
+
+      // What each state says, and what its button does.
+      function view(s) {
+        const have = s.installed ? `You have Datalib ${s.installed}.` : "This copy was built from source.";
+        const again = { label: "Check for Updates", act: check };
+        switch (s.state) {
+          case "not_checked":
+            return { line: have, detail: "", ...again };
+          case "checking":
+            return { line: have, detail: "Checking…", label: "Check for Updates" };
+          case "up_to_date":
+            return { line: "Datalib is up to date.", detail: have, ...again };
+          case "available":
+            return {
+              line: `Datalib ${s.version} is available.`,
+              detail: have,
+              label: `Download (${mb(s.bytes)})`,
+              act: download,
+              primary: true,
+            };
+          case "downloading":
+            return {
+              line: `Downloading Datalib ${s.version}…`,
+              detail: `${mb(s.downloaded)} of ${mb(s.bytes)}`,
+              label: "Download",
+              progress: s.downloaded / s.bytes,
+            };
+          case "verifying":
+            return {
+              line: `Downloading Datalib ${s.version}…`,
+              detail: "Checking that it is signed by Imbue…",
+              label: "Download",
+            };
+          case "ready":
+            return {
+              line: `Datalib ${s.version} is downloaded.`,
+              detail:
+                "Datalib quits, which stops any sync, and the installer opens. Drag Datalib " +
+                "into Applications, replace the old one, and open it again.",
+              label: "Quit and Install",
+              act: install,
+              primary: true,
+            };
+          case "failed":
+            return { line: have, detail: "", error: s.message, ...again };
+        }
+      }
+
+      let act = null;
+      let timer = 0;
+      async function draw() {
+        clearTimeout(timer);
+        const s = await invoke("updates_state");
+        const v = view(s);
+        act = v.act;
+        $("line").textContent = v.line;
+        $("detail").textContent = v.detail;
+        $("error").textContent = v.error ?? "";
+        $("error").hidden = !v.error;
+        $("progress").hidden = v.progress === undefined;
+        $("progress").value = v.progress ?? 0;
+        $("notes").hidden = !s.notes_url;
+        if (s.notes_url) $("notes").href = s.notes_url;
+        $("act").textContent = v.label;
+        $("act").disabled = !v.act;
+        $("act").classList.toggle("primary", !!v.primary);
+        $("on-startup").checked = s.on_startup;
+        // The check at startup runs with no page asking, so a state with
+        // no button is drawn again until it moves on.
+        if (!v.act) timer = setTimeout(() => draw().catch(fail), 300);
+      }
+
+      function fail(e) {
+        $("error").textContent = String((e && e.message) || e);
+        $("error").hidden = false;
+      }
+
+      $("act").addEventListener("click", async () => {
+        $("act").disabled = true;
+        try {
+          await act();
+          await draw();
+        } catch (e) {
+          fail(e);
+          $("act").disabled = false;
+        }
+      });
+      $("on-startup").addEventListener("change", async () => {
+        try {
+          await invoke("updates_set_on_startup", { on: $("on-startup").checked });
+        } catch (e) {
+          await draw();
+          fail(e);
+        }
+      });
+
+      draw().catch(fail);
+    </script>
+  </body>
+</html>
