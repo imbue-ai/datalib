@@ -439,6 +439,23 @@ impl Reader {
         Ok(rows.into_iter().map(keyed).collect())
     }
 
+    /// The documents of `source_id` with a node not marked embedded.
+    pub async fn not_embedded(&self, source_id: &str) -> Result<Vec<String>> {
+        sql!(
+            "search_index.read.list_documents_not_embedded",
+            "SELECT d.document_uuid \
+               FROM search_documents d INDEXED BY search_documents_by_source \
+              WHERE d.source_id = ? AND EXISTS (SELECT 1 FROM search_nodes n \
+                    INDEXED BY search_nodes_not_embedded \
+                    WHERE n.doc_id = d.doc_id AND n.embedded = 0)"
+        )
+        .query_scalar()
+        .bind(source_id)
+        .fetch_all(&self.index)
+        .await
+        .context("look for documents not embedded whole")
+    }
+
     /// Whether `source_id`'s last keyword pass finished: until it does,
     /// a document the index lacks may be one the pass has not reached.
     pub async fn pass_finished(&self, source_id: &str) -> Result<bool> {

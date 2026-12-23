@@ -244,12 +244,13 @@ it name its index themselves. One source is synced this way:
 
 Four more genrules build the search index over it, in steps that Bazel
 can cache apart, because embedding is the slow one:
-`:ingested_tng_search_index` (`search_index.sqlite`,
+`:ingested_tng_search_index` (`keyword_index.sqlite`,
 `search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`),
 `:ingested_tng_inference_cache` (the text's vectors, in
 `text/inference_cache.sqlite`) and `:ingested_tng_pictures`
 (`inference_cache.sqlite`, with the pictures' vectors beside the
-text's).
+text's, and `search_index.sqlite`, the keyword index marked with what is
+embedded, as an `embed` step marks it).
 
 **The pictures' vectors are checked in**, in
 [`picture_vectors.tsv`](picture_vectors.tsv), one per picture of the

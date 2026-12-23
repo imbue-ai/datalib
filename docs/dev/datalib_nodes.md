@@ -371,10 +371,18 @@ so a thread filed under three labels is under its account and all three.
 document by its children (`unified_grid_and_search_index/src/under_node.rs`).
 Beside it, `node_counts` holds how many rows are below each node, documents'
 inner rows included, and the sum of their `size_bytes`, which the Library's
-`/library/children` answers as `bytes`. The writer keeps both as it writes rows, walking up
-again from each row a write touched (`grid_index/descendants.rs`); they are
-a part of the file of their own, so a build that changes them refills them
-alone, from the rows the index holds.
+`/library/children` answers as `bytes`. It holds two more sums over the
+documents below, answered under the same names: `searched`, the pieces
+search holds (each message, and each document's text before its first),
+and `embedded`, how many of those meaning finds, which the Library's tree
+says when a count is pointed at. Pictures are in neither. The writer keeps
+the two tables as it writes rows, walking up again from each row a write
+touched (`grid_index/descendants.rs`). What search holds is written later,
+by the keyword passes and each source's `embed`; each notes the documents
+it wrote in `search_uncounted`, and then those are counted again
+(`grid_index::count_searched`). The two tables are a part of the file of
+their own, so a build that changes them refills them alone, from the rows
+the index holds.
 
 `at:<node>` keeps what is in one node and no deeper: the rows whose
 `place_uuid` it is, those filed under it, and its own document when it is

@@ -17,7 +17,7 @@ file per model, is a migration (§"Meaning").
 
 | file | tables | written by |
 |---|---|---|
-| the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_nodes`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
+| the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_nodes`, `search_sections`, `search_fts`, `search_state`, `search_sources`, `search_uncounted` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass; `search_nodes.embedded`, each source's `embed` |
 | the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_cut_nodes`, `search_chunks`, `search_discarded` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
 | a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
@@ -184,8 +184,22 @@ read the second from the first:
    `search_chunked` names the model each document was cut for
    (`UNIQUE (document_uuid, model)`), and an `embed` cuts, files and
    owes only the pinned model's.
-   The `embed` steps that write the cache open the grid index's file
-   read-only, and SQLite keys no row across two files.
+   An `embed` writes the cache as it goes and the grid index's file only
+   when it marks what is embedded, and SQLite keys no row across two
+   files.
+
+**A node is marked `embedded`** once the inference cache holds every
+chunk cut from its hash and a vector for each, so that how much of a
+library meaning finds is a sum in one file. The keyword pass writes a node
+whose hash moved as a new row, not marked; a source's `embed` marks what
+it filled when it ends, whether it finished or not, and first takes the
+mark off what the cache no longer holds, as after a change of model
+(`mark_embedded` in `datalib_step/lib/src/search_index.rs`). It looks at
+every document with a node not marked, so what an `embed` that was killed
+filled is marked by the next. Each write notes its documents in
+`search_uncounted` in the same transaction, and `grid_index::count_searched`
+adds them up the tree and takes them off
+([`datalib_nodes.md`](../../../docs/dev/datalib_nodes.md)).
 
 ## Words
 

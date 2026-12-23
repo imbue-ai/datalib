@@ -28,6 +28,11 @@ def main() -> int:
         for name in tables:
             # A contentless FTS table deletes its postings with its rows.
             conn.execute(f'DELETE FROM "{name}"')
+        # What search holds under each node: nothing any more.
+        conn.execute(
+            "UPDATE node_counts SET own_searched = 0, searched = 0, "
+            "own_embedded = 0, embedded = 0"
+        )
         # Out of the DELETEs' transaction, or the journal mode does not move.
         conn.commit()
         conn.execute("PRAGMA journal_mode=DELETE")

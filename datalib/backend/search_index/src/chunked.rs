@@ -8,7 +8,7 @@
 //! time under the `embedder` lock, and the `unified_grid_and_search_index`
 //! step's sweep, which never runs beside one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use sqlx::sqlite::SqliteConnection;
@@ -239,6 +239,35 @@ impl InferenceCache {
             for (document, node, hash) in rows {
                 out.entry(document).or_default().insert(node, hash);
             }
+        }
+        Ok(out)
+    }
+
+    /// Of these documents' nodes, each `(uuid, hash)` cut for `model` whose
+    /// every chunk has a vector.
+    pub async fn embedded_nodes(
+        &self,
+        model: &str,
+        document_uuids: &[String],
+    ) -> Result<HashSet<(String, String)>> {
+        let mut out = HashSet::new();
+        for batch in document_uuids.chunks(BATCH) {
+            let rows: Vec<(String, String)> = sql!(
+                "search_index.chunks.list_embedded_nodes_of_documents",
+                "SELECT n.uuid, n.hash FROM json_each(?1) j \
+                   JOIN search_chunked d INDEXED BY sqlite_autoindex_search_chunked_1 \
+                     ON d.document_uuid = j.value AND d.model = ?2 \
+                   JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
+                  WHERE NOT EXISTS (SELECT 1 FROM search_chunks c WHERE c.node_id = n.node_id \
+                    AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?2 AND v.hash = c.hash))"
+            )
+            .query_as()
+            .bind(serde_json::to_string(batch)?)
+            .bind(model)
+            .fetch_all(&self.pool)
+            .await
+            .context("read the nodes embedded whole")?;
+            out.extend(rows);
         }
         Ok(out)
     }

@@ -436,8 +436,9 @@ pub enum Part {
     /// the Library's tree reads, filled from the rows the index holds and
     /// kept as they are written ([`descendants`]). A part
     /// of its own so that changing it, or a build without it, costs
-    /// refilling it alone. Emptying [`Part::Grid`] empties it too, since
-    /// its rows name the grid's.
+    /// refilling it alone. Emptying [`Part::Grid`] or [`Part::Keywords`]
+    /// empties it too, since it names the rows of one and counts the
+    /// other's.
     Descendants,
     /// `row_sources`, the source of each row that names people, filled
     /// from the rows the index holds and kept with their terms. Emptying
@@ -545,6 +546,12 @@ fn refill(meta: Option<&datalib_store_meta::Meta>) -> Refill {
                 moved.push(follows);
             }
         }
+        moved.sort_by_key(|p| all.iter().position(|q| q == p));
+    }
+    // A document the refilled keyword index no longer holds would stay
+    // counted as searched.
+    if moved.contains(&Part::Keywords) && !moved.contains(&Part::Descendants) {
+        moved.push(Part::Descendants);
         moved.sort_by_key(|p| all.iter().position(|q| q == p));
     }
     // No part moved and yet the whole did: the parts it records do not
@@ -1449,6 +1456,23 @@ async fn fill_parts_from_rows(write_lock: &WriteLock, progress: &impl IndexProgr
         Err(e) => {
             let _ = write_lock.rollback_transaction().await;
             Err(e)
+        }
+    }
+}
+
+/// Bring what each node's subtree counts of search (`node_counts`'s
+/// `searched` and `embedded`) up to what the keyword passes and the embeds
+/// have written since the last call, some documents in each transaction. A
+/// call that is cut short leaves the rest noted for the next.
+pub async fn count_searched(pool: &SqlitePool) -> Result<()> {
+    loop {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let counted = descendants::count_searched(&mut tx)
+            .await
+            .context("count what search holds under each node")?;
+        tx.commit().await?;
+        if counted == 0 {
+            return Ok(());
         }
     }
 }
@@ -3950,8 +3974,9 @@ mod shape_tests {
 
     /// What an open empties, from what the file records: nothing when
     /// its tables are this build's, the parts that moved when others did
-    /// not, the contacts with the grid, and the whole file when every part
-    /// moved or none is recorded.
+    /// not, the contacts with the grid, the tree's counts with the grid or
+    /// the keywords, and the whole file when every part moved or none is
+    /// recorded.
     #[test]
     fn an_open_empties_only_the_parts_that_moved() {
         use crate::grid_index::{refill, shape, Part, Refill};
@@ -3980,7 +4005,7 @@ mod shape_tests {
         assert_eq!(refill(Some(&meta_with("older", &[]))), Refill::Whole);
         assert_eq!(refill(Some(&meta_with("older", &all))), Refill::Whole);
         for (moved, emptied) in [
-            (&["keywords"][..], vec![Part::Keywords]),
+            (&["keywords"][..], vec![Part::Keywords, Part::Descendants]),
             (&["contacts"][..], vec![Part::Contacts]),
             (
                 &["grid"][..],
@@ -4006,7 +4031,7 @@ mod shape_tests {
             (&["row_sources"][..], vec![Part::RowSources]),
             (
                 &["contacts", "keywords"][..],
-                vec![Part::Contacts, Part::Keywords],
+                vec![Part::Contacts, Part::Keywords, Part::Descendants],
             ),
         ] {
             assert_eq!(

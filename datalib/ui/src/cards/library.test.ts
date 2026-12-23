@@ -45,6 +45,23 @@ function child(over: Partial<LibraryChild> & { name: string; label: string }): L
   return { has_children: false, ...over };
 }
 
+describe("what a node's count says when pointed at", () => {
+  const says = (searched?: number, embedded?: number) =>
+    treeNode(child({ name: "datalib:node/n", label: "n", items: 5, searched, embedded }))
+      .countTitle;
+
+  it("is how much of it is embedded, and 100% only for all of it", () => {
+    expect(says(12_000, 11_999)).toBe("11,999 of 12,000 messages and texts embedded (99%)");
+    expect(says(12_000, 12_000)).toBe("12,000 of 12,000 messages and texts embedded (100%)");
+    expect(says(3, 0)).toBe("0 of 3 messages and texts embedded (0%)");
+  });
+
+  it("is nothing where search holds nothing", () => {
+    expect(says(0, 0)).toBeUndefined();
+    expect(says()).toBeUndefined();
+  });
+});
+
 const place = treeNode(child({ name: node(PLACE), label: "#bridge", kind: "Slack Channel" }));
 /** The nodes of the group `slack` and its step `slack/ingest`, as the
  *  server names them. */

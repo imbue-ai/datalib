@@ -7,7 +7,7 @@
 //! (`chunked.rs`, `cache.rs`). Every table's name starts with
 //! [`crate::TABLE_PREFIX`]; the grid index's own tables are not ours.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ use sqlx::Row;
 /// The keyword index's tables: a part of the grid index's file
 /// (`grid_index::Part::Keywords`), whose writer makes them, and empties
 /// them alone when they move; [`Index::open`] makes any that are missing.
-pub const DDL: [&str; 7] = [
+pub const DDL: [&str; 9] = [
     // `conversation`: its pieces are messages, each its own utterance, so a
     // word search needs one to hold every word; otherwise it is a page,
     // whose pieces are parts of one thing and may hold the words between
@@ -38,14 +38,21 @@ pub const DDL: [&str; 7] = [
     "CREATE INDEX IF NOT EXISTS search_documents_by_source ON search_documents (source_id)",
     // One row per node of a document ([`crate::IndexNode`]), under the
     // hash of what its sections were drawn from: a node whose hash is
-    // unchanged keeps its rows.
+    // unchanged keeps its rows. `embedded`: the inference cache holds every
+    // chunk cut from that hash, and a vector for each.
     "CREATE TABLE IF NOT EXISTS search_nodes (
         node_id INTEGER PRIMARY KEY,
         doc_id INTEGER NOT NULL,
         uuid TEXT NOT NULL,
         hash TEXT NOT NULL,
+        embedded INTEGER NOT NULL DEFAULT 0,
         UNIQUE (doc_id, uuid)
     )",
+    "CREATE INDEX IF NOT EXISTS search_nodes_not_embedded ON search_nodes (doc_id) \
+     WHERE embedded = 0",
+    // Documents whose nodes were written since the tree's counts last took
+    // them in (`grid_index::count_searched`), noted in the same transaction.
+    "CREATE TABLE IF NOT EXISTS search_uncounted (document_uuid TEXT PRIMARY KEY) WITHOUT ROWID",
     // `uuid`: the message's, the row a hit on it lands on; `NULL` for text
     // that is no message's.
     "CREATE TABLE IF NOT EXISTS search_sections (
@@ -105,6 +112,9 @@ pub const PUT_BYTES: usize = 1 << 20;
 /// Documents removed in one transaction, so a large removal never holds
 /// the file the grid index's step is waiting on.
 const REMOVE_BATCH: usize = 500;
+
+/// Documents whose nodes are marked embedded, or not, in one transaction.
+const MARK_BATCH: usize = 500;
 
 pub struct Index {
     pool: SqlitePool,
@@ -245,6 +255,7 @@ impl Index {
             .fetch_all(&mut *tx)
             .await?;
             clear(&mut tx, &ids).await?;
+            uncounted(&mut tx, batch).await?;
             sql!(
                 "search_index.store.delete_documents_by_id",
                 "DELETE FROM search_documents WHERE doc_id IN (SELECT value FROM json_each(?))"
@@ -309,6 +320,10 @@ impl Index {
     pub async fn empty(&self) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for sql in [
+            sql!(
+                "search_index.empty.note_every_document_uncounted",
+                "INSERT OR IGNORE INTO search_uncounted SELECT document_uuid FROM search_documents"
+            ),
             sql!(
                 "search_index.empty.delete_search_fts",
                 "INSERT INTO search_fts (search_fts) VALUES ('delete-all')"
@@ -391,8 +406,56 @@ impl Index {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn pool(&self) -> &SqlitePool {
+    /// Flags each node of these documents by whether `embedded` names it,
+    /// `(uuid, hash)`, as [`crate::InferenceCache::embedded_nodes`] lists
+    /// them.
+    pub async fn mark_embedded(
+        &self,
+        document_uuids: &[String],
+        embedded: &HashSet<(String, String)>,
+    ) -> Result<()> {
+        for batch in document_uuids.chunks(MARK_BATCH) {
+            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+            let held: Vec<(String, i64, String, String, bool)> = sql!(
+                "search_index.store.read_embedded_flags",
+                "SELECT d.document_uuid, n.node_id, n.uuid, n.hash, n.embedded FROM json_each(?) j \
+                   JOIN search_documents d INDEXED BY sqlite_autoindex_search_documents_1 \
+                     ON d.document_uuid = j.value \
+                   JOIN search_nodes n INDEXED BY sqlite_autoindex_search_nodes_1 \
+                     ON n.doc_id = d.doc_id"
+            )
+            .query_as()
+            .bind(serde_json::to_string(batch)?)
+            .fetch_all(&mut *tx)
+            .await
+            .context("read which nodes are marked embedded")?;
+            let mut documents: BTreeSet<String> = BTreeSet::new();
+            let mut flipped: Vec<i64> = Vec::new();
+            for (document, node_id, uuid, hash, marked) in held {
+                if embedded.contains(&(uuid, hash)) != marked {
+                    documents.insert(document);
+                    flipped.push(node_id);
+                }
+            }
+            sql!(
+                "search_index.store.flip_embedded_flags",
+                "UPDATE search_nodes SET embedded = 1 - embedded \
+                  WHERE node_id IN (SELECT value FROM json_each(?))"
+            )
+            .query()
+            .bind(serde_json::to_string(&flipped)?)
+            .execute(&mut *tx)
+            .await
+            .context("mark which nodes are embedded")?;
+            uncounted(&mut tx, &documents).await?;
+            tx.commit().await.context("commit the embedded marks")?;
+        }
+        Ok(())
+    }
+
+    /// The file's one connection, for what the grid index's own code
+    /// writes beside these tables.
+    pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 }
@@ -464,6 +527,7 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     .iter()
     .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
     .collect::<Result<_, sqlx::Error>>()?;
+    uncounted(conn, ids.keys()).await?;
     let held_nodes: Vec<(i64, i64, String, String)> = sql!(
         "search_index.store.find_nodes_of_batch",
         "SELECT doc_id, node_id, uuid, hash FROM search_nodes \
@@ -592,6 +656,24 @@ struct Placed<'a> {
     title: &'a str,
     text: &'a str,
     context: &'a str,
+}
+
+/// Note that these documents' nodes were written, for the tree's counts.
+async fn uncounted(
+    conn: &mut SqliteConnection,
+    document_uuids: impl IntoIterator<Item = &String>,
+) -> Result<()> {
+    let uuids: Vec<&String> = document_uuids.into_iter().collect();
+    sql!(
+        "search_index.store.note_uncounted",
+        "INSERT OR IGNORE INTO search_uncounted (document_uuid) SELECT value FROM json_each(?)"
+    )
+    .query()
+    .bind(serde_json::to_string(&uuids)?)
+    .execute(conn)
+    .await
+    .context("note the documents whose counts moved")?;
+    Ok(())
 }
 
 async fn moved(conn: &mut SqliteConnection) -> Result<()> {

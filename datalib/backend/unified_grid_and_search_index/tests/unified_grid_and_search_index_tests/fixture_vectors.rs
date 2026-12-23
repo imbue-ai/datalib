@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use datalib_runtime::layout::{grid_index_db, inference_cache_db};
 use datalib_search_index::{model_key, Reader};
+use datalib_sql::test_sql;
+use datalib_store_dump::open_readonly;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
@@ -58,6 +60,37 @@ async fn every_embedded_document_has_one_unit_vector_and_a_datalib_node() {
         orphans.is_empty(),
         "vectors with no document row: {orphans:?}"
     );
+}
+
+/// The Library says of every node how much of what search holds under it
+/// is embedded: in the fixture, which embeds everything, all of it, and as
+/// many pieces as the documents under the node have.
+#[tokio::test]
+async fn each_node_counts_what_is_embedded_under_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    datalib_search_fixture::materialize_root(root);
+    let pool = open_readonly(&grid_index_db(root)).await;
+    let want: Vec<(String, i64)> = test_sql!(
+        "SELECT a.ancestor_uuid, count(*) FROM node_descendants a \
+           JOIN search_documents s ON s.document_uuid = a.node_uuid \
+           JOIN search_nodes n ON n.doc_id = s.doc_id GROUP BY a.ancestor_uuid"
+    )
+    .query_as()
+    .fetch_all(&pool)
+    .await
+    .expect("count what search holds under each node");
+    pool.close().await;
+    assert!(want.iter().any(|(_, n)| *n > 100), "{want:?}");
+    let repo = DoltRepo::open(Arc::new(root.to_path_buf()))
+        .await
+        .expect("open the grid");
+    let nodes: Vec<String> = want.iter().map(|(node, _)| node.clone()).collect();
+    let got = repo.below(&nodes).await.expect("read the counts");
+    for (node, n) in want {
+        let below = got[&node];
+        assert_eq!((below.searched, below.embedded), (n, n), "{node}");
+    }
 }
 
 /// A filter on the map is answered by `matching_documents`: the
