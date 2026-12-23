@@ -38,7 +38,7 @@ labels = ["Bridge crew", "Away team"]
 [[steps]]
 id = "contacts/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts/ingest"]
 reads = "pinned"
 

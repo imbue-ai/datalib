@@ -1,15 +1,17 @@
 //! Holds a step's or an applet's process, and everything it starts, to
-//! what its config entry's `network` allows, and reports each thing a
-//! held process tried and was refused. Neither platform's way needs a
-//! privilege, and a child inherits it and cannot drop it.
+//! what its config entry's `network` allows and, on a mac, to the folders
+//! it may write ([`Writes`]), and reports each thing a held process tried
+//! and was refused. Neither platform's way needs a privilege, and a child
+//! inherits it and cannot drop it.
 //!
 //! - **macOS**: the command runs under `/usr/bin/sandbox-exec` with a
-//!   profile that refuses every socket but a unix one, and the name
-//!   resolver's unix socket and Mach service, so a name does not resolve.
-//!   Each refusal carries a tag naming this start, which the kernel's
-//!   report of it repeats; one `log stream` per process reads the reports
-//!   back (`macos.rs`). macOS cannot put a sandbox inside another, so
-//!   where the runner is told one already holds it
+//!   profile (`sbpl.rs`) that refuses every write outside the folders it
+//!   names and, for `network = "none"`, every socket but a unix one and
+//!   the name resolver's unix socket and Mach service, so a name does not
+//!   resolve. Each refusal carries a tag naming this start, which the
+//!   kernel's report of it repeats; one `log stream` per process reads the
+//!   reports back (`macos.rs`). macOS cannot put a sandbox inside another,
+//!   so where the runner is told one already holds it
 //!   (`DATALIB_OUTER_SANDBOX`, Bazel's in a test) the command runs as it
 //!   is, and nothing is reported.
 //! - **Linux**: a seccomp filter, installed between fork and exec, stops
@@ -21,12 +23,13 @@
 //! A refused call fails with `EPERM` ("Operation not permitted"), and the
 //! process carries on however it handles that.
 //!
-//! `DATALIB_STEP_SANDBOX=off` ([`Holds::from_env`]) makes no hold at all,
-//! for a kernel that refuses one: gVisor, which Modal's sandboxes run on,
-//! refuses the seccomp listener with `EINVAL`, and a step with no network
-//! could not start there otherwise.
+//! The holds are on by default on a mac and off on Linux, where Datalib
+//! often runs in a container whose kernel refuses the filter: gVisor,
+//! which Modal's sandboxes run on, refuses the seccomp listener with
+//! `EINVAL`. `DATALIB_STEP_SANDBOX` ([`Holds::from_env`]) says otherwise.
 
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use datalib_config::Network;
@@ -39,20 +42,77 @@ use linux as imp;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as imp;
+mod library;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod sbpl;
 
-/// Whether the runner itself already runs inside a sandbox that refuses
-/// the network, which only a mac needs to know.
+pub use library::Held;
+
+/// What a held process may write, on a mac. Each path is real (no link
+/// left in it, `/tmp` as `/private/tmp`), since the kernel matches the
+/// path a file is reached by after following links.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Writes {
+    /// Folders it may write anything under.
+    pub allowed: Vec<PathBuf>,
+    /// Files and folders it may not write even inside an allowed folder.
+    pub refused: Vec<PathBuf>,
+    /// Files it may not read.
+    pub unreadable: Vec<PathBuf>,
+}
+
+impl Writes {
+    /// Each path made real, the part that does not exist yet kept as
+    /// written below the part that does.
+    pub fn real(allowed: &[PathBuf], refused: &[PathBuf], unreadable: &[PathBuf]) -> Writes {
+        let all = |paths: &[PathBuf]| paths.iter().map(|p| real_path(p)).collect();
+        Writes {
+            allowed: all(allowed),
+            refused: all(refused),
+            unreadable: all(unreadable),
+        }
+    }
+}
+
+/// `path` with its links followed, as far as it exists.
+pub fn real_path(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return rest.iter().rev().fold(real, |p, part| p.join(part));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// What one process is held to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits {
+    pub network: Network,
+    /// Held on a mac only.
+    pub writes: Writes,
+}
+
+/// Whether the runner itself already runs inside a sandbox, which only a
+/// mac needs to know: it cannot start one inside another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outer {
     No,
-    RefusesNetwork,
+    Sandboxed,
 }
 
 impl Outer {
-    /// [`Outer::RefusesNetwork`] where `DATALIB_OUTER_SANDBOX` is set.
+    /// [`Outer::Sandboxed`] where `DATALIB_OUTER_SANDBOX` is set.
     pub fn from_env() -> Outer {
         match std::env::var_os(datalib_env::DATALIB_OUTER_SANDBOX) {
-            Some(_) => Outer::RefusesNetwork,
+            Some(_) => Outer::Sandboxed,
             None => Outer::No,
         }
     }
@@ -61,27 +121,43 @@ impl Outer {
 /// Whether a hold is made at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holds {
-    /// A step or an applet whose `network` is `"none"` is held.
+    /// Every step and applet is held on a mac; on Linux, one whose
+    /// `network` is `"none"`.
     On,
     /// Nothing is held, whatever its `network`, and nothing is reported.
     Off,
 }
 
 impl Holds {
-    /// The line the runner and the server log once when the holds are off.
+    /// On on a mac, off on Linux.
+    pub const DEFAULT: Holds = if cfg!(target_os = "macos") {
+        Holds::On
+    } else {
+        Holds::Off
+    };
+
+    /// The line the runner and the server log once when
+    /// `DATALIB_STEP_SANDBOX=off` turns the holds off.
     pub const OFF_NOTE: &str = "DATALIB_STEP_SANDBOX=off: every step and applet starts as it is, \
                                 whatever its `network`, and no refused attempt is reported";
 
-    /// What `DATALIB_STEP_SANDBOX` says: unset or `on` holds, `off` does
-    /// not, and anything else is an error naming the value.
+    /// What `DATALIB_STEP_SANDBOX` says: `on` holds, `off` does not, unset
+    /// is [`Holds::DEFAULT`], and anything else is an error naming the
+    /// value.
     pub fn from_env() -> Result<Holds, String> {
         Holds::parse(std::env::var_os(datalib_env::DATALIB_STEP_SANDBOX).as_deref())
+    }
+
+    /// Whether `DATALIB_STEP_SANDBOX` itself turns the holds off, which is
+    /// worth a line in the log; off by default is not.
+    pub fn turned_off_by_env() -> bool {
+        std::env::var_os(datalib_env::DATALIB_STEP_SANDBOX).is_some_and(|v| v == "off")
     }
 
     /// [`Holds::from_env`] over the variable's value.
     pub fn parse(value: Option<&std::ffi::OsStr>) -> Result<Holds, String> {
         match value {
-            None => Ok(Holds::On),
+            None => Ok(Holds::DEFAULT),
             Some(v) if v == "on" => Ok(Holds::On),
             Some(v) if v == "off" => Ok(Holds::Off),
             Some(v) => Err(format!(
@@ -91,6 +167,14 @@ impl Holds {
             )),
         }
     }
+}
+
+/// What a refused attempt tried to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    Network,
+    Write,
+    Read,
 }
 
 /// One thing a held process tried and was refused.
@@ -106,6 +190,22 @@ pub struct Attempt {
     pub what: String,
 }
 
+impl Attempt {
+    /// Which of its holds refused it, by the call: a mac's reports name a
+    /// file operation `file-…` (`forbidden-link-priv<file-write*>` for a
+    /// link), anything else is the network's.
+    pub fn refused(&self) -> Refused {
+        let what = self.what.as_str();
+        if what.starts_with("file-read") {
+            Refused::Read
+        } else if what.starts_with("file-") || what.starts_with("forbidden-link") {
+            Refused::Write
+        } else {
+            Refused::Network
+        }
+    }
+}
+
 type Report = Arc<dyn Fn(Attempt) + Send + Sync>;
 
 /// The hold for one start of one command: made before the start, applied
@@ -118,10 +218,10 @@ impl Hold {
     /// On a mac the first hold of a process starts its `log stream` and
     /// blocks until the stream reads, under a second as measured; an error
     /// when it does not.
-    pub fn new(network: Network, outer: Outer, holds: Holds) -> std::io::Result<Hold> {
-        let imp = match (holds, network) {
-            (Holds::Off, _) | (Holds::On, Network::Any) => None,
-            (Holds::On, Network::None) => imp::Hold::new(outer)?,
+    pub fn new(limits: &Limits, outer: Outer, holds: Holds) -> std::io::Result<Hold> {
+        let imp = match holds {
+            Holds::Off => None,
+            Holds::On => imp::Hold::new(limits, outer)?,
         };
         Ok(Hold { imp })
     }
@@ -172,6 +272,43 @@ mod tests {
 
     /// Set to the network the child runs with, by [`run_child`].
     const CHILD: &str = "DATALIB_SANDBOX_TEST_CHILD";
+    /// Set, on a mac, to the folder the child tries its writes in.
+    const CHILD_DIR: &str = "DATALIB_SANDBOX_TEST_DIR";
+
+    /// What the child is held to: `network`, and on a mac the writes of
+    /// [`held_writes`] under `dir`.
+    fn limits(network: Network, dir: Option<&Path>) -> Limits {
+        Limits {
+            network,
+            writes: dir.map(held_writes).unwrap_or_default(),
+        }
+    }
+
+    /// May write `allowed/`, but not `allowed/config.toml`, and may not
+    /// read `secret`.
+    fn held_writes(dir: &Path) -> Writes {
+        Writes::real(
+            &[dir.join("allowed")],
+            &[dir.join("allowed").join("config.toml")],
+            &[dir.join("secret")],
+        )
+    }
+
+    /// The child's writes and read under `dir`, one line each.
+    fn tried_files(dir: &Path) -> Vec<String> {
+        let outcome =
+            |name: &str, ok: bool| format!("{name} {}", if ok { "ok" } else { "refused" });
+        let write = |p: PathBuf| std::fs::write(p, "x").is_ok();
+        vec![
+            outcome("write-allowed", write(dir.join("allowed").join("a"))),
+            outcome("write-outside", write(dir.join("outside"))),
+            outcome(
+                "write-config",
+                write(dir.join("allowed").join("config.toml")),
+            ),
+            outcome("read-secret", std::fs::read(dir.join("secret")).is_ok()),
+        ]
+    }
 
     /// What the child reports, one line per thing it tried. It looks a
     /// name up only with no network, so the control run asks no resolver.
@@ -204,6 +341,9 @@ mod tests {
         out.push(outcome("read-own-memory", reads_own_memory()));
         #[cfg(target_os = "linux")]
         out.push(format!("seccomp-filters {}", seccomp_filters()));
+        if let Some(dir) = std::env::var_os(CHILD_DIR) {
+            out.extend(tried_files(Path::new(&dir)));
+        }
         out
     }
 
@@ -281,16 +421,31 @@ mod tests {
         }
     }
 
+    /// `program` held as [`run_held_in`] holds it, with no folder.
+    #[cfg(target_os = "macos")]
+    fn run_held(limits: &Limits, holds: Holds, program: &Path, args: &[&str]) -> Ran {
+        run_held_in(limits, holds, program, args, None)
+    }
+
     /// Run `program` as the runner runs a step: its argv through
     /// [`Hold::argv`], its `Command` through [`Hold::apply`], then
     /// watched.
-    fn run_held(network: Network, holds: Holds, program: &Path, args: &[&str]) -> Ran {
+    fn run_held_in(
+        limits: &Limits,
+        holds: Holds,
+        program: &Path,
+        args: &[&str],
+        dir: Option<&Path>,
+    ) -> Ran {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let hold = Hold::new(network, Outer::No, holds).unwrap();
+        let hold = Hold::new(limits, Outer::No, holds).unwrap();
         let (program, args) = hold.argv(program.as_os_str().to_owned(), &args);
         let mut cmd = std::process::Command::new(program);
+        if let Some(dir) = dir {
+            cmd.env(CHILD_DIR, dir);
+        }
         cmd.args(args)
-            .env(CHILD, network.as_str())
+            .env(CHILD, limits.network.as_str())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         hold.apply(&mut cmd);
@@ -316,9 +471,13 @@ mod tests {
     }
 
     fn run_child_with(network: Network, holds: Holds) -> Ran {
+        run_child_in(&limits(network, None), holds, None)
+    }
+
+    fn run_child_in(limits: &Limits, holds: Holds, dir: Option<&Path>) -> Ran {
         let exe = std::env::current_exe().unwrap();
-        let ran = run_held(
-            network,
+        let ran = run_held_in(
+            limits,
             holds,
             &exe,
             &[
@@ -327,6 +486,7 @@ mod tests {
                 "--ignored",
                 "--nocapture",
             ],
+            dir,
         );
         assert!(ran.ok, "{}", ran.err);
         ran
@@ -383,13 +543,12 @@ mod tests {
         ran.attempts_once(|a| a.what == "process_vm_readv");
     }
 
-    /// The same on a mac, where only a program of Apple's has its first
-    /// refusal logged (`macos.rs`), so the held program is `nc`.
+    /// The same on a mac.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_refused_attempt_is_reported_with_its_process() {
         let ran = run_held(
-            Network::None,
+            &limits(Network::None, None),
             Holds::On,
             Path::new("/usr/bin/nc"),
             &["-z", "127.0.0.1", "9"],
@@ -418,16 +577,17 @@ mod tests {
         assert!(ran.attempts.lock().unwrap().is_empty());
     }
 
-    /// A step or an applet with the network gets no hold at all, under
-    /// any setting, so a kernel that refuses one (gVisor, on Modal) still
-    /// starts it: its command is left as written, and nothing is
-    /// installed in the child or watched.
+    /// On Linux, which holds no writes, a step or an applet with the
+    /// network gets no hold at all, under any setting, so a kernel that
+    /// refuses one (gVisor, on Modal) still starts it: its command is left
+    /// as written, and nothing is installed in the child or watched.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn a_step_with_any_network_is_not_held_at_all() {
+    fn on_linux_a_step_with_any_network_is_not_held_at_all() {
         let args = ["run".to_string()];
-        for outer in [Outer::No, Outer::RefusesNetwork] {
+        for outer in [Outer::No, Outer::Sandboxed] {
             for holds in [Holds::On, Holds::Off] {
-                let hold = Hold::new(Network::Any, outer, holds).unwrap();
+                let hold = Hold::new(&limits(Network::Any, None), outer, holds).unwrap();
                 assert!(hold.imp.is_none(), "{outer:?} {holds:?}");
                 assert_eq!(
                     hold.argv("prog".into(), &args),
@@ -483,8 +643,9 @@ mod tests {
     /// is an error rather than a silent hold or a silent release.
     #[test]
     fn the_holds_setting_is_on_off_or_unset() {
+        assert_eq!(Holds::DEFAULT == Holds::On, cfg!(target_os = "macos"));
         let value = |s: &str| Some(std::ffi::OsString::from(s));
-        assert_eq!(Holds::parse(None), Ok(Holds::On));
+        assert_eq!(Holds::parse(None), Ok(Holds::DEFAULT));
         assert_eq!(Holds::parse(value("on").as_deref()), Ok(Holds::On));
         assert_eq!(Holds::parse(value("off").as_deref()), Ok(Holds::Off));
         let err = Holds::parse(value("false").as_deref()).unwrap_err();
@@ -501,18 +662,105 @@ mod tests {
     #[test]
     fn inside_an_outer_sandbox_a_mac_starts_the_command_as_it_is() {
         let args = ["run".to_string()];
-        let hold = Hold::new(Network::None, Outer::RefusesNetwork, Holds::On).unwrap();
+        let none = limits(Network::None, None);
+        let hold = Hold::new(&none, Outer::Sandboxed, Holds::On).unwrap();
         let (program, wrapped) = hold.argv("prog".into(), &args);
         assert_eq!(
             (program, wrapped),
             (OsString::from("prog"), vec![OsString::from("run")])
         );
-        let hold = Hold::new(Network::None, Outer::No, Holds::On).unwrap();
+        let hold = Hold::new(&none, Outer::No, Holds::On).unwrap();
         let (program, wrapped) = hold.argv("prog".into(), &args);
         assert_eq!(program, OsString::from(macos::SANDBOX_EXEC));
         assert_eq!(
-            wrapped[2..],
+            wrapped[wrapped.len() - 2..],
             [OsString::from("prog"), OsString::from("run")]
+        );
+    }
+
+    /// On a mac a held process writes only the folders it is given, not a
+    /// file refused inside one, and cannot read a file it may not; each
+    /// refusal is reported with its path. With the network, it is held all
+    /// the same.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_holds_every_process_to_its_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("allowed")).unwrap();
+        std::fs::write(dir.path().join("secret"), "s").unwrap();
+        let held = Limits {
+            network: Network::Any,
+            writes: held_writes(dir.path()),
+        };
+        let ran = run_child_in(&held, Holds::On, Some(dir.path()));
+        for line in [
+            "write-allowed ok",
+            "write-outside refused",
+            "write-config refused",
+            "read-secret refused",
+            "loopback-connect ok",
+        ] {
+            assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);
+        }
+        let outside = real_path(&dir.path().join("outside"));
+        let wanted = |a: &Attempt| {
+            a.refused() == Refused::Write && a.what.ends_with(outside.to_str().unwrap())
+        };
+        let attempts = ran.attempts_once(wanted);
+        let found = attempts.iter().find(|a| wanted(a)).expect("matched");
+        assert_eq!(found.pid, ran.pid, "{attempts:#?}");
+        ran.attempts_once(|a| a.refused() == Refused::Read);
+    }
+
+    /// The holds off, the same child writes and reads what it likes.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn with_the_holds_off_a_mac_holds_no_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("allowed")).unwrap();
+        std::fs::write(dir.path().join("secret"), "s").unwrap();
+        let held = Limits {
+            network: Network::Any,
+            writes: held_writes(dir.path()),
+        };
+        let ran = run_child_in(&held, Holds::Off, Some(dir.path()));
+        for line in ["write-outside ok", "write-config ok", "read-secret ok"] {
+            assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);
+        }
+    }
+
+    #[test]
+    fn a_refusal_says_what_it_refused() {
+        let a = |what: &str| Attempt {
+            pid: 1,
+            program: "p".into(),
+            what: what.into(),
+        };
+        assert_eq!(
+            a("network-outbound remote:*:443").refused(),
+            Refused::Network
+        );
+        assert_eq!(
+            a("mach-lookup com.apple.dnssd.service").refused(),
+            Refused::Network
+        );
+        assert_eq!(a("file-write-create /a").refused(), Refused::Write);
+        assert_eq!(a("file-write-unlink /a").refused(), Refused::Write);
+        assert_eq!(
+            a("forbidden-link-priv<file-write*> /a /b").refused(),
+            Refused::Write
+        );
+        assert_eq!(a("file-read-data /a").refused(), Refused::Read);
+    }
+
+    #[test]
+    fn a_real_path_follows_links_as_far_as_the_path_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join("link")).unwrap();
+        assert_eq!(
+            real_path(&dir.path().join("link").join("not").join("yet")),
+            real.join("not").join("yet")
         );
     }
 
