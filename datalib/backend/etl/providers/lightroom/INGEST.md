@@ -455,6 +455,8 @@ place in the `-wal`, and the snapshot still holds to one moment: on
 macOS 26.7, 7 `VACUUM INTO`s of a 250 MB and a 2.5 GB WAL database,
 each under up to 100,000 commits from a writer that folded its `-wal`
 back in every 50 pages, all kept an invariant that every commit kept.
+`doltlite_facts_test`'s `a_snapshot_of_a_busy_wal_file_is_one_moment_with_a_read_only_shm`
+checks the same on Linux, with `readonly_shm=1` in place of the hold.
 A copy of a closed catalog is as consistent as the snapshot: nothing is
 writing it. Opening with `immutable=1` would need no `-shm`, but it
 ignores the `-wal`, so it would miss what Lightroom has committed while

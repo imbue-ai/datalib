@@ -2891,6 +2891,157 @@ mod compat {
         }
     }
 
+    /// `VACUUM INTO` of a plain WAL file another process keeps writing is
+    /// one moment, even when the reader may not write the `-shm`: the
+    /// Lightroom ingest's snapshot of a running catalog on a mac, where the
+    /// step hold refuses the write (`lightroom/INGEST.md` §"Reading a live
+    /// catalog"). `readonly_shm=1` puts the reader in the mode a refused
+    /// write does. The writer, the pinned CLI, moves a value between two
+    /// tables in each transaction and folds its `-wal` back in every 50
+    /// pages, so a snapshot that mixed moments would not sum to zero.
+    #[tokio::test]
+    async fn a_snapshot_of_a_busy_wal_file_is_one_moment_with_a_read_only_shm() {
+        const ROWS: u64 = 20_000;
+        let s = Store::new();
+        let plain = s.path.with_file_name("busy.sqlite");
+        let mut c = connect(
+            &format!("file:{}?doltlite_engine=sqlite", plain.display()),
+            false,
+            Duration::from_secs(5),
+        )
+        .await;
+        text(&mut c, "PRAGMA journal_mode = wal").await;
+        for t in ["a", "b"] {
+            ok(
+                &mut c,
+                &format!("CREATE TABLE {t} (id INTEGER PRIMARY KEY, v, pad)"),
+            )
+            .await;
+            ok(
+                &mut c,
+                &format!(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {ROWS}) \
+                     INSERT INTO {t} SELECT i, 0, randomblob(300) FROM n"
+                ),
+            )
+            .await;
+        }
+        c.close().await.expect("close");
+
+        let held = |path: &Path| format!("file:{}?mode=ro&readonly_shm=1", path.display());
+        // Honoured: a plain read-only read makes the `-shm`, this one never does.
+        for (name, query) in [
+            ("plain.sqlite", "mode=ro"),
+            ("held.sqlite", "mode=ro&readonly_shm=1"),
+        ] {
+            let copy = s.path.with_file_name(name);
+            std::fs::copy(&plain, &copy).unwrap();
+            let read = match try_connect(
+                &format!("file:{}?{query}", copy.display()),
+                true,
+                Duration::from_secs(5),
+            )
+            .await
+            {
+                Ok(mut r) => {
+                    let read = exec(&mut r, "SELECT COUNT(*) FROM a").await;
+                    r.close().await.expect("close");
+                    read
+                }
+                Err(e) => Err(e),
+            };
+            let made_shm = copy.with_file_name(format!("{name}-shm")).exists();
+            assert_eq!(
+                made_shm,
+                name == "plain.sqlite",
+                "{name}: read {read:?}, made a -shm: {made_shm}"
+            );
+        }
+
+        let mut seed: u64 = 7;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n + 1
+        };
+        let mut script = String::from(
+            ".timeout 60000\nPRAGMA synchronous = OFF;\nPRAGMA wal_autocheckpoint = 50;\n",
+        );
+        for _ in 0..20_000 {
+            let (id, d) = (next(ROWS), next(9));
+            script.push_str(&format!(
+                "BEGIN; UPDATE a SET v = v + {d}, pad = randomblob(300) WHERE id = {id}; \
+                 UPDATE b SET v = v - {d}, pad = randomblob(300) WHERE id = {id}; COMMIT;\n"
+            ));
+        }
+        let script_path = s.path.with_file_name("writer.sql");
+        std::fs::write(&script_path, script).unwrap();
+        let mut writer = Command::new(cli())
+            .arg(&plain)
+            .stdin(std::fs::File::open(&script_path).unwrap())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("start the CLI");
+        let shm = plain.with_file_name("busy.sqlite-shm");
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !shm.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the writer never made busy.sqlite-shm"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let mut moments = std::collections::BTreeSet::new();
+        let mut round = 0;
+        while writer.try_wait().unwrap().is_none() {
+            round += 1;
+            let snap = s.path.with_file_name(format!("snap-{round}.sqlite"));
+            let snapped = match try_connect(&held(&plain), true, Duration::from_secs(30)).await {
+                Ok(mut r) => {
+                    let done = exec(&mut r, &format!("VACUUM INTO '{}'", snap.display())).await;
+                    r.close().await.expect("close");
+                    done
+                }
+                Err(e) => Err(e),
+            };
+            // The writer's last close folds its `-wal` in and deletes it and
+            // the `-shm`, and a reader that may not make a `-shm` cannot open
+            // the file in that moment.
+            if let Err(e) = snapped {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while writer.try_wait().unwrap().is_none() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "snapshot {round} failed while the writer ran: {e}"
+                    );
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                break;
+            }
+            let mut k = connect(&snap.display().to_string(), true, Duration::from_secs(5)).await;
+            assert_eq!(
+                int(
+                    &mut k,
+                    "SELECT (SELECT SUM(v) FROM a) + (SELECT SUM(v) FROM b)"
+                )
+                .await,
+                0,
+                "snapshot {round} mixed two moments"
+            );
+            moments.insert(int(&mut k, "SELECT SUM(v) FROM a").await);
+            k.close().await.expect("close");
+            std::fs::remove_file(&snap).unwrap();
+        }
+        assert!(writer.wait().unwrap().success());
+        assert!(
+            moments.len() >= 3,
+            "only {} distinct moments in {round} snapshots: the writer was not busy during them",
+            moments.len()
+        );
+    }
+
     /// A writer waiting on a plain WAL file gets in between another
     /// process's transactions, as with stock SQLite. Doltlite 0.51.3 kept
     /// it waiting until the other writer had run every transaction it

@@ -1064,6 +1064,11 @@ codes, and a query reads only the `nprobe` buckets nearest it (default
   file's copy is plain.
 - **`VACUUM INTO` of a live SQLite file in WAL mode includes the WAL's
   rows**, which is how the SQLite mirrors snapshot a source in use.
+- **It is one moment even when the reader may not write the `-shm`**
+  (`readonly_shm=1`, or the mac step hold refusing the write), while
+  another process commits and checkpoints. Such a reader cannot open a
+  WAL file that has no `-shm`, as in the moment the last writer closes
+  it and deletes the `-shm`.
 - **On a doltlite store `journal_mode` is inert**: any mode is accepted
   and reads back `wal`, and doltlite makes no `-wal` or `-shm` sidecar.
   **A plain SQLite file takes the mode it is asked for**, as stock
