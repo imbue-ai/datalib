@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::progress::Progress;
+use datalib_etl::run_problems;
 use datalib_etl_render::blocks::{em, markdown, name, Block};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -140,6 +141,25 @@ pub fn render_targets(
     progress: &Progress,
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<RenderSummary> {
+    render_with(
+        targets,
+        source_id,
+        progress,
+        on_doc_complete,
+        convert::convert,
+    )
+}
+
+/// How a document's bytes become pages; a test passes one that fails.
+type Convert = fn(&[u8], &Path) -> Result<convert::Converted>;
+
+fn render_with(
+    targets: &[RenderTarget],
+    source_id: &str,
+    progress: &Progress,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
+    convert: Convert,
+) -> Result<RenderSummary> {
     let mut summary = RenderSummary {
         converted: 0,
         failed: 0,
@@ -164,7 +184,11 @@ pub fn render_targets(
         )
         .uuid;
         let content = match read_document(t) {
-            Ok(Some(bytes)) => convert::convert(&bytes, &t.abs_path).map(Content::Pages),
+            // pdf-inspector reads bytes anyone can send; a panic in it is
+            // this document's failure, not the step's.
+            Ok(Some(bytes)) => {
+                run_problems::catching_panics(|| convert(&bytes, &t.abs_path)).map(Content::Pages)
+            }
             Ok(None) => Ok(Content::FileChanged),
             Err(e) => Err(e),
         };
@@ -475,6 +499,61 @@ mod tests {
         let strays =
             datalib_etl_render::section::not_node_bodies(&md.document_uuid, &md.sections, &nodes);
         assert!(strays.is_empty(), "{strays:?}");
+    }
+
+    /// pdf-inspector reads bytes anyone can send, and a panic in it ended
+    /// the step, so no PDF after that one was ever rendered.
+    #[test]
+    fn a_file_whose_converter_panics_costs_only_that_file() {
+        fn panics_on_red_alert(_: &[u8], path: &Path) -> Result<convert::Converted> {
+            if path.ends_with("red_alert.pdf") {
+                panic!("a parser met bytes it did not expect");
+            }
+            Ok(convert::Converted {
+                pages: Vec::new(),
+                absent: None,
+            })
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let targets: Vec<RenderTarget> = ["bridge.pdf", "red_alert.pdf", "ten_forward.pdf"]
+            .into_iter()
+            .map(|name| {
+                let abs_path = dir.path().join(name);
+                fs::write(&abs_path, name).unwrap();
+                RenderTarget {
+                    blake3: blake3_hex(name.as_bytes()),
+                    title: Some(name.into()),
+                    author: None,
+                    page_count: 0,
+                    pdf_type: "text".into(),
+                    doc_created_at: None,
+                    doc_modified_at: None,
+                    abs_path,
+                    rel_path: name.into(),
+                    copy_count: 1,
+                    path_ids: vec![name.into()],
+                }
+            })
+            .collect();
+        let mut rendered = 0;
+        let summary = render_with(
+            &targets,
+            "pdfs",
+            &Progress::noop(),
+            &mut |_| {
+                rendered += 1;
+                Ok(())
+            },
+            panics_on_red_alert,
+        )
+        .unwrap();
+        assert_eq!((rendered, summary.converted, summary.failed), (2, 2, 1));
+        let failed = &summary.failures[0];
+        assert_eq!(failed.blake3, blake3_hex(b"red_alert.pdf"));
+        assert_eq!(
+            failed.error,
+            "panicked: a parser met bytes it did not expect"
+        );
     }
 
     /// A file that changed since the sync read it is drawn as a note, and
