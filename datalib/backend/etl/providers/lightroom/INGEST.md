@@ -434,6 +434,27 @@ If the read-only open fails — the classic case being a WAL catalog whose
 catalog and its `-wal` / `-shm` / `-journal` sidecars, warns, and carries
 on.
 
+Either way the run writes a file the size of the catalog into the temp
+folder, so that folder needs the room. The mirror copies one table at a
+time; reading the live file directly would take each table at a
+different moment, and would hold a read on Lightroom's file, which keeps
+its `-wal` from being folded back in, for the whole run.
+
+On a mac, where a step may write only inside the library and the temp
+folder ([`config_model.md`](/docs/dev/config_model.md) §"What a step may
+write, on a mac"), which of the two happens depends on what is beside
+the catalog:
+
+| beside the catalog | what happens |
+|---|---|
+| `-wal` and `-shm`, as while Lightroom runs | `VACUUM INTO`, including the rows still in the `-wal` |
+| no `-shm`, if Lightroom removes it when it quits | the read-only open has to create `-shm`, the hold refuses that, and the run copies the catalog instead; `std::fs::copy` clones the file when the temp folder is on the same APFS volume |
+
+A copy of a closed catalog is as consistent as the snapshot: nothing is
+writing it. Opening with `immutable=1` would need no `-shm`, but it
+ignores the `-wal`, so it would miss what Lightroom has committed while
+running.
+
 ## Verified against four real catalogs
 
 `tests/real_catalogs.rs` stacks four real `.lrcat` files onto one store.
