@@ -490,6 +490,47 @@ async fn who_a_handle_is_is_read_by_its_handle() {
     }
 }
 
+/// A call the phone logged as it was dialled is by a handle that says no
+/// country. Whoever holds a full number with those digits is offered as a
+/// match, and never answered as who it is.
+#[tokio::test]
+async fn a_caller_with_no_country_code_is_matched_by_the_digits() {
+    let card = |key: &str, number: &str| {
+        let mut c = NormalizedContact::new("book", key, ContactKind::Person);
+        c.names = vec![key.into()];
+        c.handles = vec![ContactHandle::phone(None, number)];
+        document(key, Some(c))
+    };
+    let local = "tel_local:2025550103";
+    let (repo, _w) = index_of(&[
+        card("troi", "+1 202 555 0103"),
+        card("lwaxana", "(202) 555-0103"),
+        // The same last seven digits, and another number.
+        card("ro", "+1 907 555 0103"),
+        wrote(
+            document("call", None),
+            local,
+            "Deanna",
+            1,
+            "2369-01-01T10:00:00+00:00",
+        ),
+    ])
+    .await;
+    let got = asked(&repo, &[local], &[]).await;
+    let mut names: Vec<&str> = got.same_digits[local]
+        .iter()
+        .map(|c| c.contact.names[0].as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["lwaxana", "troi"]);
+    let named: Vec<&str> = got.people[local]
+        .iter()
+        .flat_map(|c| &c.contact.names)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(named, ["Deanna"], "only what the call showed");
+}
+
 /// Kalita's card writes her number the way it is dialled at home, so it
 /// makes no handle. It is found from the full number a chat's rows name,
 /// and the full number from it, by its digits. A number another country also ends

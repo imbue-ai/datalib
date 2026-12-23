@@ -653,7 +653,10 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
         let kinds: Vec<&str> = key.kinds().iter().map(|k| k.as_str()).collect();
         let mut by_digits: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for ((kind, value), holding) in &terms {
-            let digits = value.strip_prefix("tel:+1").unwrap_or(value);
+            let digits = ["tel:+1", "tel_local:"]
+                .iter()
+                .find_map(|kind| value.strip_prefix(kind))
+                .unwrap_or(value);
             let number = digits.len() == 10 && digits.bytes().all(|b| b.is_ascii_digit());
             if number && kinds.contains(&kind.as_str()) {
                 let rows = by_digits.entry(digits).or_default();

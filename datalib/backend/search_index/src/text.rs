@@ -15,11 +15,11 @@ use crate::IndexSection;
 
 /// Raised with every change to what [`draw`] makes of any piece, to
 /// where its chunks fall (`chunk.rs`), or to what the keyword index files
-/// beside a section ([`context`]). The index keeps the version a
-/// document was drawn with and draws it again when this moves;
-/// `text_tests::the_golden_draw_is_this_versions` fails when the drawing
-/// changes and this does not.
-pub const INDEX_TEXT_VERSION: u32 = 13;
+/// of a section ([`crate::without_symbols`]) or beside it ([`context`]).
+/// The index keeps the version a document was drawn with and draws it
+/// again when this moves; `text_tests::the_golden_draw_is_this_versions`
+/// fails when the drawing changes and this does not.
+pub const INDEX_TEXT_VERSION: u32 = 14;
 
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
@@ -327,7 +327,9 @@ fn person(name: &str, handle: Option<&str>) -> Option<String> {
         .filter(|h| {
             matches!(
                 h.kind(),
-                datalib_handle::HandleKind::Email | datalib_handle::HandleKind::Tel
+                datalib_handle::HandleKind::Email
+                    | datalib_handle::HandleKind::Tel
+                    | datalib_handle::HandleKind::TelLocal
             )
         })
         .map(|h| h.value().to_string());

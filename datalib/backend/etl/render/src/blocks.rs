@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::html::{
     close_open_blocks, emoji_image, escape_attr, escape_md_inline, escape_name_inline,
-    escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote, safe_url,
-    typed_md, without_bidi_controls,
+    escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote,
+    next_bare_url, safe_url, typed_md, without_bidi_controls,
 };
 use crate::message::{chip_link, entity_link, stamp_text, stamp_text_html};
 use crate::words::{Out, Words};
@@ -225,6 +225,11 @@ pub fn chip(shown: &str, handle: &Handle) -> Inline {
     }
 }
 
+/// Someone a source names: a chip where it has a handle for them.
+pub fn person(shown: &str, handle: Option<&Handle>) -> Inline {
+    handle.map_or_else(|| name(shown), |h| chip(shown, h))
+}
+
 pub fn link(href: &str, text: Vec<Inline>) -> Inline {
     Inline::Link {
         href: href.to_string(),
@@ -273,6 +278,26 @@ pub fn anchor(uuid: &str, text: Vec<Inline>) -> Inline {
 /// Text with its line breaks kept.
 pub fn lines(value: &str) -> Vec<Inline> {
     joined(value.lines().map(|l| vec![text(l)]), Inline::Break)
+}
+
+/// Typed text as runs of a paragraph, for text with a chip in it: its line
+/// breaks kept and its bare addresses linked, as [`Block::Plain`] draws it.
+pub fn typed_runs(s: &str) -> Vec<Inline> {
+    let line = |mut rest: &str| {
+        let mut runs = Vec::new();
+        while let Some(at) = next_bare_url(rest) {
+            if at.start > 0 {
+                runs.push(text(&rest[..at.start]));
+            }
+            runs.push(url(&rest[at.clone()]));
+            rest = &rest[at.end..];
+        }
+        if !rest.is_empty() {
+            runs.push(text(rest));
+        }
+        runs
+    };
+    joined(s.split('\n').map(line), Inline::Break)
 }
 
 /// `parts` one after another, `between` each two.
@@ -683,7 +708,7 @@ fn put_inline(runs: &[Inline], out: &mut Out) {
                 out.text(without_bidi_controls(shown).trim());
                 let scheme = |h: &Handle| match h.kind() {
                     HandleKind::Email => Some("mailto"),
-                    HandleKind::Tel => Some("tel"),
+                    HandleKind::Tel | HandleKind::TelLocal => Some("tel"),
                     _ => None,
                 };
                 if let Some(h) = Handle::parse(handle) {

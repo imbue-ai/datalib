@@ -221,7 +221,10 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
     let problems: Vec<_> = docs.iter().flat_map(|d| &d.problems).collect();
     assert!(problems.is_empty(), "{problems:?}");
     let bridge = pages(&docs, BRIDGE);
-    assert!(bridge.contains("Named the group “Bridge crew”"), "{bridge}");
+    assert!(
+        bridge.contains("You named the group “Bridge crew”"),
+        "{bridge}"
+    );
     // Troi's tapback is all she sends here: a row of the bridge crew's
     // document names her as a reactor.
     assert!(

@@ -9,6 +9,7 @@ use crate::terms_keys::{self, Cells, Handed, TermsKey, TermsValue};
 use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNodeColumn, INDEXES as DATALIB_NODES_INDEXES};
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
+use datalib_search_index::without_symbols;
 
 /// Per-conversation header data read from `datalib_nodes`. The chat preview
 /// renders the markdown body verbatim and pulls the page header from here —
@@ -505,7 +506,7 @@ pub fn fts5_word(word: &str) -> String {
 
 /// `text` as an FTS5 phrase: its words in order, each whole.
 pub fn phrase(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\"\""))
+    format!("\"{}\"", without_symbols(text).replace('"', "\"\""))
 }
 
 /// `term`'s words in order as an FTS5 query: a pull request unquoted, in

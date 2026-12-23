@@ -850,6 +850,53 @@ mod diffs {
         );
     }
 
+    /// `dolt_patch` names every difference in the database, whatever
+    /// table it is in: its statements turn the one tree into the other.
+    #[tokio::test]
+    async fn a_patch_run_on_the_first_commit_makes_the_second() {
+        let (s, _) = store_with_rows().await;
+        let mut w = s.rw().await;
+        ok(&mut w, "CREATE TABLE goes (id TEXT PRIMARY KEY)").await;
+        ok(&mut w, "INSERT INTO goes VALUES ('g')").await;
+        let from = commit(&mut w, "before").await;
+        ok(&mut w, "DELETE FROM t WHERE id = 'a'").await;
+        ok(&mut w, "UPDATE t SET v = 20 WHERE id = 'b'").await;
+        ok(&mut w, "INSERT INTO t VALUES ('it''s new', 3)").await;
+        ok(&mut w, "DROP TABLE goes").await;
+        ok(&mut w, "CREATE TABLE comes (id TEXT PRIMARY KEY, n INT)").await;
+        ok(&mut w, "INSERT INTO comes VALUES ('c', 1)").await;
+        let to = commit(&mut w, "after").await;
+
+        let statements = |args: &str| {
+            format!("SELECT statement FROM dolt_patch({args}) ORDER BY statement_order")
+        };
+        let patch = texts(&mut w, &statements(&format!("'{from}', '{to}'"))).await;
+        ok(
+            &mut w,
+            &format!("SELECT dolt_checkout('-b', 'patched', '{from}')"),
+        )
+        .await;
+        for statement in &patch {
+            ok(&mut w, statement).await;
+        }
+        let made = commit(&mut w, "patched").await;
+        let tree = |at: &str| format!("SELECT dolt_hashof_db('{at}')");
+        assert_eq!(
+            text(&mut w, &tree(&made)).await,
+            text(&mut w, &tree(&to)).await,
+            "{patch:#?}"
+        );
+
+        let one_table = texts(&mut w, &statements(&format!("'{from}', '{to}', 'comes'"))).await;
+        assert!(!one_table.is_empty() && one_table.len() < patch.len());
+        assert!(
+            one_table.iter().all(|s| s.contains("comes")),
+            "{one_table:?}"
+        );
+        let range = texts(&mut w, &statements(&format!("'{from}..{to}'"))).await;
+        assert_eq!(range, patch);
+    }
+
     #[tokio::test]
     async fn an_unchanged_row_is_no_change() {
         let (s, _) = store_with_rows().await;

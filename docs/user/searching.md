@@ -90,10 +90,10 @@ There is no `OR`: typed between two words it is searched as the word
 for each separately. A search without words to rank by lists what its
 filters keep, newest first.
 
-Words match as written, ignoring case and accents: "runs" does not find
-"running", and a quoted phrase is exact. Meaning finds the other forms of
-a word, irregular ones ("ran", "mice") and other languages' included, and
-its synonyms.
+Words match as written, ignoring case, accents, punctuation and emoji:
+"runs" does not find "running", and a quoted phrase is exact. Meaning finds
+the other forms of a word, irregular ones ("ran", "mice") and other
+languages' included, and its synonyms.
 
 Every document has some similarity to any words, so meaning needs a cutoff, or
 every search would find every document:
@@ -380,8 +380,9 @@ The value can be:
   one number however it is written: `from:+12025550101`,
   `from:"+1 (202) 555-0101"` and `from:"(202) 555-0101"` find the same
   rows, whichever way each source wrote it. Without its country code it
-  finds every number that ends in those digits, and either way `with:`
-  finds an address-book card that has the number with no country code.
+  finds every number that ends in those digits. Either way it finds a
+  text, a call or (with `with:`) an address-book card that has the number
+  with no country code.
 - **A quoted name** (`from:"Will Riker"`): any name holding those
   words in that order, each whole (`from:"Riker"` finds "Will Riker
   <riker@…>", `from:"Rik"` does not), and every handle a source showed

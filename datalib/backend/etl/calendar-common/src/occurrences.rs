@@ -61,6 +61,8 @@ pub enum Unexpandable {
     Zone(String),
     /// A time past the years a timestamp holds (-9999 to 9999).
     OutOfRange,
+    /// A rule that gives more starts than [`crate::recur::MAX_STARTS`].
+    TooMany,
 }
 
 impl std::fmt::Display for Unexpandable {
@@ -69,6 +71,11 @@ impl std::fmt::Display for Unexpandable {
             Unexpandable::Rule(why) => write!(f, "repeat rule: {why}"),
             Unexpandable::Zone(z) => write!(f, "unknown time zone {z:?}"),
             Unexpandable::OutOfRange => write!(f, "a time past the year 9999"),
+            Unexpandable::TooMany => write!(
+                f,
+                "repeat rule gives more than {} starts",
+                crate::recur::MAX_STARTS
+            ),
         }
     }
 }
@@ -103,7 +110,8 @@ pub fn expand(
         Ok(())
     };
     for rule in &rules {
-        for local in rule.starts(first) {
+        let mut starts = rule.starts(first);
+        for local in starts.by_ref() {
             if !start_zone.within_until(local, rule.until.as_ref()) {
                 break;
             }
@@ -112,6 +120,9 @@ pub fn expand(
                 break;
             }
             keep(start)?;
+        }
+        if starts.too_many() {
+            return Err(Unexpandable::TooMany);
         }
     }
     if rules.is_empty() {
@@ -449,6 +460,38 @@ mod tests {
                     .to_rfc3339()
             })
             .collect()
+    }
+
+    /// Anyone can send an invite, and its rule is kept as they wrote it:
+    /// one that gives every second of every day must not fill memory or
+    /// the store.
+    #[test]
+    fn a_rule_with_a_start_every_second_is_refused() {
+        let every = |n: u32| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let seconds = format!(
+            "BYHOUR={};BYMINUTE={};BYSECOND={}",
+            every(24),
+            every(60),
+            every(60)
+        );
+        // Daily, the starts pile up; yearly, one period holds them all.
+        for freq in ["FREQ=DAILY", "FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU"] {
+            let rules = [format!("{freq};{seconds}")];
+            let start = ical("20260101T000000Z", None);
+            let s = Series {
+                start: &start,
+                end: None,
+                rules: &rules,
+                rdates: &[],
+                removed: &[],
+            };
+            let got = expand(
+                &s,
+                &window("2026-01-01T00:00:00Z", "2026-01-20T00:00:00Z"),
+                None,
+            );
+            assert_eq!(got.map(|o| o.len()), Err(Unexpandable::TooMany), "{freq}");
+        }
     }
 
     #[test]

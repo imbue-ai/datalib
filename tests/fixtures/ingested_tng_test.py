@@ -1593,6 +1593,17 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ["google-takeout", "sms-backup-restore"],
             "the sources whose rows show Picard's number, written as digits",
         )
+        # A phone logs some outgoing calls as they were dialled, with no
+        # country code: a person all the same, of their own kind.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT source_id || '|' || author_handle || '|' || author "
+                "FROM datalib_nodes WHERE author_handle LIKE 'tel_local:%';",
+            ),
+            ["sms-backup-restore|tel_local:2025550103|Deanna Troi"],
+            "the call to a number with no country code",
+        )
         self.assertEqual(
             self._query(
                 self._index_db,

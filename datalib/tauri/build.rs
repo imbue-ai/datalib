@@ -100,6 +100,8 @@ fn main() {
             "launcher_delete",
             "launcher_open_folder",
             "launcher_move_from_documents",
+            "launcher_trust",
+            "launcher_trust_cancel",
             "library_menu",
             "library_switch",
             "libraries_show",

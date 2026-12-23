@@ -473,15 +473,43 @@ The plan it follows, with what was measured and what is not yet:
   a `file:` URL, which `tauri-plugin-deep-link` passes on with the
   `datalib:` links, and `open_folder` opens it. It asks first, in a
   native dialog, when it would close another library
-  (`launcher::opening`), and when the libraries screen does not list the
-  library (`launcher::opens_unasked`): a library runs the programs its
-  config names, so one from a download, or named to `open` by another
-  program, must not start them unasked. Once there is a protected
-  folder, only a library inside it opens unasked. A library made
+  (`launcher::opening`). A library the person has not trusted gets the
+  trust dialog below. A library made
   before the extension is a plain folder and still opens from the
   libraries screen. Nothing renames one: a protected library's keychain
   item is named for its folder, `Datalib Latchkey - Mail.datalib` for a
   library made now.
+- **A library opens only once the person has said they trust it**
+  (`src/trust.rs`). A library runs the programs its config names, so
+  every way into one (a row on the libraries screen, **Open…**, a typed
+  name, Finder, `open`, the library menu, a `datalib:` link, a data
+  root named on the command line, and a library just made) goes through
+  `open_library`. It and `boot`, which starts a library's server, are
+  alone in main.rs's `opening` module, and `boot` is private to it, so
+  the compiler refuses any other way to start a library. A
+  library that is not trusted is kept as the pending one, and the
+  libraries screen shows a dialog instead: what opening a library
+  risks, every command its `config.toml` names with Datalib's own
+  (`datalib-step`, `datalib-applet`) told apart from the rest, the
+  variables it sets, `binary_dir`, its `[[packages]]`, the files under
+  its `system/bin/` and `system/packages/`, and the config itself.
+  **Open** stays disabled until the person ticks "I trust this
+  library"; `launcher_trust` takes no path, so the page can trust only
+  the pending library.
+  - The list is `~/.datalib/trusted-libraries.json`, or once there is a
+    protected folder, `trusted-libraries.json` in its container, which
+    other programs cannot write. Each record is a canonical path and the
+    id in the library's `system/library-id`. A copy or a move of a
+    library is untrusted at its new path, and so is another library put
+    at a trusted path.
+  - A library made here is trusted as it is made: **New library**, and
+    **Open…** on a folder that is not a library yet. The first launch of
+    a build with the list trusts the libraries already on the recent
+    list, which have run here already. With a protected folder, only
+    the libraries in it are trusted that way.
+  - Forget and Delete drop the record. Nothing notices a config that
+    changes after it is trusted, and the command line, Docker and
+    Studio ask nothing.
 - A `datalib:` link clicked in any other app opens here: the bundle
   registers the scheme (`tauri-plugin-deep-link`, `plugins.deep-link` in
   `tauri.conf.json`), and `src/deep_link.rs` finds the library the link

@@ -385,6 +385,11 @@ const DRAWN: &[(u32, &str)] = &[
         13,
         "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
     ),
+    // The same drawing, its symbols left out of the keyword index.
+    (
+        14,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
 ];
 
 /// The guard on [`INDEX_TEXT_VERSION`]: a drawing that changes while the

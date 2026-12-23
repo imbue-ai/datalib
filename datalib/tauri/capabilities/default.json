@@ -20,6 +20,8 @@
     "allow-launcher-delete",
     "allow-launcher-open-folder",
     "allow-launcher-move-from-documents",
+    "allow-launcher-trust",
+    "allow-launcher-trust-cancel",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
   ]

@@ -105,6 +105,36 @@ async fn a_word_lands_on_the_message_that_says_it() {
     );
 }
 
+/// A symbol parts words and is none itself, whatever year it is from: `🤣`
+/// typed against a word left the word unfound, and `🛰️` between two kept
+/// them from being a phrase.
+#[tokio::test]
+async fn a_newer_symbol_is_no_part_of_a_word() {
+    let (_dir, index) = open().await;
+    let d = doc(
+        "d1",
+        "h1",
+        "Sweep \u{1f6f0}\u{fe0f} *complete*",
+        &[(Some("m1"), "engage\u{1f923} for \u{20bf}500\n")],
+    );
+    index
+        .put(&[IndexDoc {
+            context: "ten\u{1f973}forward".into(),
+            ..d
+        }])
+        .await
+        .unwrap();
+    let found = [hit("d1", Some("m1"))];
+    for query in [
+        "title : \"sweep complete\"",
+        "body : engage",
+        "body : 500",
+        "context : \"ten forward\"",
+    ] {
+        assert_eq!(hits(&index, query).await, found, "{query}");
+    }
+}
+
 /// A conversation of `n` messages, each an item drawn with an envelope,
 /// under a heading that is no message's.
 fn chat(hash: &str, n: usize) -> IndexDoc {
