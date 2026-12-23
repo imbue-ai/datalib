@@ -83,7 +83,7 @@ pub fn deletable(root: &Path, libraries_dirs: &[PathBuf]) -> bool {
 /// disk and not only on the path's text: `<dir>/..` names `dir`'s parent
 /// and a symlink names wherever it points, and a delete must reach
 /// neither.
-fn directly_inside(root: &Path, dir: &Path) -> bool {
+pub fn directly_inside(root: &Path, dir: &Path) -> bool {
     let named_plainly = matches!(root.components().next_back(), Some(Component::Normal(_)))
         && root.parent() == Some(dir);
     let is_symlink = std::fs::symlink_metadata(root)
@@ -271,6 +271,11 @@ fn write_recents(file: &Path, roots: &[PathBuf]) -> std::io::Result<()> {
     std::fs::write(file, text)
 }
 
+/// The libraries the app has opened, most recent first.
+pub fn recents(file: &Path) -> Vec<PathBuf> {
+    parse_recents(&std::fs::read_to_string(file).unwrap_or_default())
+}
+
 fn parse_recents(text: &str) -> Vec<PathBuf> {
     serde_json::from_str::<Vec<String>>(text)
         .unwrap_or_default()
@@ -427,32 +432,6 @@ pub fn opening(folder: &Path, open: Option<&Path>) -> Opening {
     } else {
         Opening::Open
     }
-}
-
-/// Whether `folder`, which another app asked Datalib to open, may open
-/// without a question. A library runs the programs its `config.toml`
-/// names, so a folder from a download or from another program must not
-/// start them unasked. One already listed on the libraries screen may.
-/// Once there is a protected folder (`protected_libraries`), only a
-/// library in it may: any program can write the recent list and the
-/// folders outside it, and whatever the app starts can read the
-/// protected folder.
-pub fn opens_unasked(
-    folder: &Path,
-    recents_file: &Path,
-    libraries_dirs: &[PathBuf],
-    protected_libraries: Option<&Path>,
-) -> bool {
-    if let Some(protected) = protected_libraries {
-        return directly_inside(folder, protected) && is_library(folder);
-    }
-    let Ok(folder) = folder.canonicalize() else {
-        return false;
-    };
-    libraries(recents_file, libraries_dirs)
-        .iter()
-        .filter(|l| l.found)
-        .any(|l| l.path.canonicalize().is_ok_and(|p| p == folder))
 }
 
 /// What is at the folder a new library would go in.
@@ -1108,74 +1087,6 @@ mod tests {
             opening(&tmp.path().join("gone.datalib"), None),
             Opening::NotAFolder
         );
-    }
-
-    /// A `.datalib` folder from a download, double-clicked in Finder or
-    /// named to `open` by another program, starts the programs its config
-    /// names. It opens without a question only when the libraries screen
-    /// already lists it.
-    #[test]
-    fn only_a_listed_library_opens_unasked() {
-        let tmp = tempfile::tempdir().unwrap();
-        let f = tmp.path().join("recent-roots.json");
-        let dir = libraries_dir(&tmp.path().join("home"));
-        let in_dir = dir.join("Work.datalib");
-        let recent = tmp.path().join("elsewhere").join("Old.datalib");
-        let downloaded = tmp.path().join("Downloads").join("Notes.datalib");
-        let empty = tmp.path().join("Empty.datalib");
-        make_root(&in_dir);
-        make_root(&recent);
-        make_root(&downloaded);
-        std::fs::create_dir_all(&empty).unwrap();
-        record_recent(&f, &recent).unwrap();
-        let dirs = std::slice::from_ref(&dir);
-
-        assert!(opens_unasked(&in_dir, &f, dirs, None));
-        assert!(opens_unasked(&recent, &f, dirs, None));
-        assert!(opens_unasked(
-            &recent.parent().unwrap().join(".").join("Old.datalib"),
-            &f,
-            dirs,
-            None
-        ));
-        assert!(!opens_unasked(&downloaded, &f, dirs, None));
-        assert!(!opens_unasked(&empty, &f, dirs, None));
-        assert!(!opens_unasked(&tmp.path().join("gone"), &f, dirs, None));
-    }
-
-    /// Any program can write the recent list and `~/Datalib`, so once
-    /// there is a protected folder only a library inside it opens
-    /// unasked: the app's children can read that folder.
-    #[test]
-    fn with_a_protected_folder_only_its_libraries_open_unasked() {
-        let tmp = tempfile::tempdir().unwrap();
-        let f = tmp.path().join("recent-roots.json");
-        let dir = libraries_dir(&tmp.path().join("home"));
-        let protected = tmp.path().join("container").join("Libraries");
-        let mine = protected.join("Mine.datalib");
-        let listed = dir.join("Work.datalib");
-        let nested = protected.join("Mine.datalib").join("inner.datalib");
-        make_root(&mine);
-        make_root(&listed);
-        make_root(&nested);
-        record_recent(&f, &listed).unwrap();
-        let dirs = [dir.clone(), protected.clone()];
-
-        assert!(opens_unasked(&mine, &f, &dirs, Some(&protected)));
-        assert!(!opens_unasked(&listed, &f, &dirs, Some(&protected)));
-        assert!(!opens_unasked(&nested, &f, &dirs, Some(&protected)));
-        assert!(!opens_unasked(
-            &protected.join("..").join("Libraries").join("Mine.datalib"),
-            &f,
-            &dirs,
-            Some(&protected)
-        ));
-        #[cfg(unix)]
-        {
-            let link = protected.join("Link.datalib");
-            std::os::unix::fs::symlink(&listed, &link).unwrap();
-            assert!(!opens_unasked(&link, &f, &dirs, Some(&protected)));
-        }
     }
 
     /// A folder holding somebody's files is never adopted and written

@@ -114,6 +114,22 @@ rust_test(
     deps = ["@datalib_crates//:tempfile"],
 )
 
+# Same arrangement for `src/trust.rs`: which libraries the person trusts,
+# and what a library would run, for the dialog that asks. Nothing in it
+# may reference `tauri`.
+rust_test(
+    name = "trust_test",
+    size = "small",
+    srcs = ["src/trust.rs"],
+    crate_root = "src/trust.rs",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:toml",
+    ],
+)
+
 # Same arrangement for `src/encrypted.rs`: what `hdiutil` is run with for
 # an encrypted library, what its answers mean, the recovery key and the
 # unlock file. Nothing in it may reference `tauri`.
