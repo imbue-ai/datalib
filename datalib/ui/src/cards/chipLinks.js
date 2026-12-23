@@ -11,6 +11,7 @@
 const KINDS = new Set([
   "email",
   "tel",
+  "tel_local",
   "slack",
   "discord",
   "signal_aci",
@@ -91,6 +92,7 @@ function readHandle(href) {
     } catch {
       return null;
     }
+    if (kind === "tel_local") return localTelHandle(value);
     if (kind === "facebook") return facebookHandle(value);
     if (kind === "google") return googleHandle(value);
     if (kind === "linkedin") return linkedinHandle(value);
@@ -146,6 +148,7 @@ export function uriFromHandle(handle) {
   if (kind === "facebook") return `datalib:handle/facebook/${percentEncode(value)}`;
   if (kind === "linkedin") return `https://www.linkedin.com/in/${percentEncode(value)}`;
   if (
+    kind === "tel_local" ||
     kind === "discord" ||
     kind === "google" ||
     kind === "github" ||
@@ -178,6 +181,16 @@ function telHandle(raw) {
     ? digits.length === 11
     : digits.length >= 7 && digits.length <= 15 && !digits.startsWith("0");
   return plausible ? `tel:+${digits}` : null;
+}
+
+/** `Handle::tel_local`: a number with no country code, by its digits less
+ *  what is dialled before it (any leading zero, the 1 before ten digits).
+ *  @param {string} value
+ *  @returns {string | null} */
+function localTelHandle(value) {
+  if (!/^\d+$/.test(value)) return null;
+  const digits = value.replace(/^0+/, "").replace(/^1(?=[1-9]\d{9}$)/, "");
+  return digits.length >= 7 && digits.length <= 15 ? `tel_local:${digits}` : null;
 }
 
 /** `rest` (what follows the `+`) without a `(0)` after the country code.

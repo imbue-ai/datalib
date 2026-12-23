@@ -67,14 +67,14 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         assert_eq!(summary.files, 2, "2 xml files (sms + calls)");
         assert_eq!(summary.sms, 4, "4 plain SMS");
         assert_eq!(summary.mms, 3, "3 MMS");
-        assert_eq!(summary.calls, 3, "3 calls");
+        assert_eq!(summary.calls, 4, "4 calls");
         assert_eq!(summary.attachments, 3, "png + m4a + gif");
         assert_eq!(summary.blobs_stored, 3, "3 distinct blobs in CAS");
         assert_eq!(summary.parse_errors, 0);
 
         // 4 sms + 3 mms all land in one entity table.
         assert_eq!(db.load_payloads("sms_messages").await?.len(), 7);
-        assert_eq!(db.load_payloads("sms_calls").await?.len(), 3);
+        assert_eq!(db.load_payloads("sms_calls").await?.len(), 4);
 
         // CAS edge rows carry a blake3, and the bytes are in cas_objects.
         let edges: i64 = test_sql!("SELECT count(*) FROM sms_attachments WHERE blake3 IS NOT NULL")
@@ -133,10 +133,11 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
             .context("render")?;
         }
 
-        // Four conversations: Picard (texts + mms + call merged), Worf
-        // (text + mms), Deanna Troi (call only), Geordi La Forge (one
+        // Five conversations: Picard (texts + mms + call merged), Worf
+        // (text + mms), Deanna Troi (a call to her full number, and one
+        // the phone logged without its country code), Geordi La Forge (one
         // text the account sent): one document each.
-        assert_eq!(docs.len(), 4, "four conversations, got {}", docs.len());
+        assert_eq!(docs.len(), 5, "five conversations, got {}", docs.len());
 
         // A call's row names the other side by number, and a thread only
         // the account wrote in names them as its participant, so `with:`
@@ -146,16 +147,17 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
                 .find(|d| d.rows.iter().any(|r| r.name.as_deref() == Some(name)))
                 .unwrap_or_else(|| panic!("no document for {name}"))
         };
-        let troi_handles: Vec<Option<&str>> = doc_of("Deanna Troi")
-            .rows
+        let mut troi_handles: Vec<Option<&str>> = docs
             .iter()
-            .filter(|r| r.uuid != doc_of("Deanna Troi").document_uuid)
+            .flat_map(|d| &d.rows)
+            .filter(|r| r.author.as_deref() == Some("Deanna Troi"))
             .map(|r| r.author_handle.as_deref())
             .collect();
+        troi_handles.sort();
         assert_eq!(
             troi_handles,
-            [Some("tel:+12025550103")],
-            "the call names Troi by number"
+            [Some("tel:+12025550103"), Some("tel_local:2025550103")],
+            "each call names Troi by the number the phone logged"
         );
         let geordi = doc_of("Geordi La Forge");
         let participants: Vec<String> = geordi
@@ -214,6 +216,10 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         assert!(all_md.contains("Outgoing call"), "outgoing call note");
         // Picard's incoming call shows its duration (95s → 1:35).
         assert!(all_md.contains("1:35"), "call duration formatted");
+        assert!(
+            all_md.contains("Outgoing call — [Deanna Troi](datalib:handle/tel_local/2025550103"),
+            "a number with no country code is a chip"
+        );
 
         Ok::<_, anyhow::Error>(())
     })?;
@@ -272,7 +278,7 @@ fn a_deleted_backup_takes_only_what_no_other_file_holds() -> Result<()> {
         };
         fetch(&db).await?;
         assert_eq!(count(&db, "sms_messages").await?, 7);
-        assert_eq!(count(&db, "sms_calls").await?, 3);
+        assert_eq!(count(&db, "sms_calls").await?, 4);
 
         fs::remove_file(input.join("sms-2369040112000.xml"))?;
         let older_gone = fetch(&db).await?;
@@ -286,7 +292,7 @@ fn a_deleted_backup_takes_only_what_no_other_file_holds() -> Result<()> {
 
         fs::remove_file(input.join("calls-2369041512000.xml"))?;
         let calls_gone = fetch(&db).await?;
-        assert_eq!(calls_gone.removed, 3);
+        assert_eq!(calls_gone.removed, 4);
         assert_eq!(count(&db, "sms_calls").await?, 0);
         assert_eq!(count(&db, "sms_messages").await?, 7);
 
@@ -349,7 +355,7 @@ fn a_walk_error_deletes_nothing() -> Result<()> {
             .query_scalar()
             .fetch_one(db.pool())
             .await?;
-        assert_eq!(calls, 3);
+        assert_eq!(calls, 4);
         db.close().await;
         Ok::<_, anyhow::Error>(())
     })
@@ -388,7 +394,7 @@ fn a_link_in_the_export_is_not_read() -> Result<()> {
     rt.block_on(async {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
         let s = fetch_dir(&db, &input, &tmp.path().join("fpcache.sqlite")).await?;
-        assert_eq!((s.sms, s.mms, s.calls), (0, 0, 3), "{s:?}");
+        assert_eq!((s.sms, s.mms, s.calls), (0, 0, 4), "{s:?}");
         let messages: i64 = test_sql!("SELECT count(*) FROM sms_messages")
             .query_scalar()
             .fetch_one(db.pool())

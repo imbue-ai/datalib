@@ -90,7 +90,9 @@ An inline reply carries `thread_originator_guid`, the guid of the
 message that started the thread it was sent in; it is a reply edge to
 that message when the chat holds it. A `chat.db` from before inline
 replies has no such column. `item_type != 0` marks a group event
-(participant added or removed, a rename, someone leaving), a system note.
+(participant added or removed, a rename, someone leaving), drawn as a
+system line that names who did it (`handle_id`, or "You") and, for one
+added or removed, who it was done to (`other_handle`), each a chip.
 
 ## Ids
 

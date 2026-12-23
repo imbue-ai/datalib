@@ -17,6 +17,7 @@ describe("handleFromUri / uriFromHandle", () => {
     for (const [handle, uri] of [
       ["email:riker@enterprise.org", "mailto:riker@enterprise.org"],
       ["tel:+15550123456", "tel:+15550123456"],
+      ["tel_local:2025550103", "datalib:handle/tel_local/2025550103"],
       ["slack:T01/U02", "slack://user?team=T01&id=U02"],
       ["discord:175928847299117063", "datalib:handle/discord/175928847299117063"],
       [
@@ -63,6 +64,9 @@ describe("handleFromUri / uriFromHandle", () => {
     expect(handleFromUri("slack://channel?team=T01&id=C03")).toBeNull();
     expect(handleFromUri("datalib:group/slack")).toBeNull();
     expect(handleFromUri("datalib:handle/tel/+15550123456")).toBe("tel:+15550123456");
+    expect(handleFromUri("datalib:handle/tel_local/12025550103")).toBe("tel_local:2025550103");
+    expect(handleFromUri("datalib:handle/tel_local/8880")).toBeNull();
+    expect(handleFromUri("tel:2025550103")).toBeNull();
     expect(handleFromUri("datalib:handle/fax/+15550123456")).toBeNull();
     expect(handleFromUri("datalib:handle/signal_aci/0195683AD14087F9BDF6234DA6D6880C")).toBe(
       "signal_aci:0195683a-d140-87f9-bdf6-234da6d6880c",

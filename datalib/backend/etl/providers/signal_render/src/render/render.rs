@@ -20,7 +20,7 @@ use super::parse::ParsedSignal;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 17;
+pub const RENDER_VERSION: u32 = 18;
 
 pub(crate) const SOURCE_LABEL: &str = "Signal";
 pub(crate) const PROVIDER: Provider = Provider::Signal;

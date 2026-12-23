@@ -28,7 +28,7 @@ use crate::search::{AboveNode, SearchRow};
 use crate::sort::{default_order, order_by, Sort, SortBy};
 use datalib_contact_schema::{ContactKind, NormalizedContact, Seen};
 use datalib_core::repo::RepoError;
-use datalib_handle::Handle;
+use datalib_handle::{Handle, HandleKind};
 use datalib_pin::open_reader_on_main;
 use datalib_query::table::SearchTable;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
@@ -1979,6 +1979,23 @@ impl IndexRepo for DoltRepo {
             .filter_map(|h| h.last_digits().map(str::to_string))
             .collect();
         let same_digits = at.person_records(SAME_DIGITS_SQL, &ends).await?;
+        let mut same_digits = crate::people::for_each_number(&numbers, same_digits);
+        let local: Vec<Handle> = numbers
+            .into_iter()
+            .filter(|h| h.kind() == HandleKind::TelLocal)
+            .collect();
+        let ends: Vec<String> = local
+            .iter()
+            .filter_map(|h| h.last_digits().map(str::to_string))
+            .collect();
+        let may_be: Vec<String> = at
+            .full_numbers(&ends)
+            .await?
+            .iter()
+            .map(|h| h.as_str().to_string())
+            .collect();
+        let of_full = at.person_records(PEOPLE_SQL, &may_be).await?;
+        same_digits.extend(crate::people::for_each_local_number(&local, of_full));
         let pages = at.person_records(CONTACT_PAGES_SQL, pages).await?;
         let cards = || [&holding, &same_digits, &pages].into_iter().flatten();
         let ends: std::collections::BTreeSet<String> = cards()
@@ -2009,7 +2026,7 @@ impl IndexRepo for DoltRepo {
             holding,
             shown,
             accounts,
-            same_digits: crate::people::for_each_number(&numbers, same_digits),
+            same_digits,
             pages,
             full_numbers,
             authored,

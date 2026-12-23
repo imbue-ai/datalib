@@ -126,34 +126,29 @@ pub fn typed_md(s: &str) -> String {
     let mut i = 0;
     while i < s.len() {
         let rest = &s[i..];
-        let Some(pos) = rest.find("http://").or_else(|| rest.find("https://")) else {
+        let Some(url) = next_bare_url(rest) else {
             out.push_str(&escape_md_block(rest));
             break;
         };
-        out.push_str(&escape_md_block(&rest[..pos]));
-        let after = &rest[pos..];
-        let end = after
-            .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
-            .unwrap_or(after.len());
-        let mut url = &after[..end];
-        while let Some(last) = url.chars().last() {
-            if matches!(last, '.' | ',' | ')' | ']' | '!' | '?' | ';' | ':') {
-                url = &url[..url.len() - last.len_utf8()];
-            } else {
-                break;
-            }
-        }
-        if url.is_empty() {
-            out.push_str(&escape_md_block(&after[..end]));
-        } else {
-            out.push('<');
-            out.push_str(url);
-            out.push('>');
-            out.push_str(&escape_md_block(&after[url.len()..end]));
-        }
-        i += pos + end;
+        out.push_str(&escape_md_block(&rest[..url.start]));
+        out.push('<');
+        out.push_str(&rest[url.clone()]);
+        out.push('>');
+        i += url.end;
     }
     out
+}
+
+/// Where the next bare web address in typed text is, less the punctuation
+/// a sentence puts after it.
+pub(crate) fn next_bare_url(s: &str) -> Option<std::ops::Range<usize>> {
+    let start = s.find("http://").or_else(|| s.find("https://"))?;
+    let after = &s[start..];
+    let end = after
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+        .unwrap_or(after.len());
+    let url = after[..end].trim_end_matches(['.', ',', ')', ']', '!', '?', ';', ':']);
+    Some(start..start + url.len())
 }
 
 /// A URL as a markdown link destination. One that markdown would read

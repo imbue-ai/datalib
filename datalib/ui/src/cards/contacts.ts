@@ -109,6 +109,7 @@ export function sharedName(contacts: NormalizedContact[]): string {
 export type HandleKind =
   | "email"
   | "tel"
+  | "tel_local"
   | "slack"
   | "discord"
   | "signal_aci"
@@ -128,6 +129,7 @@ export function handleKind(handle: string): HandleKind | null {
   const kind = handle.slice(0, handle.indexOf(":"));
   return kind === "email" ||
     kind === "tel" ||
+    kind === "tel_local" ||
     kind === "slack" ||
     kind === "discord" ||
     kind === "signal_aci" ||
@@ -153,6 +155,7 @@ export function handleValue(handle: string): string {
 const KIND_ICON: Record<HandleKind, string> = {
   email: "email",
   tel: "sms",
+  tel_local: "sms",
   slack: "slack",
   discord: "discord",
   signal_aci: "signal",
@@ -432,7 +435,8 @@ export function copyText(handle: string, label: string): string {
   const value = handleValue(handle);
   if (!label || label === value) return value;
   const kind = handleKind(handle);
-  const beside = kind === "email" ? `<${value}>` : kind === "tel" ? `(${value})` : `(${handle})`;
+  const isNumber = kind === "tel" || kind === "tel_local";
+  const beside = kind === "email" ? `<${value}>` : isNumber ? `(${value})` : `(${handle})`;
   // An email's sender is shown as its `From:` reads, address and all.
   if (label.toLowerCase().endsWith(beside.toLowerCase())) return label;
   return `${label} ${beside}`;

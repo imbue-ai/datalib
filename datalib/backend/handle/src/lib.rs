@@ -37,6 +37,11 @@ pub const SPELLING: &str = "a handle is <kind>:<value>, such as email:riker@ente
 pub enum HandleKind {
     Email,
     Tel,
+    /// A phone number a source wrote without its country code, by the
+    /// digits it is dialled with at home ([`home_digits`]). Which country's
+    /// is not known, so it is no `tel:` handle; what it may be is matched
+    /// ([`Handle::may_be`]).
+    TelLocal,
     Slack,
     /// A Discord account by its id (a snowflake), one across every server.
     Discord,
@@ -169,6 +174,18 @@ impl Handle {
             (7..=15).contains(&digits.len()) && !digits.starts_with('0')
         };
         plausible.then(|| Self::of(HandleKind::Tel, &format!("+{digits}")))
+    }
+
+    /// A phone number written without its country code, as [`home_digits`]
+    /// reads one.
+    pub fn tel_local(number: &str) -> Option<Self> {
+        home_digits(number).map(|digits| Self::of(HandleKind::TelLocal, &digits))
+    }
+
+    /// Whoever a source reached by `number`, as the source wrote it: with
+    /// its country code or without.
+    pub fn phone(number: &str) -> Option<Self> {
+        Self::tel(number).or_else(|| Self::tel_local(number))
     }
 
     /// A WhatsApp JID. A person's JID is their phone number at
@@ -369,6 +386,7 @@ impl Handle {
         match HandleKind::parse(kind)? {
             HandleKind::Email => Self::email(value),
             HandleKind::Tel => Self::tel(value),
+            HandleKind::TelLocal => Self::tel_local(value),
             HandleKind::Slack => {
                 let (team, user) = value.split_once('/')?;
                 Self::slack(team, user)
@@ -438,8 +456,10 @@ impl Handle {
             // No app follows a link to a Signal account id, so it takes
             // the spelling for a kind with no scheme of its own. Nor does
             // a GitHub profile's address serve: `github.com/<x>` is as
-            // often an organization or one of GitHub's own pages.
+            // often an organization or one of GitHub's own pages. And a
+            // `tel:` address wants a number's country.
             HandleKind::SignalAci
+            | HandleKind::TelLocal
             | HandleKind::Discord
             | HandleKind::Facebook
             | HandleKind::Google
@@ -528,15 +548,18 @@ impl Handle {
     /// A number's last [`SHARED_DIGITS`] digits, which any way of writing
     /// it at home ends in too; `None` for a handle that is no number.
     pub fn last_digits(&self) -> Option<&str> {
-        (self.kind() == HandleKind::Tel).then(|| last_digits(self.value()))
+        matches!(self.kind(), HandleKind::Tel | HandleKind::TelLocal)
+            .then(|| last_digits(self.value()))
     }
 
     /// How this number may be dialled at home, as [`home_digits`] reads
     /// one: with its country code, or without.
     /// Empty for a handle that is no number.
     pub fn dialled_at_home(&self) -> Vec<String> {
-        if self.kind() != HandleKind::Tel {
-            return Vec::new();
+        match self.kind() {
+            HandleKind::Tel => {}
+            HandleKind::TelLocal => return vec![self.value().to_string()],
+            _ => return Vec::new(),
         }
         let digits = self.value().trim_start_matches('+');
         let national = &digits[calling_code_len(digits).min(digits.len())..];
@@ -567,7 +590,7 @@ impl Handle {
         }
         let beside = match self.kind() {
             HandleKind::Email => format!("<{}>", self.value()),
-            HandleKind::Tel => format!("({})", self.value()),
+            HandleKind::Tel | HandleKind::TelLocal => format!("({})", self.value()),
             _ => format!("({})", self.as_str()),
         };
         let tail = shown
@@ -579,7 +602,7 @@ impl Handle {
         }
         match self.kind() {
             HandleKind::Email => format!("{shown} <{}>", self.value()),
-            HandleKind::Tel => format!("{shown} ({})", self.value()),
+            HandleKind::Tel | HandleKind::TelLocal => format!("{shown} ({})", self.value()),
             HandleKind::Slack
             | HandleKind::Discord
             | HandleKind::SignalAci
@@ -663,7 +686,7 @@ pub fn home_digits(number: &str) -> Option<String> {
     }
     let digits = digits.trim_start_matches('0');
     let digits = match digits.strip_prefix('1') {
-        Some(ten) if ten.len() == 10 => ten,
+        Some(ten) if ten.len() == 10 && !ten.starts_with('0') => ten,
         _ => digits,
     };
     (SHARED_DIGITS..=15)
@@ -878,6 +901,32 @@ mod tests {
         assert_eq!(riker.last_digits(), None);
         let tel = Handle::tel("+1 202 555 0101").unwrap();
         assert_eq!(tel.last_digits(), Some("5550101"));
+    }
+
+    /// A phone often records a number as it was dialled, and whoever it is
+    /// was plain text. The handle says no country, and may be any full
+    /// number with those digits.
+    #[test]
+    fn a_number_without_its_country_code_is_a_handle_of_its_own() {
+        let local = Handle::tel_local("(202) 555-0101").unwrap();
+        assert_eq!(local.as_str(), "tel_local:2025550101");
+        for written in ["2025550101", "1-202-555-0101", "tel:202.555.0101"] {
+            assert_eq!(Handle::phone(written), Some(local.clone()), "{written}");
+        }
+        let full = Handle::tel("+12025550101").unwrap();
+        assert_eq!(Handle::phone("+1 202 555 0101"), Some(full.clone()));
+        assert!(full.may_be(local.value()));
+        assert!(Handle::tel("+442025550101").unwrap().may_be(local.value()));
+        assert!(local.may_be("2025550101"));
+        assert_eq!(local.last_digits(), Some("5550101"));
+        assert_eq!(local.describe("Will Riker"), "Will Riker (2025550101)");
+        for no_number in ["+1 202 555", "8880", "VERIZON", "2025550101~2025550102", ""] {
+            assert_eq!(Handle::phone(no_number), None, "{no_number:?}");
+        }
+        assert_eq!(Handle::from_uri("tel:2025550101"), None);
+        // What a constructor makes, `parse` takes.
+        let odd = Handle::tel_local("10123456789").unwrap();
+        assert_eq!(Handle::parse(odd.as_str()), Some(odd.clone()));
     }
 
     #[test]
@@ -1153,6 +1202,10 @@ mod tests {
                 "mailto:riker@enterprise.org",
             ),
             (Handle::tel("+15550123456").unwrap(), "tel:+15550123456"),
+            (
+                Handle::tel_local("2025550103").unwrap(),
+                "datalib:handle/tel_local/2025550103",
+            ),
             (
                 Handle::slack("T01", "U02").unwrap(),
                 "slack://user?team=T01&id=U02",
