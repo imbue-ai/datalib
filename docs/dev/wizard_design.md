@@ -77,6 +77,10 @@ when they are important.
 
 - **Every field an entry declares is drawn.** A setting not worth a
   question goes in Advanced options; it is never left off the form.
+- **Every key a form writes is one its source's config takes.** The app
+  refuses to save a config holding any other.
+  `//datalib/ui:catalog_params_test` puts each key to
+  `datalib-step run … --check`, for the ingest and the render step.
 - **No control that cannot work.** A check the backend cannot make, or
   a sign-in the service does not offer, is not drawn.
 - **Editing reopens the same form.** An answer is read back from the
