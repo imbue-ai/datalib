@@ -93,6 +93,20 @@ mod fts5_tests {
         );
     }
 
+    /// The index holds no symbol, so a phrase pasted with one asks for the
+    /// words around it.
+    #[test]
+    fn a_symbol_in_a_phrase_is_not_asked_for() {
+        assert_eq!(
+            phrase("sweep\u{1f923} \u{1f6f0} complete"),
+            "\"sweep    complete\""
+        );
+        assert_eq!(
+            phrase("caf\u{e9} e\u{301}t\u{e9}"),
+            "\"caf\u{e9} e\u{301}t\u{e9}\""
+        );
+    }
+
     #[test]
     fn a_pages_words_are_asked_one_at_a_time() {
         assert_eq!(

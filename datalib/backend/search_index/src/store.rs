@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use sqlx::sqlite::SqlitePool;
 use sqlx::SqliteConnection;
 
-use crate::{IndexDoc, IndexKey};
+use crate::{without_symbols, IndexDoc, IndexKey};
 use datalib_sql::{sql, sql_id};
 use sqlx::Row;
 
@@ -565,7 +565,12 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         4,
         "",
         &texts,
-        |q, (id, s)| q.bind(*id).bind(s.title).bind(s.text).bind(s.context),
+        |q, (id, s)| {
+            q.bind(*id)
+                .bind(without_symbols(s.title))
+                .bind(without_symbols(s.text))
+                .bind(without_symbols(s.context))
+        },
     )
     .await?;
     Ok(true)
