@@ -807,6 +807,14 @@ an APFS clone of a library and reports each phase, and reports on an
 upgrade a library already went through, for a before and an after:
 [`upgrade_timing.md`](upgrade_timing.md).
 
+## Incremental against full, on a real library
+
+The contract tests compare an incremental render with a full one on a
+small library. `scripts/delta_replay.py` does it on a copy of a real one,
+for the renders and the index, at every raw commit the library holds and
+at states it never had: [`delta_replay.md`](delta_replay.md). Run it
+after changing what a renderer reads, or the drivers of either step.
+
 ## Auditing a real sync's logs
 
 Some problems pass every test. A sync can be correct and still slow: it

@@ -336,6 +336,20 @@ The two refs can also go in as `WHERE from_ref = … AND to_ref = …`.
 Either way the result's `from_commit` / `to_commit` columns hold
 resolved hashes ([Diffs](#diffs)).
 
+**Every difference in the whole database** — `dolt_patch('<a>', '<b>')`
+answers with SQL: the statements that turn `a` into `b`, one row each,
+schema changes included. It needs no table named, so it is the one to
+reach for when you don't know what moved:
+
+```sh
+doltlite -readonly slack/ingest/entities.doltlite_db \
+  "SELECT table_name, diff_type, statement FROM dolt_patch('HEAD^1', 'HEAD');"
+```
+
+An `UPDATE` sets only the columns that changed. A third argument narrows
+it to one table. On a large difference, ask `dolt_diff_stat` for the
+counts first: the patch quotes every value in full.
+
 ### What the upstream deleted on you
 
 The reason to run the diff the other way around: a `removed` row is one
@@ -450,6 +464,7 @@ The common-use subset:
 | `dolt_diff_stat` | vtab + table-valued fn | per-table row/cell counts. As a vtab, filter with `from_ref` / `to_ref` and get every changed table; as a 3-arg call, one named table. |
 | `dolt_diff` | vtab | which tables each commit on the branch changed. |
 | `dolt_diff_summary` | vtab | which tables differ, data vs schema. Filter with `from_ref` / `to_ref`. |
+| `dolt_patch(a, b)` | table-valued fn | every difference between two commits as the SQL that turns `a` into `b`, all tables, rows and schema; a third argument names one table. See [What changed between two commits](#what-changed-between-two-commits). |
 | `dolt_diff_<table>` | vtab | row-level diff for one table. Pass two refs, or leave them off for every adjacent pair on the branch. |
 | `dolt_merge(branch)` | scalar fn | merge a branch into the active one; returns the commit, or `Already up to date`. `'--squash'` first makes it one commit with one parent. See [Merging a branch](#merging-a-branch). |
 | `dolt_merge_base(a, b)` | scalar fn | the commit two branches split at. |
@@ -655,6 +670,10 @@ name itself and then switches branches in SQL, so `doltlite -readonly
   a primary-key equality: a filter saves transfer, never the walk.
 - **`diff_type` is `added`, `modified` or `removed`**; there is no
   `unchanged`.
+- **`dolt_patch('<a>', '<b>')` is complete**: run in order on `a`, its
+  statements make a tree with `b`'s hash. The range `'<a>..<b>'` as one
+  argument is the same patch; there is no `from_ref` to filter on
+  (`a_patch_run_on_the_first_commit_makes_the_second`).
 - **`dolt_history_<table>` and `dolt_blame_<table>` seek a primary-key
   equality in each commit, text keys included** (0.50.12 and later): on
   a 200k-row table with 42 commits, under 10 ms against ~0.8 s for the
