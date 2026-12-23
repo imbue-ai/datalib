@@ -458,7 +458,9 @@ back in every 50 pages, all kept an invariant that every commit kept.
 `doltlite_facts_test`'s `a_snapshot_of_a_busy_wal_file_is_one_moment_with_a_read_only_shm`
 checks the same on Linux, with `readonly_shm=1` in place of the hold.
 A copy of a closed catalog is as consistent as the snapshot: nothing is
-writing it. Opening with `immutable=1` would need no `-shm`, but it
+writing it. Each run logs which of the two it took and how long, beside
+the time of each table and of the commit
+([`logging.md`](/docs/dev/logging.md) §"After a large sync"). Opening with `immutable=1` would need no `-shm`, but it
 ignores the `-wal`, so it would miss what Lightroom has committed while
 running.
 
