@@ -450,6 +450,11 @@ the catalog:
 | `-wal` and `-shm`, as while Lightroom runs | `VACUUM INTO`, including the rows still in the `-wal` |
 | no `-shm`, if Lightroom removes it when it quits | the read-only open has to create `-shm`, the hold refuses that, and the run copies the catalog instead; `std::fs::copy` clones the file when the temp folder is on the same APFS volume |
 
+With `-shm` there but not writable, SQLite reads without recording its
+place in the `-wal`, and the snapshot still holds to one moment: on
+macOS 26.7, 7 `VACUUM INTO`s of a 250 MB and a 2.5 GB WAL database,
+each under up to 100,000 commits from a writer that folded its `-wal`
+back in every 50 pages, all kept an invariant that every commit kept.
 A copy of a closed catalog is as consistent as the snapshot: nothing is
 writing it. Opening with `immutable=1` would need no `-shm`, but it
 ignores the `-wal`, so it would miss what Lightroom has committed while
