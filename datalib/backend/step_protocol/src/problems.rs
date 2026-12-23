@@ -78,6 +78,12 @@ crate::closed_set! {
         /// A process of a step held to no network tried to reach it and
         /// was refused; the row names the program and what it tried.
         NetworkRefused = "network_refused",
+        /// A process of a step tried to write where its sandbox does not
+        /// let it, on a mac; the row names the program and the path.
+        WriteRefused = "write_refused",
+        /// A process of a step tried to read a file its sandbox keeps from
+        /// it, on a mac, such as the server's API token.
+        ReadRefused = "read_refused",
     }
 }
 

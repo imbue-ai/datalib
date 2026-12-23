@@ -411,6 +411,8 @@ fn message(row: &ProblemRow) -> String {
         Reason::NoPicture => "has no picture to read, so search by meaning cannot see it",
         Reason::NotDecoded => "is a picture in a format the search model does not read",
         Reason::NetworkRefused => "tried to reach the network, which the step may not",
+        Reason::WriteRefused => "tried to write where the step may not",
+        Reason::ReadRefused => "tried to read a file the step may not",
     };
     let rule = row
         .rule

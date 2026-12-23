@@ -13,7 +13,9 @@ use std::ffi::OsString;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt as _;
 
-use super::{Attempt, Outer, Report};
+use datalib_config::Network;
+
+use super::{Attempt, Limits, Outer, Report};
 
 pub(super) struct Hold {
     filter: Vec<libc::sock_filter>,
@@ -26,9 +28,13 @@ pub(super) struct Hold {
 }
 
 impl Hold {
-    /// A seccomp filter stacks on any a parent installed, so `_outer`
+    /// Only a process with no network is held: Linux holds no writes. A
+    /// seccomp filter stacks on any a parent installed, so `_outer`
     /// changes nothing here.
-    pub(super) fn new(_outer: Outer) -> std::io::Result<Option<Hold>> {
+    pub(super) fn new(limits: &Limits, _outer: Outer) -> std::io::Result<Option<Hold>> {
+        if limits.network == Network::Any {
+            return Ok(None);
+        }
         let mut fds = [0; 2];
         // Safety: a plain system call filling `fds`.
         let made = unsafe {

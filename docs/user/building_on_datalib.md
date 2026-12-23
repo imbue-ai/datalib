@@ -640,7 +640,7 @@ name = "Today"
 [[steps]]
 id = "today/owed"
 command = "/Users/me/today/bin/derive-owed"
-network = "any"
+network = "none"
 inputs = ["gmail/ingest", "slack/ingest"]
 reads = "pinned"
 [steps.params]

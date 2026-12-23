@@ -1049,12 +1049,29 @@ function schedulingLines(opts: {
   ];
 }
 
-/// What a step may reach over the network: what a package's manifest
-/// says for its command, and otherwise `"any"`, as a step that leaves the
-/// line out. The hold is something a person asks for by writing
-/// `"none"`.
-function networkOf(scheduling?: PackageCommand): Network {
-  return scheduling?.network ?? "any";
+/// What a step may reach over the network. A package's step takes what
+/// its manifest's command says, and another program's step `"any"`, as a
+/// step that leaves the line out: its needs are not Datalib's to know. A
+/// `datalib-step` ingest reaches its service or the remote media a person
+/// let load, an embed fetches its model the first time and may run on
+/// Modal, an `embed_images` fetches its model and projector the first
+/// time, and perseus's render fetches its model the first time; every
+/// other step reaches nothing (`step_entry::network`, the same rule).
+function networkOf(opts: {
+  fn: string;
+  type: string | null;
+  builtin: boolean;
+  scheduling?: PackageCommand;
+}): Network {
+  const { fn, type, builtin, scheduling } = opts;
+  if (scheduling) return scheduling.network ?? "any";
+  if (!builtin) return "any";
+  const fetches =
+    fn === "ingest" ||
+    fn === "embed" ||
+    fn === "embed_images" ||
+    (fn === "render_markdown" && type === "perseus");
+  return fetches ? "any" : "none";
 }
 
 /// The `[[steps]]` block itself: id, command, what it may reach, inputs,
@@ -1083,7 +1100,7 @@ export function stepToml(opts: {
     "[[steps]]",
     `id = ${quote(`${opts.group}/${fn}`)}`,
     `command = ${quote(command)}`,
-    `network = ${quote(networkOf(opts.scheduling))}`,
+    `network = ${quote(networkOf({ fn, type, builtin: isDatalibStep(command), scheduling: opts.scheduling }))}`,
     ...(inputs !== undefined ? [`inputs = [${inputs.map(quote).join(", ")}]`] : []),
     ...schedulingLines({
       fn,
@@ -1355,7 +1372,7 @@ export function setTimeSeriesStep(
       `${next.replace(/\s*$/, "")}\n\n[[groups]]\nid = ${quote(TIME_SERIES_GROUP)}\n` +
         `name = "Time Series Index"\n\n${index}\n\n[[applets]]\n` +
         `group = ${quote(TIME_SERIES_GROUP)}\nid = ${quote(TIME_SERIES_GROUP)}\n` +
-        `command = ${quote(`datalib-applet ${TIME_SERIES_GROUP}`)}\nnetwork = "any"\n`,
+        `command = ${quote(`datalib-applet ${TIME_SERIES_GROUP}`)}\nnetwork = "none"\n`,
     );
   }
   return wireIntoFanIns(next, id, "time_series_index");

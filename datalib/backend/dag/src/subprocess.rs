@@ -136,7 +136,7 @@ fn holds() -> Result<datalib_step_sandbox::Holds, String> {
     HOLDS
         .get_or_init(|| {
             let holds = datalib_step_sandbox::Holds::from_env();
-            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+            if datalib_step_sandbox::Holds::turned_off_by_env() {
                 tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
             }
             holds
@@ -173,12 +173,23 @@ pub(crate) async fn run_subprocess(
     };
     let outer = datalib_step_sandbox::Outer::from_env();
     let holds = holds().map_err(|e| internal(anyhow::anyhow!(e)))?;
-    let hold =
-        tokio::task::spawn_blocking(move || datalib_step_sandbox::Hold::new(network, outer, holds))
-            .await
-            .context("start the step's sandbox")
-            .and_then(|held| held.context("start the step's sandbox"))
-            .map_err(internal)?;
+    let data_root = ctx.data_root.clone();
+    let hold = tokio::task::spawn_blocking(move || {
+        let limits = datalib_step_sandbox::Limits {
+            network,
+            writes: datalib_step_sandbox::Writes::for_library(
+                &data_root,
+                datalib_step_sandbox::Held::Step,
+                network,
+                &[],
+            ),
+        };
+        datalib_step_sandbox::Hold::new(&limits, outer, holds)
+    })
+    .await
+    .context("start the step's sandbox")
+    .and_then(|held| held.context("start the step's sandbox"))
+    .map_err(internal)?;
     let (program, args) = hold.argv(program, args);
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
