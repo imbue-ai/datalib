@@ -66,6 +66,9 @@ fn read(file: &Path) -> Vec<Record> {
         .collect()
 }
 
+/// Written in place, as the recent list is: the shell cannot link
+/// `datalib_runtime::atomic`, and a file cut short reads as empty, which
+/// trusts nothing and asks again.
 fn write(file: &Path, records: &[Record]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
@@ -74,9 +77,7 @@ fn write(file: &Path, records: &[Record]) -> std::io::Result<()> {
         .iter()
         .map(|r| json!({ "path": r.path.to_string_lossy(), "library_id": r.library_id }))
         .collect();
-    let tmp = file.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&items)? + "\n")?;
-    std::fs::rename(tmp, file)
+    std::fs::write(file, serde_json::to_string_pretty(&items)? + "\n")
 }
 
 /// Whether the person trusts `library`. A record made before the library
