@@ -11,48 +11,64 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// One piece of a document, carried by the document.
+/// What a document says, piece by piece: one row for each node with text of
+/// its own, and for each piece that is no node's.
 #[derive(
     Debug, Clone, Default, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow,
 )]
 #[portable_table(table = "sections", primary_key = "document_uuid, order_key")]
 pub struct SectionRow {
+    /// The document, a `datalib_nodes.uuid`.
     #[col(sql = "TEXT")]
     pub document_uuid: String,
-    /// Where it sits in the document: pieces are read in this column's
-    /// order (`datalib_etl_render::order_key`).
+    /// Where the piece sits in its document: sort by this, as text. Numbers
+    /// and words written so that they sort as themselves; it says nothing
+    /// else.
+    ///
+    /// `datalib_etl_render::order_key`.
     #[col(sql = "TEXT")]
     pub order_key: String,
-    /// The item it is, its `data-section-uuid`; null for a piece that is
-    /// no item's.
+    /// The node whose words these are, a `datalib_nodes.uuid`; null for a
+    /// piece that is no node's.
+    ///
+    /// An item's `data-section-uuid`.
     #[col(sql = "TEXT")]
     pub uuid: Option<String>,
     /// What the piece says, in the form `text_form` names.
     #[col(sql = "TEXT")]
     pub text: String,
-    /// How `text` holds what the piece says ([`TextForm`]). Drawn as
-    /// markdown, and read for its words, only when the document is read.
+    /// How `text` holds it: `plain`, `markdown`, `blocks` (a JSON list of
+    /// paragraphs, quotes, lists and the like) or `event` (a calendar event's
+    /// facts as JSON).
+    ///
+    /// [`TextForm`]. Drawn as markdown, and read for its words, only when the
+    /// document is read.
     #[col(sql = "TEXT")]
     pub text_form: String,
-    /// How an item's piece is drawn around its body ([`ItemForm`]); null
-    /// for a piece kept as written, which `text` is whole: the piece of a
-    /// renderer that has not split an item's body off its header, or of no
-    /// item. Its box and its fold are drawn around it from `class` and
-    /// `folds`; `text` never holds either.
+    /// How the piece is drawn: `message` under a header with who and when,
+    /// `chat` the same in a run of messages, `event` as one small line. Null
+    /// for a piece drawn just as `text` has it.
+    ///
+    /// [`ItemForm`]. Null is the piece of a renderer that has not split an
+    /// item's body off its header, or of no item. Its box and its fold are
+    /// drawn around it from `class` and `folds`; `text` never holds either.
     #[col(sql = "TEXT")]
     pub form: Option<String>,
-    /// What the item's header shows where an author would be, for an
-    /// item no one wrote: "Description", a file's name. Null for an item
-    /// whose header names its node's `author`, and draws its time and
-    /// handle from that row too.
+    /// What the header shows in place of an author, for a piece no one wrote:
+    /// "Description", a file's name. Null where the header names the node's
+    /// `author`.
     #[col(sql = "TEXT")]
     pub heading: Option<String>,
-    /// The item's own page at its source, its header's `↗`.
+    /// The piece's own page at its source.
+    ///
+    /// Its header's `↗`.
     #[col(sql = "TEXT")]
     pub link: Option<String>,
-    /// The reactions on the item, in the order they are drawn: a JSON list
-    /// of [`ReactionRef`], each naming the reaction's node, which says
-    /// who reacted and how many. Null for none.
+    /// The reactions to it, in the order they are drawn: a JSON list, each
+    /// with its emoji and the `uuid` of its own node, which says who reacted
+    /// or how many. Null for none.
+    ///
+    /// A list of [`ReactionRef`].
     #[col(sql = "TEXT")]
     pub reactions: Option<String>,
     /// How many replies the thread this item opens has upstream; null
@@ -82,17 +98,20 @@ pub struct SectionRow {
     /// messages are known to share.
     #[col(sql = "INTEGER")]
     pub author_named: bool,
-    /// Who the item was addressed to where it says so itself, as an
-    /// email's To and Cc do: a JSON list of [`Addressee`]. Null for none.
+    /// Who it was addressed to where it says so itself, as an email's To and
+    /// Cc do: a JSON list of `role`, `name` and `handle`. Null for none.
+    ///
+    /// A list of [`Addressee`].
     #[col(sql = "TEXT")]
     pub addressed: Option<String>,
     /// Where the item is filed upstream, as it names them: an email's
     /// labels and mailboxes. A JSON list of strings; null for none.
     #[col(sql = "TEXT")]
     pub labels: Option<String>,
-    /// The class of the box the piece is drawn in, where it is in one:
-    /// a `<div>` naming the item, around what the piece says
-    /// (`Section::in_box`). Null for a piece in no box.
+    /// How the box around the piece is styled, where it has one.
+    ///
+    /// A `<div>` naming the item, around what the piece says
+    /// (`Section::in_box`).
     #[col(sql = "TEXT")]
     pub class: Option<String>,
 }

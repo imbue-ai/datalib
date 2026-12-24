@@ -1067,6 +1067,66 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 )
         return sorted(out)
 
+    def _undescribed(self) -> list[str]:
+        """Each table and column of each render store that the store's own
+        `data_dictionary` says nothing about, as `source|table|column`."""
+        return [
+            f"{store.parent.parent.name}|{line}"
+            for store in sorted(
+                self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+            )
+            for line in self._query(
+                store,
+                "SELECT m.name, '*' FROM sqlite_master m WHERE m.type = 'table' "
+                "UNION ALL SELECT m.name, p.name FROM sqlite_master m, "
+                "pragma_table_info(m.name) p WHERE m.type = 'table' "
+                "EXCEPT SELECT table_name, column_name FROM data_dictionary "
+                "WHERE meaning <> '';",
+            )
+        ]
+
+    def _organized_nodes_without_a_row(self) -> list[str]:
+        """Each node of a source that is a list of `organize` functions that
+        cannot be taken back to the row it is of by what its store says
+        alone: which table and column name its unit, and which raw store and
+        commit that table is in. As `source|function|uuid`."""
+        out: list[str] = []
+        followed: set[str] = set()
+        for store in sorted(
+            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+        ):
+            source = store.parent.parent.name
+            if source in DIFF_GROUPS or not self._query(
+                store, "SELECT name FROM sqlite_master WHERE name = 'organize_nodes';"
+            ):
+                continue
+            (raw, commit) = self._scalar(
+                store, "SELECT raw_store, raw_commit FROM organize_raw_cursor;"
+            ).split("|")
+            named: dict[str, set[str]] = {}
+            for line in self._query(
+                store, "SELECT fn, tbl, col FROM organize_functions WHERE tbl <> '';"
+            ):
+                fn, table, column = line.split("|")
+                here = table.startswith("organize_")
+                named.setdefault(fn, set()).update(
+                    self._query(
+                        store if here else self.workspace / raw,
+                        f"SELECT DISTINCT {column} FROM {table};"
+                        if here
+                        else f"SELECT DISTINCT {column} FROM dolt_at_{table}('{commit}');",
+                    )
+                )
+            for line in self._query(
+                store, "SELECT fn, uuid, unit FROM organize_nodes ORDER BY fn, uuid;"
+            ):
+                fn, uuid, unit = line.split("|", 2)
+                if fn in named and unit not in named[fn]:
+                    out.append(f"{source}|{fn}|{uuid}")
+                followed.add(source)
+        self.assertNotEqual(followed, set(), "no source is a list of functions")
+        return out
+
     def _render_units_never_emitting(self) -> list[str]:
         """Each render unit that recorded what it read but emitted no
         document and no node in any source of its type, as `type|unit`.
@@ -2280,6 +2340,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._render_units_never_emitting(),
             [],
             "render units that emitted nothing in any source of their type",
+        )
+        self.assertEqual(
+            self._undescribed(), [], "a store must say what each of its columns holds"
+        )
+        self.assertEqual(
+            self._organized_nodes_without_a_row(),
+            [],
+            "nodes whose store does not lead back to the row they are of",
         )
         # A data node no document holds a row for has a row of its own
         # (`document_uuid` null) in its render store as in the index. The

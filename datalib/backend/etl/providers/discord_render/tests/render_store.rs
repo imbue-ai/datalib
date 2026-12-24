@@ -118,6 +118,7 @@ async fn render(root: &Path) -> Report {
         source: &source,
         params: &source.params(),
         raw: &raw,
+        raw_db: &db,
         blobs: files.as_ref(),
         store: &store,
         limits: Limits::default(),
@@ -214,7 +215,7 @@ async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
         format!("message {reply} messages {starter}"),
         format!("conversation {BRIDGE} channels {BRIDGE}"),
         format!("conversation {BRIDGE} guilds {SERVER}"),
-        format!("conversation {BRIDGE} #sum {bridge}"),
+        format!("conversation {BRIDGE} datalib_nodes {bridge}"),
         format!("conversation {DM} users {RIKER}"),
     ] {
         assert!(read.contains(&wanted.as_str()), "no {wanted}: {read:?}");

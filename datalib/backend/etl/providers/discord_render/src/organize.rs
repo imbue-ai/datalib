@@ -31,10 +31,35 @@ static PLACED: Table = Table {
     columns: &[text("channel").indexed(), text("guild").indexed()],
 };
 
+const PLACED_SAYS: &[(&str, &str)] = &[
+    (
+        "*",
+        "Where each conversation is: the channel and the server it is in. A direct message is in \
+         neither, and has no row.",
+    ),
+    (
+        "conversation",
+        "The conversation, by Discord's id for it: a channel, a thread or a direct message, a \
+         `channels.id` of the raw store.",
+    ),
+    (
+        "unit",
+        "The same: `placed` is run once for each conversation.",
+    ),
+    (
+        "channel",
+        "The channel it is, or for a thread the one it was started in: a `channels.id` too.",
+    ),
+    (
+        "guild",
+        "The server, by Discord's id: a `guilds.id` of the raw store.",
+    ),
+];
+
 static FUNCTIONS: &[Function] = &[
     // Where each conversation is, apart from it: a message needs that and
     // nothing else of its conversation, whose name may change.
-    Function::new("placed", Units::Values(&MESSAGES, "channel_id")).writes(&PLACED),
+    Function::new("placed", Units::Values(&MESSAGES, "channel_id")).writes(&PLACED, PLACED_SAYS),
     Function::new("message", Units::Rows(&MESSAGES)),
     // Every channel, thread and direct message a message is in, as the
     // document its messages are in.

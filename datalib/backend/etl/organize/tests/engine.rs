@@ -69,7 +69,14 @@ const RAW_DDL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS logs (id TEXT PRIMARY KEY)",
 ];
 
-const MESSAGE: Function = Function::new("message", Units::Rows(&MESSAGES)).writes(&TAGGED);
+const TAGGED_SAYS: &[(&str, &str)] = &[
+    ("*", "Which message has which tag."),
+    ("id", "The message and the tag."),
+    ("unit", "The message."),
+    ("tag", "The tag."),
+];
+const MESSAGE: Function =
+    Function::new("message", Units::Rows(&MESSAGES)).writes(&TAGGED, TAGGED_SAYS);
 const CHAT: Function = Function::new("chat", Units::Values(&MESSAGES, "chat_id"));
 const TAG: Function = Function::new("tag", Units::Values(&TAGGED, "tag"));
 const NAME: Function = Function::new("name", Units::Rows(&USERS)).and(Units::Rows(&CHATS));
@@ -323,6 +330,7 @@ impl World {
             source,
             params,
             raw: &raw,
+            raw_db: &self.raw,
             blobs: files.as_ref(),
             store: &store,
             limits,
@@ -1204,12 +1212,17 @@ async fn what_a_function_may_not_do_is_refused() {
             true,
         ),
         (
+            &[Function::new("own table", ONE).writes(&TAGGED, &[("*", "Tags.")])],
+            "own table does not say what each column of organize_tagged holds",
+            true,
+        ),
+        (
             &[Function::new("undeclared column", ONE)],
             "users declares no column email",
             false,
         ),
         (
-            &[Function::new("own table", ONE).writes(&TAGGED)],
+            &[Function::new("own table", ONE).writes(&TAGGED, TAGGED_SAYS)],
             "organize_tagged is written by this function or a later one",
             false,
         ),
@@ -1230,6 +1243,54 @@ async fn what_a_function_may_not_do_is_refused() {
         };
         assert!(said.contains(says), "{said}");
     }
+}
+
+/// Whoever has the two stores and no code gets from a node to the raw row
+/// it is of: `organize_functions` says where its unit is named, and the
+/// cursor which file and commit to look in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_says_where_each_node_came_from() {
+    let w = started().await;
+    let undescribed = w
+        .rows(
+            "SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p \
+              WHERE m.type = 'table' \
+             EXCEPT SELECT table_name, column_name FROM data_dictionary",
+        )
+        .await;
+    assert_eq!(undescribed, Vec::<Vec<String>>::new());
+    let cursor = w
+        .rows("SELECT raw_store, raw_commit FROM organize_raw_cursor")
+        .await;
+    let library = w.raw.ancestors().nth(3).unwrap();
+    let file = library.join(&cursor[0][0]);
+    assert_eq!(file, w.raw);
+
+    let made = w
+        .rows(
+            "SELECT n.uuid, n.unit, f.tbl, f.col FROM organize_nodes n \
+               JOIN organize_functions f USING (fn)",
+        )
+        .await;
+    let raw = doltlite_raw::open_reader(&file, Some(&cursor[0][1])).await;
+    let raw = raw.unwrap().unwrap();
+    let mut found: BTreeMap<String, bool> = BTreeMap::new();
+    for made in &made {
+        let [uuid, unit, table, column] = &made[..] else {
+            unreachable!()
+        };
+        let sql = format!("SELECT 1 FROM {table} WHERE {column} = '{unit}'");
+        let named = match table.starts_with("organize_") {
+            true => w.rows(&sql).await,
+            false => rows(raw.pool(), &sql).await,
+        };
+        *found.entry(uuid.clone()).or_default() |= !named.is_empty();
+    }
+    raw.close().await;
+    let nodes = w.rows("SELECT uuid FROM datalib_nodes ORDER BY uuid").await;
+    let nodes: Vec<String> = nodes.into_iter().flatten().collect();
+    assert_eq!(found.keys().cloned().collect::<Vec<_>>(), nodes);
+    assert!(found.values().all(|found| *found), "{found:?}");
 }
 
 /// Many units may each take a part of one row, as each changed occurrence

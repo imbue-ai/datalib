@@ -828,8 +828,8 @@ class RenderContractTest(unittest.TestCase):
     ) -> Readers:
         """The same of a source that is a list of `organize` functions. A
         unit is recorded to have read a row by whichever column it asked
-        for it by, and the rows that name the unit, by the column its
-        function's stamp says, are not recorded. So the row is looked up by
+        for it by, and the rows that name the unit, by the column
+        `organize_functions` says, are not recorded. So the row is looked up by
         what it says now and by what it said before the mutation. A unit
         may write rows of its own, which others then read the same way."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
@@ -837,11 +837,14 @@ class RenderContractTest(unittest.TestCase):
             root / "ingest" / "entities.doltlite_db"
             for root in (source_dir, self.workspace / source_dir.name)
         ]
-        functions = json.loads(
-            self._rows(db, "SELECT stamp ->> '$.functions' FROM organize_raw_cursor;")[
-                0
-            ]
-        )
+        functions = [
+            json.loads(line)
+            for line in self._rows(
+                db,
+                "SELECT json_array(fn, writes, json_group_array(json_array(tbl, col))) "
+                "FROM organize_functions GROUP BY fn, writes ORDER BY position;",
+            )
+        ]
         pk = self._rows(
             raws[0], f"SELECT name FROM pragma_table_info('{table}') WHERE pk;"
         )[0]

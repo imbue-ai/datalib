@@ -38,13 +38,13 @@ in a chat builds two nodes, however long the chat is.
 A **helper table** is how a later function finds the rows it needs. A
 function reads only helper tables that an earlier function writes.
 Calendar's is `organize_events`: which raw row says which event, and
-which series and calendar that event is in. It holds none of what an
-event says, which would be a second copy of the raw row:
+which series and calendar that event is in. Of what an event says it holds only
+its status, which is why a cancelled occurrence has no node:
 
 | function | units | what it makes |
 |---|---|---|
 | `read` | each row of `ics_objects`, `google_events` and `calendly_events` | rows of `organize_events` |
-| `event` | each `event` in `organize_events` | the event's document, from every calendar that has it, its series and its occurrences |
+| `event` | each `event_uuid` in `organize_events` | the event's document, from every calendar that has it, its series and its occurrences |
 | `calendar` | each row of `calendars`, each `calendar_id` in `organize_events` | the calendar |
 | `account` | one | whose account it is |
 
@@ -56,12 +56,36 @@ them:
 
 | table | what |
 |---|---|
+| `organize_functions` | the table and column each function's units are named by, and the helper table it writes |
 | `organize_nodes` | the function and unit each node is from |
-| helper tables | their rows, each with the function and unit that owns it |
-| `organize_reads` | every question a unit asked: a table, a column, a value (`*` is the whole table) |
+| helper tables | their rows, each with the unit that owns it |
+| `organize_reads` | every question a unit asked but for the rows that name it: a table, a column, a value (`*` is the whole table). What a document adds up to is asked of `datalib_nodes`, by `document_uuid` |
 | `organize_owed` | units still to be built |
 | `organize_problems` | what each unit found wrong with a raw row, and the error of one that would not build |
-| `organize_raw_cursor` | the raw commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, its functions, and each raw table's shape |
+| `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, its functions, and each raw table's shape |
+| `organize_shape` | how all of these were declared: a build that declares them otherwise makes them again |
+
+What each table and column holds is also in the store, in
+`data_dictionary`, so that someone with the file alone can read it. This
+crate says it of its own tables (`SAYS` in [`store.rs`](src/store.rs)), and
+a function says it of the helper table it writes (`Function::writes`),
+which is refused if it leaves out a column.
+
+**From a node to its raw row**, with SQL alone: its `organize_nodes` row
+gives a function and a unit, `organize_functions` the table and column that
+name the unit, and `organize_raw_cursor` the file and commit to look in.
+
+```sql
+-- in the render store: where to look
+SELECT f.tbl, f.col, n.unit, c.raw_store, c.raw_commit
+  FROM organize_nodes n JOIN organize_functions f USING (fn), organize_raw_cursor c
+ WHERE n.uuid = '<node>';
+-- there, if `tbl` is a raw table
+SELECT * FROM dolt_at_<tbl>('<raw_commit>') WHERE <col> = '<unit>';
+```
+
+A `tbl` named `organize_…` is a helper table in the same store, and its
+columns say where to go next.
 
 ## A run
 

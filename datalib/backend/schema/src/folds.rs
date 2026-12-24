@@ -7,20 +7,26 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// One section inside a fold. A row with a `class` is the first in it,
-/// drawn `<details class="{class}">` with `summary` as its `<summary>`; one
-/// without is in the same fold as the section before it.
+/// Which parts of a document are drawn folded away until a reader opens them.
+/// A row with a `class` starts a fold; one without is in the same fold as the
+/// part before it.
+///
+/// Drawn `<details class="{class}">` with `summary` as its `<summary>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "folds", primary_key = "document_uuid, order_key")]
 pub struct FoldRow {
+    /// The document.
     #[col(sql = "TEXT")]
     pub document_uuid: String,
-    /// The section, by its `sections.order_key`.
+    /// The part, by its `sections.order_key`.
     #[col(sql = "TEXT")]
     pub order_key: String,
+    /// How the fold is styled; NULL on a row that starts none.
     #[col(sql = "TEXT")]
     pub class: Option<String>,
-    /// Plain text, escaped where it is drawn.
+    /// The line shown while it is folded, as plain text.
+    ///
+    /// Escaped where it is drawn.
     #[col(sql = "TEXT")]
     pub summary: Option<String>,
 }

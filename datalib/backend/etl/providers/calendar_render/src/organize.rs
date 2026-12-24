@@ -67,16 +67,53 @@ static EVENTS: Table = Table {
     name: "organize_events",
     key: "id",
     columns: &[
-        // The table the raw row is in.
-        text("raw"),
-        // The event's uuid. A cancelled occurrence has none: it is no
-        // node, only a date its series no longer has.
-        text("event").indexed(),
-        // The uuid of the series it is an occurrence of.
-        text("series").indexed(),
+        text("raw_table"),
+        text("event_uuid").indexed(),
+        text("series_uuid").indexed(),
+        text("series_id"),
+        text("status"),
         text("calendar_id").indexed(),
     ],
 };
+const EVENTS_SAY: &[(&str, &str)] = &[
+    (
+        "*",
+        "Which raw row says which event. One row for each event in each raw row: an iCalendar \
+         object holds a series and each occurrence of it that was changed.",
+    ),
+    (
+        "id",
+        "The raw row's `id`, a space, and which of its events this is, from 0000.",
+    ),
+    ("unit", "The raw row, by its `id` in `raw_table`."),
+    (
+        "raw_table",
+        "The table of the raw store it is in: `ics_objects`, `google_events` or \
+         `calendly_events`.",
+    ),
+    (
+        "event_uuid",
+        "The event's node, a `datalib_nodes.uuid`. NULL for a cancelled occurrence of a series, \
+         which is no node: only a date the series no longer has.",
+    ),
+    (
+        "series_uuid",
+        "For one occurrence of a series, the series' node. The node is missing where the \
+         download did not include the series.",
+    ),
+    (
+        "series_id",
+        "The calendar service's own id for that series.",
+    ),
+    (
+        "status",
+        "`confirmed`, `tentative` or `cancelled`; NULL where the raw row does not say.",
+    ),
+    (
+        "calendar_id",
+        "The calendar the raw row is on, a `calendars.id` of the raw store.",
+    ),
+];
 
 /// The tables that hold events.
 static RAW: [&Table; 3] = [&ICS, &GOOGLE, &CALENDLY];
@@ -85,8 +122,8 @@ static FUNCTIONS: &[Function] = &[
     Function::new("read", Units::Rows(&ICS))
         .and(Units::Rows(&GOOGLE))
         .and(Units::Rows(&CALENDLY))
-        .writes(&EVENTS),
-    Function::new("event", Units::Values(&EVENTS, "event")),
+        .writes(&EVENTS, EVENTS_SAY),
+    Function::new("event", Units::Values(&EVENTS, "event_uuid")),
     // An event can name a calendar the listing lacks.
     Function::new("calendar", Units::Rows(&CALENDARS)).and(Units::Values(&EVENTS, "calendar_id")),
     // The account's card, and the place it is in.
@@ -224,12 +261,14 @@ impl Calendars {
             rows.extend(events.iter().enumerate().map(|(n, e)| {
                 let gone = e.is_cancelled() && e.series.is_some();
                 let series = e.series.as_deref();
-                let series = series.map(|s| ids::event(&self.source_id, s).uuid);
+                let series_uuid = series.map(|s| ids::event(&self.source_id, s).uuid);
                 EVENTS
                     .row(format!("{unit} {n:04}"))
-                    .set("raw", table.name.to_string())
-                    .set("event", (!gone).then(|| self.id_of(e).uuid))
-                    .set("series", series)
+                    .set("raw_table", table.name.to_string())
+                    .set("event_uuid", (!gone).then(|| self.id_of(e).uuid))
+                    .set("series_uuid", series_uuid)
+                    .set("series_id", series.map(str::to_string))
+                    .set("status", e.status.clone())
                     .set("calendar_id", calendar.clone())
             }));
         }
@@ -246,7 +285,9 @@ impl Calendars {
         read: &Reader,
     ) -> anyhow::Result<Event> {
         let (id, n) = row.key().rsplit_once(' ').context("it names no raw row")?;
-        let table = RAW.into_iter().find(|t| Some(t.name) == row.get("raw"));
+        let table = RAW
+            .into_iter()
+            .find(|t| Some(t.name) == row.get("raw_table"));
         let table = table.context("it names no raw table")?;
         if !parsed.contains_key(id) {
             parsed.insert(id.to_string(), self.events(table, id, read).await?.1);
@@ -269,7 +310,7 @@ impl Calendars {
     /// The event as the first calendar to hold it has it, filed under the
     /// others.
     async fn event(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let held = read.list(&EVENTS, "event", unit).await?;
+        let held = read.list(&EVENTS, "event_uuid", unit).await?;
         let Some((home, others)) = held.split_first() else {
             return Ok(Output::default());
         };
@@ -291,8 +332,8 @@ impl Calendars {
         // Its relatives, as the same calendar has them.
         let here = |r: &&Row| r.get("calendar_id") == Some(on_calendar);
         let mut series = None;
-        if let Some(uuid) = home.get("series") {
-            let rows = read.list(&EVENTS, "event", uuid).await?;
+        if let Some(uuid) = home.get("series_uuid") {
+            let rows = read.list(&EVENTS, "event_uuid", uuid).await?;
             if let Some(row) = rows.iter().find(here) {
                 let title = self.event_of(row, &mut parsed, read).await?.title;
                 let uuid = uuid.to_string();
@@ -301,13 +342,13 @@ impl Calendars {
         }
         let (mut changed, mut cancelled) = (Vec::new(), Vec::new());
         if event.repeats() {
-            let rows = read.list(&EVENTS, "series", unit).await?;
+            let rows = read.list(&EVENTS, "series_uuid", unit).await?;
             for row in rows.iter().filter(here) {
                 let o = self.event_of(row, &mut parsed, read).await?;
                 let Some(was) = o.original_start else {
                     continue;
                 };
-                match row.get("event") {
+                match row.get("event_uuid") {
                     None => cancelled.push(was),
                     Some(uuid) => changed.push(Changed {
                         uuid: uuid.to_string(),

@@ -18,7 +18,7 @@ use crate::Source;
 
 /// What a unit that lost a uuid is recorded to have read, so that it is
 /// built again once no one holds it.
-pub(crate) const NODE: (&str, &str) = ("#node", "uuid");
+pub(crate) const NODE: (&str, &str) = ("datalib_nodes", "uuid");
 
 /// What a batch did to the nodes.
 #[derive(Default)]

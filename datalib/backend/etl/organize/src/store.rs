@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use anyhow::{ensure, Context, Result};
 use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl_render::indexed_markdown::ORGANIZE_PREFIX;
+use datalib_schema::data_dictionary::{rows, MeaningRow, Says};
 use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -20,12 +21,12 @@ use crate::{Function, Source, Units};
 const CHUNK: usize = 5_000;
 
 const BOOKKEEPING: &[&str] = &[
-    // The raw commit `organize_owed` was worked out for, and all else that
-    // decides what the store holds.
     "CREATE TABLE IF NOT EXISTS organize_raw_cursor (\
-     id INTEGER PRIMARY KEY CHECK (id = 1), raw_commit TEXT NOT NULL, raw_tree TEXT NOT NULL, \
-     stamp TEXT NOT NULL)",
-    // Whose each node is.
+     id INTEGER PRIMARY KEY CHECK (id = 1), raw_store TEXT NOT NULL, raw_commit TEXT NOT NULL, \
+     raw_tree TEXT NOT NULL, stamp TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS organize_functions (\
+     fn TEXT NOT NULL, tbl TEXT NOT NULL, col TEXT NOT NULL, position INTEGER NOT NULL, \
+     writes TEXT, PRIMARY KEY (fn, tbl, col))",
     "CREATE TABLE IF NOT EXISTS organize_nodes (\
      uuid TEXT PRIMARY KEY NOT NULL, fn TEXT NOT NULL, unit TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS organize_nodes_by_unit ON organize_nodes (fn, unit)",
@@ -35,16 +36,151 @@ const BOOKKEEPING: &[&str] = &[
      fn TEXT NOT NULL, unit TEXT NOT NULL, tbl TEXT NOT NULL, col TEXT NOT NULL, \
      value TEXT NOT NULL, PRIMARY KEY (fn, unit, tbl, col, value))",
     "CREATE INDEX IF NOT EXISTS organize_reads_by_row ON organize_reads (tbl, col, value)",
-    // What each unit found wrong with a raw row, as a `ProblemRow` in JSON.
     "CREATE TABLE IF NOT EXISTS organize_problems (\
      fn TEXT NOT NULL, unit TEXT NOT NULL, problem_uuid TEXT NOT NULL, \
      scope_key TEXT NOT NULL, problem TEXT NOT NULL, PRIMARY KEY (fn, unit, problem_uuid))",
     "CREATE INDEX IF NOT EXISTS organize_problems_by_scope ON organize_problems (scope_key)",
 ];
 
+const SHAPE: &str = "CREATE TABLE IF NOT EXISTS organize_shape (ddl TEXT PRIMARY KEY NOT NULL)";
+
+/// What the tables above hold, for the store's `data_dictionary`.
+const SAYS: &[Says] = &[
+    (
+        "organize_raw_cursor",
+        &[
+            (
+                "*",
+                "The raw store this one is made from, and how far it has followed it. One row. \
+                 Every raw table that `organize_functions` and `organize_reads` name is there.",
+            ),
+            ("id", "Always 1."),
+            ("raw_store", "The raw store's file, from the library's folder."),
+            (
+                "raw_commit",
+                "The commit of the raw store that `organize_owed` was worked out for.",
+            ),
+            ("raw_tree", "A hash of all the raw store held at that commit."),
+            (
+                "stamp",
+                "All else that decides what this store holds, as JSON: the version of the code, \
+                 its functions, its settings, and how each raw table was declared. When it \
+                 changes, everything is made again.",
+            ),
+        ],
+    ),
+    (
+        "organize_functions",
+        &[
+            (
+                "*",
+                "The functions that turn raw rows into nodes. Each is run once for each of its \
+                 units: a unit is a distinct value of the column `col` of the table `tbl`. So \
+                 the rows a node is of are those of `tbl` whose `col` is the node's \
+                 `organize_nodes.unit`. One row for each column a function's units come from.",
+            ),
+            ("fn", "The function's name."),
+            (
+                "tbl",
+                "The table its units are named in: one of this store where the name starts with \
+                 `organize_`, else one of the raw store. Empty for a function that is always run \
+                 just once, whose unit is a fixed word.",
+            ),
+            ("col", "The column of `tbl` that holds them; empty where `tbl` is."),
+            ("position", "The order they are run in, from 0."),
+            (
+                "writes",
+                "The table of this store it writes rows to, for the functions after it. NULL for \
+                 one that makes only nodes.",
+            ),
+        ],
+    ),
+    (
+        "organize_nodes",
+        &[
+            (
+                "*",
+                "What each node was made from. To go back to its raw row, look its `fn` up in \
+                 `organize_functions`. What else went into it is in `organize_reads`, under the \
+                 same `fn` and `unit`.",
+            ),
+            ("uuid", "The node, a `datalib_nodes.uuid`."),
+            ("fn", "The function that made it."),
+            ("unit", "The unit it was made for."),
+        ],
+    ),
+    (
+        "organize_owed",
+        &[
+            ("*", "The units still to be run. Empty when the store is up to date."),
+            ("fn", "The function."),
+            ("unit", "The unit."),
+        ],
+    ),
+    (
+        "organize_reads",
+        &[
+            (
+                "*",
+                "What each unit looked up besides the rows that name it, which \
+                 `organize_functions` says how to find: the rows of `tbl` whose `col` is \
+                 `value`, whether or not there were any. When such a row changes, the unit is \
+                 run again.",
+            ),
+            ("fn", "The function."),
+            ("unit", "The unit."),
+            (
+                "tbl",
+                "The table: one of this store where the name starts with `organize_` or is \
+                 `datalib_nodes`, else one of the raw store. For `datalib_nodes` and \
+                 `document_uuid`, the unit read only what the document's other nodes add up to: \
+                 how many, from when to when, who, how it starts.",
+            ),
+            ("col", "The column, or `*` where the unit read the whole table."),
+            ("value", "The value looked for; empty where `col` is `*`."),
+        ],
+    ),
+    (
+        "organize_problems",
+        &[
+            (
+                "*",
+                "What each unit found wrong. Each is a node too, in `problem_nodes`.",
+            ),
+            ("fn", "The function."),
+            ("unit", "The unit."),
+            ("problem_uuid", "The problem's id."),
+            (
+                "scope_key",
+                "What it was found in, as `problem_nodes.scope_key`: a node's uuid, or a raw row \
+                 as `<table>:<id>`.",
+            ),
+            ("problem", "The problem, as JSON."),
+        ],
+    ),
+    (
+        "organize_shape",
+        &[
+            ("*", "How the tables named `organize_…` were declared. One row."),
+            (
+                "ddl",
+                "The declarations. When a version of Datalib has others, it makes the tables again.",
+            ),
+        ],
+    ),
+];
+
+/// What every table this crate keeps in `source`'s store holds, in words.
+pub(crate) fn meanings(source: &dyn Source) -> Vec<MeaningRow> {
+    let helpers = source.functions().iter().filter_map(|f| f.writes);
+    let helpers = helpers.map(|h| (h.table.name, h.says));
+    rows(SAYS.iter().copied().chain(helpers))
+}
+
 /// Every table `source` writes, besides the nodes.
 pub(crate) fn written(source: &dyn Source) -> Vec<&'static Table> {
-    source.functions().iter().filter_map(|f| f.writes).collect()
+    let functions = source.functions().iter();
+    functions.filter_map(Function::helper).collect()
 }
 
 fn ddl_of(table: &Table) -> Vec<String> {
@@ -92,10 +228,7 @@ pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source
     // Audited: one constant statement, and the DDL is built from `Table`
     // constants, quoted.
     let make = |ddl: &str| Sql::dynamic(sql_id!("etl.organize.make_table"), ddl);
-    make("CREATE TABLE IF NOT EXISTS organize_shape (ddl TEXT PRIMARY KEY NOT NULL)")
-        .query()
-        .execute(&mut *conn)
-        .await?;
+    make(SHAPE).query().execute(&mut *conn).await?;
     let held: Option<String> = sql!(
         "etl.organize.read_shape",
         "SELECT ddl FROM organize_shape LIMIT 1"
@@ -104,7 +237,7 @@ pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source
     .fetch_optional(&mut *conn)
     .await?;
     if held.as_ref() == Some(&wanted_text) {
-        return Ok(());
+        return write_functions(conn, source).await;
     }
     let tables: Vec<String> = sql!(
         "etl.organize.list_tables",
@@ -138,6 +271,51 @@ pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source
     )
     .query()
     .bind(wanted_text)
+    .execute(&mut *conn)
+    .await?;
+    write_functions(conn, source).await
+}
+
+/// Where each function's units come from, and what it writes.
+async fn write_functions(conn: &mut SqliteConnection, source: &dyn Source) -> Result<()> {
+    type Declared = (String, String, String, i64, Option<String>);
+    let mut now: BTreeSet<Declared> = BTreeSet::new();
+    for (position, f) in source.functions().iter().enumerate() {
+        for units in f.units() {
+            let (table, column) = units.named_by().map_or(("", ""), |(t, c)| (t.name, c));
+            now.insert((
+                f.name.to_string(),
+                table.to_string(),
+                column.to_string(),
+                position as i64,
+                f.helper().map(|t| t.name.to_string()),
+            ));
+        }
+    }
+    let had: Vec<Declared> = sql!(
+        "etl.organize.read_functions",
+        "SELECT fn, tbl, col, position, writes FROM organize_functions"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await?;
+    if had.into_iter().collect::<BTreeSet<_>>() == now {
+        return Ok(());
+    }
+    sql!(
+        "etl.organize.clear_functions",
+        "DELETE FROM organize_functions"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    sql!(
+        "etl.organize.write_functions",
+        "INSERT INTO organize_functions (fn, tbl, col, position, writes) \
+         SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?)"
+    )
+    .query()
+    .bind(serde_json::to_string(&now)?)
     .execute(conn)
     .await?;
     Ok(())
@@ -342,7 +520,7 @@ pub(crate) async fn owe_everything(
     .execute(&mut *conn)
     .await?;
     let written = written(source);
-    let own_units = function.writes.map(|t| (t, "unit"));
+    let own_units = function.helper().map(|t| (t, "unit"));
     let mut named_by: Vec<(&'static Table, &'static str)> = own_units.into_iter().collect();
     for units in function.units() {
         match units {
@@ -507,7 +685,7 @@ pub(crate) async fn write(
             );
         }
     }
-    if let Some(table) = function.writes {
+    if let Some(table) = function.helper() {
         let done: Vec<&str> = done.iter().map(|b| b.unit.as_str()).collect();
         let had = held(conn, table, &serde_json::to_string(&done)?).await?;
         let mut watch = Watch::new(conn, source, written(source)).await?;

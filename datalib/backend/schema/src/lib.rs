@@ -15,6 +15,10 @@ pub mod datalib_nodes {
     include!("datalib_nodes_builder.rs");
 }
 
+pub mod data_dictionary {
+    include!("data_dictionary.rs");
+}
+
 pub mod edges {
     include!("edges.rs");
 }

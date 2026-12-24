@@ -1976,6 +1976,16 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "What units found wrong with raw rows, listed whole to work out which problem stands for each row: a handful in a healthy source."
 
 [[scan]]
+statement = "/* sql:etl.organize.clear_functions */ DELETE FROM organize_functions"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "A row or two per function of the source, written again only when the functions change."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_functions */ SELECT fn, tbl, col, position, writes FROM organize_functions"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "A row or two per function of the source."
+
+[[scan]]
 statement = "/* sql:etl.organize.read_rows[account] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"account\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "One row per signed-in account."

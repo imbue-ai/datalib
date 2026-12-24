@@ -23,8 +23,9 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use datalib_schema::contact_records::DDL as CONTACT_RECORDS_DDL;
+use datalib_schema::data_dictionary::{MeaningRow, Says};
 use datalib_schema::datalib_nodes::{DatalibNode, DDL as DATALIB_NODES_DDL};
-use datalib_schema::edges::DDL as EDGES_DDL;
+use datalib_schema::edges::{DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
@@ -543,6 +544,8 @@ const LADDERED: &[(u32, &str)] = &[
     (1, "document_sizes"),
     (2, "problem_nodes"),
     (2, "kept_documents"),
+    (10, "edge_kinds"),
+    (10, "data_dictionary"),
 ];
 
 /// The tables [`LADDER`] retires, each with the rung that does. The
@@ -778,6 +781,28 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
             })
         },
     },
+    datalib_store_meta::Migration {
+        version: 10,
+        name: "a store says what its tables and columns hold",
+        // The owner's open fills both (`explain_itself`).
+        apply: |conn| {
+            Box::pin(async move {
+                for (id, ddl) in [
+                    (
+                        sql_id!("etl.render.store.create_edge_kinds"),
+                        datalib_schema::edges::EDGE_KINDS_DDL,
+                    ),
+                    (
+                        sql_id!("etl.render.store.create_data_dictionary"),
+                        datalib_schema::data_dictionary::DDL[0].1,
+                    ),
+                ] {
+                    Sql::ddl(id, ddl).query().execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
+        },
+    },
 ];
 
 /// A store climbing from below this rung of its [`LADDER`] holds less than
@@ -822,8 +847,50 @@ fn every_table() -> impl Iterator<Item = (&'static str, &'static str)> {
         .chain(std::iter::once(&ENTITY_ITEMS_OF_AN_EARLIER_BUILD))
         .chain(RENDER_CURSOR_DDL.iter())
         .chain(RENDER_INPUTS_DDL.iter())
+        .chain(std::iter::once(&("edge_kinds", EDGE_KINDS_DDL)))
+        .chain(datalib_schema::data_dictionary::DDL.iter())
         .copied()
 }
+
+/// What each of [`store_tables`] and `_datalib_meta` holds, in words, for
+/// the store's `data_dictionary`.
+fn says() -> impl Iterator<Item = Says> {
+    [
+        datalib_schema::datalib_nodes::SAYS,
+        datalib_schema::edges::SAYS,
+        &[datalib_schema::edges::EDGE_KINDS_SAYS],
+        datalib_schema::node_filings::SAYS,
+        datalib_schema::node_renders::SAYS,
+        datalib_schema::sections::SAYS,
+        datalib_schema::folds::SAYS,
+        datalib_schema::contact_records::SAYS,
+        datalib_schema::source_photos::SAYS,
+        datalib_schema::row_images::SAYS,
+        datalib_schema::problem_nodes::SAYS,
+        datalib_schema::kept_documents::SAYS,
+        datalib_schema::render_cursor::SAYS,
+        datalib_schema::render_inputs::SAYS,
+        datalib_schema::data_dictionary::SAYS,
+        &[META_SAYS],
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+}
+
+const META_SAYS: Says = (
+    "_datalib_meta",
+    &[
+        (
+            "*",
+            "Which version of Datalib last wrote this store, and the shape its tables are in.",
+        ),
+        ("key", "The fact's name: `datalib_version`."),
+        ("value", "The fact."),
+        ("written_at_utc", "When it last changed, in UTC."),
+        ("tz_offset", "The clock's offset from UTC when it did."),
+    ],
+);
 
 /// The tables whose every row is about a node.
 const HANGS_OFF_NODES: [&str; 9] = [
@@ -1102,7 +1169,64 @@ impl IndexedMarkdownStore {
         store.empty_what_no_node_holds()?;
         store.drop_tables_of_earlier_builds()?;
         store.key_documents_of_an_earlier_build()?;
+        store.explain_itself()?;
         Ok(store)
+    }
+
+    fn explain_itself(&self) -> Result<()> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            crate::grid_index::write_edge_kind_names(guard.conn()).await
+        })?;
+        self.describe(false, &datalib_schema::data_dictionary::rows(says()))
+    }
+
+    /// Make the store's `data_dictionary` hold `meanings`, and commit it if
+    /// that changed it: of the tables named [`ORGANIZE_PREFIX`]… where
+    /// `organized`, which `etl/organize` writes, else of all the others.
+    pub fn describe(&self, organized: bool, meanings: &[MeaningRow]) -> Result<()> {
+        let want: BTreeSet<&MeaningRow> = meanings.iter().collect();
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let conn = &mut **guard.conn();
+            let held: Vec<MeaningRow> = sql!(
+                "etl.render.store.read_meanings",
+                "SELECT table_name, column_name, meaning FROM data_dictionary \
+                  WHERE (substr(table_name, 1, length(?1)) = ?1) = ?2"
+            )
+            .query_as()
+            .bind(ORGANIZE_PREFIX)
+            .bind(organized)
+            .fetch_all(&mut *conn)
+            .await?;
+            if held.iter().collect::<BTreeSet<_>>() == want {
+                return Ok(());
+            }
+            sql!(
+                "etl.render.store.delete_meanings",
+                "DELETE FROM data_dictionary \
+                  WHERE (substr(table_name, 1, length(?1)) = ?1) = ?2"
+            )
+            .query()
+            .bind(ORGANIZE_PREFIX)
+            .bind(organized)
+            .execute(&mut *conn)
+            .await?;
+            sql!(
+                "etl.render.store.insert_meanings",
+                "INSERT INTO data_dictionary (table_name, column_name, meaning) \
+                 SELECT value ->> 'table_name', value ->> 'column_name', value ->> 'meaning' \
+                   FROM json_each(?)"
+            )
+            .query()
+            .bind(serde_json::to_string(&want)?)
+            .execute(&mut *conn)
+            .await?;
+            anyhow::Ok(())
+        })
+        .context("say what the store's tables hold")?;
+        self.commit("say what the tables and columns hold")?;
+        Ok(())
     }
 
     /// Drops every table [`store_tables`] does not name, in one commit, so
@@ -4224,8 +4348,58 @@ mod tests {
             DATALIB_NODES_DDL[0].1,
             NODES_WITH_BODY_HASH.replace("    body_hash_blake3 TEXT NOT NULL,\n", "")
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 9);
+        assert_eq!(
+            norm(datalib_schema::data_dictionary::DDL[0].1),
+            norm(
+                "CREATE TABLE IF NOT EXISTS data_dictionary (
+                    table_name TEXT NOT NULL,
+                    column_name TEXT NOT NULL,
+                    meaning TEXT NOT NULL,
+                    PRIMARY KEY (table_name, column_name)
+                )"
+            )
+        );
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 10);
         assert_ne!(schema_hash(), shape().tables);
+    }
+
+    /// Whoever has the store and not the code can look up any table or
+    /// column of it, and no row is about one it does not have.
+    #[test]
+    fn a_store_says_what_every_table_and_column_holds() {
+        let d = tempfile::tempdir().unwrap();
+        let s = store(d.path());
+        let undescribed: Vec<String> = blocking(
+            test_sql!(
+                "WITH held AS ( \
+                     SELECT m.name AS t, '*' AS c FROM sqlite_master m WHERE m.type = 'table' \
+                     UNION ALL \
+                     SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p \
+                      WHERE m.type = 'table'), \
+                 said AS (SELECT table_name, column_name FROM data_dictionary \
+                           WHERE meaning <> '') \
+                 SELECT t || '.' || c FROM (SELECT * FROM held EXCEPT SELECT * FROM said) \
+                 UNION ALL \
+                 SELECT 'no such ' || table_name || '.' || column_name \
+                   FROM (SELECT * FROM said EXCEPT SELECT * FROM held)"
+            )
+            .query_scalar()
+            .fetch_all(&s.pool),
+        )
+        .unwrap();
+        assert_eq!(undescribed, Vec::<String>::new());
+        let kinds: Vec<String> = blocking(
+            test_sql!("SELECT name FROM edge_kinds ORDER BY kind")
+                .query_scalar()
+                .fetch_all(&s.pool),
+        )
+        .unwrap();
+        assert_eq!(kinds, ["link", "reply_to"]);
+        // Said again as it is, it makes no commit.
+        let head = s.content_version().unwrap();
+        s.explain_itself().unwrap();
+        assert_eq!(s.content_version().unwrap(), head);
+        s.close();
     }
 
     /// The search index reads a document's kept sections with the author

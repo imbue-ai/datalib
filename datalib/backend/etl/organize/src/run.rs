@@ -1,6 +1,7 @@
 //! One run: owe what changed since the last, then build what is owed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -11,11 +12,12 @@ use datalib_etl::doltlite_raw::{self, Reader as RawStore};
 use datalib_etl_render::indexed_markdown::{IndexedMarkdownStore, ORGANIZE_PREFIX};
 use datalib_etl_render::node_parts::Checked;
 use datalib_sql::sql;
+use datalib_store_meta::step_of;
 
 use crate::emitted::{self, NODE};
 use crate::reader::{Answers, SUM};
 use crate::store::{self, Watch};
-use crate::{Function, Source, Units};
+use crate::{Function, Helper, Source, Units};
 
 /// Nodes removed at once.
 const SWEPT_AT_ONCE: usize = 5_000;
@@ -102,7 +104,12 @@ fn check(functions: &[Function]) -> Result<()> {
         if before.iter().any(|g| g.name == name) {
             bail!("two functions are named {name}");
         }
-        if let Some(t) = f.writes {
+        if let Some(Helper { table: t, says }) = f.writes {
+            let columns = ["*", t.key, "unit"].into_iter();
+            let columns = columns.chain(t.columns.iter().map(|c| c.name));
+            if !columns.eq(says.iter().map(|(column, _)| *column)) {
+                bail!("{name} does not say what each column of {} holds", t.name);
+            }
             if !t.name.starts_with(ORGANIZE_PREFIX) {
                 bail!("{} is not named {ORGANIZE_PREFIX}…", t.name);
             }
@@ -146,6 +153,8 @@ pub struct Run<'a> {
     /// version and the rows.
     pub params: &'a str,
     pub raw: &'a RawStore,
+    /// The file `raw` is read from, which the store names beside the commit.
+    pub raw_db: &'a Path,
     pub blobs: Option<&'a BlobCas>,
     pub store: &'a IndexedMarkdownStore,
     pub limits: Limits,
@@ -168,6 +177,7 @@ impl Run<'_> {
         let lock = self.store.write_lock();
         check(self.source.functions())?;
         store::make_tables(lock.acquire().await?.conn(), self.source).await?;
+        self.store.describe(true, &store::meanings(self.source))?;
         // One transaction from each commit to the next: what a run that
         // stops had done since the last is undone whole, cursor and all.
         lock.begin_transaction().await?;
@@ -282,7 +292,7 @@ impl Run<'_> {
                 }
                 report.writing_ms += writing.elapsed().as_millis();
             }
-            earlier.extend(f.writes.map(|t| t.name));
+            earlier.extend(f.helper().map(|t| t.name));
         }
         Ok(true)
     }
@@ -395,6 +405,11 @@ impl Run<'_> {
         let (source, raw) = (self.source, self.raw);
         let to = raw.pin().commit().to_string();
         let stamp = self.stamp().await?;
+        let (step, file) = (step_of(self.raw_db), self.raw_db.file_name());
+        let raw_store = step.zip(file.and_then(|f| f.to_str()));
+        let raw_store = raw_store.map(|(step, file)| format!("{step}/{file}"));
+        let raw_store =
+            raw_store.with_context(|| format!("{} is in no step's tree", self.raw_db.display()))?;
         let mut guard = self.store.write_lock().acquire().await?;
         let conn = &mut **guard.conn();
         let cursor: Option<(String, String)> = sql!(
@@ -435,10 +450,11 @@ impl Run<'_> {
         report.moved = true;
         sql!(
             "etl.organize.write_cursor",
-            "INSERT OR REPLACE INTO organize_raw_cursor (id, raw_commit, raw_tree, stamp) \
-         VALUES (1, ?, ?, ?)"
+            "INSERT OR REPLACE INTO organize_raw_cursor \
+         (id, raw_store, raw_commit, raw_tree, stamp) VALUES (1, ?, ?, ?, ?)"
         )
         .query()
+        .bind(raw_store)
         .bind(&to)
         .bind(doltlite_raw::tree_of(raw.pool(), &to).await?)
         .bind(stamp)
@@ -473,7 +489,11 @@ impl Run<'_> {
                 Units::Values(t, column) => [t.name, column],
                 Units::One(unit) => ["", unit],
             });
-            (f.name, f.writes.map(|t| t.name), units.collect::<Vec<_>>())
+            (
+                f.name,
+                f.helper().map(|t| t.name),
+                units.collect::<Vec<_>>(),
+            )
         });
         Ok(serde_json::json!({
             "version": source.version(),

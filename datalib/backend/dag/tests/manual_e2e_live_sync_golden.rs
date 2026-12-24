@@ -158,9 +158,11 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   of rows whose values the provider's own fixtures pin; here the
 ///   count says the step read the files, and the rendered plots say
 ///   what it made of them.
-/// - `organize_reads`, `render_inputs`, `sections` and the agent transcripts'
-///   `records` repeat, row by row, what the documents' `.md` snapshots, the
+/// - `render_inputs`, `sections` and the agent transcripts' `records`
+///   repeat, row by row, what the documents' `.md` snapshots, the
 ///   `index_text` snapshots and `datalib_nodes` beside them already show.
+/// - `data_dictionary` says the same in every render store, and
+///   `a_store_says_what_every_table_and_column_holds` holds it complete.
 ///
 /// Notion's `tree` and `listed_pages` are the first kind, and the one
 /// pair here that is also a tripwire. A roots source walks down from its
@@ -204,7 +206,7 @@ const ROW_COUNT_ONLY_TABLES: &[(&str, &str)] = &[
     ("notion-api", "listed_pages"),
     ("claude_code", "records"),
     ("codex", "records"),
-    ("*", "organize_reads"),
+    ("*", "data_dictionary"),
     ("*", "render_inputs"),
     ("*", "sections"),
 ];
