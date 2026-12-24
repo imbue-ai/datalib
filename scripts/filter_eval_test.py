@@ -150,7 +150,7 @@ def library(root: Path) -> None:
         "place_uuid, is_document, touched_at_utc, author, author_handle, name, search_key, "
         "supplied_terms, people, is_place, h3, created_at_utc, size_bytes);"
         "CREATE TABLE node_filings (node_uuid, under_uuid);"
-        "CREATE TABLE contact_records (contact_json);"
+        "CREATE TABLE contact_records (contact_json, source_id, record_id);"
         "CREATE TABLE source_photos (document_uuid, photo_json);"
     )
     for uuid, kind, parent, doc, touched, handle, author, name, key in NODES:
@@ -254,6 +254,16 @@ class TheOracle(WithALibrary):
         self.assertEqual(self.kept("to:picard@e"), {"log-2"})
         self.assertEqual(self.kept("with:email:picard@e"), {"log-1", "log-2", "log-3"})
         self.assertEqual(self.kept('with:"Jean-Luc"'), {"log-1", "log-2", "log-3"})
+
+    def test_a_row_with_a_handle_alone_shows_the_name_on_its_sources_card(self):
+        self.facts.cards["discord:1702"] = [
+            ("mail", 1, "William Riker"),
+            ("slack", 9, "Number One"),
+            ("slack", 7, "Will"),
+        ]
+        self.assertEqual(self.facts.on_card("slack", "discord:1702"), "Will")
+        self.assertEqual(self.facts.on_card("notion", "discord:1702"), "William Riker")
+        self.assertIsNone(self.facts.on_card("slack", "discord:1701"))
 
     def test_a_number_is_found_on_a_card_that_leaves_out_its_country_code(self):
         self.assertEqual(

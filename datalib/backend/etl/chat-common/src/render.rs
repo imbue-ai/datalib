@@ -738,7 +738,7 @@ fn by_time(sent: impl IntoIterator<Item = Option<i64>>) -> Vec<OrderKey> {
 fn reactor(r: &crate::types::NormalizedReaction) -> Inline {
     match &r.reactor_handle {
         Some(h) => Inline::Chip {
-            shown: r.reactor_display.clone(),
+            shown: non_empty(&r.reactor_display),
             handle: h.as_str().to_string(),
         },
         None => blocks::text(r.reactor_display.clone()),
@@ -803,7 +803,10 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
         aside: item.is_aside,
         branch: item.branch.clone(),
         unread: item.unread,
-        author_named: matches!(item.author_kind, AuthorKind::Named | AuthorKind::Account),
+        author_named: matches!(
+            item.author_kind,
+            AuthorKind::Named | AuthorKind::ByHandle | AuthorKind::Account
+        ),
     };
     let class = msg_class(profile.provider, &classes);
     let at = record_stamp_from_unix_millis_at(
@@ -1405,7 +1408,7 @@ fn person_term(handle: Option<&datalib_handle::Handle>, shown: &str) -> Option<S
 fn participants(doc: &NormalizedDoc) -> BTreeSet<String> {
     let person = |handle: Option<&datalib_handle::Handle>, shown: &str, kind: AuthorKind| match kind
     {
-        AuthorKind::Named => person_term(handle, shown),
+        AuthorKind::Named | AuthorKind::ByHandle => person_term(handle, shown),
         // `me:self` is in every conversation the account wrote in, so it
         // tells none apart; a handle the source has for the account does.
         AuthorKind::Account | AuthorKind::Unknown | AuthorKind::NoAuthor => person_term(
@@ -1481,7 +1484,9 @@ fn reaction_row(
 fn row_author(shown: &str, kind: AuthorKind) -> Option<String> {
     match kind {
         AuthorKind::NoAuthor => None,
-        AuthorKind::Named | AuthorKind::Account | AuthorKind::Unknown => non_empty(shown),
+        AuthorKind::Named | AuthorKind::ByHandle | AuthorKind::Account | AuthorKind::Unknown => {
+            non_empty(shown)
+        }
     }
 }
 
@@ -1490,7 +1495,9 @@ fn row_author(shown: &str, kind: AuthorKind) -> Option<String> {
 fn no_author_label(shown: &str, kind: AuthorKind) -> Option<String> {
     match kind {
         AuthorKind::NoAuthor => non_empty(shown),
-        AuthorKind::Named | AuthorKind::Account | AuthorKind::Unknown => None,
+        AuthorKind::Named | AuthorKind::ByHandle | AuthorKind::Account | AuthorKind::Unknown => {
+            None
+        }
     }
 }
 

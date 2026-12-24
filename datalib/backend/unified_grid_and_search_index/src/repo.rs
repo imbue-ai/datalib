@@ -204,6 +204,13 @@ pub trait IndexRepo: Send + Sync {
         document_uuids: &[String],
     ) -> Result<std::collections::HashMap<String, DocumentStore>, RepoError>;
 
+    /// The names each of `sources` was indexed with, for one that has any:
+    /// what a passage of it has to be drawn with again.
+    async fn indexed_names(
+        &self,
+        sources: &std::collections::BTreeSet<&str>,
+    ) -> Result<std::collections::HashMap<String, datalib_search_index::Names>, RepoError>;
+
     /// Every row that is a whole document, with just what the embedding
     /// map shows of it. Empty for a root with no index yet.
     async fn document_rows(&self) -> Result<Vec<MapDocRow>, RepoError>;

@@ -6,7 +6,9 @@
 use std::sync::LazyLock;
 
 use datalib_etl_chat_common::marks::{Emphasis, Runs};
-use datalib_etl_render::blocks::{self, chip, joined, link, name, tagged, text, Block, Inline};
+use datalib_etl_render::blocks::{
+    self, by_handle, joined, link, name, tagged, text, Block, Inline,
+};
 use datalib_etl_render::html::code_span_parts;
 use datalib_handle::Handle;
 use regex::{Captures, Regex};
@@ -241,9 +243,11 @@ fn hold_constructs(typed: &str, names: Names<'_>, runs: &mut Runs) -> String {
                 let (url, after) = url_end(url);
                 return format!("{}{after}", runs.hold(blocks::url(url)));
             }
-            let run = if let Some(id) = get("user") {
-                user_mention(id, names)
-            } else if let Some(id) = get("role") {
+            if let Some(id) = get("user") {
+                let who = Handle::discord(id).map_or_else(|| name(id), |h| by_handle(&h));
+                return format!("@{}", runs.hold(who));
+            }
+            let run = if let Some(id) = get("role") {
                 name(format!("@{}", names.role(id).as_deref().unwrap_or(id)))
             } else if let Some(id) = get("channel") {
                 let named = names.channel(id).and_then(|c| c.name);
@@ -289,14 +293,6 @@ fn url_end(url: &str) -> (&str, &str) {
     url.split_at(end)
 }
 
-fn user_mention(id: &str, names: Names<'_>) -> Inline {
-    let shown = format!("@{}", names.user(id).as_deref().unwrap_or(id));
-    match Handle::discord(id) {
-        Some(handle) => chip(&shown, &handle),
-        None => name(shown),
-    }
-}
-
 static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<@!?(\d+)>").unwrap());
 
 /// The people `text` names, each once, in the order first named. Not the
@@ -314,14 +310,11 @@ pub fn mentioned(text: &str) -> Vec<Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::raw::{CHANNELS, ROLES, USERS};
+    use crate::raw::{CHANNELS, ROLES};
     use datalib_etl_organize::Known;
 
     fn convert(text: &str) -> String {
         let known = Known::holding([
-            USERS
-                .row("1702")
-                .set("payload", r#"{"global_name": "Will *Riker*"}"#.to_string()),
             CHANNELS
                 .row("71")
                 .set("payload", r#"{"name": "bridge"}"#.to_string()),
@@ -335,11 +328,11 @@ mod tests {
     }
 
     #[test]
-    fn mentions_read_as_names_and_a_person_is_a_chip() {
+    fn a_channel_and_a_role_read_as_names_and_a_person_is_their_handle() {
         assert_eq!(
             convert("<@1702> and <@!9> to <#71>, <@&81>"),
-            "[@Will \\*Riker\\*](datalib:handle/discord/1702 \"@Will *Riker* (discord:1702)\") and \
-             [@9](datalib:handle/discord/9 \"@9 (discord:9)\") to #bridge, @officers"
+            "@[1702](datalib:handle/discord/1702 \"1702\") and \
+             @[9](datalib:handle/discord/9 \"9\") to #bridge, @officers"
         );
         assert_eq!(convert("<#404> </warp:5> <:borg:6>"), "#404 /warp :borg:");
         let handles: Vec<String> = mentioned("<@1702> <@!1702> <@&81> <@9>")

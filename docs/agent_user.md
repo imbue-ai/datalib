@@ -44,7 +44,8 @@ steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 in a per-source store), `unified_grid_and_search_index` under the
 `unified_grid_and_search_index` group (the SQL index, which also puts
 every source it reads in the keyword search but those its
-`params.not_searched` lists), and, for a source searched by meaning,
+`params.not_searched` lists; `params.resolve_names` says whether a person's
+name finds a message that holds only their id), and, for a source searched by meaning,
 `<group>/embed`, which embeds that source's part of the search index;
 `unified_grid_and_search_index` keeps only the embeddings the index still
 names. A step's function is the directory it writes (each `embed` is the

@@ -3,8 +3,9 @@
 //! from anything, so it refuses a schema it cannot reach rather than
 //! rebuilding, and every write is a commit a person can undo.
 //!
-//! Its one writer is the `datalib_contacts` applet. Nothing in the core
-//! opens it; the core knows handles, never contacts.
+//! Its one writer is the `datalib_contacts` applet. The core knows handles,
+//! never contacts, but for one thing a library has to ask for: the index's
+//! step reads the names here with `params.resolve_names = "contact"`.
 //! `docs/dev/contacts.md` is the reference; what is still to build is
 //! `docs/dev/plans/contact_linking.md` and `contact_editing.md`.
 

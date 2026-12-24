@@ -62,7 +62,7 @@ pub fn where_within<C: Column>(q: &ParsedQuery<C>, within: &[Within<C>]) -> (Str
     for w in within {
         match (&w.value, w.by) {
             (Some(v), RowValue::Column(c)) => {
-                clauses.push(format!("{} = ?", c.as_str()));
+                clauses.push(format!("{} = ?", c.value_sql()));
                 params.push(v.clone());
             }
             (Some(v), RowValue::OfKind(k)) => {
@@ -158,7 +158,9 @@ mod tests {
             },
         ];
         let (sql, params) = where_within(&parse_query(""), &within);
-        assert_eq!(sql, " WHERE kind = ? AND author IS NULL");
+        // An author with no name on the row is read off their card.
+        let author = DatalibNodeColumn::Author.value_sql();
+        assert_eq!(sql, format!(" WHERE kind = ? AND {author} IS NULL"));
         assert_eq!(params, ["Chat"]);
 
         let (sql, params) = where_within(&parse_query("source:bridge"), &within[..1]);
@@ -195,8 +197,9 @@ mod tests {
                 &[DatalibNodeColumn::Kind, DatalibNodeColumn::Author].map(RowValue::Column)
             ),
             format!(
-                "SELECT CAST(kind AS TEXT), CAST(author AS TEXT), count(*), uuid, max(touched_at_utc) \
+                "SELECT CAST(kind AS TEXT), CAST({} AS TEXT), count(*), uuid, max(touched_at_utc) \
                  FROM datalib_nodes WHERE x = ? GROUP BY 1, 2 LIMIT {}",
+                DatalibNodeColumn::Author.value_sql(),
                 MAX_GROUPS + 1
             )
         );

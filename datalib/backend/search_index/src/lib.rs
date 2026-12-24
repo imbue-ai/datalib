@@ -13,6 +13,7 @@ mod file;
 pub mod half;
 pub mod holdings;
 mod images;
+mod names;
 pub mod owed;
 pub mod prompt;
 pub mod read;
@@ -25,6 +26,7 @@ pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk, OwedChunk};
 pub use holdings::{holdings, Holding};
 pub use images::{FiledImage, PictureKey, OWN_PICTURE};
+pub use names::{names_of, Names, DDL as NAMES_DDL};
 pub use owed::{owed, Owed};
 pub use read::{
     Held, HeldChunk, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Passage, Reader,
@@ -112,8 +114,10 @@ impl IndexKey {
     /// (`State: open`) come from its front matter or its name, and every
     /// section's context names its title and where it sits (`Bridge`), so a
     /// pull request closed, a document renamed, or one moved, is drawn
-    /// again though its pieces did not change.
+    /// again though its pieces did not change; and by the names it is
+    /// drawn with, where there are any.
     pub fn drawn_now_of(
+        names: &Names,
         text_hash_blake3: &str,
         front: Option<&str>,
         name: Option<&str>,
@@ -132,6 +136,9 @@ impl IndexKey {
                 hash.update(b"\x1f");
             }
             hash.update(place.kind.as_bytes());
+        }
+        if let Some(names) = names.hash() {
+            hash.update(names.as_bytes());
         }
         Self::drawn_now(hash.finalize().to_hex().to_string())
     }

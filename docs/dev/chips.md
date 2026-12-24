@@ -67,7 +67,10 @@ arguments) it asks `entries`, below.
 Two functions in `datalib_etl_render::message` write the links, so the
 escaping lives in one place: `chip_link(shown, &handle)` for a person,
 whose title is `Handle::describe`, and `entity_link(text, uri, title)`
-for a contact's page. `blocks::place` writes a place. `chipLinks.js` is
+for a contact's page. A record that names a person by handle alone stores
+`blocks::by_handle`, and the page is drawn with the name on their card in
+that source (`etl/render/src/card_names.rs`), or the handle's own value
+with no card. `blocks::place` writes a place. `chipLinks.js` is
 plain JavaScript and reads the same URIs itself (`handleFromUri`,
 `uriFromHandle`, `contactFromUri`, `contactPageFromUri`); it and the Rust
 are tested over the same cases.

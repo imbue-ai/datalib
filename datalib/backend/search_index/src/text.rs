@@ -21,6 +21,16 @@ use crate::IndexSection;
 /// fails when the drawing changes and this does not.
 pub const INDEX_TEXT_VERSION: u32 = 14;
 
+/// Where a piece's words are not what a person reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// The bytes that hold a mark and no word, such as a heading's `#`.
+    pub at: Range<usize>,
+    /// What a person reads there: for the `@` that stands for someone with
+    /// no name in the text, who it is.
+    pub reads: String,
+}
+
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,9 +42,8 @@ pub struct Piece {
     pub words: String,
     /// Where in `words` each heading of the top two levels starts.
     pub parts: Vec<usize>,
-    /// Where `words` holds a mark rather than a word, in order, such as a
-    /// heading's `#` (`datalib_etl_render::words::Words::marks`).
-    pub marks: Vec<Range<usize>>,
+    /// In order (`datalib_etl_render::words::Words::marks`).
+    pub marks: Vec<Mark>,
     /// `words` are the piece whole, header and all.
     pub framed: bool,
     pub author: Option<String>,
@@ -213,11 +222,14 @@ pub fn passage(pieces: &[Piece], drawn: &[IndexSection], chunk: &Chunk) -> Strin
         }
         let mut next = start;
         for mark in &piece.marks {
-            if mark.start >= end {
+            if mark.at.start >= end {
                 break;
             }
-            out.push_str(body.get(next..mark.start).unwrap_or_default());
-            next = next.max(mark.end);
+            out.push_str(body.get(next..mark.at.start).unwrap_or_default());
+            if mark.at.start >= start {
+                out.push_str(&mark.reads);
+            }
+            next = next.max(mark.at.end);
         }
         out.push_str(body.get(next..end).unwrap_or_default());
     }

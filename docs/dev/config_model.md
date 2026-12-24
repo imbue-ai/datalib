@@ -715,6 +715,24 @@ config says otherwise:
 - **Out of search**: its id in `unified_grid_and_search_index`'s
   `params.not_searched`. It stays in the grid, and its documents open
   and filter, but free text finds it only by the fields the grid holds.
+- **Found by a person's name**: `params.resolve_names` on
+  `unified_grid_and_search_index`. It matters only for a source whose
+  messages hold their people's ids and no names, which today is Discord.
+  - `"off"`, the default: the index holds what the message holds. Words
+    find what was said and `from:` finds who said it. Someone who changes
+    their name moves nothing in the index.
+  - `"source"`: each message is indexed and embedded under the names on
+    its people's cards in that source, so `riker warp` finds what Riker
+    said of the warp core.
+  - `"contact"`: the same, with the name of the contact you linked a
+    person to in the contacts app, and the card's for anyone you have
+    not. A contact you link or rename reaches the index the next time
+    the step runs, which it does when a source it reads changes.
+
+  With either of the last two, a name that changes makes the step file
+  every document of that source again, and each `embed` makes new vectors
+  for the chunks that hold the name. Changing the setting back does the
+  same once; nothing is downloaded or rendered again.
 - **Out of search by meaning only**: no `embed` step, or its `embed`
   turned off. Keyword search still works; embedding is the slow part of
   a sync.

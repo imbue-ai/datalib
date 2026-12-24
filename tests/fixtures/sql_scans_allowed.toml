@@ -116,6 +116,11 @@ why = "Suspect: no reader found in the tree. The calendar's occurrences are read
 
 [[index_unread]]
 store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
+index = "contact_records_by_key"
+why = "Read when a document or a search's quote is drawn (etl.render.store.read_names_on_cards), for the people its records name by handle alone; the sync draws neither."
+
+[[index_unread]]
+store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
 index = "source_photos_by_photo"
 why = "Suspect: the photos applet reads source_photos by photo_uuid in the grid index, not in a render store; nothing found reads it here."
 
@@ -164,6 +169,11 @@ why = "Each step's newest invocation, for the Manage screen: it walks `invocatio
 statement = "/* sql:search_index.store.delete_passes_of_dropped_sources */ DELETE FROM search_sources WHERE source_id NOT IN (SELECT value FROM json_each(?))"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `search_sources` holds one row per source."
+
+[[scan]]
+statement = "/* sql:search_index.store.delete_names_of_dropped_sources */ DELETE FROM indexed_names WHERE source_id NOT IN (SELECT value FROM json_each(?))"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per index pass: `indexed_names` is empty unless the config sets `resolve_names`, and then holds one row for each person with a card."
 
 [[scan]]
 statement = "/* sql:etl.render.grid.delete_retired_edge_kind_names */ DELETE FROM edge_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"

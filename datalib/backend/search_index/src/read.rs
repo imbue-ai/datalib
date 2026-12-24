@@ -424,6 +424,11 @@ impl Reader {
         Ok(rows.into_iter().map(keyed).collect())
     }
 
+    /// The names `source_id` was drawn with.
+    pub async fn names(&self, source_id: &str) -> Result<crate::Names> {
+        crate::names_of(&self.index, source_id).await
+    }
+
     /// Whether `source_id`'s last keyword pass finished: until it does,
     /// a document the index lacks may be one the pass has not reached.
     pub async fn pass_finished(&self, source_id: &str) -> Result<bool> {
