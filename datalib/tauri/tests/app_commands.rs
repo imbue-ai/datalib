@@ -12,6 +12,7 @@ const SETTINGS_CAPABILITY: &str = include_str!("../capabilities/settings.json");
 const CAPABILITIES: &[&str] = &[
     DEFAULT_CAPABILITY,
     include_str!("../capabilities/confirm-actions.json"),
+    include_str!("../capabilities/lockdown.json"),
     include_str!("../capabilities/open-external-urls.json"),
     include_str!("../capabilities/open-raw-stores.json"),
     include_str!("../capabilities/pick-local-paths.json"),
@@ -115,7 +116,10 @@ fn the_libraries_screen_may_call_what_it_calls() {
 fn only_the_settings_window_may_update_the_app() {
     let called = called_by(SETTINGS_WINDOW);
     for command in &called {
-        assert!(command.starts_with("updates_"), "{command}");
+        assert!(
+            command.starts_with("updates_") || command.starts_with("lockdown_"),
+            "{command}"
+        );
         assert!(grants(SETTINGS_CAPABILITY, command), "{command}");
     }
     for command in registered().iter().filter(|c| c.starts_with("updates_")) {

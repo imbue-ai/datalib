@@ -4,6 +4,9 @@
   open — at launch without a data root, and from the app's top bar
   ("Datalib ✊", or the library menu's "All libraries").
 
+  Under the list, on a mac, are lockdown's two switches (src/lockdown.rs),
+  here so that a library can be locked before it ever starts.
+
   It lists the libraries, each with what the server last wrote down
   about it (sources, size, last sync), and makes a new one from a name
   or a folder. A plain name is a library in ~/Datalib, the folder it
@@ -169,6 +172,40 @@
       .error {
         margin: 0;
         color: var(--error-fg);
+      }
+
+      /* Lockdown's two switches, set before a library starts. */
+      .lockdown {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 14px 16px;
+        background: var(--surface);
+        border: 1px solid var(--border-soft);
+        border-radius: 10px;
+      }
+      .lockdown h2 {
+        margin: 0;
+        font-size: 13px;
+      }
+      .lockdown label {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .lockdown label strong {
+        color: var(--fg);
+      }
+      .lockdown input {
+        margin: 3px 0 0;
+      }
+      .lockdown-more {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
       }
 
       /* The list. */
@@ -642,6 +679,25 @@
         </section>
         <div class="list" id="list" hidden></div>
         <div class="empty" id="empty" hidden>Your libraries will be listed here.</div>
+        <section class="lockdown" id="lockdown" aria-labelledby="lockdown-title" hidden>
+          <h2 id="lockdown-title">Lockdown, for all of Datalib</h2>
+          <label>
+            <input type="checkbox" id="lock-network" />
+            <span>
+              <strong>Network locked</strong><br />
+              A library reaches nothing but this Mac: no downloads, no sign-ins, no update
+              check.
+            </span>
+          </label>
+          <label>
+            <input type="checkbox" id="lock-writes" />
+            <span>
+              <strong>Writes in library</strong><br />
+              A library writes nothing outside its own folder.
+            </span>
+          </label>
+          <p class="lockdown-more">Settings (⌘,) says what each costs.</p>
+        </section>
         <!-- TODO(after 2026-12-09): remove with launcher::move_from_documents. -->
         <div class="moved" id="moved" hidden>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1147,6 +1203,31 @@
         await render();
       });
 
+      // Null off macOS, where there is no lockdown.
+      async function drawLockdown() {
+        const locks = await invoke("lockdown_state").catch(() => null);
+        $("lockdown").hidden = !locks;
+        if (!locks) return;
+        $("lock-network").checked = locks.network;
+        $("lock-writes").checked = locks.writes;
+      }
+      // Settings sets the same switches.
+      window.addEventListener("focus", () => drawLockdown());
+      for (const id of ["lock-network", "lock-writes"]) {
+        $(id).addEventListener("change", async () => {
+          try {
+            await invoke("lockdown_set", {
+              network: $("lock-network").checked,
+              writes: $("lock-writes").checked,
+            });
+          } catch (e) {
+            fail(e);
+          }
+          // A "Cancel" in the shell's dialog leaves the switches as they were.
+          await drawLockdown();
+        });
+      }
+
       let suggested = "";
       async function render() {
         const state = await invoke("launcher_state");
@@ -1192,6 +1273,7 @@
           $("moved-move").textContent = one ? "Move it" : "Move them";
         }
         showTrust(state.trust);
+        await drawLockdown();
         // The first time, the one thing to do is make a library.
         if (none && !state.trust) setPopover(true);
       }

@@ -223,9 +223,10 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
 
 **Settings…** (⌘,) in the Datalib menu opens a small window of its own
 (`launcher-dist/settings.html`), over the libraries screen or an open
-library. It is for the app, not for a library, and only in the Apple
-Silicon app, the one a release carries. It checks for an update, downloads
-it, and holds the "Check for updates when Datalib starts" box, off until
+library. It is for the app, not for a library, and only on a mac. It holds
+lockdown's switches ("Lockdown", below). In the Apple Silicon app, the one
+a release carries, it also checks for an update, downloads it, and holds
+the "Check for updates when Datalib starts" box, off until
 ticked and kept in `settings.json` in the app's config directory. With it
 ticked, the app checks once per launch and opens the window only when there
 is an update; a check that fails then goes to stderr alone.
@@ -248,6 +249,60 @@ is an update; a check that fails then goes to stderr alone.
 A build from source has `tauri.conf.json`'s checked-in version, so it does
 not know which release it is: it never checks at startup, and a check from
 the window offers whatever release is latest.
+
+## Lockdown
+
+On a mac, two switches hold every library the app opens: they are the
+app's, not a library's. Three places show them:
+
+1. Settings, which says what each one costs;
+2. the libraries screen, so a library can be locked before it ever starts;
+3. an open library's status bar.
+
+They are kept across launches in `lockdown.json` in the app's config
+directory:
+
+- **Network locked**: nothing in the library reaches anything but this
+  machine. Connections to localhost and over unix sockets still work;
+  every other connection and every name lookup is refused. The app does
+  not check for updates either.
+- **Writes in library**: nothing in the library writes outside its folder.
+  The temp folder and the file fingerprint cache move into it
+  (`system/tmp`, `system/fingerprint_cache`).
+
+The shell starts `datalib-http` under `/usr/bin/sandbox-exec` with a
+profile that has the rules of whichever switches are on
+(`src/lockdown.rs`). Every process the server starts inherits the profile:
+the runner, each step, each applet, and what they run. So the switches hold
+whatever the code does, ours or a dependency's.
+
+Changing a switch shows a native dialog, which a page cannot answer. With
+no library open it only saves the switches. In an open library it
+then restarts the library, and a sync that is running stops. A switch file that
+does not read opens the library with both switches on, and says so.
+
+What a switch costs:
+
+1. **Steps lose their own sandbox.** macOS refuses to start a sandbox
+   inside one, so the runner starts every step unheld
+   (`DATALIB_OUTER_SANDBOX`). With the write switch on, a step may write
+   anywhere in the library, `config.toml` included
+   ([`config_model.md`](../../docs/dev/config_model.md) §"What a step may
+   write, on a mac" says what it may not, otherwise).
+2. **Refusals are counted by the app, not by step.** The shell runs `log
+   stream` for the profile's tag. The status bar counts what it read since
+   the library opened, and its tooltip lists the latest 20. macOS drops
+   the reports of a few refusals after it has refused nothing for some
+   minutes, so the count can be low.
+3. **Under the write switch, nothing outside the library is written.**
+   The machine's cache of models and runtimes (`~/.cache/datalib`) is read
+   but not filled, so a model or runtime not yet fetched cannot be.
+   latchkey's folder is not written either, so a sign-in that has to
+   refresh its token fails.
+4. **Under the network switch, every download fails**, as it should.
+
+A TNG sync from scratch, under both switches, finished on macOS 26.7 with
+nothing refused.
 
 ## A protected library
 
