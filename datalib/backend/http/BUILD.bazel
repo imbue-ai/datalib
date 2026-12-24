@@ -38,6 +38,7 @@ rust_library(
         "src/connect.rs",
         "src/data.rs",
         "src/disk_free.rs",
+        "src/edited_files.rs",
         "src/frontend.rs",
         "src/embed.rs",
         "src/history.rs",

@@ -73,6 +73,11 @@ pub struct Outcome {
     /// What the step committed: on success, and on failure too.
     #[serde(default)]
     pub outputs: Vec<Output>,
+    /// The files under the data root, beside its inputs, that a run read or
+    /// would have read had they been there: the step is due again once one
+    /// changes, is made or goes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_files: Vec<String>,
     /// The `--prepare` answer when what the step wrote has to be made
     /// again by a run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

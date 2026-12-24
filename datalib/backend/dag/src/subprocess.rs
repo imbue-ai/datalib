@@ -63,6 +63,7 @@ impl Shrink {
 #[derive(Debug, Default)]
 struct WireOutcome {
     outputs: Vec<WireArtifactState>,
+    read_files: Vec<crate::ArtifactPath>,
     needs_rerun: bool,
     store_bytes: Option<crate::step::StoreBytes>,
     warnings: Vec<String>,
@@ -77,7 +78,23 @@ struct WireArtifactState {
 }
 
 impl WireOutcome {
-    fn read(outcome: datalib_step_protocol::Outcome) -> anyhow::Result<WireOutcome> {
+    fn read(outcome: datalib_step_protocol::Outcome, step: &str) -> anyhow::Result<WireOutcome> {
+        let of_its_own = |path: &str| {
+            path == step || path.strip_prefix(step).is_some_and(|p| p.starts_with('/'))
+        };
+        let read_files = outcome
+            .read_files
+            .iter()
+            .map(|path| {
+                let path = crate::ArtifactPath::parse(path)?;
+                anyhow::ensure!(
+                    !of_its_own(path.as_str()),
+                    "`read_files` names {:?}, which the step writes: it would never be up to date",
+                    path.as_str()
+                );
+                Ok(path)
+            })
+            .collect::<anyhow::Result<_>>()?;
         let outputs = outcome
             .outputs
             .into_iter()
@@ -91,6 +108,7 @@ impl WireOutcome {
             .collect::<anyhow::Result<_>>()?;
         Ok(WireOutcome {
             outputs,
+            read_files,
             needs_rerun: outcome.needs_rerun,
             store_bytes: outcome.store_bytes,
             warnings: outcome.warnings,
@@ -468,6 +486,7 @@ pub(crate) async fn run_subprocess(
             store_bytes: w.store_bytes,
             warnings: w.warnings.clone(),
             needs_files,
+            read_files: w.read_files.clone(),
             outputs: w.into_outputs(sink, &ctx.step_id),
             exit: Some(status.into()),
         })
@@ -654,7 +673,7 @@ fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
         Ok(Line::Event { event, .. }) => StdoutLine::Event(Event::from_step(step, event)),
         Ok(Line::Problem(p)) => StdoutLine::Problem(p),
         Ok(Line::Covered(c)) => StdoutLine::Covered(c),
-        Ok(Line::Outcome(o)) => match WireOutcome::read(o) {
+        Ok(Line::Outcome(o)) => match WireOutcome::read(o, step) {
             Ok(w) => StdoutLine::Outcome(w),
             Err(e) => StdoutLine::MalformedOutcome(e.to_string()),
         },
@@ -874,6 +893,7 @@ mod tests {
                     rows: None,
                 },
             ],
+            read_files: vec!["app/notes".into()],
             needs_rerun: true,
             store_bytes: Some(wire::StoreBytes {
                 before: 10,
@@ -1042,6 +1062,8 @@ mod tests {
         for line in [
             r#"{"event":"outcome","failure":"bored"}"#,
             r#"{"event":"outcome","outputs":[{"path":"a/../b","version":"v"}]}"#,
+            r#"{"event":"outcome","read_files":["../notes"]}"#,
+            r#"{"event":"outcome","read_files":["g/out/store"]}"#,
         ] {
             assert!(
                 matches!(

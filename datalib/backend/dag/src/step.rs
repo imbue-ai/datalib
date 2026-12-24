@@ -312,6 +312,10 @@ impl ArtifactState {
 pub struct StepOutcome {
     #[serde(default)]
     pub outputs: Vec<ArtifactState>,
+    /// The files beside its inputs that it says it read, none of them its
+    /// own (`step_protocol.md` § "Files you read that no step writes").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_files: Vec<ArtifactPath>,
     /// What it reports from `--prepare`: what it wrote is in a shape it
     /// cannot reach in place, so it has to run again (`step_protocol.md`
     /// § Prepare). Always false for a run.

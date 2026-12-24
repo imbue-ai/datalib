@@ -197,6 +197,7 @@ fn outcome() -> Outcome {
                 rows: None,
             },
         ],
+        read_files: vec!["app/notes".into()],
         needs_rerun: true,
         store_bytes: Some(StoreBytes {
             before: 6_600_000_000,

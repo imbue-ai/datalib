@@ -34,6 +34,7 @@ pub mod config_upgrade;
 pub mod connect;
 mod data;
 pub mod disk_free;
+mod edited_files;
 mod embed;
 pub mod frontend;
 pub mod history;

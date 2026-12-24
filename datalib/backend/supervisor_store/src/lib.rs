@@ -10,6 +10,7 @@
 pub mod announce;
 pub mod lock;
 pub mod pass;
+pub mod read_files;
 mod reason;
 pub mod record;
 pub mod run_state;

@@ -483,6 +483,27 @@ since its own bookkeeping commits on every run.
 Reporting on any path but your own tree is a contract violation and
 fails the step. Exit `0` means success; the outcome line only informs.
 
+### Files you read that no step writes
+
+An `input` names a step. When you also read a file that something else
+writes, such as a store an app keeps, name it in the outcome by its path
+under the data root, whether or not it is there yet:
+
+```json
+{"event":"outcome","read_files":["datalib_curated/datalib_contacts/contacts.doltlite_db"],"outputs":[...]}
+```
+
+After a success the runner notes each file's size and the time it was
+written, and you are due again once either changes, the file is made or it
+goes. A write while you ran counts as a change, since you may have read the
+file before it. The list replaces the one from your last success, so name
+the files on every run. A file of your own tree is refused: you would never
+be up to date.
+
+Due is not started: a sync that reaches you runs you. For a store under
+`datalib_curated/`, the app's server also asks for that run itself when
+the store publishes a commit.
+
 ### Failure classification
 
 On a non-zero exit, an outcome line can tell the scheduler what kind of
