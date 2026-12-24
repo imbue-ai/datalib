@@ -2,6 +2,7 @@
 //! occurrence, each calendar, and the account's card.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use anyhow::Context as _;
 use async_trait::async_trait;
@@ -125,7 +126,7 @@ impl Source for Calendars {
 }
 
 /// Raw rows already read into events, by raw row.
-type Parsed = HashMap<String, Vec<(String, Event)>>;
+type Parsed = HashMap<String, Arc<Vec<Event>>>;
 
 fn on(row: &Row) -> anyhow::Result<&str> {
     row.get("calendar_id").context("the row is on no calendar")
@@ -153,6 +154,19 @@ fn owner(account: Option<&Row>) -> Option<Account> {
     Some(Account { handle, name: None })
 }
 
+/// The events of an iCalendar object: a series and each changed occurrence
+/// of it, or one event.
+fn ics_events(row: &Row, zone: Option<&str>, read: &Reader) -> anyhow::Result<Arc<Vec<Event>>> {
+    let Some(says) = read.json(row, "payload") else {
+        return Ok(Arc::default());
+    };
+    let uid = row.get("uid").unwrap_or_default();
+    let vevents = says["ics"].as_str();
+    let vevents = ics::vevents(vevents.context("the payload holds no `ics` text")?);
+    let events = vevents.iter().filter_map(|v| ics::event(uid, v, zone));
+    Ok(Arc::new(events.collect()))
+}
+
 impl Calendars {
     fn id_of(&self, event: &Event) -> Identity {
         match event.series {
@@ -161,32 +175,31 @@ impl Calendars {
         }
     }
 
-    /// Each event the raw row `id` of `table` holds, and the calendar it is
-    /// on.
+    /// The events the raw row `id` of `table` holds, and the calendar they
+    /// are on. An iCalendar object is parsed once for a batch, since each
+    /// occurrence it holds is a unit that asks.
     async fn events(
         &self,
         table: &'static Table,
         id: &str,
         read: &Reader,
-    ) -> anyhow::Result<Vec<(String, Event)>> {
+    ) -> anyhow::Result<(String, Arc<Vec<Event>>)> {
         let Some(row) = read.get(table, id).await? else {
-            return Ok(Vec::new());
-        };
-        let Some(says) = read.json(&row, "payload") else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
         let calendar = on(&row)?.to_string();
+        if table.name == "ics_objects" {
+            let zone = self.calendar_of(&calendar, read).await?.time_zone;
+            let events = read.once(&row, || ics_events(&row, zone.as_deref(), read));
+            return match &*events {
+                Ok(events) => Ok((calendar, events.clone())),
+                Err(why) => anyhow::bail!("{why:#}"),
+            };
+        }
+        let Some(says) = read.json(&row, "payload") else {
+            return Ok(Default::default());
+        };
         let events: Vec<Event> = match table.name {
-            "ics_objects" => {
-                let zone = self.calendar_of(&calendar, read).await?.time_zone;
-                let uid = row.get("uid").unwrap_or_default();
-                let vevents = says["ics"].as_str();
-                let vevents = ics::vevents(vevents.context("the payload holds no `ics` text")?);
-                let events = vevents.iter();
-                events
-                    .filter_map(|v| ics::event(uid, v, zone.as_deref()))
-                    .collect()
-            }
             "google_events" => google::event(&says).into_iter().collect(),
             "calendly_events" => {
                 let zone = self.calendar_of(&calendar, read).await?.time_zone;
@@ -201,24 +214,23 @@ impl Calendars {
             }
             other => anyhow::bail!("{other} holds no events"),
         };
-        let events = events.into_iter().map(|e| (calendar.clone(), e));
-        Ok(events.collect())
+        Ok((calendar, Arc::new(events)))
     }
 
     async fn read(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
         let mut rows = Vec::new();
         for table in RAW {
-            let events = self.events(table, unit, read).await?;
-            rows.extend(events.into_iter().enumerate().map(|(n, (calendar, e))| {
+            let (calendar, events) = self.events(table, unit, read).await?;
+            rows.extend(events.iter().enumerate().map(|(n, e)| {
                 let gone = e.is_cancelled() && e.series.is_some();
                 let series = e.series.as_deref();
                 let series = series.map(|s| ids::event(&self.source_id, s).uuid);
                 EVENTS
                     .row(format!("{unit} {n:04}"))
                     .set("raw", table.name.to_string())
-                    .set("event", (!gone).then(|| self.id_of(&e).uuid))
+                    .set("event", (!gone).then(|| self.id_of(e).uuid))
                     .set("series", series)
-                    .set("calendar_id", calendar)
+                    .set("calendar_id", calendar.clone())
             }));
         }
         Ok(Output::rows(rows))
@@ -237,10 +249,10 @@ impl Calendars {
         let table = RAW.into_iter().find(|t| Some(t.name) == row.get("raw"));
         let table = table.context("it names no raw table")?;
         if !parsed.contains_key(id) {
-            parsed.insert(id.to_string(), self.events(table, id, read).await?);
+            parsed.insert(id.to_string(), self.events(table, id, read).await?.1);
         }
         let event = parsed[id].get(n.parse::<usize>()?);
-        let (_, event) = event.with_context(|| format!("raw row {id} holds no event {n}"))?;
+        let event = event.with_context(|| format!("raw row {id} holds no event {n}"))?;
         Ok(event.clone())
     }
 

@@ -2,6 +2,8 @@
 //! row is read with are the columns a change is looked for in, so a
 //! function cannot be handed a field whose changes nobody follows.
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
     Text,
@@ -72,7 +74,8 @@ impl Table {
 pub struct Row {
     pub(crate) table: &'static Table,
     pub(crate) key: String,
-    pub(crate) values: Vec<Option<String>>,
+    /// Shared by every unit that reads the row.
+    pub(crate) values: Vec<Option<Arc<str>>>,
 }
 
 impl Row {
@@ -95,7 +98,7 @@ impl Row {
 
     pub fn set(mut self, column: &str, value: impl Into<Option<String>>) -> Self {
         let at = self.at(column);
-        self.values[at] = value.into();
+        self.values[at] = value.into().map(Arc::from);
         self
     }
 
@@ -109,6 +112,6 @@ impl Row {
     }
 
     pub(crate) fn bytes(&self) -> usize {
-        self.key.len() + self.values.iter().flatten().map(String::len).sum::<usize>()
+        self.key.len() + self.values.iter().flatten().map(|v| v.len()).sum::<usize>()
     }
 }
