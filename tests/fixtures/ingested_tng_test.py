@@ -1089,7 +1089,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """Each node of a source that is a list of `organize` functions that
         cannot be taken back to the row it is of by what its store says
         alone: which table and column name its unit, and which raw store and
-        commit that table is in. As `source|function|uuid`."""
+        commit that table is in. As `source|function|uuid`, the function
+        empty where no unit owns the node, which is so only of a problem."""
         out: list[str] = []
         followed: set[str] = set()
         for store in sorted(
@@ -1103,6 +1104,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
             (raw, commit) = self._scalar(
                 store, "SELECT raw_store, raw_commit FROM organize_raw_cursor;"
             ).split("|")
+            out += [
+                f"{source}||{uuid}"
+                for uuid in self._query(
+                    store,
+                    "SELECT uuid FROM datalib_nodes EXCEPT SELECT uuid FROM organize_nodes "
+                    "EXCEPT SELECT uuid FROM problem_nodes;",
+                )
+            ]
             named: dict[str, set[str]] = {}
             for line in self._query(
                 store, "SELECT fn, tbl, col FROM organize_functions WHERE tbl <> '';"

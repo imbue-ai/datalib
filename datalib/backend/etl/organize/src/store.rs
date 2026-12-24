@@ -102,7 +102,8 @@ const SAYS: &[Says] = &[
                 "*",
                 "What each node was made from. To go back to its raw row, look its `fn` up in \
                  `organize_functions`. What else went into it is in `organize_reads`, under the \
-                 same `fn` and `unit`.",
+                 same `fn` and `unit`. A node that is a problem is not here: `problem_nodes` says \
+                 what it is about, and `organize_problems` which unit found it, if one did.",
             ),
             ("uuid", "The node, a `datalib_nodes.uuid`."),
             ("fn", "The function that made it."),
