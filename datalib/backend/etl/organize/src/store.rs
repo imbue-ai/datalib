@@ -183,6 +183,19 @@ pub(crate) fn written(source: &dyn Source) -> Vec<&'static Table> {
     functions.filter_map(Function::helper).collect()
 }
 
+/// How every table this crate keeps in `source`'s store is declared.
+fn declared(source: &dyn Source) -> Vec<String> {
+    let bookkeeping = BOOKKEEPING.iter().map(|s| s.to_string());
+    let helpers = written(source).into_iter().flat_map(ddl_of);
+    bookkeeping.chain(helpers).collect()
+}
+
+/// A hash of how `source`'s store is declared. One made to any other holds
+/// nothing this build reads, and all of it is built again.
+pub fn shape_hash(source: &dyn Source) -> String {
+    datalib_store_meta::schema_hash(declared(source).iter().map(String::as_str))
+}
+
 fn ddl_of(table: &Table) -> Vec<String> {
     let columns: String = table
         .columns
@@ -218,12 +231,7 @@ fn index_by(table: &Table, column: &str) -> String {
 /// worked out again, so any other set of them is dropped whole, and the
 /// next run, finding no cursor, owes everything.
 pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source) -> Result<()> {
-    let tables = written(source).into_iter().flat_map(ddl_of);
-    let wanted: Vec<String> = BOOKKEEPING
-        .iter()
-        .map(|s| s.to_string())
-        .chain(tables)
-        .collect();
+    let wanted = declared(source);
     let wanted_text = wanted.join("\n");
     // Audited: one constant statement, and the DDL is built from `Table`
     // constants, quoted.

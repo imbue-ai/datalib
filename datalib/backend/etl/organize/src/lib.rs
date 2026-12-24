@@ -12,6 +12,7 @@ mod table;
 
 pub use reader::{Known, Reader};
 pub use run::{Batch, Limits, Observer, Report, Run};
+pub use store::shape_hash;
 pub use table::{json, text, Column, Row, Table};
 
 use async_trait::async_trait;

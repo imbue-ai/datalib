@@ -63,7 +63,7 @@ them:
 | `organize_owed` | units still to be built |
 | `organize_problems` | what each unit found wrong with a raw row, and the error of one that would not build |
 | `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, its functions, and each raw table's shape |
-| `organize_shape` | how all of these were declared: a build that declares them otherwise makes them again |
+| `organize_shape` | how all of these were declared. A build that declares them otherwise makes them again: a hash of it is among the source's params (`shape_hash`), so the step's `--prepare` asks for a run |
 
 What each table and column holds is also in the store, in
 `data_dictionary`, so that someone with the file alone can read it. This

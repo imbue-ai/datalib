@@ -7,7 +7,7 @@ use datalib_etl::blob_cas::{self, BlobCas};
 use datalib_etl::checkpointer::Checkpointer;
 use datalib_etl::doltlite_raw::{self, Reader as RawStore};
 use datalib_etl::progress::Progress;
-use datalib_etl_organize::{Batch, Limits, Observer, Report, Run, Source};
+use datalib_etl_organize::{shape_hash, Batch, Limits, Observer, Report, Run, Source};
 use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
 use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
@@ -21,11 +21,16 @@ use crate::render::{
 /// store another version made is known without the raw one.
 pub(crate) const VERSION_PARAM: &str = "_organize_version";
 
+/// The key a hash of its `organize_` tables sits under, for the same
+/// reason: they are made again, and filled again, by the next run.
+pub(crate) const TABLES_PARAM: &str = "_organize_tables";
+
 /// What every node of the source depends on besides its rows.
 pub fn declared_params(source: &dyn Source) -> Value {
     let own = [
         ("organize".to_string(), Value::from(source.params())),
         (VERSION_PARAM.to_string(), Value::from(source.version())),
+        (TABLES_PARAM.to_string(), Value::from(shape_hash(source))),
     ];
     with_the_builds(own.into_iter()).into()
 }
@@ -281,4 +286,75 @@ pub(crate) fn made_at(
     });
     store.close();
     ran
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::planned_source::Renders;
+    use datalib_etl_organize::{text, Function, Output, Reader, Table, Units};
+
+    static RAW: Table = Table {
+        name: "logs",
+        key: "id",
+        columns: &[],
+    };
+    static NARROW: Table = Table {
+        name: "organize_logs",
+        key: "id",
+        columns: &[text("ship")],
+    };
+    static WIDE: Table = Table {
+        name: "organize_logs",
+        key: "id",
+        columns: &[text("ship"), text("stardate")],
+    };
+
+    struct Logs(&'static [Function]);
+
+    #[async_trait::async_trait]
+    impl Source for Logs {
+        fn id(&self) -> &str {
+            "logs"
+        }
+        fn version(&self) -> u32 {
+            1
+        }
+        fn raw(&self) -> Vec<&'static Table> {
+            vec![&RAW]
+        }
+        fn functions(&self) -> &'static [Function] {
+            self.0
+        }
+        async fn build(&self, _: &str, _: &str, _: &Reader) -> Result<Output> {
+            Ok(Output::default())
+        }
+    }
+
+    /// Nothing else says so: the tables are the engine's own, not the
+    /// store's ladder's, and a source whose raw rows never change again
+    /// would keep the old ones for good.
+    #[test]
+    fn a_store_whose_organize_tables_another_build_declared_owes_a_run() {
+        static OLD: &[Function] = &[Function::new("log", Units::Rows(&RAW)).writes(&NARROW, &[])];
+        static NEW: &[Function] = &[Function::new("log", Units::Rows(&RAW)).writes(&WIDE, &[])];
+        let root = tempfile::tempdir().unwrap();
+        let store = IndexedMarkdownStore::open(root.path(), Provider::Test).unwrap();
+        store
+            .write_cursor(&RenderCursorRow {
+                source_id: "logs".into(),
+                raw_commit: "c1".into(),
+                params: declared_params(&Logs(OLD)).to_string(),
+                rendered_at_utc: "2371-01-01T00:00:00.000000Z".into(),
+                tz_offset: None,
+            })
+            .unwrap();
+        store.commit("test").unwrap();
+        store.close();
+        for (functions, owed) in [(OLD, false), (NEW, true)] {
+            let renders = Renders::Organize(Box::new(Logs(functions)));
+            let owes = crate::render::another_version_rendered(root.path(), &renders).unwrap();
+            assert_eq!(owes, owed);
+        }
+    }
 }
