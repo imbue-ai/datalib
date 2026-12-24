@@ -108,7 +108,8 @@ transactions, so it deletes the source's `search_sources` row before it
 writes anything of the source and writes it again once every document is
 in (`keyword_pass` in `datalib_step/lib/src/search_index.rs`): a pass that
 stops halfway leaves no row, and the next one compares each of the
-source's documents with what the index holds.
+source's documents with what the index holds. So does a pass whose
+people's names moved since the last (`indexed_names`, below).
 
 **A new text version empties the keyword tables once.** Every document's
 key and frame hold `INDEX_TEXT_VERSION`, so a build that raises it owes
@@ -126,6 +127,22 @@ the chunks of documents a finished pass left out, and a later sweep
 their vectors. Nothing is emptied while a searched source's render store
 is in a shape this build cannot read, since no pass would put that
 source back.
+
+**Someone a message names by handle alone** (Discord's people) is in
+neither its text nor its envelope: a mention is a bare `@`. So a person's
+new name moves no text and no vector. Where the text is read, in a
+search's quote, the name on their card is put back (`text::Mark`). A library can ask for the
+names in the text (`params.resolve_names`,
+[`config_model.md`](/docs/dev/config_model.md#the-fan-ins-read-exactly-their-inputs)).
+The step then works out what to call each person who has a card in the
+source and writes that to `indexed_names`, one row for each source and
+handle. What draws the text again later, an `embed` or a quote, reads the
+names from there and never from a card or a contact, which may have moved
+since. Any document may name anyone, so a pass that finds a name differs
+from its row compares every document of the source; a chunk whose text
+comes out the same keeps its vector. `indexed_names` is a part of the grid
+index's file of its own (`grid_index::Part::Names`), so a file from before
+it keeps its keyword tables.
 
 **Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
 index's integer row id. A row removed and written again (a source reset,
@@ -169,8 +186,9 @@ it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
 `node_renders.text_hash_blake3` (each piece's text and the node it is
-the body of) hashed with its front matter, its row's name and the names
-of the places the document sits in (`IndexKey::drawn_now_of`), since its
+the body of) hashed with its front matter, its row's name, the names
+of the places the document sits in and the names its people are drawn
+under, if any (`IndexKey::drawn_now_of`), since its
 title and facts come from the first two and its text's `In:` line and
 its context (§"Words") from the last: a pull request closed, a document
 renamed, or one whose folder is renamed, is drawn again though its

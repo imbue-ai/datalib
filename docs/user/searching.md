@@ -167,7 +167,12 @@ spelling, and `id:warp-core#1701` only the pull request itself.
 What the words and the meaning search over is each item drawn plainly:
 who wrote it (with their address, where it is an email or a phone
 number), to whom, when, its labels, then what it says, with links as
-their text. A page that is not a conversation (a file, a calendar's
+their text. A Discord message holds only its people's ids, so its words do
+not find who wrote it or who it mentions: `from:riker` and `mention:riker`
+do, and so do the words once `params.resolve_names` is set on the
+`unified_grid_and_search_index` step
+([`config_model.md`](../dev/config_model.md#the-fan-ins-read-exactly-their-inputs)).
+A page that is not a conversation (a file, a calendar's
 event, a contact's card) opens with a line naming its source, then a
 line for where it sits and one for each place it is filed under
 (`In: Bridge › Senior Staff (Contact Group)`), so the name of a folder,

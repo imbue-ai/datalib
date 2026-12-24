@@ -567,3 +567,23 @@ async fn only_an_index_this_version_drew_none_of_is_drawn_otherwise() {
         .unwrap();
     assert!(!index.every_document_drawn_otherwise().await.unwrap());
 }
+
+/// A source's names replace the ones it had, and go with the source.
+#[tokio::test]
+async fn a_source_has_the_names_it_was_last_given() {
+    let (_dir, index) = open().await;
+    let named = |name: &str| -> crate::Names {
+        [("discord:1702".to_string(), name.to_string())]
+            .into_iter()
+            .collect()
+    };
+    for (source, name) in [("comms", "Will Riker"), ("bridge", "Number One")] {
+        index.set_names(source, &named(name)).await.unwrap();
+    }
+    assert_eq!(index.names("comms").await.unwrap(), named("Will Riker"));
+    index.set_names("comms", &named("Bill")).await.unwrap();
+    assert_eq!(index.names("comms").await.unwrap(), named("Bill"));
+    index.keep_sources(&["comms".to_string()]).await.unwrap();
+    assert!(index.names("bridge").await.unwrap().is_empty());
+    assert_eq!(index.names("comms").await.unwrap(), named("Bill"));
+}

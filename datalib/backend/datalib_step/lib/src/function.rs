@@ -68,7 +68,12 @@ impl Function {
                  each searched source's documents in the search index's keyword (BM25) \
                  tables beside them. Goes under the `unified_grid_and_search_index` group, \
                  and reads every source's render. `params.not_searched` lists the sources \
-                 kept out of search."
+                 kept out of search. `params.resolve_names` is the name a message is indexed \
+                 under where it has only its people's ids (Discord): `source`, what the \
+                 source calls them; `contact`, what the contact you linked them to is \
+                 called, else as `source`; `off`, the default, none: words find what was \
+                 said, `from:` finds who said it, and a name that changes moves nothing in \
+                 the index."
             }
             Function::Embed => {
                 "Cut a source's documents into chunks and embed the ones the search index \

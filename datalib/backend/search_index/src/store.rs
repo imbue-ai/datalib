@@ -103,13 +103,14 @@ pub const PUT_BYTES: usize = 1 << 20;
 const REMOVE_BATCH: usize = 500;
 
 pub struct Index {
-    pool: SqlitePool,
+    pub(crate) pool: SqlitePool,
 }
 
 impl Index {
     /// Opens the index in the grid index's file at `path`.
     pub async fn open(path: &Path) -> Result<Index> {
-        let pool = crate::file::open(path, &DDL, WAIT_FOR_THE_GRID)
+        let ddl: Vec<&str> = DDL.into_iter().chain([crate::NAMES_DDL]).collect();
+        let pool = crate::file::open(path, &ddl, WAIT_FOR_THE_GRID)
             .await
             .with_context(|| format!("open the search index in {}", path.display()))?;
         // A random start: a reader compares the generation with the one it
@@ -288,6 +289,15 @@ impl Index {
         .execute(&self.pool)
         .await
         .context("delete the search_sources rows of sources no longer searched")?;
+        sql!(
+            "search_index.store.delete_names_of_dropped_sources",
+            "DELETE FROM indexed_names WHERE source_id NOT IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(serde_json::to_string(sources)?)
+        .execute(&self.pool)
+        .await
+        .context("delete the names of sources no longer searched")?;
         Ok(gone.len())
     }
 

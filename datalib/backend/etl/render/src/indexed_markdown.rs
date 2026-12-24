@@ -33,11 +33,13 @@ use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDE
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::blocks;
+use crate::card_names::{self, Unnamed};
 use crate::grid_index::WriteLock;
 use crate::order_key::OrderKey;
 use crate::problem::{self, ProblemRows, Severity};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_search_index::text::{self, Piece};
+use datalib_search_index::Names;
 use datalib_search_index::{ChangedNodes, IndexSection};
 use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id, Sql};
@@ -241,13 +243,16 @@ struct DocumentToIndex {
 }
 
 /// What the search index files a document under: its render's hash, its
-/// front matter, its name, where it sits and the drawing's version, so a
-/// change to any of them is a change to the document.
+/// front matter, its name, where it sits, the names it is drawn with and
+/// the drawing's version, so a change to any of them is a change to the
+/// document.
 fn index_key(
+    names: &Names,
     row: &StoredDocument,
-    places: &[datalib_search_index::text::Place],
+    places: &[text::Place],
 ) -> datalib_search_index::IndexKey {
     datalib_search_index::IndexKey::drawn_now_of(
+        names,
         &row.text_hash_blake3,
         row.front.as_deref(),
         row.name.as_deref(),
@@ -440,7 +445,7 @@ async fn draw_page(
         return crate::layout::draw(page, heading, &HashMap::new(), &HashMap::new());
     };
     // The column list is a constant; every value is bound.
-    let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
+    let mut sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
         sql_id!("etl.render.store.read_sections_in_range"),
         format!(
             "SELECT {} FROM sections \
@@ -470,7 +475,7 @@ async fn draw_page(
                 .chain(reactions.into_iter().map(|r| r.uuid))
         })
         .collect();
-    let rows: Vec<crate::item::RowFacts> = sql!(
+    let mut rows: Vec<crate::item::RowFacts> = sql!(
         "etl.render.store.read_item_rows",
         "SELECT uuid, author, author_handle, created_at, item_count FROM datalib_nodes \
          WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -480,6 +485,15 @@ async fn draw_page(
     .fetch_all(pool)
     .await
     .context("read the rows of a document's items")?;
+    let people = rows
+        .iter_mut()
+        .map(|r| (&mut r.author, r.author_handle.as_deref()));
+    let said = sections
+        .iter_mut()
+        .map(|s| (s.text_form.as_str(), &mut s.text));
+    let unnamed = Unnamed::among(people, said)?;
+    let names = card_names::on_cards(pool, unnamed.handles()).await?;
+    unnamed.name(&names)?;
     let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
     let sections = sections
         .into_iter()
@@ -839,6 +853,7 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             // Every render pass asks it once per download problem.
             "CREATE INDEX IF NOT EXISTS nodes_by_upstream_key \
              ON datalib_nodes (upstream_entity_kind, upstream_id)",
+            card_names::CARDS_BY_KEY_INDEX,
             // A node is written with its own piece, and no other's.
             "CREATE INDEX IF NOT EXISTS sections_by_node ON sections (document_uuid, uuid)",
         ])
@@ -949,6 +964,9 @@ pub struct IndexedMarkdownStore {
     /// Whose problems the owner files; `None` for a reader, which files
     /// none.
     finder: Option<Finder>,
+    /// What it calls whoever a record names by handle alone in what the
+    /// search index reads ([`Self::drawn_with`]).
+    index_names: Names,
 }
 
 /// Those of `uuids` the store holds, by uuid.
@@ -1074,6 +1092,7 @@ impl IndexedMarkdownStore {
             path,
             now: datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs(),
             pin: None,
+            index_names: Names::default(),
             finder: Some(Finder {
                 step_id,
                 provider,
@@ -1240,6 +1259,7 @@ impl IndexedMarkdownStore {
             path,
             now: String::new(),
             pin: Some(reader.pin().clone()),
+            index_names: Names::default(),
             finder: None,
         }))
     }
@@ -1247,6 +1267,23 @@ impl IndexedMarkdownStore {
     /// The commit this reader reads at. `None` on the owner's handle.
     pub fn pin(&self) -> Option<&datalib_etl::pin::Pin> {
         self.pin.as_ref()
+    }
+
+    /// Draws its documents for the search index with `names`.
+    pub fn drawn_with(self, names: Names) -> Self {
+        Self {
+            index_names: names,
+            ..self
+        }
+    }
+
+    pub fn index_names(&self) -> &Names {
+        &self.index_names
+    }
+
+    /// Everyone the source has a card for under a handle, by the name on it.
+    pub fn names_on_cards(&self) -> Result<Names> {
+        blocking(card_names::all(&self.pool))
     }
 
     /// Use the run-pinned "now" (`--now` / `$DATALIB_DAG_NOW`) for the
@@ -1738,7 +1775,7 @@ impl IndexedMarkdownStore {
             .into_iter()
             .map(|row| {
                 let at = places.remove(&row.document_uuid).unwrap_or_default();
-                let key = index_key(&row, &at);
+                let key = index_key(&self.index_names, &row, &at);
                 (row.document_uuid, key)
             })
             .collect())
@@ -1917,7 +1954,22 @@ impl IndexedMarkdownStore {
             let says = blocks::read(&form, &text, Some(&uuid))?;
             Ok((uuid, blocks::words(&says).text))
         };
-        rows.into_iter().map(words).collect()
+        let said: Vec<(String, String)> = rows.into_iter().map(words).collect::<Result<_>>()?;
+        let mut handles = BTreeSet::new();
+        for (_, text) in &said {
+            let mut rest = text.as_str();
+            while let Some((at, handle)) = datalib_handle::next_in_text(rest) {
+                handles.insert(handle.as_str().to_string());
+                rest = &rest[at.end..];
+            }
+        }
+        let names = blocking(card_names::on_cards(&self.pool, &handles))?;
+        let named =
+            |text: &str| datalib_handle::name_in_text(text, |h| card_names::call(&names, h));
+        Ok(said
+            .into_iter()
+            .map(|(uuid, text)| (uuid, named(&text)))
+            .collect())
     }
 
     /// What each document's passage says, by document: the plain words of
@@ -1943,14 +1995,12 @@ impl IndexedMarkdownStore {
             };
             let mut facts = index_facts(&document.row, &document.provider);
             facts.places = places.remove(document_uuid).unwrap_or_default();
-            if index_key(&document.row, &facts.places) != passage.key {
+            if index_key(&self.index_names, &document.row, &facts.places) != passage.key {
                 continue;
             }
-            let pieces = self
-                .sections_to(document_uuid, passage)?
-                .into_iter()
-                .map(KeptSection::piece)
-                .collect::<Result<Vec<_>>>()?;
+            let sections = self.sections_to(document_uuid, passage)?;
+            let mut pieces = self.pieces(sections)?;
+            self.name_marks(&mut pieces)?;
             let drawn = datalib_search_index::text::draw(&pieces, &facts);
             let says = datalib_search_index::text::passage(&pieces, &drawn, &passage.chunk);
             out.insert(document_uuid.clone(), says);
@@ -2047,16 +2097,56 @@ impl IndexedMarkdownStore {
         source_id: &str,
         document_uuids: &[String],
     ) -> Result<Vec<datalib_search_index::IndexDoc>> {
-        let mut kept: HashMap<String, Vec<Piece>> = HashMap::new();
-        for k in self.kept_sections(document_uuids)? {
-            let document = k.document_uuid.clone();
-            kept.entry(document).or_default().push(k.piece()?);
-        }
+        let mut kept = self.pieces_by_document(self.kept_sections(document_uuids)?)?;
         self.documents_drawn(source_id, document_uuids, |document, facts| {
             let pieces = kept.remove(document).unwrap_or_default();
             let sections = text::draw(&pieces, facts);
             Ok((text::head(&pieces, facts), sections))
         })
+    }
+
+    fn pieces(&self, mut kept: Vec<KeptSection>) -> Result<Vec<Piece>> {
+        if !self.index_names.is_empty() {
+            let (people, said): (Vec<_>, Vec<_>) = kept
+                .iter_mut()
+                .map(|k| {
+                    (
+                        (&mut k.author, k.author_handle.as_deref()),
+                        (k.text_form.as_str(), &mut k.text),
+                    )
+                })
+                .unzip();
+            Unnamed::among(people, said)?.name(&self.index_names)?;
+        }
+        kept.into_iter().map(KeptSection::piece).collect()
+    }
+
+    fn pieces_by_document(&self, kept: Vec<KeptSection>) -> Result<HashMap<String, Vec<Piece>>> {
+        let documents: Vec<String> = kept.iter().map(|k| k.document_uuid.clone()).collect();
+        let mut out: HashMap<String, Vec<Piece>> = HashMap::new();
+        let pieces = self.pieces(kept)?;
+        for (document, piece) in documents.into_iter().zip(pieces) {
+            out.entry(document).or_default().push(piece);
+        }
+        Ok(out)
+    }
+
+    /// Each mark that reads as someone's handle reading as their name.
+    fn name_marks(&self, pieces: &mut [Piece]) -> Result<()> {
+        let mut someone: Vec<(&mut String, datalib_handle::Handle)> = pieces
+            .iter_mut()
+            .flat_map(|p| &mut p.marks)
+            .filter_map(|m| {
+                let handle = datalib_handle::Handle::parse(&m.reads)?;
+                Some((&mut m.reads, handle))
+            })
+            .collect();
+        let handles = someone.iter().map(|(_, h)| h.as_str().to_string());
+        let names = blocking(card_names::on_cards(&self.pool, &handles.collect()))?;
+        for (reads, handle) in &mut someone {
+            **reads = card_names::call(&names, handle);
+        }
+        Ok(())
     }
 
     /// [`Self::index_docs`] with no section: what a document's own rows
@@ -2097,11 +2187,7 @@ impl IndexedMarkdownStore {
             .await
             .context("read the pieces that changed")
         })?;
-        let mut kept: HashMap<String, Vec<Piece>> = HashMap::new();
-        for k in rows {
-            let document = k.document_uuid.clone();
-            kept.entry(document).or_default().push(k.piece()?);
-        }
+        let mut kept = self.pieces_by_document(rows)?;
         for ChangedNodes { doc, .. } in changed {
             let pieces = kept.remove(&doc.document_uuid).unwrap_or_default();
             doc.sections = text::draw_some(&pieces, doc.head.as_ref());
@@ -2120,7 +2206,7 @@ impl IndexedMarkdownStore {
         for DocumentToIndex { row, provider } in self.documents_to_index(document_uuids)? {
             let mut facts = index_facts(&row, &provider);
             facts.places = places.remove(&row.document_uuid).unwrap_or_default();
-            let key = index_key(&row, &facts.places);
+            let key = index_key(&self.index_names, &row, &facts.places);
             let (head, sections) = draw(&row.document_uuid, &facts)?;
             let title = text::title(row.name, &facts);
             docs.push(datalib_search_index::IndexDoc {
@@ -2154,10 +2240,7 @@ impl IndexedMarkdownStore {
                 .context("read how a document opens")
             })?;
             let read = rows.len();
-            let pieces = rows
-                .into_iter()
-                .map(KeptSection::piece)
-                .collect::<Result<Vec<_>>>()?;
+            let pieces = self.pieces(rows)?;
             if read < limit as usize || pieces.iter().any(text::has_words) {
                 return Ok(pieces);
             }

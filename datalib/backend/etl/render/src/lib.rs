@@ -9,6 +9,7 @@
 //! not rebuild the code that fetches from Slack.
 
 pub mod blocks;
+mod card_names;
 pub mod diff;
 mod document_key;
 pub mod emitted_page;

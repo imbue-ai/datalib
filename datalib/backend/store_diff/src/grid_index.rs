@@ -36,6 +36,7 @@ const AS_THEY_STAND: &[&str] = &[
     "datalib_nodes",
     "edge_kinds",
     "edges",
+    "indexed_names",
     "names",
     "node_counts",
     "node_descendants",

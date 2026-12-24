@@ -83,6 +83,11 @@ pub enum AuthorKind {
     /// Whoever the label names: a person, an assistant, a tool.
     #[default]
     Named,
+    /// Whoever the handle names. The record gives no name, and neither
+    /// does the label, which is empty: the source keeps a card for the
+    /// person, keyed by the handle, and whoever shows the item reads the
+    /// name there.
+    ByHandle,
     /// The account itself, under a stand-in such as "Me" or "User".
     Account,
     /// Someone the source does not name, under a stand-in such as

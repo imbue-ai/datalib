@@ -120,11 +120,22 @@ pub struct DatalibNode {
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
     /// Display name of the author: the model slug for LLM responses, the
-    /// account for user input, the real name for Slack. Null where no one
-    /// wrote the row: a heading such as "Description" or a file's name, a
-    /// count of reactors, a device. Searched through the search terms
-    /// (`from:`, an `author` term), not by its own key.
-    #[col(sql = "TEXT")]
+    /// account for user input, the real name for Slack. Null beside an
+    /// `author_handle` where the record gives no name: the name is then on
+    /// the person's card, and the grid reads it there, their own source's
+    /// card first. Null alone where no one wrote the row: a heading such as
+    /// "Description" or a file's name, a count of reactors, a device.
+    /// Searched through the search terms (`from:`, an `author` term), not by
+    /// its own key.
+    #[col(
+        sql = "TEXT",
+        read = "CASE WHEN author IS NOT NULL OR author_handle IS NULL THEN author ELSE \
+                (SELECT r.name FROM contact_record_handles h \
+                   INDEXED BY contact_record_handles_by_handle \
+                   JOIN contact_records r ON r.record_id = h.record_id \
+                  WHERE h.handle = datalib_nodes.author_handle AND r.name IS NOT NULL \
+                  ORDER BY r.source_id != datalib_nodes.source_id, r.record_id LIMIT 1) END"
+    )]
     pub author: Option<String>,
     /// The author as an identifier (`datalib_handle`: `email:…`, `tel:…`,
     /// `slack:T/U`) where the source has one; `author` stays the name it

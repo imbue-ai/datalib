@@ -62,7 +62,8 @@ The build is two actions:
 1. `:library_unembedded` writes the story's input files
    (`make_inputs.py`), syncs them with the real `datalib-pipeline` and
    `datalib-step` (`build_library.py`), and curates the result through
-   the contacts and Annotations applets' routes (`curate.py`). It then
+   the contacts and Annotations applets' routes (`curate.py`). The index
+   is then brought up to date with the contacts (`resolve_names`), and it
    cuts every document into chunks, as each source's `embed` step would.
 2. `:library` files the vectors of those chunks and of the library's
    pictures into its inference cache, syncs the library once with the

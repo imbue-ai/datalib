@@ -177,7 +177,7 @@ async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
         "The core is failing.",
         "/data/discord/ingest/ref/discord_attachments/",
         "↪ [Will Riker](datalib:handle/discord/1702",
-        "Eject it, [@Will Riker](datalib:handle/discord/1702",
+        "Eject it, @[Will Riker](datalib:handle/discord/1702",
     ] {
         assert!(md.contains(wanted), "no {wanted:?} in:\n{md}");
     }
@@ -212,7 +212,6 @@ async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
         format!("placed {THREAD} channels {BRIDGE}"),
         format!("message {reply} organize_placed {BRIDGE}"),
         format!("message {reply} messages {starter}"),
-        format!("message {reply} users {RIKER}"),
         format!("conversation {BRIDGE} channels {BRIDGE}"),
         format!("conversation {BRIDGE} guilds {SERVER}"),
         format!("conversation {BRIDGE} #sum {bridge}"),
@@ -222,13 +221,21 @@ async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
     }
     let file = format!("message {starter} discord_attachments ");
     assert!(read.iter().any(|r| r.starts_with(&file)), "{read:?}");
+    // What a person is called is on their card, and no message's to know.
+    assert!(
+        !read
+            .iter()
+            .any(|r| r.starts_with("message ") && r.contains(" users ")),
+        "{read:?}"
+    );
     // Only what a conversation is called is its own to know.
     let about = format!("message {reply} channels ");
     assert!(!read.iter().any(|r| r.starts_with(&about)), "{read:?}");
 }
 
-/// A person's new name moves no message; it reaches the documents that
-/// read it, and their card.
+/// A person's new name builds their card and the direct message named for
+/// them, and none of the messages they wrote or are mentioned in, which
+/// read it off the card.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_rename_reaches_whatever_read_the_name() {
     let d = tempfile::tempdir().unwrap();
@@ -237,14 +244,16 @@ async fn a_rename_reaches_whatever_read_the_name() {
     let renamed = world("William T. Riker", "main-bridge");
     download(d.path(), "second", &renamed).await;
     let ran = render(d.path()).await;
-    // Riker's two messages and the reply that names him; the channel's own
-    // row and its thread's, and the direct message with him.
-    let built = [("placed", 2), ("message", 3), ("conversation", 3)];
+    // The channel's own row and its thread's, for its new name, and the
+    // direct message with him.
+    let built = [("placed", 2), ("message", 0), ("conversation", 3)];
     assert_eq!(ran.built[..3], built);
     let rest = [("channel", 1), ("server", 0), ("people", 0), ("user", 1)];
     assert_eq!(ran.built[3..], rest);
     let md = text(d.path(), BRIDGE);
-    assert!(md.contains("William T. Riker"), "{md}");
+    // His message's header, the quote of it, and where the reply names him.
+    assert_eq!(md.matches("[William T. Riker](").count(), 3, "{md}");
+    assert!(!md.contains("Will Riker"), "{md}");
     let tree = tree(d.path()).await;
     assert!(tree.contains(&named("Warp core", Some("main-bridge"))));
     assert!(tree.contains(&named("William T. Riker", None)), "{tree:?}");

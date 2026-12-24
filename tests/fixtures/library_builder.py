@@ -201,13 +201,15 @@ def config_texts(
     sources: Sequence[Source],
     extra_groups: Sequence[ExtraGroup] = (),
     image_groups: Sequence[str] = (),
+    index_params: dict | None = None,
 ) -> tuple[str, str]:
     """Two config texts over `sources`: the build's, which syncs them under
     `DISK_FLOOR`, and the library's, which adds an `embed` per group, an
     `embed_images` for each of `image_groups`, and leaves out `data_root`, the applets and where its inputs are, which
     only whoever lays it down knows. Every group renders into the grid and
     search index, and every time-series source into the time-series
-    index, by pattern, as the starter config writes them."""
+    index, by pattern, as the starter config writes them. `index_params` are
+    the grid and search index's own."""
     blocks = [preamble, DISK_FLOOR]
     root_blocks = [preamble]
     for source in sources:
@@ -231,6 +233,7 @@ def config_texts(
             "index",
         )
         + "\nconfig_entries = true"
+        + (f"\nparams = {toml_value(index_params)}" if index_params else "")
     )
     blocks.append(
         f"""[[groups]]

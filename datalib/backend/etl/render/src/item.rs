@@ -107,8 +107,11 @@ impl Item {
 
     /// What it says under who said it and when.
     pub fn headed(&self) -> Vec<Block> {
-        let who = self.author.as_deref().or(self.heading.as_deref());
-        let who = blocks::name(who.unwrap_or_default());
+        let handle = self.author_handle.as_deref().and_then(Handle::parse);
+        let who = match (self.author.as_deref().or(self.heading.as_deref()), handle) {
+            (None, Some(handle)) => blocks::by_handle(&handle),
+            (who, _) => blocks::name(who.unwrap_or_default()),
+        };
         let mut out = vec![Block::Para(vec![who, blocks::text(" "), self.stamp()])];
         out.extend(self.body.iter().cloned());
         out

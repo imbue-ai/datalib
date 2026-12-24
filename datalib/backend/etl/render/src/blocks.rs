@@ -85,9 +85,12 @@ pub enum Inline {
         text: Vec<Inline>,
     },
     /// A person, drawn as a chip (`docs/dev/chips.md`): `handle` as
-    /// `Handle::as_str` writes it.
+    /// `Handle::as_str` writes it. `shown` is the name the record itself
+    /// gives them; one that gives none is named by their card when it is
+    /// read ([`crate::names`]).
     Chip {
-        shown: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<String>,
         handle: String,
     },
     /// Anything else the app resolves, drawn as a chip by its URI.
@@ -223,7 +226,15 @@ pub fn tagged(tag: &str, text: Vec<Inline>) -> Inline {
 
 pub fn chip(shown: &str, handle: &Handle) -> Inline {
     Inline::Chip {
-        shown: shown.to_string(),
+        shown: Some(shown.to_string()),
+        handle: handle.as_str().to_string(),
+    }
+}
+
+/// Someone the record names by handle alone.
+pub fn by_handle(handle: &Handle) -> Inline {
+    Inline::Chip {
+        shown: None,
         handle: handle.as_str().to_string(),
     }
 }
@@ -524,8 +535,8 @@ fn draw_inline(run: &Inline) -> String {
         Inline::Code(s) => md_code_span(s),
         Inline::Link { href, text } => format!("[{}]({})", inline(text), md_link_dest(href)),
         Inline::Chip { shown, handle } => match Handle::parse(handle) {
-            Some(h) => chip_link(shown, &h),
-            None => escape_name_inline(shown),
+            Some(h) => chip_link(shown.as_deref().unwrap_or_default(), &h),
+            None => escape_name_inline(shown.as_deref().unwrap_or(handle)),
         },
         Inline::Entity { text, href, title } => entity_link(text, href, title),
         Inline::Time(s) => stamp_text_html(s),
@@ -546,9 +557,8 @@ fn html_inline(runs: &[Inline]) -> String {
         .map(|run| match run {
             Inline::Text(s) => escape_text(s),
             Inline::Code(s) => format!("<code>{}</code>", escape_text(s)),
-            Inline::Name(s) | Inline::Chip { shown: s, .. } | Inline::Entity { text: s, .. } => {
-                escape_name_text(s)
-            }
+            Inline::Name(s) | Inline::Entity { text: s, .. } => escape_name_text(s),
+            Inline::Chip { shown, handle } => escape_name_text(shown.as_ref().unwrap_or(handle)),
             Inline::Strong(r) => format!("<strong>{}</strong>", html_inline(r)),
             Inline::Em(r) => format!("<em>{}</em>", html_inline(r)),
             Inline::Link { href, text } if !html_href(href) => html_inline(text),
@@ -708,16 +718,20 @@ fn put_inline(runs: &[Inline], out: &mut Out) {
             }
             Inline::Chip { shown, handle } => {
                 let at = out.len();
-                out.text(without_bidi_controls(shown).trim());
-                let scheme = |h: &Handle| match h.kind() {
+                let shown = shown.as_deref().map(without_bidi_controls);
+                out.text(shown.as_deref().unwrap_or_default().trim());
+                let Some(h) = Handle::parse(handle) else {
+                    continue;
+                };
+                let scheme = match h.kind() {
                     HandleKind::Email => Some("mailto"),
                     HandleKind::Tel | HandleKind::TelLocal => Some("tel"),
                     _ => None,
                 };
-                if let Some(h) = Handle::parse(handle) {
-                    if let Some(scheme) = scheme(&h) {
-                        out.address(at, &format!("{scheme}:{}", h.value()));
-                    }
+                match scheme {
+                    Some(scheme) => out.address(at, &format!("{scheme}:{}", h.value())),
+                    None if shown.is_none() => out.someone(&h),
+                    None => {}
                 }
             }
             Inline::Image { alt, .. } => out.text(alt),

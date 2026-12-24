@@ -25,7 +25,7 @@ use crate::raw::{said as text, Channel, Message, Names, User};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 9;
+pub const RENDER_VERSION: u32 = 10;
 
 /// How much of the message a reply answers is quoted above it.
 const REPLY_QUOTE_MAX: usize = 120;
@@ -170,20 +170,16 @@ pub struct Building<'a> {
 }
 
 impl Building<'_> {
-    fn label(&self, user_id: &str) -> String {
-        label(self.names, user_id)
-    }
-
     pub fn item(&self, m: &Message) -> NormalizedChatItem {
         let raw = &m.raw;
         let id = ids::message(self.source_id, &m.id);
         let (author_display, author_kind, author_handle) = self.author(raw);
         let kind = raw.get("type").and_then(Value::as_i64).unwrap_or(0);
         let mut problems = Vec::new();
-        let note: Option<Vec<Inline>> = match system_note(kind, raw, self) {
+        let note: Option<Vec<Inline>> = match system_note(kind, raw) {
             System::Said => None,
             System::Note(note) => {
-                let who = blocks::person(&author_display, author_handle.as_ref());
+                let who = person(&author_display, author_handle.as_ref());
                 Some(
                     vec![who, blocks::text(" ")]
                         .into_iter()
@@ -254,7 +250,7 @@ impl Building<'_> {
     }
 
     /// A webhook posts under a name of its own; anyone else is their
-    /// profile.
+    /// handle, and what they are called is on their card ([`card`]).
     fn author(&self, raw: &Value) -> (String, AuthorKind, Option<Handle>) {
         let author = raw.get("author").unwrap_or(&Value::Null);
         if is_webhook(raw) {
@@ -263,8 +259,8 @@ impl Building<'_> {
                 None => ("Unknown".to_string(), AuthorKind::Unknown, None),
             };
         }
-        match text(author, "id") {
-            Some(id) => (self.label(id), AuthorKind::Named, Handle::discord(id)),
+        match text(author, "id").and_then(Handle::discord) {
+            Some(handle) => (String::new(), AuthorKind::ByHandle, Some(handle)),
             None => ("Unknown".to_string(), AuthorKind::Unknown, None),
         }
     }
@@ -285,10 +281,7 @@ impl Building<'_> {
     /// One line of what a reply answers, as Discord shows it above.
     fn reply_quote(&self, replied: &Message) -> Block {
         let (author, _, handle) = self.author(&replied.raw);
-        let who = match handle {
-            Some(h) => blocks::chip(&author, &h),
-            None => blocks::name(author),
-        };
+        let who = person(&author, handle.as_ref());
         let content = text(&replied.raw, "content").unwrap_or("");
         let first = content.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
         let mut said: String = first.chars().take(REPLY_QUOTE_MAX).collect();
@@ -296,11 +289,13 @@ impl Building<'_> {
             said.push('…');
         }
         let mut line = vec![blocks::text("↪ "), who, blocks::text(" ")];
-        match read(&said, self.names).into_iter().next() {
-            Some(Block::Para(said)) => line.extend(said),
-            Some(other) => line.push(Inline::Text(blocks::words(&[other]).text)),
-            None => {}
-        }
+        line.extend(
+            read(&said, self.names)
+                .into_iter()
+                .next()
+                .map(first_runs)
+                .unwrap_or_default(),
+        );
         Block::Quote(vec![Block::Para(line)])
     }
 
@@ -333,13 +328,10 @@ impl Building<'_> {
                 });
             };
             if mine {
-                let display = self
-                    .me
-                    .map_or_else(|| "Me".to_string(), |id| self.label(id));
                 let handle = self.me.and_then(Handle::discord);
-                let kind = match handle {
-                    Some(_) => AuthorKind::Named,
-                    None => AuthorKind::Account,
+                let (display, kind) = match handle {
+                    Some(_) => (String::new(), AuthorKind::ByHandle),
+                    None => ("Me".to_string(), AuthorKind::Account),
                 };
                 push("me", display, kind, handle, 1);
             }
@@ -358,7 +350,30 @@ impl Building<'_> {
     }
 }
 
+/// Whoever wrote or did something: their handle, or for a webhook the name
+/// it posted under.
+fn person(shown: &str, handle: Option<&Handle>) -> Inline {
+    handle.map_or_else(|| blocks::name(shown), blocks::by_handle)
+}
+
+/// What the one line a block was read from says, apart from its quote or
+/// its list.
+fn first_runs(block: Block) -> Vec<Inline> {
+    match block {
+        Block::Para(runs) => Some(runs),
+        Block::Quote(inside) => inside.into_iter().next().map(first_runs),
+        Block::List { items, .. } => {
+            let first = items.into_iter().flatten().next();
+            first.map(first_runs)
+        }
+        other => Some(vec![Inline::Text(blocks::words(&[other]).text)]),
+    }
+    .unwrap_or_default()
+}
+
 /// A user's card under `People`: their names and their avatar's address.
+/// Keyed by their handle, which is all their messages say of them, so it
+/// is where a reader finds what to call them.
 /// `account` is there for the account's own, with the email Discord tells
 /// an account and nobody else.
 pub fn card(
@@ -452,13 +467,10 @@ fn moved(kind: i64, raw: &Value) -> Option<&str> {
 
 /// What each of Discord's message types is (its API reference, "Message
 /// Types").
-fn system_note(kind: i64, raw: &Value, b: &Building<'_>) -> System {
+fn system_note(kind: i64, raw: &Value) -> System {
     let content = text(raw, "content").unwrap_or("");
     let did = |what: &str| match moved(kind, raw) {
-        Some(id) => vec![
-            blocks::text(what),
-            blocks::person(&b.label(id), Handle::discord(id).as_ref()),
-        ],
+        Some(id) => vec![blocks::text(what), person(id, Handle::discord(id).as_ref())],
         None => vec![blocks::text(format!("{what}someone"))],
     };
     let note = match kind {
@@ -597,7 +609,7 @@ mod tests {
         );
         let body = datalib_etl_render::blocks::draw(&got[1].text);
         assert!(
-            body.starts_with("> ↪ [Will Riker](datalib:handle/discord/1702"),
+            body.starts_with("> ↪ [1702](datalib:handle/discord/1702"),
             "{body}"
         );
         assert!(body.contains("Shall we?\n\nMake it so."), "{body}");
@@ -626,11 +638,13 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("🖖", "Jean-Luc Picard", 1),
+                ("🖖", "", 1),
                 ("🖖", "3 others", 3),
                 (":borg:", "1 person", 1)
             ]
         );
+        assert_eq!(got[0].reactor_kind, AuthorKind::ByHandle);
+        assert_eq!(got[0].reactor_handle, Handle::discord(PICARD));
         assert_eq!(got[1].reactor_kind, AuthorKind::NoAuthor);
     }
 
@@ -654,15 +668,13 @@ mod tests {
                 .trim_end()
                 .to_string()
         };
-        let chip = |name: &str, id: &str| {
-            datalib_etl_render::message::chip_link(name, &Handle::discord(id).unwrap())
-        };
-        let riker = chip("Will Riker", RIKER);
-        assert!(riker.starts_with("[Will Riker]("), "{riker}");
+        let chip =
+            |id: &str| datalib_etl_render::message::chip_link("", &Handle::discord(id).unwrap());
+        let riker = chip(RIKER);
         assert_eq!(got[0].kind, ItemKind::System);
         assert_eq!(line(0), format!("{riker} joined the server"));
         assert_eq!(line(1), format!("{riker} started a thread: Warp core"));
-        let picard = chip("Jean-Luc Picard", PICARD);
+        let picard = chip(PICARD);
         assert_eq!(line(3), format!("{riker} added {picard}"));
         assert_eq!(got[3].mentions, [Handle::discord(PICARD).unwrap()]);
         assert_eq!(line(4), format!("{riker} left"));

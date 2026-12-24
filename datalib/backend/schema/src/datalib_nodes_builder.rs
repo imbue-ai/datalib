@@ -14,7 +14,9 @@ pub const PREVIEW_CHARS: usize = 240;
 
 /// The first [`PREVIEW_CHARS`] characters of `words` on one line, every
 /// run of whitespace one space, and `…` when there was more. Reading stops
-/// once the preview is in hand, so a long text costs only its start.
+/// once the preview is in hand, so a long text costs only its start. A
+/// handle in the text ([`datalib_handle::Handle::in_text`]) is kept whole
+/// or left out.
 pub fn preview(words: &str) -> String {
     let mut out = String::new();
     for word in words.split_whitespace() {
@@ -27,10 +29,23 @@ pub fn preview(words: &str) -> String {
         out.push_str(word);
     }
     if let Some((end, _)) = out.char_indices().nth(PREVIEW_CHARS) {
-        out.truncate(end);
+        out.truncate(before_a_handle(&out, end));
         out.push('…');
     }
     out
+}
+
+/// `end`, or the start of the handle in `text` it would cut.
+fn before_a_handle(text: &str, end: usize) -> usize {
+    let mut from = 0;
+    while let Some((at, _)) = datalib_handle::next_in_text(&text[from..]) {
+        let (start, after) = (from + at.start, from + at.end);
+        if after > end {
+            return end.min(start);
+        }
+        from = after;
+    }
+    end
 }
 
 /// Why a [`DatalibNodeBuilder::build`] call was rejected.
@@ -529,6 +544,19 @@ mod builder_tests {
             preview(&"é".repeat(PREVIEW_CHARS + 1)),
             "é".repeat(PREVIEW_CHARS) + "…"
         );
+    }
+
+    #[test]
+    fn a_preview_never_ends_inside_a_handle() {
+        let riker = datalib_handle::Handle::discord("1702").unwrap().in_text();
+        for (before, whole) in [
+            (PREVIEW_CHARS - riker.len(), true),
+            (PREVIEW_CHARS - 9, false),
+        ] {
+            let said = "a".repeat(before) + &riker + ", hail them";
+            let kept = "a".repeat(before) + if whole { &riker } else { "" } + "…";
+            assert_eq!(preview(&said), kept);
+        }
     }
 
     #[test]

@@ -105,6 +105,34 @@ impl HandleKind {
 #[serde(into = "String", try_from = "String")]
 pub struct Handle(String);
 
+/// What [`Handle::in_text`] starts with.
+pub const IN_TEXT: &str = "<datalib:handle/";
+
+/// The first handle written as [`Handle::in_text`] in `text`, and its bytes.
+pub fn next_in_text(text: &str) -> Option<(std::ops::Range<usize>, Handle)> {
+    let mut from = 0;
+    while let Some(start) = text[from..].find(IN_TEXT).map(|at| from + at) {
+        let end = start + text[start..].find('>')?;
+        if let Some(handle) = Handle::from_uri(&text[start + 1..end]) {
+            return Some((start..end + 1, handle));
+        }
+        from = end;
+    }
+    None
+}
+
+/// `text` with each handle in it ([`Handle::in_text`]) as `call` names it.
+pub fn name_in_text(text: &str, mut call: impl FnMut(&Handle) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((at, handle)) = next_in_text(rest) {
+        out.push_str(&rest[..at.start]);
+        out.push_str(&call(&handle));
+        rest = &rest[at.end..];
+    }
+    out + rest
+}
+
 impl From<Handle> for String {
     fn from(h: Handle) -> String {
         h.0
@@ -429,6 +457,18 @@ impl Handle {
 
     pub fn value(&self) -> &str {
         self.0.split_once(':').map_or("", |(_, v)| v)
+    }
+
+    /// How plain text names a person it has no name for:
+    /// `<datalib:handle/discord/1702>`, in the angle brackets RFC 3986 sets
+    /// an address in text apart with. Whoever shows the text puts a name
+    /// there ([`next_in_text`]).
+    pub fn in_text(&self) -> String {
+        format!(
+            "{IN_TEXT}{}/{}>",
+            self.kind().as_str(),
+            percent_encode(self.value())
+        )
     }
 
     /// The handle as a URI another app can follow: `mailto:` and `tel:`
@@ -1336,6 +1376,30 @@ mod tests {
             data.describe("Lt. Cmdr. Data"),
             "Lt. Cmdr. Data (gitlab:gitlab.com/data-soong)"
         );
+    }
+
+    #[test]
+    fn a_handle_in_text_reads_back_and_anything_else_is_text() {
+        for handle in [
+            Handle::discord("1702").unwrap(),
+            Handle::slack("T01", "U02").unwrap(),
+            Handle::email("riker@enterprise.org").unwrap(),
+        ] {
+            let text = format!("<datalib:handle/nobody/1> Hail {}, now", handle.in_text());
+            let (at, found) = next_in_text(&text).unwrap();
+            assert_eq!(found, handle);
+            assert_eq!(&text[at], handle.in_text());
+            assert_eq!(
+                name_in_text(&text, |_| "Will Riker".to_string()),
+                "<datalib:handle/nobody/1> Hail Will Riker, now"
+            );
+        }
+        assert_eq!(
+            next_in_text("<datalib:handle/discord/17"),
+            None,
+            "cut short"
+        );
+        assert_eq!(next_in_text("datalib:handle/discord/1702"), None);
     }
 
     #[test]

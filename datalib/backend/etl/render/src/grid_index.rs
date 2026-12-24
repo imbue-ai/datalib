@@ -439,6 +439,10 @@ pub enum Part {
     /// from the rows the index holds and kept with their terms. Emptying
     /// [`Part::Grid`] empties it too, since it names rows by their ids.
     RowSources,
+    /// `indexed_names`, the names each source's text was indexed with,
+    /// which the step's keyword pass writes. A part of its own so that a
+    /// build without it keeps its keyword index.
+    Names,
 }
 
 impl Part {
@@ -455,6 +459,7 @@ impl Part {
             Part::Problems => datalib_store_meta::schema_hash(step_problems::ddl()),
             Part::Descendants => datalib_store_meta::schema_hash([DESCENDANTS_DDL, COUNTS_DDL]),
             Part::RowSources => datalib_store_meta::schema_hash([ROW_SOURCES_DDL]),
+            Part::Names => datalib_store_meta::schema_hash([datalib_search_index::NAMES_DDL]),
         }
     }
 
@@ -471,6 +476,8 @@ impl Part {
             Part::Descendants
         } else if table == "row_sources" {
             Part::RowSources
+        } else if table == "indexed_names" {
+            Part::Names
         } else {
             Part::Grid
         };
@@ -661,6 +668,7 @@ fn index_ddl() -> impl Iterator<Item = &'static str> {
         .chain([DESCENDANTS_DDL, COUNTS_DDL, ROW_SOURCES_DDL])
         .chain(contact_records::DDL.iter().copied())
         .chain(datalib_search_index::KEYWORD_DDL)
+        .chain([datalib_search_index::NAMES_DDL])
         .chain(step_problems::ddl())
 }
 
@@ -983,12 +991,14 @@ pub async fn require_shape(conn: &mut sqlx::SqliteConnection, db_path: &Path) ->
 /// grid's part does, such as a rebuild of the grid.
 async fn require_keywords(conn: &mut sqlx::SqliteConnection, db_path: &Path) -> Result<()> {
     let meta = datalib_store_meta::read_in(conn).await?;
-    let part = Part::Keywords;
-    let have = meta
-        .as_ref()
-        .and_then(|m| m.parts.get(part.as_str()))
-        .map(|tables| datalib_store_meta::Shape::of_tables(tables.clone()));
-    datalib_store_meta::require_recorded(db_path, Some(&step()), have, &part.shape())
+    for part in [Part::Keywords, Part::Names] {
+        let have = meta
+            .as_ref()
+            .and_then(|m| m.parts.get(part.as_str()))
+            .map(|tables| datalib_store_meta::Shape::of_tables(tables.clone()));
+        datalib_store_meta::require_recorded(db_path, Some(&step()), have, &part.shape())?;
+    }
+    Ok(())
 }
 
 /// Whether the keyword index's tables can be read: the file is made and
@@ -3661,6 +3671,7 @@ mod shape_tests {
             // that table alone; so for `row_sources`.
             (&["descendants"][..], vec![Part::Descendants]),
             (&["row_sources"][..], vec![Part::RowSources]),
+            (&["names"][..], vec![Part::Names]),
             (
                 &["contacts", "keywords"][..],
                 vec![Part::Contacts, Part::Keywords],
@@ -3675,7 +3686,7 @@ mod shape_tests {
         assert_eq!(
             refill(Some(&meta_with(
                 "older",
-                &older(&["grid", "keywords", "problems"])
+                &older(&["grid", "keywords", "problems", "names"])
             ))),
             Refill::Whole
         );
@@ -3731,6 +3742,7 @@ mod shape_tests {
                 ])
                 .chain(contacts.iter().copied())
                 .chain(keywords.iter().copied())
+                .chain([datalib_search_index::NAMES_DDL])
                 .chain(problems.iter().copied())
                 .collect::<Vec<_>>()
         );
@@ -3756,6 +3768,8 @@ mod shape_tests {
                 Part::Descendants
             } else if ddl == datalib_schema::row_people::ROW_SOURCES_DDL {
                 Part::RowSources
+            } else if ddl == datalib_search_index::NAMES_DDL {
+                Part::Names
             } else {
                 Part::Grid
             };

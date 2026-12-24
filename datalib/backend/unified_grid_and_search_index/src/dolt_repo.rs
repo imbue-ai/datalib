@@ -30,7 +30,7 @@ use datalib_contact_schema::{ContactKind, NormalizedContact, Seen};
 use datalib_core::repo::RepoError;
 use datalib_handle::{Handle, HandleKind};
 use datalib_pin::open_reader_on_main;
-use datalib_query::table::SearchTable;
+use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
@@ -103,6 +103,7 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
         .iter()
         .map(|r| search_row_from(r).map(|row| (row.uuid.clone(), row)))
         .collect::<Result<_, _>>()?;
+    name_in_previews(at, by_uuid.values_mut()).await?;
     add_contact_handles(at, by_uuid.values_mut()).await?;
     add_subject_people(at, by_uuid.values_mut()).await?;
     add_what_problems_have(at, &mut by_uuid).await?;
@@ -325,6 +326,60 @@ fn json_array(values: &[String]) -> Result<String, RepoError> {
         .map_err(|e| RepoError::Internal(format!("encode a set of values: {e}")))
 }
 
+/// Each row's preview with the people its record names by handle alone
+/// (`Handle::in_text`) called what their cards call them.
+async fn name_in_previews<'r>(
+    at: &mut At,
+    rows: impl Iterator<Item = &'r mut SearchRow>,
+) -> Result<(), RepoError> {
+    let rows: Vec<&mut SearchRow> = rows
+        .filter(|r| r.snippet.contains(datalib_handle::IN_TEXT))
+        .collect();
+    let mut asked: Vec<(String, String)> = Vec::new();
+    for row in &rows {
+        datalib_handle::name_in_text(&row.snippet, |h| {
+            asked.push((h.as_str().to_string(), row.source_id.clone()));
+            String::new()
+        });
+    }
+    if asked.is_empty() {
+        return Ok(());
+    }
+    asked.sort();
+    asked.dedup();
+    let asked = serde_json::to_string(&asked)
+        .map_err(|e| RepoError::Internal(format!("encode the handles in previews: {e}")))?;
+    let named: Vec<(String, String, String)> = sql!(
+        "unified_grid_and_search_index.list_names_on_cards",
+        "SELECT handle, source_id, name FROM ( \
+           SELECT j.value ->> 0 AS handle, j.value ->> 1 AS source_id, \
+                  (SELECT r.name FROM contact_record_handles h \
+                     INDEXED BY contact_record_handles_by_handle \
+                     JOIN contact_records r ON r.record_id = h.record_id \
+                    WHERE h.handle = j.value ->> 0 AND r.name IS NOT NULL \
+                    ORDER BY r.source_id != j.value ->> 1, r.record_id LIMIT 1) AS name \
+             FROM json_each(?) j) \
+         WHERE name IS NOT NULL"
+    )
+    .query_as()
+    .bind(asked)
+    .fetch_all(&mut *at.tx)
+    .await
+    .map_err(|e| RepoError::Internal(format!("read the names on cards: {e}")))?;
+    let named: std::collections::HashMap<(&str, &str), &str> = named
+        .iter()
+        .map(|(handle, source, name)| ((handle.as_str(), source.as_str()), name.as_str()))
+        .collect();
+    for row in rows {
+        let source = row.source_id.as_str();
+        row.snippet = datalib_handle::name_in_text(&row.snippet, |h| {
+            let name = named.get(&(h.as_str(), source));
+            name.map_or(h.value(), |name| name).to_string()
+        });
+    }
+    Ok(())
+}
+
 /// A conversation's own row, where the conversation is named by its
 /// people, gets them ([`named_after`]).
 async fn add_subject_people<'r>(
@@ -485,8 +540,9 @@ const SEARCH_ROW_COLUMNS: &[DatalibNodeColumn] = {
 };
 
 fn search_row_select() -> String {
-    let names: Vec<&str> = SEARCH_ROW_COLUMNS.iter().map(|c| c.as_str()).collect();
-    names.join(", ")
+    let read = |c: &DatalibNodeColumn| format!("{} AS {}", c.value_sql(), c.as_str());
+    let columns: Vec<String> = SEARCH_ROW_COLUMNS.iter().map(read).collect();
+    columns.join(", ")
 }
 
 /// Whether the index a search walks holds `column`, so that an answer made
@@ -2083,6 +2139,25 @@ impl IndexRepo for DoltRepo {
                 edge,
                 dst_title: r.try_get::<Option<String>, _>("dst_title")?,
             });
+        }
+        Ok(out)
+    }
+
+    async fn indexed_names(
+        &self,
+        sources: &std::collections::BTreeSet<&str>,
+    ) -> Result<std::collections::HashMap<String, datalib_search_index::Names>, RepoError> {
+        let mut out = std::collections::HashMap::new();
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(out);
+        };
+        for source in sources {
+            let names = datalib_search_index::names_of(&mut *at.tx, source)
+                .await
+                .map_err(|e| RepoError::Internal(format!("{e:#}")))?;
+            if !names.is_empty() {
+                out.insert(source.to_string(), names);
+            }
         }
         Ok(out)
     }

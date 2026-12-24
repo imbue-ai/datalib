@@ -949,6 +949,12 @@ async fn quote(
     let started = std::time::Instant::now();
     let documents: Vec<String> = todo.iter().map(|hit| hit.document.clone()).collect();
     let kept_in = s.repo.document_stores(&documents).await.map_err(index)?;
+    let sources = kept_in.values().map(|kept| kept.source_id.as_str());
+    let names = s
+        .repo
+        .indexed_names(&sources.collect())
+        .await
+        .map_err(index)?;
     let quoter = Quoter::new(&parsed.free_text);
     let quoting = todo.len();
     let root = (*s.root).clone();
@@ -958,7 +964,7 @@ async fn quote(
             .map(|hit| (hit.document.clone(), hit.quote.clone()))
             .collect();
         // A store that will not read leaves the hits unquoted, not lost.
-        let texts = stored_text::quoted_texts(&root, &kept_in, &wanted).unwrap_or_else(|e| {
+        let texts = stored_text::quoted_texts(&root, &kept_in, names, &wanted).unwrap_or_else(|e| {
             tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });

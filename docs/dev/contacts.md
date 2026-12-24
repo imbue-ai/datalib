@@ -17,7 +17,9 @@ the one after it:
    of their own, which is served as a `NormalizedContact` too and ranks
    above every source's. A link sits over the view: it changes how a chip
    is drawn and what `contact:<id>` and `me` search for, and no stored
-   document and nothing in the index.
+   document and nothing in the index, unless the config asks for contacts'
+   names there (`params.resolve_names`,
+   [`config_model.md`](config_model.md#the-fan-ins-read-exactly-their-inputs)).
 
 How a person is drawn and clicked is [`chips.md`](chips.md); the keys
 that search for one are [`searching.md`](../user/searching.md) §"People".
@@ -294,7 +296,8 @@ So one forged message in a spam folder cannot rename the sender on the
 rest of their mail, and writing to someone under a name cannot rename
 them at all. Names are weighed only where no document is shown (the
 contacts list, `from:Name`, a chip's hover); a message's own header shows
-the name that message gave.
+the name that message gave, or, where it gave only a handle (Discord), the
+one on that person's card in its source.
 
 **A name that spells out someone else's address is no name.** One that
 is an address, a number, a handle's URI or its stored form
