@@ -1,17 +1,15 @@
-//! The event every calendar service's rows are read into, and
-//! [`crate::render`] draws.
+//! The event every calendar service's rows are read into, and a page is
+//! drawn from.
 
-use datalib_schema::kinds::Kind;
 use datalib_schema::problems::Problem;
 use serde::{Deserialize, Serialize};
 
-use crate::kinds;
-use crate::when::EventTime;
+use super::when::EventTime;
 
 /// One event as one calendar holds it: one that happens once, a series
 /// that repeats, or one occurrence of a series that was moved, edited or
 /// cancelled. All of it comes from the event's own record; what others
-/// say of it is in [`crate::render::EventDocument`].
+/// say of it is in [`super::EventPage`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     /// Upstream's id for it.
@@ -53,7 +51,8 @@ pub struct Event {
     /// record's own content says.
     pub modified_at: Option<String>,
     /// What of the event would not read; each becomes a problem row on
-    /// the document.
+    /// the document, which is where they are kept.
+    #[serde(skip)]
     pub problems: Vec<Problem>,
 }
 
@@ -64,16 +63,6 @@ impl Event {
 
     pub fn is_cancelled(&self) -> bool {
         self.status.as_deref() == Some("cancelled")
-    }
-
-    pub fn kind(&self) -> Kind {
-        if self.original_start.is_some() {
-            kinds::CHANGED_OCCURRENCE
-        } else if self.repeats() {
-            kinds::RECURRING_EVENT
-        } else {
-            kinds::EVENT
-        }
     }
 
     /// Whether `other`, another calendar's copy of the event, says the
@@ -100,6 +89,14 @@ impl Person {
     /// The name, else the address; `None` when neither is known.
     pub fn label(&self) -> Option<&str> {
         self.name.as_deref().or(self.email.as_deref())
+    }
+
+    /// The name and the address, `Name <address>`.
+    pub fn line(&self) -> Option<String> {
+        match (&self.name, &self.email) {
+            (Some(n), Some(e)) if n != e => Some(format!("{n} <{e}>")),
+            _ => self.label().map(str::to_string),
+        }
     }
 }
 

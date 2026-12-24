@@ -163,7 +163,7 @@ impl Item {
             order_key,
             uuid,
             text,
-            text_form: text_form.to_string(),
+            text_form: text_form.as_str().to_string(),
             form: Some(self.form.as_str().to_string()),
             heading: self.heading.clone(),
             link: self.link.clone(),
@@ -183,7 +183,7 @@ impl Item {
     /// is not drawn.
     pub fn of_row(row: &SectionRow, rows: &HashMap<String, RowFacts>) -> Option<Self> {
         let form = ItemForm::parse(row.form.as_deref()?)?;
-        let body = crate::blocks::read(&row.text_form, &row.text).ok()?;
+        let body = crate::blocks::read(&row.text_form, &row.text, row.uuid.as_deref()).ok()?;
         let count = |n: Option<i64>| u64::try_from(n.unwrap_or(0)).unwrap_or(0);
         let own = row.uuid.as_ref().and_then(|uuid| rows.get(uuid));
         let reactions = row

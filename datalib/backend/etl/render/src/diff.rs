@@ -5,6 +5,7 @@
 //! in the markdown — so a diff tree is an ordinary render tree that
 //! happens to say how it differs from another.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use datalib_schema::datalib_nodes::DatalibNode;
@@ -62,7 +63,7 @@ pub fn diff_document(
 }
 
 /// What each node says, by its uuid: its piece's blocks.
-fn pieces_by_node(sections: &[Section]) -> HashMap<&str, &[Block]> {
+fn pieces_by_node(sections: &[Section]) -> HashMap<&str, Cow<'_, [Block]>> {
     sections
         .iter()
         .filter_map(|s| Some((s.uuid.as_deref()?, s.body())))
@@ -70,7 +71,7 @@ fn pieces_by_node(sections: &[Section]) -> HashMap<&str, &[Block]> {
 }
 
 /// One side of a diff: its rows, and what each of their nodes says.
-type Side<'a> = (&'a [DatalibNode], &'a HashMap<&'a str, &'a [Block]>);
+type Side<'a> = (&'a [DatalibNode], &'a HashMap<&'a str, Cow<'a, [Block]>>);
 
 /// Rows keyed by `uuid`: in `to` only is added, in `from` only is
 /// removed, in both with any cell different or what the node says
@@ -267,7 +268,7 @@ fn mark_section(uuid: &str, like: &Section, open: &str, drawn: String) -> Sectio
         md: format!("{open}{drawn}{WRAP_CLOSE}"),
         draws: match &like.kept {
             Kept::Item(item) => item.headed(),
-            Kept::Whole => like.says.clone(),
+            Kept::Whole | Kept::Event(_) => like.body().into_owned(),
         },
     };
     Section {

@@ -543,7 +543,7 @@ fn draw_piece(
         if let Some(form) = &row.form {
             tracing::warn!(%form, order_key = row.order_key, "an item in a form this build does not know; drawn as its body");
         }
-        let says = crate::blocks::read(&row.text_form, &row.text)
+        let says = crate::blocks::read(&row.text_form, &row.text, row.uuid.as_deref())
             .with_context(|| format!("piece {} of a document", row.order_key))?;
         return Ok(Node::Piece {
             uuid: row.uuid.clone(),

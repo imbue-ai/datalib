@@ -16,7 +16,7 @@ use datalib_etl_calendar::ingest::db::{
     LoadedCalendar, LoadedCalendlyEvent, LoadedGoogleEvent, LoadedIcsObject, RawDb,
 };
 use datalib_etl_calendar_common::occurrences::{self, Occurrence, Series, Window};
-use datalib_etl_calendar_common::{Event, EventTime};
+use datalib_etl_render::event::{Event, EventTime};
 use datalib_time::IsoOffsetTimestamp;
 use jiff::Timestamp;
 use serde_json::{json, Value};

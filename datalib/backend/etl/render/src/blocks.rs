@@ -7,9 +7,12 @@
 //! ([`structured_words`]). Markdown someone else wrote is read for its words by
 //! [`crate::words::of_markdown`]; nothing reads markdown drawn here.
 
+use anyhow::Context as _;
 use datalib_handle::{Handle, HandleKind};
+use datalib_schema::sections::TextForm;
 use serde::{Deserialize, Serialize};
 
+use crate::event::EventPage;
 use crate::html::{
     close_open_blocks, emoji_image, escape_attr, escape_md_inline, escape_name_inline,
     escape_name_text, escape_text, md_code_block, md_code_span, md_link_dest, md_quote,
@@ -723,32 +726,35 @@ fn put_inline(runs: &[Inline], out: &mut Out) {
     }
 }
 
-/// How the render store keeps a value: `(text_form, text)`. One block of
-/// typed text or of someone else's markdown is kept as its text, so the
-/// store holds a message as it was written; anything else as JSON.
-pub fn stored(blocks: &[Block]) -> (&'static str, String) {
+/// How the render store keeps a value. One block of typed text or of
+/// someone else's markdown is kept as its text, so the store holds a
+/// message as it was written; anything else as JSON.
+pub fn stored(blocks: &[Block]) -> (TextForm, String) {
     match blocks {
-        [] => ("plain", String::new()),
-        [Block::Plain(s)] => ("plain", s.clone()),
-        [Block::Markdown(s)] => ("markdown", s.clone()),
+        [] => (TextForm::Plain, String::new()),
+        [Block::Plain(s)] => (TextForm::Plain, s.clone()),
+        [Block::Markdown(s)] => (TextForm::Markdown, s.clone()),
         _ => (
-            "blocks",
+            TextForm::Blocks,
             serde_json::to_string(blocks).expect("blocks serialize"),
         ),
     }
 }
 
-/// The value the store keeps as `text` in `form`. A form or blocks this
-/// build cannot read are an error the reader reports, never a guess.
-pub fn read(form: &str, text: &str) -> anyhow::Result<Vec<Block>> {
-    let one = |b: Block| Ok(vec![b]);
-    match form {
-        "plain" if text.is_empty() => Ok(Vec::new()),
-        "plain" => one(Block::Plain(text.to_string())),
-        "markdown" => one(Block::Markdown(text.to_string())),
-        "blocks" => Ok(serde_json::from_str(text)?),
-        other => anyhow::bail!("a piece kept in form {other:?}, which this build does not know"),
-    }
+/// What the piece of the node `uuid` says, from the `text` the store keeps
+/// in `form`. A form or a value this build cannot read is an error the
+/// reader reports, never a guess.
+pub fn read(form: &str, text: &str, uuid: Option<&str>) -> anyhow::Result<Vec<Block>> {
+    let known = TextForm::parse(form).with_context(|| {
+        format!("a piece kept in form {form:?}, which this build does not know")
+    })?;
+    Ok(match known {
+        TextForm::Plain if text.is_empty() => Vec::new(),
+        TextForm::Plain => vec![Block::Plain(text.to_string())],
+        TextForm::Markdown => vec![Block::Markdown(text.to_string())],
+        TextForm::Blocks => serde_json::from_str(text)?,
+        TextForm::Event => serde_json::from_str::<EventPage>(text)?.blocks(uuid),
+    })
 }
 
 #[cfg(test)]

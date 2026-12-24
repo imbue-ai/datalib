@@ -5,7 +5,7 @@
 //! brought along is in `event_guests`.
 
 use datalib_etl_calendar::ingest::schema_raw::calendly_uuid;
-use datalib_etl_calendar_common::{
+use datalib_etl_render::event::{
     Attendee, Event, EventLink, EventTime, GuestAnswers, Person, QuestionAnswer,
 };
 use datalib_schema::problems::{Problem, Reason};

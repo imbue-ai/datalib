@@ -35,14 +35,15 @@ many messages it has, who took part and how it starts, worked out from the
 stored nodes by one query for a whole batch of documents. So a new message
 in a chat builds two nodes, however long the chat is.
 
-A **helper table** passes facts from one function to a later one, and is
-how rows of different shapes come to be read one way. A function reads
-only helper tables that an earlier function writes. Calendar's is
-`organize_events`, one row for each thing a service says of an event:
+A **helper table** is how a later function finds the rows it needs. A
+function reads only helper tables that an earlier function writes.
+Calendar's is `organize_events`: which raw row says which event, and
+which series and calendar that event is in. It holds none of what an
+event says, which would be a second copy of the raw row:
 
 | function | units | what it makes |
 |---|---|---|
-| `read` | each row of `ics_objects`, `google_events` and `calendly_events` | rows of `organize_events`, all one shape |
+| `read` | each row of `ics_objects`, `google_events` and `calendly_events` | rows of `organize_events` |
 | `event` | each `event` in `organize_events` | the event's document, from every calendar that has it, its series and its occurrences |
 | `calendar` | each row of `calendars`, each `calendar_id` in `organize_events` | the calendar |
 | `account` | one | whose account it is |

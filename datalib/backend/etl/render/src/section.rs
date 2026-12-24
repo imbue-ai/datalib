@@ -4,11 +4,13 @@
 
 use datalib_schema::folds::FoldRow;
 use datalib_schema::providers::Provider;
-use datalib_schema::sections::SectionRow;
+use datalib_schema::sections::{SectionRow, TextForm};
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::blocks::Block;
+use crate::event::EventPage;
 use crate::item::{Item, RowFacts};
 use crate::order_key::OrderKey;
 
@@ -94,6 +96,8 @@ pub enum Kept {
     Whole,
     /// An item, as the facts its piece is drawn from.
     Item(Box<Item>),
+    /// A calendar event, likewise.
+    Event(Box<EventPage>),
 }
 
 impl Section {
@@ -128,21 +132,30 @@ impl Section {
         }
     }
 
+    /// The node `uuid`, an event, kept as its facts.
+    pub fn event(uuid: &str, event: EventPage) -> Self {
+        Self {
+            kept: Kept::Event(Box::new(event)),
+            ..Self::says(Some(uuid), Vec::new())
+        }
+    }
+
     /// What the piece says drawn as markdown, inside its box: an item's
     /// from its facts.
     pub fn md(&self) -> String {
         match &self.kept {
             Kept::Item(item) => item.draw(false),
-            Kept::Whole => crate::blocks::draw(&self.says),
+            Kept::Whole | Kept::Event(_) => crate::blocks::draw(&self.body()),
         }
     }
 
     /// What the piece says, without what is drawn around it: an item's
     /// body.
-    pub fn body(&self) -> &[Block] {
+    pub fn body(&self) -> Cow<'_, [Block]> {
         match &self.kept {
-            Kept::Item(item) => &item.body,
-            Kept::Whole => &self.says,
+            Kept::Item(item) => Cow::Borrowed(&item.body),
+            Kept::Whole => Cow::Borrowed(&self.says),
+            Kept::Event(event) => Cow::Owned(event.blocks(self.uuid.as_deref())),
         }
     }
 
@@ -253,18 +266,20 @@ pub fn folds(document_uuid: &str, sections: &[Section], keys: &[OrderKey]) -> Ve
 impl Section {
     /// The row the render store keeps of the piece, at `key`.
     pub(crate) fn stored_at(&self, document_uuid: &str, key: &str) -> SectionRow {
+        let whole = |(form, text): (TextForm, String)| SectionRow {
+            document_uuid: document_uuid.to_string(),
+            order_key: key.to_string(),
+            uuid: self.uuid.clone(),
+            text,
+            text_form: form.as_str().to_string(),
+            ..SectionRow::default()
+        };
         let row = match &self.kept {
-            Kept::Whole => {
-                let (form, text) = crate::blocks::stored(&self.says);
-                SectionRow {
-                    document_uuid: document_uuid.to_string(),
-                    order_key: key.to_string(),
-                    uuid: self.uuid.clone(),
-                    text,
-                    text_form: form.to_string(),
-                    ..SectionRow::default()
-                }
-            }
+            Kept::Whole => whole(crate::blocks::stored(&self.says)),
+            Kept::Event(event) => whole((
+                TextForm::Event,
+                serde_json::to_string(event).expect("an event serializes"),
+            )),
             Kept::Item(item) => item.row(document_uuid, key.to_string(), self.uuid.clone()),
         };
         SectionRow {

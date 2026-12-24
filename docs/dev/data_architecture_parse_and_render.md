@@ -95,7 +95,14 @@ reactions and the replies line from both. A chat's layout (its heading,
 the folds around its tool steps, a message drawn under the header of the
 one before it) is worked out each time it is read
 (`etl/render/src/layout.rs`), so a new message changes no other
-message's piece. Any other piece is kept as its renderer wrote it.
+message's piece.
+
+**A calendar event is kept as facts too**: `sections.text` is its
+`EventPage` (`etl/render/src/event.rs`) as JSON, and its page and its
+search text are drawn from that. How an event looks can change without
+building any event again. A change to its *words* also needs
+`INDEX_TEXT_VERSION` raised, since nothing in the store changes; a test
+holds it to that. Any other piece is kept as its renderer wrote it.
 
 **A piece is kept at a key, not a number.** `sections` and `folds` are
 keyed by `(document_uuid, order_key)` and read in key order. A renderer
@@ -125,7 +132,7 @@ markdown.** What a piece says is a list of blocks
 (`datalib_etl_render::blocks`): text a person typed (`blocks::typed`),
 markdown someone else wrote (`blocks::markdown`), or headings, tables,
 links and chips built from a record's fields. The store keeps that value
-(`sections.text_form` says in which of the three forms), and three things
+(`sections.text_form` says in which `TextForm`), and three things
 are made of it each time it is read, so nothing gets words by parsing
 markdown Datalib drew:
 

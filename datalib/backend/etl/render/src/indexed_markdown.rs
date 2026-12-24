@@ -171,12 +171,13 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
-        let says = blocks::read(&self.text_form, &self.text).with_context(|| {
-            format!(
-                "piece {} of document {}",
-                self.order_key, self.document_uuid
-            )
-        })?;
+        let says =
+            blocks::read(&self.text_form, &self.text, self.uuid.as_deref()).with_context(|| {
+                format!(
+                    "piece {} of document {}",
+                    self.order_key, self.document_uuid
+                )
+            })?;
         let words = blocks::structured_words(&says);
         Ok(datalib_search_index::text::Piece {
             uuid: self.uuid,
@@ -1913,7 +1914,8 @@ impl IndexedMarkdownStore {
             .context("read items' texts")
         })?;
         let words = |(uuid, form, text): (String, String, String)| {
-            Ok((uuid, blocks::words(&blocks::read(&form, &text)?).text))
+            let says = blocks::read(&form, &text, Some(&uuid))?;
+            Ok((uuid, blocks::words(&says).text))
         };
         rows.into_iter().map(words).collect()
     }
