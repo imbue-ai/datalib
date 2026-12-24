@@ -370,12 +370,6 @@ export const CATALOG: CatalogEntry[] = [
         help: "Choosing an earlier date later brings in the older messages on the next sync.",
       },
       {
-        kind: "date",
-        target: "api.until",
-        label: "Copy until",
-        help: "Last day to copy. Empty keeps up with today; a past day fixes the window.",
-      },
-      {
         kind: "bool",
         target: "api.media",
         label: "Download them",

@@ -654,9 +654,16 @@ document.
   it unable to open an internet socket. Each refused attempt is an
   error line in the step's log and a `network_refused` row in the
   `problems` table of `<data_root>/<step id>/sandbox.sqlite`, which the
-  app shows as a problem of the step. On macOS only some refused attempts are
-  reported. Set `network = "any"` on a step that has to reach the
-  internet.
+  app shows as a problem of the step. Set `network = "any"` on a step
+  that has to reach the internet. On a mac the holds are on by default,
+  and Linux holds only with `DATALIB_STEP_SANDBOX=on`.
+- **On a mac, a step fails with "Operation not permitted" on a file**:
+  every step and applet may write only its library, the temp folder and
+  Datalib's cache folders, and not `config.toml`, `system/bin` or
+  `system/packages`. A refused write is a `write_refused` row, as above,
+  naming the path, unless macOS dropped its report: it drops some after
+  the machine has refused nothing for a few minutes
+  ([`config_model.md`](dev/config_model.md#what-a-step-may-write-on-a-mac)).
 - **A sync stuck on `database is locked`**: something holds a write
   transaction on that store — usually a writable `doltlite` session;
   close it. Uncommitted leftovers need no repair, since the next

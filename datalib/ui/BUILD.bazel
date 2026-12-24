@@ -550,6 +550,7 @@ vitest_bin.vitest_test(
     args = [
         "--run",
         "--maxWorkers=2",
+        "--exclude=tests/catalog_params.test.ts",
     ],
     chdir = package_name(),
     data = [
@@ -560,6 +561,25 @@ vitest_bin.vitest_test(
         "//datalib/backend/applets:card_components",
     ],
     tags = ["cpu:2"],
+)
+
+# The "Add source" forms against the program that reads what they write. Its
+# own target, so that `:unit_test` does not wait for `datalib-step` to link.
+vitest_bin.vitest_test(
+    name = "catalog_params_test",
+    args = [
+        "--run",
+        "tests/catalog_params.test.ts",
+    ],
+    chdir = package_name(),
+    data = [
+        ":node_modules",
+        ":vitest_inputs",
+        "//datalib/backend/datalib_step:datalib_step",
+    ],
+    env = {
+        "DATALIB_TEST_STEP_BIN_RLOC": "$(rlocationpath //datalib/backend/datalib_step:datalib_step)",
+    },
 )
 
 # The render preview: every provider's rendered markdown on one
