@@ -944,7 +944,8 @@ INDEX_VIEWS: dict[str, tuple[str, str]] = {
     "search_nodes": (
         "document_uuid, uuid, order_key",
         (
-            "SELECT d.document_uuid, n.uuid, n.order_key, n.message "
+            "SELECT d.document_uuid, n.uuid, "
+            "coalesce(n.order_key, 'title') AS order_key, n.message "
             f"FROM i.search_nodes n {_DOC}"
         ),
     ),
