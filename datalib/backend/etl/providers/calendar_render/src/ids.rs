@@ -5,7 +5,7 @@
 //! event two calendars hold is one event. No stamp: an event's time
 //! moves when it is rescheduled, and its id must not.
 
-use datalib_id::{composite_key, IdNamespace, Identity, Minter};
+use datalib_id::{IdNamespace, Identity, Minter};
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Calendar;
 
@@ -20,24 +20,15 @@ pub const KIND_PEOPLE: &str = "people";
 
 const IDS: Minter = Minter::unstamped(ID_NAMESPACE);
 
-pub fn event(source_id: &str, event_id: &str) -> Identity {
-    IDS.mint(source_id, KIND_EVENT, event_id.to_string(), None)
+/// `id` is upstream's: a `UID`, a Google event's, a Calendly uuid.
+pub fn event(source_id: &str, id: &str) -> Identity {
+    IDS.mint(source_id, KIND_EVENT, id.to_string(), None)
 }
 
-/// An iCalendar occurrence, keyed by its series' `UID` and the
-/// `RECURRENCE-ID` it overrides, spelled by `EventTime::key`.
-pub fn ics_occurrence(source_id: &str, uid: &str, recurrence: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_OCCURRENCE,
-        composite_key(&[uid, recurrence]),
-        None,
-    )
-}
-
-/// A Google occurrence: Google gives each its own event id.
-pub fn google_occurrence(source_id: &str, event_id: &str) -> Identity {
-    IDS.mint(source_id, KIND_OCCURRENCE, event_id.to_string(), None)
+/// `id` is Google's, which gives each its own, or an iCalendar series'
+/// `UID` with the `RECURRENCE-ID` the occurrence overrides.
+pub fn occurrence(source_id: &str, id: &str) -> Identity {
+    IDS.mint(source_id, KIND_OCCURRENCE, id.to_string(), None)
 }
 
 pub fn calendar(source_id: &str, calendar_id: &str) -> Identity {
@@ -63,8 +54,7 @@ mod tests {
     fn natural_key_regenerates_the_uuid() {
         for got in [
             event("c", "uid-1"),
-            ics_occurrence("c", "uid-1", "20260312T170000Z"),
-            google_occurrence("c", "abc_20260312T170000Z"),
+            occurrence("c", "abc_20260312T170000Z"),
             calendar("c", "bridge"),
             user("c", "email:picard@enterprise.test"),
             people("c"),
@@ -87,11 +77,6 @@ mod tests {
     fn a_series_and_its_occurrences_stay_apart() {
         let series = event("c", "uid-1");
         assert_ne!(series.uuid, event("d", "uid-1").uuid);
-        assert_ne!(series.uuid, ics_occurrence("c", "uid-1", "20260312").uuid);
-        assert_ne!(
-            ics_occurrence("c", "uid-1", "20260312").uuid,
-            ics_occurrence("c", "uid-1", "20260319").uuid
-        );
-        assert_ne!(series.uuid, google_occurrence("c", "uid-1").uuid);
+        assert_ne!(series.uuid, occurrence("c", "uid-1").uuid);
     }
 }

@@ -5,18 +5,22 @@
 //! statement by its name.
 
 use datalib_search_index::chunk::four_bytes_a_token;
-use datalib_search_index::{ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache};
+use datalib_search_index::{
+    ChangedNodes, ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache,
+};
 use datalib_sql_work::ByTag;
 
 /// A conversation of `n` messages under a heading that is no message's.
 fn chat(n: usize) -> IndexDoc {
     let mut sections = vec![IndexSection {
+        order_key: String::new(),
         parts: Vec::new(),
         uuid: None,
         text: "# Ten Forward\n".into(),
         lead: None,
     }];
     sections.extend((0..n).map(|i| IndexSection {
+        order_key: format!("{i:06}"),
         parts: Vec::new(),
         uuid: Some(format!("m{i}")),
         text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
@@ -40,21 +44,19 @@ async fn appending_one_to(n: usize) -> ByTag {
     let dir = tempfile::tempdir().unwrap();
     let index = Index::open(&dir.path().join("index.sqlite")).await.unwrap();
     index.put(&[chat(n)]).await.unwrap();
-    let (put, counted) = datalib_sql_work::counted(index.put(&[chat(n + 1)])).await;
+    let mut doc = chat(n + 1);
+    doc.sections.drain(..=n);
+    let uuids = vec![format!("m{n}")];
+    let appended = [ChangedNodes { doc, uuids }];
+    let (put, counted) = datalib_sql_work::counted(index.put_nodes(&appended)).await;
     put.unwrap();
     index.close().await;
     counted.expect("this test counts").statements
 }
 
-/// The statement that reads the hashes held for the document's nodes, to
-/// compare each node's against: one small row per node.
-const HELD_HASHES: &str = "search_index.store.find_nodes_of_batch";
-
-/// The rows each statement changed or answered, and the rows it walked,
-/// but [`HELD_HASHES`]'.
+/// The rows each statement changed or answered, and the rows it walked.
 fn rows(by: &ByTag) -> Vec<(String, u64, u64)> {
     by.iter()
-        .filter(|(name, _)| *name != HELD_HASHES)
         .map(|(name, w)| (name.clone(), w.rows, w.rows_scanned))
         .collect()
 }
@@ -71,7 +73,6 @@ async fn an_appended_message_costs_the_same_in_a_long_conversation() {
         datalib_sql_work::budget::table(&short),
         datalib_sql_work::budget::table(&long)
     );
-    assert_eq!(long[HELD_HASHES].rows, 1_001, "one row per node held");
 }
 
 /// What cutting and filing one message appended to a conversation of `n`

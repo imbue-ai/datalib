@@ -51,7 +51,7 @@ pub enum Processors {
 /// that replace them, which leave that to `datalib_etl_organize`.
 pub enum Renders {
     Processors(Vec<Box<dyn RenderProcessor>>),
-    Organize(Source),
+    Organize(Box<dyn Source>),
 }
 
 impl From<Vec<Box<dyn RenderProcessor>>> for Renders {
@@ -60,8 +60,8 @@ impl From<Vec<Box<dyn RenderProcessor>>> for Renders {
     }
 }
 
-impl From<Source> for Renders {
-    fn from(source: Source) -> Self {
+impl From<Box<dyn Source>> for Renders {
+    fn from(source: Box<dyn Source>) -> Self {
         Renders::Organize(source)
     }
 }
@@ -70,7 +70,7 @@ impl Renders {
     pub fn len(&self) -> usize {
         match self {
             Renders::Processors(p) => p.len(),
-            Renders::Organize(source) => source.functions.len(),
+            Renders::Organize(source) => source.functions().len(),
         }
     }
 
@@ -83,7 +83,7 @@ impl Renders {
     pub fn declared_params(&self) -> serde_json::Value {
         match self {
             Renders::Processors(p) => crate::render::declared_render_params(p),
-            Renders::Organize(source) => crate::organize::declared_params(source),
+            Renders::Organize(source) => crate::organize::declared_params(&**source),
         }
     }
 }

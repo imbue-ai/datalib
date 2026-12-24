@@ -18,17 +18,6 @@ use datalib_sql::{sql, sql_id, Sql};
 
 datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
-/// The account row, for render.
-#[derive(Debug, Clone, Default)]
-pub struct LoadedAccount {
-    pub id: String,
-    pub method: String,
-    pub server_url: Option<String>,
-    /// The CalDAV principal; the Calendly user's URI.
-    pub principal_href: Option<String>,
-    pub login: Option<String>,
-}
-
 /// A calendar, for render.
 #[derive(Debug, Clone)]
 pub struct LoadedCalendar {
@@ -457,29 +446,6 @@ impl RawDb {
     }
 
     // ── render reads ────────────────────────────────────────────────
-
-    pub async fn load_account(&self) -> Result<Option<LoadedAccount>> {
-        let row = sql!(
-            "calendar.read_account",
-            "SELECT id, method, server_url, principal_href, login FROM accounts \
-             ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("select account")?;
-        Ok(row
-            .map(|r| {
-                Ok::<_, sqlx::Error>(LoadedAccount {
-                    id: r.try_get("id")?,
-                    method: r.try_get("method")?,
-                    server_url: r.try_get::<Option<String>, _>("server_url")?,
-                    principal_href: r.try_get::<Option<String>, _>("principal_href")?,
-                    login: r.try_get::<Option<String>, _>("login")?,
-                })
-            })
-            .transpose()?)
-    }
 
     pub async fn load_calendars(&self) -> Result<Vec<LoadedCalendar>> {
         let rows = sql!(

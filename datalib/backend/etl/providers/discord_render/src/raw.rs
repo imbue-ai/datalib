@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use datalib_etl_discord::ingest::db::id_of;
-use datalib_etl_discord::ingest::schema_raw::is_thread;
+use datalib_etl_discord::ingest::schema_raw::{is_thread, message_key};
 use datalib_etl_organize::{json, text, Column, Known, Table};
 use serde_json::Value;
 
@@ -50,7 +50,7 @@ pub struct Message {
     pub id: String,
     /// Its row's key: its channel, then its id.
     pub key: String,
-    pub raw: Value,
+    pub raw: Arc<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +107,14 @@ impl Names<'_> {
 
     pub fn guild(self, id: &str) -> Option<String> {
         self.name(&GUILDS, id)
+    }
+
+    /// The message `id` of a conversation, where the store holds it.
+    pub fn message(self, channel_id: &str, id: &str) -> Option<Message> {
+        let key = message_key(channel_id, id.parse().ok()?);
+        let raw = self.row(&MESSAGES, &key)?;
+        let id = id.to_string();
+        Some(Message { id, key, raw })
     }
 
     pub fn channel(self, id: &str) -> Option<Channel> {

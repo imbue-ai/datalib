@@ -220,7 +220,6 @@ pub fn rendered(source_id: &str, product: &str, key: &str, document: Document) -
 
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(key.to_string()),

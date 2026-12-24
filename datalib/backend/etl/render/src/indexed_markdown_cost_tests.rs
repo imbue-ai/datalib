@@ -86,7 +86,6 @@ fn chat(n: usize) -> RenderedDocument {
         render_version: 1,
         rows,
         sections,
-        text_hash_blake3: None,
         front: Default::default(),
         heading: Some("Ten Forward".into()),
         edges,
@@ -126,11 +125,13 @@ fn appending_one_to(n: usize) -> ByTag {
     counted.expect("this test counts").statements
 }
 
-/// The rows each statement changed or answered. The renderer still hands
-/// over the whole chat, so the statements that find what it no longer has
-/// walk one row per message; that read is not what this counts.
-fn rows(by: &ByTag) -> Vec<(String, u64)> {
-    by.iter().map(|(name, w)| (name.clone(), w.rows)).collect()
+/// The rows each statement that writes changed. The renderer still hands
+/// over the whole chat, so what the store holds of all of it is read.
+fn written(by: &ByTag) -> Vec<(String, u64)> {
+    by.iter()
+        .filter(|(name, _)| !name.contains(".read_") && !name.contains(".list_"))
+        .map(|(name, w)| (name.clone(), w.rows))
+        .collect()
 }
 
 #[test]
@@ -139,8 +140,8 @@ fn an_appended_message_writes_the_same_in_a_long_chat() {
     let long = appending_one_to(1_000);
     assert!(!short.is_empty(), "nothing was counted");
     assert_eq!(
-        rows(&long),
-        rows(&short),
+        written(&long),
+        written(&short),
         "\n10 messages:\n{}\n1,000 messages:\n{}",
         datalib_sql_work::budget::table(&short),
         datalib_sql_work::budget::table(&long)
@@ -385,11 +386,10 @@ fn the_change_list_names_a_deleted_message_gone_and_what_to_look_under() {
     assert_eq!(changes.look_under(), Vec::<String>::new());
 }
 
-/// The grid copy takes a document's images and photos with it, so one
-/// that changed alone, on a node whose row and piece did not, is a
-/// change to that node.
+/// A document's photos are its own node's, so one that changed alone is a
+/// change to the document.
 #[test]
-fn the_change_list_names_a_node_whose_photo_alone_changed() {
+fn the_change_list_names_a_document_whose_photo_alone_changed() {
     let photographed = |pick| {
         let mut md = chat(5);
         md.photos = vec![NormalizedPhoto {
@@ -401,11 +401,10 @@ fn the_change_list_names_a_node_whose_photo_alone_changed() {
     };
     let (changes, _) = listing(&photographed(None), &photographed(Some(1)));
     let changes = since(changes);
-    let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
-    assert_eq!(named, [message_uuid(2).as_str()]);
-    assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
+    assert_eq!(changes.documents, [CHAT.to_string()].into());
 }
 
+/// The grid copy takes a node's images with it.
 #[test]
 fn the_change_list_names_the_message_whose_image_alone_changed() {
     let mut pictured = chat(5);

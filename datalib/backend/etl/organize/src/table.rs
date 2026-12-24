@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
     Text,
-    Integer,
     Json,
 }
 
@@ -39,10 +38,6 @@ impl Column {
 
 pub const fn text(name: &'static str) -> Column {
     Column::new(name, Holds::Text)
-}
-
-pub const fn int(name: &'static str) -> Column {
-    Column::new(name, Holds::Integer)
 }
 
 pub const fn json(name: &'static str) -> Column {
@@ -85,10 +80,6 @@ pub struct Row {
 impl Row {
     pub fn key(&self) -> &str {
         &self.key
-    }
-
-    pub fn is_of(&self, table: &Table) -> bool {
-        self.table.name == table.name
     }
 
     fn at(&self, column: &str) -> usize {

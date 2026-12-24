@@ -14,7 +14,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::parts;
-use datalib_etl_render::section::{msg_class, Section};
+use datalib_etl_render::section::{fold, msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_id::Identity;
@@ -29,7 +29,7 @@ use crate::store::{flag, str_of, uid_of, Store};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 9;
+pub const RENDER_VERSION: u32 = 10;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -338,14 +338,12 @@ pub fn build(
         let mut done: Vec<&Task> = group.iter().copied().filter(|t| t.done).collect();
         done.sort_by(|a, b| (b.completed_at, b.id).cmp(&(a.completed_at, a.id)));
         if !done.is_empty() {
-            out.sections.push(Section::fold_open(
-                "todoist-completed",
-                &format!("✓ {} completed", done.len()),
-            ));
+            let summary = format!("✓ {} completed", done.len());
+            let first = out.sections.len();
             for t in done {
                 out.task(t, 0, notes.get(t.id));
             }
-            out.sections.push(Section::fold_close());
+            fold("todoist-completed", &summary, &mut out.sections[first..]);
         }
     }
 
@@ -395,7 +393,6 @@ pub fn build(
     rows.splice(0..0, doc_row.into_iter().chain(section_rows));
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: facts.id.uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(project_id.to_string()),

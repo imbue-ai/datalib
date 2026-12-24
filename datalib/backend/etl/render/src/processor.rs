@@ -178,6 +178,13 @@ impl Emitted {
             Emitted::Node(n) => Some(&n.render_unit_key),
         }
     }
+
+    pub fn render_version(&self) -> u32 {
+        match self {
+            Emitted::Document(md) => md.render_version,
+            Emitted::Node(n) => n.render_version,
+        }
+    }
 }
 
 /// A render processor emits each finished document and node through this

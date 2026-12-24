@@ -46,15 +46,13 @@ impl EmittedPage {
         if self.emitted.is_empty() {
             return Ok(());
         }
-        store.put_nodes(&self.emitted).with_context(|| {
-            format!(
-                "store a page of {} emitted, the first {}",
-                self.emitted.len(),
-                self.emitted[0].owner()
-            )
-        })?;
-        self.emitted.clear();
+        let page = std::mem::take(&mut self.emitted);
         self.rows = 0;
-        Ok(())
+        let what = format!(
+            "store a page of {} emitted, the first {}",
+            page.len(),
+            page[0].owner()
+        );
+        store.put_nodes(page).context(what)
     }
 }

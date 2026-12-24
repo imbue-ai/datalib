@@ -3,6 +3,5 @@
 //! [`datalib_etl_markdown`].
 
 pub mod kinds;
-pub mod organize;
 pub mod processor;
 pub mod render;

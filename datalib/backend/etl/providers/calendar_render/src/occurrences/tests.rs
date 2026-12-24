@@ -1,4 +1,3 @@
-use datalib_etl_calendar::ingest::db::{LoadedCalendar, LoadedCalendlyEvent};
 use serde_json::json;
 
 use super::*;
@@ -20,8 +19,8 @@ fn window(from: &str, until: &str) -> Window {
     }
 }
 
-fn google(events: Vec<Value>) -> Parsed {
-    Parsed {
+fn google(events: Vec<Value>) -> Raw {
+    Raw {
         calendars: vec![LoadedCalendar {
             id: PICARD.into(),
             display_name: None,
@@ -35,7 +34,7 @@ fn google(events: Vec<Value>) -> Parsed {
                 event,
             })
             .collect(),
-        ..Parsed::default()
+        ..Raw::default()
     }
 }
 
@@ -64,7 +63,7 @@ fn at(t: &str) -> Value {
 /// away.
 #[test]
 fn a_split_google_series_lists_like_single_events() {
-    let parsed = google(vec![
+    let raw = google(vec![
         json!({
             "id": "staff01", "status": "confirmed", "summary": "Senior staff",
             "start": at("2026-09-07T09:00:00-07:00"), "end": at("2026-09-07T10:00:00-07:00"),
@@ -95,7 +94,7 @@ fn a_split_google_series_lists_like_single_events() {
             "start": at("2026-11-09T10:00:00-08:00"), "end": at("2026-11-09T11:30:00-08:00")
         }),
     ]);
-    let listed = list(&parsed, &window("2026-09-01", "2026-11-10"));
+    let listed = list(&raw, &window("2026-09-01", "2026-11-10"));
     assert_eq!(listed.unlisted, []);
     assert_eq!(
         ids(&listed),
@@ -170,7 +169,7 @@ fn a_split_google_series_lists_like_single_events() {
 fn a_google_payload_is_written_in_the_calendars_zone() {
     const VIENNA: &str = "Europe/Vienna";
     let london = |t: &str| json!({"dateTime": t, "timeZone": "Europe/London"});
-    let mut parsed = google(vec![
+    let mut raw = google(vec![
         json!({
             "id": "tea01", "status": "confirmed", "summary": "Tea with Guinan",
             "start": london("2026-10-14T14:00:00+01:00"), "end": london("2026-10-14T15:00:00+01:00"),
@@ -183,8 +182,8 @@ fn a_google_payload_is_written_in_the_calendars_zone() {
             "start": london("2026-10-22T09:00:00+01:00"), "end": london("2026-10-22T10:00:00+01:00")
         }),
     ]);
-    parsed.calendars[0].time_zone = Some(VIENNA.into());
-    let listed = list(&parsed, &window("2026-10-20", "2026-10-29"));
+    raw.calendars[0].time_zone = Some(VIENNA.into());
+    let listed = list(&raw, &window("2026-10-20", "2026-10-29"));
     assert_eq!(
         ids(&listed),
         ["tea01_20261021T130000Z", "tea01_20261028T140000Z"]
@@ -222,12 +221,12 @@ fn a_google_payload_is_written_in_the_calendars_zone() {
 /// its date alone, and the window reads a date as the calendar's day.
 #[test]
 fn an_all_day_google_series_is_named_by_date() {
-    let parsed = google(vec![json!({
+    let raw = google(vec![json!({
         "id": "birthday01", "status": "confirmed", "summary": "Data's birthday",
         "start": {"date": "2026-11-05"}, "end": {"date": "2026-11-06"},
         "recurrence": ["RRULE:FREQ=YEARLY"]
     })]);
-    let listed = list(&parsed, &window("2026-01-01", "2028-12-31"));
+    let listed = list(&raw, &window("2026-01-01", "2028-12-31"));
     assert_eq!(
         ids(&listed),
         [
@@ -252,7 +251,7 @@ fn an_all_day_google_series_is_named_by_date() {
 /// empty.
 #[test]
 fn a_moved_occurrence_is_listed_where_it_moved_to() {
-    let parsed = google(vec![
+    let raw = google(vec![
         json!({
             "id": "drill01", "status": "confirmed", "summary": "Saucer separation drill",
             "start": at("2026-10-01T15:00:00-07:00"), "end": at("2026-10-01T15:30:00-07:00"),
@@ -271,7 +270,7 @@ fn a_moved_occurrence_is_listed_where_it_moved_to() {
             "start": at("2026-10-25T15:00:00-07:00"), "end": at("2026-10-25T15:30:00-07:00")
         }),
     ]);
-    let listed = list(&parsed, &window("2026-10-10", "2026-10-11"));
+    let listed = list(&raw, &window("2026-10-10", "2026-10-11"));
     assert_eq!(
         ids(&listed),
         ["drill01_20261020T220000Z"],
@@ -285,7 +284,7 @@ fn a_moved_occurrence_is_listed_where_it_moved_to() {
 /// its series was cancelled.
 #[test]
 fn an_invitation_to_one_occurrence_is_listed_alone() {
-    let parsed = google(vec![
+    let raw = google(vec![
         json!({
             "id": "lecture01_20261005T210000Z", "status": "confirmed",
             "recurringEventId": "lecture01", "summary": "Guest lecture",
@@ -297,7 +296,7 @@ fn an_invitation_to_one_occurrence_is_listed_alone() {
             "start": at("2026-10-06T20:00:00-07:00"), "end": at("2026-10-06T23:00:00-07:00")
         }),
     ]);
-    let listed = list(&parsed, &window("2026-10-01", "2026-10-31"));
+    let listed = list(&raw, &window("2026-10-01", "2026-10-31"));
     assert_eq!(ids(&listed), ["lecture01_20261005T210000Z"]);
     assert_eq!(listed.rows[0].series_id.as_deref(), Some("lecture01"));
 }
@@ -315,7 +314,7 @@ BEGIN:VEVENT\r\nUID:away-team\r\nRECURRENCE-ID;TZID=America/New_York:20261102T09
 SUMMARY:Away team (moved)\r\nDTSTART;TZID=America/New_York:20261102T110000\r\nEND:VEVENT\r\n\
 BEGIN:VEVENT\r\nUID:away-team\r\nRECURRENCE-ID:20261116T140000Z\r\nSTATUS:CANCELLED\r\n\
 DTSTART;TZID=America/New_York:20261116T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-    let parsed = Parsed {
+    let raw = Raw {
         calendars: vec![LoadedCalendar {
             id: "bridge".into(),
             display_name: None,
@@ -327,9 +326,9 @@ DTSTART;TZID=America/New_York:20261116T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n
             uid: "away-team".into(),
             ics: ics.into(),
         }],
-        ..Parsed::default()
+        ..Raw::default()
     };
-    let listed = list(&parsed, &window("2026-10-01", "2027-01-01"));
+    let listed = list(&raw, &window("2026-10-01", "2027-01-01"));
     assert_eq!(listed.unlisted, []);
     assert_eq!(
         ids(&listed),
@@ -363,7 +362,7 @@ fn what_cannot_be_listed_is_said() {
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:{uid}\r\n{body}END:VEVENT\r\nEND:VCALENDAR\r\n"
         ),
     };
-    let parsed = Parsed {
+    let raw = Raw {
         ics: vec![
             one(
                 "poker",
@@ -378,9 +377,9 @@ fn what_cannot_be_listed_is_said() {
                 "DTSTART:20261006T090000Z\r\nRRULE:FREQ=FORTNIGHTLY\r\n",
             ),
         ],
-        ..Parsed::default()
+        ..Raw::default()
     };
-    let listed = list(&parsed, &window("2026-10-01", "2026-11-01"));
+    let listed = list(&raw, &window("2026-10-01", "2026-11-01"));
     assert_eq!(ids(&listed), ["poker"]);
     assert_eq!(listed.rows[0].series_id, None);
     assert_eq!(listed.rows[0].original_start_time, None);
@@ -408,18 +407,15 @@ fn what_cannot_be_listed_is_said() {
 fn only_a_split_stamp_is_taken_off_a_series_id() {
     let t = EventTime::from_ical("20261022T130000Z", None).unwrap();
     assert_eq!(
-        google_instance_id("abc_R20261001T130000", &t),
+        instance_id("abc_R20261001T130000", &t, None),
         "abc_20261022T130000Z"
     );
     assert_eq!(
-        google_instance_id("abc_R20261001", &t),
+        instance_id("abc_R20261001", &t, None),
         "abc_20261022T130000Z"
     );
-    assert_eq!(google_instance_id("abc_Rx", &t), "abc_Rx_20261022T130000Z");
-    assert_eq!(
-        google_instance_id("a_R2026", &t),
-        "a_R2026_20261022T130000Z"
-    );
+    assert_eq!(instance_id("abc_Rx", &t, None), "abc_Rx_20261022T130000Z");
+    assert_eq!(instance_id("a_R2026", &t, None), "a_R2026_20261022T130000Z");
 }
 
 /// `store::open` wrote `_datalib_meta` again after the shared open, with
@@ -447,7 +443,7 @@ async fn a_reopened_store_does_not_migrate_again() {
 async fn the_store_holds_the_last_pass_and_its_window() {
     let td = tempfile::tempdir().unwrap();
     let db = td.path().join("occurrences.doltlite_db");
-    let parsed = google(vec![json!({
+    let raw = google(vec![json!({
         "id": "drill01", "status": "confirmed",
         "start": at("2026-10-01T15:00:00-07:00"), "end": at("2026-10-01T15:30:00-07:00"),
         "recurrence": ["RRULE:FREQ=DAILY"]
@@ -470,7 +466,7 @@ async fn the_store_holds_the_last_pass_and_its_window() {
         ),
     ] {
         let pool = store::open(&db).await.unwrap();
-        store::replace(&pool, &list(&parsed, &w), &w).await.unwrap();
+        store::replace(&pool, &list(&raw, &w), &w).await.unwrap();
         doltlite_raw_commit(&pool).await;
         let n: i64 = test_sql!("SELECT count(*) FROM occurrences")
             .query_scalar()
@@ -507,11 +503,11 @@ fn google_stops_a_rule_that_never_ends_at_730_occurrences() {
             "recurrence": [rule]
         })
     };
-    let parsed = google(vec![
+    let raw = google(vec![
         daily("open01", "RRULE:FREQ=DAILY"),
         daily("until01", "RRULE:FREQ=DAILY;UNTIL=20261231T000000Z"),
     ]);
-    let listed = list(&parsed, &window("2022-07-19", "2022-07-23"));
+    let listed = list(&raw, &window("2022-07-19", "2022-07-23"));
     let open: Vec<&str> = ids(&listed)
         .into_iter()
         .filter(|i| i.starts_with("open01"))
@@ -521,7 +517,7 @@ fn google_stops_a_rule_that_never_ends_at_730_occurrences() {
         ["open01_20220719T150000Z", "open01_20220720T150000Z"],
         "the 730th is 20 July 2022"
     );
-    let later = list(&parsed, &window("2026-10-01", "2026-10-03"));
+    let later = list(&raw, &window("2026-10-01", "2026-10-03"));
     assert_eq!(
         ids(&later),
         ["until01_20261001T150000Z", "until01_20261002T150000Z"]
@@ -549,14 +545,14 @@ fn a_calendly_meeting_is_listed_under_its_uuid() {
             json!({"email": "barclay@enterprise.test", "status": "active"}),
         ]),
     };
-    let parsed = Parsed {
+    let raw = Raw {
         calendly: vec![
             meeting("EV1", "active", "2026-11-02T17:00:00.000000Z"),
             meeting("EV2", "canceled", "2026-11-02T17:00:00.000000Z"),
         ],
-        ..Parsed::default()
+        ..Raw::default()
     };
-    let listed = list(&parsed, &window("2026-11-01", "2026-11-03"));
+    let listed = list(&raw, &window("2026-11-01", "2026-11-03"));
     assert_eq!(ids(&listed), ["EV1"]);
     let r = &listed.rows[0];
     assert_eq!(r.start_time, "2026-11-02T17:00:00+00:00");

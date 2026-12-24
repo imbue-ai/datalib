@@ -2,16 +2,31 @@
 //! and wherever a run stopped, the store an incremental run leaves is the
 //! one a run from nothing makes, reads and all.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{bail, Result};
+use datalib_etl::blob_cas::{blake3_hex, cas_path_for, open_cas_for_render, BlobCas};
 use datalib_etl::doltlite_raw;
+use datalib_etl_render::blocks::Block;
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
+use datalib_etl_render::node_parts::{DocumentFacts, NodeParts};
+use datalib_etl_render::order_key::OrderKey;
+use datalib_etl_render::section::Section;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::kinds::Kind;
+use datalib_schema::node_filings::FilingRow;
+use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
+use serde_json::Value;
 use sqlx::{Row as _, SqlitePool};
 
 use super::*;
+
+const NOW: &str = "2369-04-15T00:00:00+00:00";
 
 static CHATS: Table = Table {
     name: "chats",
@@ -26,206 +41,223 @@ static MESSAGES: Table = Table {
 static USERS: Table = Table {
     name: "users",
     key: "id",
-    columns: &[text("name")],
+    columns: &[json("payload")],
+};
+/// One the source does not list.
+static LOGS: Table = Table {
+    name: "logs",
+    key: "id",
+    columns: &[],
 };
 /// A message under each tag its payload names, which no raw column does.
 static TAGGED: Table = Table {
     name: "organize_tagged",
     key: "id",
-    columns: &[text("tag").indexed(), text("message").indexed()],
+    columns: &[text("tag").indexed()],
 };
 
 const RAW_DDL: &[&str] = &[
     // `seen` is a column the source does not declare.
     "CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, name TEXT, kind TEXT, seen TEXT)",
     "CREATE TABLE IF NOT EXISTS messages (\
-     id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, author TEXT, payload BLOB)",
+     id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, author TEXT, payload TEXT)",
     "CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, id)",
-    "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT)",
+    "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, payload TEXT)",
+    "CREATE TABLE IF NOT EXISTS logs (id TEXT PRIMARY KEY)",
 ];
 
-fn node(uuid: String, kind: &'static str) -> Node {
-    Node {
-        upstream_id: uuid.clone(),
-        uuid,
-        kind: kind.to_string(),
-        ..Node::default()
+const MESSAGE: Function = Function::new("message", Units::Rows(&MESSAGES)).writes(&TAGGED);
+const CHAT: Function = Function::new("chat", Units::Values(&MESSAGES, "chat_id"));
+const TAG: Function = Function::new("tag", Units::Values(&TAGGED, "tag"));
+const NAME: Function = Function::new("name", Units::Rows(&USERS)).and(Units::Rows(&CHATS));
+
+struct Enterprise {
+    functions: &'static [Function],
+    version: u32,
+}
+
+/// What every test runs but the few that need another.
+const SHIP: Enterprise = Enterprise {
+    functions: &[MESSAGE, CHAT, TAG, NAME],
+    version: 1,
+};
+
+#[async_trait]
+impl Source for Enterprise {
+    fn id(&self) -> &str {
+        "enterprise"
+    }
+    fn version(&self) -> u32 {
+        self.version
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&CHATS, &MESSAGES, &USERS]
+    }
+    fn functions(&self) -> &'static [Function] {
+        self.functions
+    }
+    async fn build(&self, name: &str, unit: &str, read: &Reader) -> Result<Output> {
+        match name {
+            "message" => message(unit, read).await,
+            "chat" => self.chat(unit, read).await,
+            // A place for the chats that are direct messages, as a later
+            // version has it.
+            "dms" => {
+                let chats = read.whole(&CHATS).await?;
+                let any = chats.iter().any(|c| c.get("kind") == Some("dm"));
+                Ok(Output::nodes(any.then(|| place("dms", "DMs"))))
+            }
+            "tag" => {
+                let tagged = read.list(&TAGGED, "tag", unit).await?;
+                let name = format!("{} messages", tagged.len());
+                Ok(Output::nodes([place(&format!("tag:{unit}"), &name)]))
+            }
+            // Two users may share one.
+            "name" => {
+                let user = read.get(&USERS, unit).await?;
+                let said = user.and_then(|u| read.json(&u, "payload"));
+                let name = said.and_then(|s| s["name"].as_str().map(str::to_string));
+                let name = name.unwrap_or_else(|| unit.to_string());
+                Ok(Output::nodes([place(&format!("name:{name}"), &name)]))
+            }
+            "listed" => Ok(Output::nodes([place(&format!("listed:{unit}"), "Listed")])),
+            "unindexed" => refused(read.list(&MESSAGES, "author", "u1").await),
+            "undeclared column" => refused(read.list(&USERS, "email", "x").await),
+            "own table" => refused(read.whole(&TAGGED).await),
+            "unlisted" => refused(read.whole(&LOGS).await),
+            "waits" => std::future::pending().await,
+            other => unreachable!("{other}"),
+        }
     }
 }
 
-struct Messages;
+fn refused(asked: Result<Vec<Row>>) -> Result<Output> {
+    asked.map(|_| Output::default())
+}
 
-#[async_trait]
-impl Organize for Messages {
-    fn name(&self) -> &'static str {
-        "messages"
+fn place(uuid: &str, name: &str) -> NodeParts {
+    let node = DataNodeRow::new(uuid, "enterprise", Kind::new("Test")).named(name.to_string());
+    NodeParts::place(&node, Provider::Test, "Test").unwrap()
+}
+
+fn row(document: &str, uuid: &str, name: &str) -> DatalibNode {
+    let is_document = document == uuid;
+    let row = DatalibNode::builder()
+        .uuid(uuid)
+        .kind(Kind::new("Test"))
+        .provider(Provider::Test)
+        .source_label("Test")
+        .words(name)
+        .document_uuid(Some(document.to_string()))
+        .parent_uuid((!is_document).then(|| document.to_string()))
+        .created_at(Some(NOW.to_string()))
+        .is_document(is_document)
+        .item_count(Some(1))
+        .build()
+        .unwrap();
+    DatalibNode {
+        source_id: Some("enterprise".to_string()),
+        name: Some(name.to_string()),
+        ..row
     }
-    fn version(&self) -> u32 {
-        1
+}
+
+/// Quotes nested past what the store's reader follows.
+fn undrawable() -> Block {
+    (0..200).fold(Block::Plain("Engage.".into()), |inside, _| {
+        Block::Quote(vec![inside])
+    })
+}
+
+/// A node in its chat, one under it for its file, and a place it may hand
+/// to another message.
+async fn message(unit: &str, read: &Reader) -> Result<Output> {
+    let Some(m) = read.get(&MESSAGES, unit).await? else {
+        bail!("a message that is gone was built");
+    };
+    let Some(said) = read.json(&m, "payload") else {
+        return Ok(Output::default());
+    };
+    let chat = format!("talk:{}", m.get("chat_id").unwrap_or_default());
+    let who = m.get("author").unwrap_or_default();
+    let user = read.get(&USERS, who).await?;
+    let user = user.and_then(|u| read.json(&u, "payload"));
+    let name = user.and_then(|u| u["name"].as_str().map(str::to_string));
+    let mut name = name.unwrap_or_else(|| format!("user {who}"));
+    let id = said["as"].as_str().unwrap_or(unit);
+    let uuid = format!("message:{id}");
+    let mut nodes = Vec::new();
+    match said["does"].as_str() {
+        Some("fail") => bail!("a payload this build cannot read"),
+        Some("panic") => panic!("the build fell over"),
+        Some("repeat") => nodes.push(NodeParts::of(row(&chat, &uuid, "twice"))),
+        _ => {}
     }
-    fn units(&self) -> Vec<Units> {
-        vec![Units::Rows(&MESSAGES)]
-    }
-    fn helpers(&self) -> Vec<&'static Table> {
-        vec![&TAGGED]
-    }
-    async fn build(&self, unit: &str, read: &Reader) -> Result<Output> {
-        let Some(row) = read.get(&MESSAGES, unit).await? else {
-            return Ok(Output::default());
+    if let Some(to) = said["reply_to"].as_str() {
+        name += match read.get(&MESSAGES, to).await? {
+            Some(_) => " replies",
+            None => " replies to nothing held",
         };
-        let said = row.json("payload")?.unwrap_or_default();
-        let mut name = String::new();
-        if let Some(author) = row.get("author") {
-            let user = read.get(&USERS, author).await?;
-            let shown = user.and_then(|u| u.get("name").map(str::to_string));
-            name = shown.unwrap_or_else(|| format!("user {author}"));
-        }
-        if said["fails"] == true {
-            bail!("a payload this build cannot read");
-        }
-        if let Some(to) = said["reply_to"].as_str() {
-            let answered = read.get(&MESSAGES, to).await?;
-            name += match answered {
-                Some(_) => " replies",
-                None => " replies to nothing held",
-            };
-        }
-        let mut out = vec![Node {
-            name: Some(name),
-            parent_uuid: row.get("chat_id").map(|c| format!("chat:{c}")),
-            ..node(format!("message:{unit}"), "Message")
-        }
-        .row()];
-        for tag in said["tags"].as_array().into_iter().flatten() {
-            let tag = tag.as_str().unwrap_or_default();
-            out.push(
-                TAGGED
-                    .row(format!("{unit}|{tag}"))
-                    .set("tag", tag.to_string())
-                    .set("message", unit.to_string()),
-            );
-        }
-        // A node a message can hand to another message.
-        if let Some(pinned) = said["pin"].as_str() {
-            out.push(node(format!("pin:{pinned}"), "Pin").row());
-        }
-        Ok(Output::rows(out))
     }
+    if let Some(file) = said["file"].as_str() {
+        let held = read.settle(|known| Ok(known.blob(file).is_some())).await?;
+        let mut file = row(&chat, &format!("file:{id}"), &format!("held: {held}"));
+        file.parent_uuid = Some(uuid.clone());
+        nodes.push(NodeParts::of(file));
+    }
+    if let Some(pinned) = said["pin"].as_str() {
+        nodes.push(place(&format!("pin:{pinned}"), "Pin"));
+    }
+    let tags = said["tags"].as_array().into_iter().flatten();
+    let tags: Vec<&str> = tags.filter_map(Value::as_str).collect();
+    let filed = tags
+        .iter()
+        .map(|t| FilingRow::new(&chat, &uuid, format!("tag:{t}")));
+    let says = match said["does"].as_str() {
+        Some("undrawable") => undrawable(),
+        _ => Block::Plain(name.clone()),
+    };
+    let mut node = row(&chat, &uuid, &name);
+    node.author_handle = Some(format!("test:{who}"));
+    nodes.push(NodeParts {
+        section: Some(Section::says(Some(&uuid), vec![says]).at(OrderKey::default().text(id))),
+        filings: filed.collect(),
+        ..NodeParts::of(node)
+    });
+    let row = |tag: &&str| {
+        let row = TAGGED.row(format!("{unit}|{tag}"));
+        row.set("tag", tag.to_string())
+    };
+    Ok(Output {
+        rows: tags.iter().map(row).collect(),
+        nodes,
+    })
 }
 
-/// `dms`: as the second version of this function, which files direct
-/// messages under a node of their own.
-struct Chats {
-    dms: bool,
-}
-
-#[async_trait]
-impl Organize for Chats {
-    fn name(&self) -> &'static str {
-        "chats"
-    }
-    fn version(&self) -> u32 {
-        1 + u32::from(self.dms)
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![Units::Values(&MESSAGES, "chat_id")]
-    }
-    async fn build(&self, unit: &str, read: &Reader) -> Result<Output> {
-        // In this order, so that a chat whose messages are gone would read
-        // another row before it could tell.
+impl Enterprise {
+    /// A chat, which knows of its messages only what they add up to.
+    async fn chat(&self, unit: &str, read: &Reader) -> Result<Output> {
+        let uuid = format!("talk:{unit}");
         let chat = read.get(&CHATS, unit).await?;
-        let Some(ends) = read.ends(&MESSAGES, "chat_id", unit, "id").await? else {
-            bail!("a chat no message names was built");
-        };
         let field = |c: &str| chat.as_ref().and_then(|r| r.get(c)).map(str::to_string);
-        let dm = field("kind").as_deref() == Some("dm");
-        Ok(Output::rows(vec![Node {
-            name: Some(field("name").unwrap_or_else(|| unit.to_string())),
-            created_at: Some(format!("{}..{}", ends.first, ends.last)),
-            parent_uuid: (dm && self.dms).then(|| "dms".to_string()),
-            is_document: true,
-            ..node(format!("chat:{unit}"), "Chat")
+        let sum = read.adds_up(&uuid).await?;
+        let name = field("name").unwrap_or_else(|| unit.to_string());
+        let mut own = row(&uuid, &uuid, &format!("{name} ({})", sum.item_count));
+        own.item_count = Some(sum.item_count);
+        if self.version > 1 && field("kind").as_deref() == Some("dm") {
+            own.parent_uuid = Some("dms".to_string());
         }
-        .row()]))
-    }
-}
-
-struct Dms;
-
-#[async_trait]
-impl Organize for Dms {
-    fn name(&self) -> &'static str {
-        "dms"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![Units::One("dms")]
-    }
-    async fn build(&self, _: &str, read: &Reader) -> Result<Output> {
-        let chats = read.whole(&CHATS).await?;
-        let any = chats.iter().any(|c| c.get("kind") == Some("dm"));
-        Ok(Output::rows(any.then(|| node("dms".into(), "DMs").row())))
-    }
-}
-
-struct Tags;
-
-#[async_trait]
-impl Organize for Tags {
-    fn name(&self) -> &'static str {
-        "tags"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![Units::Values(&TAGGED, "tag")]
-    }
-    async fn build(&self, unit: &str, read: &Reader) -> Result<Output> {
-        let tagged = read.list(&TAGGED, "tag", unit).await?;
-        if tagged.is_empty() {
-            return Ok(Output::default());
-        }
-        let uuid = format!("tag:{unit}");
-        let filed = tagged.iter().map(|t| {
-            Filing {
-                node_uuid: format!("message:{}", t.get("message").unwrap()),
-                under_uuid: uuid.clone(),
-            }
-            .row()
-        });
-        let mut out: Vec<Row> = filed.collect();
-        out.push(
-            Node {
-                name: Some(format!("{} messages", tagged.len())),
-                ..node(uuid.clone(), "Tag")
-            }
-            .row(),
-        );
-        Ok(Output::rows(out))
-    }
-}
-
-fn source() -> Source {
-    Source {
-        raw: vec![&CHATS, &MESSAGES, &USERS],
-        functions: vec![
-            Box::new(Messages),
-            Box::new(Chats { dms: false }),
-            Box::new(Tags),
-        ],
-        shared: vec![&NODES, &FILINGS],
-        ..Source::of("enterprise")
+        Ok(Output::nodes([NodeParts {
+            document: Some(DocumentFacts::default()),
+            ..NodeParts::of(own)
+        }]))
     }
 }
 
 struct World {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     raw: PathBuf,
     writer: SqlitePool,
-    organized: PathBuf,
     fresh: AtomicU32,
 }
 
@@ -235,11 +267,14 @@ impl World {
         let raw = dir.path().join("entities.doltlite_db");
         World {
             writer: doltlite_raw::open(&raw, RAW_DDL).await.unwrap(),
-            organized: dir.path().join("organized.doltlite_db"),
             fresh: AtomicU32::new(0),
-            _dir: dir,
+            dir,
             raw,
         }
+    }
+
+    fn tree(&self) -> PathBuf {
+        self.dir.path().join("enterprise/render_markdown")
     }
 
     async fn commit(&self, statements: &[&str]) -> String {
@@ -253,228 +288,598 @@ impl World {
         doltlite_raw::commit_run(&self.writer, "change")
             .await
             .unwrap();
-        doltlite_raw::head_commit(&self.writer)
-            .await
-            .unwrap()
-            .unwrap()
+        let head = doltlite_raw::head_commit(&self.writer).await.unwrap();
+        head.unwrap()
     }
 
-    async fn organize(
+    async fn run_into(
         &self,
-        source: &Source,
-        store: &Path,
+        tree: &Path,
+        source: &dyn Source,
+        params: &str,
         commit: &str,
         limits: Limits,
     ) -> Result<Report> {
-        let raw = doltlite_raw::open_reader(&self.raw, Some(commit))
-            .await?
-            .unwrap();
-        let organized = Organized::open(store, source).await?;
-        let report = run(source, &raw, &organized, limits).await;
-        organized.close().await;
+        let raw = doltlite_raw::open_reader(&self.raw, Some(commit)).await?;
+        let raw = raw.unwrap();
+        let store = IndexedMarkdownStore::open(tree, Provider::Test)?.with_now(NOW);
+        let files = open_cas_for_render(&self.raw).await?;
+        let run = Run {
+            source,
+            params,
+            raw: &raw,
+            blobs: files.as_ref(),
+            store: &store,
+            limits,
+        };
+        let ran = run.commit().await;
+        if let Some(files) = files {
+            files.close().await;
+        }
+        store.close();
         raw.close().await;
-        report
+        ran
     }
 
-    async fn go(&self, source: &Source, commit: &str) -> Report {
-        self.organize(source, &self.organized, commit, small())
-            .await
-            .unwrap()
+    /// Bring the store to `commit`.
+    async fn to(&self, source: &dyn Source, commit: &str, limits: Limits) -> Report {
+        let tree = self.tree();
+        let ran = self.run_into(&tree, source, "", commit, limits).await;
+        ran.unwrap()
     }
 
-    /// The incremental store is the one a run from nothing makes.
-    /// Says whether it could compare every row, nothing having failed.
-    async fn check(&self, source: &Source, commit: &str, context: &str) -> bool {
+    /// Commit `statements`, and bring the store there.
+    async fn go(&self, statements: &[&str]) -> Report {
+        let at = self.commit(statements).await;
+        self.to(&SHIP, &at, small()).await
+    }
+
+    /// Whether the store is the one a run from nothing makes, where no
+    /// unit failed: one that did keeps what a new store never had.
+    async fn check(&self, source: &dyn Source, commit: &str, context: &str) -> bool {
         let n = self.fresh.fetch_add(1, Ordering::Relaxed);
-        let fresh = self._dir.path().join(format!("fresh{n}.doltlite_db"));
-        self.organize(source, &fresh, commit, Limits::default())
-            .await
-            .unwrap();
-        let (left, right) = (contents(&self.organized).await, contents(&fresh).await);
-        // The rows a failed unit kept, and what later functions made of
-        // them, are what a new store cannot have. That it failed is not.
-        let same: &[&str] = match right["organize_failed"].is_empty() {
-            true => TABLES,
-            false => &["organize_failed", "organize_owed", "organize_problems"],
+        let tree = self.dir.path().join(format!("fresh{n}/render_markdown"));
+        let limits = Limits::default();
+        let report = self.run_into(&tree, source, "", commit, limits).await;
+        let failed = report.unwrap().failed;
+        let (have, want) = (contents(&self.tree()).await, contents(&tree).await);
+        std::fs::remove_dir_all(&tree).unwrap();
+        let only = |a: &[Vec<String>], b: &[Vec<String>]| -> String {
+            let rows = a.iter().filter(|r| !b.contains(r));
+            let rows: Vec<String> = rows.map(|r| r.join("|").replace("|null", "")).collect();
+            rows.join("\n    ")
         };
-        for table in same {
-            assert_eq!(
-                left[*table], right[*table],
-                "{table}: {context}, at {commit}"
-            );
+        let mut wrong = String::new();
+        for (table, want) in &want {
+            let have = &have[table];
+            if have != want && (failed == 0 || table == "organize_owed") {
+                let (here, there) = (only(have, want), only(want, have));
+                wrong += &format!("\n{table}: here\n    {here}\n  from nothing\n    {there}");
+            }
         }
-        std::fs::remove_file(&fresh).unwrap();
-        let exact = same.len() == TABLES.len();
-        if exact {
-            let (nodes, filings) = self.expected(commit).await;
-            let had = |table: &str, columns: &[usize]| -> Vec<Vec<String>> {
-                let rows = left[table].iter();
-                let mut rows: Vec<Vec<String>> = rows
-                    .map(|r| columns.iter().map(|c| r[*c].clone()).collect())
-                    .collect();
-                rows.sort();
-                rows
-            };
-            // uuid, name, parent; and node, place.
-            assert_eq!(had("nodes", &[0, 4, 5]), nodes, "{context}, at {commit}");
-            assert_eq!(had("filings", &[3, 4]), filings, "{context}, at {commit}");
+        assert!(wrong.is_empty(), "{context}, at {commit}{wrong}");
+        if let (0, Some((nodes, filings))) = (failed, self.expected(commit).await) {
+            let held = self
+                .rows(
+                    "SELECT uuid, name, parent_uuid FROM datalib_nodes \
+                  WHERE uuid NOT IN (SELECT uuid FROM problem_nodes) ORDER BY uuid",
+                )
+                .await;
+            assert_eq!(held, nodes, "{context}, at {commit}");
+            let held = self
+                .rows("SELECT node_uuid, under_uuid FROM node_filings ORDER BY 1, 2")
+                .await;
+            assert_eq!(held, filings, "{context}, at {commit}");
         }
-        exact
+        failed == 0
     }
 
-    /// What `source` should make of the raw rows, worked out without the
+    /// The nodes and filings of the raw rows, worked out without the
     /// engine: a run from nothing uses it too, and one bug in it can leave
-    /// both stores wrong in the same way.
-    async fn expected(&self, commit: &str) -> (Vec<Vec<String>>, Vec<Vec<String>>) {
-        let raw = doltlite_raw::open_reader(&self.raw, Some(commit))
-            .await
-            .unwrap()
-            .unwrap();
-        let named = |sql: &'static str| {
-            let sql = Sql::dynamic(test_sql_id!(), sql);
-            let pool = raw.pool().clone();
-            async move {
-                let rows: Vec<(String, String)> = sql.query_as().fetch_all(&pool).await.unwrap();
-                rows.into_iter().collect::<BTreeMap<_, _>>()
-            }
-        };
-        let users = named("SELECT id, name FROM users").await;
-        let chats = named("SELECT id, name FROM chats").await;
-        let in_chat = named("SELECT id, chat_id FROM messages").await;
-        let author = named("SELECT id, author FROM messages").await;
-        let payload = named("SELECT id, json(payload) FROM messages").await;
+    /// both stores wrong in the same way. None where a payload asks for
+    /// more than tags, a pin and a reply.
+    async fn expected(&self, commit: &str) -> Option<(Vec<Vec<String>>, Vec<Vec<String>>)> {
+        let raw = doltlite_raw::open_reader(&self.raw, Some(commit)).await;
+        let raw = raw.unwrap().unwrap();
+        let users = rows(raw.pool(), "SELECT id, payload FROM users").await;
+        let chats = rows(raw.pool(), "SELECT id, name FROM chats").await;
+        let sql = "SELECT id, chat_id, author, payload FROM messages";
+        let messages = rows(raw.pool(), sql).await;
         raw.close().await;
 
-        let mut nodes = Vec::new();
+        let mut names: BTreeMap<&str, String> = BTreeMap::new();
+        for user in &users {
+            let said: Value = serde_json::from_str(&user[1]).ok()?;
+            names.insert(&user[0], said["name"].as_str()?.to_string());
+        }
+        let mut nodes = BTreeSet::new();
         let mut filings = Vec::new();
+        let mut node = |uuid: String, name: String, parent: &str| {
+            nodes.insert(vec![uuid, name, parent.to_string()]);
+        };
         let mut tagged: BTreeMap<String, usize> = BTreeMap::new();
-        for (id, chat) in &in_chat {
-            let said: serde_json::Value = serde_json::from_str(&payload[id]).unwrap();
-            let by = &author[id];
-            let mut name = users.get(by).cloned().unwrap_or(format!("user {by}"));
+        let mut held: BTreeMap<&str, usize> = BTreeMap::new();
+        for m in &messages {
+            let [id, chat, by, payload] = &m[..] else {
+                unreachable!()
+            };
+            let said: Value = serde_json::from_str(payload).ok()?;
+            if ["as", "does", "file"].iter().any(|k| !said[k].is_null()) {
+                return None;
+            }
+            let mut name = names.get(by.as_str()).cloned();
+            let name = name.get_or_insert_with(|| format!("user {by}"));
             if let Some(to) = said["reply_to"].as_str() {
-                name += match in_chat.contains_key(to) {
+                *name += match messages.iter().any(|m| m[0] == to) {
                     true => " replies",
                     false => " replies to nothing held",
                 };
             }
-            nodes.push(vec![format!("message:{id}"), name, format!("chat:{chat}")]);
+            *held.entry(chat).or_default() += 1;
+            node(
+                format!("message:{id}"),
+                name.clone(),
+                &format!("talk:{chat}"),
+            );
             for tag in said["tags"].as_array().into_iter().flatten() {
                 let tag = tag.as_str().unwrap();
                 *tagged.entry(tag.to_string()).or_default() += 1;
                 filings.push(vec![format!("message:{id}"), format!("tag:{tag}")]);
             }
             if let Some(pinned) = said["pin"].as_str() {
-                nodes.push(vec![format!("pin:{pinned}"), "null".into(), "null".into()]);
+                node(format!("pin:{pinned}"), "Pin".into(), "null");
             }
         }
-        for chat in in_chat.values().collect::<std::collections::BTreeSet<_>>() {
-            let name = chats.get(chat).unwrap_or(chat).clone();
-            nodes.push(vec![format!("chat:{chat}"), name, "null".into()]);
+        for (chat, n) in held {
+            let row = chats.iter().find(|c| c[0] == chat);
+            let name = row.map_or(chat, |c| c[1].as_str());
+            node(format!("talk:{chat}"), format!("{name} ({n})"), "null");
         }
         for (tag, n) in tagged {
-            nodes.push(vec![
-                format!("tag:{tag}"),
-                format!("{n} messages"),
-                "null".into(),
-            ]);
+            node(format!("tag:{tag}"), format!("{n} messages"), "null");
         }
-        nodes.sort();
+        for name in names
+            .into_values()
+            .chain(chats.iter().map(|c| c[0].clone()))
+        {
+            node(format!("name:{name}"), name, "null");
+        }
         filings.sort();
-        (nodes, filings)
+        Some((nodes.into_iter().collect(), filings))
+    }
+
+    async fn rows(&self, sql: &str) -> Vec<Vec<String>> {
+        let reader = doltlite_raw::open_reader(&path_for(&self.tree()), None)
+            .await
+            .unwrap()
+            .unwrap();
+        let rows = rows(reader.pool(), sql).await;
+        reader.close().await;
+        rows
+    }
+
+    /// Each problem this step filed: what it is about, why, and in which
+    /// words.
+    async fn problems(&self) -> Vec<Vec<String>> {
+        self.rows(
+            "SELECT p.scope_key, p.code, n.preview FROM problem_nodes p \
+               JOIN datalib_nodes n ON n.uuid = p.uuid ORDER BY 1, 2, 3",
+        )
+        .await
+    }
+
+    /// How many messages the chat `uuid` says it holds.
+    async fn count(&self, uuid: &str) -> String {
+        let sql = format!("SELECT item_count FROM datalib_nodes WHERE uuid = '{uuid}'");
+        self.rows(&sql).await.concat().concat()
     }
 
     async fn nodes(&self) -> Vec<String> {
-        contents(&self.organized).await["nodes"]
-            .iter()
-            .map(|r| r[0].clone())
-            .collect()
+        let rows = self
+            .rows(
+                "SELECT uuid FROM datalib_nodes \
+                  WHERE uuid NOT IN (SELECT uuid FROM problem_nodes) ORDER BY uuid",
+            )
+            .await;
+        rows.into_iter().flatten().collect()
     }
 }
 
-/// Batches small enough that a run takes several.
-fn small() -> Limits {
-    Limits {
-        units: 3,
-        commit_every: 4,
-        ..Limits::default()
-    }
+async fn rows(pool: &SqlitePool, sql: &str) -> Vec<Vec<String>> {
+    let rows = Sql::dynamic(test_sql_id!(), sql)
+        .query()
+        .fetch_all(pool)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    rows.iter()
+        .map(|r| {
+            (0..r.columns().len())
+                .map(|i| match r.try_get::<Option<String>, _>(i) {
+                    Ok(v) => v.unwrap_or_else(|| "null".into()),
+                    Err(_) => r
+                        .try_get::<i64, _>(i)
+                        .map_or_else(|_| "?".into(), |n| n.to_string()),
+                })
+                .collect()
+        })
+        .collect()
 }
 
-type Contents = BTreeMap<String, Vec<Vec<String>>>;
-
-const TABLES: &[&str] = &[
-    "nodes",
-    "filings",
-    "organize_tagged",
-    "organize_reads",
-    "organize_failed",
-    "organize_owed",
-    "organize_problems",
-];
-
-/// Every row of every table that says what the source holds.
-async fn contents(store: &Path) -> Contents {
-    let reader = doltlite_raw::open_reader(store, None)
+/// Every row of every table but where the last run left off. A problem's
+/// step is named by its tree, which a store to compare with has not.
+async fn contents(tree: &Path) -> BTreeMap<String, Vec<Vec<String>>> {
+    let reader = doltlite_raw::open_reader(&path_for(tree), None)
         .await
         .unwrap()
         .unwrap();
-    let mut out = Contents::new();
-    for table in TABLES {
-        let rows = Sql::dynamic(test_sql_id!(), format!("SELECT * FROM {table}"))
-            .query()
-            .fetch_all(reader.pool())
-            .await
-            .unwrap();
-        let mut rows: Vec<Vec<String>> = rows
-            .iter()
-            .map(|r| {
-                (0..r.columns().len())
-                    .map(|i| {
-                        r.try_get::<Option<String>, _>(i)
-                            .map(|v| v.unwrap_or_else(|| "null".into()))
-                            .unwrap_or_else(|_| r.get::<i64, _>(i).to_string())
-                    })
-                    .collect()
-            })
-            .collect();
-        rows.sort();
-        out.insert(table.to_string(), rows);
+    let step = datalib_store_meta::step_of(&path_for(tree)).unwrap();
+    let tables = rows(
+        reader.pool(),
+        "SELECT name FROM sqlite_master WHERE type = 'table' \
+           AND name NOT IN ('organize_raw_cursor', '_datalib_meta')",
+    )
+    .await;
+    let mut out = BTreeMap::new();
+    for table in tables.into_iter().flatten() {
+        let mut held = rows(reader.pool(), &format!("SELECT * FROM {table}")).await;
+        for cell in held.iter_mut().flatten() {
+            *cell = cell.replace(&step, "<step>");
+        }
+        held.sort();
+        out.insert(table, held);
     }
     reader.close().await;
     out
 }
 
-fn message(id: &str, chat: &str, author: &str, payload: &str) -> String {
-    format!(
-        "INSERT OR REPLACE INTO messages VALUES ('{id}', '{chat}', '{author}', jsonb('{payload}'))"
-    )
+fn small() -> Limits {
+    Limits {
+        units: 2,
+        commit_every: 3,
+        ..Limits::default()
+    }
+}
+
+fn sent(id: &str, chat: &str, author: &str, payload: &str) -> String {
+    format!("INSERT OR REPLACE INTO messages VALUES ('{id}', '{chat}', '{author}', '{payload}')")
+}
+
+fn user(id: &str, name: &str) -> String {
+    format!("INSERT OR REPLACE INTO users VALUES ('{id}', '{{\"name\":\"{name}\"}}')")
+}
+
+async fn started() -> World {
+    let world = World::new().await;
+    world
+        .go(&[
+            &user("u1", "Picard"),
+            &user("u2", "Riker"),
+            &sent("m1", "c1", "u1", "{}"),
+            &sent("m2", "c1", "u2", "{}"),
+            &sent("m3", "c2", "u1", "{}"),
+        ])
+        .await;
+    world
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nodes_follow_their_units() {
+    let world = started().await;
+    let all = [
+        "message:m1",
+        "message:m2",
+        "message:m3",
+        "name:Picard",
+        "name:Riker",
+        "talk:c1",
+        "talk:c2",
+    ];
+    assert_eq!(world.nodes().await, all);
+    let gone = world
+        .go(&["DELETE FROM messages WHERE chat_id = 'c2'"])
+        .await;
+    assert_eq!((gone.nodes_removed, gone.documents_removed), (2, 1));
+    let left: Vec<&str> = all
+        .into_iter()
+        .filter(|n| !["talk:c2", "message:m3"].contains(n))
+        .collect();
+    assert_eq!(world.nodes().await, left);
+    let renamed = world.go(&[&user("u2", "Number One")]).await;
+    assert_eq!(
+        renamed.built,
+        [("message", 1), ("chat", 1), ("tag", 0), ("name", 1)]
+    );
+    let said = world
+        .rows("SELECT preview FROM datalib_nodes WHERE uuid = 'message:m2'")
+        .await;
+    assert!(said[0][0].starts_with("Number One"), "{said:?}");
+}
+
+/// Of two units that claim one node the first by name has it, whichever is
+/// built first; the other is without it until it is free.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_two_units_claim_is_the_first_ones() {
+    let world = started().await;
+    let carrying = "{\"as\":\"m3\"}";
+    world.go(&[&sent("m2", "c1", "u2", carrying)]).await;
+    let holds = "SELECT document_uuid FROM datalib_nodes WHERE uuid = 'message:m3'";
+    assert_eq!(world.rows(holds).await, [["talk:c1"]]);
+    assert!(world.nodes().await.contains(&"talk:c2".to_string()));
+    assert_eq!(world.count("talk:c1").await, "2");
+    assert_eq!(world.count("talk:c2").await, "0");
+    let problems = world.problems().await;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0][..2], ["message:m3", "ignored"]);
+    let at = world.commit(&[]).await;
+    world.check(&SHIP, &at, "claimed").await;
+
+    world.go(&[&sent("m2", "c1", "u2", "{}")]).await;
+    assert_eq!(world.rows(holds).await, [["talk:c2"]]);
+    assert_eq!(world.count("talk:c2").await, "1");
+    assert_eq!(world.problems().await, Vec::<Vec<String>>::new());
+    let at = world.commit(&[]).await;
+    world.check(&SHIP, &at, "free again").await;
+}
+
+/// The holder let go and a later unit took the node in one batch, and the
+/// unit before that one, which had asked for it too, was never told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_passed_on_goes_to_the_first_who_asked_for_it() {
+    let world = World::new().await;
+    let claiming = |m: &str, n: u32| sent(m, "c1", "u1", &format!("{{\"as\":\"x\",\"n\":{n}}}"));
+    world
+        .go(&[&claiming("m1", 0), &claiming("m2", 0), &claiming("m3", 0)])
+        .await;
+    world
+        .go(&[&sent("m1", "c1", "u1", "{}"), &claiming("m3", 1)])
+        .await;
+    let holds = "SELECT unit FROM organize_nodes WHERE uuid = 'message:x'";
+    assert_eq!(world.rows(holds).await, [["m2"]]);
+}
+
+/// The chat is built again for a message in it, and no other message is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_message_builds_itself_and_its_chats_row() {
+    let world = started().await;
+    let before = world.count("talk:c1").await;
+    let ran = world.go(&[&sent("m4", "c1", "u2", "{}")]).await;
+    assert_eq!(
+        ran.built,
+        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
+    );
+    assert_eq!((before.as_str(), ran.nodes), ("2", 2));
+    assert_eq!(world.count("talk:c1").await, "3");
+}
+
+/// No raw row says that a file the store had lost is there again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_comes_back_reaches_who_asked_for_it() {
+    let world = started().await;
+    let hash = blake3_hex(b"Engage.");
+    let carrying = format!("{{\"file\":\"{hash}\"}}");
+    world.go(&[&sent("m2", "c1", "u2", &carrying)]).await;
+    let said = "SELECT preview FROM datalib_nodes WHERE uuid = 'file:m2'";
+    assert_eq!(world.rows(said).await, [["held: false"]]);
+    assert_eq!(world.go(&[]).await.units(), 0);
+
+    let files = BlobCas::open(&cas_path_for(&world.raw)).await.unwrap();
+    assert_eq!(files.put(b"Engage.", None).await.unwrap(), hash);
+    files.close().await;
+    let ran = world.go(&[]).await;
+    assert_eq!(world.rows(said).await, [["held: true"]]);
+    assert_eq!(
+        ran.built,
+        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
+    );
+    let at = world.commit(&[]).await;
+    world.check(&SHIP, &at, "the file is back").await;
+    assert_eq!(world.go(&[]).await.units(), 0);
+}
+
+/// A unit that fails keeps its nodes, but not one that was taken from it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_unit_does_not_keep_a_node_it_lost() {
+    let world = started().await;
+    world
+        .go(&[
+            &sent("m2", "c1", "u2", "{\"as\":\"m3\"}"),
+            &sent("m3", "c2", "u1", "{\"does\":\"fail\"}"),
+        ])
+        .await;
+    let holds = "SELECT document_uuid FROM datalib_nodes WHERE uuid = 'message:m3'";
+    assert_eq!(world.rows(holds).await, [["talk:c1"]]);
+    let problems = world.problems().await;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0][..2], ["message:m3", "render_failed"]);
+}
+
+/// A build that errs, one that panics and one no store would take each
+/// cost their own unit only, which keeps its nodes and says why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_unit_keeps_its_nodes_and_says_why() {
+    for (does, says) in [
+        ("fail", "a payload this build cannot read"),
+        ("panic", "the build fell over"),
+        ("repeat", "two of its nodes have the uuid"),
+    ] {
+        let world = started().await;
+        let payload = format!("{{\"does\":\"{does}\"}}");
+        let broken = world
+            .go(&[
+                &sent("m2", "c1", "u2", &payload),
+                &sent("m4", "c3", "u2", &payload),
+                &sent("m5", "c4", "u2", "{}"),
+            ])
+            .await;
+        assert_eq!(broken.failed, 2, "{does}");
+        let nodes = world.nodes().await;
+        assert!(nodes.contains(&"message:m2".to_string()), "{does}");
+        assert!(nodes.contains(&"talk:c4".to_string()), "{does}");
+        let problems = world.problems().await;
+        let about: Vec<&str> = problems.iter().map(|p| p[0].as_str()).collect();
+        assert_eq!(about, ["message:m4", "talk:c1"], "{does}: {problems:?}");
+        assert!(
+            problems.iter().all(|p| p[2].contains(says)),
+            "{does}: {problems:?}"
+        );
+        world
+            .go(&["UPDATE messages SET payload = '{}' WHERE id IN ('m2', 'm4')"])
+            .await;
+        assert_eq!(world.problems().await, Vec::<Vec<String>>::new(), "{does}");
+    }
+}
+
+/// A piece no reader could draw is found while the document is stored, and
+/// takes only itself out of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_cannot_be_drawn_is_a_problem_before_anyone_opens_it() {
+    let world = started().await;
+    let undrawable = "{\"does\":\"undrawable\"}";
+    let ran = world.go(&[&sent("m2", "c1", "u2", undrawable)]).await;
+    assert_eq!(ran.failed, 0);
+    let problems = world.problems().await;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0][..2], ["talk:c1", "render_failed"]);
+    let store = IndexedMarkdownStore::open_for_reading(&world.tree(), None)
+        .unwrap()
+        .unwrap();
+    let text = store.document_text("talk:c1").unwrap().unwrap();
+    store.close();
+    assert!(
+        text.contains("Picard") && text.contains("could not be shown"),
+        "{text}"
+    );
+    world.go(&[&sent("m2", "c1", "u2", "{}")]).await;
+    assert_eq!(world.problems().await, Vec::<Vec<String>>::new());
+}
+
+/// Every unit that reads a row that will not parse finds the one problem,
+/// which stands until none does.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unparsable_row_is_one_problem_however_many_read_it() {
+    let world = started().await;
+    world
+        .go(&["UPDATE users SET payload = '{' WHERE id = 'u1'"])
+        .await;
+    let found = world
+        .rows("SELECT fn, unit FROM organize_problems ORDER BY 1, 2")
+        .await;
+    assert_eq!(
+        found,
+        [["message", "m1"], ["message", "m3"], ["name", "u1"]]
+    );
+    let problems = world.problems().await;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0][..2], ["users:u1", "undeserializable"]);
+
+    world
+        .go(&["DELETE FROM messages WHERE author = 'u1'"])
+        .await;
+    assert_eq!(world.problems().await, problems, "one unit still reads it");
+    world.go(&[&user("u1", "Picard")]).await;
+    assert_eq!(world.problems().await, Vec::<Vec<String>>::new());
+}
+
+/// A store an earlier build filled is brought along where it is: what it
+/// put under other units is taken over, or goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_another_writer_filled_is_taken_over() {
+    let world = World::new().await;
+    // As an earlier build stored one: whole.
+    let of = |uuid: &str, message: &str| RenderedDocument {
+        document_uuid: uuid.to_string(),
+        source_id: "enterprise".to_string(),
+        render_unit_key: Some("an older key".to_string()),
+        render_version: 1,
+        rows: vec![row(uuid, uuid, "old"), row(uuid, message, "old")],
+        sections: vec![Section::says(Some(uuid), vec![Block::Plain("old".into())])],
+        front: Default::default(),
+        heading: None,
+        edges: Vec::new(),
+        filings: Vec::new(),
+        contact: None,
+        photos: Vec::new(),
+        images: Vec::new(),
+        problems: Vec::new(),
+    };
+    let store = IndexedMarkdownStore::open(&world.tree(), Provider::Test)
+        .unwrap()
+        .with_now(NOW);
+    for md in [
+        of("talk:c1", "message:m9"),
+        of("talk:old", "message:m1"),
+        of("talk:no one's", "message:no one's"),
+    ] {
+        store.put_document(&md).unwrap();
+    }
+    store.commit("an older build's").unwrap();
+    store.close();
+    let at = world
+        .commit(&[&user("u1", "Picard"), &sent("m1", "c1", "u1", "{}")])
+        .await;
+    let stopped = Limits {
+        stop_after: Some(0),
+        ..small()
+    };
+    world.to(&SHIP, &at, stopped).await;
+    assert_eq!(
+        world.nodes().await.len(),
+        6,
+        "nothing goes before it is replaced"
+    );
+    world.to(&SHIP, &at, small()).await;
+    assert_eq!(
+        world.nodes().await,
+        ["message:m1", "name:Picard", "talk:c1"]
+    );
+    world.check(&SHIP, &at, "taken over").await;
+}
+
+/// A sync that changed nothing a function reads leaves the store alone,
+/// its last commit and all: a column none declares is not read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_no_function_reads_moves_nothing() {
+    let world = started().await;
+    let head = || async {
+        world
+            .rows("SELECT hash FROM dolt_branches WHERE name = 'main'")
+            .await
+    };
+    let before = head().await;
+    let ran = world
+        .go(&[
+            "INSERT INTO logs VALUES ('l1')",
+            "UPDATE chats SET seen = 'today'",
+        ])
+        .await;
+    assert_eq!((ran.moved, ran.raw_changes, ran.units()), (false, 0, 0));
+    assert_eq!(head().await, before);
 }
 
 const START: &[&str] = &[
-    "INSERT INTO users VALUES ('u1', 'Picard'), ('u2', 'Riker')",
+    "INSERT INTO users VALUES ('u1', '{\"name\":\"Picard\"}'), ('u2', '{\"name\":\"Riker\"}')",
     "INSERT INTO chats VALUES ('c1', 'Bridge', 'channel', ''), ('c2', 'Riker', 'dm', '')",
     "INSERT INTO messages VALUES \
-     ('m1', 'c1', 'u1', jsonb('{\"tags\":[\"warp\"]}')), \
-     ('m2', 'c1', 'u2', jsonb('{\"reply_to\":\"m1\"}')), \
-     ('m3', 'c2', 'u1', jsonb('{\"tags\":[\"warp\",\"tea\"]}'))",
+     ('m1', 'c1', 'u1', '{\"tags\":[\"warp\"]}'), \
+     ('m2', 'c1', 'u2', '{\"reply_to\":\"m1\"}'), \
+     ('m3', 'c2', 'u1', '{\"tags\":[\"warp\",\"tea\"]}')",
 ];
 
 /// One-statement changes that between them reach every kind of read, and
 /// each other: applied in any order they delete what was made, make what
 /// was missing, and put values back.
 const CHANGES: &[&str] = &[
-    "UPDATE users SET name = 'Captain Picard' WHERE id = 'u1'",
-    "UPDATE users SET name = 'Picard' WHERE id = 'u1'",
+    "UPDATE users SET payload = '{\"name\":\"Captain Picard\"}' WHERE id = 'u1'",
+    "UPDATE users SET payload = '{\"name\":\"Riker\"}' WHERE id = 'u1'",
     "DELETE FROM users WHERE id = 'u1'",
-    "INSERT OR REPLACE INTO users VALUES ('u3', 'Data')",
-    "INSERT OR REPLACE INTO messages VALUES ('m4', 'c1', 'u3', jsonb('{\"reply_to\":\"m9\",\"tags\":[\"tea\"]}'))",
-    "INSERT OR REPLACE INTO messages VALUES ('m9', 'c3', 'u2', jsonb('{}'))",
+    "INSERT OR REPLACE INTO users VALUES ('u3', '{\"name\":\"Data\"}')",
+    "INSERT OR REPLACE INTO messages VALUES ('m4', 'c1', 'u3', '{\"reply_to\":\"m9\",\"tags\":[\"tea\"]}')",
+    "INSERT OR REPLACE INTO messages VALUES ('m9', 'c3', 'u2', '{}')",
     "DELETE FROM messages WHERE id = 'm1'",
     "UPDATE messages SET chat_id = 'c2' WHERE id = 'm1'",
-    "UPDATE messages SET payload = jsonb('{\"tags\":[\"tea\"]}') WHERE id = 'm1'",
-    "UPDATE messages SET payload = jsonb('{\"tags\":[\"warp\"]}') WHERE id = 'm1'",
-    "UPDATE messages SET payload = jsonb('{\"fails\":true}') WHERE id = 'm3'",
+    "UPDATE messages SET payload = '{\"tags\":[\"tea\"],\"pin\":\"p\"}' WHERE id = 'm1'",
+    "UPDATE messages SET payload = '{\"as\":\"m1\",\"pin\":\"p\"}' WHERE id = 'm3'",
+    "UPDATE messages SET payload = '{\"does\":\"fail\"}' WHERE id = 'm3'",
     "DELETE FROM messages WHERE chat_id = 'c2'",
     "UPDATE chats SET name = 'Main Bridge' WHERE id = 'c1'",
     "DELETE FROM chats WHERE id = 'c1'",
@@ -489,9 +894,8 @@ async fn every_pair_of_changes_ends_where_a_run_from_nothing_does() {
     let mut set = tokio::task::JoinSet::new();
     for (i, first) in CHANGES.iter().enumerate() {
         set.spawn(async move {
-            let (source, world) = (source(), World::new().await);
-            let start = world.commit(START).await;
-            world.go(&source, &start).await;
+            let world = World::new().await;
+            world.go(START).await;
             for (j, second) in CHANGES.iter().enumerate() {
                 let one = world.commit(&[first]).await;
                 let two = world.commit(&[second]).await;
@@ -501,13 +905,10 @@ async fn every_pair_of_changes_ends_where_a_run_from_nothing_does() {
                     stop_after: Some((i + j) % 5),
                     ..Limits::default()
                 };
-                world
-                    .organize(&source, &world.organized, &one, stop)
-                    .await
-                    .unwrap();
-                world.go(&source, &two).await;
+                world.to(&SHIP, &one, stop).await;
+                world.to(&SHIP, &two, small()).await;
                 let context = format!("{first:?} then {second:?}, stopped");
-                world.check(&source, &two, &context).await;
+                world.check(&SHIP, &two, &context).await;
                 // Back to where every pair starts: the changes in reverse.
                 let mut back = vec![
                     "DELETE FROM users",
@@ -515,10 +916,10 @@ async fn every_pair_of_changes_ends_where_a_run_from_nothing_does() {
                     "DELETE FROM messages",
                 ];
                 back.extend(START);
-                let again = world.commit(&back).await;
-                world.go(&source, &again).await;
+                world.go(&back).await;
             }
-            world.check(&source, &start, "back at the start").await;
+            let start = world.commit(&[]).await;
+            world.check(&SHIP, &start, "back at the start").await;
         });
     }
     while let Some(done) = set.join_next().await {
@@ -538,54 +939,51 @@ impl Rng {
     }
 }
 
-fn random_change(rng: &mut Rng) -> String {
-    let (m, c, u) = (rng.below(12), rng.below(4), rng.below(4));
-    match rng.below(9) {
+/// `wild` makes ids claimed twice and given up, and rows that cannot be
+/// read, built or drawn.
+fn random_change(rng: &mut Rng, wild: bool) -> String {
+    let (m, c, u) = (rng.below(10), rng.below(4), rng.below(4));
+    match rng.below(10) {
         0 => format!("DELETE FROM messages WHERE id = 'm{m}'"),
         1 => format!("DELETE FROM chats WHERE id = 'c{c}'"),
         2 => format!("DELETE FROM users WHERE id = 'u{u}'"),
-        3 => format!(
-            "INSERT OR REPLACE INTO users VALUES ('u{u}', 'Ensign {}')",
-            rng.below(3)
-        ),
+        3 => user(&format!("u{u}"), &format!("Ensign {}", rng.below(3))),
         4 => format!(
             "INSERT OR REPLACE INTO chats VALUES ('c{c}', 'Deck {}', '{}', '')",
             rng.below(3),
             ["dm", "channel"][rng.below(2)]
         ),
         5 => format!("UPDATE messages SET chat_id = 'c{c}' WHERE id = 'm{m}'"),
+        6 if wild => format!("INSERT OR REPLACE INTO users VALUES ('u{u}', '{{')"),
         _ => {
             let payload = match rng.below(60) {
-                0 => "{\"fails\":true}".to_string(),
-                1..=20 => format!("{{\"reply_to\":\"m{}\"}}", rng.below(12)),
+                0 => "{\"does\":\"fail\"}".to_string(),
+                1..=20 => format!("{{\"reply_to\":\"m{}\"}}", rng.below(10)),
+                21..=40 if wild => format!("{{\"as\":\"m{}\"}}", rng.below(10)),
+                41..=43 if wild => "{\"does\":\"undrawable\"}".to_string(),
+                44 if wild => "{".to_string(),
                 _ => format!("{{\"tags\":[\"t{}\"]}}", rng.below(3)),
             };
-            message(
-                &format!("m{m}"),
-                &format!("c{c}"),
-                &format!("u{u}"),
-                &payload,
-            )
+            let (m, c, u) = (format!("m{m}"), format!("c{c}"), format!("u{u}"));
+            sent(&m, &c, &u, &payload)
         }
     }
 }
 
 /// Long random histories. A run covers any number of commits, forward or
 /// back, may stop partway, and the raw rows may move on before the next.
-#[tokio::test(flavor = "multi_thread")]
-async fn random_histories_end_where_a_run_from_nothing_does() {
+async fn histories(seeds: std::ops::RangeInclusive<u64>) {
     let mut set = tokio::task::JoinSet::new();
-    for seed in 1..=12 {
+    for seed in seeds {
         set.spawn(async move {
             let mut rng = Rng(seed * 0x9E37_79B9);
-            let source = source();
             let world = World::new().await;
             let mut commits = vec![world.commit(START).await];
             let (mut checks, mut exact) = (0, 0);
-            for step in 0..60 {
+            for step in 0..40 {
                 for _ in 0..=rng.below(3) {
                     let changes: Vec<String> = (0..=rng.below(4))
-                        .map(|_| random_change(&mut rng))
+                        .map(|_| random_change(&mut rng, seed % 2 == 0))
                         .collect();
                     let changes: Vec<&str> = changes.iter().map(String::as_str).collect();
                     commits.push(world.commit(&changes).await);
@@ -601,14 +999,10 @@ async fn random_histories_end_where_a_run_from_nothing_does() {
                     stop_after: stops.then(|| rng.below(8)),
                     ..Limits::default()
                 };
-                let ran = world
-                    .organize(&source, &world.organized, &to, limits)
-                    .await
-                    .unwrap();
-                if ran.finished {
+                if world.to(&SHIP, &to, limits).await.finished {
                     let context = format!("seed {seed}, step {step}");
                     checks += 1;
-                    exact += usize::from(world.check(&source, &to, &context).await);
+                    exact += usize::from(world.check(&SHIP, &to, &context).await);
                 }
             }
             (checks, exact)
@@ -623,331 +1017,213 @@ async fn random_histories_end_where_a_run_from_nothing_does() {
     assert!(exact * 2 > checks, "{exact} of {checks} compared every row");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn histories_one_to_six_end_where_a_run_from_nothing_does() {
+    histories(1..=6).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn histories_seven_to_twelve_end_where_a_run_from_nothing_does() {
+    histories(7..=12).await;
+}
+
 /// The hole a cursor written at the end leaves: a run builds from a new
 /// value and dies, the value goes back, and a diff from the old cursor
 /// sees nothing.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_value_put_back_after_a_stopped_run_is_not_missed() {
-    let (source, world) = (source(), World::new().await);
-    let start = world.commit(START).await;
-    world.go(&source, &start).await;
-    let renamed = world
-        .commit(&["UPDATE users SET name = 'Locutus' WHERE id = 'u1'"])
-        .await;
+    let world = World::new().await;
+    world.go(START).await;
+    let renamed = world.commit(&[&user("u1", "Locutus")]).await;
     let stop = Limits {
         units: 1,
         commit_every: 1,
         stop_after: Some(1),
         ..Limits::default()
     };
-    let stopped = world
-        .organize(&source, &world.organized, &renamed, stop)
-        .await
-        .unwrap();
-    assert!(!stopped.finished);
-    let back = world
-        .commit(&["UPDATE users SET name = 'Picard' WHERE id = 'u1'"])
-        .await;
-    world.go(&source, &back).await;
-    world.check(&source, &back, "put back").await;
+    assert!(!world.to(&SHIP, &renamed, stop).await.finished);
+    let back = world.commit(&[&user("u1", "Picard")]).await;
+    world.to(&SHIP, &back, small()).await;
+    world.check(&SHIP, &back, "put back").await;
 }
 
 /// A later build files direct messages under a node of their own: the
 /// bumped version builds every chat again, no raw row having changed.
 /// Going back to the older build takes the node away.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_version_bump_can_file_what_is_there_under_a_new_node() {
     let world = World::new().await;
     let start = world.commit(START).await;
-    let old = source();
-    world.go(&old, &start).await;
+    world.to(&SHIP, &start, small()).await;
     assert!(!world.nodes().await.contains(&"dms".to_string()));
 
-    let new = Source {
-        functions: vec![
-            Box::new(Messages),
-            Box::new(Chats { dms: true }),
-            Box::new(Dms),
-            Box::new(Tags),
+    const NEW: Enterprise = Enterprise {
+        functions: &[
+            MESSAGE,
+            CHAT,
+            Function::new("dms", Units::One("dms")),
+            TAG,
+            NAME,
         ],
-        ..source()
+        version: 2,
     };
-    let bumped = world.go(&new, &start).await;
+    let bumped = world.to(&NEW, &start, small()).await;
+    let all = [
+        ("message", 3),
+        ("chat", 2),
+        ("dms", 1),
+        ("tag", 2),
+        ("name", 4),
+    ];
+    assert_eq!(bumped.built, all);
+    let parents = "SELECT uuid, parent_uuid FROM datalib_nodes \
+                    WHERE uuid LIKE 'talk:%' OR uuid = 'dms' ORDER BY uuid";
     assert_eq!(
-        bumped.built,
-        [("messages", 0), ("chats", 2), ("dms", 1), ("tags", 0)]
+        world.rows(parents).await,
+        [["dms", "null"], ["talk:c1", "null"], ["talk:c2", "dms"]]
     );
-    let held = contents(&world.organized).await;
-    let parent = |uuid: &str| {
-        let row = held["nodes"].iter().find(|r| r[0] == uuid).unwrap();
-        row[5].clone()
-    };
-    assert_eq!(parent("chat:c2"), "dms");
-    assert_eq!(parent("chat:c1"), "null");
-    assert!(world.nodes().await.contains(&"dms".to_string()));
 
-    world.go(&old, &start).await;
+    world.to(&SHIP, &start, small()).await;
     assert!(!world.nodes().await.contains(&"dms".to_string()));
-    world.check(&old, &start, "the older build").await;
-}
-
-struct Listed(Units);
-
-#[async_trait]
-impl Organize for Listed {
-    fn name(&self) -> &'static str {
-        "listed"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn helpers(&self) -> Vec<&'static Table> {
-        vec![&TAGGED]
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![self.0]
-    }
-    async fn build(&self, unit: &str, _: &Reader) -> Result<Output> {
-        Ok(Output::rows([
-            node(format!("listed:{unit}"), "Listed").row()
-        ]))
-    }
+    world.check(&SHIP, &start, "the older build").await;
 }
 
 /// Which rows name the units can move with no version bumped, and what the
 /// old ones named must still go.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn units_named_by_other_rows_are_all_built_again() {
     let world = World::new().await;
     let start = world.commit(START).await;
-    let from = |units| Source {
-        functions: vec![Box::new(Listed(units))],
-        ..source()
+    const BY_MESSAGE: Enterprise = Enterprise {
+        functions: &[Function::new("listed", Units::Rows(&MESSAGES))],
+        version: 1,
     };
-    world.go(&from(Units::Rows(&MESSAGES)), &start).await;
-    let by_chat = from(Units::Values(&MESSAGES, "chat_id"));
-    world.go(&by_chat, &start).await;
+    world.to(&BY_MESSAGE, &start, small()).await;
+    const BY_CHAT: Enterprise = Enterprise {
+        functions: &[Function::new("listed", Units::Values(&MESSAGES, "chat_id"))],
+        version: 1,
+    };
+    world.to(&BY_CHAT, &start, small()).await;
     assert_eq!(world.nodes().await, ["listed:c1", "listed:c2"]);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_changed_setting_builds_everything_again() {
     let world = World::new().await;
     let start = world.commit(START).await;
-    world.go(&source(), &start).await;
-    let set = Source {
-        params: "time_zone=UTC".into(),
-        ..source()
-    };
-    assert_eq!(world.go(&set, &start).await.units(), 7);
-    assert_eq!(world.go(&set, &start).await.units(), 0);
+    for (params, units) in [("", 11), ("", 0), ("in UTC", 11), ("in UTC", 0)] {
+        let tree = world.tree();
+        let ran = world.run_into(&tree, &SHIP, params, &start, small());
+        assert_eq!(ran.await.unwrap().units(), units, "{params:?}");
+    }
 }
 
-/// A column no function declares costs nothing when it moves.
-#[tokio::test]
-async fn an_undeclared_column_owes_nothing() {
-    let (source, world) = (source(), World::new().await);
-    let start = world.commit(START).await;
-    world.go(&source, &start).await;
-    let seen = world.commit(&["UPDATE chats SET seen = 'today'"]).await;
-    let report = world.go(&source, &seen).await;
-    assert_eq!((report.raw_changes, report.units()), (0, 0));
-}
-
-/// A table that gains a column is read again whole.
-#[tokio::test]
-async fn a_reshaped_table_owes_everyone_who_reads_it() {
-    let (source, world) = (source(), World::new().await);
-    let start = world.commit(START).await;
-    world.go(&source, &start).await;
+/// Another build's columns: a diff across them is not to be relied on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reshaped_table_is_read_again_whole() {
+    let world = World::new().await;
+    world.go(START).await;
     let wider = world
         .commit(&[
             "ALTER TABLE chats ADD COLUMN topic TEXT",
             "DELETE FROM chats WHERE id = 'c1'",
         ])
         .await;
-    let report = world.go(&source, &wider).await;
-    assert_eq!(report.built, [("messages", 0), ("chats", 2), ("tags", 0)]);
-    world.check(&source, &wider, "reshaped").await;
-}
-
-/// A unit that cannot be built keeps what it had and says why, and is
-/// tried again when what it read changes, not before.
-#[tokio::test]
-async fn a_failed_unit_keeps_its_rows_until_it_builds() {
-    let (source, world) = (source(), World::new().await);
-    let start = world.commit(START).await;
-    world.go(&source, &start).await;
-    let broken = world
-        .commit(&["UPDATE messages SET payload = jsonb('{\"fails\":true}') WHERE id = 'm1'"])
-        .await;
-    assert_eq!(world.go(&source, &broken).await.failed, 1);
-    assert!(world.nodes().await.contains(&"message:m1".to_string()));
-    let failed = contents(&world.organized).await["organize_failed"].clone();
-    assert_eq!(
-        failed,
-        [["messages", "m1", "a payload this build cannot read"]]
-    );
-    let other = world
-        .commit(&["UPDATE users SET name = 'Q' WHERE id = 'u2'"])
-        .await;
-    assert_eq!(world.go(&source, &other).await.failed, 0);
-    let gone = world
-        .commit(&["DELETE FROM messages WHERE id = 'm1'"])
-        .await;
-    world.go(&source, &gone).await;
-    assert!(!world.nodes().await.contains(&"message:m1".to_string()));
-    world.check(&source, &gone, "gone").await;
+    assert_eq!(world.to(&SHIP, &wider, small()).await.units(), 11);
+    world.check(&SHIP, &wider, "reshaped").await;
 }
 
 /// A node may pass from one unit to another in one change, whichever is
-/// built first, and two units may not both write it.
-#[tokio::test]
-async fn a_node_has_one_owner_and_can_change_hands() {
-    let (source, world) = (source(), World::new().await);
-    let pin = |m: &str| message(m, "c1", "u1", "{\"pin\":\"p\"}");
-    let plain = |m: &str| message(m, "c1", "u1", "{}");
+/// built first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_can_change_hands() {
+    let world = World::new().await;
+    let pin = |m: &str| sent(m, "c1", "u1", "{\"pin\":\"p\"}");
+    let plain = |m: &str| sent(m, "c1", "u1", "{}");
     let one_by_one = Limits {
         units: 1,
         ..Limits::default()
     };
-    let mut at = world.commit(START).await;
-    world.go(&source, &at).await;
+    world.go(START).await;
     for (has, had) in [("m1", "m3"), ("m3", "m1"), ("m1", "m3")] {
-        at = world.commit(&[&pin(has), &plain(had)]).await;
-        world
-            .organize(&source, &world.organized, &at, one_by_one)
-            .await
-            .unwrap();
-        world.check(&source, &at, "handed on").await;
-    }
-    let both = world.commit(&[&pin("m1"), &pin("m3")]).await;
-    for limits in [one_by_one, Limits::default()] {
-        let error = world
-            .organize(&source, &world.organized, &both, limits)
-            .await
-            .unwrap_err();
-        let error = format!("{error:#}");
-        assert!(
-            error.contains("two units write pin:p") && error.contains("m1") && error.contains("m3"),
-            "{error}"
-        );
+        let at = world.commit(&[&pin(has), &plain(had)]).await;
+        world.to(&SHIP, &at, one_by_one).await;
+        world.check(&SHIP, &at, "handed on").await;
     }
 }
 
 /// Units built together ask together: a thousand messages take a handful
 /// of statements, and a new one in a long chat reads none of the others.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn units_are_read_in_bulk_and_a_long_chat_is_not_read_again() {
-    let (source, world) = (source(), World::new().await);
+    let world = World::new().await;
     world.commit(START).await;
     let full = world
         .commit(&[
             "WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < 1999) \
-             INSERT INTO messages SELECT 'm' || i, 'c1', 'u1', jsonb('{}') FROM n",
+             INSERT INTO messages SELECT 'm' || i, 'c1', 'u1', '{}' FROM n",
         ])
         .await;
-    let cold = world
-        .organize(&source, &world.organized, &full, Limits::default())
-        .await
-        .unwrap();
-    assert!(cold.units() > 1000 && cold.statements < 20, "{cold:?}");
-    let one = world.commit(&[&message("m5", "c1", "u1", "{}")]).await;
-    let warm = world.go(&source, &one).await;
-    assert_eq!(warm.built, [("messages", 1), ("chats", 1), ("tags", 0)]);
+    let cold = world.to(&SHIP, &full, Limits::default()).await;
+    assert!(cold.units() > 1000 && cold.statements < 25, "{cold:?}");
+    let warm = world.go(&[&sent("m5", "c1", "u1", "{}")]).await;
+    assert_eq!(
+        warm.built,
+        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
+    );
     assert!(warm.bytes_read < 200, "{warm:?}");
 }
 
-struct Wrong(&'static str);
-
-#[async_trait]
-impl Organize for Wrong {
-    fn name(&self) -> &'static str {
-        "wrong"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![Units::One("it")]
-    }
-    fn helpers(&self) -> Vec<&'static Table> {
-        vec![&TAGGED]
-    }
-    async fn build(&self, _: &str, read: &Reader) -> Result<Output> {
-        match self.0 {
-            "unindexed" => drop(read.list(&MESSAGES, "author", "u1").await?),
-            "undeclared column" => drop(read.list(&USERS, "email", "x").await?),
-            "own table" => drop(read.whole(&TAGGED).await?),
-            "unlisted" => drop(read.whole(&CHATS).await?),
-            "waits" => std::future::pending::<()>().await,
-            other => unreachable!("{other}"),
-        }
-        Ok(Output::default())
-    }
-}
-
 /// What a function may not do is refused by name, not answered wrongly.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn what_a_function_may_not_do_is_refused() {
-    let world = World::new().await;
-    let at = world.commit(START).await;
-    for (wrong, says, stops) in [
+    const ONE: Units = Units::One("it");
+    const REFUSED: &[(&[Function], &str, bool)] = &[
         (
-            "unindexed",
+            &[Function::new("unindexed", ONE)],
             "messages has no index that starts with author",
             true,
         ),
         (
-            "unlisted",
-            "chats is read, and the source does not list it",
+            &[Function::new("unlisted", ONE)],
+            "logs is read, and the source does not list it",
             true,
         ),
-        ("waits", "wait on something that is not the reader", true),
-        ("undeclared column", "users declares no column email", false),
         (
-            "own table",
+            &[Function::new("waits", ONE)],
+            "wait on something that is not the reader",
+            true,
+        ),
+        (
+            &[TAG, MESSAGE],
+            "takes its units from organize_tagged, which is not finished before it",
+            true,
+        ),
+        (
+            &[Function::new("undeclared column", ONE)],
+            "users declares no column email",
+            false,
+        ),
+        (
+            &[Function::new("own table", ONE).writes(&TAGGED)],
             "organize_tagged is written by this function or a later one",
             false,
         ),
-    ] {
-        let source = Source {
-            raw: vec![&MESSAGES, &USERS],
-            functions: vec![Box::new(Wrong(wrong))],
-            shared: vec![&NODES, &FILINGS],
-            ..Source::of("enterprise")
+    ];
+    for (functions, says, stops) in REFUSED {
+        let world = World::new().await;
+        let at = world.commit(START).await;
+        let source = Enterprise {
+            functions,
+            version: 1,
         };
-        let store = world
-            ._dir
-            .path()
-            .join(format!("{}.doltlite_db", wrong.replace(' ', "_")));
-        let ran = world.organize(&source, &store, &at, small()).await;
-        let said = if stops {
-            format!("{:#}", ran.unwrap_err())
-        } else {
-            contents(&store).await["organize_failed"][0][2].clone()
+        let tree = world.tree();
+        let ran = world.run_into(&tree, &source, "", &at, small());
+        let said = match (ran.await, stops) {
+            (Err(e), true) => format!("{e:#}"),
+            (Ok(_), false) => world.problems().await[0][2].clone(),
+            (ran, _) => panic!("{says}: {ran:?}"),
         };
-        assert!(said.contains(says), "{wrong}: {said}");
+        assert!(said.contains(says), "{said}");
     }
-}
-
-/// A run with nothing new writes nothing, so it makes no commit.
-#[tokio::test]
-async fn a_run_with_nothing_new_writes_nothing() {
-    let (source, world) = (source(), World::new().await);
-    let at = world.commit(START).await;
-    world.go(&source, &at).await;
-    let head = |store: PathBuf| async move {
-        let r = doltlite_raw::open_reader(&store, None)
-            .await
-            .unwrap()
-            .unwrap();
-        let commit = r.pin().commit().to_string();
-        r.close().await;
-        commit
-    };
-    let before = head(world.organized.clone()).await;
-    let again = world.go(&source, &at).await;
-    assert_eq!((again.units(), again.rows_written), (0, 0));
-    assert_eq!(head(world.organized.clone()).await, before);
 }

@@ -18,7 +18,6 @@ rust_library(
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
         "//datalib/backend/etl/providers/email:datalib_etl_email",
         "//datalib/backend/etl/providers/email_config:datalib_etl_email_config",
-        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/schema:datalib_schema",

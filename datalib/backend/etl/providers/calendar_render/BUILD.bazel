@@ -41,5 +41,8 @@ rust_test(
     crate = ":datalib_etl_calendar_render",
     edition = "2021",
     data = ["//datalib/backend/etl/providers/calendar:tng_fixture"],
-    deps = ["@datalib_crates//:tempfile"],
+    deps = [
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "@datalib_crates//:tempfile",
+    ],
 )

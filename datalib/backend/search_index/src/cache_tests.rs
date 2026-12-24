@@ -979,6 +979,7 @@ async fn a_library_part_cut_again_keeps_the_vectors_it_has_not_reached() {
         head: None,
         context: String::new(),
         sections: vec![crate::IndexSection {
+            order_key: "0".into(),
             parts: Vec::new(),
             uuid: Some("m".into()),
             text: "lunch on friday".into(),

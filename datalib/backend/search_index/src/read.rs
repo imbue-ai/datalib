@@ -78,8 +78,9 @@ impl std::fmt::Debug for Held {
 pub struct HeldDoc {
     pub document_uuid: String,
     pub source_id: String,
-    /// Each node's uuid with its sections' message uuids, in order.
-    pub nodes: Vec<NodeSections>,
+    /// The uuid of each of its pieces, in order; the document's own for
+    /// text that is no message's.
+    pub pieces: Vec<String>,
     /// Its chunks that have a vector.
     pub chunks: Vec<HeldChunk>,
     /// The slot of each chunk's vector, by its place in `chunks`.
@@ -89,13 +90,12 @@ pub struct HeldDoc {
     missing: Vec<String>,
 }
 
-/// A node's uuid and each of its sections' message uuid, in order.
-pub type NodeSections = (String, Vec<Option<String>>);
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldChunk {
-    /// Its node's place in [`HeldDoc::nodes`].
-    pub node: u32,
+    /// The place in [`HeldDoc::pieces`] of the piece its node starts at
+    /// ([`crate::IndexNode`]); `None` for the document's own node, which
+    /// starts at the first.
+    pub node: Option<u32>,
     pub start: i64,
     pub end: i64,
     pub first_section: i64,
@@ -162,7 +162,10 @@ impl HeldDoc {
     /// text.
     pub fn passage(&self, chunk: usize) -> Option<Passage> {
         let c = self.chunks.get(chunk).filter(|c| c.start < c.end)?;
-        let (node, _) = self.nodes.get(c.node as usize)?;
+        let node = match c.node {
+            Some(at) => self.pieces.get(at as usize)?,
+            None => &self.document_uuid,
+        };
         Some(Passage {
             key: self.key.clone(),
             node: node.clone(),
@@ -177,40 +180,22 @@ impl HeldDoc {
 
     /// The message uuids chunk `chunk` covers.
     pub fn covered(&self, chunk: usize) -> impl Iterator<Item = &str> {
-        self.sections_of(chunk).iter().filter_map(Option::as_deref)
+        self.covered_rows(chunk)
+            .filter(|uuid| *uuid != self.document_uuid)
     }
 
     /// The row each section of `chunk` is: its message's, or for text
     /// that is no message's (a page's body), the document's own row.
     pub fn covered_rows(&self, chunk: usize) -> impl Iterator<Item = &str> {
-        self.sections_of(chunk)
-            .iter()
-            .map(|uuid| uuid.as_deref().unwrap_or(&self.document_uuid))
-    }
-
-    fn sections_of(&self, chunk: usize) -> &[Option<String>] {
         let c = &self.chunks[chunk];
-        let Some((_, sections)) = self.nodes.get(c.node as usize) else {
-            return &[];
-        };
-        let from = usize::try_from(c.first_section).unwrap_or(0);
-        let to = usize::try_from(c.last_section + 1).unwrap_or(0);
-        sections
-            .get(from..to.min(sections.len()))
+        let start = c.node.map_or(0, |at| at as usize);
+        let from = start + usize::try_from(c.first_section).unwrap_or(0);
+        let to = start + usize::try_from(c.last_section + 1).unwrap_or(0);
+        self.pieces
+            .get(from..to.min(self.pieces.len()))
             .unwrap_or_default()
-    }
-
-    /// The place in [`HeldDoc::nodes`] of node `uuid`, added with no
-    /// sections when the keyword index does not hold it.
-    fn node_at(&mut self, uuid: &str) -> Result<u32> {
-        let at = match self.nodes.iter().position(|(u, _)| u == uuid) {
-            Some(at) => at,
-            None => {
-                self.nodes.push((uuid.to_string(), Vec::new()));
-                self.nodes.len() - 1
-            }
-        };
-        Ok(u32::try_from(at)?)
+            .iter()
+            .map(String::as_str)
     }
 }
 
@@ -716,7 +701,7 @@ impl Reader {
         Ok(held)
     }
 
-    /// `docs` as [`HeldDoc`]s: their sections from the index, their chunks
+    /// `docs` as [`HeldDoc`]s: their pieces from the index, their chunks
     /// and each chunk's slot from the cache. For most of the library
     /// (`whole`) the slots are read in one pass in key order; for a few,
     /// by key.
@@ -729,7 +714,7 @@ impl Reader {
         whole: bool,
     ) -> Result<Vec<HeldDoc>> {
         let refs: Vec<&DocRow> = rows.iter().collect();
-        let mut sections_of = self.sections_of(&refs, whole).await?;
+        let mut pieces_of = self.pieces_of(&refs, whole).await?;
         let mut filed = if whole {
             crate::chunked::read_filed(&mut *conn, model, None).await?
         } else {
@@ -746,7 +731,7 @@ impl Reader {
                 doc: HeldDoc {
                     document_uuid: row.document_uuid.clone(),
                     source_id: row.source_id.clone(),
-                    nodes: sections_of.remove(&row.doc_id).unwrap_or_default(),
+                    pieces: pieces_of.remove(&row.doc_id).unwrap_or_default(),
                     chunks: Vec::new(),
                     slots: Vec::new(),
                     key: row.key(),
@@ -794,54 +779,50 @@ impl Reader {
             .collect()
     }
 
-    /// Each of `docs`' nodes with its sections' message uuids, nodes by
-    /// uuid and sections in order: for most of the index (`whole`) read in
-    /// one pass, for a few by key.
-    async fn sections_of(
-        &self,
-        docs: &[&DocRow],
-        whole: bool,
-    ) -> Result<HashMap<i64, Vec<NodeSections>>> {
+    /// The uuid of each of `docs`' pieces, in order: for most of the index
+    /// (`whole`) read in one pass, for a few by key.
+    async fn pieces_of(&self, docs: &[&DocRow], whole: bool) -> Result<HashMap<i64, Vec<String>>> {
         let ids: HashSet<i64> = docs.iter().map(|r| r.doc_id).collect();
-        let mut out: HashMap<i64, Vec<NodeSections>> = HashMap::new();
-        let mut add = |rows: Vec<(i64, String, Option<String>)>| {
-            for (doc, node, uuid) in rows.into_iter().filter(|(doc, ..)| ids.contains(doc)) {
-                let nodes = out.entry(doc).or_default();
-                match nodes.last_mut() {
-                    Some((last, sections)) if *last == node => sections.push(uuid),
-                    _ => nodes.push((node, vec![uuid])),
+        let mut out: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+        let mut add = |rows: Vec<(i64, String, String)>| {
+            for (doc, order_key, uuid) in rows {
+                if ids.contains(&doc) {
+                    out.entry(doc).or_default().push((order_key, uuid));
                 }
             }
         };
         if whole {
             add(sql!(
-                "search_index.read.list_all_sections",
-                "SELECT n.doc_id, n.uuid, s.uuid FROM search_nodes n \
-                   JOIN search_sections s ON s.node_id = n.node_id \
-                  ORDER BY n.doc_id, n.uuid, s.part"
+                "search_index.read.list_all_pieces",
+                "SELECT doc_id, order_key, uuid FROM search_nodes WHERE order_key IS NOT NULL"
             )
             .query_as()
             .fetch_all(&self.index)
             .await
-            .context("read the indexed sections")?);
+            .context("read the indexed pieces")?);
         } else {
             let ids: Vec<i64> = ids.iter().copied().collect();
             for batch in ids.chunks(BATCH) {
                 add(sql!(
-                    "search_index.read.list_sections_of_documents",
-                    "SELECT n.doc_id, n.uuid, s.uuid FROM search_nodes n \
-                       JOIN search_sections s ON s.node_id = n.node_id \
-                      WHERE n.doc_id IN (SELECT value FROM json_each(?)) \
-                      ORDER BY n.doc_id, n.uuid, s.part"
+                    "search_index.read.list_pieces_of_documents",
+                    "SELECT doc_id, order_key, uuid FROM search_nodes \
+                      WHERE doc_id IN (SELECT value FROM json_each(?)) AND order_key IS NOT NULL"
                 )
                 .query_as()
                 .bind(serde_json::to_string(batch)?)
                 .fetch_all(&self.index)
                 .await
-                .context("read the indexed sections")?);
+                .context("read the indexed pieces")?);
             }
         }
-        Ok(out)
+        let in_order = |mut pieces: Vec<(String, String)>| {
+            pieces.sort_unstable();
+            pieces.into_iter().map(|(_, uuid)| uuid).collect()
+        };
+        Ok(out
+            .into_iter()
+            .map(|(doc, pieces)| (doc, in_order(pieces)))
+            .collect())
     }
 }
 
@@ -878,16 +859,16 @@ async fn held_images_in(
             .or_insert_with(|| HeldDoc {
                 document_uuid,
                 source_id,
-                nodes: Vec::new(),
+                pieces: Vec::new(),
                 chunks: Vec::new(),
                 slots: Vec::new(),
                 key: IndexKey::default(),
                 missing: Vec::new(),
             });
-        let at = u32::try_from(doc.nodes.len())?;
-        doc.nodes.push((node_uuid.clone(), vec![Some(node_uuid)]));
+        let at = u32::try_from(doc.pieces.len())?;
+        doc.pieces.push(node_uuid);
         doc.chunks.push(HeldChunk {
-            node: at,
+            node: Some(at),
             start: 0,
             end: 0,
             first_section: 0,
@@ -923,13 +904,26 @@ impl Building {
     /// order; the others' hashes are what it waits for.
     fn finish(self, filed: Vec<crate::FiledChunk>) -> Result<HeldDoc> {
         let Building { mut doc, found } = self;
+        // Where each node's first piece is.
+        let mut at: HashMap<&str, u32> = HashMap::with_capacity(doc.pieces.len());
+        for (i, uuid) in doc.pieces.iter().enumerate() {
+            at.entry(uuid).or_insert(u32::try_from(i)?);
+        }
         for (crate::FiledChunk { node, chunk, hash }, found) in filed.into_iter().zip(found) {
             match found {
                 Found::Not => doc.missing.push(hash),
                 Found::Zero => {}
                 Found::In(slot) => {
                     doc.slots.push(slot);
-                    let node = doc.node_at(&node)?;
+                    let of_document = node == doc.document_uuid;
+                    let node = match at.get(node.as_str()) {
+                        _ if of_document => None,
+                        Some(at) => Some(*at),
+                        None => bail!(
+                            "document {} has chunks of a piece {node} the index does not hold",
+                            doc.document_uuid
+                        ),
+                    };
                     doc.chunks.push(HeldChunk {
                         node,
                         start: i64::try_from(chunk.start)?,
@@ -1098,97 +1092,72 @@ pub enum Kept {
 /// What a search's filters keep, by document: one not here is left out.
 pub type KeptDocuments = HashMap<String, Kept>;
 
-/// Words as the two FTS5 queries each statement asks: in a piece's own
-/// words, and in its document's own row's, which are the title.
+/// Words as the FTS5 query a search asks of each of the index's rows, a
+/// document's title or one of its pieces.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WordsQuery {
-    pub anywhere: String,
-    pub title: String,
-}
+pub struct WordsQuery(pub String);
 
 impl WordsQuery {
-    /// A piece holding every one of `terms`, each an FTS5 phrase or group
-    /// as typed, in its title, its body or its context (its document's
-    /// title and the names above it), and at least one of them in its own
-    /// title or body: a piece found by its context alone is the place
-    /// above it that the words name, which is found by its own title.
-    /// One term is asked of the piece's own words alone. `None` with no
-    /// term.
+    /// A row holding every one of `terms`, each an FTS5 phrase or group as
+    /// typed, in its own words or its context (its document's title and
+    /// the names above it), and at least one of them in its own: a row
+    /// found by its context alone is the place above it that the words
+    /// name, which is found by its own title. One term is asked of the
+    /// row's own words alone. `None` with no term.
     pub fn every(terms: &[String]) -> Option<WordsQuery> {
-        let ask = |own: &str, with_context: &str| match terms {
+        match terms {
             [] => None,
-            [one] => Some(format!("{{{own}}} : ({one})")),
-            _ => Some(format!(
-                "{{{with_context}}} : ({}) AND {{{own}}} : ({})",
+            [_] => Some(Self::any_own(terms)),
+            _ => Some(WordsQuery(format!(
+                "{{title body context}} : ({}) AND {{title body}} : ({})",
                 terms.join(" AND "),
                 terms.join(" OR ")
-            )),
-        };
-        Some(WordsQuery {
-            anywhere: ask("title body", "title body context")?,
-            title: ask("title", "title context")?,
-        })
+            ))),
+        }
     }
 
-    /// One term of a page's, which may be in any of its pieces' context;
+    /// One term of a page's, which may be in any of its rows' context;
     /// [`WordsQuery::any_own`] then asks that one of the page's terms is
     /// in its own words.
     fn with_context(term: &str) -> WordsQuery {
-        WordsQuery {
-            anywhere: format!("{{title body context}} : ({term})"),
-            title: format!("{{title context}} : ({term})"),
-        }
+        WordsQuery(format!("{{title body context}} : ({term})"))
     }
 
-    /// A piece holding any of `terms` in its own title or body.
+    /// A row holding any of `terms` in its own words.
     fn any_own(terms: &[String]) -> WordsQuery {
-        let any = terms.join(" OR ");
-        WordsQuery {
-            anywhere: format!("{{title body}} : ({any})"),
-            title: format!("{{title}} : ({any})"),
-        }
+        WordsQuery(format!("{{title body}} : ({})", terms.join(" OR ")))
     }
 }
 
-/// A piece holding a [`WordsQuery`], of those a search keeps.
+/// A document's title or one of its pieces that holds a [`WordsQuery`], of
+/// those a search keeps.
 struct Piece {
     doc_id: i64,
     document_uuid: String,
-    section_id: i64,
+    node_id: i64,
     /// The row it is found on: its message, or `None` for the document's own.
     uuid: Option<String>,
-    /// The document's title says it, for the rows kept of it.
-    titled: bool,
+    title: bool,
     score: f64,
 }
 
 impl Piece {
-    /// A document opens on a message that says the words, and only where
-    /// none does on what its title says them for.
+    /// A document opens on a piece that says the words, and only where
+    /// none does on its title.
     fn opens_before(&self, other: &Piece) -> bool {
-        (!self.titled, self.score) > (!other.titled, other.score)
+        (!self.title, self.score) > (!other.title, other.score)
     }
 }
 
-/// The row a match is kept on, `None` when the filters drop it. The index
-/// files a title with its document's first message, so a match by the title
-/// alone (`titled`) is the document's where that message is dropped: a
-/// subject is every email's in the thread.
-fn kept_on(
-    kept: Option<&KeptDocuments>,
-    document: &str,
-    uuid: Option<String>,
-    titled: bool,
-) -> Option<Option<String>> {
-    let rows = match kept.map(|k| k.get(document)) {
-        Some(None) => return None,
-        None | Some(Some(Kept::Whole)) => return (!titled).then_some(uuid),
-        Some(Some(Kept::Sections(rows))) => rows,
-    };
-    let here = rows.contains(uuid.as_deref().unwrap_or(document));
-    match titled {
-        false => here.then_some(uuid),
-        true => (!here).then_some(None),
+/// Whether the filters keep a match on `uuid` of `document`, or on its
+/// title, which is every one of its rows': a subject is every email's in
+/// the thread.
+fn is_kept(kept: Option<&KeptDocuments>, document: &str, uuid: Option<&str>, title: bool) -> bool {
+    let Some(kept) = kept else { return true };
+    match kept.get(document) {
+        None => false,
+        Some(Kept::Whole) => true,
+        Some(Kept::Sections(rows)) => title || rows.contains(uuid.unwrap_or(document)),
     }
 }
 
@@ -1276,10 +1245,7 @@ impl Reader {
                 } else if let Some(b) = page.best.get_mut(i) {
                     *b = b.max(piece.score);
                 }
-                page.holds
-                    .entry(piece.section_id)
-                    .or_insert((piece.uuid, 0))
-                    .1 |= 1u64 << i.min(63);
+                page.holds.entry(piece.node_id).or_insert((piece.uuid, 0)).1 |= 1u64 << i.min(63);
             })
             .await?;
             pages = next;
@@ -1301,12 +1267,8 @@ impl Reader {
                 let landing = p
                     .holds
                     .iter()
-                    .max_by_key(|(section, (uuid, held))| {
-                        (
-                            held.count_ones(),
-                            uuid.is_some(),
-                            std::cmp::Reverse(**section),
-                        )
+                    .max_by_key(|(node, (uuid, held))| {
+                        (held.count_ones(), uuid.is_some(), std::cmp::Reverse(**node))
                     })
                     .and_then(|(_, (uuid, _))| uuid.clone());
                 MessageHit {
@@ -1340,25 +1302,20 @@ impl Reader {
         let mut rows = sql!(
             "search_index.read.list_matches_by_document",
             "WITH m AS MATERIALIZED ( \
-                 SELECT rowid AS section_id, 0 AS titled, -bm25(search_fts, 2.0, 1.0, 0.3) AS score \
-                   FROM search_fts WHERE search_fts MATCH ?1 \
-                 UNION ALL \
-                 SELECT rowid, 1, -bm25(search_fts, 2.0, 1.0, 0.3) \
-                   FROM search_fts WHERE ?3 AND search_fts MATCH ?2) \
+                 SELECT rowid AS node_id, -bm25(search_fts, 2.0, 1.0, 0.3) AS score \
+                   FROM search_fts WHERE search_fts MATCH ?1) \
              SELECT d.doc_id, d.document_uuid, \
-                    json_group_array(json_array(s.section_id, s.uuid, m.titled, m.score)) \
-               FROM m JOIN search_sections s ON s.section_id = m.section_id \
-               JOIN search_nodes n ON n.node_id = s.node_id \
+                    json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
+                                                n.order_key IS NULL, m.score)) \
+               FROM m JOIN search_nodes n ON n.node_id = m.node_id \
                JOIN search_documents d ON d.doc_id = n.doc_id \
-              WHERE (NOT ?4 OR d.source_id IN (SELECT value FROM json_each(?5))) \
-                AND (NOT ?6 OR d.conversation = 0) \
-                AND (NOT ?7 OR d.doc_id IN (SELECT value FROM json_each(?8))) \
+              WHERE (NOT ?2 OR d.source_id IN (SELECT value FROM json_each(?3))) \
+                AND (NOT ?4 OR d.conversation = 0) \
+                AND (NOT ?5 OR d.doc_id IN (SELECT value FROM json_each(?6))) \
               GROUP BY d.doc_id"
         )
         .query_as::<(i64, String, String)>()
-        .bind(&query.anywhere)
-        .bind(&query.title)
-        .bind(kept.is_some())
+        .bind(&query.0)
         .bind(sources.is_some())
         .bind(serde_json::to_string(&sources.unwrap_or_default())?)
         .bind(!matches!(among, Among::Every))
@@ -1372,14 +1329,15 @@ impl Reader {
         {
             let pieces: Vec<(i64, Option<String>, u8, f64)> =
                 serde_json::from_str(&pieces).context("read a document's matches")?;
-            for (section_id, uuid, titled, score) in pieces {
-                if let Some(uuid) = kept_on(kept, &document_uuid, uuid, titled == 1) {
+            for (node_id, uuid, title, score) in pieces {
+                let title = title == 1;
+                if is_kept(kept, &document_uuid, uuid.as_deref(), title) {
                     each(Piece {
                         doc_id,
                         document_uuid: document_uuid.clone(),
-                        section_id,
+                        node_id,
                         uuid,
-                        titled: titled == 1,
+                        title,
                         score,
                     });
                 }

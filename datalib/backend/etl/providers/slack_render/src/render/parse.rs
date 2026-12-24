@@ -506,34 +506,17 @@ async fn load_workspace(pool: &SqlitePool) -> Result<Option<Workspace>> {
     let Ok(v) = serde_json::from_str::<Value>(&s) else {
         return Ok(None);
     };
-    Ok(workspace_of(row.try_get("id")?, &v))
-}
-
-pub(crate) fn workspace_of(row_id: &str, v: &Value) -> Option<Workspace> {
-    let team_id = str_or(v, "team_id");
-    (!team_id.is_empty()).then(|| Workspace {
-        row_id: row_id.to_string(),
-        team_id,
-        team_name: opt_str(v, "team"),
-        team_url: opt_str(v, "url"),
-        self_user_id: opt_str(v, "user_id"),
-    })
-}
-
-pub(crate) fn user_of(id: &str, team_id: &str, v: &Value) -> User {
-    let profile = v.get("profile");
-    let own = |key: &str| profile.and_then(|p| opt_str(p, key));
-    User {
-        user_id: id.to_string(),
-        team_id: team_id.to_string(),
-        name: opt_str(v, "name"),
-        real_name: opt_str(v, "real_name").or_else(|| own("real_name")),
-        display_name: own("display_name"),
-        email: own("email"),
-        title: own("title"),
-        avatar_url: own("image_192"),
-        tz: opt_str(v, "tz"),
+    let team_id = str_or(&v, "team_id");
+    if team_id.is_empty() {
+        return Ok(None);
     }
+    Ok(Some(Workspace {
+        row_id: row.try_get("id")?,
+        team_id,
+        team_name: opt_str(&v, "team"),
+        team_url: opt_str(&v, "url"),
+        self_user_id: opt_str(&v, "user_id"),
+    }))
 }
 
 async fn load_users(
@@ -568,8 +551,22 @@ async fn load_users(
             unparsed.push(Unparsed::new("users", &id, &payload_str));
             continue;
         };
-        let user = user_of(&id, &team_id, &v);
-        out.insert(id, user);
+        let profile = v.get("profile");
+        out.insert(
+            id.clone(),
+            User {
+                user_id: id,
+                team_id,
+                name: opt_str(&v, "name"),
+                real_name: opt_str(&v, "real_name")
+                    .or_else(|| profile.and_then(|p| opt_str(p, "real_name"))),
+                display_name: profile.and_then(|p| opt_str(p, "display_name")),
+                email: profile.and_then(|p| opt_str(p, "email")),
+                title: profile.and_then(|p| opt_str(p, "title")),
+                avatar_url: profile.and_then(|p| opt_str(p, "image_192")),
+                tz: opt_str(&v, "tz"),
+            },
+        );
     }
     Ok(out)
 }

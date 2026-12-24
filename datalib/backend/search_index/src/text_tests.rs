@@ -222,13 +222,12 @@ fn the_facts_open_the_first_piece_with_words() {
 #[test]
 fn a_page_has_a_head_and_a_conversation_does_not() {
     let (page, facts) = golden_page();
+    let drawn = head(&page, &facts).unwrap();
     assert_eq!(
-        head(&page, &facts).as_deref(),
-        Some("Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event")
+        drawn.line,
+        "Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event"
     );
-    assert!(draw(&page, &facts)[0]
-        .text
-        .starts_with(&head(&page, &facts).unwrap()));
+    assert!(draw(&page, &facts)[0].text.starts_with(&drawn.line));
     assert_eq!(head(&golden(), &facts), None);
 }
 

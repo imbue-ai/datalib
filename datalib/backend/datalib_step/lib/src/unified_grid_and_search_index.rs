@@ -183,7 +183,6 @@ pub(crate) async fn run_with_config(
         // it is how many documents were pulled out of the per-source
         // stores at all, and on a steady-state run it should be 0.
         read = summary.documents_read,
-        loaded = summary.documents_loaded,
         removed = summary.documents_removed,
         rows = summary.rows_inserted,
         problem_groups_read = summary.problems.groups_read,
@@ -196,7 +195,6 @@ pub(crate) async fn run_with_config(
     // its own, so each is a gauge, and its name says which pass.
     for (name, n) in [
         ("last_pass_documents_read", summary.documents_read),
-        ("last_pass_documents_loaded", summary.documents_loaded),
         ("last_pass_documents_removed", summary.documents_removed),
         ("last_pass_rows_inserted", summary.rows_inserted),
         ("last_pass_search_terms_written", summary.terms_written),
@@ -250,17 +248,11 @@ pub(crate) async fn run_with_config(
         let done = crate::search_index::update_keywords(data_root, source, &progress, stop)
             .await
             .with_context(|| format!("keyword-index {source}"))?;
-        progress.metric(
-            "search_index_unsettled",
-            &[("source", source.as_str())],
-            done.left_for_next_pass as i64,
-        );
         if done != crate::search_index::Done::default() {
             tracing::info!(
                 source = %source,
                 put = done.put,
                 removed = done.removed,
-                unsettled = done.left_for_next_pass,
                 "the source's keywords are done"
             );
         }

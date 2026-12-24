@@ -10,7 +10,8 @@ use anyhow::{bail, Context, Result};
 use datalib_etl::blob_cas::{BlobCas, Described};
 use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl::run_problems::catching_panics;
-use datalib_etl_render::grid_index::{WriteLock, WriteLockGuard};
+use datalib_etl_render::grid_index::WriteLockGuard;
+use datalib_etl_render::indexed_markdown::{DocumentSum, IndexedMarkdownStore};
 use datalib_etl_render::processor::Unparsed;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::{sql, sql_id, Sql};
@@ -19,7 +20,7 @@ use serde_json::Value;
 use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
 use crate::table::{Holds, Row, Table};
-use crate::{Organize, Output, Units};
+use crate::{Function, Output, Source, Units};
 
 /// The column a read of a whole table is recorded under.
 pub(crate) const WHOLE: &str = "*";
@@ -37,38 +38,22 @@ pub(crate) struct Read {
 /// store had lost: no raw row changes when they come back.
 pub(crate) const LOST_BLOB: (&str, &str) = ("#lost_blob", "blake3");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Shape {
-    Rows,
-    /// The least and the greatest of a column among them.
-    Ends(&'static str),
-    Any,
-}
+/// What a unit is recorded to have read that asked what a document's nodes
+/// add up to.
+pub(crate) const SUM: (&str, &str) = ("#sum", "document");
 
-#[derive(Debug, Clone)]
-enum Answer {
-    Rows(Arc<Vec<Row>>),
-    Ends(Option<Ends>),
-    Any(bool),
-}
-
-/// The least and the greatest value of a column over the rows asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ends {
-    pub first: String,
-    pub last: String,
-}
+type Rows = Arc<Vec<Row>>;
 
 struct Question {
     table: &'static Table,
     column: &'static str,
-    shape: Shape,
     value: String,
-    answer: oneshot::Sender<Answer>,
+    answer: oneshot::Sender<Rows>,
 }
 
 type Queue = Arc<Mutex<Vec<Question>>>;
 type BlobQueue = Arc<Mutex<Vec<(String, oneshot::Sender<Option<Described>>)>>>;
+type SumQueue = Arc<Mutex<Vec<(String, oneshot::Sender<DocumentSum>)>>>;
 
 /// Answers for one unit, and records what it asked and what it found
 /// wrong.
@@ -76,9 +61,10 @@ pub struct Reader {
     source_id: Arc<str>,
     queue: Queue,
     blobs: BlobQueue,
+    sums: SumQueue,
     problems: Mutex<Vec<ProblemRow>>,
     /// What the unit is named by, which is never recorded.
-    own: Arc<Vec<Units>>,
+    own: &'static Function,
     unit: String,
     /// The helper tables this function may read.
     earlier: Arc<Vec<&'static str>>,
@@ -100,41 +86,29 @@ impl Reader {
         column: &'static str,
         value: &str,
     ) -> Result<Vec<Row>> {
-        match self.ask(table, column, Shape::Rows, value).await? {
-            Answer::Rows(rows) => Ok(rows.to_vec()),
-            other => bail!("asked {} for rows, got {other:?}", table.name),
-        }
-    }
-
-    /// The first and last `of` among the rows whose `column` is `value`,
-    /// without reading the rows between: what a long chat's own node needs
-    /// of its messages.
-    pub async fn ends(
-        &self,
-        table: &'static Table,
-        column: &'static str,
-        value: &str,
-        of: &'static str,
-    ) -> Result<Option<Ends>> {
-        match self.ask(table, column, Shape::Ends(of), value).await? {
-            Answer::Ends(ends) => Ok(ends),
-            other => bail!("asked {} for its ends, got {other:?}", table.name),
-        }
+        let answer = self.question(table, column, value)?;
+        let rows = answer.await.context("the batch ended before it answered")?;
+        Ok(rows.to_vec())
     }
 
     /// Every row, by key: for a table that stays small.
     pub async fn whole(&self, table: &'static Table) -> Result<Vec<Row>> {
-        match self.ask(table, WHOLE, Shape::Rows, "").await? {
-            Answer::Rows(rows) => Ok(rows.to_vec()),
-            other => bail!("asked {} for rows, got {other:?}", table.name),
-        }
+        self.list(table, WHOLE, "").await
     }
 
-    pub async fn holds_any(&self, table: &'static Table) -> Result<bool> {
-        match self.ask(table, WHOLE, Shape::Any, "").await? {
-            Answer::Any(any) => Ok(any),
-            other => bail!("asked {} whether it is empty, got {other:?}", table.name),
-        }
+    /// What the nodes of `document` add up to, but for its own: all a chat's
+    /// row takes from its messages. The functions that emit them come
+    /// before this one.
+    pub async fn adds_up(&self, document: &str) -> Result<DocumentSum> {
+        self.reads.lock().expect("reads").insert(Read {
+            table: SUM.0,
+            column: SUM.1,
+            value: document.to_string(),
+        });
+        let (answer, answered) = oneshot::channel();
+        let asked = (document.to_string(), answer);
+        self.sums.lock().expect("sums").push(asked);
+        answered.await.context("the batch ended before it answered")
     }
 
     /// What the blob store holds under `blake3`, a hash a row it read
@@ -183,16 +157,13 @@ impl Reader {
             drop(done);
             let mut asked = Vec::with_capacity(wanted.len());
             for ((name, key), table) in wanted {
-                let answer = self.question(table, table.key, Shape::Rows, &key)?;
+                let answer = self.question(table, table.key, &key)?;
                 asked.push(((name, key), answer));
             }
             let blobs: Vec<_> = blobs.into_iter().map(|b| (self.ask_blob(&b), b)).collect();
             for (which, answer) in asked {
-                let row = match answer.await.context("the batch ended")? {
-                    Answer::Rows(rows) => rows.first().cloned(),
-                    other => bail!("asked {} for a row, got {other:?}", which.0),
-                };
-                known.rows.insert(which, row);
+                let rows = answer.await.context("the batch ended")?;
+                known.rows.insert(which, rows.first().cloned());
             }
             for (answer, blake3) in blobs {
                 let blob = answer.await.context("the batch ended")?;
@@ -232,42 +203,23 @@ impl Reader {
         ));
     }
 
-    async fn ask(
-        &self,
-        table: &'static Table,
-        column: &'static str,
-        shape: Shape,
-        value: &str,
-    ) -> Result<Answer> {
-        self.question(table, column, shape, value)?
-            .await
-            .context("the batch ended before it answered")
-    }
-
     fn question(
         &self,
         table: &'static Table,
         column: &'static str,
-        shape: Shape,
         value: &str,
-    ) -> Result<oneshot::Receiver<Answer>> {
+    ) -> Result<oneshot::Receiver<Rows>> {
         if self.later.contains(&table.name) && !self.earlier.contains(&table.name) {
             bail!(
                 "{} is written by this function or a later one, so it is not finished yet",
                 table.name
             );
         }
-        let of = match shape {
-            Shape::Ends(of) => Some(of),
-            Shape::Rows | Shape::Any => None,
-        };
-        for c in [Some(column), of].into_iter().flatten() {
-            if c != WHOLE && c != table.key && table.position(c).is_none() {
-                bail!(
-                    "{} declares no column {c}, so a change to it would go unseen",
-                    table.name
-                );
-            }
+        if column != WHOLE && column != table.key && table.position(column).is_none() {
+            bail!(
+                "{} declares no column {column}, so a change to it would go unseen",
+                table.name
+            );
         }
         let (answer, answered) = oneshot::channel();
         if !self.is_own(table, column, value) {
@@ -280,7 +232,6 @@ impl Reader {
         self.queue.lock().expect("queue").push(Question {
             table,
             column,
-            shape,
             value: value.to_string(),
             answer,
         });
@@ -288,12 +239,7 @@ impl Reader {
     }
 
     fn is_own(&self, table: &Table, column: &str, value: &str) -> bool {
-        value == self.unit
-            && self.own.iter().any(|u| match u {
-                Units::Rows(t) => t.name == table.name && column == table.key,
-                Units::Values(t, c) => t.name == table.name && column == *c,
-                Units::One(_) => false,
-            })
+        value == self.unit && self.own.is_named_by(table.name, column)
     }
 }
 
@@ -320,6 +266,12 @@ impl Known {
             rows: rows.into_iter().map(of).collect(),
             ..Known::default()
         }
+    }
+
+    /// Those of `self` and these besides.
+    pub fn and(mut self, rows: impl IntoIterator<Item = Row>) -> Self {
+        self.rows.extend(Known::holding(rows).rows);
+        self
     }
 
     /// [`Reader::blob`]; none also while it is still to be asked for.
@@ -385,7 +337,7 @@ pub(crate) struct Answers<'a> {
     pub source_id: Arc<str>,
     pub raw: &'a SqlitePool,
     pub blobs: Option<&'a BlobCas>,
-    pub organized: &'a WriteLock,
+    pub organized: &'a IndexedMarkdownStore,
     /// Every table some function of the source writes.
     pub written: Vec<&'static str>,
     /// Every raw table whose changes are followed.
@@ -414,7 +366,7 @@ impl Conn<'_> {
 impl<'a> Answers<'a> {
     async fn conn(&self, table: &str) -> Result<Conn<'a>> {
         Ok(match self.written.contains(&table) {
-            true => Conn::Organized(self.organized.acquire().await?),
+            true => Conn::Organized(self.organized.write_lock().acquire().await?),
             false => Conn::Raw(self.raw.acquire().await?),
         })
     }
@@ -425,7 +377,8 @@ impl<'a> Answers<'a> {
     /// is not asked, and what it wrote and read before goes.
     pub async fn build(
         &mut self,
-        function: &dyn Organize,
+        source: &dyn Source,
+        function: &'static Function,
         earlier: &Arc<Vec<&'static str>>,
         units: Vec<String>,
     ) -> Result<Vec<Built>> {
@@ -433,16 +386,17 @@ impl<'a> Answers<'a> {
         let (units, gone): (Vec<String>, Vec<String>) =
             units.into_iter().partition(|u| named.contains(u));
         let (queue, blobs) = (Queue::default(), BlobQueue::default());
+        let sums = SumQueue::default();
         let later = Arc::new(self.written.clone());
-        let own = Arc::new(function.units());
         let readers: Vec<Reader> = units
             .into_iter()
             .map(|unit| Reader {
                 source_id: self.source_id.clone(),
                 queue: queue.clone(),
                 blobs: blobs.clone(),
+                sums: sums.clone(),
                 problems: Mutex::default(),
-                own: own.clone(),
+                own: function,
                 unit,
                 earlier: earlier.clone(),
                 later: later.clone(),
@@ -451,7 +405,7 @@ impl<'a> Answers<'a> {
             .collect();
         let mut running: Vec<_> = readers
             .iter()
-            .map(|r| Some(function.build(&r.unit, r)))
+            .map(|r| Some(source.build(function.name, &r.unit, r)))
             .collect();
         let mut outcomes: Vec<Option<Result<Output>>> = readers.iter().map(|_| None).collect();
         let waker = futures::task::noop_waker();
@@ -478,14 +432,16 @@ impl<'a> Answers<'a> {
             }
             let asked = std::mem::take(&mut *queue.lock().expect("queue"));
             let blobs = std::mem::take(&mut *blobs.lock().expect("blobs"));
-            if asked.is_empty() && blobs.is_empty() {
+            let sums = std::mem::take(&mut *sums.lock().expect("sums"));
+            if asked.is_empty() && blobs.is_empty() && sums.is_empty() {
                 bail!(
                     "{waiting} units of {} wait on something that is not the reader",
-                    function.name()
+                    function.name
                 );
             }
             self.answer(asked).await?;
             self.answer_blobs(blobs).await?;
+            self.answer_sums(sums).await?;
         }
         drop(running);
         let gone = gone.into_iter().map(|unit| Built {
@@ -504,11 +460,7 @@ impl<'a> Answers<'a> {
     }
 
     /// Those of `units` that `function`'s sources name now.
-    async fn named(
-        &mut self,
-        function: &dyn Organize,
-        units: &[String],
-    ) -> Result<BTreeSet<String>> {
+    async fn named(&mut self, function: &Function, units: &[String]) -> Result<BTreeSet<String>> {
         let mut named = BTreeSet::new();
         for source in function.units() {
             let (table, column) = match source {
@@ -543,16 +495,17 @@ impl<'a> Answers<'a> {
     }
 
     async fn answer(&mut self, asked: Vec<Question>) -> Result<()> {
-        type Key = (&'static str, &'static str, Shape);
-        let mut groups: BTreeMap<Key, (&'static Table, Vec<Question>)> = BTreeMap::new();
+        type Group = (&'static Table, Vec<Question>);
+        let mut groups: BTreeMap<(&str, &str), Group> = BTreeMap::new();
         for q in asked {
             groups
-                .entry((q.table.name, q.column, q.shape))
+                .entry((q.table.name, q.column))
                 .or_insert((q.table, Vec::new()))
                 .1
                 .push(q);
         }
-        for ((name, column, shape), (table, questions)) in groups {
+        for (table, questions) in groups.into_values() {
+            let (name, column) = (table.name, questions[0].column);
             let organized = self.written.contains(&name);
             if !organized && !self.raw_tables.contains(&name) {
                 bail!("{name} is read, and the source does not list it, so its changes would go unseen");
@@ -561,32 +514,15 @@ impl<'a> Answers<'a> {
             let conn = conn.get();
             let through = self.index(conn, table, column).await?;
             self.statements += 1;
-            let answers = match shape {
-                Shape::Any => vec![(String::new(), Answer::Any(any(conn, table).await?))]
-                    .into_iter()
-                    .collect(),
-                Shape::Ends(of) => ends(conn, table, column, &through, of, &questions)
-                    .await?
-                    .into_iter()
-                    .map(|(v, e)| (v, Answer::Ends(Some(e))))
-                    .collect(),
-                Shape::Rows => {
-                    let found = rows(conn, table, column, &through, &questions).await?;
-                    self.bytes += found.values().flatten().map(Row::bytes).sum::<usize>();
-                    found
-                        .into_iter()
-                        .map(|(v, rows)| (v, Answer::Rows(Arc::new(rows))))
-                        .collect::<HashMap<_, _>>()
-                }
-            };
+            let mut found = rows(conn, table, column, &through, &questions).await?;
+            self.bytes += found.values().flatten().map(Row::bytes).sum::<usize>();
+            let mut answers: HashMap<String, Rows> = HashMap::new();
             for q in questions {
-                let answer = answers.get(&q.value).cloned().unwrap_or(match shape {
-                    Shape::Rows => Answer::Rows(Arc::default()),
-                    Shape::Ends(_) => Answer::Ends(None),
-                    Shape::Any => Answer::Any(false),
-                });
+                let rows = answers
+                    .entry(q.value)
+                    .or_insert_with_key(|value| Arc::new(found.remove(value).unwrap_or_default()));
                 // A unit that failed on another answer has stopped waiting.
-                let _ = q.answer.send(answer);
+                let _ = q.answer.send(rows.clone());
             }
         }
         Ok(())
@@ -607,6 +543,23 @@ impl<'a> Answers<'a> {
         };
         for (hash, answer) in asked {
             let _ = answer.send(held.get(&hash).cloned());
+        }
+        Ok(())
+    }
+
+    async fn answer_sums(
+        &mut self,
+        asked: Vec<(String, oneshot::Sender<DocumentSum>)>,
+    ) -> Result<()> {
+        if asked.is_empty() {
+            return Ok(());
+        }
+        let documents: BTreeSet<&str> = asked.iter().map(|(d, _)| d.as_str()).collect();
+        let documents: Vec<&str> = documents.into_iter().collect();
+        self.statements += 1;
+        let sums = self.organized.sums_of(&documents).await?;
+        for (document, answer) in asked {
+            let _ = answer.send(sums.get(&document).cloned().unwrap_or_default());
         }
         Ok(())
     }
@@ -678,7 +631,7 @@ pub(crate) fn row_columns(table: &Table, prefix: &str) -> String {
                  WHEN typeof({name}) = 'text' THEN {name} \
                  ELSE 'not JSON: ' || hex(substr({name}, 1, 100)) END"
             ),
-            Holds::Text | Holds::Integer => format!("CAST({name} AS TEXT)"),
+            Holds::Text => format!("CAST({name} AS TEXT)"),
         });
     }
     out.join(", ")
@@ -752,61 +705,4 @@ async fn rows(
         rows.sort_by(|a, b| a.key.cmp(&b.key));
     }
     Ok(out)
-}
-
-async fn ends(
-    conn: &mut SqliteConnection,
-    table: &'static Table,
-    column: &'static str,
-    through: &str,
-    of: &'static str,
-    questions: &[Question],
-) -> Result<HashMap<String, Ends>> {
-    let end = |f: &str| {
-        format!(
-            "(SELECT CAST({f}({}) AS TEXT) FROM {} {through} WHERE {} = v.value)",
-            quote_ident(of),
-            quote_ident(table.name),
-            quote_ident(column)
-        )
-    };
-    // Audited: as in `rows`.
-    let found: Vec<(String, Option<String>, Option<String>)> = Sql::dynamic_on(
-        sql_id!("etl.organize.read_ends"),
-        table.name,
-        format!(
-            "SELECT v.value, {}, {} FROM json_each(?) v",
-            end("min"),
-            end("max")
-        ),
-    )
-    .query_as()
-    .bind(asked(questions)?)
-    .fetch_all(conn)
-    .await
-    .with_context(|| format!("read the ends of {} by {column}", table.name))?;
-    Ok(found
-        .into_iter()
-        .filter_map(|(v, first, last)| {
-            Some((
-                v,
-                Ends {
-                    first: first?,
-                    last: last?,
-                },
-            ))
-        })
-        .collect())
-}
-
-async fn any(conn: &mut SqliteConnection, table: &'static Table) -> Result<bool> {
-    // Audited: the name is a `Table` constant's, quoted.
-    Ok(Sql::dynamic_on(
-        sql_id!("etl.organize.check_any_row"),
-        table.name,
-        format!("SELECT EXISTS (SELECT 1 FROM {})", quote_ident(table.name)),
-    )
-    .query_scalar()
-    .fetch_one(conn)
-    .await?)
 }

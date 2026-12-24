@@ -14,7 +14,9 @@ fn doc(uuid: &str, hash: &str, title: &str, sections: &[(Option<&str>, &str)]) -
         context: String::new(),
         sections: sections
             .iter()
-            .map(|(uuid, text)| IndexSection {
+            .enumerate()
+            .map(|(i, (uuid, text))| IndexSection {
+                order_key: format!("{i:06}"),
                 parts: Vec::new(),
                 uuid: uuid.map(str::to_string),
                 text: text.to_string(),
@@ -45,15 +47,14 @@ async fn open() -> (tempfile::TempDir, Index) {
     (dir, index)
 }
 
-/// Each matching section as (document, message), by document and node.
+/// Each matching row as (document, message), a title first.
 async fn hits(index: &Index, query: &str) -> Vec<(String, Option<String>)> {
     sql!(
         "search_index.test.list_fts_hits",
-        "SELECT d.document_uuid, s.uuid FROM search_fts f \
-           JOIN search_sections s ON s.section_id = f.rowid \
-           JOIN search_nodes n ON n.node_id = s.node_id \
+        "SELECT d.document_uuid, nullif(n.uuid, d.document_uuid) FROM search_fts f \
+           JOIN search_nodes n ON n.node_id = f.rowid \
            JOIN search_documents d ON d.doc_id = n.doc_id \
-          WHERE search_fts MATCH ? ORDER BY d.document_uuid, n.uuid, s.part"
+          WHERE search_fts MATCH ? ORDER BY d.document_uuid, n.order_key"
     )
     .query_as()
     .bind(query)
@@ -101,7 +102,7 @@ async fn a_word_lands_on_the_message_that_says_it() {
     assert_eq!(
         hits(&index, "title : planning").await,
         [hit("d1", None)],
-        "the title is indexed once, on the first section"
+        "the title is indexed once, as the document's"
     );
 }
 
@@ -124,12 +125,12 @@ async fn a_newer_symbol_is_no_part_of_a_word() {
         }])
         .await
         .unwrap();
-    let found = [hit("d1", Some("m1"))];
-    for query in [
-        "title : \"sweep complete\"",
-        "body : engage",
-        "body : 500",
-        "context : \"ten forward\"",
+    let (title, message) = (hit("d1", None), hit("d1", Some("m1")));
+    for (query, found) in [
+        ("title : \"sweep complete\"", vec![title.clone()]),
+        ("body : engage", vec![message.clone()]),
+        ("body : 500", vec![message.clone()]),
+        ("context : \"ten forward\"", vec![title, message]),
     ] {
         assert_eq!(hits(&index, query).await, found, "{query}");
     }
@@ -140,6 +141,7 @@ async fn a_newer_symbol_is_no_part_of_a_word() {
 fn chat(hash: &str, n: usize) -> IndexDoc {
     let mut d = doc("c1", hash, "Ten Forward", &[(None, "# Ten Forward\n")]);
     d.sections.extend((0..n).map(|i| IndexSection {
+        order_key: format!("m{i:06}"),
         parts: Vec::new(),
         uuid: Some(format!("m{i}")),
         text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
@@ -148,71 +150,83 @@ fn chat(hash: &str, n: usize) -> IndexDoc {
     d
 }
 
-/// `(node, part, message)` for every section, by node and part.
-async fn sections(index: &Index) -> Vec<(String, i64, Option<String>)> {
-    sql!(
-        "search_index.test.list_sections_by_node",
-        "SELECT n.uuid, s.part, s.uuid FROM search_sections s \
-           JOIN search_nodes n ON n.node_id = s.node_id ORDER BY n.uuid, s.part"
-    )
-    .query_as()
-    .fetch_all(index.pool())
-    .await
-    .unwrap()
-}
-
-/// A document is filed node by node: the text before the first item is
-/// the document's own node, each item starts one, and a piece that is no
-/// item's stays with the item before it.
+/// A message appended to a long conversation writes its own row and
+/// nothing else, one that changed is replaced, one that is gone goes, and
+/// the index ends as filing the whole document leaves it.
 #[tokio::test]
-async fn a_document_is_filed_node_by_node() {
-    let (_dir, index) = open().await;
-    let mut d = chat("h1", 2);
-    d.sections.push(IndexSection {
-        parts: Vec::new(),
-        uuid: None,
-        text: "a closing line\n".into(),
-        lead: None,
-    });
-    index.put(&[d]).await.unwrap();
-    assert_eq!(
-        sections(&index).await,
-        [
-            ("c1".into(), 0, None),
-            ("m0".into(), 0, Some("m0".into())),
-            ("m1".into(), 0, Some("m1".into())),
-            ("m1".into(), 1, None),
-        ]
-    );
-    assert_eq!(hits(&index, "closing").await, [hit("c1", None)]);
-}
-
-/// A message appended to a long conversation writes its own node and
-/// nothing else: every row the thread had keeps its id.
-#[tokio::test]
-async fn an_appended_message_writes_only_its_node() {
-    let (_dir, index) = open().await;
+async fn the_pieces_that_changed_are_filed_alone() {
+    let (_a_dir, index) = open().await;
+    let (_b_dir, whole) = open().await;
     index.put(&[chat("h1", 50)]).await.unwrap();
-    let ids = || async {
-        sql!(
-            "search_index.test.list_section_ids",
-            "SELECT section_id FROM search_sections ORDER BY section_id"
-        )
-        .query_scalar::<i64>()
-        .fetch_all(index.pool())
+    let before = held(&index).await.1;
+
+    let mut now = chat("h2", 51);
+    now.sections.remove(4);
+    now.sections[8].text = "Riker\n\nbelay that\n\n".into();
+    let changed = now.sections[8].uuid.clone().unwrap();
+    let uuids = vec!["m3".to_string(), changed.clone(), "m50".to_string()];
+    let mut doc = now.clone();
+    doc.sections
+        .retain(|s| s.uuid.as_ref().is_some_and(|u| uuids.contains(u)));
+    index
+        .put_nodes(&[ChangedNodes {
+            doc,
+            uuids: uuids.clone(),
+        }])
         .await
-        .unwrap()
+        .unwrap();
+    whole.put(&[now]).await.unwrap();
+
+    let after = held(&index).await.1;
+    let kept: Vec<_> = before
+        .iter()
+        .filter(|(_, _, uuid, _)| !uuids.contains(uuid))
+        .collect();
+    assert_eq!(kept.len(), before.len() - 2);
+    assert!(kept.iter().all(|row| after.contains(row)), "none rewritten");
+    let pieces = |rows: Vec<(i64, i64, String, Option<String>)>| {
+        let mut out: Vec<_> = rows.into_iter().map(|(_, _, u, k)| (k, u)).collect();
+        out.sort();
+        out
     };
-    let before = ids().await;
-    index.put(&[chat("h2", 51)]).await.unwrap();
-    let after = ids().await;
-    assert_eq!(after.len(), before.len() + 1);
-    assert_eq!(after[..before.len()], before[..], "no row rewritten");
-    assert_eq!(hits(&index, "50").await, [hit("c1", Some("m50"))]);
+    assert_eq!(pieces(after), pieces(held(&whole).await.1));
+    for query in ["belay", "50", "3", "warp", "title : forward"] {
+        assert_eq!(hits(&index, query).await, hits(&whole, query).await);
+    }
+    assert_eq!(hits(&index, "belay").await, [hit("c1", Some(&changed))]);
+    assert_eq!(postings(&index, "3").await, 0, "the message that went");
     assert_eq!(
         index.indexed("mail").await.unwrap(),
         BTreeMap::from([("c1".to_string(), crate::IndexKey::drawn_now("h2"))])
     );
+}
+
+/// A page is a conversation while one of its pieces is a message.
+#[tokio::test]
+async fn a_page_is_a_conversation_while_it_has_a_comment() {
+    let (_dir, index) = open().await;
+    let is_conversation = || async { held(&index).await.0[0].3 };
+    let page = chat("h1", 0);
+    index.put(std::slice::from_ref(&page)).await.unwrap();
+    assert!(!is_conversation().await);
+    let mut doc = chat("h2", 1);
+    doc.sections.remove(0);
+    let uuids = vec!["m0".to_string()];
+    index
+        .put_nodes(&[ChangedNodes {
+            doc,
+            uuids: uuids.clone(),
+        }])
+        .await
+        .unwrap();
+    assert!(is_conversation().await);
+    let mut doc = chat("h3", 0);
+    doc.sections.clear();
+    index
+        .put_nodes(&[ChangedNodes { doc, uuids }])
+        .await
+        .unwrap();
+    assert!(!is_conversation().await);
 }
 
 #[tokio::test]
@@ -237,7 +251,11 @@ async fn a_changed_hash_replaces_a_document() {
         &[(Some("m3"), "dinner on saturday")],
     );
     index.put(&[changed]).await.unwrap();
-    assert_eq!(count(&index, "search_sections").await, 1);
+    assert_eq!(
+        count(&index, "search_nodes").await,
+        2,
+        "a title and a piece"
+    );
     assert_eq!(postings(&index, "thursday").await, 0);
     assert_eq!(hits(&index, "dinner").await, [hit("d1", Some("m3"))]);
     assert_eq!(
@@ -255,7 +273,11 @@ async fn a_removed_document_leaves_nothing_behind() {
     assert_eq!(hits(&index, "budget").await, [hit("d2", Some("m9"))]);
     assert_eq!(postings(&index, "lunch").await, 0);
     assert_eq!(count(&index, "search_documents").await, 1);
-    assert_eq!(count(&index, "search_sections").await, 1);
+    assert_eq!(
+        count(&index, "search_nodes").await,
+        2,
+        "a title and a piece"
+    );
 }
 
 #[tokio::test]
@@ -408,7 +430,7 @@ async fn held(
     index: &Index,
 ) -> (
     Vec<(i64, String, String, bool)>,
-    Vec<(i64, i64, i64, Option<String>)>,
+    Vec<(i64, i64, String, Option<String>)>,
     Vec<Vec<(String, Option<String>)>>,
 ) {
     let docs = sql!(
@@ -420,9 +442,9 @@ async fn held(
     .fetch_all(index.pool())
     .await
     .unwrap();
-    let sections = sql!(
-        "search_index.test.list_sections_whole",
-        "SELECT section_id, node_id, part, uuid FROM search_sections ORDER BY section_id"
+    let nodes = sql!(
+        "search_index.test.list_nodes_whole",
+        "SELECT node_id, doc_id, uuid, order_key FROM search_nodes ORDER BY node_id"
     )
     .query_as()
     .fetch_all(index.pool())
@@ -432,12 +454,12 @@ async fn held(
     for word in ["planning", "lunch", "thursday", "warp", "nothing"] {
         words.push(hits(index, word).await);
     }
-    (docs, sections, words)
+    (docs, nodes, words)
 }
 
 /// One put of a batch indexes what putting its documents one at a time
 /// does, over an index that already holds some of them: a changed one
-/// keeps its id and has the nodes that moved replaced, an unchanged one
+/// keeps its id and has its rows replaced, an unchanged one
 /// is left alone, and new ones are added.
 #[tokio::test]
 async fn a_batch_indexes_what_its_documents_one_at_a_time_do() {
@@ -470,11 +492,16 @@ async fn a_batch_indexes_what_its_documents_one_at_a_time_do() {
     for d in &batch {
         single.put(std::slice::from_ref(d)).await.unwrap();
     }
-    let (docs, sections, words) = held(&batched).await;
-    assert_eq!((docs.clone(), sections, words.clone()), held(&single).await);
+    let (docs, nodes, words) = held(&batched).await;
+    assert_eq!((docs.clone(), nodes, words.clone()), held(&single).await);
     assert_eq!(docs.len(), 4);
     assert_eq!(docs[0].0, 1, "the changed thread keeps its id");
-    assert_eq!(words[1], [hit("d1", Some("m1")), hit("d3", Some("m3"))]);
+    let found = [
+        hit("d1", Some("m1")),
+        hit("d3", None),
+        hit("d3", Some("m3")),
+    ];
+    assert_eq!(words[1], found, "a title and a message");
 }
 
 /// Emptied and filled again, the index holds what one filled from nothing
@@ -483,7 +510,7 @@ async fn a_batch_indexes_what_its_documents_one_at_a_time_do() {
 async fn an_emptied_index_holds_nothing_of_what_it_held() {
     let older = |mut d: IndexDoc| {
         d.key.text_version -= 1;
-        d.head = Some("drawn otherwise".into());
+        d.title.push_str(", drawn otherwise");
         d
     };
     let warp = |text: &str| doc("d2", "h1", "Warp core", &[(None, text)]);

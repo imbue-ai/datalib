@@ -364,7 +364,8 @@ could not look), and reading it as "gone" deletes live data.
 There are two ways a source does this. **A source that is a list of
 functions** says what one unit is and what it reads, and
 [`etl/organize`](../../datalib/backend/etl/organize/README.md) works out
-the rest. Discord is the only one so far. **Every other source**
+the rest: it hands over nodes, each built on its own, never a whole
+document. Discord is the only one so far. **Every other source**
 does what the rest of this section says.
 
 ### What is recorded
@@ -608,6 +609,11 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
   no render unit at `to`, so only the pass at `from` names it, and an
   added row only the pass at `to`. Each pass is handed an empty stale set,
   so the provider's forward scan alone decides.
+- **A source organized node by node gives only the nodes that changed.**
+  For Discord a chat in a diff holds its own node and the messages added,
+  removed or changed, without the messages around them, and its count and
+  dates are of those. Each side is built in a store of its own, which is
+  thrown away.
 - **Every run is a full walk of its pair.** A document that renders the
   same on both sides is not a document of the diff. A removed row is the
   `from` side's row as it was.

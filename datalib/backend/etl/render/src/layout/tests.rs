@@ -261,75 +261,71 @@ fn a_continued_message_reads_the_one_before() {
     );
 }
 
-/// A page's folds come back as nodes around the pieces they hold, nested
-/// as they nest, a piece as what it says with the class of its box;
-/// drawn, the nodes are the document as rendered, byte for byte.
+/// `sections` in a fold of `class`.
+fn folded(class: &str, summary: &str, mut sections: Vec<Section>) -> Vec<Section> {
+    crate::section::fold(class, summary, &mut sections);
+    sections
+}
+
+/// A page's folds come back as nodes around the pieces in them, a piece as
+/// what it says with the class of its box; drawn, the nodes are the
+/// document as rendered, byte for byte. Two folds beside each other stay
+/// two.
 #[test]
 fn a_pages_folds_are_nodes_around_their_pieces() {
-    let sections = vec![
-        Section::says(None, markdown("# Bridge\n\n")),
-        Section::fold_open("comment-thread", "💬 2 comments")
-            .then(markdown("> Captain&#39;s log\n\n")),
-        Section::in_box("a", "msg".into(), markdown("Engage.\n")),
-        Section::fold_open("todoist-completed", "✓ 1 completed"),
-        Section::in_box("b", "msg".into(), markdown("ls\n")),
-        Section::fold_close(),
-        Section::fold_close(),
-        Section::in_box("c", "msg".into(), markdown("Make it so.\n")),
-    ];
+    let boxed = |uuid: &str, md: &str| Section::in_box(uuid, "msg".into(), markdown(md));
+    let sections = [
+        vec![Section::says(Some("d"), markdown("# Bridge\n\n"))],
+        folded(
+            "comment-thread",
+            "💬 2 comments",
+            vec![boxed("a", "Engage.\n"), boxed("b", "Aye.\n")],
+        ),
+        folded("comment-thread", "💬 1 comment", vec![boxed("c", "ls\n")]),
+        vec![boxed("e", "Make it so.\n")],
+    ]
+    .concat();
     let nodes = lay_out("doc", None, &sections).unwrap();
     let box_of = |uuid: &str, md: &str| Node::Piece {
         uuid: Some(uuid.into()),
         class: Some("msg".into()),
         md: md.into(),
     };
-    let text = |md: &str| Node::Piece {
-        uuid: None,
-        class: None,
-        md: md.into(),
+    let fold_of = |summary: &str, pieces: Vec<Node>| Node::Fold {
+        fold: "comment-thread".into(),
+        summary: summary.into(),
+        pieces,
     };
     assert_eq!(
         nodes,
         vec![
-            text("# Bridge\n\n"),
-            Node::Fold {
-                fold: "comment-thread".into(),
-                summary: "💬 2 comments".into(),
-                pieces: vec![
-                    text("> Captain&#39;s log\n\n"),
-                    box_of("a", "Engage.\n\n"),
-                    Node::Fold {
-                        fold: "todoist-completed".into(),
-                        summary: "✓ 1 completed".into(),
-                        pieces: vec![box_of("b", "ls\n\n")],
-                    },
-                ],
+            Node::Piece {
+                uuid: Some("d".into()),
+                class: None,
+                md: "# Bridge\n\n".into(),
             },
-            box_of("c", "Make it so.\n\n"),
+            fold_of(
+                "💬 2 comments",
+                vec![box_of("a", "Engage.\n\n"), box_of("b", "Aye.\n\n")]
+            ),
+            fold_of("💬 1 comment", vec![box_of("c", "ls\n\n")]),
+            box_of("e", "Make it so.\n\n"),
         ]
     );
     assert_eq!(joined(&nodes), crate::section::join(&sections));
 }
 
-/// A close with no fold open closes nothing, and a fold left open runs to
-/// the end.
+/// A piece in the fold before it, where nothing opened one, is in none.
 #[test]
-fn a_page_with_unmatched_marks_still_reads() {
-    let nodes = lay_out(
-        "doc",
-        None,
-        &[
-            Section::fold_close(),
-            Section::says(None, markdown("# Log\n\n")),
-            Section::fold_open("comment-thread", "💬 1 comment"),
-            Section::in_box("a", "msg".into(), markdown("Noted.\n")),
-        ],
-    )
-    .unwrap();
-    assert_eq!(
-        shape(&nodes),
-        ["# Log", "<comment-thread: 💬 1 comment>", "a [msg]", "</>"]
+fn a_page_whose_folds_first_piece_is_gone_still_reads() {
+    let boxed = |uuid: &str| Section::in_box(uuid, "msg".into(), markdown("Noted.\n"));
+    let sections = folded(
+        "comment-thread",
+        "💬 2 comments",
+        vec![boxed("a"), boxed("b")],
     );
+    let nodes = lay_out("doc", None, &sections[1..]).unwrap();
+    assert_eq!(shape(&nodes), ["b [msg]"]);
 }
 
 /// A piece that opens with a dash rule is what it says: nothing is cut
@@ -418,25 +414,22 @@ fn a_page_around_a_piece_holds_it() {
 /// ends inside one.
 #[test]
 fn a_page_never_ends_inside_a_fold() {
-    let outline = outline(
-        false,
-        &[
-            Section::says(None, markdown("a\n")),
-            Section::fold_open("comment-thread", "💬 2 comments"),
-            Section::in_box("b", "msg".into(), markdown("b\n")),
-            Section::in_box("c", "msg".into(), markdown("c\n")),
-            Section::fold_close(),
-            Section::says(None, markdown("d\n")),
-        ],
+    let said = |uuid: &str| Section::says(Some(uuid), markdown("Noted.\n"));
+    let thread = folded(
+        "comment-thread",
+        "💬 2 comments",
+        vec![said("b"), said("c")],
     );
+    let sections = [vec![said("a")], thread, vec![said("d")]].concat();
+    let outline = outline(false, &sections);
     assert_eq!(
         spans(&outline.page(&Ask::Around(k(2)), 1).unwrap()),
-        [(1, 4)]
+        [(1, 2)]
     );
     let start = outline.page(&Ask::Start, 2).unwrap();
     assert_eq!(
         (spans(&start), at(start.after.as_ref())),
-        (vec![(0, 0), (1, 4)], Some(5))
+        (vec![(0, 0), (1, 2)], Some(3))
     );
 }
 

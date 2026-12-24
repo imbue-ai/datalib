@@ -193,8 +193,8 @@ impl GoogleEventRow {
 
 /// Google bumps an event's `etag` and `updated` without changing
 /// anything else, hundreds of events at a time, so they live in the
-/// sidecar where the diff does not see them. Render still reads
-/// `updated` as the event's `modified_at`.
+/// sidecar where the diff does not see them, and nothing that follows the
+/// diff may read them.
 pub const GOOGLE_EVENT_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["etag"], &["updated"]];
 
 /// `calendly_events` — one Calendly scheduled event, verbatim.
