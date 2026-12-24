@@ -251,8 +251,10 @@ the window offers whatever release is latest.
 
 ## Lockdown
 
-On a mac, a library's status bar has two switches, kept for the whole app
-in `lockdown.json` in the app's config directory:
+On a mac, two switches hold every library the app opens. They are on the
+libraries screen, so a library can be locked before it ever starts, and in
+an open library's status bar. They are kept for the whole app, across
+launches, in `lockdown.json` in the app's config directory:
 
 - **Network locked**: nothing in the library reaches anything but this
   machine. Connections to localhost and over unix sockets still work;
@@ -268,8 +270,9 @@ profile that has the rules of whichever switches are on
 the runner, each step, each applet, and what they run. So the switches hold
 whatever the code does, ours or a dependency's.
 
-Changing a switch shows a native dialog, which a page cannot answer, then
-restarts the library: a sync that is running stops. A switch file that
+Changing a switch shows a native dialog, which a page cannot answer. On
+the libraries screen it only saves the switches. In an open library it
+then restarts the library, and a sync that is running stops. A switch file that
 does not read opens the library with both switches on, and says so.
 
 What a switch costs:

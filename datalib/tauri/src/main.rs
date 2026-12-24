@@ -407,7 +407,10 @@ fn launcher_open_new(app: AppHandle, path: String) -> Result<(), String> {
         && encrypted::is_attached(&server_root)
         && !launcher::is_data_root(&server_root);
     if !just_made {
-        return Err(format!("{} is not a new encrypted library.", root.display()));
+        return Err(format!(
+            "{} is not a new encrypted library.",
+            root.display()
+        ));
     }
     open_library(&app, root, true, None);
     Ok(())
@@ -527,7 +530,8 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
         .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
     let in_use = || {
         let server_root = launcher::server_root(&root);
-        let unlocked = launcher::is_encrypted_library(&root) && encrypted::is_attached(&server_root);
+        let unlocked =
+            launcher::is_encrypted_library(&root) && encrypted::is_attached(&server_root);
         (launcher::in_use(&server_root) || unlocked).then(|| {
             format!("{name} is open in another Datalib window or a sync is running on it. Close it first.")
         })
@@ -535,8 +539,7 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
     if let Some(refusal) = in_use() {
         return Err(refusal);
     }
-    let is_protected =
-        protected_container().is_some_and(|c| protected::is_protected(&root, &c));
+    let is_protected = protected_container().is_some_and(|c| protected::is_protected(&root, &c));
     let (message, button) = if is_protected {
         (
             "The library's folder, with everything it has downloaded and its sign-ins, is \
@@ -675,7 +678,10 @@ fn library_switch(app: AppHandle, path: String) -> Result<(), String> {
         .into_iter()
         .any(|l| l.found && l.path == root);
     if !listed {
-        return Err(format!("{} is not a library the menu lists.", root.display()));
+        return Err(format!(
+            "{} is not a library the menu lists.",
+            root.display()
+        ));
     }
     leave_library(&app).map_err(|e| e.to_string())?;
     open_library(&app, root, false, None);
@@ -781,9 +787,10 @@ fn lockdown_state(app: AppHandle) -> Result<serde_json::Value, String> {
     }))
 }
 
-/// Set the switches and restart the open library under them. The person
-/// confirms in a dialog the page cannot answer, so a page cannot open a
-/// lock by itself. False when the answer was no or nothing changed.
+/// Set the switches, and restart the open library, if one is, under them.
+/// The person confirms in a dialog the page cannot answer, so a page
+/// cannot open a lock by itself. False when the answer was no or nothing
+/// changed.
 #[tauri::command]
 async fn lockdown_set(app: AppHandle, network: bool, writes: bool) -> Result<bool, String> {
     if !cfg!(target_os = "macos") {
@@ -793,20 +800,27 @@ async fn lockdown_set(app: AppHandle, network: bool, writes: bool) -> Result<boo
     if now == next {
         return Ok(false);
     }
-    let (title, message, button) = if now.opens_from(next) {
-        (
-            "Turn off a lock?",
-            "The library will be able to reach the network or write outside its folder \
-             again. It restarts, and a sync that is running stops.",
-            "Turn Off and Restart",
-        )
-    } else {
-        (
-            "Turn on a lock?",
-            "The library restarts under the lock, and a sync that is running stops.",
-            "Turn On and Restart",
-        )
+    let open = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .clone();
+    let opens = now.opens_from(next);
+    let (title, button) = match (opens, open.is_some()) {
+        (true, true) => ("Turn off a lock?", "Turn Off and Restart"),
+        (true, false) => ("Turn off a lock?", "Turn Off"),
+        (false, true) => ("Turn on a lock?", "Turn On and Restart"),
+        (false, false) => ("Turn on a lock?", "Turn On"),
     };
+    let mut message = String::from(if opens {
+        "Libraries will be able to reach the network or write outside their folder again."
+    } else {
+        "Libraries open under the lock from now on."
+    });
+    if open.is_some() {
+        message.push_str(" The open library restarts, and a sync that is running stops.");
+    }
     let confirmed = app
         .dialog()
         .message(message)
@@ -822,12 +836,6 @@ async fn lockdown_set(app: AppHandle, network: bool, writes: bool) -> Result<boo
     }
     let file = lockdown_file(&app)?;
     lockdown::save(&file, next).map_err(|e| format!("write {}: {e}", file.display()))?;
-    let open = app
-        .state::<DataRoot>()
-        .0
-        .lock()
-        .expect("data root lock")
-        .clone();
     if let Some(library) = open {
         leave_library(&app).map_err(|e| e.to_string())?;
         open_library(&app, library, false, None);
@@ -873,7 +881,10 @@ fn watch_refusals(app: &AppHandle) -> std::io::Result<()> {
             }
         }
     });
-    if read.recv_timeout(std::time::Duration::from_secs(10)).is_err() {
+    if read
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .is_err()
+    {
         let _ = child.kill();
         return Err(std::io::Error::other("log stream did not start reading"));
     }
@@ -1021,7 +1032,12 @@ fn lock_encrypted(app: &AppHandle, library: &Path) -> Result<(), String> {
     const GIVE_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
     let ops = app.state::<VolumeOps>();
     let _held = ops.0.lock().expect("volume ops lock");
-    let open = app.state::<DataRoot>().0.lock().expect("data root lock").clone();
+    let open = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .clone();
     let data = launcher::server_root(library);
     if open.as_deref() == Some(library) || !encrypted::is_attached(&data) {
         return Ok(());
@@ -1051,10 +1067,7 @@ fn lock_encrypted(app: &AppHandle, library: &Path) -> Result<(), String> {
 }
 
 /// `hdiutil` with `stdin` as its standard input, which is closed after.
-fn run_hdiutil(
-    args: &[std::ffi::OsString],
-    stdin: &[u8],
-) -> Result<std::process::Output, String> {
+fn run_hdiutil(args: &[std::ffi::OsString], stdin: &[u8]) -> Result<std::process::Output, String> {
     use std::io::Write;
     let mut child = Command::new(encrypted::HDIUTIL)
         .args(args)
@@ -2164,7 +2177,10 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
         if !real_root.starts_with(&writable[0]) {
             writable.push(real_root.clone());
         }
-        Some((lockdown::profile(locks, &writable), lockdown::server_env(locks, &real_root)))
+        Some((
+            lockdown::profile(locks, &writable),
+            lockdown::server_env(locks, &real_root),
+        ))
     } else {
         None
     };
@@ -2239,7 +2255,10 @@ fn protected_server_env(
         .canonicalize()
         .map_err(|e| refused(e, format!("follow {}", root.display())))?;
     protected::reach(&real_root).map_err(|e| {
-        refused(e, format!("write in {}", protected::temp_dir(&real_root).display()))
+        refused(
+            e,
+            format!("write in {}", protected::temp_dir(&real_root).display()),
+        )
     })?;
     let real_library = library
         .canonicalize()

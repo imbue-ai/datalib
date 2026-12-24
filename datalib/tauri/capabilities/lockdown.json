@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "lockdown",
-  "description": "Lets the status bar's lockdown switches (`ui/src/desktop.ts`) read where the open library's lockdown stands and set it: `lockdown_state` and `lockdown_set` in src/main.rs, over src/lockdown.rs. Setting a switch shows a native dialog the page cannot answer and restarts the library, so a page can ask but never open a lock by itself. The `remote` block is REQUIRED for the same reason as in reveal-local-files.json, with the trailing `/**` load-bearing.",
+  "description": "Lets a library's page, the status bar's lockdown switches (`ui/src/desktop.ts`) read where the open library's lockdown stands and set it: `lockdown_state` and `lockdown_set` in src/main.rs, over src/lockdown.rs. Setting a switch shows a native dialog the page cannot answer and restarts the library, so a page can ask but never open a lock by itself. The libraries screen, a local page, gets the same two from default.json. The `remote` block is REQUIRED for the same reason as in reveal-local-files.json, with the trailing `/**` load-bearing.",
   "windows": [
     "main",
     "card-*"
