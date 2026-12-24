@@ -436,7 +436,9 @@ mod tests {
         let path = datalib_contacts::store_path(td.path());
         let contacts = datalib_contacts::Store::open(&path).await.unwrap();
         let riker = datalib_handle::Handle::discord("1702").unwrap();
-        let made = contacts.create("Will Riker", &[riker.clone()]).await;
+        let made = contacts
+            .create("Will Riker", std::slice::from_ref(&riker))
+            .await;
         made.unwrap();
         contacts.close().await;
         let Naming::ByContact(names) = by("contact").await.unwrap() else {

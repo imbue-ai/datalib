@@ -105,6 +105,10 @@ command = "datalib-applet photos"
 network = "any"
 """
 
+# Search finds someone a record names by handle alone under the name of the
+# contact they are linked to. No source here names anyone so today.
+INDEX_PARAMS = {"resolve_names": "contact"}
+
 # What the build leaves under the root that a library has no use for.
 BUILD_ONLY = (
     "bindir",
@@ -305,8 +309,9 @@ def main(
                 workspace / "playback",
                 {**env, "DATALIB_DAG_DATA_ROOT": str(workspace)},
             )
-        dag_text, library_text = config_texts(
-            PROGRAM_AND_LOCKS, built, (), IMAGE_GROUPS
+        dag_text, _ = config_texts(PROGRAM_AND_LOCKS, built, (), IMAGE_GROUPS)
+        by_contact_text, library_text = config_texts(
+            PROGRAM_AND_LOCKS, built, (), IMAGE_GROUPS, INDEX_PARAMS
         )
         driver = CliDriver(
             Path(dag_bin), workspace, step_bindir(workspace, Path(step_bin)), now, env
@@ -325,6 +330,9 @@ def main(
         serve_and_curate(
             workspace, work / "applets", applet_bin, lambda a: curate.curate(a, story)
         )
+        # The index again, now that there are contacts to name people by.
+        driver.build_config([by_contact_text])
+        driver.sync()
 
         for rel in BUILD_ONLY:
             path = workspace / rel

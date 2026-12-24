@@ -1253,7 +1253,10 @@ mod tests {
 
         commit(root, &[card("discord:1701", "Locutus")], &[]);
         assert_eq!(run(Naming::BySource).await, 3);
-        assert!(drawn(root, "hail").await.1.contains("Hail @Locutus at once"));
+        assert!(drawn(root, "hail")
+            .await
+            .1
+            .contains("Hail @Locutus at once"));
 
         // No render moved: the contact alone did.
         let linked = |name: &str| {

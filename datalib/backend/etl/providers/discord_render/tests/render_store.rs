@@ -177,7 +177,7 @@ async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
         "The core is failing.",
         "/data/discord/ingest/ref/discord_attachments/",
         "↪ [Will Riker](datalib:handle/discord/1702",
-        "Eject it, [Will Riker](datalib:handle/discord/1702",
+        "Eject it, @[Will Riker](datalib:handle/discord/1702",
     ] {
         assert!(md.contains(wanted), "no {wanted:?} in:\n{md}");
     }

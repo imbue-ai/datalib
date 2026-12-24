@@ -105,7 +105,7 @@ terms: collection:
   checked: tng_photos 9
   never: (none), beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-chat, google-drive, google-takeout, granola, linkedin, notion, ship-air, signal, slack, slack-diff, sms-backup-restore, tng_calendar, tng_contacts, tng_contacts-diff, tng_email, tng_notes, tng_pdfs, unified_grid_and_search_index, unified_time_series_index, whatsapp, yolink
 terms: from:
-  checked: beeper 28, chatgpt-api 60, claude-api 134, claude-code 38, codex 53, discord 233, facebook 118, garmin 15, github 26, gitlab 22, google-calendar 4, google-chat 42, google-drive 26, google-takeout 189, granola 24, linkedin 15, notion 20, signal 25, slack 51, slack-diff 20, sms-backup-restore 22, tng_calendar 12, tng_email 24, tng_pdfs 7, whatsapp 76
+  checked: beeper 28, chatgpt-api 60, claude-api 134, claude-code 38, codex 53, discord 117, facebook 118, garmin 15, github 26, gitlab 22, google-calendar 4, google-chat 42, google-drive 26, google-takeout 189, granola 24, linkedin 15, notion 20, signal 25, slack 51, slack-diff 20, sms-backup-restore 22, tng_calendar 12, tng_email 24, tng_pdfs 7, whatsapp 76
   never: (none), ship-air, tng_contacts, tng_contacts-diff, tng_notes, tng_photos, unified_grid_and_search_index, unified_time_series_index, yolink
 terms: keyword:
   checked: tng_photos 4
@@ -129,7 +129,7 @@ terms: to:
   checked: google-takeout 8, granola 10, signal 10, sms-backup-restore 7, tng_email 12, whatsapp 20
   never: (none), beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-chat, google-drive, linkedin, notion, ship-air, slack, slack-diff, tng_calendar, tng_contacts, tng_contacts-diff, tng_notes, tng_pdfs, tng_photos, unified_grid_and_search_index, unified_time_series_index, yolink
 terms: with:
-  checked: beeper 49, chatgpt-api 69, claude-api 141, claude-code 42, codex 57, discord 354, facebook 150, garmin 15, github 28, gitlab 24, google-calendar 8, google-chat 85, google-drive 28, google-takeout 214, granola 41, linkedin 26, notion 22, signal 67, slack 102, slack-diff 27, sms-backup-restore 35, tng_calendar 25, tng_contacts 33, tng_contacts-diff 12, tng_email 58, tng_pdfs 7, tng_photos 2, whatsapp 117
+  checked: beeper 49, chatgpt-api 69, claude-api 141, claude-code 42, codex 57, discord 238, facebook 150, garmin 15, github 28, gitlab 24, google-calendar 8, google-chat 85, google-drive 28, google-takeout 214, granola 41, linkedin 26, notion 22, signal 67, slack 102, slack-diff 27, sms-backup-restore 35, tng_calendar 25, tng_contacts 33, tng_contacts-diff 12, tng_email 58, tng_pdfs 7, tng_photos 2, whatsapp 117
   never: (none), ship-air, tng_notes, unified_grid_and_search_index, unified_time_series_index, yolink
 touched_at:
   checked: beeper 24, chatgpt-api 39, claude-api 80, claude-code 31, codex 42, discord 160, facebook 95, garmin 12, github 12, gitlab 11, google-calendar 2, google-chat 29, google-drive 17, google-takeout 93, granola 22, linkedin 14, notion 11, ship-air 3, signal 15, slack 39, slack-diff 13, sms-backup-restore 16, tng_calendar 10, tng_contacts 8, tng_contacts-diff 3, tng_email 18, tng_notes 11, tng_pdfs 7, tng_photos 7, whatsapp 46, yolink 5
