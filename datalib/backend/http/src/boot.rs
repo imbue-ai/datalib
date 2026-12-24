@@ -177,6 +177,8 @@ pub async fn build_state(
         nudge: Some(nudge.clone()),
     }));
 
+    crate::edited_files::watch((*root).clone(), sync.clone(), root_tx.subscribe());
+
     // Bytes on disk, over time: a walk of the root folded into a
     // snapshot the storage endpoint reads and appended to
     // `system/disk_stats.sqlite`. Driven by `root_tx` rather than a

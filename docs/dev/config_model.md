@@ -729,8 +729,9 @@ config says otherwise:
     said of the warp core.
   - `"contact"`: the same, with the name of the contact you linked a
     person to in the contacts app, and the card's for anyone you have
-    not. A contact you link or rename reaches the index the next time
-    the step runs, which it does when a source it reads changes.
+    not. While the app is open, linking or renaming a contact starts the
+    step; an edit it missed is picked up by the next sync that reaches the
+    step.
 
   With either of the last two, a name that changes makes the step file
   every document of that source again, and each `embed` makes new vectors

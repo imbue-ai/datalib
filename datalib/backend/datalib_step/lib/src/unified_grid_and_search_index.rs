@@ -266,6 +266,12 @@ pub(crate) async fn run_with_config(
     datalib_etl_render::grid_index::close_index(pool).await?;
 
     let searched = params.searched(&sources);
+    if params.resolve_names == ResolveNames::Contact {
+        let contacts = datalib_contacts::store_path(Path::new(""));
+        emitter
+            .will_read_file(data_root, &contacts)
+            .context("hash the contacts store")?;
+    }
     let naming = params
         .naming(data_root)
         .await
@@ -491,5 +497,44 @@ mod tests {
             said[keywords + 1..],
             [REMOVING, SWEEPING, "0 documents in 2 searched sources"]
         );
+    }
+
+    /// The runner starts the step again for a contact only if it is told
+    /// the step reads them, and before there is any.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_step_says_it_reads_the_contacts_when_it_does() {
+        for (resolve_names, read) in [
+            (ResolveNames::Source, json!(null)),
+            (
+                ResolveNames::Contact,
+                json!({"datalib_curated/datalib_contacts/contacts.doltlite_db": null}),
+            ),
+        ] {
+            let td = tempfile::tempdir().unwrap();
+            let printed = Printed::default();
+            let env = StepEnv {
+                step: out_rel(),
+                group: datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR.into(),
+                group_type: None,
+                diff_source_type: None,
+                function: Function::UnifiedGridAndSearchIndex,
+                inputs: Vec::new(),
+            };
+            let params = Params {
+                resolve_names,
+                ..Params::default()
+            };
+            let (emitter, stop) = (
+                Emitter::to_writer("test".into(), printed.clone()),
+                StopFlag::new(),
+            );
+            let run = run_with_config(td.path(), &env, &params, None, None, &emitter, &stop);
+            emitter.outcome(&run.await.unwrap(), None);
+            let printed = String::from_utf8(printed.0.lock().unwrap().clone()).unwrap();
+            let last: serde_json::Value =
+                serde_json::from_str(printed.lines().last().unwrap()).unwrap();
+            assert_eq!(last["event"], "outcome");
+            assert_eq!(last["read_files"], read);
+        }
     }
 }
