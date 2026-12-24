@@ -84,7 +84,14 @@ pub fn show_settings(app: &AppHandle) {
 /// Checks if the person asked for that, and opens the Settings window
 /// only when there is an update. A check that fails, on a laptop with no
 /// network say, is not worth a dialog at every start.
+const NETWORK_LOCKED: &str =
+    "The network lock is on (the switch in a library's status bar), so Datalib does not \
+     reach GitHub for updates.";
+
 pub fn check_on_startup(app: &AppHandle) {
+    if crate::locks(app).network {
+        return;
+    }
     let asked = settings_file(app).is_some_and(|file| updates::load_on_startup(&file));
     if !HAS_RELEASES || !asked || installed(app).is_none() {
         return;
@@ -147,6 +154,9 @@ pub fn updates_check(app: AppHandle) {
 
 #[tauri::command]
 pub fn updates_download(app: AppHandle) -> Result<(), String> {
+    if crate::locks(&app).network {
+        return Err(NETWORK_LOCKED.into());
+    }
     let dir = app
         .path()
         .app_cache_dir()
@@ -192,6 +202,10 @@ fn begin_check(app: &AppHandle) -> bool {
 /// Blocking.
 fn finish_check(app: &AppHandle) {
     let updater = app.state::<Updater>();
+    if crate::locks(app).network {
+        updater.set(Status::Failed(NETWORK_LOCKED.into()));
+        return;
+    }
     let latest = curl(&updater, &updates::check_args())
         .map_err(|e| format!("Could not reach GitHub: {e}"))
         .and_then(|json| updates::read_latest(&json));

@@ -6,6 +6,7 @@ mod backend_output;
 mod deep_link;
 mod encrypted;
 mod launcher;
+mod lockdown;
 mod navigation;
 mod protected;
 mod raw_store;
@@ -20,7 +21,7 @@ mod zoom;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent};
@@ -38,6 +39,21 @@ struct HttpChild(Mutex<Option<Child>>);
 
 /// The data root the backend was started on; `None` until boot succeeds.
 struct DataRoot(Mutex<Option<PathBuf>>);
+
+/// The open library's lockdown: the `log stream` that reads its refusals,
+/// and what it has read. Nothing while no lock is on.
+#[derive(Default)]
+struct Lockdown {
+    watch: Mutex<Option<Watch>>,
+    refusals: Arc<Mutex<lockdown::Refusals>>,
+}
+
+/// `log stream` runs under a shell that kills it once `stdin` closes, so
+/// it ends with the app however the app ends.
+struct Watch {
+    stdin: std::process::ChildStdin,
+    child: Child,
+}
 
 /// A library the person asked to open and has not said they trust: the
 /// libraries screen shows what it would run and asks (`src/trust.rs`).
@@ -691,6 +707,7 @@ fn leave_library(app: &AppHandle) -> tauri::Result<()> {
         let _ = c.kill();
         let _ = c.wait();
     }
+    stop_watching(app);
     let left = app
         .state::<DataRoot>()
         .0
@@ -707,6 +724,174 @@ fn leave_library(app: &AppHandle) -> tauri::Result<()> {
         });
     }
     Ok(())
+}
+
+// --- Lockdown (src/lockdown.rs) ---------------------------------------------
+
+fn lockdown_file(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| lockdown::file(&dir))
+        .map_err(|e| format!("No settings folder: {e}"))
+}
+
+const ALL_LOCKS: lockdown::Locks = lockdown::Locks {
+    network: true,
+    writes: true,
+};
+
+/// The switches as the person left them, or both on when the file does not
+/// read: opening a library says why ([`locks_at_open`]).
+fn locks(app: &AppHandle) -> lockdown::Locks {
+    lockdown_file(app)
+        .and_then(|file| lockdown::load(&file))
+        .unwrap_or(ALL_LOCKS)
+}
+
+fn locks_at_open(app: &AppHandle) -> lockdown::Locks {
+    match lockdown_file(app).and_then(|file| lockdown::load(&file)) {
+        Ok(locks) => locks,
+        Err(e) => {
+            tell(app, "Lockdown is on for the network and for writes", e);
+            ALL_LOCKS
+        }
+    }
+}
+
+/// Where the open library's lockdown stands, for the status bar.
+#[tauri::command]
+fn lockdown_state(app: AppHandle) -> Result<serde_json::Value, String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Lockdown is only on macOS.".into());
+    }
+    let locks = locks(&app);
+    let refusals = app.state::<Lockdown>().refusals.clone();
+    let refusals = refusals.lock().expect("refusals lock");
+    let latest: Vec<_> = refusals
+        .latest
+        .iter()
+        .rev()
+        .map(|r| serde_json::json!({ "program": r.program, "what": r.what }))
+        .collect();
+    Ok(serde_json::json!({
+        "network": locks.network,
+        "writes": locks.writes,
+        "refused": refusals.count,
+        "latest": latest,
+    }))
+}
+
+/// Set the switches and restart the open library under them. The person
+/// confirms in a dialog the page cannot answer, so a page cannot open a
+/// lock by itself. False when the answer was no or nothing changed.
+#[tauri::command]
+async fn lockdown_set(app: AppHandle, network: bool, writes: bool) -> Result<bool, String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Lockdown is only on macOS.".into());
+    }
+    let (now, next) = (locks(&app), lockdown::Locks { network, writes });
+    if now == next {
+        return Ok(false);
+    }
+    let (title, message, button) = if now.opens_from(next) {
+        (
+            "Turn off a lock?",
+            "The library will be able to reach the network or write outside its folder \
+             again. It restarts, and a sync that is running stops.",
+            "Turn Off and Restart",
+        )
+    } else {
+        (
+            "Turn on a lock?",
+            "The library restarts under the lock, and a sync that is running stops.",
+            "Turn On and Restart",
+        )
+    };
+    let confirmed = app
+        .dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            button.into(),
+            "Cancel".into(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        return Ok(false);
+    }
+    let file = lockdown_file(&app)?;
+    lockdown::save(&file, next).map_err(|e| format!("write {}: {e}", file.display()))?;
+    let open = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .clone();
+    if let Some(library) = open {
+        leave_library(&app).map_err(|e| e.to_string())?;
+        open_library(&app, library, false, None);
+    }
+    Ok(true)
+}
+
+/// Start reading the kernel's reports of the lockdown's refusals, and wait
+/// until the stream reads: a refusal made before then is never reported.
+fn watch_refusals(app: &AppHandle) -> std::io::Result<()> {
+    use std::io::BufRead;
+    stop_watching(app);
+    let state = app.state::<Lockdown>();
+    state.refusals.lock().expect("refusals lock").count = 0;
+    state.refusals.lock().expect("refusals lock").latest.clear();
+    let predicate = format!("eventMessage CONTAINS \"{}\"", lockdown::TAG);
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "/usr/bin/log stream --style ndjson --predicate \"$1\" & pid=$!; read _; kill $pid",
+            "sh",
+            &predicate,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdin = child.stdin.take().expect("piped stdin");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let refusals = state.refusals.clone();
+    let (reading, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut lines = std::io::BufReader::new(stdout).lines();
+        if lines.next().is_some() {
+            let _ = reading.send(());
+        }
+        for line in lines.map_while(Result::ok) {
+            let message = serde_json::from_str::<serde_json::Value>(&line)
+                .ok()
+                .and_then(|v| v.get("eventMessage")?.as_str().map(String::from));
+            if let Some(refusal) = message.as_deref().and_then(lockdown::refusal) {
+                refusals.lock().expect("refusals lock").record(refusal);
+            }
+        }
+    });
+    if read.recv_timeout(std::time::Duration::from_secs(10)).is_err() {
+        let _ = child.kill();
+        return Err(std::io::Error::other("log stream did not start reading"));
+    }
+    *state.watch.lock().expect("watch lock") = Some(Watch { stdin, child });
+    Ok(())
+}
+
+fn stop_watching(app: &AppHandle) {
+    let taken = app
+        .state::<Lockdown>()
+        .watch
+        .lock()
+        .expect("watch lock")
+        .take();
+    if let Some(Watch { stdin, mut child }) = taken {
+        drop(stdin);
+        let _ = child.wait();
+    }
 }
 
 // --- An encrypted library (src/encrypted.rs) -------------------------------
@@ -1192,11 +1377,14 @@ fn main() {
             updater::updates_check,
             updater::updates_download,
             updater::updates_install,
-            updater::updates_set_on_startup
+            updater::updates_set_on_startup,
+            lockdown_state,
+            lockdown_set
         ])
         .manage(updater::Updater::default())
         .manage(HttpChild(Mutex::new(None)))
         .manage(DataRoot(Mutex::new(None)))
+        .manage(Lockdown::default())
         .manage(PendingTrust(Mutex::new(None)))
         .manage(VolumeOps(Mutex::new(())))
         .manage(AppOrigin(Mutex::new(None)))
@@ -1257,6 +1445,7 @@ fn main() {
                 let _ = c.kill();
                 let _ = c.wait();
             }
+            stop_watching(app);
             let open = app
                 .state::<DataRoot>()
                 .0
@@ -1955,8 +2144,39 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
     let root = launcher::server_root(&library);
     backend_output::remove_left_behind(&std::env::temp_dir());
     let protected_env = protected_server_env(&root, &library)?;
+    let locks = if cfg!(target_os = "macos") {
+        locks_at_open(app)
+    } else {
+        lockdown::Locks::default()
+    };
+    let lockdown_env = if locks.any() {
+        let real = |p: &Path| {
+            p.canonicalize()
+                .map_err(|e| anyhow::anyhow!("follow {}: {e}", p.display()))
+        };
+        let (real_root, real_library) = (real(&root)?, real(&library)?);
+        for folder in lockdown::folders(locks, &real_root) {
+            std::fs::create_dir_all(&folder)
+                .map_err(|e| anyhow::anyhow!("make {}: {e}", folder.display()))?;
+        }
+        watch_refusals(app).map_err(|e| anyhow::anyhow!("start log stream: {e}"))?;
+        let mut writable = vec![real_library];
+        if !real_root.starts_with(&writable[0]) {
+            writable.push(real_root.clone());
+        }
+        Some((lockdown::profile(locks, &writable), lockdown::server_env(locks, &real_root)))
+    } else {
+        None
+    };
 
-    let mut server = Command::new(&http_bin);
+    let mut server = match &lockdown_env {
+        Some((profile, _)) => {
+            let mut held = Command::new("/usr/bin/sandbox-exec");
+            held.args(profile.args()).arg(&http_bin);
+            held
+        }
+        None => Command::new(&http_bin),
+    };
     if has_protected_folder() {
         let home = account_home()
             .ok_or_else(|| anyhow::anyhow!("the account database names no home directory"))?;
@@ -1981,6 +2201,7 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
         // can't. `child` keeps the write end; never `take()` it.
         .env("DATALIB_PARENT_PIPE", "0")
         .envs(protected_env)
+        .envs(lockdown_env.into_iter().flat_map(|(_, env)| env))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

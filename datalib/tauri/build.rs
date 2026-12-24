@@ -112,6 +112,8 @@ fn main() {
             "updates_download",
             "updates_install",
             "updates_set_on_startup",
+            "lockdown_state",
+            "lockdown_set",
         ]),
     ))
     .expect("failed to run tauri-build")

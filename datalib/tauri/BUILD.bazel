@@ -47,6 +47,21 @@ rust_test(
     deps = ["@datalib_crates//:tempfile"],
 )
 
+# Same arrangement for `src/lockdown.rs`: the two lockdown switches, the
+# sandbox profile they start the server in, and the refusals it reports.
+# Nothing in it may reference `tauri`.
+rust_test(
+    name = "lockdown_test",
+    size = "small",
+    srcs = ["src/lockdown.rs"],
+    crate_root = "src/lockdown.rs",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+    ],
+)
+
 # Same arrangement for `src/zoom.rs`: the View menu's zoom levels and
 # the file the level is kept in. Nothing in it may reference `tauri`.
 rust_test(

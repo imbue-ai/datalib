@@ -12,6 +12,7 @@ const SETTINGS_CAPABILITY: &str = include_str!("../capabilities/settings.json");
 const CAPABILITIES: &[&str] = &[
     DEFAULT_CAPABILITY,
     include_str!("../capabilities/confirm-actions.json"),
+    include_str!("../capabilities/lockdown.json"),
     include_str!("../capabilities/open-external-urls.json"),
     include_str!("../capabilities/open-raw-stores.json"),
     include_str!("../capabilities/pick-local-paths.json"),
