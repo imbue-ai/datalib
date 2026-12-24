@@ -1,103 +1,87 @@
-//! The files a step read beside its inputs, each with a stamp of how it
-//! stood: a step is due again once one of them moves. The loop stamps
-//! them; whoever changes such a file asks here whose run that calls for.
+//! The files a step read beside its inputs, each by the hash it reported:
+//! the step is due again once one holds something else.
 
-use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::record::LoopState;
+use datalib_step_protocol::{file_hash, ReadFiles};
 
-/// No file's stamp, so the step it is recorded for is due.
-const MOVED_MEANWHILE: &str = "changed while the step ran";
-
-/// Path under the data root → its stamp.
-pub type ReadFiles = BTreeMap<String, String>;
-
-fn stamp(root: &Path, path: &str) -> (String, Option<SystemTime>) {
-    match std::fs::metadata(root.join(path)) {
-        Ok(meta) => {
-            let modified = meta.modified().ok();
-            let since = modified.and_then(|m| m.duration_since(UNIX_EPOCH).ok());
-            let nanos = since.unwrap_or_default().as_nanos();
-            (format!("{} bytes, {nanos}", meta.len()), modified)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ("absent".into(), None),
-        Err(e) => (format!("unreadable: {}", e.kind()), None),
-    }
+/// The files that no longer hold what the step read. One that cannot be
+/// read counts: the step will say what is wrong with it.
+pub fn moved(root: &Path, read: &ReadFiles) -> Vec<String> {
+    let as_read = |path: &String, was: &Option<String>| {
+        file_hash(&root.join(path)).is_ok_and(|now| now == *was)
+    };
+    let moved = read.iter().filter(|(path, was)| !as_read(path, was));
+    moved.map(|(path, _)| path.clone()).collect()
 }
 
-/// `paths` as they stand after a run that started at `started`. One
-/// written since then may not be what the run read.
-pub fn after_a_run<'a>(
+/// A file whose reported hash cannot be its own: it had `moved` before the
+/// run, and the run still reports the hash it had `before`. Such a step
+/// would be due for ever.
+pub fn misreported<'a>(
     root: &Path,
-    paths: impl IntoIterator<Item = &'a str>,
-    started: SystemTime,
-) -> ReadFiles {
-    let stamped = paths.into_iter().map(|path| {
-        let (stamp, modified) = stamp(root, path);
-        let meanwhile = modified.is_some_and(|m| m >= started);
-        let stamp = if meanwhile {
-            MOVED_MEANWHILE.to_string()
-        } else {
-            stamp
-        };
-        (path.to_string(), stamp)
-    });
-    stamped.collect()
-}
-
-pub fn moved(root: &Path, read: &ReadFiles) -> bool {
-    read.iter().any(|(path, was)| stamp(root, path).0 != *was)
-}
-
-/// The steps a file has moved under since their last success, but for the
-/// ones turned off.
-pub fn readers_to_run(root: &Path, state: &LoopState) -> Vec<String> {
-    let due = |s: &crate::record::StepRow| s.turned_off_by.is_none() && moved(root, &s.read_files);
-    let steps = state.steps.iter().filter(|(_, s)| due(s));
-    steps.map(|(id, _)| id.clone()).collect()
+    before: &ReadFiles,
+    moved_before_the_run: &'a [String],
+    reported: &ReadFiles,
+) -> Option<&'a str> {
+    let still = moved(root, reported);
+    let wrong = |path: &&String| {
+        still.contains(path)
+            && before.contains_key(*path)
+            && before.get(*path) == reported.get(*path)
+    };
+    moved_before_the_run.iter().find(wrong).map(String::as_str)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
-    #[test]
-    fn a_file_that_changes_comes_to_be_or_goes_has_moved() {
-        let td = tempfile::tempdir().unwrap();
-        let root = td.path();
-        let write = |text: &str, at: SystemTime| {
-            let file = std::fs::File::create(root.join("f")).unwrap();
-            std::io::Write::write_all(&mut &file, text.as_bytes()).unwrap();
-            file.set_modified(at).unwrap();
-        };
-        let run = SystemTime::now();
-        let before = run - Duration::from_secs(60);
-
-        let absent = after_a_run(root, ["f"], run);
-        assert!(!moved(root, &absent));
-        write("one", before);
-        assert!(moved(root, &absent), "it came to be");
-
-        let read = after_a_run(root, ["f"], run);
-        assert!(!moved(root, &read));
-        write("two", before + Duration::from_nanos(1000));
-        assert!(moved(root, &read), "the same size, written later");
-        write("one", before);
-        assert!(!moved(root, &read));
-        std::fs::remove_file(root.join("f")).unwrap();
-        assert!(moved(root, &read), "it is gone");
+    fn read_now(root: &Path) -> ReadFiles {
+        [("f".to_string(), file_hash(&root.join("f")).unwrap())].into()
     }
 
-    /// The run may have read it before the write.
     #[test]
-    fn a_file_written_while_the_step_ran_counts_as_moved() {
+    fn a_file_has_moved_once_it_holds_something_else() {
         let td = tempfile::tempdir().unwrap();
-        std::fs::write(td.path().join("f"), "x").unwrap();
-        let started = SystemTime::now() - Duration::from_secs(60);
-        assert!(moved(td.path(), &after_a_run(td.path(), ["f"], started)));
+        let (root, f) = (td.path(), td.path().join("f"));
+
+        let absent = read_now(root);
+        assert!(moved(root, &absent).is_empty());
+        std::fs::write(&f, "one").unwrap();
+        assert_eq!(moved(root, &absent), ["f"], "it came to be");
+
+        let read = read_now(root);
+        let written = std::fs::metadata(&f).unwrap().modified().unwrap();
+        std::fs::write(&f, "two").unwrap();
+        let file = std::fs::File::options().write(true).open(&f).unwrap();
+        file.set_modified(written).unwrap();
+        assert_eq!(moved(root, &read), ["f"], "the same size, at the same time");
+
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(moved(root, &read), ["f"], "it is gone");
+        std::fs::write(&f, "one").unwrap();
+        assert!(moved(root, &read).is_empty(), "written again as it was");
+    }
+
+    #[test]
+    fn a_hash_the_file_cannot_have_had_is_misreported() {
+        let td = tempfile::tempdir().unwrap();
+        let (root, f) = (td.path(), td.path().join("f"));
+        std::fs::write(&f, "one").unwrap();
+        let one = read_now(root);
+        std::fs::write(&f, "two").unwrap();
+        let two = read_now(root);
+        let was_moved = moved(root, &one);
+
+        assert_eq!(misreported(root, &one, &was_moved, &one), Some("f"));
+        assert_eq!(misreported(root, &one, &was_moved, &two), None);
+        std::fs::write(&f, "an edit as it ran").unwrap();
+        assert_eq!(misreported(root, &one, &was_moved, &two), None);
+        assert_eq!(
+            misreported(root, &two, &[], &two),
+            None,
+            "it moved as it ran"
+        );
     }
 }

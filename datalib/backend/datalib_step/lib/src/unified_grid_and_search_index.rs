@@ -268,7 +268,9 @@ pub(crate) async fn run_with_config(
     let searched = params.searched(&sources);
     if params.resolve_names == ResolveNames::Contact {
         let contacts = datalib_contacts::store_path(Path::new(""));
-        emitter.read_file(contacts.to_string_lossy().into_owned());
+        emitter
+            .will_read_file(data_root, &contacts)
+            .context("hash the contacts store")?;
     }
     let naming = params
         .naming(data_root)
@@ -505,7 +507,7 @@ mod tests {
             (ResolveNames::Source, json!(null)),
             (
                 ResolveNames::Contact,
-                json!(["datalib_curated/datalib_contacts/contacts.doltlite_db"]),
+                json!({"datalib_curated/datalib_contacts/contacts.doltlite_db": null}),
             ),
         ] {
             let td = tempfile::tempdir().unwrap();

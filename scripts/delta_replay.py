@@ -953,6 +953,10 @@ INDEX_VIEWS: dict[str, tuple[str, str]] = {
         "source_id",
         "SELECT source_id, read_tree, text_version FROM i.search_sources",
     ),
+    "indexed_names": (
+        "source_id, handle",
+        "SELECT source_id, handle, name FROM i.indexed_names",
+    ),
 }
 
 # Rows that name a number the table it points into does not hold. The views

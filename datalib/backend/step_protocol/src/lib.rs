@@ -17,6 +17,7 @@ mod log_line;
 mod outcome;
 pub mod problems;
 mod read;
+mod read_files;
 mod tree_version;
 
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub use log_line::{parse_envelope, Envelope};
 pub use outcome::{FailureKind, Outcome, Output, StoreBytes, CANCELLED_EXIT_CODE};
 pub use problems::{Covered, Problem};
 pub use read::{read_line, Line, Malformed};
+pub use read_files::{file_hash, ReadFiles};
 pub use tree_version::tree_version;
 
 /// The version of the protocol this crate speaks: what a package's

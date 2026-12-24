@@ -88,8 +88,8 @@ pub struct StepRow {
     /// it next succeeds.
     pub needs_rerun: bool,
     /// The files beside its inputs that its last success read. The step is
-    /// due once one of them moves.
-    pub read_files: crate::read_files::ReadFiles,
+    /// due once one of them holds something else.
+    pub read_files: datalib_step_protocol::ReadFiles,
     /// What happened the last time a request reached it, whatever the
     /// outcome: what "last synced" says.
     pub last_invocation: Option<LastInvocation>,
@@ -751,7 +751,7 @@ mod tests {
                     succeeded: true,
                     fingerprint: "fp-1".into(),
                     needs_rerun: true,
-                    read_files: BTreeMap::from([("app/notes".into(), "absent".into())]),
+                    read_files: BTreeMap::from([("app/notes".into(), None)]),
                     last_invocation: Some(LastInvocation {
                         invocation_id: "inv-1".into(),
                         requests: vec!["req-0".into()],
