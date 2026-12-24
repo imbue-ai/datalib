@@ -712,23 +712,6 @@ pub(crate) async fn with_problems(
     .await?)
 }
 
-/// Every value of `kind` ([`owe_askers`]) some unit asked about.
-pub(crate) async fn asked_about(
-    conn: &mut SqliteConnection,
-    kind: (&str, &str),
-) -> Result<Vec<String>> {
-    Ok(sql!(
-        "etl.organize.list_values_asked_about",
-        "SELECT DISTINCT value FROM organize_reads INDEXED BY organize_reads_by_row \
-          WHERE tbl = ? AND col = ?"
-    )
-    .query_scalar()
-    .bind(kind.0)
-    .bind(kind.1)
-    .fetch_all(conn)
-    .await?)
-}
-
 /// Every problem some unit finds in one of `scopes`, or in any.
 pub(crate) async fn problems_in(
     conn: &mut SqliteConnection,

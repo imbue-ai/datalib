@@ -124,10 +124,6 @@ impl Source for Calendars {
     }
 }
 
-fn payload(row: &Row) -> anyhow::Result<serde_json::Value> {
-    row.json("payload")?.context("the row has no payload")
-}
-
 /// Raw rows already read into events, by raw row.
 type Parsed = HashMap<String, Vec<(String, Event)>>;
 
@@ -176,7 +172,10 @@ impl Calendars {
         let Some(row) = read.get(table, id).await? else {
             return Ok(Vec::new());
         };
-        let (calendar, says) = (on(&row)?.to_string(), payload(&row)?);
+        let Some(says) = read.json(&row, "payload") else {
+            return Ok(Vec::new());
+        };
+        let calendar = on(&row)?.to_string();
         let events: Vec<Event> = match table.name {
             "ics_objects" => {
                 let zone = self.calendar_of(&calendar, read).await?.time_zone;
@@ -192,7 +191,7 @@ impl Calendars {
             "calendly_events" => {
                 let zone = self.calendar_of(&calendar, read).await?.time_zone;
                 let invitees = read.get(&INVITEES, id).await?;
-                let invitees = invitees.as_ref().map(payload).transpose()?;
+                let invitees = invitees.and_then(|row| read.json(&row, "payload"));
                 let invitees = invitees.as_ref().and_then(|p| p["invitees"].as_array());
                 let invitees = invitees.map_or(&[][..], Vec::as_slice);
                 let accounts = read.whole(&ACCOUNTS).await?;

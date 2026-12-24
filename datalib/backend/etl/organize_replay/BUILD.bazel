@@ -6,6 +6,7 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "datalib_etl_organize_replay",
     edition = "2021",
+    proc_macro_deps = ["@datalib_crates//:async-trait"],
     visibility = ["//datalib/backend:__subpackages__"],
     deps = [
         "//datalib/backend/etl:datalib_etl",

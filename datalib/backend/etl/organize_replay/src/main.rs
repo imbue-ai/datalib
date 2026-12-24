@@ -121,12 +121,6 @@ async fn walk(
         let stopping = walk == "stopped" && !fresh.contains_key(&i);
         let limits = Limits {
             stop_after: stopping.then_some(args.stop_after),
-            // What is not committed when a run is cut off is lost, and the
-            // next starts where this one did: commit, to leave it half done.
-            commit_every: match stopping {
-                true => 1,
-                false => Limits::default().commit_every,
-            },
             ..Limits::default()
         };
         let at = Instant::now();

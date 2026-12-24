@@ -58,7 +58,7 @@ what each column holds:
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
-| `organize_*` | the same for a source that is a list of functions, which Discord is ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
+| `organize_*` | the same for a source that is a list of functions, which Calendar and Discord are ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
 
 What the store promises whoever reads it:
 
@@ -372,7 +372,7 @@ There are two ways a source does this. **A source that is a list of
 functions** says what one unit is and what it reads, and
 [`etl/organize`](../../datalib/backend/etl/organize/README.md) works out
 the rest: it hands over nodes, each built on its own, never a whole
-document. Discord is the only one so far. **Every other source**
+document. Calendar and Discord are two. **Every other source**
 does what the rest of this section says.
 
 ### What is recorded
@@ -621,6 +621,9 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
   removed or changed, without the messages around them, and its count and
   dates are of those. Each side is built in a store of its own, which is
   thrown away.
+  **A diff of a calendar is incomplete for the same reason**: an event
+  whose series, changed occurrences or Calendly guests are in other rows
+  is built without those rows, or left out where only they changed.
 - **Every run is a full walk of its pair.** A document that renders the
   same on both sides is not a document of the diff. A removed row is the
   `from` side's row as it was.

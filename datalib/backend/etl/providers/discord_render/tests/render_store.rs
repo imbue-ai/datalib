@@ -15,7 +15,7 @@ use datalib_etl_discord_config::DiscordSync;
 use datalib_etl_discord_render::ids;
 use datalib_etl_discord_render::organize::Discord;
 use datalib_etl_organize::{Limits, Report, Run, Source as _};
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{commit, World};
 use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_etl_web::playback;
 use datalib_schema::providers::Provider;
@@ -122,7 +122,7 @@ async fn render(root: &Path) -> Report {
         store: &store,
         limits: Limits::default(),
     };
-    let ran = run.commit().await.unwrap();
+    let ran = commit(&run).await.unwrap();
     store.close();
     raw.close().await;
     if let Some(files) = files {

@@ -95,9 +95,8 @@ the one a run from nothing makes at the same raw commit, `organize_reads` includ
    after, changed.* Both sides of the diff are looked up in `organize_reads`, so
    that unit is owed. A question with no rows for an answer is recorded
    too, so a row that arrives later is noticed.
-   Bytes are not rows: a hash the blob store had lost is recorded, and
-   each run starts by owing whoever asked for one it holds now. Bytes it
-   holds do not change.
+   Bytes are not rows, and what is asked of the blob store is not
+   recorded: it keeps every file a row names, unchanged.
 4. *So a unit that is not owed would return what it returned before.*
 5. *Helper tables are the same argument again.* Functions run in order, so
    by the time one is built, all it can read is finished, and by 1 to 4 is
@@ -148,16 +147,9 @@ A unit that failed is tried again when something it read changes, or its
 version does. The claim above is only for a store where nothing has
 failed: a run from nothing has no old nodes to keep.
 
-## Open
-
-- **A lost file that comes back does not start the step.** The runner
-  goes by the raw store's version, which has no blobs in it
-  (`raw_store_version`), so a page keeps saying the file is missing until
-  something else starts the step.
-
 ## How it is tested
 
-- `src/tests.rs`: every pair of changes to a
+- `tests/engine.rs`: every pair of changes to a
   small source, and random histories with runs cut off, each compared
   with a run from nothing; and each kind of problem.
 - [`organize_replay`](../organize_replay): `World`, for a source's own

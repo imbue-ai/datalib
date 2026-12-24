@@ -34,10 +34,6 @@ pub(crate) struct Read {
     pub value: String,
 }
 
-/// What a unit is recorded to have read that asked for bytes the blob
-/// store had lost: no raw row changes when they come back.
-pub(crate) const LOST_BLOB: (&str, &str) = ("#lost_blob", "blake3");
-
 /// What a unit is recorded to have read that asked what a document's nodes
 /// add up to.
 pub(crate) const SUM: (&str, &str) = ("#sum", "document");
@@ -68,7 +64,7 @@ pub struct Reader {
     unit: String,
     /// The helper tables this function may read.
     earlier: Arc<Vec<&'static str>>,
-    later: Arc<Vec<&'static str>>,
+    written: Arc<Vec<&'static str>>,
     reads: Arc<Mutex<BTreeSet<Read>>>,
 }
 
@@ -111,26 +107,6 @@ impl Reader {
         answered.await.context("the batch ended before it answered")
     }
 
-    /// What the blob store holds under `blake3`, a hash a row it read
-    /// names. One it has lost is recorded, since it may come back; one it
-    /// holds does not change.
-    pub async fn blob(&self, blake3: &str) -> Result<Option<Described>> {
-        let blob = self.ask_blob(blake3).await;
-        let blob = blob.context("the batch ended before it answered")?;
-        self.record_lost(blake3, &blob);
-        Ok(blob)
-    }
-
-    fn record_lost(&self, blake3: &str, blob: &Option<Described>) {
-        if blob.is_none() {
-            self.reads.lock().expect("reads").insert(Read {
-                table: LOST_BLOB.0,
-                column: LOST_BLOB.1,
-                value: blake3.to_string(),
-            });
-        }
-    }
-
     fn ask_blob(&self, blake3: &str) -> oneshot::Receiver<Option<Described>> {
         let (answer, answered) = oneshot::channel();
         let asked = (blake3.to_string(), answer);
@@ -167,7 +143,6 @@ impl Reader {
             }
             for (answer, blake3) in blobs {
                 let blob = answer.await.context("the batch ended")?;
-                self.record_lost(&blake3, &blob);
                 known.blobs.insert(blake3, blob);
             }
         }
@@ -209,7 +184,7 @@ impl Reader {
         column: &'static str,
         value: &str,
     ) -> Result<oneshot::Receiver<Rows>> {
-        if self.later.contains(&table.name) && !self.earlier.contains(&table.name) {
+        if self.written.contains(&table.name) && !self.earlier.contains(&table.name) {
             bail!(
                 "{} is written by this function or a later one, so it is not finished yet",
                 table.name
@@ -274,7 +249,9 @@ impl Known {
         self
     }
 
-    /// [`Reader::blob`]; none also while it is still to be asked for.
+    /// What the blob store holds under `blake3`, a hash a row it read
+    /// names; none also while it is still to be asked for. It is not
+    /// recorded: the store keeps every file a row names.
     pub fn blob(&self, blake3: &str) -> Option<Described> {
         match self.blobs.get(blake3) {
             Some(blob) => blob.clone(),
@@ -387,7 +364,7 @@ impl<'a> Answers<'a> {
             units.into_iter().partition(|u| named.contains(u));
         let (queue, blobs) = (Queue::default(), BlobQueue::default());
         let sums = SumQueue::default();
-        let later = Arc::new(self.written.clone());
+        let written = Arc::new(self.written.clone());
         let readers: Vec<Reader> = units
             .into_iter()
             .map(|unit| Reader {
@@ -399,7 +376,7 @@ impl<'a> Answers<'a> {
                 own: function,
                 unit,
                 earlier: earlier.clone(),
-                later: later.clone(),
+                written: written.clone(),
                 reads: Arc::default(),
             })
             .collect();

@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use async_trait::async_trait;
 use datalib_etl::{blob_cas, doltlite_raw};
-use datalib_etl_organize::{Limits, Report, Run, Source};
+use datalib_etl_organize::{Batch, Limits, Observer, Report, Run, Source};
 use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql, sql_id, Sql};
@@ -62,16 +63,38 @@ pub async fn contents(store: &Path) -> Result<Contents> {
     Ok(out)
 }
 
-/// Bring `store` to what `source` makes of the raw store at `commit`.
+struct EveryBatch<'a>(&'a IndexedMarkdownStore);
+
+#[async_trait]
+impl Observer for EveryBatch<'_> {
+    fn batch(&mut self, _: Batch) -> Result<bool> {
+        Ok(true)
+    }
+    async fn seal(&mut self) -> Result<()> {
+        self.0.commit("organize: part").map(drop)
+    }
+}
+
+/// Bring the store up to date and commit it, every batch on the way too:
+/// one that is stopped is left half done.
+pub async fn commit(run: &Run<'_>) -> Result<Report> {
+    let report = run.bring_up_to_date(&mut EveryBatch(run.store)).await?;
+    if report.finished {
+        run.store.commit("organize")?;
+    }
+    Ok(report)
+}
+
+/// Bring `store` to what `source` makes of the raw store at the commit `at`.
 pub async fn organize(
     source: &dyn Source,
     raw: &Path,
-    commit: &str,
+    at: &str,
     store: &Path,
     limits: Limits,
 ) -> Result<Report> {
     let files = blob_cas::open_cas_for_render(raw).await?;
-    let raw = doltlite_raw::open_reader(raw, Some(commit))
+    let raw = doltlite_raw::open_reader(raw, Some(at))
         .await?
         .context("the raw store holds nothing")?;
     let store = IndexedMarkdownStore::open(store, Provider::Test)?
@@ -85,13 +108,13 @@ pub async fn organize(
         store: &store,
         limits,
     };
-    let report = run.commit().await;
+    let report = commit(&run).await;
     store.close();
     if let Some(files) = files {
         files.close().await;
     }
     raw.close().await;
-    report.with_context(|| format!("organize at {commit}"))
+    report.with_context(|| format!("organize at {at}"))
 }
 
 /// A source, a raw store a test fills, and the store organized from it.
@@ -165,6 +188,22 @@ impl<S: Source> World<S> {
         .await?;
         reader.close().await;
         Ok(tree.into_iter().collect())
+    }
+
+    /// What the source could not do, each as `reason of what it is about`.
+    pub async fn problems(&self) -> BTreeSet<String> {
+        let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await;
+        let reader = reader.expect("the store opens").expect("a store");
+        let found: Vec<String> = sql!(
+            "organize_replay.list_problems",
+            "SELECT problem ->> 'reason' || ' of ' || scope_key FROM organize_problems"
+        )
+        .query_scalar()
+        .fetch_all(reader.pool())
+        .await
+        .expect("the store reads");
+        reader.close().await;
+        found.into_iter().collect()
     }
 
     /// The document `uuid` as its page reads.

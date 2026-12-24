@@ -279,16 +279,7 @@ fn chat_heading(chat: &NormalizedChat) -> String {
 /// A chat's name on its row, its node and its front matter: `display` kept
 /// to a line of a heading's length ([`first_line_name`]).
 fn chat_name(chat: &NormalizedChat) -> String {
-    name_of(&chat.display)
-}
-
-fn name_of(display: &str) -> String {
-    first_line_name(display).unwrap_or_else(|| display.to_string())
-}
-
-/// The name of a chat whose `display` is this, as its node has it.
-pub fn name_shown(display: &str) -> String {
-    name_of(&without_bidi_controls(display))
+    first_line_name(&chat.display).unwrap_or_else(|| chat.display.clone())
 }
 
 /// The whole line [`chat_name`] was cut from, when the cut dropped words:

@@ -7,8 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{bail, Result};
+use async_trait::async_trait;
 use datalib_etl::blob_cas::{blake3_hex, cas_path_for, open_cas_for_render, BlobCas};
 use datalib_etl::doltlite_raw;
+use datalib_etl_organize::{
+    json, text, Function, Limits, Output, Reader, Report, Row, Run, Source, Table, Units,
+};
+use datalib_etl_organize_replay::commit;
 use datalib_etl_render::blocks::Block;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
@@ -23,8 +28,6 @@ use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
 use serde_json::Value;
 use sqlx::{Row as _, SqlitePool};
-
-use super::*;
 
 const NOW: &str = "2369-04-15T00:00:00+00:00";
 
@@ -297,10 +300,10 @@ impl World {
         tree: &Path,
         source: &dyn Source,
         params: &str,
-        commit: &str,
+        at: &str,
         limits: Limits,
     ) -> Result<Report> {
-        let raw = doltlite_raw::open_reader(&self.raw, Some(commit)).await?;
+        let raw = doltlite_raw::open_reader(&self.raw, Some(at)).await?;
         let raw = raw.unwrap();
         let store = IndexedMarkdownStore::open(tree, Provider::Test)?.with_now(NOW);
         let files = open_cas_for_render(&self.raw).await?;
@@ -312,7 +315,7 @@ impl World {
             store: &store,
             limits,
         };
-        let ran = run.commit().await;
+        let ran = commit(&run).await;
         if let Some(files) = files {
             files.close().await;
         }
@@ -535,7 +538,6 @@ async fn contents(tree: &Path) -> BTreeMap<String, Vec<Vec<String>>> {
 fn small() -> Limits {
     Limits {
         units: 2,
-        commit_every: 3,
         ..Limits::default()
     }
 }
@@ -651,29 +653,22 @@ async fn a_new_message_builds_itself_and_its_chats_row() {
     assert_eq!(world.count("talk:c1").await, "3");
 }
 
-/// No raw row says that a file the store had lost is there again.
+/// A message says whether the blob store holds the file it names.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_that_comes_back_reaches_who_asked_for_it() {
+async fn a_unit_asks_what_the_blob_store_holds() {
     let world = started().await;
-    let hash = blake3_hex(b"Engage.");
-    let carrying = format!("{{\"file\":\"{hash}\"}}");
-    world.go(&[&sent("m2", "c1", "u2", &carrying)]).await;
-    let said = "SELECT preview FROM datalib_nodes WHERE uuid = 'file:m2'";
-    assert_eq!(world.rows(said).await, [["held: false"]]);
-    assert_eq!(world.go(&[]).await.units(), 0);
-
     let files = BlobCas::open(&cas_path_for(&world.raw)).await.unwrap();
-    assert_eq!(files.put(b"Engage.", None).await.unwrap(), hash);
+    let held = files.put(b"Engage.", None).await.unwrap();
     files.close().await;
-    let ran = world.go(&[]).await;
-    assert_eq!(world.rows(said).await, [["held: true"]]);
-    assert_eq!(
-        ran.built,
-        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
-    );
-    let at = world.commit(&[]).await;
-    world.check(&SHIP, &at, "the file is back").await;
-    assert_eq!(world.go(&[]).await.units(), 0);
+    for (hash, says) in [
+        (blake3_hex(b"Belay that."), "held: false"),
+        (held, "held: true"),
+    ] {
+        let carrying = format!("{{\"file\":\"{hash}\"}}");
+        world.go(&[&sent("m2", "c1", "u2", &carrying)]).await;
+        let said = "SELECT preview FROM datalib_nodes WHERE uuid = 'file:m2'";
+        assert_eq!(world.rows(said).await, [[says]]);
+    }
 }
 
 /// A unit that fails keeps its nodes, but not one that was taken from it.
@@ -901,7 +896,6 @@ async fn every_pair_of_changes_ends_where_a_run_from_nothing_does() {
                 let two = world.commit(&[second]).await;
                 let stop = Limits {
                     units: 1,
-                    commit_every: 1,
                     stop_after: Some((i + j) % 5),
                     ..Limits::default()
                 };
@@ -995,7 +989,6 @@ async fn histories(seeds: std::ops::RangeInclusive<u64>) {
                 let stops = rng.below(3) == 0;
                 let limits = Limits {
                     units: 1 + rng.below(6),
-                    commit_every: 1 + rng.below(4),
                     stop_after: stops.then(|| rng.below(8)),
                     ..Limits::default()
                 };
@@ -1037,7 +1030,6 @@ async fn a_value_put_back_after_a_stopped_run_is_not_missed() {
     let renamed = world.commit(&[&user("u1", "Locutus")]).await;
     let stop = Limits {
         units: 1,
-        commit_every: 1,
         stop_after: Some(1),
         ..Limits::default()
     };

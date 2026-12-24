@@ -3,11 +3,11 @@
 //! [`datalib_etl_render::event::Event`]s; `organize` makes them nodes,
 //! and `occurrences` lists a series' dates.
 
-pub mod calendly;
-pub mod google;
-pub mod html;
-pub mod ics;
-pub mod ids;
+mod calendly;
+mod google;
+mod html;
+mod ics;
+mod ids;
 pub mod occurrences;
 pub mod organize;
 pub mod processor;
