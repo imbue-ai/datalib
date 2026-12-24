@@ -176,9 +176,19 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Once per index pass: `indexed_names` is empty unless the config sets `resolve_names`, and then holds one row for each person with a card."
 
 [[scan]]
+statement = "/* sql:etl.render.store.delete_meanings */ DELETE FROM data_dictionary WHERE (substr(table_name, 1, length(?1)) = ?1) = ?2"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row per column of the store, under two hundred, and only when what they say changed."
+
+[[scan]]
+statement = "/* sql:etl.render.store.read_meanings */ SELECT table_name, column_name, meaning FROM data_dictionary WHERE (substr(table_name, 1, length(?1)) = ?1) = ?2"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Once or twice per open of the store by its owner: one row per column of the store, under two hundred."
+
+[[scan]]
 statement = "/* sql:etl.render.grid.delete_retired_edge_kind_names */ DELETE FROM edge_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Once per open of the index: `edge_kinds` holds one row per edge kind, a dozen or so."
+files = ["*/render_markdown/indexed_markdown.doltlite_db", "*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per open of the store by its owner: `edge_kinds` holds one row per edge kind."
 
 [[scan]]
 statement = "/* sql:etl.render.grid.delete_retired_term_kind_names */ DELETE FROM term_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
@@ -1974,11 +1984,6 @@ why = "One row."
 statement = "/* sql:etl.organize.read_every_problem */ SELECT problem FROM organize_problems ORDER BY problem_uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "What units found wrong with raw rows, listed whole to work out which problem stands for each row: a handful in a healthy source."
-
-[[scan]]
-statement = "/* sql:etl.organize.clear_functions */ DELETE FROM organize_functions"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "A row or two per function of the source, written again only when the functions change."
 
 [[scan]]
 statement = "/* sql:etl.organize.read_functions */ SELECT fn, tbl, col, position, writes FROM organize_functions"
