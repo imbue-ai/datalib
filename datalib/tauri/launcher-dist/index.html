@@ -202,6 +202,11 @@
       .lockdown input {
         margin: 3px 0 0;
       }
+      .lockdown-more {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
 
       /* The list. */
       .list {
@@ -675,7 +680,7 @@
         <div class="list" id="list" hidden></div>
         <div class="empty" id="empty" hidden>Your libraries will be listed here.</div>
         <section class="lockdown" id="lockdown" aria-labelledby="lockdown-title" hidden>
-          <h2 id="lockdown-title">Lockdown, for every library</h2>
+          <h2 id="lockdown-title">Lockdown, for all of Datalib</h2>
           <label>
             <input type="checkbox" id="lock-network" />
             <span>
@@ -691,6 +696,7 @@
               A library writes nothing outside its own folder.
             </span>
           </label>
+          <p class="lockdown-more">Settings (⌘,) says what each costs.</p>
         </section>
         <!-- TODO(after 2026-12-09): remove with launcher::move_from_documents. -->
         <div class="moved" id="moved" hidden>
@@ -1205,6 +1211,8 @@
         $("lock-network").checked = locks.network;
         $("lock-writes").checked = locks.writes;
       }
+      // Settings sets the same switches.
+      window.addEventListener("focus", () => drawLockdown());
       for (const id of ["lock-network", "lock-writes"]) {
         $(id).addEventListener("change", async () => {
           try {

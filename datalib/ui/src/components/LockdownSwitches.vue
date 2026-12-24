@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// Lockdown, in the status bar: whether the library may reach the network
-// and whether it may write outside its folder, each a switch, and how many
-// attempts the locks refused. Only in the desktop app on macOS; nothing
+// Lockdown, in the status bar: whether libraries may reach the network
+// and whether they may write outside their folders, each a switch, and how
+// many attempts the locks refused in this library. The switches are the
+// app's, for every library; the libraries screen and Settings show them too. Only in the desktop app on macOS; nothing
 // is drawn anywhere else. A click asks the app, which confirms in its own
 // dialog and restarts the library under the new switches.
 import { onBeforeUnmount, onMounted, ref } from "vue";
@@ -30,7 +31,7 @@ onBeforeUnmount(() => clearInterval(timer));
 </script>
 
 <template>
-  <div v-if="state" class="lockdown" role="group" aria-label="lockdown">
+  <div v-if="state" class="lockdown" role="group" aria-label="Lockdown, for all of Datalib">
     <button
       class="lockdown-switch"
       :class="{ on: state.network }"

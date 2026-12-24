@@ -10,16 +10,33 @@ export function writesLabel(s: LockdownState): string {
   return s.writes ? "Writes in library" : "Writes anywhere";
 }
 
+// Each switch is Datalib's, not this library's: it holds every library,
+// and it is also on the libraries screen and in Settings.
+const EVERY =
+  "This switch is for all of Datalib, not this library alone: every library opens under it.";
+
 export function networkTitle(s: LockdownState): string {
-  return s.network
-    ? "The library reaches nothing but this machine. Click to let it reach the network again; it restarts."
-    : "The library may reach the network. Click to lock it to this machine; it restarts.";
+  return [
+    s.network
+      ? "Network locked: no library reaches anything but this Mac."
+      : "Network open: libraries may reach the network.",
+    EVERY,
+    s.network
+      ? "Click to unlock the network. This library restarts."
+      : "Click to lock the network. This library restarts.",
+  ].join("\n");
 }
 
 export function writesTitle(s: LockdownState): string {
-  return s.writes
-    ? "The library writes nowhere but its own folder. Click to let it write elsewhere again; it restarts."
-    : "The library may write outside its folder. Click to hold it to its folder; it restarts.";
+  return [
+    s.writes
+      ? "Writes in library: no library writes outside its own folder."
+      : "Writes anywhere: libraries may write outside their folders.",
+    EVERY,
+    s.writes
+      ? "Click to let libraries write elsewhere. This library restarts."
+      : "Click to hold every library to its folder. This library restarts.",
+  ].join("\n");
 }
 
 /** The refusals since the library opened, for the badge's tooltip. */

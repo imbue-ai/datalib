@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { networkLabel, refusedTitle, writesLabel } from "./lockdown";
+import { networkLabel, networkTitle, refusedTitle, writesLabel, writesTitle } from "./lockdown";
 
 const state = (over = {}) => ({ network: true, writes: false, refused: 0, latest: [], ...over });
 
@@ -8,6 +8,12 @@ describe("lockdown labels", () => {
     expect(networkLabel(state())).toBe("Network locked");
     expect(writesLabel(state())).toBe("Writes anywhere");
     expect(writesLabel(state({ writes: true }))).toBe("Writes in library");
+  });
+
+  it("says each switch is for all of Datalib", () => {
+    for (const title of [networkTitle(state()), writesTitle(state())]) {
+      expect(title).toContain("for all of Datalib, not this library alone");
+    }
   });
 
   it("lists the latest refusals and counts the rest", () => {

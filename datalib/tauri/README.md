@@ -223,9 +223,10 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
 
 **Settings…** (⌘,) in the Datalib menu opens a small window of its own
 (`launcher-dist/settings.html`), over the libraries screen or an open
-library. It is for the app, not for a library, and only in the Apple
-Silicon app, the one a release carries. It checks for an update, downloads
-it, and holds the "Check for updates when Datalib starts" box, off until
+library. It is for the app, not for a library, and only on a mac. It holds
+lockdown's switches ("Lockdown", below). In the Apple Silicon app, the one
+a release carries, it also checks for an update, downloads it, and holds
+the "Check for updates when Datalib starts" box, off until
 ticked and kept in `settings.json` in the app's config directory. With it
 ticked, the app checks once per launch and opens the window only when there
 is an update; a check that fails then goes to stderr alone.
@@ -251,10 +252,15 @@ the window offers whatever release is latest.
 
 ## Lockdown
 
-On a mac, two switches hold every library the app opens. They are on the
-libraries screen, so a library can be locked before it ever starts, and in
-an open library's status bar. They are kept for the whole app, across
-launches, in `lockdown.json` in the app's config directory:
+On a mac, two switches hold every library the app opens: they are the
+app's, not a library's. Three places show them:
+
+1. Settings, which says what each one costs;
+2. the libraries screen, so a library can be locked before it ever starts;
+3. an open library's status bar.
+
+They are kept across launches in `lockdown.json` in the app's config
+directory:
 
 - **Network locked**: nothing in the library reaches anything but this
   machine. Connections to localhost and over unix sockets still work;
@@ -270,8 +276,8 @@ profile that has the rules of whichever switches are on
 the runner, each step, each applet, and what they run. So the switches hold
 whatever the code does, ours or a dependency's.
 
-Changing a switch shows a native dialog, which a page cannot answer. On
-the libraries screen it only saves the switches. In an open library it
+Changing a switch shows a native dialog, which a page cannot answer. With
+no library open it only saves the switches. In an open library it
 then restarts the library, and a sync that is running stops. A switch file that
 does not read opens the library with both switches on, and says so.
 

@@ -49,8 +49,10 @@ impl Updater {
 }
 
 /// Settings… goes where macOS puts it, under About in the app's own menu.
+/// On every mac, for lockdown; the updates in it are only where there are
+/// releases.
 pub fn add_settings_item(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
-    if !HAS_RELEASES {
+    if !cfg!(target_os = "macos") {
         return Ok(());
     }
     if let Some(MenuItemKind::Submenu(datalib)) = menu.items()?.into_iter().next() {
@@ -73,8 +75,8 @@ pub fn show_settings(app: &AppHandle) {
         let window =
             WebviewWindowBuilder::new(&app, SETTINGS, WebviewUrl::App("settings.html".into()))
                 .title("Settings")
-                .inner_size(520.0, 320.0)
-                .min_inner_size(420.0, 220.0);
+                .inner_size(520.0, 640.0)
+                .min_inner_size(420.0, 420.0);
         if let Err(e) = crate::keep_to_the_app(window, &app).build() {
             eprintln!("could not open the Settings window: {e}");
         }
@@ -129,6 +131,7 @@ pub fn updates_state(app: AppHandle) -> serde_json::Value {
         .state::<Updater>()
         .status()
         .to_json(|file| std::fs::metadata(file).map_or(0, |m| m.len()));
+    state["releases"] = HAS_RELEASES.into();
     state["installed"] = installed(&app).map(|v| v.to_string()).into();
     state["on_startup"] = settings_file(&app)
         .is_some_and(|file| updates::load_on_startup(&file))
