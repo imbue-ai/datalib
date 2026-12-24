@@ -363,3 +363,43 @@ export function absoluteStart(
   // POSIX absolute, or a Windows drive/UNC path.
   return t.startsWith("/") || /^[A-Za-z]:[\\/]/.test(t) || t.startsWith("\\\\") ? t : undefined;
 }
+
+/** The open library's lockdown (`lockdown_state` in `datalib/tauri/src/main.rs`). */
+export interface LockdownState {
+  network: boolean;
+  writes: boolean;
+  /** Refusals the kernel reported since the library opened. */
+  refused: number;
+  /** The latest of them, newest first. */
+  latest: { program: string; what: string }[];
+}
+
+/**
+ * Null outside the app, off macOS, or when the capability
+ * (`capabilities/lockdown.json`) does not reach this page.
+ */
+export async function lockdownState(): Promise<LockdownState | null> {
+  const t = internals();
+  if (!t) return null;
+  try {
+    return (await t.invoke("lockdown_state")) as LockdownState;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ask the shell to set the switches. It confirms in a native dialog and,
+ * if the person agrees, restarts the library, closing this window; so on
+ * a yes nothing much comes back. A refusal comes back as its message.
+ */
+export async function setLockdown(network: boolean, writes: boolean): Promise<string | null> {
+  const t = internals();
+  if (!t) return "only the desktop app on macOS has lockdown";
+  try {
+    await t.invoke("lockdown_set", { network, writes });
+    return null;
+  } catch (e) {
+    return String(e);
+  }
+}

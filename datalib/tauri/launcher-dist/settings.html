@@ -1,9 +1,10 @@
 <!doctype html>
 <!--
-  The Settings window (Datalib menu, Settings…): the update check, and
-  whether to run it when the app starts. The shell keeps where the check
-  stands (`src/updater.rs`); this page asks for it, draws it, and invokes
-  one command per control.
+  The Settings window (Datalib menu, Settings…): lockdown's two switches
+  (`src/lockdown.rs`), and, in a build that has releases, the update check
+  and whether to run it when the app starts. The shell keeps where each
+  stands (`src/updater.rs`, `lockdown.json`); this page asks for it, draws
+  it, and invokes one command per control.
 -->
 <html lang="en">
   <head>
@@ -46,6 +47,12 @@
       h1 {
         margin: 0 0 12px;
         font-size: 15px;
+      }
+      section + section {
+        margin-top: 24px;
+      }
+      section > p {
+        margin: 0 0 4px;
       }
       .row {
         display: flex;
@@ -107,6 +114,45 @@
     </style>
   </head>
   <body>
+    <section id="lockdown" aria-labelledby="lockdown-title" hidden>
+      <h1 id="lockdown-title">Lockdown</h1>
+      <p class="muted">
+        Two switches for all of Datalib, not for one library: every library opens under
+        them. They are also on the libraries screen and in an open library's status bar.
+        Set them here before you open a library and it never runs without them. Changing
+        one restarts the open library, which stops a sync that is running.
+      </p>
+      <label>
+        <input type="checkbox" id="lock-network" />
+        <span>
+          Network locked
+          <span class="muted">
+            No library reaches anything but this Mac; the app still talks to it over
+            localhost. Syncs from the web, sign-ins, downloads of models and runtimes,
+            and the update check all fail.
+          </span>
+        </span>
+      </label>
+      <label>
+        <input type="checkbox" id="lock-writes" />
+        <span>
+          Writes in library
+          <span class="muted">
+            No library writes outside its own folder, and its temporary files move into
+            it. A model or runtime Datalib has not downloaded yet cannot be, and a
+            sign-in that has to refresh fails.
+          </span>
+        </span>
+      </label>
+      <p class="muted">
+        macOS holds the whole library, everything it runs included. While either switch
+        is on, a step no longer has a sandbox of its own, so inside the library a step may
+        write the library's config. The status bar counts what the switches refuse.
+      </p>
+      <p class="error" id="lockdown-error" role="alert" hidden></p>
+    </section>
+
+    <section id="updates" hidden>
     <h1>Updates</h1>
     <div class="row">
       <div class="says" aria-live="polite">
@@ -128,6 +174,7 @@
         </span>
       </span>
     </label>
+    </section>
 
     <script>
       const invoke = window.__TAURI_INTERNALS__.invoke;
@@ -190,6 +237,8 @@
       async function draw() {
         clearTimeout(timer);
         const s = await invoke("updates_state");
+        $("updates").hidden = !s.releases;
+        if (!s.releases) return;
         const v = view(s);
         act = v.act;
         $("line").textContent = v.line;
@@ -233,6 +282,34 @@
         }
       });
 
+      // Null off macOS. Drawn again when the window comes forward, since
+      // the libraries screen and the status bar set the same switches.
+      async function drawLockdown() {
+        const locks = await invoke("lockdown_state").catch(() => null);
+        $("lockdown").hidden = !locks;
+        if (!locks) return;
+        $("lock-network").checked = locks.network;
+        $("lock-writes").checked = locks.writes;
+      }
+      for (const id of ["lock-network", "lock-writes"]) {
+        $(id).addEventListener("change", async () => {
+          $("lockdown-error").hidden = true;
+          try {
+            await invoke("lockdown_set", {
+              network: $("lock-network").checked,
+              writes: $("lock-writes").checked,
+            });
+          } catch (e) {
+            $("lockdown-error").textContent = String((e && e.message) || e);
+            $("lockdown-error").hidden = false;
+          }
+          // A "Cancel" in the shell's dialog leaves the switches as they were.
+          await drawLockdown();
+        });
+      }
+      window.addEventListener("focus", () => drawLockdown());
+
+      drawLockdown();
       draw().catch(fail);
     </script>
   </body>

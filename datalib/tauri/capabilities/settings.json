@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "Lets the Settings window (launcher-dist/settings.html) check for an update, download it, open its installer, and turn the check at startup on or off: main.rs's `updates_*` commands, in src/updater.rs. Its window alone, and with no `remote` block, so a library's page can call none of them.",
+  "description": "Lets the Settings window (launcher-dist/settings.html) check for an update, download it, open its installer, and turn the check at startup on or off: main.rs's `updates_*` commands, in src/updater.rs. It also shows and sets lockdown's two switches (`lockdown_state`, `lockdown_set`), which are the app's, not a library's. Its window alone, and with no `remote` block, so a library's page can call none of them.",
   "windows": [
     "settings"
   ],
@@ -10,6 +10,8 @@
     "allow-updates-check",
     "allow-updates-download",
     "allow-updates-install",
-    "allow-updates-set-on-startup"
+    "allow-updates-set-on-startup",
+    "allow-lockdown-state",
+    "allow-lockdown-set"
   ]
 }

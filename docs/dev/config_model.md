@@ -611,7 +611,10 @@ argument (os error 22)`.
 
 ### What a step may write, on a mac
 
-On a mac with the holds on, every step and applet may write:
+On a mac with the holds on, and lockdown's switches off
+([`datalib/tauri/README.md`](../../datalib/tauri/README.md)
+§"Lockdown": with either on, the whole library is held instead and no
+step is held on its own), every step and applet may write:
 
 1. its library's folder;
 2. the temp folder (`TMPDIR`);
