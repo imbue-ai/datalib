@@ -73,6 +73,7 @@ const MESSAGE: Function = Function::new("message", Units::Rows(&MESSAGES)).write
 const CHAT: Function = Function::new("chat", Units::Values(&MESSAGES, "chat_id"));
 const TAG: Function = Function::new("tag", Units::Values(&TAGGED, "tag"));
 const NAME: Function = Function::new("name", Units::Rows(&USERS)).and(Units::Rows(&CHATS));
+const PART: Function = Function::new("part", Units::Rows(&MESSAGES));
 
 struct Enterprise {
     functions: &'static [Function],
@@ -123,6 +124,14 @@ impl Source for Enterprise {
                 let name = name.unwrap_or_else(|| unit.to_string());
                 Ok(Output::nodes([place(&format!("name:{name}"), &name)]))
             }
+            "part" => {
+                let whole = read.get(&CHATS, "c1").await?.expect("the chat");
+                let made = read.once(&whole, || {
+                    MADE.fetch_add(1, Ordering::Relaxed);
+                    whole.get("name").unwrap_or_default().to_string()
+                });
+                Ok(Output::nodes([place(&format!("part:{unit}"), &made)]))
+            }
             "listed" => Ok(Output::nodes([place(&format!("listed:{unit}"), "Listed")])),
             "unindexed" => refused(read.list(&MESSAGES, "author", "u1").await),
             "undeclared column" => refused(read.list(&USERS, "email", "x").await),
@@ -133,6 +142,9 @@ impl Source for Enterprise {
         }
     }
 }
+
+/// How often the function `part` made what its units share.
+static MADE: AtomicU32 = AtomicU32::new(0);
 
 fn refused(asked: Result<Vec<Row>>) -> Result<Output> {
     asked.map(|_| Output::default())
@@ -1217,5 +1229,33 @@ async fn what_a_function_may_not_do_is_refused() {
             (ran, _) => panic!("{says}: {ran:?}"),
         };
         assert!(said.contains(says), "{said}");
+    }
+}
+
+/// Many units may each take a part of one row, as each changed occurrence
+/// does of its series' iCalendar object: it is taken apart once for them
+/// all, and again when it changes.
+#[tokio::test(flavor = "multi_thread")]
+async fn units_that_share_a_row_take_it_apart_once() {
+    let w = World::new().await;
+    let parts = Enterprise {
+        functions: &[PART],
+        version: 1,
+    };
+    let mut statements = vec!["INSERT INTO chats (id, name) VALUES ('c1', 'Bridge')".to_string()];
+    statements.extend((0..20).map(|n| {
+        format!("INSERT INTO messages (id, chat_id, payload) VALUES ('m{n:02}', 'c1', '{{}}')")
+    }));
+    let statements: Vec<&str> = statements.iter().map(String::as_str).collect();
+    for (made, name, change) in [
+        (1, "Bridge", statements),
+        (2, "Ops", vec!["UPDATE chats SET name = 'Ops'"]),
+    ] {
+        let at = w.commit(&change).await;
+        let report = w.to(&parts, &at, Limits::default()).await;
+        assert_eq!(report.units(), 20);
+        assert_eq!(MADE.load(Ordering::Relaxed), made);
+        let named = "SELECT name, COUNT(*) FROM datalib_nodes GROUP BY name";
+        assert_eq!(w.rows(named).await, [[name, "20"]]);
     }
 }

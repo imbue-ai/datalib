@@ -3,6 +3,7 @@
 //! code written for one unit runs as a bulk query. Every question is
 //! recorded, answered or not.
 
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -49,6 +50,9 @@ struct Question {
 
 type Queue = Arc<Mutex<Vec<Question>>>;
 type BlobQueue = Arc<Mutex<Vec<(String, oneshot::Sender<Option<Described>>)>>>;
+/// What the units of a batch have made of a row, by what it is made into
+/// and the row's table and key.
+type Made = Arc<Mutex<HashMap<(TypeId, &'static str, String), Arc<dyn Any + Send + Sync>>>>;
 type SumQueue = Arc<Mutex<Vec<(String, oneshot::Sender<DocumentSum>)>>>;
 
 /// Answers for one unit, and records what it asked and what it found
@@ -58,6 +62,7 @@ pub struct Reader {
     queue: Queue,
     blobs: BlobQueue,
     sums: SumQueue,
+    made: Made,
     problems: Mutex<Vec<ProblemRow>>,
     /// What the unit is named by, which is never recorded.
     own: &'static Function,
@@ -159,6 +164,22 @@ impl Reader {
                 None
             }
         }
+    }
+
+    /// What `make` makes of `row`, made once for all the units of a batch
+    /// that ask: for a row that many units each take a part of. Whatever
+    /// else it is made from, each of them reads for itself, so that it is
+    /// recorded; what `make` reports is the first one's.
+    pub fn once<T: Send + Sync + 'static>(&self, row: &Row, make: impl FnOnce() -> T) -> Arc<T> {
+        let which = (TypeId::of::<T>(), row.table.name, row.key.clone());
+        let held = self.made.lock().expect("made").get(&which).cloned();
+        let made = held.unwrap_or_else(|| {
+            let made: Arc<dyn Any + Send + Sync> = Arc::new(make());
+            let mut all = self.made.lock().expect("made");
+            all.insert(which, made.clone());
+            made
+        });
+        made.downcast().expect("it is held by its type")
     }
 
     /// Something this unit could not do with a raw row. Two units may find
@@ -363,7 +384,7 @@ impl<'a> Answers<'a> {
         let (units, gone): (Vec<String>, Vec<String>) =
             units.into_iter().partition(|u| named.contains(u));
         let (queue, blobs) = (Queue::default(), BlobQueue::default());
-        let sums = SumQueue::default();
+        let (sums, made) = (SumQueue::default(), Made::default());
         let written = Arc::new(self.written.clone());
         let readers: Vec<Reader> = units
             .into_iter()
@@ -372,6 +393,7 @@ impl<'a> Answers<'a> {
                 queue: queue.clone(),
                 blobs: blobs.clone(),
                 sums: sums.clone(),
+                made: made.clone(),
                 problems: Mutex::default(),
                 own: function,
                 unit,
@@ -624,8 +646,8 @@ pub(crate) fn row_at(
         return Ok(None);
     };
     let values = (1..=table.columns.len())
-        .map(|i| r.try_get(at + i))
-        .collect::<Result<_, _>>()?;
+        .map(|i| Ok(r.try_get::<Option<String>, _>(at + i)?.map(Arc::from)))
+        .collect::<Result<_>>()?;
     Ok(Some(Row { table, key, values }))
 }
 
